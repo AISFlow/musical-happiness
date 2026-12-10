@@ -160,7 +160,6 @@ impl Store {
                     usize::try_from(comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT)
                         .unwrap_or(usize::MAX),
                 ),
-                search_outbox: std::sync::atomic::AtomicBool::new(false),
                 body_versions_kept: std::sync::atomic::AtomicU32::new(
                     body_versions::DEFAULT_BODY_VERSIONS_KEPT,
                 ),

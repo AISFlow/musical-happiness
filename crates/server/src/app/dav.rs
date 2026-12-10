@@ -1,6 +1,7 @@
 //! Application-layer WebDAV engine logic: device token verification/management, root
 //! resolution, authorization, storage quota calculation, and post-commit blob cleanup.
 
+pub(crate) mod library_sync;
 mod locks;
 mod tokens;
 mod types;

@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::board_broadcasts::WorkspaceSocket;
-use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::presence::{people, visit};
 use crate::rooms::Peer;
 use crate::websocket::Socket;
@@ -403,18 +403,11 @@ async fn who_did_not_join_an_open_wiki_is_on_it_by_name() {
     th.teardown().await;
 }
 
-/// A server whose bodies are searched in a search server of the test.
-async fn search_world() -> (crate::fake_search::FakeSearch, TestServer) {
-    let fake = crate::fake_search::FakeSearch::start().await;
-    let th = crate::content_search::started(&fake).await;
-    (fake, th)
-}
-
 /// The page of an open wiki is found by who works in the workspace, joined or not; a
 /// guest does not find it.
 #[tokio::test]
 async fn the_pages_of_an_open_wiki_are_searched_by_who_works_there() {
-    let (fake, th) = search_world().await;
+    let th = crate::content_search::started().await;
     let wiki = th
         .client
         .post(&format!("{TEST_WS}/wikis"), &json!({"visibility": "open"}))
@@ -426,7 +419,6 @@ async fn the_pages_of_an_open_wiki_are_searched_by_who_works_there() {
     let page = crate::search_pages::new_page(&th.client, &wiki, "", "환불 안내", "환불").await;
     let own = crate::search_pages::new_wiki(&th.client2).await;
     let own_page = crate::search_pages::new_page(&th.client2, &own, "", "환불 내 것", "환불").await;
-    fvoci_server::search::tend(&th.app).await;
     let found = |client: &Client| {
         let client = client.clone();
         async move {
@@ -456,6 +448,5 @@ async fn the_pages_of_an_open_wiki_are_searched_by_who_works_there() {
         std::slice::from_ref(&own_page.id),
         "a guest, not"
     );
-    drop(fake);
     th.teardown().await;
 }

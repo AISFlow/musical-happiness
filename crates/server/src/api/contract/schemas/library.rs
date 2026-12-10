@@ -4,6 +4,7 @@ use super::Members;
 
 pub(super) const LIBRARY: &[(&str, Members)] = &[
     ("LibraryAuthor", Members::Only(&[])),
+    ("PaperPlace", Members::Only(&[])),
     ("PaperVisibilityKind", Members::AsWritten),
     ("IngestStatus", Members::AsWritten),
     ("SkipReason", Members::AsWritten),

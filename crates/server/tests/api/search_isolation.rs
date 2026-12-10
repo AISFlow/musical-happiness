@@ -1,8 +1,8 @@
 //! Who finds what: one world of cards and pages that some users read and others do
-//! not, every one of them holding the word searched for, searched the two ways a
-//! server searches. Through a search server whose index is wrong in every way (it
-//! answers every search with all of them), and in the database of a server without
-//! one: both answer each user with the same, what they read now and nothing else.
+//! not, every one of them holding the word searched for, with every way of not being
+//! found beside them (a board in the trash, a card that went, blocks a search never
+//! finds, pages that went, another organization's card): each user is answered with
+//! what they read now and nothing else.
 
 use fvoci_model::{Block, BlockType, Container, ContainerVisibility, SearchHit, new_id};
 use serde_json::json;
@@ -10,12 +10,11 @@ use serde_json::json;
 use crate::boards::{delete_member, editor, member, new_board};
 use crate::common::{
     ApiResponse, Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID,
-    TEST_WS, TestServer, UNKNOWN_ID,
+    TEST_WS, TestServer,
 };
 use crate::content_search::{
-    found, new_card, plant_claiming, private_board, search, set_role, sorted, started, stored_card,
+    found, new_card, private_board, search, set_role, sorted, stored_card,
 };
-use crate::fake_search::FakeSearch;
 use crate::search_pages::{new_page, new_wiki};
 use crate::workspaces::another_organization;
 
@@ -170,8 +169,6 @@ async fn pages_of_wikis(th: &TestServer) -> (String, String, String, String) {
 /// Who searches, and what each is to find.
 struct World {
     guest: Client,
-    /// What the index claims, of what: the identifier and the container it names.
-    planted: Vec<(String, String)>,
     /// What the first user, the second, and the guest read.
     admin_reads: Vec<String>,
     member_reads: Vec<String>,
@@ -181,10 +178,6 @@ struct World {
 }
 
 /// Makes the world on `th`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "every way of not reading a card or a page, side by side"
-)]
 async fn world(th: &TestServer) -> World {
     let user1 = th.client.me().await.id;
     let user2 = th.client2.me().await.id;
@@ -236,7 +229,7 @@ async fn world(th: &TestServer) -> World {
         &stranger,
     )
     .await;
-    let managed_card = stored_card(store, &managed.id, "남의 카드의 환불").await;
+    stored_card(store, &managed.id, "남의 카드의 환불").await;
     // A private board the guest was invited to.
     let invited = private_board(&th.client, "Invited").await;
     th.client
@@ -258,45 +251,20 @@ async fn world(th: &TestServer) -> World {
     delete_member(&th.client, &left.id, &user2)
         .await
         .check_no_content();
-    let (teamed, teamed_card) = card_read_through_a_team(th, &user2).await;
-    let (gone, gone_card) = card_of_a_board_in_the_trash(th).await;
-    let (trashed, purged) = cards_that_went(th, &open.id).await;
-    let no_documents = blocks_without_a_document(th, &open, &open_card.id, &user1).await;
-    let (open_wiki, open_page, private_wiki, private_page) = pages_of_wikis(th).await;
-    let pages_gone = pages_that_went(th).await;
+    let (_, teamed_card) = card_read_through_a_team(th, &user2).await;
+    // Of what follows, each holds the word and is found by nobody.
+    card_of_a_board_in_the_trash(th).await;
+    cards_that_went(th, &open.id).await;
+    blocks_without_a_document(th, &open, &open_card.id, &user1).await;
+    let (_, open_page, _, private_page) = pages_of_wikis(th).await;
+    pages_that_went(th).await;
 
-    let mut planted = vec![
-        (open_card.id.clone(), open.id.clone()),
-        // Twice, and once more as of a board it is not on.
-        (open_card.id.clone(), open.id.clone()),
-        (unjoined_card.id.clone(), unjoined.id.clone()),
-        (private_card.id.clone(), private.id.clone()),
-        (private_card.id.clone(), open.id.clone()),
-        (managed_card.clone(), managed.id.clone()),
-        (managed_card.clone(), open.id.clone()),
-        (invited_card.id.clone(), invited.id.clone()),
-        (left_card.id.clone(), left.id.clone()),
-        (teamed_card.clone(), teamed),
-        (gone_card.clone(), gone),
-        (gone_card, open.id.clone()),
-        (trashed, open.id.clone()),
-        (purged, open.id.clone()),
-        (open_page.clone(), open_wiki),
-        (private_page.clone(), private_wiki),
-        (UNKNOWN_ID.to_owned(), open.id.clone()),
-        ("not-an-identifier".to_owned(), open.id.clone()),
-        ("' OR 1=1 --".to_owned(), open.id.clone()),
-    ];
-    planted.extend(no_documents.into_iter().map(|id| (id, open.id.clone())));
-    planted.extend(pages_gone);
     // Another organization's card, where the database holds more than one.
     let (theirs, _, their_board) = another_organization(th).await;
-    let their_card = stored_card(&theirs, &their_board, "남의 조직의 환불").await;
-    planted.push((their_card, open.id.clone()));
+    stored_card(&theirs, &their_board, "남의 조직의 환불").await;
 
     World {
         guest,
-        planted,
         admin_reads: sorted(&[
             &open_card.id,
             &unjoined_card.id,
@@ -359,25 +327,12 @@ fn each_found_what_they_read(world: &World, answers: &Answers) {
     let hits: Vec<SearchHit> = answers.admin.ok_json();
     let (card, board) = &world.private;
     let hit = hits.iter().find(|hit| &hit.id == card).expect("found");
-    assert_eq!(&hit.container_id, board, "the board the database says");
+    assert_eq!(
+        hit.container_id.as_ref(),
+        Some(board),
+        "the board the database says"
+    );
     assert_eq!(hit.title, "비공개 카드", "the title the database says");
-}
-
-#[tokio::test]
-async fn a_stale_index_shows_nobody_what_they_do_not_read_now() {
-    let fake = FakeSearch::start().await;
-    let th = started(&fake).await;
-    let world = world(&th).await;
-    for (id, board_id) in &world.planted {
-        plant_claiming(&th, &fake, id, board_id);
-    }
-
-    let answers = ask(&th, &world).await;
-    let asked = fake.searches().len();
-    th.teardown().await;
-
-    each_found_what_they_read(&world, &answers);
-    assert_eq!(asked, 4, "the search server was asked every time");
 }
 
 #[tokio::test]
@@ -600,17 +555,6 @@ async fn check_numbered_search(th: &TestServer, w: &NumberedWorld) {
         [w.page_with_hash_2.as_str()],
         "kind=page runs text search for #2 and returns no cards: {pages:?}"
     );
-}
-
-#[tokio::test]
-async fn hash_number_search_finds_cards_across_boards_with_isolation_via_search_server() {
-    let fake = FakeSearch::start().await;
-    let th = started(&fake).await;
-    let w = numbered_world(&th).await;
-    fvoci_server::search::tend(&th.app).await;
-
-    check_numbered_search(&th, &w).await;
-    th.teardown().await;
 }
 
 #[tokio::test]

@@ -67,6 +67,7 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("NoteGrouping", Members::AsWritten),
     ("ImportWarningCode", Members::AsWritten),
     ("SearchKind", Members::AsWritten),
+    ("HitKind", Members::AsWritten),
     ("BodyVersionCause", Members::AsWritten),
     ("KeptOutcome", Members::AsWritten),
     ("ViewType", Members::AsWritten),

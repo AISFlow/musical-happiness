@@ -2,7 +2,7 @@
 //! also ends every session of that user, confirming the address of a registration whose
 //! mail does not arrive, making a user an administrator of the instance, releasing an
 //! organization from taking no password, comparing the file storage with the records,
-//! making the search index again, and sending the yearly privacy notice now.
+//! and sending the yearly privacy notice now.
 //!
 //! It is served on the local Unix socket only, never on the TCP listener, so that being
 //! able to open the socket file is the credential. No session cookie or cross-site
@@ -81,10 +81,6 @@ fn routes() -> Router<App> {
                 super::PREFIX
             ),
             post(sso_domains::handle_release),
-        )
-        .route(
-            &format!("{}/admin/search/reindex", super::PREFIX),
-            post(handle_reindex_search),
         )
         .route(
             &format!("{}/admin/privacy-notices/send", super::PREFIX),
@@ -296,20 +292,6 @@ async fn handle_reconcile_files(State(app): State<App>, body: Bytes) -> ApiResul
     .await
 }
 
-/// Makes the index of the search server again and lists every board and wiki of every
-/// organization to be sent to it: for an index that is thought to be wrong. Answers
-/// how many were listed (`containers`); they are sent by the server's upkeep in
-/// the seconds or minutes after, and until then a search finds what was sent so far.
-/// 404 (`search_not_configured`) on a server without a search server, 503
-/// (`search_unavailable`) if the search server cannot hold the index or does not take
-/// the requests.
-async fn handle_reindex_search(State(app): State<App>) -> ApiResult {
-    let result = crate::search::reindex(&app)
-        .await
-        .map(|containers| json_response(&serde_json::json!({"containers": containers})));
-    record_operator(&app, Command::ReindexSearch, result, AuditRecorded::Pending).await
-}
-
 /// A command of the operator, with what it was about, as its line in the log names
 /// them.
 #[derive(Debug, Clone, Copy)]
@@ -331,8 +313,6 @@ enum Command<'a> {
     ReleaseSsoDomain(Option<&'a str>),
     /// Comparing the file storage with the records: the whole server.
     ReconcileFiles,
-    /// Making the search index again: the whole server.
-    ReindexSearch,
     /// Sending the yearly privacy notice: the whole server.
     SendPrivacyNotices,
 }
@@ -349,7 +329,6 @@ impl<'a> Command<'a> {
             Self::ReleaseSso(_) => "release_sso",
             Self::ReleaseSsoDomain(_) => "release_sso_domain",
             Self::ReconcileFiles => "reconcile_files",
-            Self::ReindexSearch => "reindex_search",
             Self::SendPrivacyNotices => "send_privacy_notices",
         }
     }
@@ -365,7 +344,7 @@ impl<'a> Command<'a> {
             Self::ReleaseSso(org_id) | Self::ReleaseSsoDomain(org_id) => {
                 ("", org_id.unwrap_or_default())
             }
-            Self::ReconcileFiles | Self::ReindexSearch | Self::SendPrivacyNotices => ("", ""),
+            Self::ReconcileFiles | Self::SendPrivacyNotices => ("", ""),
         }
     }
 }

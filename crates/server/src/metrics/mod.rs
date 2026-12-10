@@ -47,7 +47,7 @@ pub(crate) use objects::LooseObjects;
 pub(crate) use objects::REMOVAL_ERRORS;
 pub(crate) use ready::ReadyCheck;
 pub(crate) use requests::{ABANDONED, OTHER_METHOD, OTHER_PROBLEM, RequestMetrics, UNMATCHED};
-pub(crate) use search::{SearchAsked, SearchSent};
+pub(crate) use search::SearchAsked;
 pub(crate) use storage::{ContainerWork, Module, OpenUploads, Pool, UploadAbortReason};
 pub(crate) use websocket::Disconnect;
 

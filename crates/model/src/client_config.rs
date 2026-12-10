@@ -26,9 +26,8 @@ pub struct ClientConfig {
     /// unless the server is configured otherwise): the setting `max_import_bytes`.
     pub max_import_bytes: i64,
     /// Whether what cards and pages say can be searched (`searchWorkspaceContent`):
-    /// always, on this server. It searches its search server, or its database where none
-    /// is configured; a search server that does not answer, or cannot hold the index,
-    /// answers each search 503 (`search_unavailable`).
+    /// always, on this server, which searches its database; a search the database does
+    /// not finish in its time is answered 503 (`search_unavailable`).
     pub search_enabled: bool,
     /// How many whole days deleted items stay in the trash before housekeeping purges
     /// them (`trash_retention_days`, default 30).

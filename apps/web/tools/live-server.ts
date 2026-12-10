@@ -27,11 +27,8 @@
  * workspace) or act as the server's operator (`e2e-live/support.ts`). The
  * socket is in the system's temporary folder: a socket's path is short.
  *
- * Beside that server too runs the tests' fake search server
- * (`target/debug/examples/fake_search`, built with the examples), nine ports up, and
- * the server searches the bodies of cards and pages through it (`FVOCI_SEARCH_URL`).
- * It finds by the letters, knowing no language; a test drives it under `/_fake`
- * (`e2e-live/content-search.spec.ts`).
+ * The server searches the bodies of cards and pages in its database, as every
+ * server does (`e2e-live/content-search.spec.ts`).
  *
  * The AI assistant of that server asks the tests' fake Anthropic API
  * (`tools/fake-anthropic.ts`), on a port the system picks, with the fake's
@@ -83,10 +80,6 @@ const nextOidcPort = port + 5;
  * organizations server runs four ports up (`playwright.live.config.ts`), clear of these. */
 const smtpPort = port + 2;
 const inboxPort = port + 3;
-/** The fake search server: nine up, between the ports of the other two servers' SMTP. */
-const searchPort = port + 9;
-const fakeSearch =
-  process.env.FVOCI_FAKE_SEARCH_BIN ?? path.join(REPO_ROOT, 'target/debug/examples/fake_search');
 const fakeSmtp = path.join(REPO_ROOT, 'target/debug/examples/fake_smtp');
 const liveDatabase = path.join(REPO_ROOT, 'target/debug/examples/live_database');
 /** The key the server seals client secrets and queued mail secrets with: a test's, kept nowhere else. */
@@ -106,9 +99,6 @@ if (!existsSync(liveDatabase)) {
 }
 if (withProvider && !existsSync(fakeOidc)) {
   stop(`no fake provider at ${fakeOidc}: run \`cargo build -p fvoci-server --bins --examples\``);
-}
-if (withProvider && !existsSync(fakeSearch)) {
-  stop(`no fake search server at ${fakeSearch}: run \`cargo build -p fvoci-server --examples\``);
 }
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -226,35 +216,13 @@ async function startProvider(onPort: number, certificate: string): Promise<Child
   return provider;
 }
 
-/** Starts the fake search server, and answers its address once it listens. */
-async function startSearch(): Promise<string> {
-  const child = spawn(fakeSearch, [String(searchPort)], {
-    cwd: data,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  children.push(child);
-  return new Promise<string>((started) => {
-    const said = createInterface({ input: child.stdout });
-    said.on('line', (line) => {
-      log.write(`${line}\n`);
-      if (line.startsWith('fake-search: ')) started(line.slice('fake-search: '.length));
-    });
-    child.on('error', (error) => stop(`the fake search server could not start: ${error.message}`));
-    child.on('exit', (code) => {
-      if (!stopping) stop(`the fake search server on ${searchPort} ended (${code})`);
-    });
-  });
-}
-
 /** The certificates of both providers in one file: what the server trusts. */
 const certificates = path.join(data, 'fake-oidc.pem');
 const providers: ChildProcess[] = [];
-/** The fake search server, while it runs. */
-const children: ChildProcess[] = [];
 // Before either is started: one that does not start ends this process, and the
 // other with it.
 process.on('exit', () => {
-  for (const child of [...providers, ...children]) child.kill('SIGKILL');
+  for (const child of providers) child.kill('SIGKILL');
 });
 if (withProvider) {
   const own = [path.join(data, 'fake-oidc-1.pem'), path.join(data, 'fake-oidc-2.pem')] as const;
@@ -262,7 +230,6 @@ if (withProvider) {
   providers.push(await startProvider(nextOidcPort, own[1]));
   writeFileSync(certificates, own.map((file) => readFileSync(file, 'utf8')).join('\n'));
 }
-const searchUrl = withProvider ? await startSearch() : undefined;
 
 const smtp = spawn(fakeSmtp, [String(smtpPort), String(inboxPort)], {
   cwd: data,
@@ -299,7 +266,6 @@ const server = spawn(binary, ['--config', path.join(data, 'config.json')], {
           FVOCI_OIDC_EXTRA_CA_FILE: certificates,
         }
       : {}),
-    ...(searchUrl ? { FVOCI_SEARCH_URL: searchUrl } : {}),
   },
 });
 
@@ -336,7 +302,7 @@ database.on('exit', (code) => {
 
 const end = (): void => {
   stopping = true;
-  for (const child of [...providers, ...children]) child.kill('SIGTERM');
+  for (const child of providers) child.kill('SIGTERM');
   smtp.kill('SIGTERM');
   anthropic?.close();
   accounting?.close();

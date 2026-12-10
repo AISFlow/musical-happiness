@@ -321,12 +321,7 @@ reasons! {
     TooManyRecipients => "too_many_recipients", "Too many recipients";
     /// The workspace queued as many invitation messages within the hour as it may.
     InvitationMailLimit => "invitation_mail_limit", "Hourly invitation mail limit reached";
-    /// The search server the server is configured with cannot hold its index: bodies
-    /// are not searched (nor, on the administration socket, made again where there is no
-    /// search server).
-    SearchNotConfigured => "search_not_configured", "Search not configured";
-    /// A search was not answered in time: by the search server, or by the database
-    /// where there is none.
+    /// A search was not answered in time by the database.
     SearchUnavailable => "search_unavailable", "Search unavailable";
     /// A page would be deeper in its wiki than the organization's limit.
     PageTooDeep => "page_too_deep", "Page too deep";

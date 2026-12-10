@@ -1,6 +1,7 @@
 //! Korean as it is stored and asked for. What a text analyzes to is what every stored
-//! `tsvector` of [`fvoci_analyzer::ANALYZER_VERSION`] holds: a change to any line here
-//! is a change of the version (the crate's documentation, "Versions").
+//! `tsvector` of [`fvoci_analyzer::ANALYZER_VERSION`] holds: a change to what any text
+//! here is stored as is a change of the version (the crate's documentation, "Versions").
+//! A query may ask for more than it did, a form the index holds already, without one.
 
 use fvoci_analyzer::{analyze, analyze_query};
 use unicode_normalization::UnicodeNormalization as _;
@@ -16,7 +17,7 @@ type Golden = (
     Option<&'static str>,
 );
 
-const KOREAN: [Golden; 18] = [
+const KOREAN: [Golden; 20] = [
     (
         "보고서를 작성했습니다",
         "보고 서 -0 보고서 작성",
@@ -83,11 +84,15 @@ const KOREAN: [Golden; 18] = [
     ("긴긴밤", "밤 -0 긴긴밤", "", Some("('긴긴밤' | '밤')")),
     ("을를이가", "을 이가", "", Some("'을' & '이가'")),
     ("ㅋㅋㅋ", "", "", None),
+    // A word the dictionary does not know, read whole before a noun and in pieces it
+    // knows alone: typed alone, it asks for itself whole too.
+    ("다솜", "다 솜", "-0 다솜", Some("('다솜' | '다' & '솜')")),
+    ("다솜 문서", "다솜 문서", "", Some("'다솜' & '문서'")),
     (
         "협력사 미팅 일정",
         "협 력사 미팅 일정",
         "-0 협력",
-        Some("'협' & '력사' & '미팅' & '일정'"),
+        Some("('협력사' | '협' & '력사') & '미팅' & '일정'"),
     ),
     (
         "주간협력사 회의",
@@ -109,6 +114,31 @@ fn korean_is_stored_and_asked_for_as_it_always_was() {
         );
         assert_eq!(tsquery(text).as_deref(), query, "the query {text}");
     }
+}
+
+/// The dictionary reads a word with the words around it: a word it does not know is one
+/// word in one text and pieces it knows in another (`다솜` before `문서`, `다` and `솜`
+/// alone, as a word typed alone is read). Typed alone, it finds the texts that hold it
+/// either way (28A found `다솜` read so, and the search not finding its own text).
+#[test]
+fn a_word_the_dictionary_does_not_know_finds_the_texts_that_hold_it_either_way() {
+    for (query, text) in [
+        ("다솜", "다솜 문서"),
+        ("다솜", "다솜의 문서"),
+        ("다솜", "다솜"),
+        ("다솜 문서", "다솜의 문서"),
+        ("다솜 문서", "다솜 문서"),
+        ("다빈", "다빈의 문서"),
+        ("다빈", "다빈 님이 보낸 메일"),
+        ("해솔", "해솔 문서"),
+        ("협력사", "협력사 미팅 일정"),
+    ] {
+        assert!(finds(query, text), "{query} finds {text}");
+    }
+    assert!(
+        !finds("다솜", "문서 보고서"),
+        "and not what has neither the word nor its pieces"
+    );
 }
 
 #[test]

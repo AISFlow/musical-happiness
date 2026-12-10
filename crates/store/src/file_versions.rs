@@ -26,8 +26,6 @@ mod tests;
 
 use std::sync::atomic::Ordering;
 
-use fvoci_model::{BlockType, SearchKind};
-
 use self::diff_text::read_file_search_text;
 pub use self::diff_text::{
     FileVersionPair, FileVersionText, MAX_VERSION_SEARCH_TEXT_BYTES, VersionSearchText,
@@ -217,7 +215,7 @@ impl Store {
                 from_deleted_upload: true,
                 settlement: None,
             };
-            write(scope, container_id, stored_name, &file, bytes, kept)
+            write(scope, &file, bytes, kept)
                 .await
                 .map(VersionAdded::Written)
         })
@@ -278,7 +276,7 @@ impl Store {
                 from_deleted_upload: false,
                 settlement,
             };
-            write(scope, container_id, stored_name, &file, bytes, kept)
+            write(scope, &file, bytes, kept)
                 .await
                 .map(VersionRestored::Written)
         })
@@ -566,13 +564,11 @@ async fn seed_first_version_deltas(
     Ok(deltas)
 }
 
-/// Writes `bytes` as the new version of a held file ([`hold`]), forgets the versions past
-/// the `kept` newest, and enqueues every searchable parent block showing the file in
-/// `search_outbox` in the same transaction.
+/// Writes `bytes` as the new version of a held file ([`hold`]) and forgets the versions
+/// past the `kept` newest. Its new text marks the file for the index job
+/// (`files_search_is_stale`): the blocks that show it find it once that has run.
 async fn write(
     scope: &mut Scope<'_>,
-    container_id: &str,
-    stored_name: &str,
     file: &Head,
     bytes: NewBytes<'_>,
     kept: i64,
@@ -633,7 +629,6 @@ async fn write(
         },
     )
     .await?;
-    note_referencing_blocks(scope, container_id, stored_name).await?;
     let pruned_bytes = head::prune_old_versions(
         scope,
         &file.id,
@@ -668,71 +663,6 @@ async fn write(
         is_current: true,
         blob_id: bytes.blob_id.map(str::to_owned),
     })
-}
-
-/// Notes every live searchable block currently showing `(container_id, stored_name)`
-/// (`in_block = true`), either directly in its body or through a child attachment block,
-/// in `search_outbox` within the caller's transaction.
-async fn note_referencing_blocks(
-    scope: &mut Scope<'_>,
-    container_id: &str,
-    stored_name: &str,
-) -> Result<(), StoreError> {
-    if !scope.keeps_search_outbox() {
-        return Ok(());
-    }
-    let no_template_b = scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD);
-    let no_template_p = scope.json_is_not_true("p.fields", fvoci_model::TEMPLATE_FIELD);
-    let kinds = || {
-        SearchKind::BLOCK_KINDS
-            .iter()
-            .filter_map(|kind| kind.block_type())
-            .map(|ty| ty.as_str().to_owned())
-    };
-    let mut sql = scope.sql(
-        "SELECT b.id FROM file_refs AS r \
-         JOIN blocks AS b ON b.id = r.block_id AND b.container_id = r.container_id",
-    );
-    sql.push(&scope.same_organization(&[("b", "r")]))
-        .push(" JOIN containers AS bo ON bo.id = b.container_id")
-        .push(&scope.same_organization(&[("bo", "b")]))
-        .push_bind(" WHERE r.container_id = ", Id(container_id))
-        .push_bind(" AND r.name = ", stored_name)
-        .push_bind(" AND r.in_block = ", true)
-        .push(" AND bo.is_template = false AND bo.is_builtin = false AND ")
-        .push(&no_template_b)
-        .push(" AND b.type IN (")
-        .bind_list(kinds())
-        .push(
-            ") UNION \
-             SELECT p.id FROM file_refs AS r \
-             JOIN blocks AS att ON att.id = r.block_id AND att.container_id = r.container_id",
-        )
-        .push(&scope.same_organization(&[("att", "r")]))
-        .push(" JOIN blocks AS p ON p.id = att.parent_id AND p.container_id = att.container_id")
-        .push(&scope.same_organization(&[("p", "att")]))
-        .push(" JOIN containers AS bo ON bo.id = p.container_id")
-        .push(&scope.same_organization(&[("bo", "p")]))
-        .push_bind(" WHERE r.container_id = ", Id(container_id))
-        .push_bind(" AND r.name = ", stored_name)
-        .push_bind(" AND r.in_block = ", true)
-        .push_bind(" AND att.type = ", BlockType::Attachment.as_str())
-        .push(" AND bo.is_template = false AND bo.is_builtin = false AND ")
-        .push(&no_template_p)
-        .push(" AND p.type IN (")
-        .bind_list(kinds())
-        .push(") ORDER BY 1");
-    let block_ids: Vec<String> = scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(|row| row.id(0))
-        .collect::<Result<_, _>>()?;
-    if !block_ids.is_empty() {
-        let refs: Vec<&str> = block_ids.iter().map(String::as_str).collect();
-        crate::search_outbox::note_blocks(scope, &refs).await?;
-    }
-    Ok(())
 }
 
 /// The SQL condition that the user `users.id` uploaded a file of the board `b`, or

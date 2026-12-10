@@ -118,12 +118,12 @@ fn keys_are_read_only_as_written_and_the_others_are_named_in_a_warning() {
     }
 }
 
-/// The keys of the settings that are read in groups of their own (mail, search, editing
+/// The keys of the settings that are read in groups of their own (mail, editing
 /// together, wikis) are read, not named as unread; so are the keys the environment
 /// sets.
 #[test]
 fn the_keys_of_every_setting_are_read() {
-    let text = r#"{"smtp_host": "mail.example", "search_index": "other", "collab_workers": 2,
+    let text = r#"{"smtp_host": "mail.example", "collab_workers": 2,
         "wiki_pages": 9, "mail_per_second": 3, "feature_flags": {"a": "b"},
         "file_storage_s3": {"bucket": "b", "server_side_encryption": true}}"#;
     let env = |name: &str| (name == "FVOCI_FILE_STORAGE_S3_REGION").then(|| "r".to_owned());
@@ -589,84 +589,6 @@ fn debug_output_hides_secrets() {
     for secret in ["hunter2", "s3cr3t"] {
         assert!(!debug.contains(secret), "{secret} is in {debug}");
     }
-}
-
-/// `search_engine` is read from the file and from `FVOCI_SEARCH_ENGINE`, and the server
-/// does not start with one that is none of the two, or with a user for Meilisearch.
-/// The API key is hidden wherever the settings are shown.
-#[test]
-fn the_search_engine_is_checked_at_start_and_its_key_is_hidden() {
-    let env = |engine: &'static str, extra: &'static [(&'static str, &'static str)]| {
-        move |name: &str| {
-            extra
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned())
-                .or_else(|| match name {
-                    "FVOCI_SEARCH_ENGINE" => Some(engine.to_owned()),
-                    "FVOCI_SEARCH_URL" => Some("http://127.0.0.1:7700".to_owned()),
-                    _ => None,
-                })
-        }
-    };
-    let check = |engine, extra| {
-        Configuration::parse("{}", env(engine, extra))
-            .and_then(Configuration::check)
-            .map(|_| ())
-            .map_err(|error| format!("{error:#}"))
-    };
-    let key: &[(&str, &str)] = &[("FVOCI_SEARCH_API_KEY", "secret-meili-key")];
-    assert!(check("meilisearch", key).is_ok());
-    assert!(
-        check("meilisearch", &[]).is_ok(),
-        "a server on this machine"
-    );
-    assert!(check("opensearch", key).is_ok());
-    // Without a key, a Meilisearch is taken at a loopback address and nowhere else.
-    let remote: &[(&str, &str)] = &[("FVOCI_SEARCH_URL", "https://search.example.test")];
-    let remote_key: &[(&str, &str)] = &[
-        ("FVOCI_SEARCH_URL", "https://search.example.test"),
-        ("FVOCI_SEARCH_API_KEY", "secret-meili-key"),
-    ];
-    let error = check("meilisearch", remote).expect_err("a Meilisearch of another machine, no key");
-    assert!(error.contains("search_api_key"), "{error}");
-    assert!(error.contains("loopback"), "{error}");
-    assert!(check("meilisearch", remote_key).is_ok());
-    assert!(check("opensearch", remote).is_ok(), "as it was");
-    let file = Configuration::parse(
-        r#"{"search_engine": "meilisearch", "search_url": "http://127.0.0.1:7700"}"#,
-        no_env,
-    )
-    .expect("valid");
-    assert_eq!(file.search.search_engine, "meilisearch");
-    let config = Configuration::parse("{}", env("meilisearch", key)).expect("valid");
-    assert_eq!(
-        config.search.search_engine, "meilisearch",
-        "from the environment"
-    );
-    let debug = format!("{config:?}");
-    assert!(!debug.contains("secret-meili-key"), "{debug}");
-    for (engine, extra) in [
-        ("solr", key),
-        ("", &[]),
-        (
-            "meilisearch",
-            &[
-                ("FVOCI_SEARCH_USERNAME", "fvoci"),
-                ("FVOCI_SEARCH_PASSWORD", "secret-basic"),
-            ],
-        ),
-    ] {
-        let error = check(engine, extra).expect_err(engine);
-        assert!(error.contains("search_"), "{engine}: {error}");
-        assert!(!error.contains("secret"), "{engine}: {error}");
-    }
-    let wrong_type = Configuration::parse(r#"{"search_api_key": 12345678}"#, no_env)
-        .expect_err("a key that is no string");
-    assert!(
-        !format!("{wrong_type:#}").contains("12345678"),
-        "{wrong_type:#}"
-    );
 }
 
 /// A file of the repository, read whole.

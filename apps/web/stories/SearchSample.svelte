@@ -34,7 +34,20 @@
       containerId: 'example-wiki',
       containerKind: 'wiki',
       title: '',
+      file: 'refund-policy-2026.pdf',
       snippet: [],
+    },
+    {
+      id: 'example-paper',
+      kind: 'paper',
+      title: 'Morphemes in retrieval · 형태소와 검색',
+      page: 7,
+      paper: { davNodeId: 'example-file' },
+      snippet: [
+        { text: 'a ', matched: false },
+        { text: 'refund', matched: true },
+        { text: ' of attention, 형태소 단위로', matched: false },
+      ],
     },
     {
       id: 'example-unknown',
@@ -93,7 +106,8 @@
 <SearchDialog
   bind:open
   {session}
-  containerOf={(hit: SearchHit) => NAMES[hit.containerId] ?? ''}
+  containerOf={(hit: SearchHit) =>
+    hit.kind === 'paper' ? 'Paper library' : (NAMES[hit.containerId] ?? '')}
   hrefOf={(hit: SearchHit) => `#${hit.kind}-${hit.id}`}
   onGo={() => undefined}
   returnTo={() => undefined}

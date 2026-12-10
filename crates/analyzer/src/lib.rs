@@ -98,7 +98,8 @@ use std::sync::LazyLock;
 
 use lexeme::Lexeme;
 pub use lexeme::{Analysis, Lexemes};
-pub use query::Query;
+use query::Clause;
+pub use query::{Query, RANK_LEXEMES};
 use text::Run;
 use token::Token;
 
@@ -138,7 +139,7 @@ pub fn load() {
 /// Never: see [`load`].
 pub fn analyze(text: &str) -> Analysis {
     let mut added = Vec::new();
-    let tokens = tokens(&text::normalize(text), Some(&mut added));
+    let tokens = tokens(&text::normalize(text), &mut added);
     let mut analysis = Analysis::default();
     for token in &tokens {
         token.write(&mut analysis.best);
@@ -156,15 +157,24 @@ pub fn analyze(text: &str) -> Analysis {
 /// it has no letter or decimal digit of a script other than Hangul, and of its Korean
 /// the dictionary keeps no morpheme (`ㅋㅋㅋ`, `그리고`). Marks, symbols, emoji and
 /// spaces are never searched for. Particles and endings on a word go, but one typed
-/// alone may be read as a word (`을를이가` asks for `을` and `이가`).
+/// alone may be read as a word (`을를이가` asks for `을` and `이가`). What was typed is
+/// cut before it is made uniform, so that a paste of any length costs as much as one
+/// of a few thousand characters.
 ///
 /// # Panics
 ///
 /// Never: see [`load`].
 pub fn analyze_query(text: &str) -> Option<Query> {
-    let text = text::normalize(text);
+    // Cut first, then made uniform: what is past the bound costs nothing.
+    let (typed, typed_cut) = query::typed_within_bound(text);
+    let text = text::normalize(typed);
     let (within, cut) = query::within_bound(&text);
-    Query::new(tokens(within, None), cut)
+    let cut = if typed_cut == query::Typed::Cut {
+        typed_cut
+    } else {
+        cut
+    };
+    Query::of_clauses(clauses(within), cut)
 }
 
 /// Counts `n` non-allocating work steps for linearity tests when `test-util` is enabled;
@@ -205,18 +215,35 @@ pub fn count_steps_during<T>(run: impl FnOnce() -> T) -> (u64, T) {
 }
 
 /// The tokens of `text`, made uniform ([`text::normalize`]), in order, Korean of its
-/// best reading; with `added`, the nouns the next reading adds to it.
-fn tokens(text: &str, mut added: Option<&mut Vec<Lexeme>>) -> Vec<Token> {
+/// best reading, and the nouns the next reading adds to it (`added`): for the index.
+fn tokens(text: &str, added: &mut Vec<Lexeme>) -> Vec<Token> {
     let mut tokens = Vec::new();
     for run in text::runs(text) {
         match run {
             Run::Korean { span, after } => {
-                korean::tokens(span, after, &mut tokens, added.as_deref_mut());
+                korean::tokens(span, after, &mut tokens, Some(&mut *added));
             }
             Run::Other(run) => tokens.extend(words::token(run)),
         }
     }
     tokens
+}
+
+/// The clauses a query asks for of `text`, made uniform, in order: Korean of its best
+/// reading, a word at a time ([`korean::clauses`]), every other token a term.
+fn clauses(text: &str) -> Vec<Clause> {
+    let mut clauses = Vec::new();
+    for run in text::runs(text) {
+        match run {
+            Run::Korean { span, after } => korean::clauses(span, after, &mut clauses),
+            Run::Other(run) => clauses.extend(
+                words::token(run)
+                    .into_iter()
+                    .flat_map(|token| Clause::of_word(vec![token], None)),
+            ),
+        }
+    }
+    clauses
 }
 
 #[cfg(test)]

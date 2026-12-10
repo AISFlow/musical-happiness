@@ -2,13 +2,10 @@
 //! it, at the top where the page it was below is gone, and held to the wiki's limits.
 
 use fvoci_model::{BlockError, ContainerKind, PageLimits, PageMove, new_id};
-use fvoci_store::{Paging, SearchTarget, Store};
+use fvoci_store::{Paging, Store};
 
 use crate::common;
 use crate::pages::{below, page, refusal, stored};
-
-/// Later than any change a test notes.
-const LATER: i64 = i64::MAX;
 
 const ROOMY: PageLimits = PageLimits {
     depth: 10,
@@ -238,36 +235,33 @@ async fn a_page_comes_back_only_within_the_limits_of_the_wiki_as_it_is_now() {
     test.teardown().await;
 }
 
+/// A page that goes to the trash takes its row of the search, and the rows of the pages
+/// below it, with it; they come back with it.
 #[tokio::test]
-async fn pages_that_come_back_are_noted_for_the_search_server() {
+async fn pages_leave_the_search_with_the_trash_and_come_back_to_it() {
     let test = common::setup().await;
     let store = &test.store;
-    store.keep_search_outbox();
     let user_id = common::user(store, "user").await;
     let workspace_id = common::workspace_of(store, &[&user_id]).await;
     let wiki = stored(store, &workspace_id, &user_id, ContainerKind::Wiki).await;
     let a = page(store, &wiki, "", None).await;
     let b = page(store, &wiki, &a, None).await;
+    let rows = async || {
+        store
+            .system()
+            .texts_unchecked("SELECT block_id::text FROM search_blocks ORDER BY 1")
+            .await
+            .expect("the rows are read")
+    };
+    let mut both = vec![a.clone(), b.clone()];
+    both.sort();
+    assert_eq!(rows().await, both);
     store.delete_block(&a, &user_id).await.expect("deleted");
-    for change in store.due_search_changes(LATER, 100).await.expect("due") {
-        store.settle_search_change(&change).await.expect("settled");
-    }
+    assert_eq!(rows().await, Vec::<String>::new());
 
     restore(store, &wiki.id, &a, &user_id).await;
-    let mut noted: Vec<(SearchTarget, String)> = store
-        .due_search_changes(LATER, 100)
-        .await
-        .expect("due")
-        .into_iter()
-        .map(|change| (change.target, change.id))
-        .collect();
-    noted.sort_by(|one, other| one.1.cmp(&other.1));
-    let mut expected = vec![
-        (SearchTarget::Block, a.clone()),
-        (SearchTarget::Block, b.clone()),
-    ];
-    expected.sort_by(|one, other| one.1.cmp(&other.1));
-    assert_eq!(noted, expected);
+    crate::attachment_search::index(store).await;
+    assert_eq!(rows().await, both);
     test.teardown().await;
 }
 

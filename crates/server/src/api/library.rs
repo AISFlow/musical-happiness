@@ -52,6 +52,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_ingest_paper_identifier))
         .routes(routes!(handle_list_paper_backlinks))
         .merge(citations::routes())
+        .merge(super::library_sync::workspace_routes())
 }
 
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
@@ -222,8 +223,15 @@ async fn handle_batch_update_library_visibility(
 /// Search visible library papers and indexed pages
 ///
 /// Searches Korean and multilingual page-level text and bibliographic metadata using
-/// PostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and
-/// original NFC snippets mapped by character offsets.
+/// PostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at
+/// most 32 lexemes of the query, taken in no order of relevance) with `pg_trgm` fallback
+/// (for three letters or digits in a row), returning page numbers and original NFC
+/// snippets mapped by character offsets. Where more matched than are ranked, or the
+/// query was cut, `queryCut` says so. A search is one of the caller's allowance of
+/// searches (429, `Retry-After`, once it is spent), takes one of the turns of the
+/// server's searches of the database, and is answered within three seconds or not at all
+/// (503 with the reason `search_unavailable`), its waits for a turn and a connection
+/// included.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/library/search",
