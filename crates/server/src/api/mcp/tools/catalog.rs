@@ -186,7 +186,8 @@ impl Tool {
                 "What citation keys (as [@key] is written in a wiki page or a card) name for the \
                  caller in the workspace: the library item's title, authors, year, venue and DOI, \
                  or null where the caller sees no item of that key. A paper shared with the \
-                 workspace comes before the caller's own private one; keys ignore case."
+                 workspace comes before the caller's own private one, which is then given as \
+                 shadowedOwn; keys ignore case."
             }
             Self::PaperExportBibliography => {
                 "The caller's library items as BibTeX or RIS text: those the given citation keys \

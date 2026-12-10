@@ -63,7 +63,10 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ("ImportBibliographyResponse", Members::All),
     ("CreateCitationRequest", Members::Only(&[])),
     ("PaperCitationView", Members::All),
-    ("CitekeyResolution", Members::All),
+    (
+        "CitekeyResolution",
+        Members::AllBut(&["item", "shadowedOwn"]),
+    ),
     ("CitekeyResolutionResponse", Members::All),
     (
         "PaperBacklinkView",

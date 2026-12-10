@@ -10,7 +10,9 @@
 //! naming it whatever is shared after. A reader's own private paper is named by its key
 //! only where no shared one has it: a citation its owner wrote of it comes to name a paper
 //! shared there later under that key, for its owner as for everyone who reads it, since a
-//! share that compared its key with another member's private ones would tell of them.
+//! share that compared its key with another member's private ones would tell of them. Its
+//! owner, and no one else, is told so ([`Store::shadowed_own_citekeys`]): the answer of
+//! a key names their own item beside the shared one, and its preview says so.
 //!
 //! An item keeps the key it has: a later write that brings none, or one that is no key,
 //! leaves it, so that `[@key]` written in a page goes on naming it however its metadata
@@ -337,6 +339,62 @@ impl Store {
                 .push(
                     ")) ORDER BY lower(li.citekey), (li.visibility = 'workspace') DESC, \
                        li.created_at, li.owner_id, li.library_id, li.item_key",
+                );
+            scope
+                .fetch_all(sql)
+                .await?
+                .iter()
+                .map(decode_visible_item_row)
+                .collect()
+        })
+        .await
+    }
+
+    /// The reader's own private items of `keys` that a paper shared into `workspace_id`
+    /// has the key of too, one a key by its fold: the key names that paper, there and for
+    /// them, and they are to be told. Only the reader's own items are asked about.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::resolve_citekeys`].
+    pub async fn shadowed_own_citekeys(
+        &self,
+        reader_id: &str,
+        workspace_id: &str,
+        keys: &[Citekey],
+    ) -> Result<Vec<VisibleLibraryItemRow>, StoreError> {
+        let mut folded: Vec<String> = keys.iter().map(Citekey::folded).collect();
+        folded.sort_unstable();
+        folded.dedup();
+        if folded.len() > MAX_RESOLVED_KEYS {
+            return Err(StoreError::InvalidInput(
+                "at most 200 citation keys are resolved at once",
+            ));
+        }
+        if folded.is_empty() {
+            return Ok(Vec::new());
+        }
+        let select = VISIBLE_SELECT
+            .strip_prefix("SELECT ")
+            .unwrap_or(VISIBLE_SELECT);
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT DISTINCT ON (lower(li.citekey)) ");
+            sql.push(select)
+                .push_bind(
+                    "WHERE li.visibility = 'owner' AND li.owner_id = ",
+                    Id(reader_id),
+                )
+                .push(" AND lower(li.citekey) IN (")
+                .bind_list(folded.iter().map(String::as_str))
+                .push_bind(
+                    ") AND EXISTS (SELECT 1 FROM library_items AS s \
+                     WHERE s.org_id = li.org_id AND s.visibility = 'workspace' \
+                     AND s.citekey IS NOT NULL AND s.workspace_id = ",
+                    Id(workspace_id),
+                )
+                .push(
+                    " AND lower(s.citekey) = lower(li.citekey)) \
+                     ORDER BY lower(li.citekey), li.created_at, li.library_id, li.item_key",
                 );
             scope
                 .fetch_all(sql)
