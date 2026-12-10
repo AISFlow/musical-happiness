@@ -829,6 +829,8 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         // 10k-paper GIN index EXPLAIN benchmark analyzes seeded tables and inspects inner plan as owner.
         "store/tests/store/paper_rag.rs",
         "store/tests/store/postgres_catalog_security.rs",
+        // The index job's stale groups: the seeded rows analyzed, as autovacuum would.
+        "store/tests/store/search_index.rs",
         "store/tests/store/setup.rs",
         "store/tests/store/table_owner.rs",
         "store/tests/store/tenancy_sources.rs",
