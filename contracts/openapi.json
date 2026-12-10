@@ -38108,7 +38108,7 @@
     },
     "/api/v1/users/me/personal-data/export": {
       "get": {
-        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live\nwikis Markdown, personal time/study records JSON, and owner-only personal Diary\nMarkdown entries). Requires recent password confirmation (`confirmPassword`) or a\nfresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with\nreason `personal_export_rate_limited`).",
+        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`; of what the caller may read now, live:\nboards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule\nJSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records\nJSON; and owner-only personal Diary Markdown entries). Requires recent password\nconfirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,\nand is rate-limited per user (429 with reason `personal_export_rate_limited`).",
         "operationId": "exportMyPersonalData",
         "responses": {
           "200": {

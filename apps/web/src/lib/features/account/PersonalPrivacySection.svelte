@@ -217,6 +217,11 @@
       </Button>
     {/if}
   </div>
+  {#if exportPersonalArchive}
+    <p class="text-xs text-muted-foreground" data-testid="export-personal-archive-contents">
+      {m.account_privacy_archive_contents()}
+    </p>
+  {/if}
 
   {#if needStepUp && confirmPassword}
     <form

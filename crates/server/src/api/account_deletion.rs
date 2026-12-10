@@ -173,11 +173,12 @@ async fn handle_cancel_account_deletion(
 /// Download own portable personal data archive (PIPA Article 35)
 ///
 /// Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
-/// bounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live
-/// wikis Markdown, personal time/study records JSON, and owner-only personal Diary
-/// Markdown entries). Requires recent password confirmation (`confirmPassword`) or a
-/// fresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with
-/// reason `personal_export_rate_limited`).
+/// bounded memory (`profile/personal-data.json`; of what the caller may read now, live:
+/// boards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule
+/// JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
+/// JSON; and owner-only personal Diary Markdown entries). Requires recent password
+/// confirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,
+/// and is rate-limited per user (429 with reason `personal_export_rate_limited`).
 #[utoipa::path(
     get,
     path = "/users/me/personal-data/export",

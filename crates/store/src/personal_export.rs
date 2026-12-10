@@ -1,6 +1,8 @@
 //! Bounded keyset-paginated organization-scoped reads powering PIPA Art. 35
 //! self-service portable data export (`GET /users/me/personal-data/export`).
 
+mod trip_expenses;
+
 use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 

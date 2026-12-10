@@ -5281,6 +5281,7 @@
   "shell_trash_name_conflict": "An item with the same name already exists in that folder.",
   "shell_trash_files_below": "{count} items inside",
   "account_privacy_archive_button": "Download my data (.zip)",
+  "account_privacy_archive_contents": "The archive holds your profile; the boards, wikis, journals, courses and trips you can read now; your own time and study records; and your personal diary. Items in the Trash are not included.",
   "account_privacy_archive_done": "Downloaded your data archive (.zip).",
   "account_privacy_archive_rate_limited": "Too many archive downloads. Please try again later.",
   "account_privacy_step_up_hint": "Confirm your password to download your full data archive.",

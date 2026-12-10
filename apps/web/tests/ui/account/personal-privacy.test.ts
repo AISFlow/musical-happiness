@@ -117,6 +117,26 @@ describe('PersonalPrivacySection', () => {
     expect(createUrl).toHaveBeenCalledOnce();
     expect(clickSpy).toHaveBeenCalledOnce();
   });
+
+  it('says what the archive holds beside its button, and nothing where there is none', () => {
+    const props = {
+      me: SAMPLE_ME,
+      locale: 'en' as const,
+      timeZone: 'UTC',
+      exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
+      readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+    };
+    const archived = render(PersonalPrivacySection, {
+      props: { ...props, exportPersonalArchive: () => Promise.resolve(new Blob()) },
+    });
+    expect(screen.getByTestId('export-personal-archive-contents')).toHaveTextContent(
+      'the boards, wikis, journals, courses and trips you can read now',
+    );
+    archived.unmount();
+
+    render(PersonalPrivacySection, { props });
+    expect(screen.queryByTestId('export-personal-archive-contents')).toBeNull();
+  });
 });
 
 describe('PersonalPrivacySection asked for by name', () => {

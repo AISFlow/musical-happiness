@@ -108,6 +108,26 @@ fn entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> {
         .collect()
 }
 
+/// The start of the file name of a journal entry recorded at `recorded_at`: its day and
+/// minute in UTC (`2026-12-08-0930`), or `entry` for a moment no calendar has. The
+/// member's own download names a journal's entries the same way.
+pub(in crate::app) fn recorded_stamp(recorded_at: i64) -> String {
+    jiff::Timestamp::from_millisecond(recorded_at).map_or_else(
+        |_| "entry".to_owned(),
+        |ts| {
+            let dt = jiff::tz::TimeZone::UTC.to_datetime(ts);
+            format!(
+                "{:04}-{:02}-{:02}-{:02}{:02}",
+                dt.year(),
+                dt.month(),
+                dt.day(),
+                dt.hour(),
+                dt.minute()
+            )
+        },
+    )
+}
+
 /// A journal's entries in `entries/`, ordered chronologically by `(recordedAt, id)`.
 fn journal_entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> {
     let mut items: Vec<(i64, &Block)> = blocks
@@ -126,20 +146,7 @@ fn journal_entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> 
     items
         .into_iter()
         .map(|(recorded_at, entry)| {
-            let stamp = jiff::Timestamp::from_millisecond(recorded_at).map_or_else(
-                |_| "entry".to_owned(),
-                |ts| {
-                    let dt = jiff::tz::TimeZone::UTC.to_datetime(ts);
-                    format!(
-                        "{:04}-{:02}-{:02}-{:02}{:02}",
-                        dt.year(),
-                        dt.month(),
-                        dt.day(),
-                        dt.hour(),
-                        dt.minute()
-                    )
-                },
-            );
+            let stamp = recorded_stamp(recorded_at);
             let title_part = name_of(&entry.title, "entry");
             let stem = if entry.title.trim().is_empty() {
                 stamp.clone()

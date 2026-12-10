@@ -17,11 +17,11 @@ use crate::Store;
 use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
 
-const EXPENSE_COLUMNS: &str = "id, container_id, expense_date, category, title, \
+pub(crate) const EXPENSE_COLUMNS: &str = "id, container_id, expense_date, category, title, \
     paid_by_traveler_id, amount_minor, currency, split_mode, notes, file_ids_json, \
     created_at, updated_at";
 
-struct ExpenseRow(TripExpense);
+pub(crate) struct ExpenseRow(pub(crate) TripExpense);
 
 impl FromRow for ExpenseRow {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
@@ -55,9 +55,9 @@ impl FromRow for ExpenseRow {
     }
 }
 
-struct SplitRow {
-    expense_id: String,
-    split: TripExpenseSplit,
+pub(crate) struct SplitRow {
+    pub(crate) expense_id: String,
+    pub(crate) split: TripExpenseSplit,
 }
 
 impl FromRow for SplitRow {
