@@ -16,7 +16,7 @@ use fvoci_model::{
 /// with the same 16 hexadecimal digits, drawn from the operating system's random number
 /// generator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Fence(u64);
+pub(crate) struct Fence(pub(crate) u64);
 
 impl Fence {
     /// A fence of its own for a request.
@@ -25,7 +25,7 @@ impl Fence {
     ///
     /// Panics if the operating system cannot supply random bytes, as a secret of the
     /// server does (`auth::secret::new_secret`): there is nothing to fall back on.
-    fn drawn() -> Self {
+    pub(crate) fn drawn() -> Self {
         Self(getrandom::u64().expect("the operating system supplies random bytes"))
     }
 

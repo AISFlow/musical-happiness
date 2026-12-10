@@ -30,6 +30,7 @@
 
   import type { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { workspaceAiKeysLabel } from '$lib/keys.ts';
   import {
     opensSearch,
     searchKeysLabel,
@@ -51,6 +52,7 @@
   import { Opener } from '$lib/focus.ts';
   import type { Container } from '$lib/logic/wire.ts';
   import { isOwnSpace } from '$lib/state/backend.ts';
+  import { offersAssistant } from '$lib/state/assistant.ts';
   import type { Favorite } from '$lib/state/favorite-types.ts';
   import { isGuest } from '$lib/state/people.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
@@ -70,9 +72,11 @@
     router: Router;
     /** Optional chunk override for intent-prefetch tests. */
     dialogChunk?: Pick<LazyChunk<unknown>, 'load'> | undefined;
+    /** Opens workspace-wide AI Q&A from the command palette, optionally seeded with the typed query. */
+    onAskAi?: ((query?: string) => void) | undefined;
   }
 
-  let { workspace, router, dialogChunk = searchDialogBodyChunk }: Props = $props();
+  let { workspace, router, dialogChunk = searchDialogBodyChunk, onAskAi }: Props = $props();
 
   let open = $state(false);
   let session = $state.raw<SearchSession | undefined>(undefined);
@@ -89,6 +93,7 @@
   });
 
   const keys = searchKeysLabel();
+  const aiKeys = workspaceAiKeysLabel();
 
   const favorites = $derived(workspaceFavorites(workspace));
   /** What the reader opened last here, read each time the search opens. */
@@ -322,6 +327,22 @@
     return '';
   }
 
+  const canAskAi = $derived(
+    onAskAi !== undefined &&
+      offersAssistant(workspace.info) &&
+      workspace.backend.assistant?.askWorkspace !== undefined,
+  );
+
+  function askAi(query: string): void {
+    if (!onAskAi) return;
+    dialog?.leaving();
+    endSession();
+    open = false;
+    void tick().then(() => {
+      onAskAi(query);
+    });
+  }
+
   function warmSearch(): void {
     if (workspace.entered !== 'ready' || !workspace.info?.id) return;
     dialogChunk.load();
@@ -375,5 +396,7 @@
     {places}
     placesPending={boards.pending && session.chip === 'all'}
     {placeIcon}
+    onAskAi={canAskAi ? askAi : undefined}
+    aiKeys={canAskAi ? aiKeys : undefined}
   />
 {/if}

@@ -36,6 +36,8 @@ export interface BlockHit {
   title: string;
   /** A card's number on its board; none for a page. */
   number?: number;
+  /** Project unique card key (`LAB-42`) when the card's board configures `cardIdPrefix`. */
+  cardKey?: string;
   /** The name of the file it shows whose name or text matched; none where its own text did. */
   file?: string;
   /**

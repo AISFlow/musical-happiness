@@ -42,6 +42,7 @@
   let { hit, id, href, container, locale, active, onGo, onPoint }: Props = $props();
 
   const number = $derived(hit.kind === 'paper' ? undefined : hit.number);
+  const cardKey = $derived(hit.kind === 'paper' ? undefined : hit.cardKey);
   const file = $derived(hit.kind === 'paper' ? undefined : hit.file);
   const page = $derived(hit.kind === 'paper' ? hit.page : undefined);
 
@@ -118,7 +119,7 @@
                   ? m.search_hit_entry()
                   : m.search_hit_card()}
       </span>
-      <CardNumber {number} class="self-center text-xs" />
+      <CardNumber {number} {cardKey} class="self-center text-xs" />
       <span class="min-w-0 truncate font-medium" data-hit-title>{title}</span>
       {#if page !== undefined}
         <span class="chip" data-hit-page>{m.search_paper_page({ page })}</span>

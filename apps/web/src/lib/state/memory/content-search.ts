@@ -22,7 +22,7 @@
  * There are no papers here: a search of the papers finds nothing.
  */
 import { plainText } from '../../editor/body-text.ts';
-import { hashCardNumberOf } from '../../logic/card-numbers.ts';
+import { formatCardKey, hashCardNumberOf, parseCardKeyQuery } from '../../logic/card-numbers.ts';
 import { BackendError, problemOf } from '../backend.ts';
 import {
   asksForCards,
@@ -147,7 +147,10 @@ export class MemoryContentSearch implements ContentSearch {
     const kind = kindAsked(ask);
     const scope = ask.scope ?? 'all';
     if (scope === 'papers') return [];
-    const cardNumber = asksForCards(ask) && scope !== 'files' ? hashCardNumberOf(query) : undefined;
+    const byNumber = asksForCards(ask) && scope !== 'files';
+    const keyQuery = byNumber ? parseCardKeyQuery(query) : undefined;
+    if (keyQuery !== undefined) return this.#findByCardKey(workspaceId, keyQuery, limit);
+    const cardNumber = byNumber ? hashCardNumberOf(query) : undefined;
     if (cardNumber !== undefined) {
       const hits: { hit: SearchHit; updatedAt: number }[] = [];
       for (const board of world.containers.values()) {
@@ -155,6 +158,7 @@ export class MemoryContentSearch implements ContentSearch {
         if (!reads(world, this.#userId, board.id)) continue;
         for (const block of world.blocksOf(board.id)) {
           if (this.#kindOf(block) !== 'card' || block.number !== cardNumber) continue;
+          const cardKey = formatCardKey(board.cardIdPrefix, cardNumber);
           hits.push({
             hit: {
               id: block.id,
@@ -164,6 +168,7 @@ export class MemoryContentSearch implements ContentSearch {
               containerTitle: board.title,
               title: block.title,
               number: cardNumber,
+              ...(cardKey ? { cardKey } : {}),
               snippet: [],
             },
             updatedAt: block.updatedAt,
@@ -208,6 +213,9 @@ export class MemoryContentSearch implements ContentSearch {
             containerTitle: board.title,
             title: block.title,
             ...(found === 'card' && block.number !== undefined ? { number: block.number } : {}),
+            ...(found === 'card' && formatCardKey(board.cardIdPrefix, block.number)
+              ? { cardKey: formatCardKey(board.cardIdPrefix, block.number) }
+              : {}),
             ...(file === undefined ? {} : { file }),
             snippet: snippetOf(text, words),
           },
@@ -237,6 +245,48 @@ export class MemoryContentSearch implements ContentSearch {
       }
     }
     return names;
+  }
+
+  /** Matches cards on boards whose `cardIdPrefix` equals `keyQuery.prefix`. */
+  #findByCardKey(
+    workspaceId: string,
+    keyQuery: { prefix: string; number?: number },
+    limit: number,
+  ): SearchHit[] {
+    const world = this.#world;
+    const hits: { hit: SearchHit; updatedAt: number }[] = [];
+    for (const board of world.containers.values()) {
+      if (board.workspaceId !== workspaceId || board.isTemplate) continue;
+      if (board.cardIdPrefix?.toUpperCase() !== keyQuery.prefix) continue;
+      if (!reads(world, this.#userId, board.id)) continue;
+      for (const block of world.blocksOf(board.id)) {
+        if (this.#kindOf(block) !== 'card' || block.number === undefined) continue;
+        if (keyQuery.number !== undefined && block.number !== keyQuery.number) continue;
+        const cardKey = formatCardKey(board.cardIdPrefix, block.number);
+        hits.push({
+          hit: {
+            id: block.id,
+            kind: 'card',
+            containerId: board.id,
+            containerKind: board.kind,
+            containerTitle: board.title,
+            title: block.title,
+            number: block.number,
+            ...(cardKey ? { cardKey } : {}),
+            snippet: [],
+          },
+          updatedAt: block.updatedAt,
+        });
+      }
+    }
+    return hits
+      .sort(
+        (first, second) =>
+          (first.hit.number ?? 0) - (second.hit.number ?? 0) ||
+          first.hit.id.localeCompare(second.hit.id),
+      )
+      .slice(0, limit)
+      .map(({ hit }) => hit);
   }
 
   /** What a block is found as: none for what is no card or page, or a card that is a template. */

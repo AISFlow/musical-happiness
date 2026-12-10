@@ -68,7 +68,13 @@ pub(crate) struct Recorded {
 struct State {
     recorded: Mutex<Vec<Recorded>>,
     mode: Mutex<Mode>,
+    answer: Mutex<Option<String>>,
     rejected_keys: Mutex<Vec<String>>,
+    /// A message whose request holds this text falls silent ([`Mode::Stall`]), whatever
+    /// the mode.
+    stall_on: Mutex<Option<String>>,
+    /// A message whose request holds this text is answered only after this long.
+    slow_on: Mutex<Option<(String, std::time::Duration)>>,
     /// How many silent answers ([`Mode::Stall`]) were let go: their connection closed.
     stalls_ended: AtomicUsize,
 }
@@ -135,6 +141,11 @@ impl FakeAnthropic {
         *self.state.mode.lock().expect("the fake's lock") = mode;
     }
 
+    /// Overrides the streamed answer text for subsequent `Mode::Answer` calls.
+    pub(crate) fn set_answer(&self, text: impl Into<String>) {
+        *self.state.answer.lock().expect("the fake's lock") = Some(text.into());
+    }
+
     /// Refuses `key` from now on, as the API refuses a key it does not know.
     pub(crate) fn reject_key(&self, key: &str) {
         self.state
@@ -142,6 +153,18 @@ impl FakeAnthropic {
             .lock()
             .expect("the fake's lock")
             .push(key.to_owned());
+    }
+
+    /// Falls silent ([`Mode::Stall`]) on every message whose request holds `marker`, and
+    /// answers the others as the mode says.
+    pub(crate) fn stall_when_asked(&self, marker: &str) {
+        *self.state.stall_on.lock().expect("the fake's lock") = Some(marker.to_owned());
+    }
+
+    /// Answers every message whose request holds `marker` as the mode says, but only
+    /// after `delay`: a card that is still being answered when its request is given up.
+    pub(crate) fn answer_slowly_when_asked(&self, marker: &str, delay: std::time::Duration) {
+        *self.state.slow_on.lock().expect("the fake's lock") = Some((marker.to_owned(), delay));
     }
 
     /// How many silent answers ([`Mode::Stall`]) ended: the assistant closed their
@@ -204,11 +227,22 @@ async fn answer(
     if method != Method::POST || path != "/v1/messages" {
         return error(404, "not_found_error");
     }
+    let stall_on = state.stall_on.lock().expect("the fake's lock").clone();
+    if stall_on.is_some_and(|marker| String::from_utf8_lossy(&body).contains(&marker)) {
+        return stalled(&state);
+    }
+    let slow_on = state.slow_on.lock().expect("the fake's lock").clone();
+    if let Some((marker, delay)) = slow_on
+        && String::from_utf8_lossy(&body).contains(&marker)
+    {
+        tokio::time::sleep(delay).await;
+    }
     let mode = *state.mode.lock().expect("the fake's lock");
+    let custom = state.answer.lock().expect("the fake's lock").clone();
     match mode {
         Mode::Status(status) => error(status, "api_error"),
         Mode::Stall => stalled(&state),
-        Mode::Answer | Mode::Refuse | Mode::BreakOff | Mode::Cut => stream(mode),
+        Mode::Answer | Mode::Refuse | Mode::BreakOff | Mode::Cut => stream(mode, custom.as_deref()),
     }
 }
 
@@ -281,16 +315,22 @@ fn beginning() -> Vec<Bytes> {
 }
 
 /// The events of an answer, each a chunk of its own.
-fn stream(mode: Mode) -> Response {
+fn stream(mode: Mode, custom: Option<&str>) -> Response {
     let mut events = beginning();
-    events.push(delta(DELTAS[0]));
+    let (first, second) = match custom {
+        Some(text) => (text, ""),
+        None => (DELTAS[0], DELTAS[1]),
+    };
+    events.push(delta(first));
     if mode == Mode::BreakOff {
         events.push(event(
             "error",
             &json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}),
         ));
     } else {
-        events.push(delta(DELTAS[1]));
+        if !second.is_empty() {
+            events.push(delta(second));
+        }
         let stop_reason = match mode {
             Mode::Refuse => "refusal",
             Mode::Cut => "max_tokens",

@@ -302,43 +302,7 @@ mod tests {
     }
 
     fn doc_with_attachment(body: &str, name: &str, extracted: &str) -> SearchDocument {
-        let mut text = body.to_owned();
-        let body_end = text.len();
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        let start = text.len();
-        text.push('[');
-        text.push_str(name);
-        text.push(']');
-        let content_start = if extracted.is_empty() {
-            text.len()
-        } else {
-            text.push(' ');
-            let at = text.len();
-            text.push_str(extracted);
-            at
-        };
-        let end = text.len();
-        SearchDocument {
-            id: "c1".to_owned(),
-            org_id: "o1".to_owned(),
-            workspace_id: "w1".to_owned(),
-            container_id: "b1".to_owned(),
-            container_kind: fvoci_model::ContainerKind::Board,
-            container_title: "Board".to_owned(),
-            kind: fvoci_model::SearchKind::Card,
-            title: "카드".to_owned(),
-            text,
-            body_end,
-            attachments: vec![SearchAttachmentRange {
-                name: name.to_owned(),
-                start,
-                content_start,
-                end,
-            }],
-            number: Some(1),
-        }
+        doc_with_attachments(body, &[(name, extracted)])
     }
 
     #[test]
@@ -369,5 +333,50 @@ mod tests {
             shown(&parts),
             [("[연간", false), ("예산안", true), (".pdf]", false)]
         );
+    }
+
+    fn doc_with_attachments(body: &str, items: &[(&str, &str)]) -> SearchDocument {
+        let mut text = body.to_owned();
+        let body_end = text.len();
+        let mut attachments = Vec::with_capacity(items.len());
+        for &(name, extracted) in items {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            let start = text.len();
+            text.push('[');
+            text.push_str(name);
+            text.push(']');
+            let content_start = if extracted.is_empty() {
+                text.len()
+            } else {
+                text.push(' ');
+                let at = text.len();
+                text.push_str(extracted);
+                at
+            };
+            let end = text.len();
+            attachments.push(SearchAttachmentRange {
+                name: name.to_owned(),
+                start,
+                content_start,
+                end,
+            });
+        }
+        SearchDocument {
+            id: "c1".to_owned(),
+            org_id: "o1".to_owned(),
+            workspace_id: "w1".to_owned(),
+            container_id: "b1".to_owned(),
+            container_kind: fvoci_model::ContainerKind::Board,
+            container_title: "Board".to_owned(),
+            kind: fvoci_model::SearchKind::Card,
+            title: "카드".to_owned(),
+            text,
+            body_end,
+            attachments,
+            number: Some(1),
+            card_id_prefix: None,
+        }
     }
 }

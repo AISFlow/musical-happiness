@@ -20,6 +20,15 @@ export const FAKE_ANTHROPIC_KEY = 'sk-ant-live-fake-operator-key-0123456789';
 /** The pieces of every non-quiz answer, in order. */
 export const FAKE_ANSWER = ['- [ ] 배포 ', '준비'] as const;
 
+/** The pieces of a workspace Q&A cited answer. */
+export const FAKE_QA_ANSWER = [
+  '스테이징 배포는 **5월 14일**에 진행됩니다 [1].',
+  '\n\n관련 세부 점검 항목은 근거 문서를 확인하세요 [1].',
+] as const;
+
+/** The pieces of a board text property autofill answer. */
+export const FAKE_AUTOFILL_TEXT_ANSWER = ['AI 요약: ', '배포 준비 완료'] as const;
+
 /** The pieces of every self-check quiz answer, in order. */
 export const FAKE_QUIZ_ANSWER = [
   '<details>\n<summary>Q1. 핵심 소유권 규칙은 무엇인가요?</summary>\n\n',
@@ -139,6 +148,32 @@ async function stream(
   response.end();
 }
 
+function pickFakePieces(system: string, user: string): readonly string[] {
+  if (system.includes('self-check quiz')) return FAKE_QUIZ_ANSWER;
+  if (system.includes('numbered source excerpts')) return FAKE_QA_ANSWER;
+  if (system.includes('You fill a single database property')) {
+    const option = firstOption(user);
+    return option === undefined ? FAKE_AUTOFILL_TEXT_ANSWER : [option];
+  }
+  return FAKE_ANSWER;
+}
+
+/**
+ * The first option of the property an autofill of a choice asks about: the server sends
+ * the property as JSON fenced in `<property-…>` of the user's message, never in the system
+ * prompt; `undefined` for a text property, which has no options.
+ */
+function firstOption(user: string): string | undefined {
+  const fenced = /<property-[0-9a-f]+>\n([^\n]*)\n<\/property-/.exec(user)?.[1];
+  if (fenced === undefined) return undefined;
+  const property = parsed(fenced);
+  if (typeof property !== 'object' || property === null || !('options' in property)) {
+    return undefined;
+  }
+  const { options } = property;
+  return Array.isArray(options) && typeof options[0] === 'string' ? options[0] : undefined;
+}
+
 /** Starts the fake; its address (`http://127.0.0.1:<port>`), and how to stop it. */
 export async function startFakeAnthropic(): Promise<{ url: string; close: () => void }> {
   const kept: Kept[] = [];
@@ -174,11 +209,17 @@ export async function startFakeAnthropic(): Promise<{ url: string; close: () => 
       } else if (request.method === 'GET' && path.startsWith('/v1/models/')) {
         answerJson(response, 200, { type: 'model', id: path.slice('/v1/models/'.length) });
       } else if (request.method === 'POST' && path === '/v1/messages') {
-        const asked = body as { model?: unknown; system?: unknown } | null;
-        const pieces =
-          typeof asked?.system === 'string' && asked.system.includes('self-check quiz')
-            ? FAKE_QUIZ_ANSWER
-            : FAKE_ANSWER;
+        const asked = body as { model?: unknown; system?: unknown; messages?: unknown } | null;
+        const sys = typeof asked?.system === 'string' ? asked.system : '';
+        const first: unknown = Array.isArray(asked?.messages) ? asked.messages[0] : undefined;
+        const user =
+          typeof first === 'object' &&
+          first !== null &&
+          'content' in first &&
+          typeof first.content === 'string'
+            ? first.content
+            : '';
+        const pieces = pickFakePieces(sys, user);
         const gate = armedGate;
         armedGate = undefined;
         activeGate = gate;

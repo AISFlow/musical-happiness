@@ -101,6 +101,7 @@ fn paper_hit(id: String, page: PaperSearchHit) -> SearchHit {
         container_title: String::new(),
         title: page.title,
         number: None,
+        card_key: None,
         page: page.page_number,
         file: None,
         paper: Some(PaperPlace {

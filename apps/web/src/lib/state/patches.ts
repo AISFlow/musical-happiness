@@ -186,6 +186,8 @@ export function applyContainerPatch(board: Container, patch: ContainerPatch): Co
         : patch.doneWhen === null
           ? null
           : structuredClone(patch.doneWhen),
+    cardIdPrefix:
+      patch.cardIdPrefix === undefined ? board.cardIdPrefix : (patch.cardIdPrefix ?? null),
     properties,
     cardProperties,
   };

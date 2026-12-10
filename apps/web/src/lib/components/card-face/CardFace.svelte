@@ -46,7 +46,7 @@
     subcardsTotal?: number;
     subcardsDone?: number;
     /** Subtle parent card clue when this card is a sub-card. */
-    parentHint?: { number?: number; title: string };
+    parentHint?: { number?: number; cardKey?: string; title: string };
     /** `large`: the card of a gallery. */
     size?: 'small' | 'large';
     /** The id of the title, for the element around the face to be named by. */
@@ -132,7 +132,7 @@
       ]}
     >
       <CornerDownRightIcon class="size-3 shrink-0" aria-hidden="true" />
-      <CardNumber number={parentHint.number} />
+      <CardNumber number={parentHint.number} cardKey={parentHint.cardKey} />
       <span class="sr-only">{m.card_parent_hint({ title: parentHint.title })}</span>
       <span class="min-w-0 truncate" aria-hidden="true">{parentHint.title}</span>
     </p>
@@ -149,7 +149,7 @@
       !card.title && 'text-muted-foreground',
     ]}
   >
-    <CardNumber number={card.number} />
+    <CardNumber number={card.number} cardKey={card.cardKey} />
     {#if card.fields.icon}
       <span data-slot="card-icon" class="shrink-0" aria-hidden="true">{card.fields.icon}</span>
     {/if}

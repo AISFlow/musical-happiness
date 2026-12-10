@@ -192,7 +192,7 @@ impl OpenedSite {
     pub async fn shell(&self) -> Result<PublicSiteShell, AppError> {
         let app = &self.app;
         let id = self.container_id();
-        let container = app.container(id).await?;
+        let mut container = app.container(id).await?;
         let mut shell = PublicSiteShell {
             slug: self.site.slug.clone(),
             site_title: self.title_or(&container.title),
@@ -231,6 +231,8 @@ impl OpenedSite {
             }
             shell.views = views.into_iter().map(fvoci_model::Block::outward).collect();
             shell.cards = cards;
+            // As a share link reads it: a two-way relation names no other board, nor its half.
+            container.hide_people();
             shell.card_properties = container.card_properties;
         }
         Ok(shell)

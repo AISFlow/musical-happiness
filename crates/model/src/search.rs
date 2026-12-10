@@ -263,6 +263,11 @@ pub struct SearchHit {
     #[schema(minimum = 1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// Project unique card ID (`PREFIX-12`), present when the board configures
+    /// `cardIdPrefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_key: Option<String>,
     /// The page of a paper the match is on, from 1; absent where its title or its
     /// authors matched, and for what is no paper.
     #[schema(minimum = 1)]

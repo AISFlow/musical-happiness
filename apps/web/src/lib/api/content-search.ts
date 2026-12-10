@@ -106,6 +106,7 @@ function hitOf(hit: Schemas['SearchHit']): SearchHit {
     containerTitle: hit.containerTitle,
     title: hit.title,
     ...(hit.number === undefined || hit.number === null ? {} : { number: hit.number }),
+    ...(hit.cardKey ? { cardKey: hit.cardKey } : {}),
     ...(hit.file ? { file: hit.file } : {}),
     snippet,
   };

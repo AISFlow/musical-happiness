@@ -9,6 +9,7 @@ use fvoci_store::SearchDocument;
 use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization as _;
 
+use super::card_key::{prepare_key_search, prepend_unique};
 use super::database::MAX_BOUND_CONTAINERS;
 use super::fuse::{RRF_K, fuse};
 use super::query::{Containers, card_number_query};
@@ -112,6 +113,10 @@ pub(crate) fn unavailable() -> AppError {
 struct Readable {
     theirs: HashSet<String>,
     trips: Vec<String>,
+    /// The number a `#PREFIX-N` query asks for on the boards of that prefix.
+    number_override: Option<u32>,
+    /// The cards a bare `PREFIX-N` names, answered before what the words find.
+    leading: Vec<SearchHit>,
 }
 
 impl App {
@@ -151,7 +156,7 @@ impl App {
         if asked.text.is_empty() || asked.sources.is_nowhere() {
             return Ok(Vec::new());
         }
-        let readable = if asked.sources.blocks.is_some() {
+        let mut readable = if asked.sources.blocks.is_some() {
             self.readable(user_id, workspace_id, asked).await?
         } else {
             Readable::default()
@@ -164,11 +169,14 @@ impl App {
             self.execute_workspace_search(user_id, workspace_id, asked, &readable, by),
             self.papers_if_asked(user_id, workspace_id, asked, by),
         );
+        let leading = std::mem::take(&mut readable.leading);
         let took = started.elapsed();
         let found = blocks.and_then(|blocks| {
             // The one place where ranked lists join; a list ranked by vectors joins here.
             let lists = vec![blocks, papers?];
-            Ok(fuse(lists, |hit| (hit.kind, hit.id.clone()), RRF_K))
+            let fused = fuse(lists, |hit| (hit.kind, hit.id.clone()), RRF_K);
+            // A card asked for by its key (`LAB-42`) comes first.
+            Ok(prepend_unique(leading, fused, asked.limit))
         });
         let mut found = found.inspect_err(|error| {
             if error.reason() == Some(Reason::SearchUnavailable) {
@@ -197,8 +205,9 @@ impl App {
         let containers = self
             .containers_for_user_and_workspace(user_id, workspace_id, PublicContainers::OpenToRead)
             .await?;
-        let mut readable = Readable::default();
-        for container in containers {
+        let mut theirs = HashSet::new();
+        let mut trips = Vec::new();
+        for container in &containers {
             if asked
                 .within
                 .as_ref()
@@ -207,12 +216,27 @@ impl App {
                 continue;
             }
             if container.kind == ContainerKind::Trip {
-                readable.trips.push(container.id);
+                trips.push(container.id.clone());
             } else {
-                readable.theirs.insert(container.id);
+                theirs.insert(container.id.clone());
             }
         }
-        Ok(readable)
+        let plan = prepare_key_search(
+            self,
+            user_id,
+            workspace_id,
+            asked,
+            &containers,
+            theirs,
+            trips,
+        )
+        .await?;
+        Ok(Readable {
+            theirs: plan.theirs,
+            trips: plan.trip_ids,
+            number_override: plan.number_override,
+            leading: plan.leading,
+        })
     }
 
     async fn execute_workspace_search(
@@ -223,6 +247,7 @@ impl App {
         readable: &Readable,
         by: std::time::Instant,
     ) -> Result<Vec<SearchHit>, AppError> {
+        let (theirs, trip_ids) = (&plan.theirs, plan.trip_ids.as_slice());
         let mut found = Vec::new();
         let theirs = &readable.theirs;
         let want_blocks = asked.sources.finds_blocks() && !theirs.is_empty();
@@ -240,7 +265,7 @@ impl App {
                 user_id,
                 workspace_id,
                 kind: asked.sources.kind,
-                number: asked.card_number(),
+                number: readable.number_override.or_else(|| asked.card_number()),
                 theirs,
                 reads: HashMap::new(),
                 answered: HashSet::new(),
@@ -347,6 +372,7 @@ pub(super) fn found_hit(
     snippet: Vec<SnippetPart>,
     file: Option<String>,
 ) -> SearchHit {
+    let card_key = document.card_key();
     SearchHit {
         id: document.id,
         kind: HitKind::from(document.kind),
@@ -355,6 +381,7 @@ pub(super) fn found_hit(
         container_title: document.container_title,
         title: document.title,
         number: document.number,
+        card_key,
         page: None,
         file,
         paper: None,

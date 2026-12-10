@@ -21,7 +21,7 @@ use crate::files::{self, FILE_COLUMNS};
 use crate::loose_objects;
 use crate::notification_noting::Telling;
 use crate::trash::with_tree_of;
-use crate::{Store, card_values, containers};
+use crate::{Store, card_values, containers, relation_sync};
 
 /// Consistent snapshot read before duplicating a card so object-storage files can be
 /// copied before opening the write transaction.
@@ -124,15 +124,18 @@ impl Store {
     /// IDs), and initial `body_versions` for copied cards in a single database
     /// transaction. The copy of a card, and the copies of the cards below it, come
     /// right after `source_card_id` in the board's manual order; a template copy has
-    /// no place. Returns the copies, the copy of the card first, and after them the
-    /// other cards of the board whose place was made anew to leave room.
+    /// no place. The two-way links a copy keeps are linked back from the cards of the
+    /// paired boards they name, held with the board. Returns the copies, the copy of the
+    /// card first, and after them the other cards of the board whose place was made anew
+    /// to leave room and the cards of paired boards linked back.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidPath`] for an invalid storage path,
-    /// [`StoreError::NotFound`] if the board or a staged file's writing mark is gone, or
+    /// [`StoreError::NotFound`] if the board or a staged file's writing mark is gone,
     /// [`StoreError::InvalidBlock`] if a copied block fails validation or the board has
-    /// no room for the copies ([`fvoci_model::BlockError::TooManyCards`]).
+    /// no room for the copies ([`fvoci_model::BlockError::TooManyCards`]), or
+    /// [`StoreError::PairingsChanged`] if the board was paired while this waited for it.
     pub async fn commit_card_duplicate(
         &self,
         board_id: &str,
@@ -146,15 +149,14 @@ impl Store {
             files::check_new_path(&file.path)?;
         }
         self.transaction(async |scope| {
-            let Some(kind) = containers::lock_container_of_kind(scope, board_id).await? else {
+            let locked = relation_sync::lock_board_with_paired(scope, board_id).await?;
+            let Some(board) = containers::find_container(scope, board_id)
+                .await?
+                .filter(|board| board.kind == ContainerKind::Board)
+            else {
                 return Err(StoreError::not_found(format_args!("board ID={board_id}")));
             };
-            if kind != ContainerKind::Board {
-                return Err(StoreError::not_found(format_args!("board ID={board_id}")));
-            }
-            let definitions = containers::find_container(scope, board_id)
-                .await?
-                .map_or_default(|b| b.card_properties);
+            let definitions = board.card_properties;
             card_values::keep_cards_of_board(scope, &mut blocks, board_id, &definitions).await?;
             loose_objects::stage_written_files(scope, staged_files, "duplicated card").await?;
             let renumbered =
@@ -170,6 +172,10 @@ impl Store {
             for block in &blocks {
                 body_versions::keep_copied_body(scope, block, user_id).await?;
             }
+            let copies: Vec<(Option<Block>, Block)> =
+                blocks.iter().map(|copy| (None, copy.clone())).collect();
+            let linked_back =
+                relation_sync::sync_cards_after_write(scope, &copies, &locked, user_id).await?;
             if !renumbered.is_empty() {
                 let ids: Vec<String> = renumbered.into_iter().map(|(id, _)| id).collect();
                 let mut sql = crate::blocks::select_blocks(scope);
@@ -180,6 +186,7 @@ impl Store {
                     .push(OLDEST_FIRST);
                 blocks.extend(fetch_blocks(scope, sql).await?);
             }
+            blocks.extend(linked_back);
             loose_objects::commit_written_files(
                 scope,
                 staged_files,

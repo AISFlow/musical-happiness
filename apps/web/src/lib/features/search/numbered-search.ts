@@ -44,7 +44,7 @@ export async function findNumbered(search: NumberedSearch, ask: SearchAsk): Prom
   }
   const existing = hits.find((hit): hit is BlockHit => hit.kind === 'card' && hit.id === card.id);
   const first: SearchHit = existing
-    ? { ...existing, number }
+    ? { ...existing, number, ...(card.cardKey ? { cardKey: card.cardKey } : {}) }
     : {
         id: card.id,
         kind: 'card',
@@ -52,6 +52,7 @@ export async function findNumbered(search: NumberedSearch, ask: SearchAsk): Prom
         containerKind: 'board',
         title: card.title,
         number,
+        ...(card.cardKey ? { cardKey: card.cardKey } : {}),
         snippet: [],
       };
   const rest = hits.filter((hit) => hit.id !== card.id);
