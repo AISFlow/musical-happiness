@@ -75,8 +75,11 @@
     if (problem.action === 'import' && error?.reason === 'import_running') {
       return m.import_problem_busy();
     }
-    if (problem.action === 'import' && error?.status === 429) {
+    if (problem.action === 'import' && error?.reason === 'too_many_uploads') {
       return m.app_problem_upload_busy();
+    }
+    if (problem.action === 'import' && error?.status === 429) {
+      return m.problem_not_now();
     }
     switch (problem.action) {
       // Answered 404: a page somebody else deleted meanwhile, taken off the tree.

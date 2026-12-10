@@ -26,6 +26,13 @@
   let submitting = $state(false);
   let errorText = $derived<string | undefined>(session ? undefined : undefined);
   let summary = $derived<ImportSummary | undefined>(session ? undefined : undefined);
+  /** Gives up the import under way: the reader closed the dialog while it was sent or waited. */
+  let cancel: AbortController | undefined;
+
+  function close(): void {
+    cancel?.abort();
+    open = false;
+  }
 
   /**
    * Why an import was not done, in the words the shell's problem line has for it: the
@@ -38,7 +45,8 @@
     // Refused only once the server had no room for a while (`api/import-room.ts`).
     if (error?.reason === 'server_imports_busy') return m.import_problem_server_busy();
     if (error?.reason === 'import_running') return m.import_problem_busy();
-    if (error?.status === 429) return m.app_problem_upload_busy();
+    if (error?.reason === 'too_many_uploads') return m.app_problem_upload_busy();
+    if (error?.status === 429) return m.problem_not_now();
     if (error?.status === 413) return m.app_problem_import_too_big();
     if (error?.status === 400) return m.diary_import_dayone_failed();
     return m.app_problem_import();
@@ -50,13 +58,20 @@
     if (!chosen || submitting) return;
     submitting = true;
     errorText = undefined;
+    const stop = new AbortController();
+    cancel = stop;
     try {
       const target = diary;
       await target.settleBodies();
       const reported = Math.max(0, ...target.workspace.problems.map((problem) => problem.id));
       const result = await whileHere(target.workspace, () =>
-        target.workspace.importDiaryDayOne(target.diaryId, chosen),
+        target.workspace.importDiaryDayOne(target.diaryId, chosen, stop.signal),
       );
+      if (stop.signal.aborted) {
+        // Given up, it says nothing; it may have gone in all the same as it was given up.
+        await target.reload();
+        return;
+      }
       if (!result) {
         // A failed import is reported as a problem of the workspace: its error says why.
         const problem = target.workspace.problems.findLast(
@@ -70,19 +85,21 @@
     } catch (error) {
       errorText = failureText(isBackendError(error) ? error : undefined);
     } finally {
+      if (cancel === stop) cancel = undefined;
       submitting = false;
     }
   }
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root
+  bind:open
+  onOpenChange={(next: boolean) => {
+    if (!next) cancel?.abort();
+  }}
+>
   <Dialog.Content
     class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] overflow-x-hidden overflow-y-auto sm:max-w-md"
     data-testid="import-dayone-dialog"
-    showCloseButton={!submitting}
-    onEscapeKeydown={(event: KeyboardEvent) => {
-      if (submitting) event.preventDefault();
-    }}
     onInteractOutside={(event: Event) => {
       if (submitting) event.preventDefault();
     }}
@@ -185,15 +202,7 @@
         {/if}
 
         <Dialog.Footer>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={submitting}
-            class="roomy:min-h-touch"
-            onclick={() => {
-              open = false;
-            }}
-          >
+          <Button type="button" variant="outline" class="roomy:min-h-touch" onclick={close}>
             {m.shared_cancel()}
           </Button>
           <Button

@@ -59,4 +59,18 @@ describe('the problems told', () => {
     expect(told).not.toHaveTextContent(m.app_problem_upload_busy());
     expect(told.textContent).not.toMatch(/server/i);
   });
+
+  it('speaks of the reader’s own uploads on an import only when those are what it waits on', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    render(Problems, { workspace });
+    workspace.report('import', new BackendError(429, { reason: 'uploads_busy' }));
+    await tick();
+    const told = screen.getByTestId('problems');
+    expect(told).toHaveTextContent(m.problem_not_now());
+    expect(told).not.toHaveTextContent(m.app_problem_upload_busy());
+    workspace.report('import', new BackendError(429, { reason: 'too_many_uploads' }));
+    await tick();
+    expect(screen.getByTestId('problems')).toHaveTextContent(m.app_problem_upload_busy());
+  });
 });
