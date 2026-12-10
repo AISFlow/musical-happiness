@@ -1,4 +1,5 @@
-//! OpenAPI schema member-presence table for Wave 25B Paper RAG and citation wire types.
+//! OpenAPI schema member-presence table for Wave 25B Paper RAG and citation wire types, and
+//! the inline `[@citekey]` citations of Wave 28A.
 
 use super::Members;
 
@@ -8,6 +9,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ("PaperVisibilityKind", Members::AsWritten),
     ("IngestStatus", Members::AsWritten),
     ("SkipReason", Members::AsWritten),
+    ("PieceKind", Members::AsWritten),
     ("CitationTargetKind", Members::AsWritten),
     (
         "LibraryItemView",
@@ -22,6 +24,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
             "davNodeId",
             "fileName",
             "skipReason",
+            "pieceKind",
         ]),
     ),
     ("LibraryItemListResponse", Members::All),
@@ -32,6 +35,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
         Members::Only(&["items", "visibility"]),
     ),
     ("BatchVisibilityResponse", Members::All),
+    ("RekeyedItem", Members::All),
     ("SnippetHighlight", Members::All),
     (
         "PaperSearchHit",
@@ -46,6 +50,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
             "venue",
             "citekey",
             "pageNumber",
+            "pieceKind",
         ]),
     ),
     ("PaperSearchResponse", Members::All),
@@ -59,6 +64,8 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ("ImportBibliographyResponse", Members::All),
     ("CreateCitationRequest", Members::Only(&[])),
     ("PaperCitationView", Members::All),
+    ("CitekeyResolution", Members::AllBut(&["shadowedOwn"])),
+    ("CitekeyResolutionResponse", Members::All),
     (
         "PaperBacklinkView",
         Members::AllBut(&["pageNumber", "quote"]),

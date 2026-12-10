@@ -139,9 +139,10 @@ async fn a_cover_form_of_no_declared_length_is_cut_off_at_the_cover_limit() {
 }
 
 #[tokio::test]
-async fn a_cover_form_whose_part_header_never_ends_is_cut_off_at_the_cover_limit() {
-    // The parser buffers a part's headers until they end: one that never does is held to
-    // the same limit as the body, not read to the end of the stream.
+async fn a_cover_form_whose_part_header_never_ends_is_refused_at_16_kib() {
+    // The parser buffers a part's headers until they end: one that never does is refused
+    // by the bound ahead of the parser (`api::bounded_form`) once it passes 16 KiB, long
+    // before the cover's limit, and the rest of the body is not kept.
     let ts = Setup::native().start().await.init_basic().await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
@@ -155,7 +156,7 @@ async fn a_cover_form_whose_part_header_never_ends_is_cut_off_at_the_cover_limit
     let response = put_unsized_cover(&ts, &base, chunks).await;
     assert_eq!(
         response.status,
-        StatusCode::PAYLOAD_TOO_LARGE,
+        StatusCode::BAD_REQUEST,
         "{}",
         response.text()
     );

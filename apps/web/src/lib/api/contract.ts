@@ -7505,6 +7505,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/bibliography": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export what a page or a card cites as BibTeX or RIS
+         * @description The library items the `[@key]` citations of the wiki page or card name for the caller,
+         *     in the order first cited, each under the key it is cited by. A key that names no item
+         *     the caller sees is left out.
+         */
+        get: operations["exportBlockBibliography"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/citations": {
         parameters: {
             query?: never;
@@ -7544,6 +7566,30 @@ export interface paths {
         post?: never;
         /** Remove a citation from a board card or wiki page */
         delete: operations["deleteBlockCitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/containers/{containerId}/blocks/{blockId}/overleaf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export a page or a card for Overleaf
+         * @description A ZIP of one folder, named after the page: `page.tex`, the page in LaTeX as the
+         *     caller reads it, every character of its text escaped, with every `[@a; @b]` written
+         *     `\cite{a,b}` (`[@a, p. 3]` as `\cite[p. 3]{a}`; the locators of several keys are not
+         *     written), a `main.tex` that reads it, and `references.bib` of the items cited that the
+         *     caller sees. Names are NFC and marked as UTF-8 in the ZIP.
+         */
+        get: operations["exportBlockOverleaf"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10609,6 +10655,52 @@ export interface paths {
          *     to read (never diaries, never unreadable private containers).
          */
         get: operations["listPaperBacklinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/citekeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve inline citation keys
+         * @description What each of `keys` (`[@key]` written in a page or a card) names for the caller in the
+         *     workspace: an item shared into the workspace before the caller's own private one, of
+         *     several shared the one shared first, and none where the caller sees no item of that
+         *     key. Keys are compared without case; each is answered once, in the order asked.
+         */
+        get: operations["resolveCitekeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the library as BibTeX or RIS
+         * @description The caller's library items in `scope` (`all` by default, at most 1,000, newest
+         *     first), or the one item named by `itemKey` (`ownerId`, `libraryId`), as a `.bib` or
+         *     `.ris` download. Values are NFC, LaTeX's special characters escaped in BibTeX, and
+         *     every value of RIS on one line.
+         */
+        get: operations["exportLibraryBibliography"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14471,6 +14563,11 @@ export interface components {
         };
         /** @description Result of a batch visibility update. */
         BatchVisibilityResponse: {
+            /**
+             * @description The items shared under a new citation key: their key was another shared item's in
+             *     the workspace, which `[@key]` there goes on naming.
+             */
+            rekeyed: components["schemas"]["RekeyedItem"][];
             /** @description Number of caller-owned library items updated. */
             updated: number;
         };
@@ -15928,6 +16025,18 @@ export interface components {
          * @enum {string}
          */
         CitationTargetKind: "card" | "wiki_page";
+        /** @description What a key names for whoever asked (`resolveCitekeys`). */
+        CitekeyResolution: {
+            item: components["schemas"]["LibraryItemView"] | null;
+            /** @description The key, as it was asked. */
+            key: string;
+            shadowedOwn?: components["schemas"]["LibraryItemView"] | null;
+        };
+        /** @description The answer of `resolveCitekeys`: each key asked, once, in the order asked. */
+        CitekeyResolutionResponse: {
+            /** @description What each key names. */
+            citations: components["schemas"]["CitekeyResolution"][];
+        };
         /** @description The part of the server configuration that the web client needs. */
         ClientConfig: {
             /**
@@ -19516,6 +19625,7 @@ export interface components {
              * @description Number of indexed pages in `library_pages`.
              */
             pageCount: number;
+            pieceKind?: components["schemas"]["PieceKind"] | null;
             skipReason?: components["schemas"]["SkipReason"] | null;
             /** @description Publication title (or filename fallback). */
             title?: string | null;
@@ -19590,6 +19700,11 @@ export interface components {
             libraryId: components["schemas"]["ZoteroLibraryId"];
             /** @description Number of upserted items resolved to an existing WebDAV `<KEY>.zip` node. */
             linkedDavNodes: number;
+            /**
+             * @description The items whose citation key is not the one the batch brought: another item had
+             *     it, or it was no key, and the item has the next free one.
+             */
+            rekeyed: components["schemas"]["RekeyedItem"][];
             /** @description Number of annotations inserted or updated. */
             upsertedAnnotations: number;
             /** @description Number of items inserted or updated. */
@@ -21985,9 +22100,15 @@ export interface components {
             containerTitle: string;
             /**
              * Format: int64
-             * @description Creation timestamp (ms since Unix epoch).
+             * @description Creation timestamp (ms since Unix epoch); for an inline one, when the citing block
+             *     last changed.
              */
             createdAt: number;
+            /**
+             * @description Whether the block cites the paper in its text (`[@citekey]`) rather than by a
+             *     citation attached to it: it goes when the text does, and is removed by editing it.
+             */
+            inline: boolean;
             /**
              * Format: int32
              * @description Optional cited page number.
@@ -22124,6 +22245,7 @@ export interface components {
              * @description 1-based page number of the matched page (`None` for metadata-only hits).
              */
             pageNumber?: number | null;
+            pieceKind?: components["schemas"]["PieceKind"] | null;
             /**
              * Format: double
              * @description Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).
@@ -22768,6 +22890,12 @@ export interface components {
             /** @description Role in the workspace. */
             role: components["schemas"]["WorkspaceRole"];
         };
+        /**
+         * @description What the pieces of a file's text in the library are, told by the file's bytes when it
+         *     is read: the pages of a PDF, or the passages of a document that has no pages of its own.
+         * @enum {string}
+         */
+        PieceKind: "page" | "passage";
         /** @description What posting a check-in made: the check-in and the goal after it. */
         PostedGoalCheckin: {
             /** @description The check-in. */
@@ -23602,6 +23730,17 @@ export interface components {
              */
             username?: string;
         };
+        /** @description An item shared under a new citation key, and the key it had. */
+        RekeyedItem: {
+            /** @description The key it had. */
+            from: string;
+            /** @description 8-character Zotero item key. */
+            itemKey: string;
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+            libraryId: string;
+            /** @description The key it has now. */
+            to: string;
+        };
         /**
          * @description Dependency kind between a predecessor card and a successor card.
          * @enum {string}
@@ -24200,7 +24339,7 @@ export interface components {
          * @description Recorded reason a document was skipped during extraction (no OCR).
          * @enum {string}
          */
-        SkipReason: "encrypted" | "scanned_no_text" | "over_size" | "unsupported_format" | "os_junk" | "empty_file" | "not_a_pdf";
+        SkipReason: "encrypted" | "scanned_no_text" | "over_size" | "unsupported_format" | "os_junk" | "empty_file" | "not_a_pdf" | "plan_limit";
         /** @description Character offset range inside a snippet string (`0..snippet.chars().count()`). */
         SnippetHighlight: {
             /** @description Exclusive end character offset into `snippet`. */
@@ -39270,6 +39409,45 @@ export interface operations {
             };
         };
     };
+    exportBlockBibliography: {
+        parameters: {
+            query?: {
+                /** @description Bibliography format: `bibtex` (the default) or `ris`. */
+                format?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
+                containerId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bibliography. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-bibtex": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listBlockCitations: {
         parameters: {
             query?: never;
@@ -39370,6 +39548,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportBlockOverleaf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
+                containerId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ZIP for Overleaf. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": number[];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -45275,6 +45489,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaperBacklinksResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolveCitekeys: {
+        parameters: {
+            query: {
+                /** @description Citation keys, separated by commas (at most 50). */
+                keys: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What each key names. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CitekeyResolutionResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportLibraryBibliography: {
+        parameters: {
+            query?: {
+                /** @description Bibliography format: `bibtex` (the default) or `ris`. */
+                format?: string;
+                /** @description Visibility filter: `all` (default), `mine`, or `shared`. */
+                scope?: string;
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey?: string;
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bibliography. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-bibtex": string;
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

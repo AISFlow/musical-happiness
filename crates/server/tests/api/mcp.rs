@@ -277,7 +277,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
     let writer = agent_of(&ts, &ts.client, "write", &[TEST_WORKSPACE_ID]).await;
 
     let read = tool_names(&reader).await;
-    assert_eq!(read.len(), 22, "{read:?}");
+    assert_eq!(read.len(), 24, "{read:?}");
     assert!(
         WRITES
             .iter()
@@ -285,7 +285,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
         "{read:?}"
     );
     let written = tool_names(&writer).await;
-    assert_eq!(written.len(), 34, "{written:?}");
+    assert_eq!(written.len(), 36, "{written:?}");
     assert!(
         WRITES
             .iter()

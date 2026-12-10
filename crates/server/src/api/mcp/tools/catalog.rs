@@ -23,7 +23,8 @@ use crate::api::mcp::journals::{
     ListJournalsArguments, UpdateJournalEntryArguments,
 };
 use crate::api::mcp::papers::{
-    PaperIngestIdentifierArguments, PaperReadPagesArguments, PaperSearchArguments,
+    PaperExportBibliographyArguments, PaperIngestIdentifierArguments, PaperReadPagesArguments,
+    PaperResolveCitationsArguments, PaperSearchArguments,
 };
 
 impl Tool {
@@ -49,6 +50,8 @@ impl Tool {
             Self::ListAutomations => "List automations of a board",
             Self::PaperSearch => "Search papers and PDF pages",
             Self::PaperReadPages => "Read pages of a paper",
+            Self::PaperResolveCitations => "Resolve citation keys",
+            Self::PaperExportBibliography => "Export papers as BibTeX or RIS",
             Self::ListJournals => "List journals",
             Self::ListJournalEntries => "List journal entries",
             Self::GetJournalEntry => "Read a journal entry",
@@ -180,6 +183,20 @@ impl Tool {
                  visible paper or WebDAV PDF by itemKey or davNodeId, including permission-filtered \
                  Lab Citation Backlinks from readable board cards and wiki pages."
             }
+            Self::PaperResolveCitations => {
+                "What citation keys (as [@key] is written in a wiki page or a card) name for the \
+                 caller in the workspace: the library item's title, authors, year, venue and DOI, \
+                 or null where the caller sees no item of that key. A paper shared with the \
+                 workspace comes before the caller's own private one, which is then given as \
+                 shadowedOwn; keys ignore case."
+            }
+            Self::PaperExportBibliography => {
+                "The caller's library items as BibTeX or RIS text: those the given citation keys \
+                 name, or every item of a scope (all, mine or shared; at most 1,000). Values are \
+                 NFC with LaTeX's special characters escaped in BibTeX. The text holds at most \
+                 64 KiB, cut after its last whole entry: count is how many entries it holds, \
+                 total how many there are, truncated whether some were left out."
+            }
             Self::ListJournals => {
                 "List the journals (`kind: \"journal\"`) the caller can read in the workspace. \
                  Never returns personal diaries (`kind: \"diary\"`)."
@@ -288,6 +305,8 @@ impl Tool {
             Self::ListAutomations => ListAutomationsArguments::schema(),
             Self::PaperSearch => PaperSearchArguments::schema(),
             Self::PaperReadPages => PaperReadPagesArguments::schema(),
+            Self::PaperResolveCitations => PaperResolveCitationsArguments::schema(),
+            Self::PaperExportBibliography => PaperExportBibliographyArguments::schema(),
             Self::ListJournals => ListJournalsArguments::schema(),
             Self::ListJournalEntries => ListJournalEntriesArguments::schema(),
             Self::GetJournalEntry => GetJournalEntryArguments::schema(),

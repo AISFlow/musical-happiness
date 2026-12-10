@@ -6,6 +6,7 @@ use fvoci_model::dav::DavNode;
 use fvoci_model::dav::library_item::{
     LibraryItem, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
 };
+use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{
     IngestStatus, PaperScope, PaperVisibilityKind, ParsedBibEntry, SkipReason,
 };
@@ -15,8 +16,8 @@ use crate::dav::DAV_NODE_COLUMNS;
 use crate::db::{FromRow as _, Id, Row, Sql};
 use crate::error::StoreError;
 use crate::library_items::{
-    bib_matches_in_tx, lock_existing_bib_matches_in_tx, plan_bib_upserts,
-    upsert_library_item_row_in_tx,
+    bib_matches_in_tx, hold_library_item_rows_in_tx, lock_existing_bib_matches_in_tx,
+    plan_bib_upserts, write_library_item_row_in_tx,
 };
 
 pub(super) fn parse_opt_authors(
@@ -50,6 +51,7 @@ pub(super) fn decode_backlink_row(
         page_number: row.opt_int(7)?.and_then(|p| u32::try_from(p).ok()),
         quote: row.opt_text(8)?,
         created_at: row.time(9)?,
+        inline: false,
     })
 }
 
@@ -79,13 +81,15 @@ pub struct VisibleLibraryItemRow {
     pub skip_reason: Option<SkipReason>,
     /// Number of indexed pages in `library_pages`.
     pub page_count: u32,
+    /// What those pieces are, once the file was read.
+    pub piece_kind: Option<PieceKind>,
 }
 
 pub(crate) const VISIBLE_SELECT: &str = "SELECT li.org_id, li.owner_id, li.library_id, \
     li.item_key, li.visibility, li.workspace_id, li.title, li.authors, li.year::bigint, li.doi, \
     li.venue, li.citekey, n.id, li.created_at, li.updated_at, n.name, j.status, \
     j.skip_reason, COALESCE(j.page_count, (SELECT count(*) FROM library_pages AS p \
-    WHERE p.org_id = li.org_id AND p.dav_node_id = n.id))::bigint \
+    WHERE p.org_id = li.org_id AND p.dav_node_id = n.id))::bigint, j.piece_kind \
     FROM library_items AS li \
     LEFT JOIN dav_nodes AS n ON n.org_id = li.org_id AND n.id = li.dav_node_id \
     AND n.deleted_at IS NULL \
@@ -120,6 +124,7 @@ pub(crate) fn decode_visible_item_row(row: &Row) -> Result<VisibleLibraryItemRow
         ingest_status,
         skip_reason,
         page_count,
+        piece_kind: super::jobs::decode_piece_kind(row.opt_text(19)?)?,
     })
 }
 
@@ -460,13 +465,14 @@ impl Store {
             let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
             let (imported, updated, upserts) =
                 plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
+            hold_library_item_rows_in_tx(scope, owner_id, &upserts).await?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
             for (at, upsert) in upserts.into_iter().enumerate() {
                 let analyzed = match analyses.get(at) {
                     Some((planned, analyzed)) if *planned == upsert => analyzed.clone(),
                     _ => crate::paper::analyze_item_metadata(&upsert),
                 };
-                let stored = upsert_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
+                let stored = write_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
                 if view_keys.len() < 50 {
                     view_keys.push((stored.library_id, stored.item_key));
                 }

@@ -249,8 +249,9 @@ impl App {
             .complete_edu_verification(&digest, self.settings().edu_orgs_per_user(), now_millis())
             .await?
         {
-            EduConfirmOutcome::Upgraded { .. } => {
+            EduConfirmOutcome::Upgraded { org_id } => {
                 self.forget_plans();
+                super::paper_ingest::requeue_plan_limited(self, &org_id).await;
                 Ok(())
             }
             EduConfirmOutcome::Invalid => Err(AppError::bad_request(

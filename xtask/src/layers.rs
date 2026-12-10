@@ -96,8 +96,9 @@ pub(crate) const LAYERS: &[Layer] = &[
             "tower_layer",
             "tower_service",
             "utoipa_axum",
-            // The dates of HTTP headers.
+            // The dates of HTTP headers, and the parser behind axum's `Multipart`.
             "httpdate",
+            "multer",
             // The HTTP types that the client of the webhooks hands on under its name.
             "reqwest::header",
             "reqwest::Method",
@@ -113,8 +114,7 @@ pub(crate) const LAYERS: &[Layer] = &[
         name: "logic",
         owns: &[
             "fvoci_server::app",
-            // The client of the AI assistant's provider, as `search` and `webhook` are
-            // of theirs.
+            // The client of the AI assistant's provider, as `search` and `webhook` are of theirs.
             "fvoci_server::ai",
             "fvoci_server::auth",
             "fvoci_server::collab",
