@@ -95,7 +95,7 @@ impl Turns {
     }
 }
 
-/// Analyzes what is stale, up to [`BATCHES_A_RUN`] batches taken in turn as the module
+/// Analyzes what is stale, up to `BATCHES_A_RUN` batches taken in turn as the module
 /// says, and says how many rows it analyzed. Counted as a run of the job
 /// `index_search`: failed if the stale rows could not be read, or a row could not be
 /// written (that row is left alone for a while). The server does it by itself while it

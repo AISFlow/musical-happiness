@@ -2,20 +2,21 @@
 //! block a search finds, and the vector of each file's name and text on its row of
 //! `files`.
 //!
-//! A write of a block writes its row in its own transaction ([`write_blocks`]), so that
+//! A write of a block writes its row in its own transaction (`write_blocks`), so that
 //! what was just written is found and what just went is not: the title and the body as
-//! written (the body cut at [`MAX_INDEXED_BODY_BYTES`]), and the lexemes the analyzer
+//! written (the body cut at `MAX_INDEXED_BODY_BYTES`), and the lexemes the analyzer
 //! makes of them, the title weighed `A`, the body `B` and the nouns of the next reading
 //! `D`. The analysis is work for a processor, so a transaction does at most
-//! [`INLINE_BYTES`] of it, on a thread for blocking work; a row past that (a board that
+//! `INLINE_BYTES` of it, on a thread for blocking work; a row past that (a board that
 //! comes back from the trash with its cards, an import) is written with version 0, and
 //! the vector it had if it had one, which the server's index job analyzes within
-//! seconds ([`Store::index_stale`]), as it does every row an older analyzer made.
+//! seconds ([`Store::index_stale`](crate::Store::index_stale)), as it does every row an
+//! older analyzer made.
 //!
 //! A file's text is extracted when it is uploaded and may be long: its row is marked
 //! stale by a trigger whenever its name or text changes (`files_search_is_stale`), and
 //! the index job analyzes it. The job takes the stale rows of one organization at a
-//! time, a batch of at most [`JOB_BATCH_BYTES`], analyzes them outside any transaction
+//! time, a batch of at most `JOB_BATCH_BYTES`, analyzes them outside any transaction
 //! and writes each only as it read it ([`job`]): it holds no row while it analyzes.
 //!
 //! What a block's files say is not in its row: the search joins the files the block
