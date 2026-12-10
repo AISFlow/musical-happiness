@@ -11,7 +11,7 @@ use fvoci_model::paper::{
     PaperVisibilityKind, VISIBILITY_BATCH_MAX_ITEMS,
 };
 use fvoci_model::{BlobKey, ContainerKind, OrgKind, WorkspaceRole};
-use fvoci_store::paper::{PaperSearchInput, VisibleLibraryItemRow};
+use fvoci_store::paper::VisibleLibraryItemRow;
 
 use super::App;
 use crate::error::AppError;
@@ -311,7 +311,7 @@ impl App {
     }
 
     /// Searches papers and indexed pages visible to `reader`, as one search of their
-    /// allowance and within the search's time.
+    /// allowance, in a turn of the searches of the database and within the search's time.
     ///
     /// # Errors
     ///
@@ -337,18 +337,14 @@ impl App {
             .search()
             .admit(reader.user_id)
             .map_err(AppError::rate_limited)?;
-        let res = self
-            .store()
-            .search_papers(&PaperSearchInput {
-                caller_id: reader.user_id,
-                workspace_id: reader.workspace_id,
-                query: trimmed,
-                scope,
-                limit,
-                by,
-            })
-            .await?
-            .ok_or_else(crate::search::unavailable)?;
+        let asked = crate::search::PapersAsked {
+            caller_id: reader.user_id.to_owned(),
+            workspace_id: reader.workspace_id.to_owned(),
+            query: trimmed.to_owned(),
+            scope,
+            limit,
+        };
+        let res = self.papers_in_turn(asked, by).await?;
         Ok(PaperSearchResponse {
             hits: res.hits,
             query_cut: res.query_cut,

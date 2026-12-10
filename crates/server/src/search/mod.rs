@@ -13,6 +13,7 @@ mod index;
 mod limit;
 mod query;
 mod snippet;
+mod turn;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +24,7 @@ pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
 pub(crate) use index::start_upkeep;
 pub use index::tend;
+pub(crate) use turn::PapersAsked;
 
 use limit::Limiter;
 
@@ -44,6 +46,8 @@ pub struct Search {
     database_searches: Arc<tokio::sync::Semaphore>,
     /// What the index job keeps from one run to the next.
     index_turns: std::sync::Mutex<index::Turns>,
+    /// The most containers a statement names (`SearchSettings::most_listed_containers`).
+    most_listed: usize,
 }
 
 impl Search {
@@ -55,6 +59,7 @@ impl Search {
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
             index_turns: std::sync::Mutex::default(),
+            most_listed: settings.most_listed_containers,
         }
     }
 
@@ -69,8 +74,9 @@ impl Search {
     }
 
     /// Takes one search of `user_id`'s allowance ([`Limiter`]), and says when that
-    /// search is to be answered by: for a search of the papers, which the database
-    /// answers under that deadline. The wait before the next is the refusal.
+    /// search is to be answered by: for a search of the papers, asked under that
+    /// deadline in a turn of the searches of the database (`App::papers_in_turn`). The
+    /// wait before the next is the refusal.
     pub(crate) fn admit(&self, user_id: &str) -> Result<std::time::Instant, Duration> {
         self.limiter.take(user_id, Instant::now())?;
         Ok(std::time::Instant::now() + self.timeout)
