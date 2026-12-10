@@ -7,7 +7,10 @@
 //! and schedule JSON, units Markdown) and trips (JSON, notes Markdown); the caller's own
 //! time/study entries JSON; and the caller's own personal `Diary` entries Markdown (never
 //! included in org-admin or operator exports). What it holds at once is one page of a
-//! container's blocks ([`pages::BlockPages`]) and the names given in one folder.
+//! container's blocks ([`pages::BlockPages`], bounded by number and by weight) and the
+//! names given in one folder. Before every read of a container it looks again whether
+//! the caller still reads it, and the run is given up past its time
+//! ([`pages::Run`]), so that the export slots it holds come back.
 
 mod courses;
 mod journals;
@@ -30,7 +33,7 @@ use serde_json::json;
 use self::json::write_item;
 use self::manifest::ExportCounts;
 use self::markdown::MarkdownFile;
-use self::pages::BlockPages;
+use self::pages::{BlockPages, Run};
 pub(super) use self::support::PersonalExportLimiter;
 use self::support::UniqueNames;
 use super::body_markdown::MarkdownReader;
@@ -52,6 +55,17 @@ struct Folders {
     journals: UniqueNames,
     courses: UniqueNames,
     trips: UniqueNames,
+}
+
+/// The workspace the containers being written are of, as the run reads it.
+#[derive(Clone, Copy)]
+struct Space<'a> {
+    run: &'a Run<'a>,
+    /// Who reads the bodies, and in which workspace.
+    reader: MarkdownReader<'a>,
+    /// The workspace's folder in each kind's folder.
+    dir: &'a str,
+    kind: OrgKind,
 }
 
 /// The Markdown file of a wiki's page: named by its title.
@@ -113,6 +127,7 @@ impl App {
         self.require_personal_export_step_up(session).await?;
         let slot = self.start_export(&session.user_id)?;
         self.personal_exports().take(&session.user_id)?;
+        let run = Run::start(self, &session.user_id);
         let exported_at = now_millis();
         let package = self.my_personal_data(&session.user_id).await?;
         let workspaces = self.workspaces_let_in(Asker::from(session)).await?;
@@ -129,20 +144,15 @@ impl App {
         let mut org_ids = BTreeSet::new();
         for ws in &workspaces {
             org_ids.insert(ws.org_id.clone());
-            self.export_workspace_for_user(&mut writer, session, ws, &mut ws_names, &mut counts)
+            self.export_workspace_for_user(&mut writer, &run, ws, &mut ws_names, &mut counts)
                 .await?;
         }
         for org_id in &org_ids {
             let org_app = self.in_organization(org_id)?;
-            self.export_org_study_data(
-                &mut writer,
-                &org_app,
-                org_id,
-                &session.user_id,
-                &mut counts,
-            )
-            .await?;
+            self.export_org_study_data(&mut writer, &org_app, org_id, &run, &mut counts)
+                .await?;
         }
+        run.in_time()?;
 
         writer.start_entry("manifest.json").await?;
         writer
@@ -155,7 +165,7 @@ impl App {
     async fn export_workspace_for_user(
         &self,
         writer: &mut ArchiveWriter,
-        session: &Session,
+        run: &Run<'_>,
         ws: &UserWorkspace,
         ws_names: &mut UniqueNames,
         counts: &mut ExportCounts,
@@ -164,7 +174,7 @@ impl App {
             .in_organization(&ws.org_id)?
             .reaching(ContainerKinds::EVERY);
         let containers = org_app
-            .readable_workspace_containers(&session.user_id, &ws.id, ws.role)
+            .readable_workspace_containers(run.user_id(), &ws.id, ws.role)
             .await?;
         let ws_dir = ws_names.claim(
             &ws.name,
@@ -174,44 +184,48 @@ impl App {
                 "workspace"
             },
         );
-        let reader = MarkdownReader {
-            user_id: &session.user_id,
-            workspace_id: &ws.id,
-            role: ws.role,
+        let space = Space {
+            run,
+            reader: MarkdownReader {
+                user_id: run.user_id(),
+                workspace_id: &ws.id,
+                role: ws.role,
+            },
+            dir: &ws_dir,
+            kind: ws.kind,
         };
         let mut folders = Folders::default();
         for container in &containers {
             org_app
-                .export_container(
-                    writer,
-                    reader,
-                    container,
-                    (&ws_dir, ws.kind),
-                    &mut folders,
-                    counts,
-                )
+                .export_container(writer, space, container, &mut folders, counts)
                 .await?;
         }
         Ok(())
     }
 
-    /// Writes `container` of the workspace whose folder is `ws_dir`, in a space of the
-    /// kind `space`, into its kind's folder, and counts what it wrote. A diary is in its
-    /// owner's archive alone: the only personal space the archive walks is the caller's.
+    /// Writes `container` of the workspace `space` into its kind's folder, and counts
+    /// what it wrote; nothing if the caller no longer reads it (listed when the run
+    /// began). A diary is in its owner's archive alone: the only personal space the
+    /// archive walks is the caller's.
     async fn export_container(
         &self,
         writer: &mut ArchiveWriter,
-        reader: MarkdownReader<'_>,
+        space: Space<'_>,
         container: &Container,
-        (ws_dir, space): (&str, OrgKind),
         folders: &mut Folders,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
+        if !space.run.still_reads(self, &container.id).await? {
+            return Ok(());
+        }
+        let ws_dir = space.dir;
         match container.kind {
             ContainerKind::Board => {
                 let dir = folders.boards.claim(&container.title, "board");
                 let entry = format!("boards/{ws_dir}/{dir}/cards.json");
-                counts.cards += self.export_board_json(writer, container, &entry).await?;
+                counts.cards += self
+                    .export_board_json(writer, space.run, container, &entry)
+                    .await?;
                 counts.boards += 1;
             }
             ContainerKind::Wiki => {
@@ -220,7 +234,7 @@ impl App {
                 counts.wiki_pages += self
                     .export_markdown_blocks(
                         writer,
-                        reader,
+                        space,
                         container,
                         &prefix,
                         BlockType::Page,
@@ -229,13 +243,13 @@ impl App {
                     .await?;
                 counts.wikis += 1;
             }
-            ContainerKind::Diary if space == OrgKind::Personal => {
+            ContainerKind::Diary if space.kind == OrgKind::Personal => {
                 let dir = folders.diaries.claim(&container.title, "diary");
                 let prefix = format!("diary/{dir}");
                 counts.diary_entries += self
                     .export_markdown_blocks(
                         writer,
-                        reader,
+                        space,
                         container,
                         &prefix,
                         BlockType::Entry,
@@ -248,7 +262,7 @@ impl App {
                 let dir = folders.journals.claim(&container.title, "journal");
                 let prefix = format!("journals/{ws_dir}/{dir}");
                 counts.journal_entries += self
-                    .archive_journal(writer, reader, container, &prefix)
+                    .archive_journal(writer, space, container, &prefix)
                     .await?;
                 counts.journals += 1;
             }
@@ -256,17 +270,16 @@ impl App {
                 let dir = folders.courses.claim(&container.title, "course");
                 let prefix = format!("courses/{ws_dir}/{dir}");
                 let course = self
-                    .archive_course(writer, reader, container, &prefix)
+                    .archive_course(writer, space, container, &prefix)
                     .await?;
                 counts.add_course(course);
             }
             ContainerKind::Trip => {
                 let dir = folders.trips.claim(&container.title, "trip");
                 let prefix = format!("trips/{ws_dir}/{dir}");
-                let trip = self
-                    .archive_trip(writer, reader, container, &prefix)
-                    .await?;
-                counts.add_trip(trip);
+                if let Some(trip) = self.archive_trip(writer, space, container, &prefix).await? {
+                    counts.add_trip(trip);
+                }
             }
             ContainerKind::Diary => {}
         }
@@ -276,6 +289,7 @@ impl App {
     async fn export_board_json(
         &self,
         writer: &mut ArchiveWriter,
+        run: &Run<'_>,
         container: &Container,
         entry_path: &str,
     ) -> Result<u64, AppError> {
@@ -292,7 +306,7 @@ impl App {
         writer.write(&header).await?;
         writer.write(b",\"cards\":[").await?;
         let mut count = 0_u64;
-        let mut pages = BlockPages::new(&container.id, BlockType::Card);
+        let mut pages = BlockPages::new(run, &container.id, BlockType::Card);
         while let Some(page) = pages.next(self).await? {
             for block in page.iter().filter(|block| !block.is_template()) {
                 match Card::from_block(block, 0) {

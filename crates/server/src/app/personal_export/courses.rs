@@ -1,24 +1,24 @@
 //! The courses in the member's own download: `course.json` holds the course's outline
 //! and shared schedule as the contract has them (`getUnitTree`, `getCourseSchedule`),
 //! and each live unit's body is a Markdown file, in `units/` at the top of the course or
-//! in `chapters/{chapter}/` below its chapter. The member's own progress, reviews and
+//! in `chapters/{chapter}/` below its chapter. The outline is made of the rows the
+//! Markdown is made of: a unit is in both or in neither. The member's own progress, reviews and
 //! FSRS cards are in `study/` already, and not written twice.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, CourseSchedule, PAGE_ORDER_FIELD,
-    UNIT_AMOUNT_FIELD, UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, UnitKind, UnitNode,
+    UNIT_AMOUNT_FIELD, UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, UnitNode, sort_units,
 };
 use serde::Serialize;
 
+use super::Space;
 use super::json::{to_json, write_item};
-use super::markdown::{FrontMatter, field_lines, quoted};
+use super::markdown::{FrontMatter, MarkdownFile, MarkdownFolder, field_lines, quoted};
 use super::pages::BlockPages;
 use super::support::UniqueNames;
 use crate::app::App;
-use crate::app::body_markdown::{ExportPlaces, MarkdownReader};
 use crate::app::export::ArchiveWriter;
 use crate::error::AppError;
 
@@ -75,19 +75,55 @@ async fn write_course_json(
 }
 
 impl App {
-    /// Writes the course `container` into the folder `dir`: its `course.json`, then each
-    /// live unit's Markdown a page at a time. The outline it holds whole has no bodies
-    /// and is bounded by the limits of a course (2,000 units and 200 chapters).
+    /// Writes the course `container` (of the workspace `space`) into the folder `dir`:
+    /// each live unit's Markdown a page at a time, in `chapters/{chapter}/` below a
+    /// chapter or in `units/`, then `course.json` with the course's schedule and its
+    /// outline made of the very rows the Markdown is made of (its chapters, read first,
+    /// and its units), so that the two never tell of different units. The outline has no
+    /// bodies and is bounded by the limits of a course (2,000 units and 200 chapters).
     pub(super) async fn archive_course(
         &self,
         writer: &mut ArchiveWriter,
-        reader: MarkdownReader<'_>,
+        space: Space<'_>,
         container: &Container,
         dir: &str,
     ) -> Result<CourseCount, AppError> {
         self.write_container_bodies(&container.id).await?;
-        let outline = self.store().get_unit_tree(&container.id).await?;
         let schedule = self.store().get_course_schedule(&container.id).await?;
+        let mut outline = Vec::new();
+        let mut pages = BlockPages::new(space.run, &container.id, BlockType::Chapter);
+        while let Some(page) = pages.next(self).await? {
+            outline.extend(page.into_iter().map(UnitNode::from));
+        }
+        sort_units(&mut outline);
+        let mut count = CourseCount::default();
+        let mut names = UniqueNames::default();
+        let mut chapters: HashMap<String, MarkdownFolder> = HashMap::new();
+        for chapter in &outline {
+            let name = names.claim(&chapter.title, "chapter");
+            let folder = MarkdownFolder::new(format!("{dir}/chapters/{name}"), "unit");
+            chapters.insert(chapter.id.clone(), folder);
+            count.chapters += 1;
+        }
+        let mut top = MarkdownFolder::new(format!("{dir}/units"), "unit");
+        let mut pages = BlockPages::new(space.run, &container.id, BlockType::Unit);
+        while let Some(page) = pages.next(self).await? {
+            for unit in page {
+                let folder = chapters
+                    .get_mut(unit.parent_id.as_str())
+                    .unwrap_or(&mut top);
+                let file = MarkdownFile {
+                    stem: unit.title.clone(),
+                    front: unit_front(&unit),
+                };
+                folder
+                    .write(self, writer, space, &container.id, &unit, file)
+                    .await?;
+                outline.push(UnitNode::from(unit));
+                count.units += 1;
+            }
+        }
+        sort_units(&mut outline);
         let head = CourseHead {
             id: &container.id,
             title: &container.title,
@@ -95,32 +131,6 @@ impl App {
             schedule: schedule.as_ref(),
         };
         write_course_json(writer, &format!("{dir}/course.json"), &head, &outline).await?;
-        let mut count = CourseCount::default();
-        let mut folders = UniqueNames::default();
-        let mut chapters: HashMap<&str, (String, UniqueNames)> = HashMap::new();
-        for chapter in outline.iter().filter(|node| node.kind == UnitKind::Chapter) {
-            let folder = folders.claim(&chapter.title, "chapter");
-            chapters.insert(&chapter.id, (folder, UniqueNames::default()));
-            count.chapters += 1;
-        }
-        let places = Arc::new(ExportPlaces::default());
-        let mut top = UniqueNames::default();
-        let mut pages = BlockPages::new(&container.id, BlockType::Unit);
-        while let Some(page) = pages.next(self).await? {
-            for unit in &page {
-                let (folder, names) = match chapters.get_mut(unit.parent_id.as_str()) {
-                    Some((chapter, names)) => (format!("{dir}/chapters/{chapter}"), names),
-                    None => (format!("{dir}/units"), &mut top),
-                };
-                let name = names.claim(&unit.title, "unit");
-                let text = self
-                    .render_block_markdown(reader, &container.id, unit, &places, &unit_front(unit))
-                    .await?;
-                writer.start_entry(&format!("{folder}/{name}.md")).await?;
-                writer.write(text.as_bytes()).await?;
-                count.units += 1;
-            }
-        }
         Ok(count)
     }
 }

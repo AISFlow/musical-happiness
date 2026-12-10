@@ -19,10 +19,10 @@ use crate::own_space::own_workspace;
 use crate::trash_valve_feedback::{confirm_password, read_zip_entries};
 
 /// The path of the download.
-const EXPORT: &str = "/users/me/personal-data/export";
+pub(crate) const EXPORT: &str = "/users/me/personal-data/export";
 
 /// The archive `client` downloads, entry by entry; it must have confirmed its password.
-async fn archive(client: &Client) -> BTreeMap<String, String> {
+pub(crate) async fn archive(client: &Client) -> BTreeMap<String, String> {
     let exported = client.get(EXPORT).await;
     exported.check_ok();
     read_zip_entries(&exported.body)
@@ -55,7 +55,7 @@ fn entry<'a>(entries: &'a BTreeMap<String, String>, path: &str) -> &'a str {
     })
 }
 
-fn doc(text: &str) -> Value {
+pub(crate) fn doc(text: &str) -> Value {
     json!({"type": "doc", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": text}]},
     ]})
@@ -270,22 +270,22 @@ async fn the_download_keeps_its_step_up_slot_and_limiter() {
 const RECORDED: i64 = 1_796_722_200_000;
 
 /// What `client` makes by posting `body` to `path`.
-async fn made(client: &Client, path: &str, body: &Value) -> Value {
+pub(crate) async fn made(client: &Client, path: &str, body: &Value) -> Value {
     client.post(path, body).await.created_json()
 }
 
-fn id_of(value: &Value) -> String {
+pub(crate) fn id_of(value: &Value) -> String {
     value["id"].as_str().expect("an id").to_owned()
 }
 
 /// The JSON entry at `path`, which the archive must hold.
-fn json_entry(entries: &BTreeMap<String, String>, path: &str) -> Value {
+pub(crate) fn json_entry(entries: &BTreeMap<String, String>, path: &str) -> Value {
     serde_json::from_str(entry(entries, path)).unwrap_or_else(|e| panic!("{path} is JSON: {e}"))
 }
 
 /// What the archive holds of the folder of `container` under the folder of `kind`, in
 /// whichever workspace's folder: each entry by its path within the container's folder.
-fn held_in(
+pub(crate) fn held_in(
     entries: &BTreeMap<String, String>,
     kind: &str,
     container: &str,
@@ -305,7 +305,12 @@ fn held_in(
 
 /// A journal titled `title` of the workspace `ws` with one entry for each title of
 /// `entries`, each with a body of its title; the journal's identifier.
-async fn journal_with(client: &Client, ws: &str, title: &str, entries: &[&str]) -> String {
+pub(crate) async fn journal_with(
+    client: &Client,
+    ws: &str,
+    title: &str,
+    entries: &[&str],
+) -> String {
     let journal = id_of(&made(client, &format!("{ws}/journals"), &json!({"title": title})).await);
     for (minute, entry) in (0_i64..).zip(entries) {
         let body =
@@ -318,7 +323,7 @@ async fn journal_with(client: &Client, ws: &str, title: &str, entries: &[&str]) 
 /// A course of the test workspace with a chapter `Basics`, a unit `Ownership` below it
 /// with an amount, a day and a body, and a unit `Appendix` at its top, and a shared
 /// schedule; the course's identifier.
-async fn course_with_units(client: &Client) -> String {
+pub(crate) async fn course_with_units(client: &Client) -> String {
     let course = made(
         client,
         &format!("{TEST_WS}/courses"),
@@ -354,7 +359,7 @@ async fn course_with_units(client: &Client) -> String {
 
 /// A trip of the test workspace with a day whose note names two places, a traveler and
 /// an expense; the trip's identifier and how many notes it has.
-async fn trip_with_a_day(client: &Client) -> (String, usize) {
+pub(crate) async fn trip_with_a_day(client: &Client) -> (String, usize) {
     let trip = id_of(
         &made(
             client,

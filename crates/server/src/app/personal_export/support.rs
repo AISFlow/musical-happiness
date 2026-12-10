@@ -1,13 +1,22 @@
 //! Per-user sliding-window rate limiter and UTF-8 NFC archive filename helper for PIPA
-//! Article 35 self-service portable data exports.
+//! Article 35 self-service portable data exports, and what a test sets of a run.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(feature = "test-util")]
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "test-util")]
+use fvoci_model::BlockType;
 use fvoci_model::CleanFilename;
+#[cfg(feature = "test-util")]
+use tokio::sync::Notify;
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::pages::EXPORT_RUN_TIME;
+#[cfg(feature = "test-util")]
+use crate::app::App;
 use crate::error::{AppError, Reason};
 
 /// Maximum UTF-8 byte length of a cleaned path segment before `" (n)"` and `".md"`.
@@ -38,9 +47,67 @@ struct LimiterState {
 #[derive(Debug, Default)]
 pub(in crate::app) struct PersonalExportLimiter {
     state: Mutex<LimiterState>,
+    /// What a test sets in place of [`EXPORT_RUN_TIME`]
+    /// ([`App::set_personal_export_run_time`]).
+    #[cfg(feature = "test-util")]
+    run_time: Mutex<Option<Duration>>,
+    /// Where a test pauses the next run ([`App::pause_personal_export`]).
+    #[cfg(feature = "test-util")]
+    pause: Mutex<Option<ExportPause>>,
+}
+
+/// A run paused before a read: of the blocks of `kind` of the container
+/// `container_id`, the `at`-th (from 1) of them; told when it gets there, and waiting to
+/// go on.
+#[cfg(feature = "test-util")]
+#[derive(Debug)]
+struct ExportPause {
+    container_id: String,
+    kind: BlockType,
+    at: usize,
+    /// How many of those reads were come to.
+    seen: usize,
+    waiting: Arc<Notify>,
+    go: Arc<Notify>,
 }
 
 impl PersonalExportLimiter {
+    /// How long a run of the download may take: [`EXPORT_RUN_TIME`], or what a test set.
+    pub(in crate::app) fn run_time(&self) -> Duration {
+        #[cfg(feature = "test-util")]
+        {
+            let set = *self
+                .run_time
+                .lock()
+                .expect("the export run time is not poisoned");
+            if let Some(time) = set {
+                return time;
+            }
+        }
+        EXPORT_RUN_TIME
+    }
+
+    /// Before a read of the blocks of `kind` of the container `container_id`: waits there
+    /// if a test paused the run at it.
+    #[cfg(feature = "test-util")]
+    pub(in crate::app) async fn before_read(&self, container_id: &str, kind: BlockType) {
+        let paused = {
+            let mut pause = self.pause.lock().expect("the export pause is not poisoned");
+            let here = pause.as_mut().is_some_and(|pause| {
+                let read = pause.container_id == container_id && pause.kind == kind;
+                if read {
+                    pause.seen += 1;
+                }
+                read && pause.seen == pause.at
+            });
+            if here { pause.take() } else { None }
+        };
+        if let Some(pause) = paused {
+            pause.waiting.notify_one();
+            pause.go.notified().await;
+        }
+    }
+
     /// Admits one export for `user_id` or returns `429 personal_export_rate_limited`.
     pub(in crate::app) fn take(&self, user_id: &str) -> Result<(), AppError> {
         let now = Instant::now();
@@ -79,6 +146,48 @@ impl PersonalExportLimiter {
         );
         order.push_back(user_id.to_owned());
         Ok(())
+    }
+}
+
+#[cfg(feature = "test-util")]
+impl App {
+    /// Sets how long a run of the member's own download may take, in place of
+    /// [`EXPORT_RUN_TIME`]: for the tests of a run that is given up.
+    #[doc(hidden)]
+    pub fn set_personal_export_run_time(&self, time: Duration) {
+        *self
+            .personal_exports()
+            .run_time
+            .lock()
+            .expect("the export run time is not poisoned") = Some(time);
+    }
+
+    /// Pauses the next run of the member's own download before its `at`-th read (from
+    /// 1) of the blocks of `kind` of the container `container_id`, until the second is
+    /// notified; the first is notified when it gets there. For the tests of what changes
+    /// meanwhile.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pause_personal_export(
+        &self,
+        container_id: &str,
+        kind: BlockType,
+        at: usize,
+    ) -> (Arc<Notify>, Arc<Notify>) {
+        let (waiting, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *self
+            .personal_exports()
+            .pause
+            .lock()
+            .expect("the export pause is not poisoned") = Some(ExportPause {
+            container_id: container_id.to_owned(),
+            kind,
+            at,
+            seen: 0,
+            waiting: Arc::clone(&waiting),
+            go: Arc::clone(&go),
+        });
+        (waiting, go)
     }
 }
 

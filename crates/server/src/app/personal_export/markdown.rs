@@ -12,6 +12,7 @@ use fvoci_model::{
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
+use super::Space;
 use super::pages::BlockPages;
 use super::support::UniqueNames;
 use crate::app::App;
@@ -57,35 +58,74 @@ fn push_line(text: &mut String, key: &str, value: &str) {
     text.push('\n');
 }
 
+/// A folder of Markdown files of one container's blocks: the names given in it, and the
+/// places their bodies name.
+pub(super) struct MarkdownFolder {
+    /// The folder's path in the archive.
+    prefix: String,
+    /// What a file is named whose block's name is nothing a file may be named.
+    fallback: &'static str,
+    names: UniqueNames,
+    places: Arc<ExportPlaces>,
+}
+
+impl MarkdownFolder {
+    pub(super) fn new(prefix: String, fallback: &'static str) -> Self {
+        Self {
+            prefix,
+            fallback,
+            names: UniqueNames::default(),
+            places: Arc::new(ExportPlaces::default()),
+        }
+    }
+
+    /// Writes `block` of the container `container_id` (of the workspace `space`) into
+    /// the folder as `file`, through `app` (the organization of the container).
+    pub(super) async fn write(
+        &mut self,
+        app: &App,
+        writer: &mut ArchiveWriter,
+        space: Space<'_>,
+        container_id: &str,
+        block: &Block,
+        file: MarkdownFile,
+    ) -> Result<(), AppError> {
+        let name = self.names.claim(&file.stem, self.fallback);
+        let text = app
+            .render_block_markdown(space.reader, container_id, block, &self.places, &file.front)
+            .await?;
+        writer
+            .start_entry(&format!("{}/{name}.md", self.prefix))
+            .await?;
+        writer.write(text.as_bytes()).await
+    }
+}
+
 impl App {
-    /// Writes each live block of `kind` of `container` that `file_of` names a file for
-    /// into the folder `prefix`, a page at a time, and returns how many it wrote. What
-    /// its writers typed is stored first.
+    /// Writes each live block of `kind` of `container` (of the workspace `space`) that
+    /// `file_of` names a file for into the folder `prefix`, a page at a time, and returns
+    /// how many it wrote. What its writers typed is stored first.
     pub(super) async fn export_markdown_blocks(
         &self,
         writer: &mut ArchiveWriter,
-        reader: MarkdownReader<'_>,
+        space: Space<'_>,
         container: &Container,
         prefix: &str,
         kind: BlockType,
         file_of: impl Fn(&Block) -> Option<MarkdownFile>,
     ) -> Result<u64, AppError> {
         self.write_container_bodies(&container.id).await?;
-        let places = Arc::new(ExportPlaces::default());
-        let mut names = UniqueNames::default();
+        let mut folder = MarkdownFolder::new(prefix.to_owned(), "untitled");
         let mut count = 0_u64;
-        let mut pages = BlockPages::new(&container.id, kind);
+        let mut pages = BlockPages::new(space.run, &container.id, kind);
         while let Some(page) = pages.next(self).await? {
             for block in &page {
                 let Some(file) = file_of(block) else {
                     continue;
                 };
-                let name = names.claim(&file.stem, "untitled");
-                let text = self
-                    .render_block_markdown(reader, &container.id, block, &places, &file.front)
+                folder
+                    .write(self, writer, space, &container.id, block, file)
                     .await?;
-                writer.start_entry(&format!("{prefix}/{name}.md")).await?;
-                writer.write(text.as_bytes()).await?;
                 count += 1;
             }
         }

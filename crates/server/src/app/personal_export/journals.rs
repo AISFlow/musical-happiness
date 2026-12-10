@@ -10,9 +10,9 @@ use fvoci_model::journal::{journal_entry_recorded_at, journal_entry_tags};
 use fvoci_model::{Block, BlockType, Container};
 use serde_json::Value;
 
+use super::Space;
 use super::markdown::{MarkdownFile, quoted};
 use crate::app::App;
-use crate::app::body_markdown::MarkdownReader;
 use crate::app::export::{ArchiveWriter, utc};
 use crate::app::export_markdown::layout::recorded_stamp;
 use crate::error::AppError;
@@ -52,13 +52,13 @@ impl App {
     pub(super) async fn archive_journal(
         &self,
         writer: &mut ArchiveWriter,
-        reader: MarkdownReader<'_>,
+        space: Space<'_>,
         container: &Container,
         prefix: &str,
     ) -> Result<u64, AppError> {
         self.export_markdown_blocks(
             writer,
-            reader,
+            space,
             container,
             prefix,
             BlockType::JournalEntry,

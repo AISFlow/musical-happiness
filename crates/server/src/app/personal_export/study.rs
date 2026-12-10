@@ -4,6 +4,7 @@
 
 use super::ExportCounts;
 use super::json::write_json_array_entry;
+use super::pages::Run;
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
 use crate::error::AppError;
@@ -12,21 +13,24 @@ use crate::error::AppError;
 pub(super) const STREAM_PAGE_SIZE: i64 = 500;
 
 impl App {
-    /// Writes `user_id`'s own study data of the organization `org_app` is scoped to
-    /// into `study/{org_id}/`, and counts it.
+    /// Writes the own study data of the member `run` is for, of the organization
+    /// `org_app` is scoped to, into `study/{org_id}/`, and counts it; a page at a time,
+    /// each within the run's time.
     pub(super) async fn export_org_study_data(
         &self,
         writer: &mut ArchiveWriter,
         org_app: &Self,
         org_id: &str,
-        user_id: &str,
+        run: &Run<'_>,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
+        let user_id = run.user_id();
         let prefix = format!("study/{org_id}");
         counts.time_entries += write_json_array_entry(
             writer,
             &format!("{prefix}/time-entries.json"),
             |cursor| async move {
+                run.in_time()?;
                 Ok(org_app
                     .store()
                     .export_user_time_entries_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
@@ -39,6 +43,7 @@ impl App {
             writer,
             &format!("{prefix}/unit-progress.json"),
             |cursor| async move {
+                run.in_time()?;
                 Ok(org_app
                     .store()
                     .export_user_unit_progress_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
@@ -51,6 +56,7 @@ impl App {
             writer,
             &format!("{prefix}/unit-reviews.json"),
             |cursor| async move {
+                run.in_time()?;
                 Ok(org_app
                     .store()
                     .export_user_unit_reviews_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
@@ -63,6 +69,7 @@ impl App {
             writer,
             &format!("{prefix}/fsrs-cards.json"),
             |cursor| async move {
+                run.in_time()?;
                 Ok(org_app
                     .store()
                     .export_user_fsrs_cards_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)

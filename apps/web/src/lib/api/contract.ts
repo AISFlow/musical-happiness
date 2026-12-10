@@ -4220,7 +4220,10 @@ export interface paths {
          *     JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
          *     JSON; and owner-only personal Diary Markdown entries). Requires recent password
          *     confirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,
-         *     and is rate-limited per user (429 with reason `personal_export_rate_limited`).
+         *     and is rate-limited per user (429 with reason `personal_export_rate_limited`). Who
+         *     may read each container is asked again before each of its reads; an archive that
+         *     takes longer than 10 minutes to write is given up (503 with reason
+         *     `personal_export_too_long`).
          */
         get: operations["exportMyPersonalData"];
         put?: never;
@@ -33657,6 +33660,15 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

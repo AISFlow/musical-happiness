@@ -178,7 +178,10 @@ async fn handle_cancel_account_deletion(
 /// JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
 /// JSON; and owner-only personal Diary Markdown entries). Requires recent password
 /// confirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,
-/// and is rate-limited per user (429 with reason `personal_export_rate_limited`).
+/// and is rate-limited per user (429 with reason `personal_export_rate_limited`). Who
+/// may read each container is asked again before each of its reads; an archive that
+/// takes longer than 10 minutes to write is given up (503 with reason
+/// `personal_export_too_long`).
 #[utoipa::path(
     get,
     path = "/users/me/personal-data/export",
@@ -201,6 +204,12 @@ async fn handle_cancel_account_deletion(
             body = Problem,
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds to wait before retrying.")),
+        ),
+        (
+            status = 503,
+            description = "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent.",
+            body = Problem,
+            content_type = "application/problem+json",
         ),
     ),
 )]

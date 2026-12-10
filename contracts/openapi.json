@@ -20714,6 +20714,11 @@
             "type": "/problems/personal-export-rate-limited"
           },
           {
+            "reason": "personal_export_too_long",
+            "title": "The personal data export took too long",
+            "type": "/problems/personal-export-too-long"
+          },
+          {
             "reason": "step_up_required",
             "title": "Step-up required",
             "type": "/problems/step-up-required"
@@ -38501,7 +38506,7 @@
     },
     "/api/v1/users/me/personal-data/export": {
       "get": {
-        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`; of what the caller may read now, live:\nboards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule\nJSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records\nJSON; and owner-only personal Diary Markdown entries). Requires recent password\nconfirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,\nand is rate-limited per user (429 with reason `personal_export_rate_limited`).",
+        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`; of what the caller may read now, live:\nboards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule\nJSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records\nJSON; and owner-only personal Diary Markdown entries). Requires recent password\nconfirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,\nand is rate-limited per user (429 with reason `personal_export_rate_limited`). Who\nmay read each container is asked again before each of its reads; an archive that\ntakes longer than 10 minutes to write is given up (503 with reason\n`personal_export_too_long`).",
         "operationId": "exportMyPersonalData",
         "responses": {
           "200": {
@@ -38551,6 +38556,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent."
           },
           "default": {
             "content": {

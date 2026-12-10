@@ -1,15 +1,28 @@
 //! Bounded keyset-paginated organization-scoped reads powering PIPA Art. 35
 //! self-service portable data export (`GET /users/me/personal-data/export`).
 
-mod trip_expenses;
-
 use fvoci_model::{Block, BlockType};
 use serde::Serialize;
+
+pub use crate::trips::TripRecords;
 
 use crate::Store;
 use crate::blocks;
 use crate::db::{Id, Time};
 use crate::error::StoreError;
+
+/// The column of a row of [`Store::blocks_for_container_page`] past the block's own:
+/// how many blocks its page looked at before it weighed their bodies.
+const PAGE_SEEN: usize = 12;
+
+/// A page of a container's blocks of one type ([`Store::blocks_for_container_page`]).
+#[derive(Debug, Default)]
+pub struct BlockPage {
+    /// The blocks, in the order they were made.
+    pub blocks: Vec<Block>,
+    /// Whether there may be blocks after the last of them.
+    pub more: bool,
+}
 
 /// Portable JSON row for one user-owned time entry in a PIPA Art. 35 export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -285,8 +298,13 @@ impl Store {
         .await
     }
 
-    /// Reads one keyset-paginated page of live blocks of `block_type` in `container_id`
-    /// ordered by `(created_at ASC, id ASC)` via `blocks_container_type_created_at_idx`.
+    /// Reads one page of the live blocks of `block_type` in `container_id`, those after
+    /// `after` (`created_at`, `id`) in the order they were made: at most `limit`
+    /// (`1..=500`), and past the first only as many as keep their bodies, as JSON text,
+    /// within `budget` bytes together. A body may be up to 8 MiB, so a page of them is
+    /// bounded by what they weigh and not by how many they are; the first is read
+    /// whatever it weighs, so that every page moves on. One statement, so that what is
+    /// weighed is what is read.
     ///
     /// # Errors
     ///
@@ -297,10 +315,16 @@ impl Store {
         block_type: BlockType,
         after: Option<(i64, &str)>,
         limit: i64,
-    ) -> Result<Vec<Block>, StoreError> {
+        budget: i64,
+    ) -> Result<BlockPage, StoreError> {
+        let limit = limit.clamp(1, 500);
         self.with_conn(async |scope| {
-            let mut sql = blocks::select_blocks(scope);
-            sql.push_bind(" WHERE container_id = ", Id(container_id))
+            let mut sql = scope.sql(
+                "WITH page AS (SELECT id AS page_id, created_at AS page_at, \
+                 COALESCE(octet_length(body::text), 0)::bigint AS page_size \
+                 FROM blocks WHERE container_id = ",
+            );
+            sql.bind(Id(container_id))
                 .push_bind(" AND type = ", block_type.as_str());
             if let Some((created_at, block_id)) = after {
                 sql.push_bind(" AND (created_at > ", Time(created_at))
@@ -308,11 +332,26 @@ impl Store {
                     .push_bind(" AND id > ", Id(block_id))
                     .push("))");
             }
-            sql.push_bind(
-                " ORDER BY created_at ASC, id ASC LIMIT ",
-                limit.clamp(1, 500),
-            );
-            blocks::fetch_blocks(scope, sql).await
+            sql.push_bind(" ORDER BY created_at ASC, id ASC LIMIT ", limit)
+                .push(
+                    "), weighed AS (SELECT page_id, page_size, count(*) OVER () AS page_seen, \
+                     sum(page_size) OVER (ORDER BY page_at, page_id) AS page_running \
+                     FROM page) SELECT ",
+                )
+                .push(blocks::BLOCK_COLUMNS)
+                .push(", page_seen FROM blocks JOIN weighed ON blocks.id = weighed.page_id")
+                .push_bind(" WHERE page_running <= ", budget)
+                .push(" OR page_running = page_size ORDER BY blocks.created_at, blocks.id");
+            let rows = scope.fetch_all(sql).await?;
+            let seen = rows.first().map(|row| row.int(PAGE_SEEN)).transpose()?;
+            let blocks = rows
+                .iter()
+                .map(blocks::block_from_row)
+                .collect::<Result<Vec<Block>, StoreError>>()?;
+            let more = seen.is_some_and(|seen| {
+                seen == limit || usize::try_from(seen).is_ok_and(|seen| blocks.len() < seen)
+            });
+            Ok(BlockPage { blocks, more })
         })
         .await
     }
