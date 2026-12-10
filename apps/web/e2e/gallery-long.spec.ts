@@ -113,10 +113,14 @@ async function cardInSight(page: Page): Promise<string> {
   return found ?? '';
 }
 
-/** The places (from 1) of the cards drawn, and their left edges. */
+/**
+ * The places (from 1) of the cards drawn, and their left edges, found and measured in
+ * one task: `evaluateAll` finds the items in one step and measures them in the next,
+ * and a row the window drops between the two measures as a box of nothing at 0.
+ */
 const drawn = (page: Page): Promise<{ at: number; left: number }[]> =>
-  items(page).evaluateAll((all) =>
-    all.map((item) => ({
+  page.getByTestId('gallery-grid').evaluate((grid) =>
+    [...grid.querySelectorAll('li[aria-posinset]')].map((item) => ({
       at: Number(item.getAttribute('aria-posinset')),
       left: Math.round(item.getBoundingClientRect().left),
     })),
