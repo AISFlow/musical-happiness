@@ -5,12 +5,14 @@
 //! of the import's own, then written to a place marked as being written: what nothing
 //! records is taken back, whether the import gives up or its client goes away.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use fvoci_model::{Container, ContainerKind, ContainerMember};
+use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerMember};
 use tokio::fs;
 
+use super::MAX_UNPACKED_BYTES;
+use super::archive::{Archive, check_entry, entry_limit, entry_name};
 use crate::app::App;
 use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
@@ -229,4 +231,60 @@ impl App {
             }
         }
     }
+}
+
+/// The name of each file of a directory of an archive, by the name of its entry.
+pub(super) type FileNames = HashMap<String, CleanFilename>;
+
+/// What the board lines of a directory of an archive say of its files.
+#[derive(Debug, Default)]
+pub(crate) struct ArchiveFiles {
+    /// The name of each file, by the name of its entry (`file_names_of`).
+    pub(crate) names: FileNames,
+    /// The entries the export did not find (`missingFiles`, `missing_files_of`): none
+    /// is stored, and what shows them shows no file.
+    pub(crate) missing: HashSet<String>,
+}
+
+/// The name a file of the archive is stored with: the one the board line of its
+/// directory gives it (`file_names_of`), or failing that the name of its entry.
+///
+/// # Errors
+///
+/// Returns a bad request for an entry whose name is none of a file.
+pub(super) fn name_in(
+    files: &HashMap<String, ArchiveFiles>,
+    dir: &str,
+    filename: &str,
+) -> Result<CleanFilename, AppError> {
+    if let Some(name) = files.get(dir).and_then(|said| said.names.get(filename)) {
+        return Ok(name.clone());
+    }
+    CleanFilename::parse(filename).map_err(|unfit| {
+        AppError::bad_request(format_args!("the archive entry {dir}/{filename:?} {unfit}"))
+    })
+}
+
+/// Reads every entry of a native archive once before anything is stored so any broken
+/// or oversized entry, or cumulative unpacked total past [`MAX_UNPACKED_BYTES`], refuses
+/// the archive with nothing stored yet.
+pub(crate) async fn check_native_unpacked_budget(
+    zip: &Archive,
+    largest_file: u64,
+) -> Result<(), AppError> {
+    let mut unpacked: u64 = 0;
+    for index in 0..zip.len() {
+        let (dir, filename) = entry_name(zip, index)?;
+        let limit = entry_limit(&dir, &filename, largest_file);
+        unpacked = unpacked.saturating_add(check_entry(zip, index, limit).await?);
+        if unpacked > MAX_UNPACKED_BYTES {
+            return Err(AppError::too_large(
+                format_args!(
+                    "the archive's entries unpack to more than {MAX_UNPACKED_BYTES} bytes"
+                ),
+                MAX_UNPACKED_BYTES,
+            ));
+        }
+    }
+    Ok(())
 }

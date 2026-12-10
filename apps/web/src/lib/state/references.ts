@@ -17,7 +17,7 @@ import type { Paging } from './trash-reads.ts';
  */
 export interface LinkedBlock {
   id: string;
-  kind: 'card' | 'page' | 'unit' | 'view';
+  kind: 'card' | 'page' | 'unit' | 'journal_entry' | 'view';
   title: string;
   /** Its icon; empty for none. */
   icon: string;

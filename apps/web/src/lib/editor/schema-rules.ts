@@ -90,3 +90,44 @@ export const MAX_TRANSCLUSION_HEADING = 300;
 
 /** The heading of a transclusion: the words of one heading of what it shows. */
 export const isTransclusionHeading: AttributeRule = isNonEmptyText(MAX_TRANSCLUSION_HEADING);
+
+/** Maximum UTF-16 code units of a suggestion mark's ISO-8601 `createdAt` timestamp. */
+export const MAX_SUGGESTION_CREATED_AT = 40;
+
+/** Parsed suggestion attribution stored in a single deterministic `meta` attribute. */
+export interface ParsedSuggestionMeta {
+  suggestionId: string;
+  authorId: string;
+  createdAt: string;
+}
+
+/** Encodes suggestion mark attribution as `<suggestionId>|<authorId>|<createdAt>`. */
+export function formatSuggestionMeta(meta: ParsedSuggestionMeta): string {
+  return `${meta.suggestionId}|${meta.authorId}|${meta.createdAt}`;
+}
+
+/** Decodes `<suggestionId>|<authorId>|<createdAt>`, allowing an empty `authorId` when `shown`. */
+export function parseSuggestionMeta(
+  value: unknown,
+  shown = false,
+): ParsedSuggestionMeta | undefined {
+  if (typeof value !== 'string') return undefined;
+  const parts = value.split('|');
+  if (parts.length !== 3) return undefined;
+  const [suggestionId, authorId, createdAt] = parts;
+  if (suggestionId === undefined || authorId === undefined || createdAt === undefined) {
+    return undefined;
+  }
+  if (!isBlockId(suggestionId)) return undefined;
+  if (shown ? authorId.length > 100 : !isUserId(authorId)) return undefined;
+  if (createdAt.length === 0 || createdAt.length > MAX_SUGGESTION_CREATED_AT) return undefined;
+  return { suggestionId, authorId, createdAt };
+}
+
+/** Validates a stored suggestion mark's `meta` attribute (`<suggestionId>|<authorId>|<createdAt>`). */
+export const isSuggestionMeta: AttributeRule = (value) =>
+  parseSuggestionMeta(value, false) !== undefined;
+
+/** Validates a read-only shown suggestion mark's `meta` (allows blank `authorId` on shared links). */
+export const isShownSuggestionMeta: AttributeRule = (value) =>
+  parseSuggestionMeta(value, true) !== undefined;

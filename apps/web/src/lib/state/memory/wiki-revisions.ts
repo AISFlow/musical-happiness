@@ -69,6 +69,18 @@ function sealKey(pageId: string, version: number): string {
   return `${pageId}:${version}`;
 }
 
+/** Counts recorded ELN seals for `blockId` in `world`. */
+export function sealCountOf(world: World, blockId: string): number {
+  const map = sealsByWorld.get(world);
+  if (!map) return 0;
+  let count = 0;
+  const prefix = `${blockId}:`;
+  for (const key of map.keys()) {
+    if (key.startsWith(prefix)) count += 1;
+  }
+  return count;
+}
+
 export class MemoryWikiRevisions implements WikiRevisions {
   readonly #world: World;
   readonly #userId: string;

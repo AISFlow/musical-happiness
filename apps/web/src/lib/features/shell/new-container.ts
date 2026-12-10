@@ -33,6 +33,12 @@ export function makeNew(
     }
     case 'wiki':
       return createWiki(workspace, draft);
+    case 'journal': {
+      const into = workspace.info;
+      return import('$lib/state/journal-create.ts').then(({ newJournal }) =>
+        newJournal(workspace, draft, into),
+      );
+    }
     case 'course':
       return createCourse(workspace, { ...draft, minimumRole: 'commenter' });
     case 'diary':

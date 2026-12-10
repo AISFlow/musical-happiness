@@ -8,6 +8,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ("PaperVisibilityKind", Members::AsWritten),
     ("IngestStatus", Members::AsWritten),
     ("SkipReason", Members::AsWritten),
+    ("PieceKind", Members::AsWritten),
     ("CitationTargetKind", Members::AsWritten),
     (
         "LibraryItemView",
@@ -22,6 +23,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
             "davNodeId",
             "fileName",
             "skipReason",
+            "pieceKind",
         ]),
     ),
     ("LibraryItemListResponse", Members::All),
@@ -46,6 +48,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
             "venue",
             "citekey",
             "pageNumber",
+            "pieceKind",
         ]),
     ),
     ("PaperSearchResponse", Members::All),

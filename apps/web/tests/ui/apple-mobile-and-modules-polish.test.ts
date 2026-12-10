@@ -277,7 +277,8 @@ describe('SpaceBadge privacy popover and TodayHubPage onboarding / counts / 1-ta
     await fireEvent.click(badgeBtn);
 
     const popover = await screen.findByTestId('own-space-privacy-popover');
-    expect(popover).toHaveTextContent('0%');
+    expect(popover).toHaveTextContent('Diaries stay inside your personal space');
+    expect(popover).not.toHaveTextContent('0%');
     await fireEvent.click(screen.getByTestId('close-own-space-privacy'));
     await waitFor(() => {
       expect(screen.queryByTestId('own-space-privacy-popover')).toBeNull();

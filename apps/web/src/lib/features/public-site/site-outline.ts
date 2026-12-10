@@ -1,0 +1,58 @@
+/**
+ * The headings of a page of a published site, as its outline lists them beside it, and
+ * the element each is drawn as. A heading is found by its place among the headings the
+ * page's body draws, the empty ones too, and only within the body: the page's title
+ * above it and an empty heading in it move none of the others.
+ */
+import { HEADING_TAGS } from '$lib/editor/render.ts';
+
+/** A heading of the outline: its text, its level, and where the body draws it. */
+export interface OutlineHeading {
+  text: string;
+  level: number;
+  /** Its place among the headings the body draws, the empty ones too. */
+  at: number;
+}
+
+/** What the body draws its headings as. */
+const DRAWN = Object.values(HEADING_TAGS).join(', ');
+
+/** The text of a node and of everything in it. */
+function textOf(node: unknown): string {
+  if (typeof node !== 'object' || node === null) return '';
+  const { text, content } = node as { text?: unknown; content?: unknown };
+  if (typeof text === 'string') return text;
+  return Array.isArray(content) ? content.map(textOf).join('') : '';
+}
+
+/**
+ * The headings of a body that have text, in their order. One of a level the body does
+ * not draw as a heading (the validator refuses it) is none.
+ */
+export function headingsOf(doc: unknown): OutlineHeading[] {
+  const found: OutlineHeading[] = [];
+  let drawn = 0;
+  const walk = (node: unknown): void => {
+    if (typeof node !== 'object' || node === null) return;
+    const { type, attrs, content } = node as { type?: unknown; attrs?: unknown; content?: unknown };
+    if (type === 'heading') {
+      const level = (attrs as { level?: unknown } | undefined)?.level;
+      if (typeof level !== 'number' || HEADING_TAGS[level] === undefined) return;
+      const at = drawn++;
+      const text = textOf(node).trim();
+      if (text) found.push({ text, level, at });
+      return;
+    }
+    if (Array.isArray(content)) content.forEach(walk);
+  };
+  walk(doc);
+  return found;
+}
+
+/** The element `heading` is drawn as in `body`, the element the body is drawn into. */
+export function headingElement(
+  body: ParentNode | undefined,
+  heading: OutlineHeading,
+): Element | undefined {
+  return body?.querySelectorAll(DRAWN)[heading.at];
+}

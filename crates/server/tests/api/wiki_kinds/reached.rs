@@ -12,23 +12,35 @@ impl Reaches {
     pub(super) const BOARDS: Self = Self(ContainerKinds::BOARDS);
     pub(super) const WIKIS: Self = Self(ContainerKinds::WIKIS);
     pub(super) const DIARIES: Self = Self(ContainerKinds::DIARIES);
+    pub(super) const JOURNALS: Self = Self(ContainerKinds::JOURNALS);
     pub(super) const COURSES: Self = Self(ContainerKinds::COURSES);
     pub(super) const TRIPS: Self = Self(ContainerKinds::TRIPS);
-    /// Boards, wikis and courses: containers that hold blocks (cards, pages, units).
+    /// Boards, wikis and courses: containers whose blocks (cards, pages, units) take
+    /// reactions.
     pub(super) const WITH_BLOCKS: Self = Self(
         ContainerKinds::BOARDS
             .union(ContainerKinds::WIKIS)
             .union(ContainerKinds::COURSES),
     );
-    /// Boards, wikis, courses and trips alike; a diary named there is not there.
+    /// Boards, wikis, courses and journals: containers that hold blocks (cards, pages,
+    /// units, entries) that are watched, named from a body and copied to a workspace.
+    pub(super) const BLOCK_CONTAINERS: Self = Self(
+        ContainerKinds::BOARDS
+            .union(ContainerKinds::WIKIS)
+            .union(ContainerKinds::COURSES)
+            .union(ContainerKinds::JOURNALS),
+    );
     /// Boards and wikis: whose cards and pages cite papers.
     pub(super) const CITING: Self = Self(ContainerKinds::BOARDS.union(ContainerKinds::WIKIS));
+    /// Boards, wikis, courses, journals and trips alike; a diary named there is not there.
     pub(super) const SHARED: Self = Self(ContainerKinds::SHARED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
+    /// Boards, wikis, courses, journals and trips alike; a diary named there is not there.
     pub(super) const LINKED: Self = Self(ContainerKinds::LINKED);
-    /// Boards, wikis and courses alike; a diary named there is not there.
+    /// Boards, wikis, courses, journals and trips alike; a diary named there is not there.
     pub(super) const COPIED: Self = Self(ContainerKinds::COPIED);
-    /// Boards, wikis, diaries and courses alike.
+    /// Boards and wikis: what is published as a site.
+    pub(super) const PUBLISHED: Self = Self(ContainerKinds::PUBLISHED);
+    /// Every kind, diaries included.
     pub(super) const EVERY: Self = Self(ContainerKinds::EVERY);
 
     /// Whether `kind` is reached by an operation with this set.
@@ -37,9 +49,9 @@ impl Reaches {
     }
 }
 
-/// Every operation whose path names a board, a wiki, a diary, a course, or something that
-/// is of one (a block, a file, an upload), and the set of kinds it reaches. What names one
-/// in its body or its query is asked in
+/// Every operation whose path names a board, a wiki, a diary, a course, a trip, a journal,
+/// or something that is of one (a block, a file, an upload), and the set of kinds it
+/// reaches. What names one in its body or its query is asked in
 /// [`super::what_names_a_wiki_in_a_body_or_a_query_is_refused_as_what_names_nothing`].
 pub(super) const REACHED: &[(&str, Reaches)] = &[
     // The container itself, in the trash too.
@@ -62,6 +74,10 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // Its sharing: a board's link reads its cards, a wiki's its pages.
     ("getPublicLink", Reaches::LINKED),
     ("setPublicLink", Reaches::LINKED),
+    // Its site: a board's or a wiki's (`/s/{slug}`).
+    ("getPublicSiteSettings", Reaches::PUBLISHED),
+    ("setPublicSiteSettings", Reaches::PUBLISHED),
+    ("deletePublicSiteSettings", Reaches::PUBLISHED),
     // Its files.
     ("uploadFile", Reaches::EVERY),
     ("getFile", Reaches::EVERY),
@@ -78,12 +94,21 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("tusHead", Reaches::EVERY),
     ("tusPatch", Reaches::EVERY),
     ("tusTerminate", Reaches::EVERY),
-    // Whoever writes a card or a page watches it, and may stop.
-    ("deleteSubscription", Reaches::WITH_BLOCKS),
+    // Whoever writes a card, a page, a unit or a journal entry watches it, and may stop.
+    ("deleteSubscription", Reaches::BLOCK_CONTAINERS),
     // Who may comment answers a card, a page, a unit or a comment with an emoji; a
     // diary's entries are their owner's, and a trip holds no blocks.
     ("addReaction", Reaches::WITH_BLOCKS),
     ("removeReaction", Reaches::WITH_BLOCKS),
+    // Who may comment talks over a range of the text of a card, a page or a unit; a
+    // diary's entries are their owner's, and a trip holds no blocks.
+    ("listInlineCommentThreads", Reaches::WITH_BLOCKS),
+    ("createInlineCommentThread", Reaches::WITH_BLOCKS),
+    ("createInlineCommentMessage", Reaches::WITH_BLOCKS),
+    ("patchInlineCommentMessage", Reaches::WITH_BLOCKS),
+    ("deleteInlineCommentMessage", Reaches::WITH_BLOCKS),
+    ("resolveInlineCommentThread", Reaches::WITH_BLOCKS),
+    ("reopenInlineCommentThread", Reaches::WITH_BLOCKS),
     // The papers a card cites, by the card alone, and those a board's card or a wiki's
     // page cites, by its container; a course, a trip or a diary cites none.
     ("listCardCitations", Reaches::BOARDS),
@@ -103,7 +128,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // A copy of it whole, and its archive, and its Markdown.
     ("duplicateContainer", Reaches::COPIED),
     // A trip is duplicated in its workspace, never copied to another: its plan is not blocks.
-    ("copyContainerToWorkspace", Reaches::WITH_BLOCKS),
+    ("copyContainerToWorkspace", Reaches::BLOCK_CONTAINERS),
     ("exportContainerArchive", Reaches::EVERY),
     ("exportContainerMarkdown", Reaches::EVERY),
     // What a board holds.
@@ -214,6 +239,25 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getDiaryEntryBodyVersion", Reaches::DIARIES),
     ("restoreDiaryEntryBodyVersion", Reaches::DIARIES),
     ("keepDiaryEntryBodyVersion", Reaches::DIARIES),
+    // What a journal holds.
+    ("listJournalEntries", Reaches::JOURNALS),
+    ("createJournalEntry", Reaches::JOURNALS),
+    ("listJournalTags", Reaches::JOURNALS),
+    ("getJournalEntry", Reaches::JOURNALS),
+    ("patchJournalEntry", Reaches::JOURNALS),
+    ("deleteJournalEntry", Reaches::JOURNALS),
+    ("getDeletedJournalEntries", Reaches::JOURNALS),
+    ("restoreJournalEntry", Reaches::JOURNALS),
+    ("getJournalEntryBodyVersions", Reaches::JOURNALS),
+    ("keepJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("getJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("restoreJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("getJournalEntryBodyVersionDiff", Reaches::JOURNALS),
+    ("listJournalEntryRevisionSeals", Reaches::JOURNALS),
+    ("sealJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("verifyJournalEntryRevisionSeal", Reaches::JOURNALS),
+    ("counterSignJournalEntryRevisionSeal", Reaches::JOURNALS),
+    ("downloadJournalEntryRevisionSealReceipt", Reaches::JOURNALS),
     // What a course holds.
     ("getUnitTree", Reaches::COURSES),
     ("createUnit", Reaches::COURSES),
@@ -298,8 +342,8 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("exportTripIcs", Reaches::TRIPS),
     ("exportTripXlsx", Reaches::TRIPS),
     ("replaceTripFromXlsx", Reaches::TRIPS),
-    // What names a card, page or unit from a body.
-    ("getReferencesTo", Reaches::WITH_BLOCKS),
+    // What names a card, a page, a unit or a journal entry from a body.
+    ("getReferencesTo", Reaches::BLOCK_CONTAINERS),
     // What mentions one by its name and no reference.
     ("getUnlinkedMentions", Reaches::WITH_BLOCKS),
     ("linkUnlinkedMention", Reaches::WITH_BLOCKS),
@@ -312,14 +356,32 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getSharedFileRecord", Reaches::LINKED),
     ("getSharedPageTree", Reaches::WIKIS),
     ("getSharedPage", Reaches::WIKIS),
+    ("getSharedJournalEntries", Reaches::JOURNALS),
+    ("getSharedJournalEntry", Reaches::JOURNALS),
+    ("getSharedJournalTags", Reaches::JOURNALS),
     ("getSharedUnitTree", Reaches::COURSES),
     ("getSharedUnit", Reaches::COURSES),
     ("getSharedTrip", Reaches::TRIPS),
 ];
 
+/// Whether `path` names a container or something that is of one by its parameters.
+/// There `{entryId}` is a time entry, or a workspace catalog's entry: no diary entry; a
+/// site's pages and files are named by the site, which reaches no other kind.
+pub(super) fn names_a_container(path: &str) -> bool {
+    let rest = path.strip_prefix("/api/v1").unwrap_or(path);
+    let elsewhere = [
+        "/users/me/time/",
+        "/w/{workspaceId}/catalogs/",
+        "/public/sites/",
+    ];
+    !elsewhere.iter().any(|prefix| rest.starts_with(prefix))
+        && NAMING.iter().any(|parameter| path.contains(parameter))
+}
+
 /// The parameters of a path that name a container or something that is of one.
-pub(super) const NAMING: [&str; 20] = [
+const NAMING: [&str; 21] = [
     "{diaryId}",
+    "{journalId}",
     "{entryId}",
     "{courseId}",
     "{unitId}",

@@ -2,12 +2,14 @@
 //! to link, and removing one again, which ends the account's sessions made for it.
 //! Signing in through a provider, and the provider itself, are in `oidc.rs`.
 
+use fvoci_model::User;
+
 use crate::Store;
 use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::email_revert;
 use crate::error::StoreError;
 use crate::oidc::Identity;
-use crate::sessions;
+use crate::{sessions, users};
 
 impl Store {
     /// The identities tied to an account, each with the address its provider gave:
@@ -36,6 +38,37 @@ impl Store {
                     })
                 })
                 .collect()
+        })
+        .await
+    }
+
+    /// Whose `identity` is: nobody's, an account somebody can sign in to, or a deleted
+    /// one. Whether it is tied and whether its account is in use are read in one
+    /// statement, so that an account another sign-in of the same person stores
+    /// meanwhile is seen with its identity or not at all: never as a deleted one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a query fails.
+    pub async fn account_of_identity(&self, identity: Identity<'_>) -> Result<TiedTo, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql([
+                "SELECT i.user_id, (u.deleted_at IS NULL OR (",
+                users::WAITS,
+                ")) FROM user_identities AS i JOIN users AS u ON u.id = i.user_id \
+                 WHERE i.issuer = ",
+            ]);
+            sql.bind(identity.issuer)
+                .push_bind(" AND i.subject = ", identity.subject);
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Ok(TiedTo::Nobody);
+            };
+            if !row.bool(1)? {
+                return Ok(TiedTo::DeletedAccount);
+            }
+            let user_id = row.id(0)?;
+            let user = users::account_by_id(scope, &user_id).await?;
+            Ok(TiedTo::Account(Box::new(user)))
         })
         .await
     }
@@ -295,6 +328,19 @@ pub struct TiedIdentity {
     pub email: String,
     /// When it was tied, in milliseconds since the Unix epoch.
     pub created_at: i64,
+}
+
+/// What an identity a provider vouches for is tied to, as
+/// [`Store::account_of_identity`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TiedTo {
+    /// No account.
+    Nobody,
+    /// An account somebody can sign in to: in use, or waiting to be deleted.
+    Account(Box<User>),
+    /// An account that is deleted, or being erased: nobody signs in to it, and no
+    /// account is made anew for the identity.
+    DeletedAccount,
 }
 
 /// The session a sign-in to link was started from, as the browser brings it back.

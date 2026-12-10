@@ -18,6 +18,8 @@ function targetIds(ask: AiAsk): [containerId: string, blockId: string, blockType
       return [ask.target.wikiId, ask.target.pageId, 'page'];
     case 'unit':
       return [ask.target.courseId, ask.target.unitId, 'unit'];
+    case 'journal_entry':
+      return [ask.target.journalId, ask.target.entryId, 'journal_entry'];
   }
 }
 

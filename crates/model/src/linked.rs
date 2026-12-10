@@ -24,6 +24,9 @@ pub enum LinkedKind {
     Page,
     /// A unit of a course.
     Unit,
+    /// An entry of a journal.
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
     /// A view of a board, as a board view of a body shows it
     /// ([`LinkedBlock::view_of`]). A reference names none: [`LinkedKind::of`] is never
     /// this.
@@ -38,6 +41,7 @@ impl LinkedKind {
             BlockType::Card => Some(Self::Card),
             BlockType::Page => Some(Self::Page),
             BlockType::Unit => Some(Self::Unit),
+            BlockType::JournalEntry => Some(Self::JournalEntry),
             _ => None,
         }
     }
@@ -89,7 +93,7 @@ impl LinkedBlock {
         let icon_field = match kind {
             LinkedKind::Card => Some(CARD_ICON_FIELD),
             LinkedKind::Page => Some(PAGE_ICON_FIELD),
-            LinkedKind::Unit | LinkedKind::View => None,
+            LinkedKind::Unit | LinkedKind::JournalEntry | LinkedKind::View => None,
         };
         let icon = icon_field
             .and_then(|field| block.fields.get(field))

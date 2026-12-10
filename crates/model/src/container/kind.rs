@@ -7,8 +7,9 @@ use thiserror::Error;
 
 /// What a container of a workspace is for: a board holds cards and their views, a wiki
 /// holds pages, a diary holds the entries of its days, a course holds chapters and
-/// units, and a trip holds travel plans, bookings, expenses and checklists. A container
-/// is of one kind from when it is made and never of another.
+/// units, a trip holds travel plans, bookings, expenses and checklists, and a journal
+/// holds reverse-chronological multi-entry logs. A container is of one kind from when
+/// it is made and never of another.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,
 )]
@@ -28,16 +29,21 @@ pub enum ContainerKind {
     /// A trip: a 4-tab travel planner with itinerary stops, bookings, multi-currency
     /// expenses, and pre-departure checklists.
     Trip,
+    /// A journal: a reverse-chronological multi-entry logbook
+    /// ([`crate::journal::JournalEntry`]), creatable in both personal spaces and shared
+    /// workspaces.
+    Journal,
 }
 
 impl ContainerKind {
     /// Every kind there is.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Board,
         Self::Wiki,
         Self::Diary,
         Self::Course,
         Self::Trip,
+        Self::Journal,
     ];
 
     /// Returns the wire and database form.
@@ -48,6 +54,7 @@ impl ContainerKind {
             Self::Diary => "diary",
             Self::Course => "course",
             Self::Trip => "trip",
+            Self::Journal => "journal",
         }
     }
 }
@@ -86,6 +93,7 @@ impl ContainerKinds {
     const DIARY: u8 = 1 << 2;
     const COURSE: u8 = 1 << 3;
     const TRIP: u8 = 1 << 4;
+    const JOURNAL: u8 = 1 << 5;
 
     /// Boards alone.
     pub const BOARDS: Self = Self(Self::BOARD);
@@ -97,21 +105,29 @@ impl ContainerKinds {
     pub const COURSES: Self = Self(Self::COURSE);
     /// Trips alone.
     pub const TRIPS: Self = Self(Self::TRIP);
-    /// Boards, wikis, courses and trips: what people work on together, with members,
-    /// groups and invitations. A diary is its owner's alone and has none of those.
-    pub const SHARED: Self = Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP);
-    /// Boards, wikis, courses and trips: what may be shared by a public link or named by
-    /// a reference. A diary is never shared or referenced.
-    pub const LINKED: Self = Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP);
-    /// Boards, wikis, courses and trips: what may be copied whole (`duplicateContainer`).
-    pub const COPIED: Self = Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP);
-    /// Boards, wikis, courses and trips: open containers that whoever works in the
+    /// Journals alone.
+    pub const JOURNALS: Self = Self(Self::JOURNAL);
+    /// Boards, wikis, courses, trips and journals: what people work on together, with
+    /// members, groups and invitations. A diary is its owner's alone and has none of those.
+    pub const SHARED: Self =
+        Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP | Self::JOURNAL);
+    /// Boards, wikis, courses, trips and journals: what may be shared by a public link or
+    /// named by a reference. A diary is never shared or referenced.
+    pub const LINKED: Self =
+        Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP | Self::JOURNAL);
+    /// Boards, wikis, courses, trips and journals: what may be copied whole (`duplicateContainer`).
+    pub const COPIED: Self =
+        Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP | Self::JOURNAL);
+    /// Boards, wikis, courses, trips and journals: open containers that whoever works in the
     /// workspace reads and searches without joining.
-    pub const OPEN_TO_READ: Self = Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP);
+    pub const OPEN_TO_READ: Self =
+        Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP | Self::JOURNAL);
+    /// Boards and wikis: what may be published as a site (`/s/{slug}`).
+    pub const PUBLISHED: Self = Self(Self::BOARD | Self::WIKI);
     /// Every kind: what is the same for any container (the container itself, its files,
     /// its place in the sidebar and in the trash, its archive).
     pub const EVERY: Self =
-        Self(Self::BOARD | Self::WIKI | Self::DIARY | Self::COURSE | Self::TRIP);
+        Self(Self::BOARD | Self::WIKI | Self::DIARY | Self::COURSE | Self::TRIP | Self::JOURNAL);
 
     const fn bit(kind: ContainerKind) -> u8 {
         match kind {
@@ -120,6 +136,7 @@ impl ContainerKinds {
             ContainerKind::Diary => Self::DIARY,
             ContainerKind::Course => Self::COURSE,
             ContainerKind::Trip => Self::TRIP,
+            ContainerKind::Journal => Self::JOURNAL,
         }
     }
 
@@ -169,6 +186,7 @@ impl ContainerKinds {
             Self::DIARY => Some(ContainerKind::Diary),
             Self::COURSE => Some(ContainerKind::Course),
             Self::TRIP => Some(ContainerKind::Trip),
+            Self::JOURNAL => Some(ContainerKind::Journal),
             _ => None,
         }
     }

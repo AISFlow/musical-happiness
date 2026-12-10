@@ -25,7 +25,7 @@ use crate::error::StoreError;
 
 pub use citations::NewPaperCitation;
 pub use items::{BatchImportBibliographyResult, VisibleLibraryItemRow};
-pub use jobs::{ClaimedIngestJob, IngestFailure, IngestJobKind, NodeIngestInfo};
+pub use jobs::{ClaimedIngestJob, IngestFailure, IngestJobKind, NodeIngestInfo, ReadPieces};
 pub use pages::{PreparedPage, ReadPagesResult, StaleAnalyzerNode, prepare_pages_for_storage};
 pub use search::{PaperSearchInput, PaperSearchResult};
 pub use snippet::extract_nfc_snippet;

@@ -5,6 +5,7 @@
 //! the server can sit behind a CDN.
 
 mod discovery;
+mod site_meta;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +17,6 @@ use axum::extract::{OriginalUri, State};
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, ALLOW, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
     HeaderName, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
-    X_FRAME_OPTIONS,
 };
 use axum::http::{HeaderValue, Method, Request, StatusCode, Uri};
 use axum::middleware;
@@ -191,29 +191,7 @@ impl WebRoot {
     /// The file and `csp.json` are read on every request, so a new build of the web app
     /// is picked up without a restart, and the response must be revalidated by caches.
     pub async fn serve_index(&self) -> Response {
-        match tokio::fs::read_to_string(self.root.join("index.html")).await {
-            Ok(template) => {
-                let csp = self.index_csp_header().await;
-                (
-                    [
-                        (
-                            CONTENT_TYPE,
-                            HeaderValue::from_static("text/html; charset=utf-8"),
-                        ),
-                        (CACHE_CONTROL, HeaderValue::from_static("no-cache")),
-                        (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-                        (X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
-                        (CONTENT_SECURITY_POLICY, csp),
-                    ],
-                    template.replace(BASE_URL_PLACEHOLDER, &self.base_url),
-                )
-                    .into_response()
-            }
-            Err(error) => {
-                tracing::error!(%error, root = %self.root.display(), "unable to serve the index.html file");
-                StatusCode::INTERNAL_SERVER_ERROR.into_response()
-            }
-        }
+        self.render_index(None, StatusCode::OK).await
     }
 
     async fn index_csp_header(&self) -> HeaderValue {
@@ -348,9 +326,10 @@ pub(crate) async fn send_security_headers(
 /// The routes of the web app, served from `web`: its files under `/static/`, and its page
 /// for every path that no other route takes ([`handle_fallback`]). The fallback is this
 /// router's: merged into one that has its own, it would panic.
-pub(crate) fn app_routes() -> Router<Arc<WebRoot>> {
+pub(crate) fn app_routes(app: &crate::app::App) -> Router<Arc<WebRoot>> {
     Router::new()
         .route("/static/{*path}", get(handle_static))
+        .merge(site_meta::routes(app))
         .fallback(handle_fallback)
 }
 

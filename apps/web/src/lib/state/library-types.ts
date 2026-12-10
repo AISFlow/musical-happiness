@@ -18,6 +18,8 @@ export type SkipReason =
   | 'empty_file'
   | 'not_a_pdf'
   | 'plan_limit';
+/** What the pieces of a file read for the library are, told by its bytes. */
+export type PieceKind = 'page' | 'passage';
 export type CitationTargetKind = 'card' | 'wiki_page';
 export type BibliographyFormat = 'bibtex' | 'ris';
 
@@ -44,6 +46,7 @@ export interface LibraryItemView {
   davNodeId?: string | null;
   fileName?: string | null;
   pageCount: number;
+  pieceKind?: PieceKind | null;
   ingestStatus: IngestStatus;
   skipReason?: SkipReason | null;
   backlinkCount: number;
@@ -94,6 +97,7 @@ export interface PaperSearchHit {
   venue?: string | null;
   citekey?: string | null;
   pageNumber?: number | null;
+  pieceKind?: PieceKind | null;
   snippet: string;
   highlights: SnippetHighlight[];
   score: number;

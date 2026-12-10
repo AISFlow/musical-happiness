@@ -1,6 +1,32 @@
-/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph, routines, goals, reader, library, module or studio (`route-path.ts`). */
+/** What follows `/w/{workspace}` in an address: a board, wiki, diary, journal, course, trip, graph, routines, goals, reader, library, module or studio (`route-path.ts`). */
+import { buildUrl } from '$lib/logic/urls.ts';
+
 import type { Route } from './route-path.ts';
 import { tripAddress } from './trip-route.ts';
+
+/** A journal (`/w/<workspace>/journals/<journal>/<entry>`), at the entry open in it if one is. */
+export interface JournalRoute {
+  readonly kind: 'journal';
+  readonly workspaceId: string;
+  readonly journalId: string;
+  readonly entryId?: string;
+}
+
+/** The route of a journal at an entry, or at none when `entryId` is empty. */
+export function journalRoute(
+  workspaceId: string,
+  journalId: string,
+  entryId: string | undefined,
+): JournalRoute {
+  return { kind: 'journal', workspaceId, journalId, ...(entryId ? { entryId } : {}) };
+}
+
+/** The address of the journal `route` names, from the root of the site. */
+export function journalPath(route: JournalRoute, basePath: string): string {
+  const parts = route.entryId ? [route.journalId, route.entryId] : [route.journalId];
+  const rest = parts.map(encodeURIComponent).join('/');
+  return buildUrl(`/w/${encodeURIComponent(route.workspaceId)}/journals/${rest}`, basePath);
+}
 
 /** Built-in single-segment workspace sections that have dedicated parsers above. */
 const RESERVED_SECTIONS = new Set([
@@ -56,6 +82,9 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
       ...(viewId !== undefined ? { monthDay: viewId } : {}),
       ...(year ? { year } : {}),
     };
+  }
+  if (section === 'journals' && boardId !== undefined && cardId === undefined) {
+    return journalRoute(workspaceId, boardId, viewId);
   }
   if (section === 'courses' && boardId !== undefined && cardId === undefined) {
     const params = new URLSearchParams(search);

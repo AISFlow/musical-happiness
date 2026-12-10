@@ -2,7 +2,9 @@
 //! nodes are written into the card's document as one more editor writes, and the
 //! editors are sent the update as another's, so that what they typed meanwhile stays
 //! where they typed it and nobody loads the document anew. The body is not written
-//! whole: what the editors typed and did not send yet is not lost to it.
+//! whole: what the editors typed and did not send yet is not lost to it. So is the mark
+//! of an inline comment's anchor that the server writes for who may only comment
+//! ([`Collab::anchor`]).
 
 use serde_json::Value;
 
@@ -100,6 +102,58 @@ impl Collab {
         self.send_appended(app, card_id, epoch, &update, &taken)
             .await;
         Ok(())
+    }
+}
+
+/// Where an inline comment's thread marks the text of a body ([`Collab::anchor`]).
+#[derive(Debug, Clone, Copy)]
+pub struct CommentAnchor<'a> {
+    /// Where the chosen text starts and ends: relative positions of the Y library.
+    pub start: &'a [u8],
+    /// See `start`.
+    pub end: &'a [u8],
+    /// The thread whose mark it is.
+    pub thread_id: &'a str,
+    /// What the thread quotes of the text.
+    pub quote: &'a str,
+}
+
+impl Collab {
+    /// Marks the text an inline comment's thread quotes in the body of the card `card_id`
+    /// of `app`'s organization with its mark ([`fvoci_collab::BodyDoc::anchor_update`]),
+    /// for `user_id`, who may comment and not write, whose editor sends nothing into the
+    /// document: the update is taken as an editor's is, and the room sent it. Whether it
+    /// marked anything: not where the text is gone, says something else, or is all other
+    /// threads'.
+    ///
+    /// # Errors
+    ///
+    /// As [`Collab::open`] and [`Collab::take`].
+    pub async fn anchor(
+        &self,
+        app: &App,
+        card_id: &str,
+        user_id: &str,
+        anchor: CommentAnchor<'_>,
+    ) -> Result<bool, AppError> {
+        let loaded = self.open(app, card_id).await?;
+        let update = fvoci_collab::BodyDoc::anchor_update(
+            &loaded.state,
+            anchor.start,
+            anchor.end,
+            anchor.thread_id,
+            anchor.quote,
+        )
+        .map_err(|error| AppError::internal(format_args!("the document of a body: {error}")))?;
+        let Some(update) = update else {
+            return Ok(false);
+        };
+        let taken = self
+            .take(app, card_id, loaded.epoch, user_id, &update)
+            .await?;
+        self.send_appended(app, card_id, loaded.epoch, &update, &taken)
+            .await;
+        Ok(true)
     }
 }
 

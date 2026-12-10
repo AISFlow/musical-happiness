@@ -419,11 +419,11 @@ export class ReferenceTitles {
     this.#retry = setTimeout(() => {
       this.#retry = undefined;
       const prefix = `${this.#here()}/`;
-      const pending = [...this.#unanswered];
-      const retryIds = pending
-        .filter((key) => key.startsWith(prefix))
-        .map((key) => key.slice(prefix.length));
-      for (const key of pending) if (!key.startsWith(prefix)) this.#unanswered.delete(key);
+      const retryIds: string[] = [];
+      for (const key of [...this.#unanswered]) {
+        if (key.startsWith(prefix)) retryIds.push(key.slice(prefix.length));
+        else this.#unanswered.delete(key);
+      }
       if (retryIds.length > 0) void this.#ask(retryIds);
     }, wait);
   }
@@ -459,12 +459,14 @@ export class ReferenceTitles {
         this.#changedAt.set(key, this.#tick());
         this.#known.set(key, linked);
       }
+    } else if (change.kind === 'journalEntries') {
+      const ids = change.entryIds.filter((id) => this.#held(`${wsId}/${id}`));
+      if (ids.length > 0) void this.#ask(ids);
     } else if (change.kind === 'blocksDeleted') {
       for (const id of change.blockIds) this.#unsee(`${wsId}/${id}`);
-      // A page or chapter goes with those below it, and only it is told of: the rest are asked.
-      const isNested = (l: LinkedBlock | null): boolean =>
-        (l?.kind === 'page' || l?.kind === 'unit') && l.containerId === change.containerId;
-      const nested = this.#knownHere(isNested);
+      const nested = this.#knownHere(
+        (l) => (l?.kind === 'page' || l?.kind === 'unit') && l.containerId === change.containerId,
+      );
       if (nested.length > 0) void this.#ask(nested);
     } else if (change.kind === 'containerDeleted') {
       for (const id of this.#knownHere((l) => l?.containerId === change.containerId)) {
@@ -473,10 +475,7 @@ export class ReferenceTitles {
     }
   }
 
-  /** Whether the entry is known or being asked: a change of it is newer than an answer on the way. */
-  #held(key: string): boolean {
-    return this.#known.has(key) || this.#pending.has(key);
-  }
+  #held = (key: string): boolean => this.#known.has(key) || this.#pending.has(key);
 
   #unsee(key: string): void {
     this.#unanswered.delete(key);
@@ -487,12 +486,8 @@ export class ReferenceTitles {
 }
 
 const titles = new WeakMap<Workspace, ReferenceTitles>();
-
-/** Existing reference-title cache for `workspace`, without allocating one if unused. */
 export const peekReferenceTitles = (workspace: Workspace): ReferenceTitles | undefined =>
   titles.get(workspace);
-
-/** What the references shown in a workspace name: one for all its screens. */
 export function referenceTitles(workspace: Workspace): ReferenceTitles {
   const held = titles.get(workspace) ?? new ReferenceTitles(workspace);
   titles.set(workspace, held);
