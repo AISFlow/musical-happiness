@@ -4,7 +4,8 @@
 //! `Retry-After` and the reason `large_bodies_busy`; a body that stops coming, below the
 //! line or past it, is answered 408 (`request_too_slow`); an account's grace is lent to
 //! one of its bodies at a time and spent by one that needs it; a permit is given back
-//! however its request ends.
+//! however its request ends; and no operation that takes JSON reads past 64 KiB of it
+//! without a permit.
 
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,14 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 
-use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::accounting_data::enabled_with;
+use crate::common::{
+    ApiResponse, Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
+    UNKNOWN_ID,
+};
+use crate::fake_accounting::FakeAccounting;
 use crate::mcp::agent_of;
+use crate::websocket::read_contract;
 
 /// The largest body that takes no permit: that of the routes that need no session.
 const SMALL: usize = 64 * 1024;
@@ -544,5 +551,104 @@ async fn a_body_parked_at_64_kib_is_cut_off() {
     assert!(answer.contains("request_too_slow"), "{answer}");
     let took = parked.elapsed();
     assert!(took < Duration::from_secs(15), "cut off after {took:?}");
+    th.teardown().await;
+}
+
+/// The largest body of the mail providers' signed webhook, which takes no session.
+const MAIL_EVENT_LIMIT: usize = 256 * 1024;
+
+/// Every operation of the contract that takes JSON: its id, method and path under the
+/// API's prefix.
+fn json_operations() -> Vec<(String, Method, String)> {
+    let contract = read_contract("openapi.json");
+    let mut operations = Vec::new();
+    for (path, item) in contract["paths"].as_object().expect("paths") {
+        for (method, operation) in item.as_object().expect("an item of paths") {
+            if operation["requestBody"]["content"]
+                .get("application/json")
+                .is_some()
+            {
+                let method =
+                    Method::from_bytes(method.to_uppercase().as_bytes()).expect("a method");
+                let id = operation["operationId"].as_str().expect("an id").to_owned();
+                let path = path.strip_prefix("/api/v1").expect("a path of the API");
+                operations.push((id, method, path.to_owned()));
+            }
+        }
+    }
+    operations
+}
+
+/// `path` with the root workspace for its workspace, which has the accounting data module
+/// on, and an identifier of nothing for every other parameter: the bound answers before
+/// anything is looked up.
+fn filled(path: &str) -> String {
+    let mut filled = String::new();
+    let mut rest = path;
+    while let Some((before, after)) = rest.split_once('{') {
+        let (name, after) = after.split_once('}').expect("a closed parameter");
+        filled.push_str(before);
+        filled.push_str(if name == "workspaceId" {
+            ROOT_WORKSPACE_ID
+        } else {
+            UNKNOWN_ID
+        });
+        rest = after;
+    }
+    filled.push_str(rest);
+    filled
+}
+
+/// No operation that takes JSON reads more than 64 KiB of it without a permit of its
+/// account's. With both of the account's permits held, 64 KiB and a byte are refused
+/// before the operation's handler runs: 429 (`large_bodies_busy`) where reading more
+/// takes a permit, 413 (`request_too_large`) where the operation reads no more. The mail
+/// providers' signed webhook, which takes no session and up to 256 KiB, is sent a byte
+/// more than that. An operation added outside the bound, in any group, is read and fails
+/// this.
+#[tokio::test]
+async fn every_json_operation_reads_past_64_kib_only_with_a_permit() {
+    let bridge = FakeAccounting::start().await;
+    let (th, op, _) = enabled_with(&bridge).await;
+    let held = [
+        Held::open(&th, &op.token, &boards()).await,
+        Held::open(&th, &op.token, &boards()).await,
+    ];
+    check_busy(&until_busy(&op, &boards(), &board_of_length(SMALL + 1)).await);
+
+    let operations = json_operations();
+    assert!(operations.len() > 200, "{} operations", operations.len());
+    let mut webhooks = 0;
+    let mut read = Vec::new();
+    for (id, method, path) in &operations {
+        let length = if path.starts_with("/mail-events/") {
+            webhooks += 1;
+            MAIL_EVENT_LIMIT + 1
+        } else {
+            SMALL + 1
+        };
+        let response = op
+            .send_raw_body(method.clone(), &filled(path), &board_of_length(length))
+            .await;
+        let bound = match response.status {
+            StatusCode::TOO_MANY_REQUESTS => "large_bodies_busy",
+            StatusCode::PAYLOAD_TOO_LARGE => "request_too_large",
+            _ => "",
+        };
+        if bound.is_empty() || response.error_reason() != bound {
+            read.push(format!(
+                "{id} ({method} {path}): {} {}",
+                response.status,
+                response.text()
+            ));
+        }
+    }
+    assert_eq!(webhooks, 1, "the signed mail webhook is the one sent more");
+    assert!(
+        read.is_empty(),
+        "read past 64 KiB without a permit:\n{}",
+        read.join("\n")
+    );
+    drop(held);
     th.teardown().await;
 }

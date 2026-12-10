@@ -1,12 +1,10 @@
 //! Soft-Landing Migration Wizard HTTP endpoints (`/w/{workspaceId}/migrations/{inspect,commit}`).
 
-use axum::body::{Body, Bytes};
+use axum::body::Bytes;
 use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{DefaultBodyLimit, FromRequest as _, Multipart, Request};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
-use bytes::BytesMut;
-use futures_util::StreamExt as _;
 use fvoci_model::Problem;
 use tokio::io::{AsyncWriteExt as _, BufWriter};
 use utoipa_axum::router::OpenApiRouter;
@@ -55,7 +53,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 ///
 /// The multipart parser buffers a part's headers until they end, so the body it reads
 /// is cut off at the file's limit and the form's allowance whatever the request
-/// declares; the JSON form of the route reads its body itself ([`read_json_body`]).
+/// declares; the JSON form of the route reads 64 KiB of its body at most
+/// ([`limits::read_bounded_body`]).
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_inspect_migration))
@@ -157,7 +156,13 @@ async fn handle_inspect_migration(InContainer(ws): InContainer, request: Request
         return Ok(json_response(&inspected));
     }
 
-    let body = read_json_body(request.into_body(), ws.app.config().max_request_bytes).await?;
+    // Its JSON names an upload: no more room than a request without a session, so that
+    // this route, outside the JSON routes' bound, never reads a body that would take a
+    // permit (`large_bodies`).
+    let (parts, body) = request.into_parts();
+    let body =
+        limits::read_bounded_body(&parts.headers, body, limits::UNAUTHENTICATED_BODY_LIMIT.0)
+            .await?;
     let InspectMigrationRequest { upload_id } = decode_object(&body)?;
     let inspected = ws
         .app
@@ -218,25 +223,6 @@ async fn handle_commit_migration(
         )
         .await?;
     Ok(json_response(&committed))
-}
-
-/// Reads the JSON body of an inspection by `uploadId`: 413 past `limit` bytes, 400 for a
-/// body that could not be read.
-async fn read_json_body(body: Body, limit: u64) -> Result<Bytes, AppError> {
-    let mut stream = body.into_data_stream();
-    let mut read = BytesMut::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| {
-            tracing::debug!(%error, "an inspection request body could not be read");
-            AppError::bad_request("the request body could not be read")
-        })?;
-        let length = u64::try_from(read.len().saturating_add(chunk.len())).unwrap_or(u64::MAX);
-        if length > limit {
-            return Err(AppError::payload_too_large(limit).with_reason(Reason::RequestTooLarge));
-        }
-        read.extend_from_slice(&chunk);
-    }
-    Ok(read.freeze())
 }
 
 /// A failure of the multipart form: 413 where the body passed the route's limit.
