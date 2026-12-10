@@ -41,4 +41,21 @@ describe('the problems told', () => {
       "Your organization's plan stores no file this large, or no more files.",
     );
   });
+
+  for (const [status, reason, said] of [
+    [429, 'large_bodies_busy', 'Not saved yet. What you wrote is still here.'],
+    [408, 'request_too_slow', 'The connection was too slow to save. What you wrote is still here.'],
+  ] as const) {
+    it(`tells a large save the server did not read that what was written is still here (${reason})`, async () => {
+      const { workspace } = setup();
+      await workspace.load();
+      render(Problems, { workspace });
+      workspace.report('save', new BackendError(status, { reason }));
+      await tick();
+      const told = screen.getByTestId('problems');
+      expect(told).toHaveTextContent(said);
+      expect(told).not.toHaveTextContent('taken back');
+      expect(told).not.toHaveTextContent('server');
+    });
+  }
 });

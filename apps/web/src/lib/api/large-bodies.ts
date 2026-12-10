@@ -1,31 +1,42 @@
 /**
- * A JSON body over 64 KiB that the server had no room for: it reads only so many
- * such bodies at once, and refuses one more with 429 and the reason
- * `large_bodies_busy` (the contract's "Answers"). Nothing was done, and
- * `Retry-After` says when to send it again: about as long as the server's
- * permits are held, which is minutes where bodies come slowly.
- * So such a request is sent once more by itself after the wait, and a second
- * refusal is the request's, told as one (`Problems.svelte`).
+ * A JSON body over 64 KiB that the server did not read: it had no room for one
+ * more such body (429, the reason `large_bodies_busy`), or the body came too
+ * slowly (408, `request_too_slow`). Nothing was done either way (the contract's
+ * "Answers"), and what the reader wrote is still theirs to save: such a request
+ * is sent again by itself, after the wait the server asks for (about as long as
+ * its room is held, minutes where bodies come slowly) or a wait that doubles,
+ * for up to five minutes in all, while the save shows as under way. Only then is
+ * it refused, told as one line that says the change is not saved yet and is
+ * still where it was written (`Problems.svelte`); a save that could only take
+ * its change back keeps it shown instead (`keepsWhatWasWritten`).
  */
 import type { BackendError } from '../state/backend.ts';
+import { keepsWhatWasWritten } from '../state/problems.ts';
 
-/** The reason of the refusal. */
-export const LARGE_BODIES_BUSY = 'large_bodies_busy';
-
-/**
- * The longest wait before the one more try, in seconds, whatever the server asks:
- * the most the server asks for.
- */
+/** The longest wait before one more try, in seconds: the most the server asks for. */
 const LONGEST_WAIT_SECONDS = 60;
 
+/** The first wait the tries double from, in seconds, where the server asks for less. */
+const FIRST_WAIT_SECONDS = 2;
+
+/** How long a request is sent again for, in all, before it is refused: five minutes. */
+export const RESEND_FOR_MS = 5 * 60 * 1000;
+
 /**
- * How long to wait before sending a refused request once more, in milliseconds:
- * `undefined` for a refusal that is not the server's lack of room.
+ * How long to wait before sending a refused request once more, in
+ * milliseconds, after `tries` tries that waited `waited` in all: `undefined`
+ * for a refusal that is no large body's, or once five minutes have been waited.
  */
-export function largeBodyWait(error: BackendError): number | undefined {
-  if (error.status !== 429 || error.reason !== LARGE_BODIES_BUSY) return undefined;
-  const asked = error.retryAfter ?? 1;
-  return Math.min(Math.max(asked, 1), LONGEST_WAIT_SECONDS) * 1000;
+export function largeBodyWait(
+  error: BackendError,
+  tries: number,
+  waited: number,
+): number | undefined {
+  if (!keepsWhatWasWritten(error)) return undefined;
+  const doubled = FIRST_WAIT_SECONDS * 2 ** tries;
+  const asked = error.status === 429 ? (error.retryAfter ?? 1) : 0;
+  const wait = Math.min(Math.max(asked, doubled, 1), LONGEST_WAIT_SECONDS) * 1000;
+  return waited + wait > RESEND_FOR_MS ? undefined : wait;
 }
 
 /**

@@ -1,6 +1,7 @@
 <!--
-  Tells the reader what went wrong: a change that was refused and taken back,
-  a reading or an archive that failed. One line each, in a live region, until
+  Tells the reader what went wrong: a change that was refused (taken back, or
+  for a large one the server did not read, kept where it was written), a
+  reading or an archive that failed. One line each, in a live region, until
   dismissed or a while has passed. A file that did not upload is told where
   its upload is shown (features/shell/Transfers.svelte), not here.
 -->
@@ -11,6 +12,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
+  import { importProblem } from '$lib/state/import-problem.ts';
   import type { Problem, Workspace } from '$lib/state/workspace.svelte.ts';
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -26,7 +28,9 @@
     if (error?.status === 0) return m.app_problem_network();
     // More than the organization's plan stores, not a permission (403 `plan_limit`).
     if (error?.reason === 'plan_limit') return m.app_problem_plan_limit();
-    // Refused once more after the wait the server asked for (`large-bodies.ts`).
+    // A large body the server did not read for room or pace, sent again for a
+    // while first (`large-bodies.ts`): the change is still where it was written,
+    // and the reader is told so, not why the server had no room.
     if (error?.reason === 'large_bodies_busy') return m.app_problem_large_bodies_busy();
     if (error?.reason === 'request_too_slow') return m.app_problem_request_too_slow();
     if (error?.status === 507 || error?.reason === 'storage_full') {
@@ -69,7 +73,7 @@
       return m.app_problem_import_invalid();
     }
     if (problem.action === 'import' && error?.status === 429) {
-      return m.app_problem_upload_busy();
+      return importProblem(error, () => m.import_problem_server_busy());
     }
     switch (problem.action) {
       // Answered 404: a page somebody else deleted meanwhile, taken off the tree.

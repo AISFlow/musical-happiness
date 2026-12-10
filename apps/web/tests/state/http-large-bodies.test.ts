@@ -1,7 +1,9 @@
 /**
- * A JSON body the server had no room for (429 `large_bodies_busy`) is sent once
- * more by itself after the wait the server asks for; refused again, the refusal
- * is the request's. Any other refusal is the request's at once.
+ * A JSON body over 64 KiB the server did not read, for room (429
+ * `large_bodies_busy`) or pace (408 `request_too_slow`), is sent again by
+ * itself after the wait the server asks for or a wait that doubles, for up to
+ * five minutes in all; only then is the refusal the request's. Any other
+ * refusal is the request's at once.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -60,15 +62,40 @@ describe('a large body the server had no room for', () => {
     expect(server.sent()).toBe(2);
   });
 
-  it('is refused for good when the server has no room the second time either', async () => {
-    const server = answering(busy(1), busy(1), saved);
+  it('is sent again until there is room, each wait doubled where the server asks for less', async () => {
+    const server = answering(busy(1), busy(1), busy(1), saved);
+    const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    await vi.advanceTimersByTimeAsync(13_999);
+    expect(server.sent()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ id: 'c1' });
+    expect(server.sent()).toBe(4);
+  });
+
+  it('is refused only once it has been sent again for five minutes', async () => {
+    const server = answering(busy(1));
     const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
     const refused = expect(answer).rejects.toMatchObject({
       status: 429,
       reason: 'large_bodies_busy',
     });
-    await vi.advanceTimersByTimeAsync(5000);
+    // Waits of 2, 4, 8, 16, 32 and then 60 seconds: the next would pass five minutes.
+    await vi.advanceTimersByTimeAsync(241_999);
+    expect(server.sent()).toBe(8);
+    await vi.advanceTimersByTimeAsync(1);
     await refused;
+    expect(server.sent()).toBe(9);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(server.sent()).toBe(9);
+  });
+
+  it('is sent again after a body that came too slowly, as one without room is', async () => {
+    const server = answering(() => refusal(408, 'request_too_slow'), saved);
+    const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ id: 'c1' });
     expect(server.sent()).toBe(2);
   });
 

@@ -287,9 +287,9 @@ export class Http {
   /**
    * Sends one request, retrying when a concurrent session-cookie rotation
    * (`rotates`) succeeded while this request was sent under the previous cookie,
-   * and once after the wait the server asks for when it had no room for a large
-   * body (`large-bodies.ts`). Genuine session loss (no rotation, or still 401
-   * after rotation) throws as is.
+   * and, for a while, after a wait when the server did not read a large body
+   * for room or pace (`large-bodies.ts`). Genuine session loss (no rotation, or
+   * still 401 after rotation) throws as is.
    */
   async #send(
     send: () => Promise<Response>,
@@ -310,7 +310,7 @@ export class Http {
         return response;
       });
     }
-    let resent = false;
+    let [resends, waited] = [0, 0];
     for (let attempt = 0; ; attempt += 1) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
@@ -324,9 +324,9 @@ export class Http {
       ) {
         continue;
       }
-      const wait = resent ? undefined : largeBodyWait(error);
+      const wait = largeBodyWait(error, resends, waited);
       if (wait === undefined) throw error;
-      resent = true;
+      [resends, waited] = [resends + 1, waited + wait];
       await waitToResend(wait, options.signal);
     }
   }

@@ -19,6 +19,7 @@
 import type { BlockPatch, Container, ContainerPatch, BoardView } from '../logic/wire.ts';
 
 import { isBackendError, type CardPatch, type CardSummary } from './backend.ts';
+import { keepsWhatWasWritten } from './problems.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { reckoningOf, storedAsAdvance } from './card-advances.ts';
 import { InverseValues, sameValue } from './inverse-values.ts';
@@ -142,8 +143,10 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
 
   /**
    * Shows `patch` on the block and sends it; on refusal takes back what is
-   * still its own. A `quiet` write was said before (undo, redo): it tells
-   * nobody whom it names.
+   * still its own, but for a large body the server did not read for room or
+   * pace (`keepsWhatWasWritten`): nothing was done, and what was written stays
+   * shown, the reader's to save again. A `quiet` write was said before (undo,
+   * redo): it tells nobody whom it names.
    */
   async write(id: string, patch: P, reverse: P, quiet = false): Promise<void> {
     const ways = this.#ways;
@@ -167,6 +170,10 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
       if (latest) ways.answered(latest);
     } catch (error) {
       const latest = this.#pending.end(id);
+      if (keepsWhatWasWritten(error)) {
+        if (latest) ways.show(ways.apply(latest, written));
+        throw error;
+      }
       const shown = latest ?? ways.shown(id);
       if (shown) ways.show(latest ?? ways.apply(shown, restore ?? reverse));
       throw error;

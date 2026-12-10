@@ -194,3 +194,22 @@ export function isProcessingSuspended(error: unknown): error is BackendError {
 export function isAdminRequired(error: unknown): error is BackendError {
   return isBackendError(error) && error.status === 403 && error.reason === 'admin_required';
 }
+
+/** The reason of the refusal of a large body for room. */
+export const LARGE_BODIES_BUSY = 'large_bodies_busy';
+
+/** The reason of the refusal of a large body for pace. */
+export const REQUEST_TOO_SLOW = 'request_too_slow';
+
+/**
+ * Whether `error` is a refusal of a large body for room or pace: nothing was
+ * done, and the change is still the reader's, not to be taken back.
+ */
+export function keepsWhatWasWritten(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { status, reason } = error as { status?: unknown; reason?: unknown };
+  return (
+    (status === 429 && reason === LARGE_BODIES_BUSY) ||
+    (status === 408 && reason === REQUEST_TOO_SLOW)
+  );
+}
