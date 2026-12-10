@@ -12,8 +12,8 @@ use axum::http::header::CONTENT_LENGTH;
 use axum::http::{HeaderMap, StatusCode};
 use fvoci_model::CleanFilename;
 
-use super::file_part::file_name_of;
-use super::limits;
+use super::super::file_part::file_name_of;
+use super::super::limits;
 use crate::error::{AppError, Reason};
 
 /// The part that carries the file.
@@ -27,18 +27,18 @@ const FORM_ALLOWANCE: usize = 64 * 1024;
 
 /// What a form of an import carries.
 #[derive(Debug)]
-pub(super) struct ImportForm {
+pub(in crate::api) struct ImportForm {
     /// The name of the file.
-    pub(super) file_name: CleanFilename,
+    pub(in crate::api) file_name: CleanFilename,
     /// The file.
-    pub(super) bytes: Vec<u8>,
+    pub(in crate::api) bytes: Vec<u8>,
     /// The text parts the import reads, by name.
     texts: Vec<(&'static str, String)>,
 }
 
 impl ImportForm {
     /// The text part `name`, if the form has it.
-    pub(super) fn text(&self, name: &str) -> Option<&str> {
+    pub(in crate::api) fn text(&self, name: &str) -> Option<&str> {
         self.texts
             .iter()
             .find(|(part, _)| *part == name)
@@ -48,13 +48,13 @@ impl ImportForm {
 
 /// The limit on the bodies of the routes that take an import of a file of at most
 /// `max_bytes`.
-pub(super) fn body_limit(max_bytes: usize) -> DefaultBodyLimit {
+pub(in crate::api) fn body_limit(max_bytes: usize) -> DefaultBodyLimit {
     DefaultBodyLimit::max(max_bytes.saturating_add(FORM_ALLOWANCE))
 }
 
 /// `refused`, sent after the form is read to be thrown away, unless the client waits to
 /// be told it may send it: none of it is kept.
-pub(super) async fn refuse_unread(
+pub(in crate::api) async fn refuse_unread(
     headers: &HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
     refused: AppError,
@@ -77,7 +77,7 @@ pub(super) async fn refuse_unread(
 /// form, a form of more than 8 parts or with two files, no file, a text that is not
 /// UTF-8 or longer than 1 KiB (naming its part), and a part that sends nothing for a
 /// minute.
-pub(super) async fn read(
+pub(in crate::api) async fn read(
     headers: &HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
     max_bytes: usize,

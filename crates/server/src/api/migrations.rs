@@ -28,6 +28,8 @@ use crate::app::{
 };
 use crate::error::{AppError, Reason};
 
+pub(super) mod import_form;
+
 /// Multipart field holding the uploaded archive or document for standalone inspection.
 const FILE_FIELD: &str = "file";
 
@@ -51,7 +53,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(handle_commit_migration))
 }
 
-/// Upload-capable routes for the migration wizard (`/migrations/inspect`).
+/// Upload-capable routes for the migration wizard (`/migrations/inspect`), and the
+/// reader's imports of a file (`/reader/import-opml`, `/reader/import-bookmarks`).
 ///
 /// The multipart parser buffers a part's headers until they end, so the body it reads
 /// is cut off at the file's limit and the form's allowance whatever the request
@@ -63,6 +66,9 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
             usize::try_from(MAX_INSPECT_MULTIPART_BYTES.saturating_add(FORM_ALLOWANCE))
                 .unwrap_or(usize::MAX),
         ))
+        // Merged after the layer above, which is the inspection's alone: each of the
+        // reader's imports bounds its own form ([`import_form::body_limit`]).
+        .merge(super::reader::upload_routes())
 }
 
 /// Dry-run inspect a migration archive or document

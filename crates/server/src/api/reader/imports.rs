@@ -15,7 +15,7 @@ use utoipa_axum::routes;
 
 use super::super::contract::params::ReaderWorkspaceId;
 use super::super::contract::tag;
-use super::super::import_form::{self, body_limit, refuse_unread};
+use super::super::migrations::import_form::{self, body_limit, refuse_unread};
 use super::super::workspace::{InLinked, InWorkspace};
 use super::super::{ApiResult, decode_object, json_response};
 use super::reading;

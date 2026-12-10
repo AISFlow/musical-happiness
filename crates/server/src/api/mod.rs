@@ -57,7 +57,6 @@ mod fsrs;
 pub(crate) mod geo_tiles;
 mod goals;
 mod graph;
-mod import_form;
 mod inline_comments;
 mod invitation_mail;
 mod invitations;
@@ -308,7 +307,6 @@ fn upload_routes() -> OpenApiRouter<App> {
         .merge(trip_xlsx::upload_routes())
         .merge(library::upload_routes())
         .merge(catalogs::upload_routes())
-        .merge(reader::upload_routes())
         .merge(appearances::upload_routes())
 }
 

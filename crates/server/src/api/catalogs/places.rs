@@ -11,7 +11,7 @@ use utoipa_axum::routes;
 
 use super::super::contract::params::WorkerWorkspaceId;
 use super::super::contract::tag;
-use super::super::import_form::{self, body_limit, refuse_unread};
+use super::super::migrations::import_form::{self, body_limit, refuse_unread};
 use super::super::{ApiResult, json_response};
 use super::{CATALOG, InWorkerWorkspace, checked_id};
 use crate::app::App;
