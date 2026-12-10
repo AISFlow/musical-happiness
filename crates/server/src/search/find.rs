@@ -58,7 +58,14 @@ impl Asked {
     /// Returns which of the two is out of bounds: more than [`MAX_TEXT_CHARS`]
     /// characters, or a limit that is not from 1 to [`MAX_LIMIT`].
     pub fn new(text: &str, sources: Sources, limit: usize) -> Result<Self, AskedError> {
-        let text: String = text.trim().nfc().collect();
+        let text = text.trim();
+        // Cut first: what is past the bound typed decomposed (each character of a text
+        // made uniform is at most four as typed) is refused before it is made uniform,
+        // so that a paste of any length costs what one of the bound costs.
+        if text.chars().nth(MAX_TEXT_CHARS * 4).is_some() {
+            return Err(AskedError::TextTooLong);
+        }
+        let text: String = text.nfc().collect();
         if text.chars().count() > MAX_TEXT_CHARS {
             return Err(AskedError::TextTooLong);
         }
@@ -122,9 +129,9 @@ impl App {
     /// two lists join by their ranks (`fuse`). The database is asked what matches
     /// (`search::database`); every card and page it answers with is then asked of the
     /// database as the user reaches it (`check_hits`): what the user does not read now
-    /// is left out. Where that leaves fewer than were asked for, what comes next is
-    /// asked for, until there are enough, or nothing more matches: how many an answer
-    /// holds says nothing of what was left out. Words that are empty find nothing.
+    /// is left out. Each is asked once, for a bounded number of what matches, and what
+    /// the check leaves out is not made up for: how many an answer holds says nothing of
+    /// what was left out. Words that are empty find nothing.
     ///
     /// # Errors
     ///
@@ -399,6 +406,16 @@ mod tests {
         assert_eq!(
             Asked::new(&"가".repeat(MAX_TEXT_CHARS + 1), Sources::ALL, 20),
             Err(AskedError::TextTooLong)
+        );
+        let decomposed: String = "각".repeat(MAX_TEXT_CHARS).nfd().collect();
+        assert_eq!(decomposed.chars().count(), MAX_TEXT_CHARS * 3);
+        let asked = Asked::new(&decomposed, Sources::ALL, 20).expect("the longest, decomposed");
+        assert_eq!(asked.text, "각".repeat(MAX_TEXT_CHARS), "made uniform");
+        let pasted = format!("{} 끝", "가".repeat(1 << 20));
+        assert_eq!(
+            Asked::new(&pasted, Sources::ALL, 20),
+            Err(AskedError::TextTooLong),
+            "a megabyte, refused before it is made uniform"
         );
         for limit in [0, MAX_LIMIT + 1, usize::MAX] {
             assert_eq!(
