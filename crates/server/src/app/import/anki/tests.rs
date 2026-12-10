@@ -445,6 +445,58 @@ fn a_request_dropped_while_its_copy_waits_leaves_no_copy() {
     assert!(removed, "{} copies left", leftover_copies(&dir));
 }
 
+/// R3: a copy refused past its cap is removed before the import answers. Its guard,
+/// dropped in the copy's blocking task with the refusal, left the removal to another
+/// blocking task, which the answer did not wait for; it comes back with the refusal now.
+#[test]
+fn a_copy_refused_past_its_cap_is_removed_before_the_import_answers() {
+    let dir = TempDir::new();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let path = dir.0.join(format!("{}.apkg", new_id()));
+    package(&path, &[("collection.anki2", &collection(""))]);
+    let bundle = runtime
+        .block_on(SafeBundle::open(&path, &dir.0, BundleLimits::default()))
+        .expect("a bundle");
+    // The one blocking thread is held while the copy is queued behind it.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (holding, holds) = std::sync::mpsc::channel::<()>();
+    let first = runtime.spawn_blocking(move || {
+        holding.send(()).expect("held");
+        held.recv().expect("released");
+    });
+    holds.recv().expect("the blocking thread is held");
+    let (reader, limits) = (Reader::in_process(), BundleLimits::default());
+    let mut request = Box::pin(convert_capped(
+        &reader,
+        &bundle,
+        &dir.0,
+        &limits,
+        Scheduling::Keep,
+        NOW,
+        4096,
+    ));
+    runtime.block_on(std::future::poll_fn(|context| {
+        assert!(
+            request.as_mut().poll(context).is_pending(),
+            "the copy waits"
+        );
+        std::task::Poll::Ready(())
+    }));
+    // Behind the copy, and ahead of any removal it leaves to another blocking task.
+    let after = runtime.spawn_blocking(|| std::thread::sleep(Duration::from_millis(500)));
+    release.send(()).expect("released");
+    let answer = runtime.block_on(request).map(|d| d.drafts.len());
+    assert_eq!(answer.map_err(|e| e.status()), Err(413));
+    assert_eq!(leftover_copies(&dir), 0, "removed before the answer");
+    runtime.block_on(first).expect("the hold ended");
+    runtime.block_on(after).expect("the sleep ended");
+}
+
 /// R3 (Codex P2, `notes.rs:163`, `anki.rs:404`): templates naming thousands of fields
 /// the note type lacks were read again for each card (0.64 s a card at 64 Ki characters),
 /// and a deck's name of megabytes split and joined for each card's tag. 4,993 cards of
