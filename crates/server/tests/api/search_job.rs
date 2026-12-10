@@ -161,7 +161,9 @@ async fn a_row_whose_write_fails_is_left_alone_and_the_rows_after_it_go_on() {
         th.app
             .store()
             .system()
-            .texts_unchecked("SELECT CASE WHEN is_called THEN last_value ELSE 0 END::text FROM index_attempts")
+            .texts_unchecked(
+                "SELECT CASE WHEN is_called THEN last_value ELSE 0 END::text FROM index_attempts",
+            )
             .await
             .expect("the attempts")
             .remove(0)
