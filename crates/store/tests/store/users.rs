@@ -478,8 +478,7 @@ async fn a_name_or_an_address_in_another_letter_case_is_taken() {
             Taken::Username => "the user name is taken",
             Taken::Email => "the email address is taken",
             Taken::Identity => "the identity at the provider is taken",
-            // A workspace's or a group's name, a use of a link, a slot, a site's address, a
-            // card ID prefix.
+            // A workspace's or a group's name, a use of a link, a slot, a site's address.
             other => unreachable!("a user takes no {other:?}"),
         };
         assert_eq!(error.to_string(), said, "{username} <{email}>");
