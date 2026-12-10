@@ -369,6 +369,25 @@ describe("fvoci Zotero plugin", () => {
     await assert.rejects(() => syncMod.syncLibrary(mock.env), /token revoked/);
     assert.equal(mock.errors.length, 2, "every failure is logged");
     assert.equal(mock.alerts.length, 1, "repeated identical failure alerts member once");
+    assert.equal(mock.alerts[0].msg, l10nMod.formatMessageSync(mock.env, "fvoci-error-token"));
+  });
+
+  it("alerts a refusal in the reader's words and logs the server's detail", async () => {
+    syncMod.resetErrorNoticeState();
+    const detail = "too many large request bodies are being read at once; retry later";
+    const mock = createMockEnv({
+      fetchImpl: async () => new Response(JSON.stringify({ detail }), { status: 400 }),
+    });
+    await credentialsMod.saveConnection(mock.env, {
+      serverUrl: "https://fvoci.example.com",
+      token: "fvoci_dav_refused_token",
+    });
+
+    await assert.rejects(() => syncMod.syncLibrary(mock.env), (error) => error.message === detail);
+    assert.equal(mock.errors[0].message, detail, "the log keeps what the server said");
+    assert.equal(mock.alerts.length, 1);
+    assert.equal(mock.alerts[0].msg, "That did not work with fvoci. Try again.");
+    assert.ok(!mock.alerts[0].msg.includes(detail));
   });
 
   it("toggles collection sharing via collectionTreeRows and cites via card search picker", async () => {

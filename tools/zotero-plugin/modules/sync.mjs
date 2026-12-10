@@ -1,4 +1,4 @@
-import { createApiClient } from "./api.mjs";
+import { FvociApiError, createApiClient } from "./api.mjs";
 import { getSavedServerUrl, getSyncEpoch, loadStoredToken } from "./credentials.mjs";
 import { formatMessageSync } from "./l10n.mjs";
 import { effectiveItemVersion, serializeAnnotationItem, serializeRegularItem } from "./serialize.mjs";
@@ -11,9 +11,29 @@ let lastShownError = null;
 
 export function resetErrorNoticeState() { lastShownError = null; }
 
+// The Fluent id of what a failed request tells its reader, by the server's answer: never
+// the server's English `detail`, which the error keeps for Zotero's error log. `null` for
+// an error of the plugin's own (a setting to fix), which says itself.
+function problemMessageId(error) {
+  if (!(error instanceof FvociApiError)) return null;
+  if (error.status === 0) return "fvoci-error-network";
+  if (error.status === 401) return "fvoci-error-token";
+  if (error.status === 403) return "fvoci-error-forbidden";
+  if (error.status === 404) return "fvoci-error-gone";
+  if (error.status === 429 || error.status >= 500) return "fvoci-error-later";
+  return "fvoci-error-failed";
+}
+
+// What a failure shows its reader, in the reader's language.
+export function problemText(env, error) {
+  const id = problemMessageId(error);
+  if (id) return formatMessageSync(env, id);
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function reportSyncErrorOnce(env, error, title) {
   env.Zotero.logError(error);
-  const msg = error instanceof Error ? error.message : String(error);
+  const msg = problemText(env, error);
   if (lastShownError === msg) return false;
   lastShownError = msg;
   const heading = title || formatMessageSync(env, "fvoci-error-sync-title");
