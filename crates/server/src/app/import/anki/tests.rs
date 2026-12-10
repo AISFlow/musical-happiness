@@ -4,14 +4,17 @@
 
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use fvoci_model::fsrs::{FSRS_CARD_TEXT_MAX_CHARS, FsrsCardKind, FsrsState};
 use fvoci_model::new_id;
 use zip::write::SimpleFileOptions;
 
-use super::collection::MAX_CARDS;
 use super::collection::tests::SQLITE_HEAP;
-use super::{MAX_APKG_BYTES, Scheduling, check_package_size, convert_anki, convert_capped};
+use super::collection::{MAX_CARDS, read_collection};
+use super::{
+    MAX_APKG_BYTES, Scheduling, check_package_size, convert_anki, convert_capped, draft_deck,
+};
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::summary::{BundleLimits, ImportWarningCode};
 
@@ -336,6 +339,23 @@ async fn a_deadline_that_ends_the_import_leaves_no_copy() {
         leftover_copies(&dir),
         0,
         "the deadline's path removes the copy"
+    );
+}
+
+/// The reader's progress handler ends a read past the deadline, and the draft looks at it
+/// again before each card, so that no deck read in time is drafted past it.
+#[tokio::test]
+async fn a_deck_read_in_time_is_not_drafted_past_its_deadline() {
+    let _shared = SQLITE_HEAP.read().await;
+    let dir = TempDir::new();
+    let path = dir.0.join("read.anki2");
+    std::fs::write(&path, collection(&dir.0, "")).expect("the collection written");
+    let later = Instant::now() + Duration::from_secs(60);
+    let read = read_collection(&path, later).expect("a collection read in time");
+    assert!(draft_deck(&read, Scheduling::Keep, NOW, later).is_some());
+    assert!(
+        draft_deck(&read, Scheduling::Keep, NOW, Instant::now()).is_none(),
+        "past its deadline no card is drafted"
     );
 }
 
