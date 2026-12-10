@@ -16,13 +16,16 @@ import type {
   ReaderItemDetail,
   ReaderItemPage,
   ReaderItemQuery,
+  ReaderImported,
   ReaderRefresh,
   ReaderRefreshAll,
+  ReaderSnapshots,
 } from '../state/reader-types.ts';
 
 import type { Schemas } from './convert.ts';
 import type { Http, RequestOptions } from './http.ts';
 import { underWorkspace } from './requests.ts';
+import { fileForm } from './upload-name.ts';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type All<T extends readonly true[]> = T;
@@ -37,6 +40,8 @@ export type ReaderTypesAgree = All<
     Same<ReaderRefresh, Schemas['ReaderRefresh']>,
     Same<ReaderRefreshAll, Schemas['ReaderRefreshAll']>,
     Same<ReaderHighlightCard, Schemas['ReaderHighlightCard']>,
+    Same<ReaderImported, Schemas['ReaderImported']>,
+    Same<ReaderSnapshots, Schemas['ReaderSnapshots']>,
   ]
 >;
 
@@ -199,6 +204,25 @@ export class ServerReader implements ReaderApi {
     return this.#ask(
       '/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card',
       { workspaceId, readerItemId: itemId, highlightId },
+      { method: 'POST', json },
+    );
+  }
+
+  importOpml(workspaceId: string, file: File): Promise<ReaderImported> {
+    const form = fileForm(file);
+    return this.#ask('/reader/import-opml', { workspaceId }, { method: 'POST', form });
+  }
+
+  importBookmarks(workspaceId: string, file: File): Promise<ReaderImported> {
+    const form = fileForm(file);
+    return this.#ask('/reader/import-bookmarks', { workspaceId }, { method: 'POST', form });
+  }
+
+  snapshot(workspaceId: string, itemIds: string[]): Promise<ReaderSnapshots> {
+    const json: Schemas['SnapshotReaderItems'] = { itemIds };
+    return this.#ask(
+      '/reader/import-bookmarks/snapshots',
+      { workspaceId },
       { method: 'POST', json },
     );
   }

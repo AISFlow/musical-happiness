@@ -17,8 +17,9 @@ use fvoci_model::paper::{BibliographyFormat, MAX_ENDNOTE_XML_BYTES, PaperVisibil
 pub(super) use self::anki::{commit_anki, inspect_anki};
 pub(super) use self::cartridge::{commit_cartridge, inspect_cartridge};
 use super::commit::CommitJob;
-use super::inspect::{RawInspection, read_bounded_file_with_413};
+use super::inspect::RawInspection;
 use super::registry::{MigrationFormat, MigrationTargetModule};
+use super::sniff::{lowercase_extension, read_bounded_file_with_413};
 use super::wire::MigrationSummary;
 use crate::app::App;
 use crate::app::import::archive::open_import_file;
@@ -131,7 +132,7 @@ pub(super) async fn commit_bibliography(
 ) -> Result<(MigrationSummary, String), AppError> {
     app.require_import_workspace(&job.workspace_id, &job.user_id)
         .await?;
-    let ext = super::inspect::lowercase_extension(&job.upload.name);
+    let ext = lowercase_extension(&job.upload.name);
     let format = sniff_bibliography_file(&job.archive_path, ext.as_deref()).await?;
     let read = read_bibliography_file(&job.archive_path, format).await?;
     let batch = app

@@ -11,7 +11,10 @@
 //! what a search costs. When nothing readable matches, the answer is empty and no
 //! citation is given, and the provider is not asked. The answer is written within the
 //! deadline of a question (`AiService::ask_deadline`); what was written by then is the
-//! answer, marked truncated.
+//! answer, marked truncated. A question its client gives up (Stop, a dialog or tab closed)
+//! is given up here too: its reading is waited for no more (it ends by its own deadline),
+//! and the provider is not asked, or its request is closed. Its turn stays spent, as every
+//! ask's does: a client that asks and goes away does not read the sources past its limit.
 
 use std::collections::HashSet;
 
@@ -22,6 +25,7 @@ use fvoci_model::ai::{
 use fvoci_model::{ContainerKinds, OrgKind};
 use fvoci_store::org_ai::{WorkspaceAiQuery, WorkspaceAiSnippet};
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::terms::{build_citation_excerpt, build_prompt_snippet, extract_query_terms};
 use super::{App, READ_DENIED};
@@ -47,14 +51,15 @@ impl App {
     /// 503 (`ai_not_configured` / `ai_key_unreadable`), 404 for scoped containers that do
     /// not exist or are hidden/diary/trip/template, 429 (`ai_rate_limited`), 503
     /// (`search_unavailable`, its turn given back) when the sources are not read in
-    /// time, 409 (`ai_refused`), or 503 (`ai_unavailable`, also when nothing of the
-    /// answer was written by the deadline).
+    /// time, 409 (`ai_refused`), 503 (`ai_unavailable`, also when nothing of the answer
+    /// was written by the deadline), or 409 when `given_up` is cancelled first.
     pub async fn ai_ask_workspace(
         &self,
         user_id: &str,
         workspace_id: &str,
         kind: OrgKind,
         request: &WorkspaceAiAskRequest,
+        given_up: &CancellationToken,
     ) -> Result<WorkspaceAiAskResult, AppError> {
         let by = Instant::now() + self.inner.assistant.service().ask_deadline;
         request.validate()?;
@@ -67,16 +72,19 @@ impl App {
         let turn = self.take_ai_turn(user_id, &org_id)?;
 
         let terms = extract_query_terms(&request.question);
-        let read = self
-            .retrieve_qa_snippets(WorkspaceAiQuery {
-                workspace_id: workspace_id.to_owned(),
-                user_id: user_id.to_owned(),
-                scope_container_ids: scoped_ids,
-                include_kinds: request.resolved_kinds(),
-                terms: terms.clone(),
-                limit: AI_WORKSPACE_MAX_SNIPPETS,
-            })
-            .await;
+        let reading = self.retrieve_qa_snippets(WorkspaceAiQuery {
+            workspace_id: workspace_id.to_owned(),
+            user_id: user_id.to_owned(),
+            scope_container_ids: scoped_ids,
+            include_kinds: request.resolved_kinds(),
+            terms: terms.clone(),
+            limit: AI_WORKSPACE_MAX_SNIPPETS,
+        });
+        let read = tokio::select! {
+            biased;
+            () = given_up.cancelled() => Err(ask_given_up()),
+            read = reading => read,
+        };
         if let Err(error) = &read
             && error.reason() == Some(Reason::SearchUnavailable)
         {
@@ -117,9 +125,13 @@ impl App {
         // A source the context had no room for was not seen: it is not cited.
         citations.truncate(sent);
 
-        let completed = self
-            .complete_prompt_by(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by)
-            .await?;
+        let answering =
+            self.complete_prompt_by(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
+        let completed = tokio::select! {
+            biased;
+            () = given_up.cancelled() => return Err(ask_given_up()),
+            completed = answering => completed?,
+        };
         tracing::debug!(
             user_id,
             workspace_id,
@@ -207,6 +219,11 @@ impl App {
         }
         Ok(verified)
     }
+}
+
+/// The answer to a question its client gave up: no one reads it.
+fn ask_given_up() -> AppError {
+    AppError::conflict("the question was given up by its client")
 }
 
 fn prepare_citations(

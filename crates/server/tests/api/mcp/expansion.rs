@@ -1045,7 +1045,7 @@ async fn get_file_text_and_search_workspace_attachments_and_diary_zero_exposure(
         .await;
     let scene = seed_attachment_scene(&th).await;
 
-    // Confirm owner's HTTP session finds the diary attachment (proving it is indexed).
+    fvoci_server::search::tend(&th.app).await; // The files are analyzed off the upload.
     let session_diary_hits: Vec<Value> = th
         .client
         .get(&format!("/w/{}/search?q=개인일기첨부기밀MCP", scene.own_ws))

@@ -59,7 +59,7 @@ impl App {
         let slots = |c: u32| slots::Slots::new(usize::try_from(c).unwrap_or(usize::MAX));
         let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
-        let search = Search::from_config(&config.search).context("unable to set up the search")?;
+        let search = Search::from_config(&config.search);
         let assistant = crate::ai::Assistant::new(config.ai.service()?)
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
@@ -67,10 +67,6 @@ impl App {
         let accounting = Self::build_accounting(config)?;
         let basemap = BasemapStore::from_plan(settings.map_tiles())
             .context("unable to initialize the basemap tiles storage")?;
-        // From before the first request: what changes is noted for the search server.
-        if search.configured() {
-            store.keep_search_outbox();
-        }
         let (mail_events, mail) = Self::build_mailer(&settings, &store, &metrics)?;
         let dav_token_limits = crate::auth::api_token::TokenLimits::new(
             (config.login_address_attempts_per_minute > 0)
@@ -84,7 +80,7 @@ impl App {
                 reset_limiter: LoginLimiter::new(Limits::from_config(config)),
                 mail,
                 mail_events,
-                pdf_extractor: Self::build_pdf_extractor(config)?,
+                readers: Self::build_readers(config)?,
                 paper_http: super::paper_remote::build_paper_http_client(Addresses::PublicOnly)?,
                 auth,
                 login_limiter,
@@ -135,6 +131,13 @@ impl App {
         })
     }
 
+    fn build_readers(config: &Configuration) -> anyhow::Result<ChildReaders> {
+        Ok(ChildReaders {
+            pdf: Self::build_pdf_extractor(config)?,
+            anki: Self::build_anki_reader(config)?,
+        })
+    }
+
     fn build_pdf_extractor(config: &Configuration) -> anyhow::Result<fvoci_pdf_text::Extractor> {
         let cmd = match &config.collab.worker_command {
             Some(w) => fvoci_pdf_text::ChildCommand::of_executable(w.program.clone()),
@@ -145,6 +148,21 @@ impl App {
             cmd,
             fvoci_pdf_text::Limits::default(),
         ))
+    }
+
+    /// The reader of Anki decks: the server's own executable as its child (the test
+    /// worker in the tests), with half as many children at once as the host has cores.
+    fn build_anki_reader(config: &Configuration) -> anyhow::Result<fvoci_anki_collection::Reader> {
+        let command = match &config.collab.worker_command {
+            Some(w) => fvoci_anki_collection::ChildCommand::of_executable(w.program.clone()),
+            None => fvoci_anki_collection::ChildCommand::this_executable()
+                .context("unable to find the executable to start the Anki deck reader from")?,
+        };
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let children =
+            std::num::NonZeroUsize::new(cores / 2).unwrap_or(std::num::NonZeroUsize::MIN);
+        fvoci_anki_collection::Reader::new(command, children)
+            .context("unable to start the thread of the Anki deck reader's children")
     }
 
     /// Hands the store what the configuration sets of it: how many versions of a
@@ -250,4 +268,12 @@ impl App {
     pub(crate) fn upload_concurrency(&self) -> &super::upload_limits::UploadConcurrency {
         &self.inner.upload_concurrency
     }
+}
+
+/// The readers of members' files, each in confined children of its own: the text of
+/// PDFs, and the collections of Anki decks.
+#[derive(Debug)]
+pub(super) struct ChildReaders {
+    pub(super) pdf: fvoci_pdf_text::Extractor,
+    pub(super) anki: fvoci_anki_collection::Reader,
 }

@@ -12,16 +12,17 @@ use std::sync::Arc;
 use fvoci_model::{CleanFilename, ContainerKind, ContainerKinds, Upload, WorkspaceRole};
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::academic;
 use super::authors::apply_staged_authors;
 use super::commit_files::{commit_document, commit_spreadsheet};
-use super::inspect::{
-    ZipKind, classify_zip, convert_markdown_bundle, detect_markdown_bundle_format,
-    lowercase_extension, read_file_header, starts_with_json_object,
-};
+use super::inspect::{convert_markdown_bundle, detect_markdown_bundle_format};
 use super::left_out::unlink_left_out;
 use super::registry::{MigrationFormat, container_route_path};
+use super::sniff::{
+    ZipKind, classify_zip, export_of_file, lowercase_extension, read_file_header,
+    starts_with_json_object,
+};
 use super::wire::{CommitMigrationResponse, CreatedMigrationContainer, MigrationSummary};
+use super::{academic, exports};
 use crate::app::import::ImportOptions;
 use crate::app::import::archive::open_archive;
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
@@ -99,6 +100,22 @@ async fn run_commit_pipeline(
         MigrationFormat::CommonCartridge => {
             academic::commit_cartridge(app, &job, &existing).await?
         }
+        MigrationFormat::Ics
+        | MigrationFormat::Todoist
+        | MigrationFormat::Ticktick
+        | MigrationFormat::MsTodo
+        | MigrationFormat::Dayone
+        | MigrationFormat::Confluence
+        | MigrationFormat::Jira
+        | MigrationFormat::Linear
+        | MigrationFormat::Github
+        | MigrationFormat::Asana
+        | MigrationFormat::Evernote
+        | MigrationFormat::Keep
+        | MigrationFormat::Bear
+        | MigrationFormat::AppleNotes
+        | MigrationFormat::Logseq
+        | MigrationFormat::Roam => exports::commit_export(app, &job, format, &existing).await?,
     };
 
     let created_containers =
@@ -132,6 +149,12 @@ async fn sniff_commit_format(
             bundle: None,
         });
     }
+    if let Some(format) = export_of_file(ext.as_deref(), &magic) {
+        return Ok(SniffedCommit {
+            format,
+            bundle: None,
+        });
+    }
     if magic.starts_with(b"PK") {
         let zip = open_archive(path).await?;
         return match classify_zip(&zip)? {
@@ -153,6 +176,10 @@ async fn sniff_commit_format(
             }),
             ZipKind::CommonCartridge => Ok(SniffedCommit {
                 format: MigrationFormat::CommonCartridge,
+                bundle: None,
+            }),
+            ZipKind::Export(format) => Ok(SniffedCommit {
+                format,
                 bundle: None,
             }),
             ZipKind::ExternalBundle(nesting) => {

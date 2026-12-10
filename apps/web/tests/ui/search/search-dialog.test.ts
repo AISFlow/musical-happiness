@@ -141,7 +141,7 @@ describe('the row chosen, afresh', () => {
   const titleOf = (row: Element | null): string | undefined =>
     row?.querySelector('[data-place-title]')?.textContent ?? undefined;
 
-  it('is the first again when the search opens again, when the words change and when the kind does', async () => {
+  it('is the first again when the search opens again, when the words change and when the chip does', async () => {
     const { field, rerender } = await shownWith([place('a', 'jumps'), place('b', 'jumps')]);
     await fireEvent.keyDown(field, { key: 'ArrowDown' });
     expect(titleOf(chosen())).toBe('Board b');
@@ -150,7 +150,7 @@ describe('the row chosen, afresh', () => {
     expect(titleOf(chosen())).toBe('Board a');
 
     await fireEvent.keyDown(field, { key: 'ArrowDown' });
-    await fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Boards' }));
     expect(titleOf(chosen())).toBe('Board a');
 
     await fireEvent.keyDown(field, { key: 'ArrowDown' });

@@ -42,7 +42,7 @@ pub(crate) use enex_data::Base64Span;
 use super::ImportOptions;
 use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::{parse_timeout_error, remaining_timeout};
-use super::staged::FileOrigin;
+use super::exports::{ExportFiles, StagedExport};
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, NoteGrouping};
 use crate::app::{App, Device};
 use crate::error::AppError;
@@ -238,6 +238,25 @@ impl App {
         options: &ImportOptions,
         limits: &BundleLimits,
     ) -> Result<ImportSummary, AppError> {
+        let export = self
+            .stage_notes(path, format, notes, options, limits)
+            .await?;
+        self.commit_staged_export(export, options).await
+    }
+
+    /// Stages the notes of `path` as the pages of one wiki, as their import does.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::import_notes`], before anything is stored.
+    pub(crate) async fn stage_notes(
+        &self,
+        path: &Path,
+        format: ImportFormat,
+        notes: &NoteImport,
+        options: &ImportOptions,
+        limits: &BundleLimits,
+    ) -> Result<StagedExport, AppError> {
         let grouping = match notes.grouping {
             NoteGrouping::None => Grouping::None,
             NoteGrouping::Month => Grouping::Month(
@@ -250,16 +269,13 @@ impl App {
             let named = notes.file_name.as_deref().map(file_stem);
             let exported = evernote_enex::read_enex(path, limits, deadline).await?;
             let staged = pages::stage(exported, named, grouping, limits, options, deadline).await?;
-            return self
-                .commit_staged_archive(staged, FileOrigin::Upload(path), options, limits)
-                .await;
+            let upload = ExportFiles::Upload(path.to_owned());
+            return Ok(StagedExport::new(staged, *limits, upload));
         }
         if format == ImportFormat::Roam && !is_zip(path).await? {
             let exported = roam::read_roam_file(path, limits, deadline).await?;
             let staged = pages::stage(exported, None, grouping, limits, options, deadline).await?;
-            return self
-                .commit_staged_archive(staged, FileOrigin::Nowhere, options, limits)
-                .await;
+            return Ok(StagedExport::new(staged, *limits, ExportFiles::Nowhere));
         }
         let bundle = SafeBundle::open(path, &self.config().tmp_dir(), *limits).await?;
         let exported = match format {
@@ -291,8 +307,8 @@ impl App {
             }
         };
         let staged = pages::stage(exported, None, grouping, limits, options, deadline).await?;
-        self.commit_staged_archive(staged, FileOrigin::Bundle(&bundle), options, limits)
-            .await
+        let files = ExportFiles::Bundle(Box::new(bundle));
+        Ok(StagedExport::new(staged, *limits, files))
     }
 }
 

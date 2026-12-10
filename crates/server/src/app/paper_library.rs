@@ -1,8 +1,6 @@
 //! Application service layer for Wave 25B Paper RAG library reads, visibility updates,
 //! paper search, bounded page reads, and DAV file streaming.
 
-use std::collections::HashMap;
-
 use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::paper::{
     BatchVisibilityRequest, BatchVisibilityResponse, IngestIdentifierRequest,
@@ -11,11 +9,14 @@ use fvoci_model::paper::{
     PaperVisibilityKind, VISIBILITY_BATCH_MAX_ITEMS,
 };
 use fvoci_model::{BlobKey, ContainerKind, OrgKind, WorkspaceRole};
-use fvoci_store::paper::{PaperSearchInput, VisibleLibraryItemRow};
+use fvoci_store::paper::VisibleLibraryItemRow;
 
 use super::App;
 use crate::error::AppError;
 use crate::storage::FileStream;
+
+pub mod bibliography;
+mod cite;
 
 /// Caller context inside a workspace needed for library reads, writes, and permission-
 /// filtered Lab Citation Backlinks.
@@ -79,6 +80,7 @@ pub(crate) fn to_item_view(
         ingest_status: row.ingest_status,
         skip_reason: row.skip_reason,
         page_count: row.page_count,
+        piece_kind: row.piece_kind,
         is_owner,
         can_open_file,
         backlink_count,
@@ -165,10 +167,7 @@ impl App {
             .list_visible_library_items(reader.user_id, reader.workspace_id, scope, limit, offset)
             .await?;
         let readable = self.readable_citation_container_ids(reader).await?;
-        let counts: HashMap<(String, String, String), u32> = self
-            .store()
-            .count_paper_backlinks_by_item(&readable)
-            .await?;
+        let counts = self.backlink_counts(reader, &rows, &readable).await?;
         let items = rows
             .into_iter()
             .map(|row| {
@@ -211,6 +210,9 @@ impl App {
                 row.item.dav_node_id.as_deref(),
                 &readable,
             )
+            .await?;
+        let backlinks = self
+            .with_inline_backlinks(reader, &row, &readable, backlinks)
             .await?;
         let count = u32::try_from(backlinks.len()).unwrap_or(u32::MAX);
         Ok(LibraryItemDetailView {
@@ -263,6 +265,7 @@ impl App {
         }
         Ok(BatchVisibilityResponse {
             updated: res.updated.len(),
+            rekeyed: res.rekeyed,
         })
     }
 
@@ -310,11 +313,14 @@ impl App {
         Ok((scoped, access.workspace_role, access.kind))
     }
 
-    /// Searches papers and indexed pages visible to `reader`.
+    /// Searches papers and indexed pages visible to `reader`, as one search of their
+    /// allowance, in a turn of the searches of the database and within the search's time.
     ///
     /// # Errors
     ///
-    /// Returns store errors on failure.
+    /// Returns a 429 for a reader who searches too often, a 503 with the reason
+    /// `search_unavailable` for a search the database did not answer in time, and store
+    /// errors on failure.
     pub async fn search_library_papers(
         &self,
         reader: PaperReader<'_>,
@@ -330,16 +336,18 @@ impl App {
                 query_cut: false,
             });
         }
-        let res = self
-            .store()
-            .search_papers(&PaperSearchInput {
-                caller_id: reader.user_id,
-                workspace_id: reader.workspace_id,
-                query: trimmed,
-                scope,
-                limit,
-            })
-            .await?;
+        let by = self
+            .search()
+            .admit(reader.user_id)
+            .map_err(AppError::rate_limited)?;
+        let asked = crate::search::PapersAsked {
+            caller_id: reader.user_id.to_owned(),
+            workspace_id: reader.workspace_id.to_owned(),
+            query: trimmed.to_owned(),
+            scope,
+            limit,
+        };
+        let res = self.papers_in_turn(asked, by).await?;
         Ok(PaperSearchResponse {
             hits: res.hits,
             query_cut: res.query_cut,

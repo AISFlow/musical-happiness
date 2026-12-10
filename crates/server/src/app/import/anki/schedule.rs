@@ -10,7 +10,7 @@
 
 use fvoci_model::fsrs::{FsrsSnapshot, FsrsState};
 
-use super::collection::Card;
+use fvoci_anki_collection::Card;
 
 const MS_PER_DAY: i64 = 86_400_000;
 /// How far before or after now a date read from a deck may be: a hundred years.

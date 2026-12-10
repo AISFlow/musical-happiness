@@ -111,6 +111,11 @@ reasons! {
     ServerUploadsPending => "server_uploads_pending", "The server's open uploads hold too much";
     /// Concurrent large uploads reached the server or organization cap; retry after wait.
     UploadsBusy => "uploads_busy", "Too many concurrent large uploads";
+    /// An account, or the server, has as many JSON bodies over 64 KiB being read and
+    /// decoded as it may.
+    LargeBodiesBusy => "large_bodies_busy", "Too many large request bodies at once";
+    /// A JSON body over 64 KiB stopped coming, or came slower than it must.
+    RequestTooSlow => "request_too_slow", "The request body came too slowly";
     /// A version of a file was written from a version that is the file's newest no more.
     FileVersionStale => "file_version_stale", "The file has a newer version";
     /// A lease of a file was asked for while another is held: somebody edits it.
@@ -321,12 +326,7 @@ reasons! {
     TooManyRecipients => "too_many_recipients", "Too many recipients";
     /// The workspace queued as many invitation messages within the hour as it may.
     InvitationMailLimit => "invitation_mail_limit", "Hourly invitation mail limit reached";
-    /// The search server the server is configured with cannot hold its index: bodies
-    /// are not searched (nor, on the administration socket, made again where there is no
-    /// search server).
-    SearchNotConfigured => "search_not_configured", "Search not configured";
-    /// A search was not answered in time: by the search server, or by the database
-    /// where there is none.
+    /// A search was not answered in time by the database.
     SearchUnavailable => "search_unavailable", "Search unavailable";
     /// A page would be deeper in its wiki than the organization's limit.
     PageTooDeep => "page_too_deep", "Page too deep";

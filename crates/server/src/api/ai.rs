@@ -137,7 +137,9 @@ async fn handle_ai_assist(InShared(ws): InShared, headers: HeaderMap, body: Byte
 /// in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
 /// hourly AI limits before anything is read; the sources are read within the time of a
 /// search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
-/// and without calling the external provider, when zero readable snippets match.
+/// and without calling the external provider, when zero readable snippets match. A
+/// question given up (its connection closed) is answered no more: the provider is not
+/// asked, or its request is closed. Its turn of the hour stays spent.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/ai/ask",
@@ -151,12 +153,24 @@ async fn handle_ai_assist(InShared(ws): InShared, headers: HeaderMap, body: Byte
         body = WorkspaceAiAskResult,
     )),
 )]
-async fn handle_ai_ask_workspace(InShared(ws): InShared, body: Bytes) -> ApiResult {
+async fn handle_ai_ask_workspace(
+    InShared(ws): InShared,
+    Extension(ClientGone(gone)): Extension<ClientGone>,
+    body: Bytes,
+) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let request: WorkspaceAiAskRequest = decode_object(&body)?;
+    // A client that goes away (Stop, a dialog or tab closed) gives up its question: it is
+    // waited for no more, and its request to the provider is closed.
     let result = ws
         .app
-        .ai_ask_workspace(&ws.caller.user_id, &ws.workspace_id, ws.kind, &request)
+        .ai_ask_workspace(
+            &ws.caller.user_id,
+            &ws.workspace_id,
+            ws.kind,
+            &request,
+            &gone,
+        )
         .await?;
     Ok(json_response(&result))
 }

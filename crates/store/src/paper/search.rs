@@ -1,7 +1,17 @@
-//! PostgreSQL 18 paper search (`ts_rank_cd` primary + `pg_trgm` tie-breaker/fallback)
-//! enforcing `org_wall` RLS and owner/workspace visibility.
+//! PostgreSQL 18 paper search (`ts_rank` over a bounded candidate set + `pg_trgm`
+//! tie-breaker/fallback) enforcing owner/workspace visibility inside the organization of
+//! `fvoci.org`, under a statement deadline.
+//!
+//! What was typed is cut before anything is made of it: the analyzer asks for its first
+//! 1,024 characters ([`fvoci_analyzer::analyze_query`]), a substring is looked for by its
+//! first [`TRGM_MAX_QUERY_CHARS`], and ranking weighs at most
+//! [`fvoci_analyzer::RANK_LEXEMES`] lexemes ([`fvoci_analyzer::Query::rank_tsquery`]).
+//! Each helper ranks a bounded number of what matched, taken in the index's order: an
+//! answer whose query was cut, or of which more matched than were ranked, says so
+//! ([`PaperSearchResult::query_cut`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use fvoci_model::dav::library_item::LibraryAuthor;
 use fvoci_model::paper::{
@@ -12,12 +22,14 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::snippet::extract_nfc_snippet;
 use crate::Store;
-use crate::db::{Id, Row, Scope};
+use crate::db::{Id, Ids, Row, Scope};
 use crate::error::StoreError;
+use crate::search_text::has_trigram;
 
-/// Minimum characters required before running the `pg_trgm` `ILIKE` fallback so the
-/// `gin_trgm_ops` index always has at least one trigram and never falls back to a seq scan.
-const TRGM_MIN_QUERY_CHARS: usize = 3;
+/// The most characters of what was typed that a substring search (`ILIKE`, and the
+/// `word_similarity` that ranks it) looks for: a substring longer than this is no
+/// substring anyone types, and each character more is trigrams more to look up.
+pub const TRGM_MAX_QUERY_CHARS: usize = 256;
 
 /// Inputs to [`Store::search_papers`].
 #[derive(Debug, Clone)]
@@ -32,6 +44,8 @@ pub struct PaperSearchInput<'a> {
     pub scope: PaperScope,
     /// Maximum hits to return (`1..=50`).
     pub limit: usize,
+    /// When the search is to be answered by: each statement is stopped by then.
+    pub by: Instant,
 }
 
 /// Output of [`Store::search_papers`].
@@ -39,13 +53,20 @@ pub struct PaperSearchInput<'a> {
 pub struct PaperSearchResult {
     /// Ranked paper/page hits.
     pub hits: Vec<PaperSearchHit>,
-    /// True when the analyzer clipped the query at its 1,024-character bound.
+    /// True when the answer may leave out what matched best: the query was cut (the
+    /// analyzer's 1,024 characters, or the [`TRGM_MAX_QUERY_CHARS`] a substring is looked
+    /// for by, where it was), or more matched than a helper ranks.
     pub query_cut: bool,
 }
 
 struct PreparedQuery {
+    /// The first [`TRGM_MAX_QUERY_CHARS`] of what was typed, trimmed, in NFC: what a
+    /// substring search looks for. Empty for nothing typed.
     nfc: String,
-    tsquery: Option<String>,
+    /// Whether what was typed is longer than [`Self::nfc`].
+    nfc_cut: bool,
+    /// What the analyzed vectors are matched with, and what they are ranked with.
+    tsquery: Option<(String, String)>,
     query_cut: bool,
     needles: Vec<String>,
 }
@@ -65,14 +86,23 @@ struct RawHit {
     page_number: Option<u32>,
     source_text: String,
     score: f64,
+    /// Whether more matched than the helper ranked.
+    cut: bool,
+}
+
+/// The first `bound` characters of `text`: what is cut before anything is made of it.
+fn first_chars(text: &str, bound: usize) -> &str {
+    text.char_indices()
+        .nth(bound)
+        .map_or(text, |(end, _)| &text[..end])
 }
 
 fn prepare_query(raw: &str) -> PreparedQuery {
-    let nfc: String = raw.trim().nfc().collect();
-    let (tsquery, query_cut) = match fvoci_analyzer::analyze_query(&nfc) {
-        Some(q) => (Some(q.tsquery()), q.is_cut()),
-        None => (None, false),
-    };
+    let raw = raw.trim();
+    let analyzed = fvoci_analyzer::analyze_query(raw);
+    let head = first_chars(raw, TRGM_MAX_QUERY_CHARS);
+    let nfc_cut = head.len() < raw.len();
+    let nfc: String = head.nfc().collect();
     let mut seen = HashSet::new();
     let mut needles = Vec::new();
     for word in nfc.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '"')) {
@@ -81,10 +111,11 @@ fn prepare_query(raw: &str) -> PreparedQuery {
             needles.push(low);
         }
     }
-    let analyzed_best = fvoci_analyzer::analyze(&nfc);
-    for lex in analyzed_best.best.as_str().split_whitespace() {
-        if lex != "-0" && lex.chars().count() >= 2 && seen.insert(lex.to_owned()) {
-            needles.push(lex.to_owned());
+    if let Some(query) = &analyzed {
+        for lexeme in query.lexemes().take(fvoci_analyzer::RANK_LEXEMES) {
+            if lexeme.chars().count() >= 2 && seen.insert(lexeme.to_owned()) {
+                needles.push(lexeme.to_owned());
+            }
         }
     }
     needles.sort_by(|a, b| {
@@ -95,8 +126,9 @@ fn prepare_query(raw: &str) -> PreparedQuery {
     });
     PreparedQuery {
         nfc,
-        tsquery,
-        query_cut,
+        nfc_cut,
+        query_cut: analyzed.as_ref().is_some_and(fvoci_analyzer::Query::is_cut),
+        tsquery: analyzed.map(|query| (query.tsquery(), query.rank_tsquery())),
         needles,
     }
 }
@@ -156,53 +188,30 @@ fn decode_raw_hit(row: &Row) -> Result<RawHit, StoreError> {
         page_number: row.opt_int(11)?.and_then(|p| u32::try_from(p).ok()),
         source_text: row.text(12)?,
         score: row.float(13)?,
+        cut: row.bool(14)?,
     })
 }
 
-async fn run_page_fts(
+/// The hits of the helper `function` (`paper_search_pages_fts(` or
+/// `paper_search_items_fts(`) for the analyzed query, under the deadline.
+async fn run_fts(
     scope: &mut Scope<'_>,
+    function: &'static str,
     input: &PaperSearchInput<'_>,
-    tsquery: &str,
+    (tsquery, rank_tsquery): &(String, String),
     trgm_query: &str,
     fetch_limit: i64,
-) -> Result<Vec<RawHit>, StoreError> {
-    let mut sql = scope.sql("SELECT * FROM paper_search_pages_fts(");
+) -> Result<Option<Vec<RawHit>>, StoreError> {
+    let mut sql = scope.sql(["SELECT * FROM ", function]);
     sql.bind(Id(input.caller_id))
         .push_bind(", ", Id(input.workspace_id))
         .push_bind(", ", scope_str(input.scope))
-        .push_bind(", ", tsquery)
+        .push_bind(", ", tsquery.as_str())
+        .push_bind("::tsquery, ", rank_tsquery.as_str())
         .push_bind("::tsquery, ", trgm_query)
         .push_bind(", ", fetch_limit)
         .push("::integer)");
-    scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(decode_raw_hit)
-        .collect()
-}
-
-async fn run_item_fts(
-    scope: &mut Scope<'_>,
-    input: &PaperSearchInput<'_>,
-    tsquery: &str,
-    trgm_query: &str,
-    fetch_limit: i64,
-) -> Result<Vec<RawHit>, StoreError> {
-    let mut sql = scope.sql("SELECT * FROM paper_search_items_fts(");
-    sql.bind(Id(input.caller_id))
-        .push_bind(", ", Id(input.workspace_id))
-        .push_bind(", ", scope_str(input.scope))
-        .push_bind(", ", tsquery)
-        .push_bind("::tsquery, ", trgm_query)
-        .push_bind(", ", fetch_limit)
-        .push("::integer)");
-    scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(decode_raw_hit)
-        .collect()
+    decode_by(scope, sql, input.by).await
 }
 
 async fn run_trgm_fallback(
@@ -210,42 +219,40 @@ async fn run_trgm_fallback(
     input: &PaperSearchInput<'_>,
     trgm_query: &str,
     fetch_limit: i64,
-) -> Result<Vec<RawHit>, StoreError> {
+) -> Result<Option<Vec<RawHit>>, StoreError> {
     let like_pat = escape_ilike(trgm_query);
-    let mut page_sql = scope.sql("SELECT * FROM paper_search_pages_trgm(");
-    page_sql
-        .bind(Id(input.caller_id))
-        .push_bind(", ", Id(input.workspace_id))
-        .push_bind(", ", scope_str(input.scope))
-        .push_bind(", ", &like_pat)
-        .push_bind(", ", trgm_query)
-        .push_bind(", ", fetch_limit)
-        .push("::integer)");
-    let mut hits: Vec<RawHit> = scope
-        .fetch_all(page_sql)
-        .await?
-        .iter()
-        .map(decode_raw_hit)
-        .collect::<Result<_, _>>()?;
+    let mut hits = Vec::new();
+    for function in ["paper_search_pages_trgm(", "paper_search_items_trgm("] {
+        let mut sql = scope.sql(["SELECT * FROM ", function]);
+        sql.bind(Id(input.caller_id))
+            .push_bind(", ", Id(input.workspace_id))
+            .push_bind(", ", scope_str(input.scope))
+            .push_bind(", ", &like_pat)
+            .push_bind(", ", trgm_query)
+            .push_bind(", ", fetch_limit)
+            .push("::integer)");
+        let Some(found) = decode_by(scope, sql, input.by).await? else {
+            return Ok(None);
+        };
+        hits.extend(found);
+    }
+    Ok(Some(hits))
+}
 
-    let mut item_sql = scope.sql("SELECT * FROM paper_search_items_trgm(");
-    item_sql
-        .bind(Id(input.caller_id))
-        .push_bind(", ", Id(input.workspace_id))
-        .push_bind(", ", scope_str(input.scope))
-        .push_bind(", ", &like_pat)
-        .push_bind(", ", trgm_query)
-        .push_bind(", ", fetch_limit)
-        .push("::integer)");
-    hits.extend(
-        scope
-            .fetch_all(item_sql)
-            .await?
-            .iter()
-            .map(decode_raw_hit)
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    Ok(hits)
+/// The hits of one helper's statement, run under the deadline `by`; `None` if it was
+/// stopped there.
+async fn decode_by(
+    scope: &mut Scope<'_>,
+    sql: crate::db::Sql,
+    by: Instant,
+) -> Result<Option<Vec<RawHit>>, StoreError> {
+    let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+        return Ok(None);
+    };
+    rows.iter()
+        .map(decode_raw_hit)
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec<PaperSearchHit> {
@@ -283,6 +290,7 @@ fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec
             venue: raw.venue,
             citekey: raw.citekey,
             page_number: raw.page_number,
+            piece_kind: None,
             snippet,
             highlights,
             score: raw.score,
@@ -292,6 +300,46 @@ fn finalize_hits(raw_hits: Vec<RawHit>, needles: &[String], limit: usize) -> Vec
         }
     }
     hits
+}
+
+/// Says of each hit on a page of a file what the file's pieces are (pages or passages), as
+/// the worker told them from the file's bytes. The statement runs under the search's
+/// deadline `by`; `Ok(false)` if it was stopped there.
+async fn mark_piece_kinds(
+    scope: &mut Scope<'_>,
+    hits: &mut [PaperSearchHit],
+    by: Instant,
+) -> Result<bool, StoreError> {
+    let nodes: Vec<&str> = hits
+        .iter()
+        .filter(|hit| hit.page_number.is_some())
+        .filter_map(|hit| hit.dav_node_id.as_deref())
+        .collect();
+    if nodes.is_empty() {
+        return Ok(true);
+    }
+    let mut sql = scope.sql(
+        "SELECT dav_node_id, piece_kind FROM library_ingest_jobs \
+         WHERE piece_kind IS NOT NULL AND dav_node_id = ANY(",
+    );
+    sql.bind(Ids(&nodes)).push(")");
+    let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+        return Ok(false);
+    };
+    let mut kinds = HashMap::new();
+    for row in rows {
+        if let Some(kind) = super::jobs::decode_piece_kind(row.opt_text(1)?)? {
+            kinds.insert(row.id(0)?, kind);
+        }
+    }
+    for hit in hits {
+        let node = hit
+            .dav_node_id
+            .as_ref()
+            .filter(|_| hit.page_number.is_some());
+        hit.piece_kind = node.and_then(|node| kinds.get(node)).copied();
+    }
+    Ok(true)
 }
 
 impl Store {
@@ -319,7 +367,8 @@ impl Store {
     }
 
     /// Searches visible library pages and bibliographic metadata using `fvoci-analyzer`
-    /// (`ts_rank_cd` primary + `pg_trgm` tie-breaker and fallback).
+    /// (`ts_rank` over a bounded candidate set + `pg_trgm` tie-breaker and fallback).
+    /// `None` if the database did not answer by `input.by`, which stopped it.
     ///
     /// # Errors
     ///
@@ -327,39 +376,71 @@ impl Store {
     pub async fn search_papers(
         &self,
         input: &PaperSearchInput<'_>,
-    ) -> Result<PaperSearchResult, StoreError> {
+    ) -> Result<Option<PaperSearchResult>, StoreError> {
         let limit = if input.limit == 0 {
             PAPER_SEARCH_DEFAULT_LIMIT
         } else {
             input.limit.min(PAPER_SEARCH_MAX_LIMIT)
         };
         let prepared = prepare_query(input.query);
-        if prepared.nfc.is_empty() {
-            return Ok(PaperSearchResult {
+        // No text holds a NUL, which PostgreSQL takes in no text: it finds nothing.
+        if prepared.nfc.is_empty() || prepared.nfc.contains('\0') {
+            return Ok(Some(PaperSearchResult {
                 hits: Vec::new(),
                 query_cut: false,
-            });
+            }));
         }
         let fetch_limit = i64::try_from(limit.saturating_mul(2)).unwrap_or(100);
-        let raw_hits = self
+        let found = self
             .with_conn(async |scope| {
                 let mut combined = Vec::new();
-                if let Some(ref tsq) = prepared.tsquery {
-                    combined
-                        .extend(run_page_fts(scope, input, tsq, &prepared.nfc, fetch_limit).await?);
-                    combined
-                        .extend(run_item_fts(scope, input, tsq, &prepared.nfc, fetch_limit).await?);
+                if let Some(tsquery) = &prepared.tsquery {
+                    for function in ["paper_search_pages_fts(", "paper_search_items_fts("] {
+                        let Some(found) =
+                            run_fts(scope, function, input, tsquery, &prepared.nfc, fetch_limit)
+                                .await?
+                        else {
+                            return Ok(None);
+                        };
+                        combined.extend(found);
+                    }
                 }
-                if combined.len() < limit && prepared.nfc.chars().count() >= TRGM_MIN_QUERY_CHARS {
-                    combined
-                        .extend(run_trgm_fallback(scope, input, &prepared.nfc, fetch_limit).await?);
+                let mut by_letters = false;
+                if combined.len() < limit && has_trigram(&prepared.nfc) {
+                    let Some(found) =
+                        run_trgm_fallback(scope, input, &prepared.nfc, fetch_limit).await?
+                    else {
+                        return Ok(None);
+                    };
+                    combined.extend(found);
+                    by_letters = true;
                 }
-                Ok(combined)
+                let ranked_some = combined.iter().any(|hit| hit.cut);
+                let mut hits = finalize_hits(combined, &prepared.needles, limit);
+                if !mark_piece_kinds(scope, &mut hits, input.by).await? {
+                    return Ok(None);
+                }
+                Ok(Some((hits, ranked_some, by_letters)))
             })
             .await?;
-        Ok(PaperSearchResult {
-            hits: finalize_hits(raw_hits, &prepared.needles, limit),
-            query_cut: prepared.query_cut,
-        })
+        Ok(found.map(|(hits, ranked_some, by_letters)| {
+            let query_cut = prepared.query_cut || ranked_some || (by_letters && prepared.nfc_cut);
+            PaperSearchResult { hits, query_cut }
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_substring_is_looked_for_by_its_first_characters_and_says_it_was_cut() {
+        let long = format!("  {}  ", "가".repeat(TRGM_MAX_QUERY_CHARS + 44));
+        let prepared = prepare_query(&long);
+        assert_eq!(prepared.nfc.chars().count(), TRGM_MAX_QUERY_CHARS);
+        assert!(prepared.nfc_cut, "300 characters are more than 256");
+        let at = "가".repeat(TRGM_MAX_QUERY_CHARS);
+        assert!(!prepare_query(&at).nfc_cut, "256 are all of it");
     }
 }

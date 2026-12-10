@@ -6,11 +6,10 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
-use tokio::task::JoinHandle;
+use fvoci_confine::{Confinement, Starter};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::child::CONFINEMENT_ARGUMENT;
-use crate::confinement::Confinement;
 use crate::error::{ExtractError, ProtocolError};
 use crate::limits::Limits;
 use crate::page::{Extraction, PageText};
@@ -27,10 +26,10 @@ use crate::parent::{self, ChildCommand};
 /// [`ExtractError::Busy`].
 ///
 /// The children are started on a thread of the extractor's own, which lasts as long as
-/// it: a child ends when the thread that started it ends (the death signal that ends it
-/// with the server, `PR_SET_PDEATHSIG`, follows the thread, not the process), and a
-/// thread of a runtime's blocking pool ends once it has been idle a while. So the
-/// extractor may be called from any thread.
+/// it ([`Starter`]): a child ends when the thread that started it ends (the death signal
+/// that ends it with the server, `PR_SET_PDEATHSIG`, follows the thread, not the
+/// process), and a thread of a runtime's blocking pool ends once it has been idle a
+/// while. So the extractor may be called from any thread.
 #[derive(Debug)]
 pub struct Extractor {
     command: ChildCommand,
@@ -83,7 +82,8 @@ impl Extractor {
             max_waiting,
             children: Arc::new(Semaphore::new(max_children.get())),
             waiting: AtomicUsize::new(0),
-            starter: Starter::start().expect("the thread that starts the children"),
+            starter: Starter::start("pdf-text-children")
+                .expect("the thread that starts the children"),
         }
     }
 
@@ -103,7 +103,7 @@ impl Extractor {
         parent::check_size(&self.limits, &pdf)?;
         let child = self.wait_for_a_child().await?;
         let command = self.command.clone();
-        self.starter.read(command, self.limits, pdf, child).await
+        self.read(command, pdf, child).await
     }
 
     /// What confines the children on this host: a child takes every step it takes
@@ -120,10 +120,7 @@ impl Extractor {
         let child = self.wait_for_a_child().await?;
         let mut command = self.command.clone();
         command.args.push(CONFINEMENT_ARGUMENT.into());
-        let report = self
-            .starter
-            .read(command, self.limits, Vec::new(), child)
-            .await?;
+        let report = self.read(command, Vec::new(), child).await?;
         let text = report.pages().first().map(PageText::text);
         text.and_then(Confinement::of_report)
             .ok_or(ExtractError::Protocol(ProtocolError::Garbled(
@@ -151,6 +148,28 @@ impl Extractor {
             max_children: self.max_children,
         }
     }
+
+    /// Reads `pdf` in a child `command` starts, started on the starter's thread;
+    /// `child`, the right to start it, is given back when the child has ended.
+    async fn read(
+        &self,
+        command: ChildCommand,
+        pdf: Vec<u8>,
+        child: OwnedSemaphorePermit,
+    ) -> Result<Extraction, ExtractError> {
+        let limits = self.limits;
+        let reading = async move {
+            let read = parent::read(&command, &limits, &pdf).await;
+            drop(child);
+            read
+        };
+        // Only the extractor's end ends the starter, and the extractor is borrowed here.
+        self.starter.run(reading).await.unwrap_or_else(|_ended| {
+            Err(ExtractError::Unavailable(io::Error::other(
+                "the thread that starts the children ended",
+            )))
+        })
+    }
 }
 
 /// A call counted among those waiting, until it is dropped.
@@ -172,83 +191,6 @@ impl<'count> Waiting<'count> {
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// The thread that starts the children of an extractor and speaks with them, on a
-/// runtime of its own; it ends when the extractor is dropped, and its children with it.
-#[derive(Debug)]
-struct Starter {
-    runtime: tokio::runtime::Handle,
-    /// Dropped with the extractor: the thread then ends.
-    _stop: oneshot::Sender<()>,
-}
-
-impl Starter {
-    /// Starts the thread, and its runtime.
-    fn start() -> io::Result<Self> {
-        let (started, runtime) = std::sync::mpsc::sync_channel(1);
-        let (stop, stopped) = oneshot::channel::<()>();
-        std::thread::Builder::new()
-            .name("pdf-text-children".to_owned())
-            .spawn(move || {
-                let built = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build();
-                match built {
-                    Ok(runtime) => {
-                        // The caller waits for it; if it is gone, nobody needs the thread.
-                        if started.send(Ok(runtime.handle().clone())).is_ok() {
-                            runtime.block_on(async {
-                                // An error is the extractor dropped: the end, as well.
-                                let _stopped = stopped.await;
-                            });
-                        }
-                    }
-                    Err(error) => drop(started.send(Err(error))),
-                }
-            })?;
-        let runtime = runtime
-            .recv()
-            .map_err(|_| io::Error::other("the thread that starts the children ended"))??;
-        Ok(Self {
-            runtime,
-            _stop: stop,
-        })
-    }
-
-    /// Reads `pdf` in a child `command` starts within `limits`, started on this thread;
-    /// `child`, the right to start it, is given back when the child has ended.
-    async fn read(
-        &self,
-        command: ChildCommand,
-        limits: Limits,
-        pdf: Vec<u8>,
-        child: OwnedSemaphorePermit,
-    ) -> Result<Extraction, ExtractError> {
-        let mut reading = Aborted(self.runtime.spawn(async move {
-            let read = parent::read(&command, &limits, &pdf).await;
-            drop(child);
-            read
-        }));
-        match (&mut reading.0).await {
-            Ok(read) => read,
-            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-            // Only the extractor's end cancels it, and the extractor is borrowed here.
-            Err(_cancelled) => Err(ExtractError::Unavailable(io::Error::other(
-                "the thread that starts the children ended",
-            ))),
-        }
-    }
-}
-
-/// A task of the starter's that is aborted when it is dropped: the reading's future,
-/// dropped, kills its child.
-struct Aborted<T>(JoinHandle<T>);
-
-impl<T> Drop for Aborted<T> {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
 

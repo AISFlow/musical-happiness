@@ -64,7 +64,7 @@ mod fsrs;
 mod geo;
 mod goals;
 mod housekeeping;
-mod import;
+pub(crate) mod import;
 mod inline_comments;
 mod invitations;
 pub(crate) mod journals;
@@ -145,7 +145,7 @@ pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub use paper_ingest::tend as tend_paper_ingest;
 pub(crate) use paper_ingest::{ready as ready_papers, start_upkeep as start_paper_ingest_upkeep};
-pub use paper_library::{LibraryItemLocator, PaperReader};
+pub use paper_library::{LibraryItemLocator, PaperReader, bibliography};
 #[cfg(feature = "test-util")]
 pub use paper_remote::PaperRemoteOverride;
 pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};
@@ -153,7 +153,7 @@ pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
 pub(crate) use routines::RoutineReader;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
-pub use slots::Slot;
+pub use slots::{Claim, Slot};
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
@@ -360,7 +360,7 @@ struct Inner {
     request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
     file_leases: file_leases::FileLeases,
-    /// The search of bodies, on the search server if one is configured.
+    /// The search of bodies, in the database.
     search: Search,
     /// The AI assistant's client of the provider, and its limits.
     assistant: crate::ai::Assistant,
@@ -375,7 +375,7 @@ struct Inner {
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     dav_token_limits: crate::auth::api_token::TokenLimits,
-    pdf_extractor: fvoci_pdf_text::Extractor,
+    readers: assembly::ChildReaders,
     paper_http: reqwest::Client,
     paper_upkeep: paper_ingest::Upkeep,
     #[cfg(feature = "test-util")]

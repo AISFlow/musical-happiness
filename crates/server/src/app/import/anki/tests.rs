@@ -6,12 +6,12 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use fvoci_anki_collection::fixtures::{database, quoted};
+use fvoci_anki_collection::{Limits, Reader};
 use fvoci_model::fsrs::{FSRS_CARD_TEXT_MAX_CHARS, FsrsCardKind, FsrsState};
 use fvoci_model::new_id;
 use zip::write::SimpleFileOptions;
 
-use super::collection::tests::SQLITE_HEAP;
-use super::collection::{MAX_CARDS, read_collection};
 use super::{
     MAX_APKG_BYTES, Scheduling, check_package_size, convert_anki, convert_capped, draft_deck,
 };
@@ -51,18 +51,12 @@ const DECKS: &str = r#"{"1":{"name":"Default"},"10":{"name":"Japanese::Kana"}}"#
 
 /// A collection of a basic note (reviewed, with an image), a cloze note of two cards (one
 /// new, one learning) and, when `extra` says, more statements of the test's own.
-fn collection(dir: &Path, extra: &str) -> Vec<u8> {
-    let path = dir.join(format!("c-{}.anki2", new_id()));
-    let conn = rusqlite::Connection::open(&path).expect("a collection to write");
-    conn.execute_batch(SCHEMA).expect("the schema");
-    conn.execute(
-        "INSERT INTO col VALUES (1, ?1, 0, 0, 11, 0, 0, 0, '{}', ?2, ?3, '{}', '{}')",
-        rusqlite::params![CREATED, MODELS, DECKS],
-    )
-    .expect("col");
+fn collection(extra: &str) -> Vec<u8> {
     let due_day = (NOW / 1_000 - CREATED) / 86_400 + 5;
-    conn.execute_batch(&format!(
-        "INSERT INTO notes VALUES (100, 'g1', 1, 0, 0, ' vocab  n5 ', '<div>猫</div><img src=\"cat.jpg\">' || char(31) || 'cat', 0, 0, 0, '');
+    database(&format!(
+        "{SCHEMA}
+         INSERT INTO col VALUES (1, {CREATED}, 0, 0, 11, 0, 0, 0, '{{}}', {models}, {decks}, '{{}}', '{{}}');
+         INSERT INTO notes VALUES (100, 'g1', 1, 0, 0, ' vocab  n5 ', '<div>猫</div><img src=\"cat.jpg\">' || char(31) || 'cat', 0, 0, 0, '');
          INSERT INTO notes VALUES (200, 'g2', 2, 0, 0, '', '{{{{c1::Seoul}}}} is the capital of {{{{c2::Korea}}}}' || char(31) || 'Asia', 0, 0, 0, '');
          INSERT INTO cards VALUES (1000, 100, 10, 0, 0, 0, 2, 2, {due_day}, 30, 2500, 9, 2, 0, 0, 0, 0, '');
          INSERT INTO cards VALUES (2000, 200, 10, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, '');
@@ -71,10 +65,9 @@ fn collection(dir: &Path, extra: &str) -> Vec<u8> {
          {extra}",
         soon = NOW / 1_000 + 600,
         last = NOW - 25 * 86_400_000,
+        models = quoted(MODELS),
+        decks = quoted(DECKS),
     ))
-    .expect("the deck's rows");
-    drop(conn);
-    std::fs::read(&path).expect("the collection's bytes")
 }
 
 fn package(path: &Path, entries: &[(&str, &[u8])]) {
@@ -101,7 +94,15 @@ async fn convert(
         max_file_bytes: max_file,
         ..BundleLimits::default()
     };
-    convert_anki(&bundle, &dir.0, &limits, scheduling, NOW).await
+    convert_anki(
+        &Reader::in_process(),
+        &bundle,
+        &dir.0,
+        &limits,
+        scheduling,
+        NOW,
+    )
+    .await
 }
 
 fn leftover_copies(dir: &TempDir) -> usize {
@@ -114,9 +115,8 @@ fn leftover_copies(dir: &TempDir) -> usize {
 
 #[tokio::test]
 async fn cards_are_drafted_with_their_schedules_media_and_tags() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
-    let db = collection(&dir.0, "");
+    let db = collection("");
     let media = br#"{"0": "cat.jpg"}"#;
     let deck = convert(
         &dir,
@@ -177,19 +177,13 @@ async fn cards_are_drafted_with_their_schedules_media_and_tags() {
 
 #[tokio::test]
 async fn a_view_in_a_tables_place_and_anki_2_1_50s_own_format_are_refused() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
-    let path = dir.0.join("view.anki2");
-    let conn = rusqlite::Connection::open(&path).expect("a collection to write");
-    conn.execute_batch(
+    let db = database(
         "CREATE TABLE col (crt integer, models text, decks text);
          CREATE TABLE real_cards (id integer);
          CREATE TABLE cards (id integer, nid integer, did integer, ord integer, type integer, queue integer, due integer, ivl integer, factor integer, reps integer, lapses integer);
          CREATE VIEW notes AS WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT x AS id, 1 AS mid, '' AS tags, '' AS flds FROM r;",
-    )
-    .expect("a hostile schema");
-    drop(conn);
-    let db = std::fs::read(&path).expect("bytes");
+    );
     let refused = convert(
         &dir,
         &[("collection.anki2", &db)],
@@ -225,14 +219,14 @@ async fn a_view_in_a_tables_place_and_anki_2_1_50s_own_format_are_refused() {
 }
 
 #[tokio::test]
-async fn a_deck_past_the_cards_is_refused_before_its_rows_are_read() {
-    let _shared = SQLITE_HEAP.read().await;
+async fn a_deck_past_the_cards_is_refused() {
     let dir = TempDir::new();
+    let most = Limits::default().cards;
     let extra = format!(
-        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {MAX_CARDS}) \
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {most}) \
          INSERT INTO cards SELECT 10000 + i, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '' FROM n;"
     );
-    let db = collection(&dir.0, &extra);
+    let db = collection(&extra);
     let refused = convert(
         &dir,
         &[("collection.anki2", &db)],
@@ -247,13 +241,12 @@ async fn a_deck_past_the_cards_is_refused_before_its_rows_are_read() {
 
 #[tokio::test]
 async fn a_note_not_utf8_or_holding_nul_and_a_medium_past_the_largest_file_are_counted() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
     let extra = "INSERT INTO notes VALUES (300, 'g3', 1, 0, 0, '', CAST(x'ff1f41' AS TEXT), 0, 0, 0, '');
                  INSERT INTO cards VALUES (3000, 300, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '');
                  INSERT INTO notes VALUES (400, 'g4', 1, 0, 0, '', 'a' || char(0) || 'b' || char(31) || 'c', 0, 0, 0, '');
                  INSERT INTO cards VALUES (4000, 400, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, '');";
-    let db = collection(&dir.0, extra);
+    let db = collection(extra);
     let big = vec![0_u8; 4096];
     let deck = convert(
         &dir,
@@ -284,7 +277,6 @@ async fn a_note_not_utf8_or_holding_nul_and_a_medium_past_the_largest_file_are_c
 
 #[tokio::test]
 async fn many_cards_of_one_large_note_read_the_note_once() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
     // A 200 kB field that does not compress (the archive's ratio guard passes it), and
     // nearly every card the deck may have on its note.
@@ -293,7 +285,7 @@ async fn many_cards_of_one_large_note_read_the_note_once() {
                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4990) \
                  INSERT INTO cards SELECT 20000 + i, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, \
                  0, 0, '' FROM n;";
-    let db = collection(&dir.0, extra);
+    let db = collection(extra);
     let drafted = tokio::time::timeout(
         std::time::Duration::from_secs(60),
         convert(
@@ -318,9 +310,8 @@ async fn many_cards_of_one_large_note_read_the_note_once() {
 
 #[tokio::test]
 async fn a_deadline_that_ends_the_import_leaves_no_copy() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
-    let db = collection(&dir.0, "");
+    let db = collection("");
     let path = dir.0.join(format!("{}.apkg", new_id()));
     package(&path, &[("collection.anki2", &db)]);
     let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
@@ -330,7 +321,8 @@ async fn a_deadline_that_ends_the_import_leaves_no_copy() {
         parse_timeout: std::time::Duration::ZERO,
         ..BundleLimits::default()
     };
-    let timed_out = convert_anki(&bundle, &dir.0, &at_once, Scheduling::Keep, NOW)
+    let reader = Reader::in_process();
+    let timed_out = convert_anki(&reader, &bundle, &dir.0, &at_once, Scheduling::Keep, NOW)
         .await
         .map(|d| d.drafts.len());
     let error = timed_out.expect_err("past its deadline");
@@ -342,16 +334,18 @@ async fn a_deadline_that_ends_the_import_leaves_no_copy() {
     );
 }
 
-/// The reader's progress handler ends a read past the deadline, and the draft looks at it
-/// again before each card, so that no deck read in time is drafted past it.
+/// The reader's child is killed past the deadline, and the draft looks at it again
+/// before each card, so that no deck read in time is drafted past it.
 #[tokio::test]
 async fn a_deck_read_in_time_is_not_drafted_past_its_deadline() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
     let path = dir.0.join("read.anki2");
-    std::fs::write(&path, collection(&dir.0, "")).expect("the collection written");
+    std::fs::write(&path, collection("")).expect("the collection written");
     let later = Instant::now() + Duration::from_secs(60);
-    let read = read_collection(&path, later).expect("a collection read in time");
+    let read = Reader::in_process()
+        .read(&path, &Limits::default(), later)
+        .await
+        .expect("a collection read in time");
     assert!(draft_deck(&read, Scheduling::Keep, NOW, later).is_some());
     assert!(
         draft_deck(&read, Scheduling::Keep, NOW, Instant::now()).is_none(),
@@ -361,15 +355,15 @@ async fn a_deck_read_in_time_is_not_drafted_past_its_deadline() {
 
 #[tokio::test]
 async fn a_collection_past_its_copys_cap_is_refused_and_leaves_no_copy() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
-    let db = collection(&dir.0, "");
+    let db = collection("");
     let path = dir.0.join(format!("{}.apkg", new_id()));
     package(&path, &[("collection.anki2", &db)]);
     let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
         .await
         .expect("a bundle");
     let capped = convert_capped(
+        &Reader::in_process(),
         &bundle,
         &dir.0,
         &BundleLimits::default(),
@@ -398,12 +392,11 @@ async fn a_package_past_its_size_is_refused_by_its_size_alone() {
 
 #[tokio::test]
 async fn every_medium_a_card_shows_is_staged_and_a_buried_card_is_not_suspended() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
     let extra = "UPDATE notes SET flds = '<img src=\"cat.jpg\">猫' || char(31) || '[sound:cat.mp3] cat' WHERE id = 100;
                  UPDATE cards SET queue = -3 WHERE id = 2000;
                  UPDATE cards SET queue = -1 WHERE id = 2001;";
-    let db = collection(&dir.0, extra);
+    let db = collection(extra);
     let deck = convert(
         &dir,
         &[
@@ -437,7 +430,6 @@ async fn every_medium_a_card_shows_is_staged_and_a_buried_card_is_not_suspended(
 
 #[tokio::test]
 async fn a_note_type_with_a_typed_answer_keeps_it_on_the_back() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
     let typed = r#"{"3":{"type":0,"flds":[{"name":"Front","ord":0},{"name":"Back","ord":1}],"tmpls":[{"qfmt":"{{Front}}\n\n{{type:Back}}","afmt":"{{Front}}\n\n<hr id=answer>\n\n{{type:Back}}","ord":0}]}}"#;
     let extra = format!(
@@ -445,7 +437,7 @@ async fn a_note_type_with_a_typed_answer_keeps_it_on_the_back() {
          UPDATE notes SET mid = 3 WHERE id = 100;
          DELETE FROM cards WHERE nid = 200;"
     );
-    let db = collection(&dir.0, &extra);
+    let db = collection(&extra);
     let deck = convert(
         &dir,
         &[("collection.anki2", &db)],
@@ -461,7 +453,6 @@ async fn a_note_type_with_a_typed_answer_keeps_it_on_the_back() {
 
 #[tokio::test]
 async fn the_cards_past_the_text_a_deck_is_drafted_with_are_left_out_and_counted() {
-    let _shared = SQLITE_HEAP.read().await;
     let dir = TempDir::new();
     // Every card of the one note keeps two sides of 10,000 two-byte characters.
     let extra = format!(
@@ -471,9 +462,9 @@ async fn the_cards_past_the_text_a_deck_is_drafted_with_are_left_out_and_counted
          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {}) \
          INSERT INTO cards SELECT 30000 + i, 100, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, \
          0, 0, '' FROM n;",
-        MAX_CARDS - 1
+        Limits::default().cards.get() - 1
     );
-    let db = collection(&dir.0, &extra);
+    let db = collection(&extra);
     let deck = convert(
         &dir,
         &[("collection.anki2", &db)],

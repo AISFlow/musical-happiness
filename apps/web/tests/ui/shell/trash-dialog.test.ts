@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import TrashDialog from '$lib/features/shell/TrashDialog.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import type { DeletedDavItem } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
@@ -84,6 +85,15 @@ describe('TrashDialog retention display', () => {
       },
     });
     expect(screen.getByTestId('trash-days-left')).toHaveTextContent('12 days left');
+  });
+
+  it('says what a restore leaves off, however long the trash keeps', () => {
+    for (const said of [
+      m.shell_trash_boards_retention({ days: 14 }),
+      m.shell_trash_boards_retention_indefinite(),
+    ]) {
+      expect(said).toContain('public site, share link and intake form turned off');
+    }
   });
 
   it('renders indefinite retention cleanly when org retention is null', async () => {

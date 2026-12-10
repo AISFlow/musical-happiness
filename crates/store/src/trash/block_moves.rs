@@ -6,7 +6,6 @@ use fvoci_model::{Block, new_id};
 use super::reactions::{self, KeptReactions};
 use super::stored::KnownUsers;
 use super::{block_and_kept_from_json, holds, watchers};
-use crate::block_derived;
 use crate::blocks::{self, parents_first};
 use crate::containers;
 use crate::db::{Id, OptId, Param, Scope, Time};
@@ -53,7 +52,6 @@ pub(crate) async fn delete_block(
 
     let now = scope.now_millis();
     put_blocks_in_trash(scope, &doomed, &new_id(), now, user_id).await?;
-    block_derived::trashed(scope, &doomed).await?;
     crate::webhook_outbox::note_trashed(scope, &doomed, user_id).await?;
 
     // One statement for parents and children: the reference from a block to its parent

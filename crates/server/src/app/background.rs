@@ -4,7 +4,7 @@
 use tracing::Instrument as _;
 
 use super::slots::Busy;
-use super::{App, Slot};
+use super::{App, Claim, Slot};
 use crate::error::{AppError, Reason};
 use crate::metrics::{LaneWaiting, OpenUploads, Pool};
 
@@ -129,15 +129,40 @@ impl App {
     /// Returns a 429 if the user has an import running (reason `import_running`) or the
     /// server runs as many as `max_concurrent_imports` (reason `server_imports_busy`).
     pub fn start_import(&self, user_id: &str) -> Result<Slot, AppError> {
-        self.inner.imports.take(user_id).map_err(|busy| match busy {
-            Busy::User => AppError::limited(
-                "an import of yours is running; try again when it is done",
-                Reason::ImportRunning,
-            ),
-            Busy::Server => AppError::limited(
-                "the server runs as many imports as it may; try again later",
-                Reason::ServerImportsBusy,
-            ),
-        })
+        self.inner.imports.take(user_id).map_err(import_busy)
+    }
+
+    /// Claims the place of an import of the user's whose file is still to arrive: it
+    /// takes one of the server's places once the file is there (`start_claimed`).
+    ///
+    /// # Errors
+    ///
+    /// Returns a 429 if the user has an import running (reason `import_running`).
+    pub fn claim_import(&self, user_id: &str) -> Result<Claim, AppError> {
+        self.inner.imports.claim(user_id).map_err(import_busy)
+    }
+}
+
+/// The place on the server of the import `claim` was claimed for.
+///
+/// # Errors
+///
+/// Returns a 429 if the server runs as many imports as `max_concurrent_imports`
+/// (reason `server_imports_busy`).
+pub(crate) fn start_claimed(claim: Claim) -> Result<Slot, AppError> {
+    claim.start().map_err(import_busy)
+}
+
+/// The 429 of an import refused for `busy`, with its reason.
+fn import_busy(busy: Busy) -> AppError {
+    match busy {
+        Busy::User => AppError::limited(
+            "an import of yours is running; try again when it is done",
+            Reason::ImportRunning,
+        ),
+        Busy::Server => AppError::limited(
+            "the server runs as many imports as it may; try again later",
+            Reason::ServerImportsBusy,
+        ),
     }
 }

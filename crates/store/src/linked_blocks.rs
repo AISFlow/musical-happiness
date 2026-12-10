@@ -275,8 +275,8 @@ impl Store {
     }
 
     /// Finds non-template cards on `container_ids` whose number equals `number` (when
-    /// specified) or ordered by lowest card number, up to `limit`: used to resolve `#LAB-42`
-    /// and `#LAB-` card key reference searches.
+    /// specified), the most recently updated first (then by id), up to `limit`: used to
+    /// resolve `#LAB-42` and `#LAB-` card key reference searches.
     ///
     /// # Errors
     ///

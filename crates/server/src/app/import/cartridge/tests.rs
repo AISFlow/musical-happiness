@@ -288,3 +288,144 @@ async fn the_course_files_are_listed_past_any_number_of_pages() {
         .collect();
     assert_eq!(names, ["handout.pdf"]);
 }
+
+#[tokio::test]
+async fn files_named_with_a_hash_or_a_percent_and_an_escaped_file_base_are_kept() {
+    let manifest = r#"<manifest><organizations><organization><item identifier="root">
+      <item identifier="i1" identifierref="r1"><title>Lab</title></item>
+    </item></organization></organizations><resources>
+      <resource identifier="r1" type="webcontent" href="wiki_content/lab.html"><file href="wiki_content/lab.html"/><dependency identifierref="r2"/></resource>
+      <resource identifier="r2" type="webcontent"><file href="web_resources/Lab%20%231.pdf"/><file href="web_resources/50%25.pdf"/></resource>
+      <resource identifier="r3" type="webcontent" href="web_resources/pic.png"><file href="web_resources/pic.png"/></resource>
+    </resources></manifest>"#;
+    let page = r#"<p>Read it.</p><p><img src="%24IMS-CC-FILEBASE%24/pic.png" alt="pic"></p>"#;
+    let dir = TempDir::new();
+    let path = dir.0.join("lab.imscc");
+    write_zip(
+        &path,
+        &[
+            ("imsmanifest.xml", manifest.as_bytes()),
+            ("wiki_content/lab.html", page.as_bytes()),
+            ("web_resources/Lab #1.pdf", b"%PDF-1.4 a"),
+            ("web_resources/50%.pdf", b"%PDF-1.4 b"),
+            ("web_resources/pic.png", b"\x89PNG\r\n\x1a\nfake"),
+        ],
+    );
+    let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+        .await
+        .expect("a valid bundle");
+    let staged = convert_cartridge(&bundle, &BundleLimits::default(), "lab.imscc")
+        .await
+        .expect("a course");
+    let course = &staged.containers[0];
+    let names: Vec<&str> = course
+        .files
+        .iter()
+        .map(|f| f.original_name.as_str())
+        .collect();
+    for name in ["Lab #1.pdf", "50%.pdf", "pic.png"] {
+        assert!(names.contains(&name), "{name} is kept: {names:?}");
+    }
+    let lab = course
+        .blocks
+        .iter()
+        .find(|block| block.title == "Lab")
+        .expect("the lab's unit");
+    let text = body_text(lab);
+    assert!(
+        text.contains("\"image\""),
+        "the escaped file base names the image: {text}"
+    );
+    assert!(
+        text.contains("\"file\""),
+        "the lab's files are attached: {text}"
+    );
+}
+
+/// A manifest whose walk is long: `bulk` elements the reader passes over, and an
+/// outline of 2,000 units.
+fn long_manifest(bulk: usize) -> String {
+    let mut text = String::from("<manifest><metadata>");
+    for i in 0..bulk {
+        write!(text, "<x n=\"{i}\"/>").expect("a string");
+    }
+    text.push_str(r#"</metadata><organizations><organization><item identifier="root">"#);
+    let mut resources = String::new();
+    for i in 0..2_000 {
+        write!(
+            text,
+            r#"<item identifier="i{i}" identifierref="r{i}"><title>Unit {i}</title></item>"#
+        )
+        .expect("a string");
+        write!(
+            resources,
+            r#"<resource identifier="r{i}" type="webcontent" href="p/{i}.html"><file href="p/{i}.html"/></resource>"#
+        )
+        .expect("a string");
+    }
+    write!(
+        text,
+        "</item></organization></organizations><resources>{resources}</resources></manifest>"
+    )
+    .expect("a string");
+    text
+}
+
+/// How long reading `manifest` and planning its outline take on this thread.
+fn time_alone(manifest: &str) -> std::time::Duration {
+    let started = std::time::Instant::now();
+    let read = super::manifest::read_manifest(manifest.as_bytes()).expect("a manifest");
+    let mut summary = crate::app::import::summary::ImportSummary::default();
+    let entries = super::sources::Entries::new(&[]);
+    let _plan = super::outline::plan_outline(&read, &entries, &mut summary);
+    started.elapsed()
+}
+
+#[test]
+fn the_manifest_is_read_and_planned_off_the_runtime() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    // A walk long enough to tell a held thread from a free one, within the manifest cap.
+    let most = usize::try_from(super::manifest::MAX_MANIFEST_BYTES).expect("a size");
+    let mut bulk = 50_000;
+    let (manifest, alone) = loop {
+        let manifest = long_manifest(bulk);
+        let alone = time_alone(&manifest);
+        if alone >= Duration::from_millis(100) || manifest.len() * 2 > most {
+            break (manifest, alone);
+        }
+        bulk *= 2;
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    let held = runtime.block_on(async {
+        let done = Arc::new(AtomicBool::new(false));
+        let ticker = tokio::spawn({
+            let done = Arc::clone(&done);
+            async move {
+                let (mut longest, mut last) = (Duration::ZERO, Instant::now());
+                while !done.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                    let now = Instant::now();
+                    longest = longest.max(now - last);
+                    last = now;
+                }
+                longest
+            }
+        });
+        tokio::task::yield_now().await;
+        super::read_and_plan(manifest, super::sources::Entries::new(&[]))
+            .await
+            .expect("the manifest is read and planned");
+        done.store(true, Ordering::Relaxed);
+        ticker.await.expect("the ticker ends")
+    });
+    assert!(
+        held < alone / 2,
+        "the runtime's one thread went {held:?} without a turn, while the walk takes {alone:?}"
+    );
+}

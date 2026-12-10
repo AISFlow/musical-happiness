@@ -28,6 +28,8 @@ mod journals;
 mod knowledge;
 #[path = "workspace_operations/library.rs"]
 mod library;
+#[path = "workspace_operations/library_sync.rs"]
+mod library_sync;
 #[path = "workspace_operations/lifecycle.rs"]
 mod lifecycle;
 #[path = "workspace_operations/mail_events.rs"]
@@ -61,7 +63,6 @@ use serde_json::{Value, json};
 use super::common::{ApiResponse, Client, PASSWORD, Setup, TestServer};
 use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
-use super::fake_search::{FakeSearch, document};
 use super::open;
 use super::routes::workspace_routes;
 
@@ -371,25 +372,22 @@ const OPERATOR_STATUSES: [(&str, u16); 28] = [
 async fn every_contract_operation_is_exercised_by_both_founders() {
     let fake = super::fake_oidc::FakeProvider::start().await;
     let smtp = super::fake_smtp::FakeSmtp::start_on(0).await;
-    let index = FakeSearch::start().await;
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
     let bridge = super::fake_accounting::FakeAccounting::start().await;
     let settings = bridge.settings();
     let site = super::fake_web::FakeWeb::start().await;
-    let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
+    let server = parity_setup(&fake, &smtp, &anthropic, &geo, &sns)
         .configure(move |config| {
             config.accounting_data = settings;
             config.webhooks.reader_allow_private_addresses = true;
         })
         .start()
         .await;
-    fvoci_server::search::tend(&server.app).await;
     let fakes = Fakes {
         oidc: &fake,
         smtp: &smtp,
-        index: &index,
         sns: &sns,
         site: &site.url,
     };
@@ -452,25 +450,25 @@ fn assert_operator_parity(
 struct Fakes<'a> {
     oidc: &'a super::fake_oidc::FakeProvider,
     smtp: &'a super::fake_smtp::FakeSmtp,
-    index: &'a FakeSearch,
     sns: &'a super::fake_sns::FakeSns,
     site: &'a str,
 }
 
 /// Asks every operation of the contract as `case`'s founder, and checks that none was
-/// left out. For the second founder the index answers every search with the cards of
-/// both: what is the first's is forbidden to the second, as everywhere here.
+/// left out. For the second founder both founders' cards hold the word searched for:
+/// what is the first's is forbidden to the second, as everywhere here.
 async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     trash_valve::exercise_trash(case, server).await;
     actions::exercise(case).await;
     card_templates::exercise(case).await;
     sites::exercise(case).await;
-    search_content(case, fakes.index).await;
+    search_content(case).await;
     ask_the_assistant(case).await;
     exercise_spaces_and_boards(case).await;
     lifecycle::exercise(case, server).await;
     reader::exercise(case, fakes.site).await;
     library::exercise(case, server).await;
+    library_sync::exercise(case, server).await;
     seals::exercise(case, server).await;
     synced_blocks::exercise(case).await;
     inline_comments::exercise(case).await;
@@ -500,7 +498,6 @@ async fn exercise_spaces_and_boards(case: &mut Case) {
 fn parity_setup(
     fake: &super::fake_oidc::FakeProvider,
     smtp: &super::fake_smtp::FakeSmtp,
-    index: &FakeSearch,
     anthropic: &FakeAnthropic,
     geo: &FakeGeo,
     sns: &super::fake_sns::FakeSns,
@@ -508,7 +505,6 @@ fn parity_setup(
     Setup::local_mode()
         .trusting_oidc_provider(&fake.certificate_der)
         .smtp(smtp.settings())
-        .search(index.settings())
         .ai(anthropic.settings())
         .geo(geo.settings())
         .mail_events(mail_events::settings(sns))
@@ -522,9 +518,9 @@ fn parity_setup(
         .with_templates()
 }
 
-/// The founder searches what cards say, on a search server that answers every search
-/// with every card planted so far, of either organization.
-async fn search_content(case: &mut Case, index: &FakeSearch) {
+/// The founder searches what cards say, where the cards of either organization hold the
+/// word searched for (`secret`).
+async fn search_content(case: &mut Case) {
     let title = format!("{} secret", case.label);
     let board = case
         .run(
@@ -544,10 +540,6 @@ async fn search_content(case: &mut Case, index: &FakeSearch) {
         .await
         .value();
     let card = case.remember(&card, "id");
-    index.plant(
-        &card,
-        document(&case.org, &case.workspace, &board, &title, ""),
-    );
     case.present("searchWorkspaceContent", &[], &card).await;
 }
 

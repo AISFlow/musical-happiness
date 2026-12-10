@@ -5,9 +5,10 @@
   and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
 
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import FileUpIcon from '@lucide/svelte/icons/file-up';
   import GlobeIcon from '@lucide/svelte/icons/globe';
   import LockIcon from '@lucide/svelte/icons/lock';
@@ -28,7 +29,8 @@
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
-  import { formatAuthors, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
+  import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
+  import { formatAuthors, pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -50,10 +52,33 @@
 
   $effect(() => {
     const active = store;
+    let open = true;
     void active.loadList('all');
+    // A paper a citation's preview asked for (requested.ts), opened at once. Fetched
+    // apart: a module the preview and this screen both held would be a chunk of its
+    // own, named in the shell beside the library's page.
+    void import('./requested.ts')
+      .then(({ takeRequestedPaper }) => {
+        const asked = open ? takeRequestedPaper(active.workspaceId) : undefined;
+        if (!asked) return;
+        void active.openSelection({ kind: 'item', ...asked });
+        mobileDetailOpen = true;
+      })
+      .catch(() => undefined);
     return () => {
+      open = false;
       active.dispose();
     };
+  });
+
+  // A paper the search chose: opened at its page, once, whether the library was shown already or not.
+  $effect(() => {
+    const jump = takePaperJump(workspaceId);
+    if (!jump) return;
+    untrack(() => {
+      mobileDetailOpen = true;
+      void store.openSelection(jump.ref, jump.page);
+    });
   });
 
   function switchScope(next: PaperScope): void {
@@ -99,6 +124,8 @@
     }
   }
 
+  const EXPORT_FORMATS = ['bibtex', 'ris'] as const;
+
   const showingSearch = $derived(store.searchStatus !== 'idle');
 </script>
 
@@ -113,6 +140,22 @@
         <h1 class="text-lg font-semibold text-foreground">{m.library_title()}</h1>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        {#each EXPORT_FORMATS as format (format)}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={store.items.length === 0}
+            data-testid="library-export-{format}"
+            onclick={() => {
+              void store.exportBibliography(format);
+            }}
+          >
+            <DownloadIcon class="size-4" />
+            <span>{format === 'ris' ? m.library_export_ris() : m.library_export_bibtex()}</span>
+          </Button>
+        {/each}
         {@render quickImport?.()}
         <Button
           type="button"
@@ -246,7 +289,7 @@
                         class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
                         data-testid="library-hit-page"
                       >
-                        p.{hit.pageNumber}
+                        {pieceLabel(hit.pieceKind, hit.pageNumber)}
                       </span>
                     {/if}
                   </div>

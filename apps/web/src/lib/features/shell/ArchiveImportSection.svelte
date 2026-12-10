@@ -91,50 +91,28 @@
       .filter((one): one is Container => one !== undefined),
   );
 
+  /** What an import made, in the order it is said, and how each count is said. */
+  const COUNTED = [
+    ['boards', (count: number) => m.shell_import_count_boards({ count })],
+    ['wikis', (count: number) => m.shell_import_count_wikis({ count })],
+    ['courses', (count: number) => m.shell_import_count_courses({ count })],
+    ['journals', (count: number) => m.shell_import_count_journals({ count })],
+    ['cards', (count: number) => m.shell_import_count_cards({ count })],
+    ['pages', (count: number) => m.shell_import_count_pages({ count })],
+    ['units', (count: number) => m.shell_import_count_units({ count })],
+    ['entries', (count: number) => m.shell_import_count_entries({ count })],
+    ['journalEntries', (count: number) => m.shell_import_count_journal_entries({ count })],
+    ['comments', (count: number) => m.shell_import_count_comments({ count })],
+    ['files', (count: number) => m.shell_import_count_files({ count })],
+  ] as const;
+
   const countBadges = $derived.by(() => {
     const counts = summary?.imported;
     if (!counts) return [];
-    const items: { key: string; label: string }[] = [];
-    if (counts.boards > 0) {
-      items.push({ key: 'boards', label: m.shell_import_count_boards({ count: counts.boards }) });
-    }
-    if (counts.wikis > 0) {
-      items.push({ key: 'wikis', label: m.shell_import_count_wikis({ count: counts.wikis }) });
-    }
-    if ((counts.courses ?? 0) > 0) {
-      items.push({
-        key: 'courses',
-        label: m.shell_import_count_courses({ count: counts.courses ?? 0 }),
-      });
-    }
-    if (counts.cards > 0) {
-      items.push({ key: 'cards', label: m.shell_import_count_cards({ count: counts.cards }) });
-    }
-    if (counts.pages > 0) {
-      items.push({ key: 'pages', label: m.shell_import_count_pages({ count: counts.pages }) });
-    }
-    if ((counts.units ?? 0) > 0) {
-      items.push({
-        key: 'units',
-        label: m.shell_import_count_units({ count: counts.units ?? 0 }),
-      });
-    }
-    if ((counts.entries ?? 0) > 0) {
-      items.push({
-        key: 'entries',
-        label: m.shell_import_count_entries({ count: counts.entries ?? 0 }),
-      });
-    }
-    if (counts.comments > 0) {
-      items.push({
-        key: 'comments',
-        label: m.shell_import_count_comments({ count: counts.comments }),
-      });
-    }
-    if (counts.files > 0) {
-      items.push({ key: 'files', label: m.shell_import_count_files({ count: counts.files }) });
-    }
-    return items;
+    return COUNTED.filter(([key]) => (counts[key] ?? 0) > 0).map(([key, label]) => ({
+      key,
+      label: label(counts[key] ?? 0),
+    }));
   });
 
   const hasSummaryCard = $derived(

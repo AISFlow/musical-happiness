@@ -388,8 +388,6 @@ async fn filed_and_starred(store: &Store, workspace_id: &str, user_id: &str, boa
 /// written, notifications made and to be made, a cover, a synced block a card embeds, and a
 /// board and a card in the trash. Returns the trashed card's identifier and the user's.
 async fn something_in_every_table(store: &Store, username: &str) -> (String, String) {
-    // As on a server that has a search server: what changes is noted for it.
-    store.keep_search_outbox();
     let user_id = common::user(store, username).await;
     let comment = crate::files::posted_comment(store, &user_id).await;
     let board_id = comment.container_id.clone();
@@ -603,13 +601,13 @@ async fn a_token_reaching(store: &Store, workspace_id: &str, user_id: &str) {
 }
 
 /// The document of a card's body that is edited together: an update logged, a version
-/// kept. The body names a block, which is a row of what bodies name.
+/// kept. The body names a block and cites a key: rows of what bodies name and cite.
 async fn a_body_edited_together(store: &Store, board_id: &str, user_id: &str) {
     let mut edited = fvoci_model::Block {
         id: new_id(),
         container_id: board_id.to_owned(),
         block_type: BlockType::Card,
-        body: crate::body_links::body_naming("kept", &[&new_id()]),
+        body: crate::body_links::body_naming("kept [@kim2026kept]", &[&new_id()]),
         ..fvoci_model::Block::default()
     };
     common::insert_blocks(store, std::slice::from_mut(&mut edited), user_id).await;

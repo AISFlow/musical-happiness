@@ -2,6 +2,7 @@
 //! offline place, a cover photo put, served and taken off, and the recaps.
 
 use reqwest::header::CONTENT_TYPE;
+use reqwest::multipart::{Form, Part};
 use serde_json::json;
 
 use super::Case;
@@ -76,6 +77,18 @@ pub(super) async fn exercise(case: &mut Case) {
         )
         .await;
     assert!(cover.body.starts_with(b"\x89PNG"), "the cover is served");
+    let places = r#"{"type":"FeatureCollection","features":[{"type":"Feature",
+        "geometry":{"type":"Point","coordinates":[126.978,37.5665]},
+        "properties":{"location":{"name":"City Hall"}}}]}"#;
+    let form = Form::new()
+        .part(
+            "file",
+            Part::bytes(places.as_bytes().to_vec()).file_name("Saved Places.json"),
+        )
+        .text("catalogId", catalog_id.clone());
+    let request = case.request("importCatalogPlaces", &[]).multipart(form);
+    let imported = case.send("importCatalogPlaces", request).await.value();
+    assert_eq!(imported["added"], 1, "{imported}");
     case.run("getCatalogRecap", at_catalog, json!({})).await;
     case.run("getWorkspaceCatalogRecap", &[], json!({})).await;
     case.run("deleteCatalogEntryCover", at_entry, json!({}))

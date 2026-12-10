@@ -1,35 +1,35 @@
 //! An Anki deck package (`.apkg`) as the importer's own FSRS cards: its collection
 //! (`collection.anki21`, else `collection.anki2`) copied out of the ZIP to a temporary
-//! file that is always removed and read without running anything of its own
-//! ([`collection`]); each card's sides as plain text ([`notes`]); where Anki's reviews
-//! left it as its FSRS state when asked ([`schedule`]); and the media its cards show,
-//! named by the package's `media` map (`"0"` is `cat.jpg`), staged for a course of the
-//! deck. A package of Anki 2.1.50's own format (`collection.anki21b`, compressed) is
-//! refused with how to export one this reads. A card that cannot be made (no note, no
-//! answer, a cloze the text does not have, past [`MAX_DRAFT_BYTES`] of the deck's text)
-//! is left out and counted, as is a medium past [`MAX_CARD_MEDIA`] of a card, whose name
-//! no file may have or that is larger than the organization's largest file.
+//! file that is always removed, and read by a confined child process
+//! (`fvoci-anki-collection`), never in the server's: what comes back is the deck's note
+//! types, decks, notes cut to what a card keeps, cards and last reviews, each checked
+//! again as it is read. Each card's sides are put together from its note's fields
+//! ([`card_sides`]); where Anki's reviews left it becomes its FSRS state when asked
+//! ([`schedule`]); and the media its cards show, named by the package's `media` map
+//! (`"0"` is `cat.jpg`), are staged for a course of the deck. A package of Anki 2.1.50's
+//! own format (`collection.anki21b`, compressed) is refused with how to export one this
+//! reads. A card that cannot be made (no note, no answer, a cloze the text does not
+//! have, past [`MAX_DRAFT_BYTES`] of the deck's text) is left out and counted, as is a
+//! medium past [`MAX_CARD_MEDIA`] of a card, whose name no file may have or that is
+//! larger than the organization's largest file.
 
-pub(crate) mod collection;
 mod media;
-mod notes;
 mod schedule;
 
-use std::collections::HashMap;
-use std::io::{BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
+use std::collections::{HashMap, HashSet};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use fvoci_anki_collection::{Card, Collection, Limits, ReadError, Reader, card_sides};
 use fvoci_model::first_chars;
 use fvoci_model::fsrs::{
     CreateFsrsCard, FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind,
     FsrsSnapshot, NewFsrsCard,
 };
 
-use self::collection::{Collection, CollectionError, read_collection, rollback_journal_header};
 pub(crate) use self::media::keep_media_shown;
 use self::media::{media_map, stage_media};
-use self::notes::{Side, card_sides, note_sides};
 use self::schedule::anki_schedule;
 use super::bundle::{BundleBudget, BundleEntry, SafeBundle, stream_decompress};
 use super::bundle_stream::parse_timeout_error;
@@ -41,12 +41,12 @@ use crate::error::AppError;
 
 /// The largest deck package read (`.apkg`, compressed).
 pub(crate) const MAX_APKG_BYTES: u64 = 128 * 1024 * 1024;
-/// The largest collection copied out of a package.
+/// The largest collection copied out of a package, and read.
 const MAX_COLLECTION_BYTES: u64 = 256 * 1024 * 1024;
 /// The most bytes of the deck's cards drafted, their sides and media's names together.
 const MAX_DRAFT_BYTES: usize = 64 * 1024 * 1024;
 /// The most media one card keeps.
-const MAX_CARD_MEDIA: usize = 32;
+const MAX_CARD_MEDIA: usize = fvoci_anki_collection::CARD_MEDIA;
 
 /// A card of the deck, ready to store: its sides, its schedule if kept, and the media it
 /// shows, by name, its source the first of them stored.
@@ -75,14 +75,17 @@ pub(crate) struct AnkiDeck {
 }
 
 /// Converts the deck package in `bundle`, its collection copied to a temporary file
-/// under `tmp_dir`: each card keeps its schedule as `scheduling` says.
+/// under `tmp_dir` and read by `reader`: each card keeps its schedule as `scheduling`
+/// says.
 ///
 /// # Errors
 ///
 /// Returns 400 for a package without a collection this reads, or one Anki 2.1.50 wrote
-/// in its own format, or a collection that is not Anki's; 413 past
-/// [`collection::MAX_CARDS`] cards or [`MAX_COLLECTION_BYTES`]; and the bundle's errors.
+/// in its own format, or a collection that is not Anki's or could not be read; 413 past
+/// the cards a deck may have or [`MAX_COLLECTION_BYTES`]; 503 when no confined reader
+/// can be had on this host (a deck is never read unconfined); and the bundle's errors.
 pub(crate) async fn convert_anki(
+    reader: &Reader,
     bundle: &SafeBundle,
     tmp_dir: &Path,
     limits: &BundleLimits,
@@ -90,6 +93,7 @@ pub(crate) async fn convert_anki(
     now_ms: i64,
 ) -> Result<AnkiDeck, AppError> {
     convert_capped(
+        reader,
         bundle,
         tmp_dir,
         limits,
@@ -102,6 +106,7 @@ pub(crate) async fn convert_anki(
 
 /// [`convert_anki`] with the collection's copy held to `max_collection_bytes`.
 async fn convert_capped(
+    reader: &Reader,
     bundle: &SafeBundle,
     tmp_dir: &Path,
     limits: &BundleLimits,
@@ -120,7 +125,7 @@ async fn convert_capped(
         deadline,
         max_collection_bytes,
     };
-    let drafted = draft_package(bundle, &entry, limits, read).await;
+    let drafted = draft_package(reader, bundle, &entry, limits, read).await;
     // Removed before anything is answered, whatever the answer; a dropped request leaves
     // it to the guard.
     guard.remove().await;
@@ -139,9 +144,11 @@ struct DeckRead {
     max_collection_bytes: u64,
 }
 
-/// The deck of the collection `entry` of `bundle`, copied to a file of `read.work`, and
-/// the package's media map: the cards drafted, no medium staged yet.
+/// The deck of the collection `entry` of `bundle`, copied to a file of `read.work` and
+/// read by `reader`, and the package's media map: the cards drafted, no medium staged
+/// yet.
 async fn draft_package(
+    reader: &Reader,
     bundle: &SafeBundle,
     entry: &BundleEntry,
     limits: &BundleLimits,
@@ -162,9 +169,7 @@ async fn draft_package(
         std::fs::create_dir_all(&work)
             .map_err(|e| AppError::internal(format_args!("cannot create anki work dir: {e}")))?;
         let mut opened = opened;
-        // Read back as well as written: its header is mended in place below.
         let file = std::fs::OpenOptions::new()
-            .read(true)
             .write(true)
             .create_new(true)
             .open(&copied)
@@ -180,40 +185,55 @@ async fn draft_package(
             &mut budget,
             &mut out,
         )?;
-        let mut file = out
-            .into_inner()
-            .map_err(|e| AppError::internal(format_args!("cannot write collection copy: {e}")))?;
-        let mut header = [0_u8; 20];
-        file.seek(SeekFrom::Start(0))
-            .and_then(|_| file.read_exact(&mut header))
-            .map_err(|_| {
-                AppError::bad_request("the deck's collection is not an SQLite database")
-            })?;
-        rollback_journal_header(&mut header);
-        file.seek(SeekFrom::Start(0))
-            .and_then(|_| file.write_all(&header))
-            .and_then(|()| file.sync_all())
+        out.into_inner()
+            .map(drop)
             .map_err(|e| AppError::internal(format_args!("cannot write collection copy: {e}")))
     })
     .await
     .map_err(|e| AppError::internal(format_args!("collection copy worker failed: {e}")))??;
     let media_names = media_map(bundle, deadline).await?;
     let parse_timeout = limits.parse_timeout;
-    // Read and drafted off the runtime, the drafting under the same deadline.
+    let deck_limits = Limits {
+        collection_bytes: max_collection_bytes
+            .try_into()
+            .unwrap_or(Limits::default().collection_bytes),
+        ..Limits::default()
+    };
+    let collection = reader
+        .read(&copy, &deck_limits, deadline)
+        .await
+        .map_err(|error| read_error(error, deadline, parse_timeout))?;
+    // Drafted off the runtime, under the same deadline.
     let deck = tokio::task::spawn_blocking(move || {
-        let collection = read_collection(&copy, deadline).map_err(|error| match error {
-            _ if Instant::now() >= deadline => parse_timeout_error(parse_timeout),
-            CollectionError::TooManyCards(_) => {
-                AppError::too_large(error, u64::try_from(collection::MAX_CARDS).unwrap_or(0))
-            }
-            other => AppError::bad_request(other),
-        })?;
         draft_deck(&collection, scheduling, now_ms, deadline)
             .ok_or_else(|| parse_timeout_error(parse_timeout))
     })
     .await
     .map_err(|e| AppError::internal(format_args!("collection worker failed: {e}")))??;
     Ok((deck, media_names))
+}
+
+/// What the member is told of a collection that was not read: past the deadline, the
+/// import's timeout; past a limit, 413; no confined reader on this host, 503; else that
+/// the deck could not be read, and why.
+fn read_error(error: ReadError, deadline: Instant, parse_timeout: std::time::Duration) -> AppError {
+    match error {
+        ReadError::TimedOut(_) => parse_timeout_error(parse_timeout),
+        _ if Instant::now() >= deadline => parse_timeout_error(parse_timeout),
+        ReadError::TooManyCards { limit, .. } => AppError::too_large(&error, u64::from(limit)),
+        ReadError::TooLarge { limit, .. } => AppError::too_large(&error, limit.get()),
+        ReadError::Unavailable(cause) => {
+            tracing::error!(%cause, "an Anki deck was refused: its reader cannot be confined here");
+            AppError::service_unavailable("the reader of Anki decks is unavailable on this server")
+        }
+        ReadError::Protocol(_) | ReadError::Killed(_) => {
+            tracing::warn!(%error, "the reader of an Anki deck ended without a collection");
+            AppError::bad_request(format_args!(
+                "the deck's collection could not be read: {error}"
+            ))
+        }
+        ReadError::NotAnki(_) | ReadError::Unreadable(_) => AppError::bad_request(error),
+    }
 }
 
 /// The package's collection: `collection.anki21`, else `collection.anki2`; refused when
@@ -233,8 +253,7 @@ fn collection_entry(bundle: &SafeBundle) -> Result<BundleEntry, AppError> {
 }
 
 /// The cards of the collection, in order, each made or left out and counted, and the
-/// notes and cards that could not be read counted. `None` past `deadline`. Each note's
-/// fields are read as text once, for all its cards.
+/// notes and cards that could not be read counted. `None` past `deadline`.
 fn draft_deck(
     collection: &Collection,
     scheduling: Scheduling,
@@ -252,7 +271,6 @@ fn draft_deck(
             &unread.reason,
         );
     }
-    let mut read: HashMap<i64, Vec<Side>> = HashMap::new();
     let mut spent = 0_usize;
     for card in &collection.cards {
         // Before each card, and so before each note is read.
@@ -260,7 +278,7 @@ fn draft_deck(
             return None;
         }
         let label = format!("card {}", card.id);
-        let drafted = draft_card(collection, card, &mut read).and_then(|(new, media)| {
+        let drafted = draft_card(collection, card).and_then(|(new, media)| {
             let bytes =
                 new.front.len() + new.back.len() + media.iter().map(String::len).sum::<usize>();
             spent = spent.saturating_add(bytes);
@@ -328,11 +346,9 @@ fn deck_title(collection: &Collection) -> String {
     first_chars(name, 200).to_owned()
 }
 
-fn draft_card(
-    collection: &Collection,
-    card: &collection::Card,
-    read: &mut HashMap<i64, Vec<Side>>,
-) -> Result<(NewFsrsCard, Vec<String>), String> {
+/// The card `card` of `collection` ready to store, and the media it shows, each once;
+/// why not.
+fn draft_card(collection: &Collection, card: &Card) -> Result<(NewFsrsCard, Vec<String>), String> {
     let note = collection
         .notes
         .get(&card.note)
@@ -345,9 +361,6 @@ fn draft_card(
         .note_types
         .get(&note.model)
         .ok_or("the note's type is not in the deck")?;
-    let fields = read
-        .entry(card.note)
-        .or_insert_with(|| note_sides(fields, FSRS_CARD_TEXT_MAX_CHARS));
     let (front, back) = card_sides(kind, fields, card.ord);
     let (card_kind, cloze_index) = if kind.cloze {
         let index = i32::try_from(card.ord.saturating_add(1)).map_err(|_| "a cloze past c50")?;
@@ -355,22 +368,23 @@ fn draft_card(
     } else {
         (FsrsCardKind::Qa, None)
     };
+    // The note's tags come each once, cut as a card keeps them.
     let mut tags: Vec<String> = deck_tag(collection, card.deck).into_iter().collect();
-    for tag in note.tags.split_whitespace() {
+    for tag in &note.tags {
         if tags.len() >= FSRS_MAX_TAGS - 1 {
             break;
         }
-        let tag = first_chars(tag, FSRS_TAG_MAX_CHARS);
-        if !tag.chars().any(char::is_control) && !tags.iter().any(|t| t == tag) {
-            tags.push(tag.to_owned());
+        if !tags.contains(tag) {
+            tags.push(tag.clone());
         }
     }
-    let mut media: Vec<String> = Vec::new();
-    for name in front.media.iter().chain(&back.media) {
-        if !media.contains(name) {
-            media.push(name.clone());
-        }
-    }
+    let mut shown = HashSet::new();
+    let media: Vec<String> = front
+        .media
+        .into_iter()
+        .chain(back.media)
+        .filter(|name| shown.insert(name.clone()))
+        .collect();
     let request = CreateFsrsCard {
         deck_container_id: None,
         card_kind,
@@ -398,6 +412,13 @@ fn deck_tag(collection: &Collection, deck: i64) -> Option<String> {
         .take(FSRS_TAG_MAX_CHARS)
         .collect();
     (!tag.is_empty()).then_some(tag)
+}
+
+impl crate::app::App {
+    /// The reader of Anki decks' collections, each in a confined child.
+    pub(crate) fn anki_reader(&self) -> &Reader {
+        &self.inner.readers.anki
+    }
 }
 
 /// Refuses a deck package larger than [`MAX_APKG_BYTES`], by its size on disk.

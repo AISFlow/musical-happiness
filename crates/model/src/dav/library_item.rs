@@ -24,13 +24,25 @@ pub const LIBRARY_KEY_MAX_CHARS: usize = 256;
 
 /// A Zotero library: a user's own (`users/<id>`) or a group's (`groups/<id>`), as the
 /// Zotero API names it. An item key is unique within its library alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum ZoteroLibraryId {
     /// The library of the Zotero user with this numeric id.
     User(u64),
     /// The library of the Zotero group with this numeric id.
     Group(u64),
 }
+
+impl utoipa::PartialSchema for ZoteroLibraryId {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .pattern(Some("^(users|groups)/[1-9][0-9]{0,18}$"))
+            .into()
+    }
+}
+
+impl utoipa::ToSchema for ZoteroLibraryId {}
 
 /// Text that names no Zotero library.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -69,9 +81,26 @@ impl fmt::Display for ZoteroLibraryId {
     }
 }
 
+impl TryFrom<String> for ZoteroLibraryId {
+    type Error = ParseZoteroLibraryIdError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl From<ZoteroLibraryId> for String {
+    fn from(id: ZoteroLibraryId) -> Self {
+        id.to_string()
+    }
+}
+
 /// A validated 8-character uppercase ASCII alphanumeric Zotero item key (`^[A-Z0-9]{8}$`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema,
+)]
 #[serde(try_from = "String", into = "String")]
+#[schema(value_type = String, pattern = "^[A-Z0-9]{8}$")]
 pub struct ZoteroItemKey(String);
 
 /// Error returned when parsing a [`ZoteroItemKey`].

@@ -20,6 +20,7 @@ required-features = ["test-util"]
 
 [dependencies]
 fvoci-analyzer.workspace = true
+fvoci-anki-collection.workspace = true
 fvoci-collab.workspace = true
 fvoci-model.workspace = true
 fvoci-pdf-text.workspace = true
@@ -34,6 +35,7 @@ base64.workspace = true
 bytes.workspace = true
 clap.workspace = true
 csv.workspace = true
+csv-core.workspace = true
 encoding_rs.workspace = true
 flate2.workspace = true
 form_urlencoded.workspace = true
@@ -46,13 +48,14 @@ jsonwebtoken.workspace = true
 lettre.workspace = true
 mail-builder.workspace = true
 md-5.workspace = true
+memchr.workspace = true
+multer.workspace = true
 object_store.workspace = true
 percent-encoding.workspace = true
 prometheus.workspace = true
 pulldown-cmark.workspace = true
 quick-xml.workspace = true
 reqwest.workspace = true
-rusqlite.workspace = true
 rustls-webpki.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -67,7 +70,6 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-normalization.workspace = true
-unicode-properties.workspace = true
 unicode-segmentation.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
@@ -78,8 +80,13 @@ zip.workspace = true
 libc.workspace = true
 
 [features]
-# Test support for this crate's tests: a file storage that fails when a test asks it to.
-test-util = ["fvoci-store/test-util", "fvoci-collab/test-util"]
+# Test support for this crate's tests: a file storage that fails when a test asks it to,
+# and Anki decks read in process from collections the tests write.
+test-util = [
+    "fvoci-store/test-util",
+    "fvoci-collab/test-util",
+    "fvoci-anki-collection/test-util",
+]
 
 [dev-dependencies]
 mail-parser.workspace = true

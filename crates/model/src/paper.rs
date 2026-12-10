@@ -2,7 +2,11 @@
 //! and ingestion state types, bounded pure-Rust `.bib`/`.ris` parsing, and API wire shapes.
 
 mod bibliography;
+pub mod citekey;
+pub mod export;
 mod identifiers;
+pub mod inline_citation;
+pub mod passages;
 mod wire;
 
 use std::fmt;
@@ -26,7 +30,7 @@ pub use self::wire::{
     ImportBibliographyResponse, IngestIdentifierRequest, IngestIdentifierResponse,
     LibraryItemDetailView, LibraryItemListResponse, LibraryItemView, PaperBacklinkView,
     PaperBacklinksResponse, PaperCitationView, PaperPageView, PaperPagesResponse, PaperSearchHit,
-    PaperSearchResponse, SnippetHighlight, VisibilityItemRef,
+    PaperSearchResponse, RekeyedItem, SnippetHighlight, VisibilityItemRef,
 };
 
 /// Maximum number of pages returned in a single `paper_read_pages` call.
@@ -249,6 +253,8 @@ pub enum SkipReason {
     EmptyFile,
     /// File extension or archive entry claimed PDF without a valid PDF stream.
     NotAPdf,
+    /// A Hangul document (`.hwp`, `.hwpx`, by its bytes) where the plan has no `can_use_hwp_rag`.
+    PlanLimit,
 }
 
 impl SkipReason {
@@ -263,6 +269,7 @@ impl SkipReason {
             Self::OsJunk => "os_junk",
             Self::EmptyFile => "empty_file",
             Self::NotAPdf => "not_a_pdf",
+            Self::PlanLimit => "plan_limit",
         }
     }
 }
@@ -290,6 +297,7 @@ impl FromStr for SkipReason {
             "os_junk" => Ok(Self::OsJunk),
             "empty_file" => Ok(Self::EmptyFile),
             "not_a_pdf" => Ok(Self::NotAPdf),
+            "plan_limit" => Ok(Self::PlanLimit),
             other => Err(ParseSkipReasonError(other.to_owned())),
         }
     }

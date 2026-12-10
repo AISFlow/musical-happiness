@@ -255,8 +255,11 @@ function isScoped(selector: string, scope: string): boolean {
     if (ch === '{' || ch === '}' || ch === ';' || ch === '@') return false;
   }
   if (depth !== 0 || quote !== '') return false;
+  // What may follow the picture's id: the id alone, a descendant or a child, or more of
+  // the same element (a class, a pseudo-class, an attribute). Not a longer id that starts
+  // the same (`#picture`), a sibling (`+`, `~`), or a second id (`#a#b` names no element).
   const next = selector.charAt(scope.length);
-  return next === '' || /[\s.>:[[]/.test(next);
+  return next === '' || /[\s.>:[]/.test(next);
 }
 
 function scopedKeyframes(

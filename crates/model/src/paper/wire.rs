@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::passages::PieceKind;
 use super::{CitationTargetKind, IngestStatus, PaperVisibilityKind, SkipReason};
 use crate::dav::library_item::LibraryAuthor;
 
@@ -53,6 +54,10 @@ pub struct LibraryItemView {
     pub skip_reason: Option<SkipReason>,
     /// Number of indexed pages in `library_pages`.
     pub page_count: u32,
+    /// What those pieces are, told by the file's bytes: pages, or passages of an office
+    /// document. Absent until the file is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece_kind: Option<PieceKind>,
     /// Whether the caller owns this item and may change its visibility.
     pub is_owner: bool,
     /// Whether the caller may open/download the backing file.
@@ -113,6 +118,23 @@ pub struct BatchVisibilityRequest {
 pub struct BatchVisibilityResponse {
     /// Number of caller-owned library items updated.
     pub updated: usize,
+    /// The items shared under a new citation key: their key was another shared item's in
+    /// the workspace, which `[@key]` there goes on naming.
+    pub rekeyed: Vec<RekeyedItem>,
+}
+
+/// An item shared under a new citation key, and the key it had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RekeyedItem {
+    /// Zotero library identifier (`users/<id>` or `groups/<id>`).
+    pub library_id: String,
+    /// 8-character Zotero item key.
+    pub item_key: String,
+    /// The key it had.
+    pub from: String,
+    /// The key it has now.
+    pub to: String,
 }
 
 /// Character offset range inside a snippet string (`0..snippet.chars().count()`).
@@ -163,11 +185,14 @@ pub struct PaperSearchHit {
     /// 1-based page number of the matched page (`None` for metadata-only hits).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_number: Option<u32>,
+    /// What the matched piece is: a page, or a passage of an office document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece_kind: Option<PieceKind>,
     /// Excerpt cut from the original NFC text (never split morphemes).
     pub snippet: String,
     /// Character highlight spans inside `snippet`.
     pub highlights: Vec<SnippetHighlight>,
-    /// Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).
+    /// Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).
     pub score: f64,
     /// Whether the caller may open/download the file.
     pub can_open_file: bool,
@@ -179,7 +204,10 @@ pub struct PaperSearchHit {
 pub struct PaperSearchResponse {
     /// Ranked paper hits.
     pub hits: Vec<PaperSearchHit>,
-    /// Whether the query exceeded the analyzer's 1,024-character bound.
+    /// Whether the answer may leave out what matched best: the query was cut (past the
+    /// analyzer's 1,024 characters, or past the 256 a substring is looked for by), or
+    /// more matched than are ranked (400 pages or items by their words, four times the
+    /// limit by their letters, taken in no order of relevance).
     pub query_cut: bool,
 }
 
@@ -342,8 +370,13 @@ pub struct PaperBacklinkView {
     /// Optional bounded quote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    /// Creation timestamp (ms since Unix epoch).
+    /// Creation timestamp (ms since Unix epoch); for an inline one, when the citing block
+    /// last changed.
     pub created_at: i64,
+    /// Whether the block cites the paper in its text (`[@citekey]`) rather than by a
+    /// citation attached to it: it goes when the text does, and is removed by editing it.
+    #[serde(default)]
+    pub inline: bool,
 }
 
 /// Response listing all caller-readable Lab Citation Backlinks for a paper.

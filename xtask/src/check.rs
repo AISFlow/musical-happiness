@@ -90,6 +90,9 @@ pub(crate) fn run(root: &Path, licenses: Licenses) -> Result<()> {
         Step::new("contract", || {
             crate::openapi::run(root, crate::openapi::Mode::Check)
         }),
+        Step::new("zotero plugin bundle", || {
+            crate::zotero_plugin::run(root, crate::zotero_plugin::Mode::Check)
+        }),
     ];
     checks.push(match licenses {
         Licenses::Check => Step::new("licenses and advisories", || {

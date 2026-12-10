@@ -30,8 +30,6 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::app::App;
 use crate::problems::Basis;
 
-#[cfg(test)]
-use finish::path_parameters;
 use finish::{finish_operations, plain_descriptions, sorted};
 use schemas::{Members, listed_schemas};
 use tags::TAGS;
@@ -115,7 +113,7 @@ operation's path does not have is 405.
 
 A request without a session whose JSON body has more than 64 KiB is 413 before it is 401. \
 A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` \
-in bytes.
+in bytes. A JSON body is read past 64 KiB while its account (by a session or a token) sends no more than two such at once, and the server reads no more than eight (unless configured otherwise): one more is 429 with `Retry-After` and the reason `large_bodies_busy`. Past 64 KiB a body must keep coming, with no pause over 5 seconds and no slower than 64 KiB a second on average once 10 seconds have passed, or it is 408 with the reason `request_too_slow`. Either way nothing was done.
 
 Any request may be answered 503 with the reason `database_busy`: the database did not take \
 one of its statements in time (another write held the file, or no connection to it was to be \
@@ -217,9 +215,7 @@ themselves speak to the server over the websocket, whose messages name the same 
 (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, \
 `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and \
 `too_many_frames` come only there. The \
-page of each kind says when it comes. `search_not_configured` comes from none of these \
-operations: only from the reindex of the administration socket, on a server configured \
-without a search server (a search there searches its database).
+page of each kind says when it comes.
 
 ## Request bodies
 
@@ -235,12 +231,12 @@ members the schema does not list is mostly not refused for them. The exceptions:
 
 /// What an operation's `default` response says.
 const REFUSAL: &str = "The request was refused, or failed. The status says the kind: 400 for a \
-request that is malformed or asks for what cannot be, 401 without a session, 403 for what the \
-user may not do, 404 for what is not there for them, 405 for a method the path does not have, \
-409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a \
-body that is too large, 416 for a range that is not there, 422 for a document or entity the \
-server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a \
-failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage.";
+request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user \
+may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a \
+body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does \
+not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or \
+entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for \
+a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage.";
 
 /// Paths whose wire form the Axum router cannot express directly: shared parameter
 /// positions with distinct names, or static suffixes on a path segment (`.ics`). The
@@ -285,7 +281,8 @@ pub fn document() -> Result<String, ContractError> {
         .merge(routes.unauthenticated)
         .merge(routes.uploads)
         .merge(routes.shared)
-        .merge(routes.mail_events);
+        .merge(routes.mail_events)
+        .merge(routes.library_sync);
     let (_, openapi) = OpenApiRouter::<App>::new()
         .nest(super::PREFIX, api)
         .split_for_parts();

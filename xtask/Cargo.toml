@@ -26,6 +26,9 @@ serde_json.workspace = true
 # The digests by which the names check knows the words it bans.
 sha2.workspace = true
 syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit", "visit-mut"] }
+# Deterministic `.xpi` packaging of `tools/zotero-plugin/`. License: MIT OR Apache-2.0.
+flate2.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

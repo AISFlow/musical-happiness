@@ -35,12 +35,14 @@ use crate::permissions::{self, ContainerPermission, WorkspacePermission};
 /// Where the account to make is in the request that accepts a link: a JSON Pointer.
 const ACCOUNT: &str = "/account";
 
-/// The routes of a workspace's links, for who works in it.
+/// The routes of a workspace's links, for who works in it, the mail that sends one
+/// ([`super::invitation_mail`]) among them.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_create_invitation, handle_get_invitations))
         .routes(routes!(handle_revoke_invitation))
         .routes(routes!(handle_set_guest_invitations))
+        .merge(super::invitation_mail::routes())
 }
 
 /// The routes of whoever comes with a link: they may have no session yet.

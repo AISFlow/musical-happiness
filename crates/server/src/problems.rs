@@ -23,6 +23,7 @@ mod archive;
 mod boards;
 mod diary;
 mod geo;
+mod kinds;
 mod passkeys;
 mod plans;
 mod seals;
@@ -84,7 +85,7 @@ impl From<ErrorKind> for ProblemType {
             name: kind.name().to_owned(),
             title: kind.title(),
             basis: Basis::Status(kind.status()),
-            description: describe_kind(kind),
+            description: kinds::describe_kind(kind),
         }
     }
 }
@@ -111,78 +112,6 @@ pub fn all() -> Vec<ProblemType> {
 /// The kind of problem with this name, if there is one.
 pub fn find(name: &str) -> Option<ProblemType> {
     all().into_iter().find(|problem| problem.name == name)
-}
-
-fn describe_kind(kind: ErrorKind) -> &'static str {
-    match kind {
-        ErrorKind::BadRequest => {
-            "The request is malformed or asks for what cannot be: a body that is not the JSON \
-             the operation takes, or a member, a parameter or a header with a value it cannot \
-             have. Where the refusal is about something of the request, `errors` lists it; a \
-             check of the request's shape lists everything it refuses at once."
-        }
-        ErrorKind::Unauthorized => {
-            "The request has no session, or its session is over: sign in and send the request \
-             again. The websocket endpoint answers so to a handshake that has no `Origin` \
-             header and no bearer token. A shared board's link needs no session: what it does \
-             not open is not found."
-        }
-        ErrorKind::Forbidden => {
-            "The user can see what the request is about, but may not do this with it."
-        }
-        ErrorKind::NotFound => {
-            "What the request is about does not exist, or the user may not know that it does: \
-             the two are answered alike. A path that is no operation of the API is answered so \
-             as well."
-        }
-        ErrorKind::MethodNotAllowed => {
-            "The path exists, but not with this method. The `Allow` header lists the methods \
-             it has."
-        }
-        ErrorKind::Conflict => {
-            "The request is fine, but the state of things is against it: what it would make is \
-             there already, or what it changes has changed since it was read. Read again and \
-             decide anew."
-        }
-        ErrorKind::PreconditionFailed => {
-            "A condition the request sets in its headers does not hold. The download of a \
-             file answers so to an `If-Unmodified-Since` before the time of the answer."
-        }
-        ErrorKind::PayloadTooLarge => {
-            "The body of the request, or what the request names, is larger than the server \
-             takes. `limit` is the most it takes."
-        }
-        ErrorKind::RangeNotSatisfiable => {
-            "The `Range` header of the request is no range of bytes, or the range is not in \
-             the file. For a range that is not in the file, the `Content-Range` header of the \
-             answer tells the file's length."
-        }
-        ErrorKind::UnprocessableEntity => {
-            "The request is well-formed, but the uploaded file cannot be processed: for \
-             example, an encrypted, unsupported, corrupt, or unsafe document sent to import \
-             as a wiki page, or a spreadsheet sent to import as the cards of a board that \
-             cannot be read or is past a bound."
-        }
-        ErrorKind::RateLimited => {
-            "Too many attempts. `retryAfter`, and the `Retry-After` header, say how many \
-             seconds to wait before trying again."
-        }
-        ErrorKind::ChecksumMismatch => {
-            "The uploaded TUS PATCH body did not match its `Upload-Checksum` SHA-256 header."
-        }
-        ErrorKind::Internal => {
-            "The server failed. The answer does not say how; `requestId` is the name of the \
-             request in the server's log."
-        }
-        ErrorKind::ServiceUnavailable => {
-            "The server cannot serve for now: what it depends on does not answer. The \
-             readiness check (`GET /api/v1/ready`) answers so while the database or the \
-             file storage cannot be used; `detail` names which."
-        }
-        ErrorKind::InsufficientStorage => {
-            "The organization's logical storage quota is full (`limit`, in bytes)."
-        }
-    }
 }
 
 fn describe_reason(reason: Reason) -> &'static str {
@@ -326,21 +255,10 @@ fn describe_page_tree(reason: Reason) -> Option<&'static str> {
 /// The descriptions of the reasons of the search of bodies.
 fn describe_search(reason: Reason) -> Option<&'static str> {
     Some(match reason {
-        Reason::SearchNotConfigured => {
-            "Status 404. The administration socket's reindex, on a server that is configured \
-             with no search server: there is no index to make. (A search on such a server \
-             searches its database.)"
-        }
         Reason::SearchUnavailable => {
-            "Status 503. The search was not answered within three seconds: the search \
-             server did not answer it, or refused it, or (on a server without a search \
-             server) the database did not finish it in time. Or the search server the server \
-             is configured with cannot hold its index (it has no nori plugin, or holds another \
-             index under the name), which the server says in its log when it finds it: every \
-             search is answered so until that is put right and the server started again, and \
-             the database does not stand in for it. Nothing else of the server depends on \
-             it: what is written meanwhile is found once the search answers again. Try again \
-             later."
+            "Status 503. The search was not answered within three seconds: the database did \
+             not finish it in time, and stopped it. Nothing else of the server depends on it. \
+             Try again later."
         }
         _ => return None,
     })

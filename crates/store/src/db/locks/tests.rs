@@ -2,7 +2,8 @@
 
 mod clauses {
     use super::super::super::IntoSql as _;
-    use super::super::{Locking, RowLock, SqlFragment, holds_locking_clause};
+    use super::super::clause::holds_locking_clause;
+    use super::super::{Locking, RowLock, SqlFragment};
 
     fn text(fragment: &SqlFragment) -> String {
         fragment.into_sql_string()

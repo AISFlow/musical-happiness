@@ -84,7 +84,7 @@
         "readOnlyHint": true,
         "title": "Search a workspace"
       },
-      "description": "Search what the cards, pages and units of the workspace say, by words that a hit's title and body hold together (#12 finds card number 12). Each hit names its container and kind, with a snippet.",
+      "description": "Search what the cards, pages and units of the workspace say, by words that a hit's title and body, or one file it shows, hold together, Korean read by its morphemes (#12 finds card number 12). Each hit names its container and kind, with a snippet.",
       "inputSchema": {
         "additionalProperties": false,
         "description": "A search of what a workspace says.",
@@ -125,7 +125,7 @@
             ]
           },
           "q": {
-            "description": "The words, every one of which a hit's title and body hold together; `#12` finds\nthe cards numbered 12. At most 200 characters.",
+            "description": "The words, every one of which a hit's title and body, or one file it shows, hold\ntogether; `#12` finds the cards numbered 12. At most 200 characters.",
             "type": "string"
           },
           "workspaceId": {
@@ -939,6 +939,88 @@
       },
       "name": "paper_read_pages",
       "title": "Read pages of a paper"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Resolve citation keys"
+      },
+      "description": "What citation keys (as [@key] is written in a wiki page or a card) name for the caller in the workspace: the library item's title, authors, year, venue and DOI, or null where the caller sees no item of that key. A paper shared with the workspace comes before the caller's own private one, which is then given as shadowedOwn; keys ignore case.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_resolve_citations`.",
+        "properties": {
+          "keys": {
+            "description": "Citation keys as `[@key]` writes them (1..=50), without the `@`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "name": "paper_resolve_citations",
+      "title": "Resolve citation keys"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Export papers as BibTeX or RIS"
+      },
+      "description": "The caller's library items as BibTeX or RIS text: those the given citation keys name, or every item of a scope (all, mine or shared; at most 1,000). Values are NFC with LaTeX's special characters escaped in BibTeX. The text holds at most 64 KiB, cut after its last whole entry: count is how many entries it holds, total how many there are, truncated whether some were left out.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_export_bibliography`.",
+        "properties": {
+          "format": {
+            "description": "`bibtex` or `ris`.",
+            "type": "string"
+          },
+          "keys": {
+            "description": "The items these citation keys name (1..=50); when absent, every item of `scope`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scope": {
+            "description": "The items exported when no keys are given: `all` (default), `mine` or `shared`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "format"
+        ],
+        "type": "object"
+      },
+      "name": "paper_export_bibliography",
+      "title": "Export papers as BibTeX or RIS"
     },
     {
       "annotations": {

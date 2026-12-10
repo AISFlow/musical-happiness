@@ -59,7 +59,15 @@ async fn open_deck(
     check_package_size(path).await?;
     let tmp = app.config().tmp_dir();
     let bundle = SafeBundle::open(path, &tmp, scan_limits(limits)).await?;
-    let deck = convert_anki(&bundle, &tmp, limits, scheduling, now_millis()).await?;
+    let deck = convert_anki(
+        app.anki_reader(),
+        &bundle,
+        &tmp,
+        limits,
+        scheduling,
+        now_millis(),
+    )
+    .await?;
     Ok((bundle, deck))
 }
 

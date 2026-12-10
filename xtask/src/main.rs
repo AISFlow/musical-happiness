@@ -35,6 +35,7 @@ mod names;
 mod notices;
 mod openapi;
 mod production;
+mod search_engines;
 mod steps;
 mod swallowed;
 mod test;
@@ -43,6 +44,7 @@ mod times;
 mod trailers;
 mod web_sources;
 mod yap;
+mod zotero_plugin;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -105,13 +107,19 @@ enum Command {
         #[arg(long)]
         write: bool,
     },
+    /// Builds or checks the deterministic Zotero `.xpi` bundle from `tools/zotero-plugin/`.
+    ZoteroPlugin {
+        /// Rewrites `crates/server/assets/zotero/fvoci.xpi` instead of failing when stale.
+        #[arg(long)]
+        write: bool,
+    },
     /// Lists every place of every guard of `check`, those that are off included: what
     /// the change that turns one on has to clean.
     Guards,
-    /// Builds the server's and the search server's images for this machine, and the
-    /// server's once more from a source older than the build cache, starts them with
-    /// docker/compose.yaml, signs up, writes a card and finds it by search, checks what
-    /// the installation must not do, and takes it down with its volumes.
+    /// Builds the server's image for this machine, and once more from a source older
+    /// than the build cache, starts it with docker/compose.yaml, signs up, writes a card
+    /// and finds it by search, checks what the installation must not do, and takes it
+    /// down with its volumes.
     Docker {
         /// Prints the commands that put the images of this commit on GHCR instead,
         /// and runs nothing.
@@ -173,6 +181,14 @@ fn main() -> ExitCode {
                 openapi::Mode::Check
             };
             openapi::run(&root, mode)
+        }
+        Command::ZoteroPlugin { write } => {
+            let mode = if write {
+                zotero_plugin::Mode::Write
+            } else {
+                zotero_plugin::Mode::Check
+            };
+            zotero_plugin::run(&root, mode)
         }
         Command::Guards => guards::list(&root),
         Command::Docker { push_plan: true } => docker::print_push_plan(&root),

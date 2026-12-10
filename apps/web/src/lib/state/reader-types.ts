@@ -114,6 +114,52 @@ export interface ReaderHighlightCard {
   created: boolean;
 }
 
+/** Why an entry of an import was skipped, or what the import noticed of it. */
+export type ColdStartWarningCode =
+  | 'refused_address'
+  | 'no_address'
+  | 'too_long'
+  | 'unreadable'
+  | 'too_deep'
+  | 'left_out'
+  | 'refused_entry'
+  | 'unfinished';
+
+export interface ColdStartWarning {
+  code: ColdStartWarningCode;
+  /** The entry, by its title or address; empty for the file. */
+  entry: string;
+}
+
+/** What an import of feeds (OPML) or bookmarks did: nothing of it was fetched. */
+export interface ReaderImported {
+  added: number;
+  existing: number;
+  skipped: number;
+  overLimit: number;
+  warnings: ColdStartWarning[];
+  warningsLeftOut: number;
+}
+
+export interface ReaderSnapshotMissed {
+  itemId: string;
+  code: string;
+}
+
+/** The items whose pages were asked for, as they are after, and those not read. */
+export interface ReaderSnapshots {
+  items: ReaderItem[];
+  missed: ReaderSnapshotMissed[];
+}
+
+/** The most items one request for snapshots names. */
+export const SNAPSHOTS_AT_ONCE = 5;
+
+/** Whether an import kept `item` with no page read yet: a clip without its own address. */
+export function wantsSnapshot(item: ReaderItem): boolean {
+  return item.sourceKind === 'clip' && item.canonicalUrl === '';
+}
+
 export interface ReaderItemQuery {
   view?: ReaderView | undefined;
   feedId?: string | undefined;
@@ -174,6 +220,12 @@ export interface ReaderApi {
     place: { itemId: string; highlightId: string },
     cardKind: FsrsCardKind,
   ): Promise<ReaderHighlightCard>;
+  /** Subscribes to the feeds of an OPML file, none of them read yet. */
+  importOpml(workspaceId: string, file: File): Promise<ReaderImported>;
+  /** Keeps the bookmarks of an export (HTML or CSV), no page fetched. */
+  importBookmarks(workspaceId: string, file: File): Promise<ReaderImported>;
+  /** Fetches the pages of imported items, at most `SNAPSHOTS_AT_ONCE`. */
+  snapshot(workspaceId: string, itemIds: string[]): Promise<ReaderSnapshots>;
 }
 
 export interface ReaderOfBackend {

@@ -51,6 +51,8 @@ export const AI_WORKSPACE_SCOPE_CONTAINERS_MAX = 10;
 /** Board DB AI property autofill bounds mirrored from the server contract. */
 export const AI_AUTOFILL_MAX_CARDS = 20;
 export const AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS = 300;
+/** The most options of a choice the model is offered (the server's `OFFERED_OPTIONS_MAX`). */
+export const AI_AUTOFILL_OFFERED_OPTIONS_MAX = 200;
 
 /** Container kinds eligible for workspace AI Q&A (`diary` and `trip` are unrepresentable). */
 export type WorkspaceAiKind = 'board' | 'wiki' | 'course';

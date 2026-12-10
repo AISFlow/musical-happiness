@@ -40,6 +40,7 @@ import { ActionButton, type ActionButtonOptions } from './action-button.ts';
 import { BoardView, type BoardViewOptions } from './board-view.ts';
 import { BookmarkCard, type BookmarkCardOptions } from './bookmark-card.ts';
 import { Callout } from './callout.ts';
+import { CitationKeys } from './citation-keys.ts';
 import { ColumnItem, ColumnList } from './columns.ts';
 import { Details, DetailsContent, DetailsSummary } from './details.ts';
 import { BodyCodeBlock } from './diagram-block.ts';
@@ -416,5 +417,6 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     EmojiSuggestion.configure(options.emoji ?? {}),
     EditingPlace,
     KeyReadsCaret,
+    CitationKeys,
   ];
 }

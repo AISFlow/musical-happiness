@@ -69,8 +69,16 @@ seen=$(checked_config --services)
 runs=$(docker ps --filter "label=com.docker.compose.project=$project" \
     --format '{{.Label "com.docker.compose.service"}}')
 for service in $runs; do
-    printf '%s\n' "$seen" | grep -qx -- "$service" ||
-        fail "$service runs, but compose does not see it here: its profile is off (give --profile, or COMPOSE_PROFILES in the .env), or the new files no longer have it (docker compose rm --stop it first). Nothing was changed"
+    printf '%s\n' "$seen" | grep -qx -- "$service" && continue
+    # Compose with the new files does not know a service they no longer have.
+    names=$(docker ps --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=$service" --format '{{.Names}}' |
+        tr '\n' ' ')
+    names=${names% }
+    # The search server of the versions before the search was the database's.
+    [ "$service" != search ] ||
+        fail "search runs: the search server of an older fvoci, which this one does not have (it searches its database). Remove it (docker rm --force $names) and run update.sh again; once it has run, remove its volumes (docker volume rm ${project}_search-data ${project}_search-tls ${project}_search-ca) and the lines FVOCI_SEARCH_PASSWORD, FVOCI_SEARCH_HEAP and FVOCI_SEARCH_IMAGE of $env_file (docs/configuration.md). Nothing was changed"
+    fail "$service runs, but compose does not see it here: its profile is off (give --profile, or COMPOSE_PROFILES in the .env), or the new files no longer have it (remove it first: docker rm --force $names). Nothing was changed"
 done
 # The name check_image_names took for fvoci's.
 image=$fvoci_image

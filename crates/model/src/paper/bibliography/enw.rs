@@ -115,6 +115,24 @@ mod tests {
     }
 
     #[test]
+    fn a_percent_comment_above_bibtex_is_not_taken_for_endnote() {
+        let bib = "%A list kept by hand\n@article{lecun2015,\n  title = {Deep learning},\n  year = {2015}\n}\n";
+        assert_eq!(
+            super::super::detect_bibliography_format(bib),
+            BibliographyFormat::BibTex
+        );
+        let tags_only = "%T Deep learning\n%D 2015\n";
+        assert_eq!(
+            super::super::detect_bibliography_format(tags_only),
+            BibliographyFormat::Enw
+        );
+        assert_eq!(
+            super::super::detect_bibliography_format(ENW),
+            BibliographyFormat::Enw
+        );
+    }
+
+    #[test]
     fn enw_records_past_the_cap_are_refused() {
         let mut huge = String::new();
         for i in 0..=MAX_BIBLIOGRAPHY_ENTRIES {

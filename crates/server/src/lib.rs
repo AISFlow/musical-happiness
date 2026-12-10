@@ -150,7 +150,6 @@ impl Server {
         let server_lock = app.hold_server_lock(server_lock);
         // Before any request: what is left over from a run that stopped is nobody's.
         clean_up_uploads(&app).await;
-        search::settle_at_start(&app).await?;
         // Warm the Korean analyzer dictionary and recover interrupted collab docs in background.
         #[expect(clippy::disallowed_methods, reason = "startup cross-org recovery")]
         let everyone = app.housekeeping();
@@ -227,7 +226,7 @@ impl Server {
         let routes = Router::new()
             .nest(api::PREFIX, api)
             .nest(api::geo_tiles::PREFIX, geo_tiles)
-            .nest(api::dav::PREFIX, api::dav::router())
+            .merge(api::library_sync::zotero_downloads::beside_api())
             .route("/ws", get(handle_websocket))
             .merge(problems::routes())
             .method_not_allowed_fallback(method_not_allowed)
@@ -361,11 +360,11 @@ impl Server {
         let purge = start_trash_purge(&self.app);
         let uploads = start_upload_clean_up(&self.app);
         let restock = app::start_template_restock(&self.app);
-        let search = search::start_upkeep(&self.app);
         let telling = app::start_notification_upkeep(&self.app);
         let stop = CancellationToken::new();
         let posting = app::start_webhook_upkeep(&self.app, &stop);
         let papers = app::start_paper_ingest_upkeep(self.app.clone(), stop.clone());
+        let indexing = search::start_upkeep(&self.app);
         let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
@@ -431,11 +430,9 @@ impl Server {
         if let Some(admin_socket) = admin_socket {
             admin_socket.stop().await;
         }
-        clean_up.cancel().await;
-        purge.cancel().await;
-        uploads.cancel().await;
-        restock.cancel().await;
-        search::stop_upkeep(search).await;
+        for upkeep in [clean_up, purge, uploads, restock, indexing] {
+            upkeep.cancel().await;
+        }
         for upkeep in [telling, posting, Some(papers)].into_iter().flatten() {
             upkeep.cancel().await;
         }

@@ -617,7 +617,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 21] = [
+    const ALLOWED: [&str; 22] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -645,6 +645,10 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // Background library PDF/Zotero ingest drain: named from claimed job rows, and
         // the reindex its upkeep queues from the stale pages' rows.
         "app/paper_ingest.rs",
+        // The office files a plan kept out, queued again once an operator's grant or a
+        // confirmed education plan lets that organization's plan read them: named by
+        // the plan just given, after the grant.
+        "app/paper_ingest/office.rs",
         "app/paper_ingest/upkeep.rs",
         // The archive of what is the account's own: each organization of a workspace
         // the session is let into (`App::workspaces_let_in`).
@@ -794,7 +798,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 27] = [
+    const ALLOWED: [&str; 29] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -804,6 +808,10 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "server/tests/api/readiness.rs",
         "server/tests/api/rooms_access.rs",
         "server/tests/api/rooms_review.rs",
+        // A row of the search whose write a trigger the owner adds refuses.
+        "server/tests/api/search_job.rs",
+        // The plans inside the search's helpers, by `auto_explain`, at scale.
+        "server/tests/api/search_scale.rs",
         "server/tests/api/table_owner.rs",
         "store/src/testing/databases.rs",
         // The plan of the sweep of deadlines, on tables the owner analyzed.

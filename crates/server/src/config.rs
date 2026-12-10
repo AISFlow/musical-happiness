@@ -34,6 +34,7 @@ pub mod edu;
 mod environment;
 pub mod geo;
 mod keys;
+pub mod large_bodies;
 pub mod legal;
 pub mod mail;
 pub mod mail_events;
@@ -215,12 +216,11 @@ pub struct Configuration {
     /// The contact URI published in `/.well-known/security.txt` (`mailto:`, `https://`,
     /// or `tel:` per RFC 9116); empty disables the endpoint (404).
     pub security_contact: String,
-    /// The largest body, in bytes, of a request to an API route that takes JSON. A
-    /// larger one is refused with 413. It does not apply to file uploads, which are
-    /// limited to one part (`upload_part_bytes`) as they are read, nor to the parts of
-    /// uploads, limited to their size, nor to archive imports, which have no limit on
-    /// the request yet.
+    /// The largest JSON body of a request to the API, in bytes; a larger one is 413.
     pub max_request_bytes: u64,
+    /// How many JSON bodies over 64 KiB are read and decoded at once.
+    #[serde(flatten)]
+    pub large_bodies: large_bodies::LargeBodySettings,
     /// How many days a deleted board or block stays in the trash, where it can be
     /// restored from, before it is removed for good: 1 to 1,000,000.
     pub trash_retention_days: u32,
@@ -301,7 +301,7 @@ pub struct Configuration {
     /// `mail_soft_bounce_*`).
     #[serde(flatten)]
     pub mail_events: mail_events::MailEventSettings,
-    /// The keys `search_*` (the search server of the bodies).
+    /// How a search of the database is held (no key: the tests set it).
     #[serde(flatten)]
     pub search: search::SearchSettings,
     /// The keys `wiki_*` (the limits of a wiki's tree).
@@ -427,7 +427,6 @@ impl Configuration {
         let secrets = [
             mail::SECRET_KEYS.as_slice(),
             &mail_events::SECRET_KEYS,
-            &search::SECRET_KEYS,
             &ai::SECRET_KEYS,
             &geo::SECRET_KEYS,
             &accounting_data::SECRET_KEYS,

@@ -66,4 +66,26 @@ impl AppError {
         error.more().retry_after = Some(retry_after_seconds.max(1));
         error
     }
+
+    /// A 429 error with `Retry-After` for a JSON body over 64 KiB while its account, or
+    /// the server, reads and decodes as many as it may.
+    pub fn large_bodies_busy(retry_after_seconds: u64) -> Self {
+        let mut error = Self::new(
+            ErrorKind::RateLimited,
+            "too many large request bodies are being read at once; retry later",
+        )
+        .with_reason(Reason::LargeBodiesBusy);
+        error.more().retry_after = Some(retry_after_seconds.max(1));
+        error
+    }
+
+    /// A 408 error for a JSON body over 64 KiB that stopped coming, or fell behind the
+    /// pace it must keep while it holds a permit (`api::large_bodies`).
+    pub fn request_too_slow() -> Self {
+        Self::new(
+            ErrorKind::RequestTimeout,
+            "the request body stopped coming, or came too slowly",
+        )
+        .with_reason(Reason::RequestTooSlow)
+    }
 }

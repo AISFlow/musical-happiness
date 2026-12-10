@@ -194,7 +194,7 @@ check_image_names() {
         name=${name%[\"\']}
         case $name in
         '' | *[!A-Za-z0-9._/:@-]*)
-            fail "an image named by the files or .env (FVOCI_IMAGE, FVOCI_SEARCH_IMAGE...) is not a name of letters, digits and ._/:@- (it is not shown: it may hold what was pasted beside it). Nothing was changed"
+            fail "an image named by the files or .env (FVOCI_IMAGE...) is not a name of letters, digits and ._/:@- (it is not shown: it may hold what was pasted beside it). Nothing was changed"
             ;;
         esac
         [ "$service" != fvoci ] || fvoci_image=$name

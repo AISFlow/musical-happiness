@@ -79,12 +79,15 @@ impl App {
                         locator.library_id,
                     )
                     .await?;
-                self.store()
+                let manual = self
+                    .store()
                     .list_paper_backlinks(
                         Some((&row.item.owner_id, row.item.library_id, &row.item.item_key)),
                         row.item.dav_node_id.as_deref(),
                         &readable,
                     )
+                    .await?;
+                self.with_inline_backlinks(reader, &row, &readable, manual)
                     .await?
             }
             (None, Some(nid)) => {
