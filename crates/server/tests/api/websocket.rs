@@ -1287,7 +1287,7 @@ async fn messages_match_the_websocket_contract() {
     contract_check
         .hear(&mut socket, "categoryContainersReordered")
         .await;
-    hear_the_account_changes(&th, &mut socket, &mut contract_check, &user1.id).await;
+    hear_the_account_changes(&th, &mut socket, &mut contract_check, &user1.id, &board.id).await;
     // The board deletion goes to the former members, with the board's identifiers only.
     ws.broadcast_container_delete(ROOT_WORKSPACE_ID, &board.id, of_the_invited(&members))
         .await;

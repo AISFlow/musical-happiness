@@ -30,6 +30,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import { coverMenuActions, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import { markdownActions } from '$lib/components/markdown/markdown-actions.ts';
   import WideContentToggle from '$lib/components/wide-content-toggle/WideContentToggle.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -60,6 +61,8 @@
     /** Opens the versions kept of the body. */
     onVersions: () => void;
     onDelete: () => void;
+    /** The card's cover in "…", as its banner reports it; none where it may have none. */
+    cover?: CoverMenu | undefined;
     /** Extra actions in the card header (e.g. personal timer). */
     extraActions?: Snippet<[CardStore]> | undefined;
   }
@@ -75,6 +78,7 @@
     onDuplicate,
     onVersions,
     onDelete,
+    cover,
     extraActions,
   }: Props = $props();
 
@@ -142,6 +146,7 @@
         run: onDuplicate,
       });
     }
+    if (there) list.push(...coverMenuActions(cover, false));
     if (there) {
       list.push({
         id: 'copy-link',

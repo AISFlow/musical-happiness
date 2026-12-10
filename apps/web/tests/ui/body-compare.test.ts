@@ -184,6 +184,9 @@ const LEFT_OUT = {
   'icon of a callout': 0, // 18
   'what a board view shows': 0, // 19
   'what a transclusion shows': 0, // 20
+  'controls of a column list': 0, // 21
+  'what a synced block shows': 0, // 22
+  'what an action button shows': 0, // 23
 };
 type LeftOut = keyof typeof LEFT_OUT;
 const leaveOut = (entry: LeftOut): void => {
@@ -232,7 +235,9 @@ function leftOutAttribute(node: Element, name: string, ofEditor: boolean): LeftO
     node.tagName === 'HR' ||
     node.hasAttribute('data-file-block') ||
     node.hasAttribute('data-board-view') ||
-    node.hasAttribute('data-transclusion');
+    node.hasAttribute('data-transclusion') ||
+    node.hasAttribute('data-synced-block') ||
+    node.hasAttribute('data-action-button');
   if (ofEditor && name === 'draggable' && draggable) return 'attribute draggable';
   if (!ofEditor && name === 'aria-readonly' && isTaskCheckbox(node))
     return 'attribute aria-readonly';
@@ -276,6 +281,14 @@ function shapeOf(node: Node, side: 'editor' | 'view'): Shape | undefined {
     leaveOut('icon of a callout');
     return undefined;
   }
+  if (
+    ofEditor &&
+    node.parentElement?.hasAttribute('data-column-list') &&
+    node.classList.contains('doc-column-controls')
+  ) {
+    leaveOut('controls of a column list');
+    return undefined;
+  }
   if (ofEditor && node.tagName === 'DIV' && node.classList.contains('doc-code')) {
     leaveOut('bar of a code block');
     const block = node.querySelector(':scope > pre');
@@ -304,6 +317,14 @@ function shapeOf(node: Node, side: 'editor' | 'view'): Shape | undefined {
   }
   if (ofEditor && node.hasAttribute('data-transclusion') && node.childElementCount > 0) {
     leaveOut('what a transclusion shows');
+    return shapeOf(node.cloneNode(false), side);
+  }
+  if (ofEditor && node.hasAttribute('data-synced-block') && node.childElementCount > 0) {
+    leaveOut('what a synced block shows');
+    return shapeOf(node.cloneNode(false), side);
+  }
+  if (ofEditor && node.hasAttribute('data-action-button') && node.childElementCount > 0) {
+    leaveOut('what an action button shows');
     return shapeOf(node.cloneNode(false), side);
   }
   if (ofEditor && node.hasAttribute('data-reference') && node.hasAttribute('data-drawn')) {
@@ -463,7 +484,7 @@ describe('the view draws what the editor draws', () => {
       types.map((type) => [type, (counts.get(type) ?? 0) > 0]);
     const nodeTypes = Object.keys(NODE_SPECS);
     const markTypes = Object.keys(MARK_SPECS);
-    expect(nodeTypes).toHaveLength(29);
+    expect(nodeTypes).toHaveLength(34);
     expect(markTypes).toHaveLength(8);
     expect(times(compared.nodes, nodeTypes)).toEqual(nodeTypes.map((type) => [type, true]));
     expect(times(compared.marks, markTypes)).toEqual(markTypes.map((type) => [type, true]));

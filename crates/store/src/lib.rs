@@ -9,6 +9,7 @@ mod account_erasure;
 mod account_origin;
 mod accounts;
 mod api_tokens;
+pub mod appearances;
 mod audit;
 mod audit_export;
 mod blobs;
@@ -129,6 +130,7 @@ mod snapshot;
 mod sql_writes;
 mod storage_quota;
 mod subscriptions;
+pub mod synced_blocks;
 mod teams;
 #[cfg(feature = "test-util")]
 pub mod testing;
@@ -151,7 +153,6 @@ mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
-
 use std::{sync::Arc, time::Duration};
 
 use sqlx::Connection as _;
@@ -163,8 +164,8 @@ pub use account_erasure::{
 };
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
+pub use appearances::{AppearanceMutation, CommitCover, ResolvedAppearanceTarget, StoredCoverBlob};
 pub use audit::{AuditEntry, AuditPlace};
-pub use audit_export::AuditExportCutoff;
 pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
@@ -185,9 +186,7 @@ pub use calendar_feed::{
     CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
-pub use clock::Clock;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use connect::PoolStatus;
 pub use container_membership::Standing;
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
@@ -296,6 +295,7 @@ pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
+pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
 
 use db::Scope;
 use observe::Watch;

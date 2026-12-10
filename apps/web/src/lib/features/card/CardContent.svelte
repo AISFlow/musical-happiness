@@ -24,6 +24,8 @@
   import { untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
+  import { COVER_LOADING, type CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import type { CardFrame } from '$lib/layout/presentation.ts';
   import { extractCardLocations } from '$lib/logic/board-locations.ts';
@@ -32,9 +34,9 @@
   import type { CommentVersion } from '$lib/state/backend.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { CardStore } from '$lib/state/card.svelte.ts';
-  import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
-  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
+  import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
   import { whileHere } from '$lib/state/here.ts';
+  import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { bodyReferences } from './body-references.ts';
@@ -90,8 +92,7 @@
   }: Props = $props();
 
   const references = $derived(bodyReferences(board, card.cardId));
-  const boardViews = $derived(embeddedBoards(board.workspace).host);
-  const transclusions = $derived(embeddedTransclusions(board.workspace).hostFor(card.cardId));
+  const bodyHosts = $derived(embeddedBodyHosts(board.workspace, board.boardId, card.cardId));
 
   // The body's room is asked for with the card's reading (`CardStore.load`): the
   // editor that shows its document is asked for with them, not once the card is read.
@@ -100,6 +101,21 @@
   });
 
   const summary = $derived(card.summary);
+  // The card's own cover, for whoever reads the board in the workspace, joined or not: a
+  // reader by a public link has no host (`SharedBackend` has no appearances) and reads none.
+  const cardBannerHost = $derived(
+    summary && board.board?.workspaceId
+      ? pageAppearanceHost(board.workspace, board.board.workspaceId, 'block', summary.id, board)
+      : undefined,
+  );
+  let cardBanner = $state<{ coverMenu: () => CoverMenu }>();
+  $effect(() => {
+    if (cardBannerHost) {
+      untrack(() => {
+        pageBannerChunk.ensure();
+      });
+    }
+  });
   const cardLocations = $derived(
     summary && board.board ? extractCardLocations(summary, board.board.cardProperties) : [],
   );
@@ -189,6 +205,7 @@
   onDuplicate={() => void duplicate()}
   onVersions={showVersions}
   onDelete={() => void remove()}
+  cover={cardBannerHost && board.canEdit ? (cardBanner?.coverMenu() ?? COVER_LOADING) : undefined}
   extraActions={headerActions}
 />
 <BodyVersions bind:open={versionsOpen} reading={versions} container={board} />
@@ -232,6 +249,19 @@
         </p>
       {:else if hasParent}
         <CardParentBar {board} card={summary} {onOpenCard} />
+      {/if}
+      {#if cardBannerHost && board.board?.workspaceId && pageBannerChunk.value}
+        {@const PageBannerHeader = pageBannerChunk.value}
+        <PageBannerHeader
+          bind:this={cardBanner}
+          host={cardBannerHost}
+          workspaceId={board.board.workspaceId}
+          targetKind="block"
+          targetId={summary.id}
+          editable={board.canEdit}
+          manageIcon={false}
+          offerWhenUnset={false}
+        />
       {/if}
       <CardTitle {board} card={summary} autofocus={blank} dialogTitle>
         {#snippet meta()}
@@ -309,8 +339,7 @@
           blockId={card.cardId}
           {card}
           {references}
-          {boardViews}
-          {transclusions}
+          {...bodyHosts}
           {academic}
           {filing}
           keep={() => keepVersion(cardVersions(board, card))}

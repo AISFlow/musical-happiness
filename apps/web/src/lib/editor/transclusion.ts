@@ -25,7 +25,7 @@ import { mergeAttributes, Node } from '@tiptap/core';
 import type { Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, type EditorState, type Transaction } from '@tiptap/pm/state';
 
-import { boardViewPlace } from './board-view-place.ts';
+import { boardViewPlace, HOLDERS } from './board-view-place.ts';
 import type { SuggestionRenderer } from './extensions.ts';
 import {
   drawTransclusion,
@@ -110,7 +110,7 @@ declare module '@tiptap/core' {
 /** Puts a transclusion into `tr` where its selection says; false where none may go. */
 function putTransclusion(tr: Transaction, target: TranscludedTarget, dispatch: boolean): boolean {
   const type = tr.doc.type.schema.nodes[TRANSCLUSION];
-  const place = boardViewPlace(tr.selection);
+  const place = boardViewPlace(tr.selection, HOLDERS);
   const attrs = targetOf(target.id, target.heading);
   if (!type || !place || !attrs || transclusionCount(tr.doc) >= MAX_TRANSCLUSIONS) return false;
   if (dispatch) {

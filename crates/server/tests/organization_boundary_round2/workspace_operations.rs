@@ -4,6 +4,8 @@
 mod accounting;
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/appearances.rs"]
+mod appearances;
 #[path = "workspace_operations/boards.rs"]
 mod boards;
 #[path = "workspace_operations/catalogs.rs"]
@@ -40,6 +42,8 @@ mod service;
 mod shared;
 #[path = "workspace_operations/sites.rs"]
 mod sites;
+#[path = "workspace_operations/synced_blocks.rs"]
+mod synced_blocks;
 #[path = "workspace_operations/trash_valve.rs"]
 mod trash_valve;
 #[path = "workspace_operations/trips.rs"]
@@ -460,11 +464,13 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     reader::exercise(case, fakes.site).await;
     library::exercise(case, server).await;
     seals::exercise(case, server).await;
+    synced_blocks::exercise(case).await;
     inline_comments::exercise(case).await;
     journals::exercise(case, server).await;
     routines::exercise(case).await;
     accounting::exercise(case, server).await;
     catalogs::exercise(case).await;
+    appearances::exercise(case, fakes.site).await;
     service::exercise(case, server, fakes.oidc, fakes.smtp).await;
     mail_events::exercise(case, server, fakes.sns).await;
     case.assert_complete();

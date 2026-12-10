@@ -1,6 +1,6 @@
 {
   "description": "Bodies as Y documents, written by apps/web/tools/ydoc/vectors.ts from the editor's own binding (@tiptap/y-tiptap); the server's conversion (crates/collab) and the web app's tests read it. Do not edit by hand. field is the name of the XML fragment at the root of the Y document. An update is a whole Y document as a version 1 update in base64, and json is what an editor reads from it in the form that is stored (null for no body). documents: every accepted case of body-vectors.json with a body (not those with a build), by its name. bodies: more bodies, each with the body. In both, json is the body as it comes back: without an empty content or attrs, with the marks of a text in the order of the schema, neighbouring texts with the same marks as one, and an attribute the editor fills in (the start of an ordered list). readings: shared content no editor writes, which every editor that did not write it keeps as it is, and how it is read. refused: shared content the editors keep the same way though what they read (json) is no body: the editor's schema checks no value, the server's rules do. repairs: shared content that does not fit the schema; json is what is left when an editor has deleted what fails. shortened: shared content from which an editor deletes a cell that fails, which leaves its row a cell short, so that json is no body; the server puts an empty cell in its place. session: start is the document a server opens, updates are what the binding of one editor sends after it, in order, as it makes one edit after another, and json is what an editor reads at the end. schema: the marks in the order the editor stores them, and the attributes of each mark and node with the value given to one that is left out (null: left out).",
-  "bodyVersion": 8,
+  "bodyVersion": 10,
   "field": "default",
   "schema": {
     "marks": [
@@ -46,12 +46,24 @@
       }
     ],
     "nodes": {
+      "actionButton": {
+        "label": null,
+        "icon": null,
+        "actionsJson": null
+      },
       "blockMath": {
         "latex": null
       },
       "blockquote": {},
       "boardView": {
         "viewId": null
+      },
+      "bookmarkCard": {
+        "url": null,
+        "domain": null,
+        "title": null,
+        "description": null,
+        "siteName": null
       },
       "bulletList": {},
       "callout": {
@@ -60,6 +72,8 @@
       "codeBlock": {
         "language": null
       },
+      "columnItem": {},
+      "columnList": {},
       "details": {},
       "detailsContent": {},
       "detailsSummary": {},
@@ -88,6 +102,9 @@
       },
       "paragraph": {},
       "reference": {
+        "id": null
+      },
+      "syncedBlock": {
         "id": null
       },
       "table": {},
@@ -4036,6 +4053,269 @@
           }
         ]
       }
+    },
+    {
+      "name": "two columns",
+      "update": "AQkBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBExlZnSHAQEDCmNvbHVtbkl0ZW0HAAEIAwlwYXJhZ3JhcGgHAAEJBgQAAQoFUmlnaHQA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Left"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Right"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "three columns with callout and bookmark card",
+      "update": "ARMBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBUNvbCAxhwEBAwpjb2x1bW5JdGVtBwABCQMHY2FsbG91dAcAAQoDCXBhcmFncmFwaAcAAQsGBAABDAROb3RlKAABCgR0b25lAXcEaW5mb4cBCQMKY29sdW1uSXRlbQcAARIDDGJvb2ttYXJrQ2FyZCgAARMDdXJsAXcWaHR0cHM6Ly9mdm9jaS5kZXYvZG9jcygAARMGZG9tYWluAXcJZnZvY2kuZGV2KAABEwV0aXRsZQF3CmZ2b2NpIERvY3OHARMDCXBhcmFncmFwaAcAARcGBAABGAVDb2wgMwA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Col 1"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "callout",
+                    "attrs": {
+                      "tone": "info"
+                    },
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "Note"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "bookmarkCard",
+                    "attrs": {
+                      "url": "https://fvoci.dev/docs",
+                      "domain": "fvoci.dev",
+                      "title": "fvoci Docs"
+                    }
+                  },
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Col 3"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "one column alone, as two who each take a column off a row of three leave it",
+      "update": "AQUBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDBE9ubHkA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "Only"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "four columns, as two who each add a third to a row of two leave them",
+      "update": "AREBAAcBB2RlZmF1bHQDCmNvbHVtbkxpc3QHAAEAAwpjb2x1bW5JdGVtBwABAQMJcGFyYWdyYXBoBwABAgYEAAEDATGHAQEDCmNvbHVtbkl0ZW0HAAEFAwlwYXJhZ3JhcGgHAAEGBgQAAQcBMocBBQMKY29sdW1uSXRlbQcAAQkDCXBhcmFncmFwaAcAAQoGBAABCwEzhwEJAwpjb2x1bW5JdGVtBwABDQMJcGFyYWdyYXBoBwABDgYEAAEPATQA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "1"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "2"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "3"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "4"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a bookmark card with description and site name",
+      "update": "AQYBAAcBB2RlZmF1bHQDDGJvb2ttYXJrQ2FyZCgAAQADdXJsAXcZaHR0cHM6Ly9leGFtcGxlLmNvbS9ndWlkZSgAAQAGZG9tYWluAXcLZXhhbXBsZS5jb20oAAEABXRpdGxlAXcLRmllbGQgR3VpZGUoAAEAC2Rlc2NyaXB0aW9uAXccU2FuaXRpemVkIHBsYWluLXRleHQgc3VtbWFyeSgAAQAIc2l0ZU5hbWUBdw1FeGFtcGxlIFByZXNzAA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "bookmarkCard",
+            "attrs": {
+              "url": "https://example.com/guide",
+              "domain": "example.com",
+              "title": "Field Guide",
+              "description": "Sanitized plain-text summary",
+              "siteName": "Example Press"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a synced block in the document",
+      "update": "AQIBAAcBB2RlZmF1bHQDC3N5bmNlZEJsb2NrKAABAAJpZAF3JDAxOTMwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwZDAwMQA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "syncedBlock",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000d001"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an action button in the document",
+      "update": "AQQBAAcBB2RlZmF1bHQDDGFjdGlvbkJ1dHRvbigAAQAFbGFiZWwBdyArIOyYpOuKmCDtmozsnZjroZ0g67iU66GdIOyCveyehSgAAQAEaWNvbgF3BHBsdXMoAAEAC2FjdGlvbnNKc29uAXdPW3sidHlwZSI6Imluc2VydF9ibG9ja3MiLCJwbGFjZW1lbnQiOiJiZWxvdyIsIm1hcmtkb3duIjoiIyMge3t0b2RheX19IO2ajOydmCJ9XQA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "+ 오늘 회의록 블록 삽입",
+              "icon": "plus",
+              "actionsJson": "[{\"type\":\"insert_blocks\",\"placement\":\"below\",\"markdown\":\"## {{today}} 회의\"}]"
+            }
+          }
+        ]
+      }
     }
   ],
   "bodies": [
@@ -7134,6 +7414,97 @@
       }
     },
     {
+      "name": "a bookmark card with a javascript url",
+      "update": "AQcBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwxib29rbWFya0NhcmQoAAEDA3VybAF3E2phdmFzY3JpcHQ6YWxlcnQoMSkoAAEDBmRvbWFpbgF3C2V4YW1wbGUuY29tKAABAwV0aXRsZQF3A0JhZAA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "bookmarkCard",
+            "attrs": {
+              "url": "javascript:alert(1)",
+              "domain": "example.com",
+              "title": "Bad"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a bookmark card without its url",
+      "update": "AQYBAAcBB2RlZmF1bHQDDGJvb2ttYXJrQ2FyZCgAAQAGZG9tYWluAXcLZXhhbXBsZS5jb20oAAEABXRpdGxlAXcHTWlzc2luZ4cBAAMJcGFyYWdyYXBoBwABAwYEAAEEAWEA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "bookmarkCard",
+            "attrs": {
+              "domain": "example.com",
+              "title": "Missing"
+            }
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a synced block of what is no identifier",
+      "update": "AQUBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwtzeW5jZWRCbG9jaygAAQMCaWQBdwRzYi0xAA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "syncedBlock",
+            "attrs": {
+              "id": "sb-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an action button with unsafe url action",
+      "update": "AQMBAAcBB2RlZmF1bHQDDGFjdGlvbkJ1dHRvbigAAQAFbGFiZWwBdwNSdW4oAAEAC2FjdGlvbnNKc29uAXdIW3sidHlwZSI6Im9wZW5fdGFyZ2V0IiwidGFyZ2V0S2luZCI6InVybCIsImhyZWYiOiJqYXZhc2NyaXB0OmFsZXJ0KDEpIn1dAA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "Run",
+              "actionsJson": "[{\"type\":\"open_target\",\"targetKind\":\"url\",\"href\":\"javascript:alert(1)\"}]"
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "in a toggle, one adds a column while the other adds a row",
       "update": "AwkDAIcBFwMIdGFibGVSb3cHAAMAAwl0YWJsZUNlbGwHAAMBAwlwYXJhZ3JhcGgHAAMCBgQAAwMBZYcDAQMJdGFibGVDZWxsBwADBQMJcGFyYWdyYXBoBwADBgYEAAMHAWYIAgCHARMDCXRhYmxlQ2VsbAcAAgADCXBhcmFncmFwaAcAAgEGBAACAgVuZXcgMIcBHAMJdGFibGVDZWxsBwACCAMJcGFyYWdyYXBoBwACCQYEAAIKBW5ldyAxGwEABwEHZGVmYXVsdAMJcGFyYWdyYXBoBwABAAYEAAEBBmJlZm9yZYcBAAMHZGV0YWlscwcAAQgDDmRldGFpbHNTdW1tYXJ5BwABCQYEAAEKAXOHAQkDDmRldGFpbHNDb250ZW50BwABDAMFdGFibGUHAAENAwh0YWJsZVJvdwcAAQ4DCXRhYmxlQ2VsbAcAAQ8DCXBhcmFncmFwaAcAARAGBAABEQFhhwEPAwl0YWJsZUNlbGwHAAETAwlwYXJhZ3JhcGgHAAEUBgQAARUBYocBDgMIdGFibGVSb3cHAAEXAwl0YWJsZUNlbGwHAAEYAwlwYXJhZ3JhcGgHAAEZBgQAARoBY4cBGAMJdGFibGVDZWxsBwABHAMJcGFyYWdyYXBoBwABHQYEAAEeAWQA",
       "json": {
@@ -8289,6 +8660,76 @@
       }
     },
     {
+      "name": "a synced block in a quote: the quote goes, and the one in the toggle stays",
+      "update": "AQoBAAcBB2RlZmF1bHQDCmJsb2NrcXVvdGUHAAEAAwtzeW5jZWRCbG9jaygAAQECaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDGHAQADB2RldGFpbHMHAAEDAw5kZXRhaWxzU3VtbWFyeQcAAQQGBAABBQFzhwEEAw5kZXRhaWxzQ29udGVudAcAAQcDC3N5bmNlZEJsb2NrKAABCAJpZAF3JDAxOTMwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwYjAwMQA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "details",
+            "content": [
+              {
+                "type": "detailsSummary",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "s"
+                  }
+                ]
+              },
+              {
+                "type": "detailsContent",
+                "content": [
+                  {
+                    "type": "syncedBlock",
+                    "attrs": {
+                      "id": "01930000-0000-7000-8000-00000000b001"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an action button holding a line: it goes, and the one in the toggle stays",
+      "update": "AQ8BAAcBB2RlZmF1bHQDDGFjdGlvbkJ1dHRvbgcAAQADCXBhcmFncmFwaAcAAQEGBAABAgF4KAABAAVsYWJlbAF3A0JhZCgAAQALYWN0aW9uc0pzb24Bd0dbeyJ0eXBlIjoiaW5zZXJ0X2Jsb2NrcyIsInBsYWNlbWVudCI6ImJlbG93IiwibWFya2Rvd24iOiItIFsgXSBDaGVjayJ9XYcBAAMHZGV0YWlscwcAAQYDDmRldGFpbHNTdW1tYXJ5BwABBwYEAAEIAXOHAQcDDmRldGFpbHNDb250ZW50BwABCgMMYWN0aW9uQnV0dG9uKAABCwVsYWJlbAF3Ak9rKAABCwRpY29uAXcEcGx1cygAAQsLYWN0aW9uc0pzb24Bd0dbeyJ0eXBlIjoiaW5zZXJ0X2Jsb2NrcyIsInBsYWNlbWVudCI6ImJlbG93IiwibWFya2Rvd24iOiItIFsgXSBDaGVjayJ9XQA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "details",
+            "content": [
+              {
+                "type": "detailsSummary",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "s"
+                  }
+                ]
+              },
+              {
+                "type": "detailsContent",
+                "content": [
+                  {
+                    "type": "actionButton",
+                    "attrs": {
+                      "label": "Ok",
+                      "icon": "plus",
+                      "actionsJson": "[{\"type\":\"insert_blocks\",\"placement\":\"below\",\"markdown\":\"- [ ] Check\"}]"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "name": "a toggle whose second part is a paragraph, in a toggle: the inner one goes",
       "update": "AQ8BAAcBB2RlZmF1bHQDB2RldGFpbHMHAAEAAw5kZXRhaWxzU3VtbWFyeQcAAQEGBAABAgVvdXRlcocBAQMOZGV0YWlsc0NvbnRlbnQHAAEIAwlwYXJhZ3JhcGgHAAEJBgQAAQoEa2VwdIcBCQMHZGV0YWlscwcAAQ8DDmRldGFpbHNTdW1tYXJ5BwABEAYEAAERAmluhwEQAwlwYXJhZ3JhcGgHAAEUBgQAARUFbG9vc2UA",
       "json": {
@@ -8315,6 +8756,43 @@
                       {
                         "type": "text",
                         "text": "kept"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nested column lists: the outer column list goes",
+      "update": "ARIBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwpjb2x1bW5MaXN0BwABAwMKY29sdW1uSXRlbQcAAQQDCXBhcmFncmFwaAcAAQUGBAABBgRsZWZ0hwEEAwpjb2x1bW5JdGVtBwABCwMKY29sdW1uTGlzdAcAAQwDCmNvbHVtbkl0ZW0HAAENAwlwYXJhZ3JhcGgHAAEOBgQAAQ8BeIcBDQMKY29sdW1uSXRlbQcAAREDCXBhcmFncmFwaAcAARIGBAABEwF5AA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "left"
                       }
                     ]
                   }

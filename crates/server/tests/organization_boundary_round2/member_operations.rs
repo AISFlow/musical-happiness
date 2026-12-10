@@ -18,11 +18,14 @@ mod reader;
 mod routines;
 #[path = "member_operations/sharing.rs"]
 mod sharing;
+#[path = "member_operations/wiki.rs"]
+mod wiki;
 
 use std::collections::BTreeMap;
 
 use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER, journal_with_entry};
 use sharing::share_and_join;
+use wiki::wiki_with_a_page;
 
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
@@ -53,6 +56,7 @@ struct Named {
     wiki: String,
     page: String,
     comment: String,
+    synced_block: String,
     /// A course for everybody in the workspace, which the member joined, a unit of it, and
     /// a comment of the founder's on the unit.
     course: String,
@@ -178,8 +182,10 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteTimeEntry"
         | "deleteInlineCommentMessage"
         | "deleteCalendarFeed"
+        | "deleteSyncedBlock"
         | "deleteCardCitation"
         | "deleteBlockCitation"
+        | "deleteAppearance"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -256,6 +262,7 @@ impl Named {
             ("{highlightId}", &self.reader.highlight),
             ("{attachmentId}", &self.attachment),
             ("{blockId}", &self.card),
+            ("{targetKind}", "block"),
             ("{targetId}", &self.card),
             ("{wikiId}", &self.wiki),
             ("{pageId}", &self.page),
@@ -284,6 +291,7 @@ impl Named {
             ("{itemKey}", &self.library.item_key),
             ("{davNodeId}", &self.library.dav_node_id),
             ("{citationId}", citation_id),
+            ("{syncedBlockId}", &self.synced_block),
         ] {
             out = out.replace(pat, val);
         }
@@ -450,7 +458,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         .await
         .value();
     let card_comment = commented(&founder, &at, &board, &card).await;
-    let (wiki, page, comment) = wiki_with_a_page(&founder, &at, name).await;
+    let (wiki, page, comment, synced_block) = wiki_with_a_page(&founder, &at, name).await;
     let (course, unit, course_comment, meeting, exam) =
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
@@ -510,6 +518,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         wiki,
         page,
         comment,
+        synced_block,
         course,
         unit,
         course_comment,
@@ -806,50 +815,6 @@ async fn invited_member(
         .await;
     assert!(accepted.status.is_success(), "{}", accepted.text());
     (invitation, log_in(server, &member_name).await)
-}
-
-/// A wiki of the workspace at `at` for everybody in it, with a page and a comment on it:
-/// the identifiers of the three.
-async fn wiki_with_a_page(founder: &Client, at: &str, name: &str) -> (String, String, String) {
-    let wiki = founder
-        .post(
-            &format!("{at}/wikis"),
-            &json!({"title": format!("{name} wiki"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let wiki = text(&wiki, "id");
-    let page = founder
-        .post(
-            &format!("{at}/wikis/{wiki}/pages"),
-            &json!({"title": format!("{name} page")}),
-        )
-        .await
-        .value();
-    let said = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": format!("{name} comment")}]}]});
-    // Two bodies written to the page are two versions of it: the member reads the first
-    // and goes back to it, which writes it to the page again.
-    let at_page = format!("{at}/wikis/{wiki}/pages/{}", text(&page, "id"));
-    let mut read_at = page["updatedAt"].clone();
-    let again = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": format!("{name} body again")}]}]});
-    for body in [said.clone(), again] {
-        let written = founder
-            .patch(&at_page, &json!({"readAt": read_at, "body": body}))
-            .await;
-        written.check_ok();
-        read_at = written.value()["updatedAt"].clone();
-    }
-    let page = text(&page, "id");
-    let comment = founder
-        .post(
-            &format!("{at}/wikis/{wiki}/pages/{page}/comments"),
-            &json!({ "body": said }),
-        )
-        .await
-        .value();
-    (wiki, page, text(&comment, "id"))
 }
 
 /// The member of the workspace `workspace` asks as a plain member: no administrator of
