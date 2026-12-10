@@ -171,33 +171,22 @@ fn import_busy(busy: Busy) -> AppError {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::header::RETRY_AFTER;
-    use axum::http::{HeaderValue, StatusCode};
-    use axum::response::IntoResponse as _;
-
     use super::{Busy, IMPORTS_BUSY_RETRY_AFTER_SECONDS, import_busy};
 
-    /// The server's own lack of room tells the client when to send the import again, so
-    /// that it can do so while its reader sees it importing; the reader's own import
-    /// running asks for no wait, since only its end frees the place.
+    /// The server's own lack of room tells the client when to send the import again
+    /// (`retryAfter`, and the `Retry-After` the answer is given from it), so that it can
+    /// do so while its reader sees it importing; the reader's own import running asks for
+    /// no wait, since only its end frees the place.
     #[test]
     fn an_import_the_server_has_no_room_for_says_when_to_send_it_again() {
-        let server = import_busy(Busy::Server).into_response();
-        assert_eq!(server.status(), StatusCode::TOO_MANY_REQUESTS);
-        let wait = server.headers().get(RETRY_AFTER).map(HeaderValue::as_bytes);
-        assert_eq!(
-            wait,
-            Some(IMPORTS_BUSY_RETRY_AFTER_SECONDS.to_string().as_bytes()),
-            "{:?}",
-            server.headers()
-        );
+        let server = import_busy(Busy::Server).body();
+        assert_eq!(server.status, 429);
+        assert_eq!(server.reason.as_deref(), Some("server_imports_busy"));
+        assert_eq!(server.retry_after, Some(IMPORTS_BUSY_RETRY_AFTER_SECONDS));
 
-        let user = import_busy(Busy::User).into_response();
-        assert_eq!(user.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert!(
-            user.headers().get(RETRY_AFTER).is_none(),
-            "{:?}",
-            user.headers()
-        );
+        let user = import_busy(Busy::User).body();
+        assert_eq!(user.status, 429);
+        assert_eq!(user.reason.as_deref(), Some("import_running"));
+        assert_eq!(user.retry_after, None);
     }
 }
