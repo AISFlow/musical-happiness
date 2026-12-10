@@ -63,6 +63,7 @@ mod invitations;
 mod items;
 mod journals;
 mod knowledge;
+mod large_bodies;
 mod library;
 pub(crate) mod library_sync;
 mod limits;
@@ -149,8 +150,7 @@ pub(crate) use limits::WEBSOCKET_MESSAGE_LIMIT;
 pub(crate) use session::{OptionalSession, RequiredSession, RightsSession};
 
 use limits::{
-    BodyLimit, SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body,
-    limit_session_request_body,
+    SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body, limit_session_request_body,
 };
 
 use crate::app::{App, Device};
@@ -331,10 +331,7 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 /// `max_request_bytes` where a route takes JSON with a session, to less where no session is
 /// needed, none is claimed, or the claimed one does not exist. Uploads are outside them.
 pub fn router(app: &App) -> Router<App> {
-    let session_limit = SessionBodyLimit {
-        app: app.clone(),
-        limit: BodyLimit(app.config().max_request_bytes),
-    };
+    let session_limit = SessionBodyLimit::new(app);
     let routes = routes();
     let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);
     let json = Router::from(routes.json).layer(from_fn_with_state(
@@ -363,7 +360,7 @@ pub fn router(app: &App) -> Router<App> {
         ))
         .merge(shared)
         .merge(mail_events)
-        .merge(routes.library_sync)
+        .merge(library_sync::bounded(routes.library_sync, &session_limit))
         // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
         .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))
