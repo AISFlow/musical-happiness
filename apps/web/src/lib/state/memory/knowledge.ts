@@ -284,7 +284,7 @@ export class MemoryKnowledge implements Knowledge {
         const linked = this.#linked(source);
         found.push({
           sourceId: source.id,
-          sourceKind: linked.kind === 'view' ? 'card' : linked.kind,
+          sourceKind: linked.kind === 'page' || linked.kind === 'unit' ? linked.kind : 'card',
           sourceTitle: source.title,
           containerId: source.containerId,
           containerTitle: container?.title ?? '',

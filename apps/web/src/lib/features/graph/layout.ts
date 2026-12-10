@@ -157,6 +157,12 @@ export function neighborhood(edges: readonly GraphEdge[], id: string): Set<strin
 
 /** How large a node is drawn: larger the more it is linked, within bounds. */
 export function nodeRadius(node: Pick<GraphNode, 'kind' | 'degree'>): number {
-  const base = node.kind === 'board' || node.kind === 'wiki' || node.kind === 'course' ? 9 : 5;
+  const base =
+    node.kind === 'board' ||
+    node.kind === 'wiki' ||
+    node.kind === 'course' ||
+    node.kind === 'journal'
+      ? 9
+      : 5;
   return base + Math.min(10, Math.sqrt(node.degree) * 2);
 }

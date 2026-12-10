@@ -6,6 +6,7 @@ import type { Favorite } from '$lib/state/favorite-types.ts';
 export function shownTitle(container: Pick<Container, 'title' | 'kind'>): string {
   if (container.title) return container.title;
   if (container.kind === 'diary') return m.diary_untitled();
+  if (container.kind === 'journal') return m.journal_untitled();
   if (container.kind === 'course') return m.course_untitled();
   if (container.kind === 'trip') return m.shell_trip_untitled();
   return container.kind === 'wiki' ? m.wiki_untitled() : m['Sidebar.untitled-board']();
@@ -18,6 +19,7 @@ export function favoriteTitle(
   if (favorite.title) return favorite.title;
   if (favorite.kind === 'card') return m['KanbanCard.untitled']();
   if (favorite.kind === 'page') return m.wiki_page_untitled();
+  if (favorite.kind === 'journal_entry') return m.journal_entry_untitled();
   if (favorite.kind === 'unit') return m.course_unit_untitled();
   return shownTitle({ title: '', kind: favorite.containerKind });
 }
@@ -29,6 +31,7 @@ export function favoriteTitle(
 export function namedAs(kind: ContainerKind | undefined, title: string): string | undefined {
   if (kind === 'wiki') return m.shell_wiki_named({ title });
   if (kind === 'diary') return m.shell_diary_named({ title });
+  if (kind === 'journal') return m.shell_journal_named({ title });
   if (kind === 'course') return m.shell_course_named({ title });
   if (kind === 'trip') return m.shell_trip_named({ title });
   return undefined;
@@ -38,6 +41,7 @@ export function namedAs(kind: ContainerKind | undefined, title: string): string 
 export function menuNamed(kind: ContainerKind | undefined, name: string): string {
   if (kind === 'wiki') return m.shell_wiki_menu({ name });
   if (kind === 'diary') return m.shell_diary_menu({ name });
+  if (kind === 'journal') return m.shell_journal_menu({ name });
   if (kind === 'course') return m.shell_course_menu({ name });
   if (kind === 'trip') return m.shell_trip_menu({ name });
   return m.shell_board_menu({ name });

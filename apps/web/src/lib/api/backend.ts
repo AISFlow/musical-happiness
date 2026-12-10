@@ -10,7 +10,6 @@ import {
   type LegalLinks,
   type LegalPolicy,
 } from '../logic/legal-links.ts';
-import { readRecurrence } from '../logic/recurrence.ts';
 import type {
   BlockPatch,
   BoardView,
@@ -57,7 +56,6 @@ import type {
   PersonalPrivacy,
   PublicLink,
   PublicLinkChange,
-  TodayCardItem,
   UploadedFile,
   UploadOptions,
   User,
@@ -65,6 +63,7 @@ import type {
   WorkspaceToday,
 } from '../state/backend.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
+import type { PublicSite } from '../state/public-site.ts';
 import { BlockTurns } from '../state/write.ts';
 
 import { KeptSnapshots, readBoardSnapshot } from './board-snapshot.ts';
@@ -72,14 +71,15 @@ import { ServerBlocks } from './block-requests.ts';
 import { ServerBulk } from './bulk-requests.ts';
 import { ServerContainers } from './container-requests.ts';
 import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-search.ts';
-import { settingsChangeOf, settingsOf, userOf, type Schemas } from './convert.ts';
+import { settingsChangeOf, settingsOf, todayCardOf, userOf, type Schemas } from './convert.ts';
 import { Http } from './http.ts';
 import { LiveChanges } from './live.ts';
-import { ServerRequests, underWorkspace } from './requests.ts';
+import { JournalRequests } from './journal-requests.ts';
+import { type ServerRequests, underWorkspace } from './requests.ts';
 import { ServerSidebar } from './sidebar-requests.ts';
 import { ServerTransfers } from './upload-slot.ts';
 
-export class ServerBackend extends ServerRequests implements Backend, Account {
+export class ServerBackend extends JournalRequests implements Backend, Account {
   readonly #basePath: string;
   readonly #http: Http;
   readonly #turns = new BlockTurns();
@@ -252,6 +252,12 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   }
   setPublicLink(id: string, change: PublicLinkChange): Promise<PublicLink> {
     return this.#containers.setPublicLink(id, change);
+  }
+  publicSite(id: string): Promise<PublicSite> {
+    return this.#containers.publicSite(id);
+  }
+  setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
+    return this.#containers.setPublicSite(id, site);
   }
   joinContainer(id: string): Promise<ContainerMember> {
     return this.#containers.joinContainer(id);
@@ -467,6 +473,9 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   importArchive(workspaceId: string, file: File, options?: ImportOptions) {
     return this.#transfers.importArchive(workspaceId, file, options);
   }
+  importDiaryDayOne(workspaceId: string, diaryId: string, file: File, options?: UploadOptions) {
+    return this.#transfers.importDiaryDayOne(workspaceId, diaryId, file, options);
+  }
 
   watchContainer(containerId: string, listener: ChangeListener): () => void {
     return this.#live.watch(containerId, listener);
@@ -481,10 +490,4 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     super.enter(workspaceId);
     this.#live.enter(workspaceId);
   }
-}
-
-function todayCardOf(card: Schemas['TodayCardItem']): TodayCardItem {
-  const { recurrence: raw, ...rest } = card;
-  const recurrence = readRecurrence(raw);
-  return recurrence ? { ...rest, recurrence } : rest;
 }

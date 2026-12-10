@@ -43,7 +43,17 @@ impl BodyBudget {
         let Some(body) = body else {
             return Ok(());
         };
-        self.used = self.used.saturating_add(body.node_count());
+        self.charge_count(body.node_count())
+    }
+
+    /// Charges the nodes of `nodes` and all they hold, plus `framing` nodes the caller
+    /// adds around them, as they are made: before they are kept with others.
+    pub(crate) fn charge_nodes(&mut self, nodes: &[Value], framing: usize) -> Result<(), AppError> {
+        self.charge_count(node_count(nodes).saturating_add(framing))
+    }
+
+    fn charge_count(&mut self, count: usize) -> Result<(), AppError> {
+        self.used = self.used.saturating_add(count);
         if self.used > self.limit {
             let max_nodes = self.limit;
             let limit = u64::try_from(max_nodes).unwrap_or(u64::MAX);
@@ -55,6 +65,19 @@ impl BodyBudget {
         }
         Ok(())
     }
+}
+
+/// The nodes of `nodes` and all they hold, as `Body::node_count` counts them.
+pub(crate) fn node_count(nodes: &[Value]) -> usize {
+    let mut count = 0_usize;
+    let mut pending: Vec<&Value> = nodes.iter().collect();
+    while let Some(node) = pending.pop() {
+        count = count.saturating_add(1);
+        if let Some(children) = node.get("content").and_then(Value::as_array) {
+            pending.extend(children);
+        }
+    }
+    count
 }
 
 /// Whether the converted body belongs to a document (card/page) or a comment.

@@ -28,9 +28,6 @@ const SECURITY_TXT_PATH: &str = "/.well-known/security.txt";
 /// fallback never returns `index.html` for it.
 const LEGACY_SECURITY_TXT_PATH: &str = "/security.txt";
 
-/// Disallow all crawlers on the origin by default.
-const ROBOTS_TXT_BODY: &str = "User-agent: *\nDisallow: /\n";
-
 /// How long caches may keep `/robots.txt` and `/.well-known/security.txt`: one hour,
 /// matching `/problems` and well inside the 180-day `Expires` window.
 const METADATA_CACHE_CONTROL: &str = "public, max-age=3600";
@@ -135,8 +132,20 @@ pub(crate) async fn send_robots_tag(
     response
 }
 
-async fn handle_robots_txt() -> Response {
-    plain_text(ROBOTS_TXT_BODY)
+/// What every crawler is told, for a web app served under `base`: nothing of the origin
+/// but the published sites (`/s/`), what their pages read, and the files of the app that
+/// shows them. Whether a site's page is indexed is its own rule (`noindex` unless it
+/// lets search engines index it).
+fn robots_txt(base: &str) -> String {
+    let base = base.trim_end_matches('/');
+    format!(
+        "User-agent: *\nAllow: {base}/s/\nAllow: {base}/api/v1/public/sites/\n\
+         Allow: {base}/static/\nDisallow: /\n"
+    )
+}
+
+async fn handle_robots_txt(State(web): State<Arc<WebRoot>>) -> Response {
+    plain_text(robots_txt(web.base_url()))
 }
 
 async fn handle_security_txt(State(web): State<Arc<WebRoot>>) -> Response {

@@ -15,6 +15,7 @@
   import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
   import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
   import PlaneIcon from '@lucide/svelte/icons/plane';
+  import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 
   import { avatarInitial } from '$lib/components/avatar/avatar.ts';
   import type { ContainerKind } from '$lib/logic/wire.ts';
@@ -36,11 +37,13 @@
       ? BookOpenIcon
       : kind === 'diary'
         ? NotebookPenIcon
-        : kind === 'course'
-          ? GraduationCapIcon
-          : kind === 'trip'
-            ? PlaneIcon
-            : undefined,
+        : kind === 'journal'
+          ? ScrollTextIcon
+          : kind === 'course'
+            ? GraduationCapIcon
+            : kind === 'trip'
+              ? PlaneIcon
+              : undefined,
   );
 </script>
 

@@ -565,12 +565,12 @@ const fn search_kind_of_container(kind: ContainerKind) -> SearchKind {
         ContainerKind::Wiki => SearchKind::Page,
         ContainerKind::Course => SearchKind::Unit,
         ContainerKind::Diary => SearchKind::Entry,
+        ContainerKind::Journal => SearchKind::JournalEntry,
         ContainerKind::Trip => SearchKind::Trip,
     }
 }
 
-/// Whether the person of `event` reads now what it happened in, as anybody they may
-/// come with later ([`Entry::Standing`]). `app` reaches every organization.
+/// Whether the recipient still reads what `event` happened in (`Entry::Standing`).
 async fn reads_it(app: &App, event: &NotificationEvent) -> Result<bool, AppError> {
     if event.kind == NotificationKind::WebhookDisabled {
         return Ok(app

@@ -36,6 +36,7 @@ export const PREAUTH_ENTRIES = [
   'RevertEmailApp',
   'ConfirmEmailApp',
   'FormEntry',
+  'PublicSitePage',
 ] as const;
 
 /** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
@@ -85,7 +86,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/file-viewer/rhwp-host.ts',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/BoardExternalImportTab.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/lib/features/diary/ImportDayOneDialog.svelte',
   'src/app/MigrationHubPage.svelte',
   'src/lib/api/migrations.ts',
   'src/lib/state/memory/migrations.ts',
@@ -110,7 +113,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/file-viewer/rhwp-host.ts',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/BoardExternalImportTab.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/lib/features/diary/ImportDayOneDialog.svelte',
   'src/app/TimeHost.svelte',
   'src/app/PasswordNoticeHost.svelte',
   'src/app/OperatorAdminHost.svelte',
@@ -167,6 +172,17 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/lib/api/inline-comments.ts',
+  'src/lib/state/memory/inline-comments.ts',
+  'src/app/JournalPage.svelte',
+  'src/app/SharedJournalPage.svelte',
+  'src/lib/api/journals.ts',
+  'src/lib/api/shared-journal.ts',
+  'src/lib/state/journal.svelte.ts',
+  'src/lib/state/journal-watch.ts',
+  'src/lib/state/journal-entry.svelte.ts',
+  'src/lib/state/journal-create.ts',
+  'src/lib/state/memory/journals.ts',
   'src/lib/api/routines.ts',
   'src/lib/state/memory/routines.ts',
   'src/app/MigrationHubPage.svelte',
@@ -235,6 +251,9 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  // Strictly lazy inline comment threads & Suggest Edits review UI.
+  { directory: 'src/lib/features/card/inline-review/', opens: [] },
+  { directory: 'src/lib/features/journal/', opens: [] },
   // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
   { directory: 'src/lib/features/routines/', opens: [] },
   { directory: 'src/lib/features/migration-hub/', opens: [] },

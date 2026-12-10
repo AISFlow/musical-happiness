@@ -233,7 +233,7 @@ impl Server {
             .method_not_allowed_fallback(method_not_allowed)
             .with_state(self.app.clone())
             .merge(
-                web::app_routes()
+                web::app_routes(&self.app)
                     .method_not_allowed_fallback(method_not_allowed)
                     .with_state(Arc::clone(&self.web)),
             );

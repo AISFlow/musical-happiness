@@ -1,16 +1,14 @@
 //! What is asked before the organization of a request is known, and what makes an
-//! organization: which workspaces a user has, whose a workspace or a shared board is,
-//! which other users a user sees, what a user is in an organization, which sign-in
-//! through a provider comes back, what a login page shows of an organization, and which
-//! organization the token of an invitation leads into.
-//! And whether an object of the file storage is held, which is asked of every
-//! organization: an object's place is one across them.
+//! organization: which workspaces a user has, whose a workspace, a shared board or a
+//! site is, which other users a user sees, what a user is in an organization, which
+//! sign-in through a provider comes back, what a login page shows of an organization,
+//! which organization the token of an invitation leads into, and whether an object of
+//! the file storage is held, which is asked of every organization.
 //!
-//! Every function here runs one statement, or one short transaction, that reaches the
-//! rows of every organization ([`Tenant::System`](crate::Tenant::System)) and is
-//! narrowed by what the caller holds: a user's identifier, a read token, the places of
-//! objects. Nothing else of the server asks across organizations on behalf of a
-//! request.
+//! Every function here runs one statement, or one short transaction, that reaches the rows of
+//! every organization ([`Tenant::System`](crate::Tenant::System)) and is narrowed by what the
+//! caller holds: a user's identifier, a read token, the places of objects. Nothing else of the
+//! server asks across organizations on behalf of a request.
 
 use std::collections::BTreeSet;
 
@@ -34,6 +32,7 @@ use crate::{
 mod board_automations;
 mod board_forms;
 mod every_organization;
+mod public_sites;
 mod session_taken;
 mod sign_in;
 
@@ -43,6 +42,7 @@ pub(crate) use every_organization::{
     hold_active_oidc_providers, is_the_instances_organization, of_people, open_wall,
     organizations_made_by, passkey_in_org_cooldown,
 };
+pub use public_sites::OpenSite;
 pub(crate) use session_taken::{HAS_PASSWORD, memberships_of, taken};
 pub use session_taken::{Making, SessionTaken};
 

@@ -306,6 +306,7 @@
       {#if ready}
         <CardBody
           container={board}
+          blockId={card.cardId}
           {card}
           {references}
           {boardViews}

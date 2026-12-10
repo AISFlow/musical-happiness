@@ -62,7 +62,9 @@ mod geo;
 mod goals;
 mod housekeeping;
 mod import;
+mod inline_comments;
 mod invitations;
+pub(crate) mod journals;
 mod knowledge;
 mod language;
 mod limits;
@@ -163,6 +165,7 @@ pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 mod form_submissions;
 mod public_links;
+mod public_sites;
 mod shared_reads;
 mod signup_valve;
 mod signups;
@@ -179,10 +182,8 @@ mod today;
 mod trash;
 mod tree;
 mod trip_exports;
-pub use trip_exports::TripExport;
 mod trip_xlsx;
 mod trips;
-pub use trips::TripStart;
 mod unit_progress;
 mod unit_reviews;
 mod upload_limits;
@@ -223,7 +224,6 @@ pub(crate) use export::utc_day;
 pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
 pub use geo::geo_key_context;
-pub use housekeeping::TrashPurged;
 pub use import::{
     BundleLimits, IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, ImportCounts, ImportFormat,
     ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS,
@@ -233,7 +233,6 @@ pub use invitations::{Accepting, Admission, Inviting};
 pub use knowledge::{
     EXPORT_CANVAS_DENIED, IMPORT_CANVAS_DENIED, LINK_MENTION_DENIED, PUT_PROPERTIES_DENIED,
 };
-pub use limits::OrgLimits;
 pub use list_page::{DEFAULT_PER_PAGE, ListPage, MAX_PER_PAGE};
 pub use loose_objects::{RemovedObjects, WRITING_GRACE_MILLIS};
 pub(crate) use migration_hub::InspectScratch;
@@ -259,6 +258,7 @@ pub use pages::{
     PAGE_TRASH_DENIED, PATCH_PAGE_DENIED, UNDELETE_PAGE_DENIED,
 };
 pub use plans::{FileLimits, SetBy};
+pub use public_sites::{OpenedSite, SITE_SEARCH_MAX_CHARS, SITE_SEARCH_MAX_HITS, SiteClone};
 pub use reached::{BlockAction, Reached};
 pub(crate) use reached::{refusal, require_granted};
 pub use readiness::{Readiness, ReadinessCheck};
@@ -278,10 +278,10 @@ pub use uploads::{
     UPLOAD_LIFETIME_MILLIS,
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
-pub use users::sanitize;
 pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
-pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost};
+pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost, trip_exports::TripExport};
+pub use {housekeeping::TrashPurged, limits::OrgLimits, trips::TripStart, users::sanitize};
 
 use std::sync::Arc;
 

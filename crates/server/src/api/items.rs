@@ -14,6 +14,7 @@ use std::marker::PhantomData;
 
 use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::request::Parts;
+use fvoci_model::journal::JournalEntry;
 use fvoci_model::{Block, ContainerKind, ContainerKinds, DiaryEntry, Page, TripNote, Unit};
 
 use super::card_comments::card_on_board;
@@ -22,8 +23,9 @@ use super::comments::CommentParentKind;
 use super::courses::content_unit_reached;
 use super::delegated::{Admits, NotAWall, Wall};
 use super::diaries::entry_reached;
+use super::journals::journal_entry_reached;
 use super::wikis::page_reached;
-use super::workspace::{InCourse, InDiary, InTrip, InWiki, InWorkspace};
+use super::workspace::{InCourse, InDiary, InJournal, InTrip, InWiki, InWorkspace};
 use super::{ApiResult, json_response};
 use crate::app::{App, Reached};
 use crate::error::AppError;
@@ -394,5 +396,33 @@ impl ItemKind for EntryItem {
 
     fn answer(_: &App, item: Block) -> impl Future<Output = ApiResult> + Send {
         ready(Ok(json_response(&DiaryEntry::from(item))))
+    }
+}
+
+/// An entry of a journal (`ContainerKind::Journal`), reachable via session or API token.
+#[derive(Debug)]
+pub(super) struct JournalEntryItem;
+
+impl ItemKind for JournalEntryItem {
+    type In = InJournal;
+    const KINDS: ContainerKinds = ContainerKinds::JOURNALS;
+    const CONTAINER_PARAM: &'static str = "journalId";
+    const ITEM_PARAM: &'static str = "entryId";
+    const WHAT: &'static str = "entry";
+    const READ_DENIED: &'static str = super::journals::READ_DENIED;
+    const KEEP_DENIED: &'static str = "access denied to keep a version of the entry's body";
+    const RESTORE_DENIED: &'static str = "access denied to restore a version of the entry's body";
+
+    async fn reach(
+        ws: &InWorkspace,
+        path: &ItemPath,
+        permission: ContainerPermission,
+        denial: &str,
+    ) -> Result<(Reached, Block), AppError> {
+        journal_entry_reached(ws, path.container_id()?, path.item_id(), permission, denial).await
+    }
+
+    fn answer(_: &App, item: Block) -> impl Future<Output = ApiResult> + Send {
+        ready(Ok(json_response(&JournalEntry::from(item))))
     }
 }
