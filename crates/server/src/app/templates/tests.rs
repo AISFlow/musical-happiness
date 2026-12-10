@@ -311,7 +311,7 @@ fn the_bodies_point_at_the_places_of_their_files() {
 /// The node types a body may hold that no template shows, each with why. Anything
 /// else the allowlist takes has to be in a template: a node that is added to the
 /// allowlist fails this test until a template shows it or it is listed here.
-const NODES_NOT_SHOWN: [(&str, &str); 3] = [
+const NODES_NOT_SHOWN: [(&str, &str); 8] = [
     (
         "mention",
         "names a user, and a template is copied to people it knows nothing of",
@@ -323,6 +323,23 @@ const NODES_NOT_SHOWN: [(&str, &str); 3] = [
     (
         "transclusion",
         "shows a card, a page or a unit by its identifier, and a template is copied where none of them is",
+    ),
+    (
+        "bookmarkCard",
+        "links to an external web address, and the templates name none",
+    ),
+    (
+        "columnList",
+        "lays out wide multi-column sections on a page, while template cards stay single-column",
+    ),
+    ("columnItem", "stands only inside a columnList"),
+    (
+        "syncedBlock",
+        "links to a workspace synced_blocks row created at runtime, never in a static built-in template",
+    ),
+    (
+        "actionButton",
+        "declarative inline button referencing workspace boards or templates created at runtime",
     ),
 ];
 

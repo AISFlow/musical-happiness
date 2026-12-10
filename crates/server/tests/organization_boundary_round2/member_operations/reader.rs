@@ -69,7 +69,9 @@ impl ReaderFixtures {
     /// The body the member sends `operation` of the reader, and `{}` for any other.
     pub(super) fn body(&self, operation: &str) -> Value {
         match operation {
-            "clipReaderUrl" => json!({"url": format!("{}/article/swept", self.site)}),
+            "clipReaderUrl" | "unfurlBookmark" => {
+                json!({"url": format!("{}/article/swept", self.site)})
+            }
             "createReaderFeed" => json!({"url": format!("{}/feed.xml", self.site)}),
             "patchReaderFeed" => json!({"title": "A renamed feed"}),
             "patchReaderItem" => json!({"isRead": true, "tags": ["swept"]}),
