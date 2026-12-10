@@ -67,7 +67,7 @@ export function setMemoryPublicSite(
       fail(409, 'another site has the address', { reason: 'slug_taken' });
     }
   }
-  const kept: PublicSite = { ...NO_SITE, ...site };
+  const kept: PublicSite = { ...NO_SITE, ...site, updatedAt: ctx.world.now() };
   ctx.world.publicSites.set(id, kept);
   return copy(kept);
 }

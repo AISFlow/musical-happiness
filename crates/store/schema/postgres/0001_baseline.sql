@@ -1699,7 +1699,14 @@ CREATE TABLE deleted_containers (
     -- The container's synced blocks with the blocks that embedded them; NULL for none.
     synced_blocks jsonb,
     card_templates jsonb NOT NULL DEFAULT '[]',
-    CONSTRAINT deleted_containers_pkey PRIMARY KEY (id, org_id)
+    -- The container's intake forms, its site and its public link, each as its row was
+    -- (`to_jsonb`), made again turned off when it comes back (`trash::published`); NULL
+    -- for no site, no link.
+    board_forms jsonb NOT NULL DEFAULT '[]',
+    public_site jsonb,
+    public_link jsonb,
+    CONSTRAINT deleted_containers_pkey PRIMARY KEY (id, org_id),
+    CONSTRAINT deleted_containers_board_forms_check CHECK (jsonb_typeof(board_forms) = 'array')
 );
 CREATE INDEX deleted_containers_deleted_at_idx ON deleted_containers (deleted_at);
 CREATE INDEX deleted_containers_workspace_id_idx
@@ -2315,11 +2322,13 @@ CREATE POLICY org_wall ON public_links USING (
 -- the whole server, whichever organization holds it; it is read before the
 -- organization is known. A site is shown while `enabled` and its organization has its
 -- public links on; it is indexed by search engines only with `allow_indexing`.
--- `modified_by` is the admin who last kept its settings, as for a public link.
+-- `modified_by` is the admin who last kept its settings, as for a public link. A site
+-- that came back from the trash after another site took its address has none (`slug`
+-- NULL), and is not shown until it is given one.
 CREATE TABLE public_sites (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     container_id uuid NOT NULL,
-    slug text NOT NULL,
+    slug text,
     enabled boolean NOT NULL DEFAULT false,
     site_title text NOT NULL DEFAULT '',
     site_description text NOT NULL DEFAULT '',
@@ -2330,6 +2339,7 @@ CREATE TABLE public_sites (
     updated_at timestamptz NOT NULL,
     CONSTRAINT public_sites_pkey PRIMARY KEY (org_id, container_id),
     CONSTRAINT public_sites_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,62}[a-z0-9]$'),
+    CONSTRAINT public_sites_enabled_slug_check CHECK (slug IS NOT NULL OR NOT enabled),
     CONSTRAINT public_sites_site_title_check CHECK (char_length(site_title) <= 120),
     CONSTRAINT public_sites_site_description_check CHECK (char_length(site_description) <= 300),
     CONSTRAINT public_sites_container_org_fkey

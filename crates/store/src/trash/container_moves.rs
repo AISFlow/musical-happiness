@@ -1,11 +1,13 @@
 //! Moving a board into the trash with its blocks, memberships, file records, places in
-//! the sidebar, synced blocks and card templates, and bringing it back with them.
+//! the sidebar, synced blocks, card templates, forms, site and public link, and bringing
+//! it back with them (the forms, the site and the link turned off).
 
 use fvoci_model::{
     Container, ContainerKind, ContainerMember, ContainerVisibility, FileRecord, new_id,
 };
 
 use super::block_moves::put_blocks_in_trash;
+use super::published;
 use super::stored::{KnownUsers, StoredFiles, StoredPlace};
 use super::{container_not_in_trash, from_json, take_blocks_out_of_trash};
 use crate::blocks;
@@ -72,6 +74,7 @@ pub(crate) async fn delete_container(
     scope.execute(sql).await?;
     crate::card_numbers::keep_with_trashed(scope, container_id).await?;
     crate::board_templates::keep_with_trashed(scope, container_id).await?;
+    published::keep_with_trashed(scope, container_id).await?;
 
     crate::container_team_trash::keep(scope, container_id).await?;
 
@@ -129,6 +132,7 @@ pub(crate) async fn undelete_container(
     }
     crate::card_numbers::bring_back(scope, container_id).await?;
     crate::board_templates::bring_back(scope, container_id, now).await?;
+    published::bring_back(scope, container_id, now).await?;
 
     for member in &members {
         // A membership of a user whose row is gone since does not come back.

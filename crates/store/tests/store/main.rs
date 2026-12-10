@@ -153,6 +153,7 @@ mod tenancy_tables;
 mod time_entries;
 mod trash;
 mod trash_file_race;
+mod trash_published;
 mod trash_valve_feedback;
 mod trip_notes;
 mod unit_progress;

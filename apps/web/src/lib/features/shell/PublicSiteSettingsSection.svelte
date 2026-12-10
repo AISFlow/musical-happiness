@@ -174,6 +174,11 @@
       {#if refused === 'orgOff'}
         <p class="text-destructive" role="alert">{m.share_site_org_off()}</p>
       {/if}
+      {#if kept?.updatedAt && !kept.slug}
+        <p class="text-muted-foreground" data-testid="share-site-slug-lost">
+          {m.share_site_slug_lost()}
+        </p>
+      {/if}
       {#if kept && (draft.enabled || kept.enabled)}
         <div class="grid gap-1">
           <label for="{uid}-slug" class="text-muted-foreground">{m.share_site_slug()}</label>

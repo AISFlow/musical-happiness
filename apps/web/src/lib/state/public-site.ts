@@ -5,7 +5,10 @@
  */
 
 export interface PublicSite {
-  /** The address: `/s/<slug>`; empty for a container never published. */
+  /**
+   * The address: `/s/<slug>`; empty for a container never published, and for a site
+   * whose address another site took while it was in the trash.
+   */
   slug: string;
   enabled: boolean;
   /** Empty for the container's title. */
@@ -14,6 +17,11 @@ export interface PublicSite {
   allowSearch: boolean;
   allowTemplateClone: boolean;
   allowIndexing: boolean;
+  /**
+   * When the settings last changed; absent for a container never published. A site
+   * kept with no address lost it while in the trash: another site took it meanwhile.
+   */
+  updatedAt?: number;
 }
 
 /** A container that was never published: off, searchable once it is, nothing else. */

@@ -215,7 +215,20 @@ export function deleteMemoryContainer(ctx: MemoryContainerContext, id: string): 
   const members = ctx.world.members.get(id) ?? [];
   const blocks = ctx.world.blocksOf(id);
   const places = placesOf(ctx.world, id);
-  ctx.world.deletedContainers.set(id, { container, members, blocks, places, ...deletion(ctx) });
+  // Its site and its link go with it, and their addresses are free while it is in the trash.
+  const site = ctx.world.publicSites.get(id);
+  const link = ctx.world.publicLinks.get(id);
+  ctx.world.publicSites.delete(id);
+  ctx.world.publicLinks.delete(id);
+  ctx.world.deletedContainers.set(id, {
+    container,
+    members,
+    blocks,
+    places,
+    site,
+    link,
+    ...deletion(ctx),
+  });
   for (const block of blocks) ctx.world.blocks.delete(block.id);
   ctx.world.containers.delete(id);
   ctx.world.members.delete(id);

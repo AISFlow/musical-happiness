@@ -5439,6 +5439,7 @@
   "share_site_slug_format": "Use 4 to 64 lowercase letters, digits and hyphens, not starting or ending with a hyphen.",
   "share_site_slug_reserved": "This address is reserved. Choose another.",
   "share_site_slug_taken": "Another site has this address. Choose another.",
+  "share_site_slug_lost": "Another site took this site's address while it was in the trash. Choose a new address to publish it again.",
   "share_site_title": "Title",
   "share_site_title_placeholder": "The title of this board or wiki",
   "share_site_about": "Description",

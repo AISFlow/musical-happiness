@@ -64,6 +64,8 @@ pub struct PublicSite {
     #[serde(skip)]
     pub container_id: String,
     /// The address of the site, `/s/{slug}`: one over the server ([`PublicSite::is_address`]).
+    /// Empty for a container never published, and for a site whose address another site
+    /// took while it was in the trash, which is published again at an address of its own.
     pub slug: String,
     /// Whether anybody reads the site.
     pub enabled: bool,

@@ -296,8 +296,8 @@ async fn an_address_is_checked_and_held_by_one_site() {
 
 /// While the organization's public links are off no site of it is read, found, shown
 /// or copied, and none is enabled; a site taken down is not there either, nor is one
-/// whose container went to the trash, which takes the site with it: restored, the
-/// container is published again only by its admins, and its address was free meanwhile.
+/// whose container is in the trash: restored, the site comes back turned off at its
+/// address, and is published again only by its admins.
 #[tokio::test]
 async fn the_organizations_public_links_and_the_trash_take_a_site_down() {
     let th = Setup::local_mode().start().await.init_basic().await;
@@ -366,8 +366,13 @@ async fn the_organizations_public_links_and_the_trash_take_a_site_down() {
         .get("/public/sites/roadmap")
         .await
         .check_not_found();
-    let never = owner.get(&settings(&mine.board)).await;
-    assert_eq!(never.value()["slug"], json!(""), "{}", never.text());
+    // The site comes back with the board, turned off, at its address.
+    let back = owner.get(&settings(&mine.board)).await.value();
+    assert_eq!(
+        (&back["slug"], &back["enabled"]),
+        (&json!("roadmap"), &json!(false)),
+        "{back}"
+    );
     publish(owner, &mine.board, site).await.check_ok();
     anonymous.get("/public/sites/roadmap").await.check_ok();
     owner

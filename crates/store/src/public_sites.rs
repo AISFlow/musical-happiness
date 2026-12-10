@@ -294,7 +294,8 @@ async fn find_site(
 pub(crate) fn site_of_row(row: &Row, first: usize) -> Result<PublicSite, StoreError> {
     Ok(PublicSite {
         container_id: row.id(first)?,
-        slug: row.text(first + 1)?,
+        // None for a site whose address was taken while it was in the trash.
+        slug: row.opt_text(first + 1)?.unwrap_or_default(),
         enabled: row.bool(first + 2)?,
         site_title: row.text(first + 3)?,
         site_description: row.text(first + 4)?,
