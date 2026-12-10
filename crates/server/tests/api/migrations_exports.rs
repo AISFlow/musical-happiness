@@ -1,9 +1,10 @@
 //! PG18 API tests of the exports of other apps the hub registers (`29T`, `29R`, `29S`):
-//! the hub tells a calendar, an Evernote notebook, a Confluence space, a Keep Takeout
-//! and a Logseq graph apart by themselves, and reads a tracker's or a task manager's
-//! file, Apple Notes and Roam as the member names them; each dry run stores nothing and
-//! agrees with its commit, through the import route's own converters. Day One goes into
-//! a diary of the member's own space only, and the hub refuses it as the route does.
+//! the hub tells a calendar, an Evernote notebook, a Confluence space, a Keep Takeout,
+//! a Logseq graph and a Bear backup apart by themselves, and reads a tracker's or a task
+//! manager's file, Apple Notes and Roam as the member names them; each dry run stores
+//! nothing and agrees with its commit, through the import route's own converters. Day
+//! One goes into a diary of the member's own space only, and the hub refuses it as the
+//! route does.
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -88,6 +89,12 @@ fn exports() -> Vec<Export> {
                 ("my-graph/logseq/config.edn", b"{:meta/version 1}"),
             ]),
             "logseq",
+            false,
+        ),
+        export(
+            "backup.bear2bk",
+            zip_of(&[("Bear/Plan.textbundle/text.md", b"# Plan\n- one".as_slice())]),
+            "bear",
             false,
         ),
         export(
