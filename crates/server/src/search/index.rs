@@ -29,7 +29,7 @@ const BATCHES_A_RUN: usize = 16;
 /// every failure after, up to [`LONGEST_LEAVE`].
 const FIRST_LEAVE: Duration = Duration::from_secs(30);
 /// See [`FIRST_LEAVE`].
-const LONGEST_LEAVE: Duration = Duration::from_secs(60 * 60);
+const LONGEST_LEAVE: Duration = Duration::from_hours(1);
 /// The most rows the job remembers it leaves alone: past them it forgets those whose
 /// time is up first.
 const MOST_LEFT: usize = 10_000;
