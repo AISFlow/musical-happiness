@@ -29,8 +29,10 @@
 //!
 //! One account holds at most `max_concurrent_large_bodies_per_account` permits, so that
 //! it cannot take the whole server's `max_concurrent_large_bodies`. A body that finds
-//! none free is refused with 429 (`large_bodies_busy`) and `Retry-After`. A smaller body
-//! never takes a permit.
+//! none free is refused with 429 (`large_bodies_busy`) and a `Retry-After` of about as
+//! long as permits are held ([`retry_after`]): a permit is held while its body comes,
+//! which at the floor is minutes, so a client told to come back in a second would only be
+//! refused again. A smaller body never takes a permit.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -59,11 +61,19 @@ pub(crate) const LARGE_BODY_GRACE_COOLDOWN: Duration = Duration::from_secs(60);
 /// take 3 minutes 12 seconds, and 10 seconds more on its account's grace.
 pub(crate) const LARGE_BODY_RATE: u64 = 64 * 1024;
 
-/// The `Retry-After` of a refusal, in seconds: a body is decoded in well under one.
-const RETRY_AFTER_SECONDS: u64 = 1;
+/// The longest `Retry-After` of a refusal: a client is told to try again within a
+/// minute, though a body at its floor may hold its permit for longer.
+const MOST_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Why no code that holds the lock of [`LargeBodies`] panics, so that it is never poisoned.
 const NEVER_POISONED: &str = "the counts of the permits are changed without a panic";
+
+/// The `Retry-After` of a refusal, in whole seconds: `holding`, how long permits are held,
+/// from one second to [`MOST_RETRY_AFTER`].
+fn retry_after(holding: Duration) -> u64 {
+    let seconds = holding.as_secs() + u64::from(holding.subsec_nanos() > 0);
+    seconds.clamp(1, MOST_RETRY_AFTER.as_secs())
+}
 
 /// How long `bytes` of a body take at [`LARGE_BODY_RATE`].
 fn at_the_floor(bytes: u64) -> Duration {
@@ -92,6 +102,11 @@ struct Held {
     lent: usize,
     /// The accounts whose grace is lent or spent, by their users' identifiers.
     graces: HashMap<String, Grace>,
+    /// How long permits have been held lately: each permit given back moves it half the
+    /// way to how long that one was held.
+    holding: Duration,
+    /// The permits held, by their accounts and when they were taken.
+    holders: Vec<(String, Instant)>,
 }
 
 /// An account's grace, where it has not got it to lend.
@@ -126,10 +141,22 @@ impl LargeBodies {
         let now = Instant::now();
         let mut held = self.held.lock().expect(NEVER_POISONED);
         let of_account = held.by_account.get(account).copied().unwrap_or(0);
-        if held.total >= self.server || of_account >= self.per_account {
-            return Err(AppError::large_bodies_busy(RETRY_AFTER_SECONDS));
+        let account_full = of_account >= self.per_account;
+        if account_full || held.total >= self.server {
+            // The wait is as long as permits have been held lately, or as the youngest of
+            // those in the way has been so far: the account's own where it holds all it may.
+            let in_the_way = held
+                .holders
+                .iter()
+                .filter(|(holder, _)| !account_full || holder == account)
+                .map(|(_, taken)| now.saturating_duration_since(*taken))
+                .min()
+                .unwrap_or_default();
+            let holding = held.holding.max(in_the_way);
+            return Err(AppError::large_bodies_busy(retry_after(holding)));
         }
         held.total += 1;
+        held.holders.push((account.to_owned(), now));
         *held.by_account.entry(account.to_owned()).or_default() += 1;
         let to_lend = match held.graces.get(account) {
             None => true,
@@ -145,6 +172,7 @@ impl LargeBodies {
             bodies: Arc::clone(self),
             account: account.to_owned(),
             graced,
+            taken: now,
         })
     }
 
@@ -181,11 +209,22 @@ pub(crate) struct Permit {
     account: String,
     /// Whether it came with its account's grace.
     graced: bool,
+    /// When it was taken.
+    taken: Instant,
 }
 
 impl Drop for Permit {
     fn drop(&mut self) {
         let mut held = self.bodies.held.lock().expect(NEVER_POISONED);
+        held.holding = (held.holding + self.taken.elapsed()) / 2;
+        let this = (&self.account, self.taken);
+        if let Some(at) = held
+            .holders
+            .iter()
+            .position(|(holder, taken)| (holder, *taken) == this)
+        {
+            held.holders.swap_remove(at);
+        }
         held.total = held.total.saturating_sub(1);
         if let Some(count) = held.by_account.get_mut(&self.account) {
             *count = count.saturating_sub(1);

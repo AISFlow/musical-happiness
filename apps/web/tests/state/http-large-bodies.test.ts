@@ -72,10 +72,12 @@ describe('a large body the server had no room for', () => {
     expect(server.sent()).toBe(2);
   });
 
-  it('waits no longer than ten seconds, whatever the server asks', async () => {
+  it('waits as long as a minute when the server asks, and no longer', async () => {
     const server = answering(busy(3600), saved);
     const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(answer).resolves.toEqual({ id: 'c1' });
     expect(server.sent()).toBe(2);
   });

@@ -210,11 +210,17 @@ fn check_busy(response: &ApiResponse) {
 }
 
 /// Checks that a body was read past the bound and reached its route, whatever the route
-/// made of it: it was refused neither for the bodies in flight nor for its size.
+/// made of it: it was refused neither for the bodies in flight nor for its size, nor cut
+/// off for its pace.
 #[track_caller]
 fn check_read(response: &ApiResponse) {
+    let refused = [
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        StatusCode::REQUEST_TIMEOUT,
+    ];
     assert!(
-        ![StatusCode::TOO_MANY_REQUESTS, StatusCode::PAYLOAD_TOO_LARGE].contains(&response.status),
+        !refused.contains(&response.status),
         "{} {}",
         response.status,
         response.text()
@@ -398,6 +404,61 @@ async fn a_large_body_that_stops_coming_gives_its_permit_back_in_seconds() {
     th.teardown().await;
 }
 
+/// A body refused for a permit at 64 KiB is answered at once, while its client still sends
+/// the rest, and the connection closes after the answer: what the client sends meanwhile
+/// is read behind the answer, so the client reads a whole 429 on HTTP/1.1, and not a
+/// reset of a connection closed with its body unread.
+#[tokio::test]
+async fn a_body_refused_as_it_comes_is_answered_while_it_still_comes() {
+    let th = Setup::native()
+        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let other = th.add_user("other").await;
+    let token = th.client.token.clone();
+    let _held = Held::open(&th, &token, &boards()).await;
+    check_busy(&until_busy(&other, &boards(), &board_of_length(2 * SMALL)).await);
+    let sent = Instant::now();
+    let socket = past_the_line(&th.base_url, &other.token, &boards(), DECLARED).await;
+    let (mut reading, mut writing) = socket.into_split();
+    let _feeding = AbortOnDrop(tokio::spawn(async move {
+        let piece = vec![b' '; 16 * 1024];
+        while writing.write_all(&piece).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }));
+    let answer = tokio::time::timeout(Duration::from_secs(30), answer_on(&mut reading))
+        .await
+        .expect("the refused request is answered");
+    let took = sent.elapsed();
+    assert!(answer.starts_with("HTTP/1.1 429"), "{answer}");
+    assert!(answer.contains("large_bodies_busy"), "{answer}");
+    assert!(
+        answer
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("connection: close")),
+        "the connection closes after the answer: {answer}"
+    );
+    let mut more = [0u8; 1];
+    let open = tokio::time::timeout(Duration::from_secs(1), reading.read(&mut more)).await;
+    assert!(
+        open.is_err(),
+        "what is sent is still read a second after the answer: {open:?}"
+    );
+    assert!(
+        took < Duration::from_secs(3),
+        "answered after {took:?}, not while the body still came"
+    );
+    let closed = tokio::time::timeout(Duration::from_secs(15), reading.read(&mut more)).await;
+    assert!(
+        closed.is_ok(),
+        "the connection closes once the rest has been read for as long as it may be"
+    );
+    th.teardown().await;
+}
+
 /// A large body whose client leaves gives its permit back at once, well before the pause
 /// it may take.
 #[tokio::test]
@@ -449,10 +510,13 @@ async fn drip_until_answered(mut socket: TcpStream) -> String {
 
 /// The requests of `token`'s one after another, as the review's attack sends them, from
 /// the one on `socket` on: each declares a large body, sends more than 64 KiB of it, and
-/// then a byte a second until it is answered, and the next follows at once.
+/// then a byte a second until it is answered, and the next follows a second after. The
+/// requests pay less than the 64 KiB a second a permit costs: had the next followed at
+/// once, they would pay it, and keep the permit, as the bound allows.
 async fn request_after_request(base: String, token: String, mut socket: TcpStream) {
     loop {
         drip_until_answered(socket).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
         socket = past_the_line(&base, &token, &boards(), DECLARED).await;
     }
 }

@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::header::{CONTENT_LENGTH, RETRY_AFTER};
+use axum::http::header::{CONNECTION, CONTENT_LENGTH, RETRY_AFTER};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
@@ -150,18 +150,30 @@ async fn until_read(chunks: &mpsc::Sender<Bytes>) {
 
 /// Checks the refusal of a body for which no permit is free.
 #[track_caller]
-fn check_busy((status, headers, body): &(StatusCode, HeaderMap, String)) {
+fn check_busy(answer: &(StatusCode, HeaderMap, String)) {
+    let (status, _, body) = answer;
     assert_eq!(*status, StatusCode::TOO_MANY_REQUESTS, "{body}");
     let problem: fvoci_model::Problem = serde_json::from_str(body).expect("a problem");
     assert_eq!(problem.reason.as_deref(), Some("large_bodies_busy"));
     assert_eq!(problem.problem_type, "/problems/large-bodies-busy");
-    let retry = headers
+    assert!(retry_after_of(answer) >= 1, "it says when to try again");
+}
+
+/// The seconds the `Retry-After` of an answer asks the client to wait.
+#[track_caller]
+fn retry_after_of((_, headers, body): &(StatusCode, HeaderMap, String)) -> u64 {
+    headers
         .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok());
-    assert!(
-        retry.and_then(|value| value.parse::<u64>().ok()) >= Some(1),
-        "it says when to try again: {retry:?}"
-    );
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_else(|| panic!("no Retry-After in seconds: {headers:?} {body}"))
+}
+
+/// Whether an answer closes its connection after it (`Connection: close`).
+fn closes((_, headers, _): &(StatusCode, HeaderMap, String)) -> bool {
+    headers
+        .get(CONNECTION)
+        .is_some_and(|value| value == "close")
 }
 
 /// One account's two large bodies are read at once and a third is refused, while
@@ -407,8 +419,8 @@ async fn a_body_that_only_says_it_is_large_holds_no_permit() {
 }
 
 /// A body that holds a permit and stops coming gives it back once it has sent nothing
-/// for [`LARGE_BODY_IDLE`], and is answered 408 (`request_too_slow`) once what is left of
-/// it has been waited for: eight stalled bodies of four accounts hold the server's
+/// for [`LARGE_BODY_IDLE`], and is answered 408 (`request_too_slow`) then, what is left of
+/// it read behind the answer: eight stalled bodies of four accounts hold the server's
 /// permits for no longer than that.
 #[tokio::test(start_paused = true)]
 async fn a_large_body_that_stops_coming_gives_its_permit_back_at_once() {
@@ -433,7 +445,7 @@ async fn a_large_body_that_stops_coming_gives_its_permit_back_at_once() {
     for request in stalled {
         check_too_slow(&request.await.expect("the request ends"));
     }
-    check_about(taken.elapsed(), LARGE_BODY_IDLE + DISCARD_TIMEOUT);
+    check_about(taken.elapsed(), LARGE_BODY_IDLE);
     let (status, _, _) = scene.send(request("e", 2 * SMALL, &[])).await;
     assert_eq!(status, StatusCode::OK, "the permits were given back");
     drop(senders);
@@ -641,9 +653,11 @@ async fn an_account_whose_bodies_keep_the_floor_keeps_its_grace() {
 }
 
 /// The review's attack: four accounts send two large bodies each, 64 KiB and a byte and
-/// then a byte a second, and another as soon as one is answered. A fifth account's large
-/// body is read within a second or two whenever it is sent, from the first round of eight
-/// to well past the first graces.
+/// then a byte a second, and another a second after one is answered. A fifth account's
+/// large body is read within a second or two whenever it is sent, from the first round of
+/// eight to well past the first graces. A permit costs 64 KiB a second however its
+/// requests are sent, and this attack pays half that: one that sent its next request as
+/// soon as one is answered would pay it, and keep the permits, as the bound allows.
 #[tokio::test(start_paused = true)]
 async fn four_accounts_that_drip_request_after_request_leave_room_for_a_fifth() {
     let scene = Scene::new(8, 2);
@@ -655,6 +669,7 @@ async fn four_accounts_that_drip_request_after_request_leave_room_for_a_fifth() 
                 loop {
                     let request = dripping(&scene, account).await;
                     request.await.expect("the request ends");
+                    tokio::time::sleep(LINE).await;
                 }
             }));
         }
@@ -703,7 +718,7 @@ async fn a_body_parked_at_the_line_is_cut_off() {
         .expect("the parked body is cut off")
         .expect("the request ends");
     check_too_slow(&answer);
-    check_about(sent.elapsed(), LARGE_BODY_IDLE + DISCARD_TIMEOUT);
+    check_about(sent.elapsed(), LARGE_BODY_IDLE);
     assert_eq!(scene.bodies.held(), 0, "it held no permit");
     drop(chunks);
 }
@@ -723,14 +738,15 @@ async fn a_body_below_the_line_must_reach_it_in_time() {
         .expect("the body below the line is cut off")
         .expect("the request ends");
     check_too_slow(&answer);
-    check_about(started.elapsed(), LARGE_BODY_GRACE + LINE + DISCARD_TIMEOUT);
+    check_about(started.elapsed(), LARGE_BODY_GRACE + LINE);
 }
 
-/// A body cut off for its pace gives its permit back at once, and is answered once what is
-/// left of it has been read and thrown away, as a body refused for its size is: a client
-/// still sending gets to read the answer.
+/// A body cut off for its pace gives its permit back and is answered at once, with the
+/// connection closed after the answer, while what is left of it is read and thrown away
+/// behind the answer, for no longer than a refused body is: a client still sending reads
+/// the answer, and not a reset of a connection closed with its body unread.
 #[tokio::test(start_paused = true)]
-async fn a_body_cut_off_for_its_pace_is_answered_once_the_rest_is_read() {
+async fn a_body_cut_off_for_its_pace_is_answered_at_once_and_the_rest_read_behind() {
     let scene = Scene::new(8, 2);
     let (chunks, receiver) = mpsc::channel(1);
     let slow = scene.spawn(declared("a", receiver));
@@ -740,15 +756,119 @@ async fn a_body_cut_off_for_its_pace_is_answered_once_the_rest_is_read() {
         .expect("taken");
     scene.until_held(1).await;
     let taken = Instant::now();
-    check_about(held_after(&scene, 0, taken).await, LARGE_BODY_IDLE);
+    let answer = slow.await.expect("the request ends");
+    check_too_slow(&answer);
+    check_about(taken.elapsed(), LARGE_BODY_IDLE);
+    assert!(closes(&answer), "the connection closes after it");
+    assert_eq!(scene.bodies.held(), 0, "the permit is given back");
+    let answered = Instant::now();
     for _ in 0..3 {
         chunks
             .send(Bytes::from(vec![b'x'; SMALL]))
             .await
-            .expect("the rest is read after the cut");
+            .expect("the rest is read behind the answer");
         until_read(&chunks).await;
     }
-    assert!(!slow.is_finished(), "not answered while the rest comes");
-    drop(chunks);
-    check_too_slow(&slow.await.expect("the request ends"));
+    chunks.closed().await;
+    // What is left is read for no longer than a refused body's.
+    check_about(answered.elapsed(), DISCARD_TIMEOUT);
+}
+
+/// A body refused for a permit as it passes the line is answered at once, while its client
+/// still sends the rest, which is read and thrown away behind the answer: the connection
+/// closes after the answer, not before the client has read it.
+#[tokio::test(start_paused = true)]
+async fn a_body_refused_for_a_permit_is_answered_while_the_rest_still_comes() {
+    let scene = Scene::new(1, 1);
+    let holding = scene.spawn(request("a", 2 * SMALL, &["x-hold"]));
+    scene.until_held(1).await;
+    let (chunks, receiver) = mpsc::channel(1);
+    let refused = scene.spawn(declared("b", receiver));
+    let sent = Instant::now();
+    chunks
+        .send(Bytes::from(vec![b'x'; SMALL + 1]))
+        .await
+        .expect("taken");
+    let answer = refused.await.expect("the request ends");
+    check_busy(&answer);
+    assert_eq!(
+        sent.elapsed(),
+        Duration::ZERO,
+        "answered before the rest came"
+    );
+    assert!(closes(&answer), "the connection closes after it");
+    chunks
+        .send(Bytes::from(vec![b'x'; SMALL]))
+        .await
+        .expect("the rest is read behind the answer");
+    until_read(&chunks).await;
+    scene.go.add_permits(1);
+    let (status, headers, body) = holding.await.expect("the request ends");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers.get(CONNECTION).is_none(),
+        "a body read whole keeps its connection"
+    );
+}
+
+/// A refusal asks the client to wait about as long as permits are held, from a second to
+/// a minute: the longer of how long the permits given back were held lately and how long
+/// the youngest of those in the way has been held so far. A permit is held while its body
+/// comes, minutes at the floor, and a client told to come back in a second would spend its
+/// try where it is refused again.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_asks_to_wait_about_as_long_as_permits_are_held() {
+    let scene = Scene::new(1, 1);
+    let mut asked = Vec::new();
+    for held in [20, 600] {
+        let holding = scene.spawn(request("a", 2 * SMALL, &["x-hold"]));
+        scene.until_held(1).await;
+        asked.push(retry_after_of(
+            &scene.send(request("b", 2 * SMALL, &[])).await,
+        ));
+        tokio::time::sleep(Duration::from_secs(held)).await;
+        asked.push(retry_after_of(
+            &scene.send(request("b", 2 * SMALL, &[])).await,
+        ));
+        scene.go.add_permits(1);
+        let (status, _, body) = holding.await.expect("the request ends");
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let holding = scene.spawn(request("a", 2 * SMALL, &["x-hold"]));
+    scene.until_held(1).await;
+    asked.push(retry_after_of(
+        &scene.send(request("b", 2 * SMALL, &[])).await,
+    ));
+    scene.go.add_permits(1);
+    holding.await.expect("the request ends");
+    assert_eq!(
+        asked,
+        [1, 20, 10, 60, 60],
+        "none held before, then the one in the way for 20 s; a hold of 20 s halfway from \
+         none; the most, a minute, for one in the way for 600 s and after it"
+    );
+}
+
+/// A body refused for its account's permits is asked to wait for those, not for the
+/// server's: another account's permit taken a moment ago does not shorten the wait.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_for_an_account_s_permits_asks_to_wait_for_its_own() {
+    let scene = Scene::new(8, 1);
+    let own = scene.spawn(request("a", 2 * SMALL, &["x-hold"]));
+    scene.until_held(1).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let theirs = scene.spawn(request("b", 2 * SMALL, &["x-hold"]));
+    scene.until_held(2).await;
+    let refused = scene.send(request("a", 2 * SMALL, &[])).await;
+    check_busy(&refused);
+    assert_eq!(
+        retry_after_of(&refused),
+        30,
+        "the account's own permit, held for 30 s"
+    );
+    scene.go.add_permits(2);
+    for request in [own, theirs] {
+        let (status, _, body) = request.await.expect("the request ends");
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
 }
