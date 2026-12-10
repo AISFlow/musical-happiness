@@ -4622,8 +4622,8 @@ export interface paths {
          *     hourly AI limits before anything is read; the sources are read within the time of a
          *     search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
          *     and without calling the external provider, when zero readable snippets match. A
-         *     question given up (its connection closed) ends its reading and its request to the
-         *     provider; given up before the provider is asked, it gives its turn of the hour back.
+         *     question given up (its connection closed) is answered no more: the provider is not
+         *     asked, or its request is closed. Its turn of the hour stays spent.
          */
         post: operations["aiAskWorkspace"];
         delete?: never;

@@ -12,9 +12,9 @@
 //! citation is given, and the provider is not asked. The answer is written within the
 //! deadline of a question (`AiService::ask_deadline`); what was written by then is the
 //! answer, marked truncated. A question its client gives up (Stop, a dialog or tab closed)
-//! is given up here too: its reading is no longer waited for and its turn is given back,
-//! as a reading cut off at its time does; once the provider is asked, its request is
-//! closed and the turn stays spent.
+//! is given up here too: its reading is waited for no more (it ends by its own deadline),
+//! and the provider is not asked, or its request is closed. Its turn stays spent, as every
+//! ask's does: a client that asks and goes away does not read the sources past its limit.
 
 use std::collections::HashSet;
 
@@ -86,7 +86,7 @@ impl App {
             read = reading => read,
         };
         if let Err(error) = &read
-            && (given_up.is_cancelled() || error.reason() == Some(Reason::SearchUnavailable))
+            && error.reason() == Some(Reason::SearchUnavailable)
         {
             self.give_back_ai_turn(user_id, &org_id, turn);
         }
@@ -125,10 +125,6 @@ impl App {
         // A source the context had no room for was not seen: it is not cited.
         citations.truncate(sent);
 
-        if given_up.is_cancelled() {
-            self.give_back_ai_turn(user_id, &org_id, turn);
-            return Err(ask_given_up());
-        }
         let answering =
             self.complete_prompt_by(&key, &model, &prompt, WORKSPACE_ANSWER_MAX_TOKENS, by);
         let completed = tokio::select! {
