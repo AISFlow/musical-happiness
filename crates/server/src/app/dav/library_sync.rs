@@ -7,12 +7,13 @@ use fvoci_model::dav::library_sync::{
     LibrarySyncCursor, LibrarySyncResult, LibrarySyncWorkspacesResponse, OwnerAnnotationCursor,
     SyncedLibraryItemCursor, SyncedLibraryItemsPage, WorkspaceAnnotationCursor, ZoteroVersion,
 };
+use fvoci_model::search::HitKind;
 use fvoci_model::{ContainerKinds, SearchKind, WorkspaceRole};
 
 use super::VerifiedDavToken;
 use crate::app::App;
 use crate::error::AppError;
-use crate::search::{Asked, AskedError};
+use crate::search::{Asked, AskedError, Sources};
 
 /// Maximum card-picker results returned to the Zotero plugin per search request.
 pub(crate) const LIBRARY_SYNC_CARDS_MAX_LIMIT: usize = 25;
@@ -226,23 +227,26 @@ impl App {
             ))
             .with_parameter("limit"));
         }
-        let asked = Asked::new(query, Some(SearchKind::Card), limit).map_err(|err| {
-            AppError::bad_request(err).with_parameter(match err {
-                AskedError::TextTooLong => "q",
-                AskedError::LimitOutOfRange => "limit",
-            })
-        })?;
+        let asked =
+            Asked::new(query, Sources::blocks(Some(SearchKind::Card)), limit).map_err(|err| {
+                AppError::bad_request(err).with_parameter(match err {
+                    AskedError::TextTooLong => "q",
+                    AskedError::LimitOutOfRange => "limit",
+                })
+            })?;
         let hits = library_sync_card_search_app(verified, workspace_id)
             .search_workspace(&verified.user_id, workspace_id, &asked)
             .await?;
         let cards = hits
             .into_iter()
-            .filter(|hit| hit.kind == SearchKind::Card)
-            .map(|hit| LibrarySyncCardHit {
-                id: hit.id,
-                title: hit.title,
-                board_id: hit.container_id,
-                board_title: hit.container_title,
+            .filter(|hit| hit.kind == HitKind::Card)
+            .filter_map(|hit| {
+                Some(LibrarySyncCardHit {
+                    board_id: hit.container_id?,
+                    id: hit.id,
+                    title: hit.title,
+                    board_title: hit.container_title,
+                })
             })
             .collect();
         Ok(LibrarySyncCardsResponse { cards })
