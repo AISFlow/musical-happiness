@@ -247,7 +247,7 @@ async fn a_user_searches_the_database_only_so_often() {
 }
 
 #[tokio::test]
-async fn a_user_of_more_boards_than_a_search_server_is_asked_about_finds_in_them_all() {
+async fn a_user_of_a_thousand_and_one_boards_finds_in_them_all_and_nothing_of_another() {
     let th = Setup::native().start().await.init_basic().await;
     let user1 = th.client.me().await.id;
     let mut last = String::new();
@@ -284,4 +284,46 @@ async fn a_user_of_more_boards_than_a_search_server_is_asked_about_finds_in_them
         [mine.id],
         "the last of a thousand and one boards"
     );
+}
+
+/// A user of more containers than a statement names is searched for in the whole
+/// workspace: the database answers every card that matches there, of boards they are
+/// not on too, and the check of each hit against what they read (`check_hits`) is
+/// then all that keeps another's private board out.
+#[tokio::test]
+async fn past_the_containers_a_statement_names_a_private_board_of_another_is_left_out() {
+    let th = Setup::native()
+        .search(SearchSettings {
+            most_listed_containers: 1,
+            ..SearchSettings::default()
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let first = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let second = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let one = new_card(&th.client, &first.id, "첫 환불", "").await;
+    let other = new_card(&th.client, &second.id, "둘째 환불", "").await;
+    let stranger = th.stranger_in(TEST_WORKSPACE_ID).await;
+    let theirs = crate::boards::board_with_admin(
+        &th,
+        new_board(TEST_WORKSPACE_ID, ContainerVisibility::Private, "Theirs"),
+        &stranger,
+    )
+    .await;
+    stored_card(th.app.store(), &theirs.id, "남의 환불 카드").await;
+
+    let found = hits(&th.client, &[("q", "환불"), ("limit", "10")]).await;
+    th.teardown().await;
+
+    let mut found = ids(&found);
+    found.sort();
+    let mut mine = vec![one.id, other.id];
+    mine.sort();
+    assert_eq!(found, mine, "theirs, and nothing of the stranger's private board");
 }

@@ -38,6 +38,8 @@ pub struct Search {
     timeout: Duration,
     /// The searches of the database that may run at once ([`DATABASE_SEARCHES_AT_ONCE`]).
     database_searches: Arc<tokio::sync::Semaphore>,
+    /// The most containers a statement names (`SearchSettings::most_listed_containers`).
+    most_listed: usize,
 }
 
 impl Search {
@@ -48,6 +50,7 @@ impl Search {
             limiter: Limiter::new(settings.search_requests_per_second),
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
+            most_listed: settings.most_listed_containers,
         }
     }
 

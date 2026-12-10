@@ -193,7 +193,7 @@ impl App {
             // In one order, whatever order the set has them in.
             let mut listed: Vec<String> = theirs.iter().cloned().collect();
             listed.sort_unstable();
-            let (containers, asked_for) = if listed.len() > MAX_BOUND_CONTAINERS {
+            let (containers, asked_for) = if listed.len() > self.search().most_listed {
                 (Containers::All, ASKED_FOR_ALL)
             } else {
                 (Containers::Listed(&listed), ASKED_FOR_LISTED)
