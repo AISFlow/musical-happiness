@@ -112,7 +112,7 @@ describe('unlinked mentions', () => {
   });
 });
 
-it('a question of the notes that found nothing for a failure says so in its own words', async () => {
+it('a question of the notes that could not be asked says so in its own words', async () => {
   render(NoteQueryBlock, {
     props: {
       questions: {
@@ -125,7 +125,7 @@ it('a question of the notes that found nothing for a failure says so in its own 
       rewrite: vi.fn(),
     },
   });
-  await said(m.knowledge_note_query_failed());
+  await said(m.knowledge_note_query_unavailable());
 });
 
 it('a seal refused for a wait says to try again in a moment', async () => {
