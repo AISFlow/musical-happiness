@@ -42,6 +42,11 @@ pub struct CitekeyResolution {
     pub key: String,
     /// The item it names for the reader, or none: no item the reader sees has the key.
     pub item: Option<LibraryItemView>,
+    /// The reader's own private item of the key, where a paper shared in the workspace
+    /// has it too and is the one it names: what the reader cited of their own now names
+    /// that paper, and they are told so (no one else is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadowed_own: Option<LibraryItemView>,
 }
 
 /// The answer of `resolveCitekeys`: each key asked, once, in the order asked.

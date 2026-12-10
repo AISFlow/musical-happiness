@@ -108,12 +108,19 @@ async fn shared_under_a_taken_key(reader: &Client, sharer: &Client, theirs: &str
             "from": "vaswani2017attention", "to": "vaswani2017attention-b"}]),
         "{answer}"
     );
-    let after = resolved(reader, "vaswani2017attention").await;
-    assert_eq!(
-        after["citations"][0]["item"]["itemKey"],
-        json!(theirs),
-        "{after}"
-    );
+    for client in [reader, sharer] {
+        let after = resolved(client, "vaswani2017attention").await;
+        assert_eq!(
+            after["citations"][0]["item"]["itemKey"],
+            json!(theirs),
+            "{after}"
+        );
+        // Neither has a private item of the key now: neither is told of one.
+        assert!(
+            after["citations"][0].get("shadowedOwn").is_none(),
+            "{after}"
+        );
+    }
 }
 
 async fn open_board_with(ts: &TestServer, editor: &Client) -> String {
@@ -219,6 +226,11 @@ async fn a_key_names_only_what_its_reader_sees() {
         ),
         (&json!(false), &json!("workspace")),
         "shared first: {shared}"
+    );
+    // Bob is told that what he cited of his own now names the shared paper.
+    assert_eq!(
+        shared["citations"][0]["shadowedOwn"]["itemKey"], bobs[0]["itemKey"],
+        "{shared}"
     );
     // BibTeX is what a bibliography is written in when no format is asked for.
     let bib = bob

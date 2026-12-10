@@ -5057,10 +5057,20 @@
           "key": {
             "description": "The key, as it was asked.",
             "type": "string"
+          },
+          "shadowedOwn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryItemView",
+                "description": "The reader's own private item of the key, where a paper shared in the workspace\nhas it too and is the one it names: what the reader cited of their own now names\nthat paper, and they are told so (no one else is)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "item",
           "key"
         ],
         "type": "object"

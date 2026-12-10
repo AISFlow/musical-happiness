@@ -90,13 +90,25 @@ impl App {
         require_non_guest(reader)?;
         let keys = parse_keys(raw)?;
         let rows = self.cited_rows(reader, &keys).await?;
+        let shadowed = self
+            .store()
+            .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &keys)
+            .await?;
+        let view = |row: &VisibleLibraryItemRow| to_item_view(row.clone(), reader.user_id, 0);
         Ok(keys
             .iter()
-            .map(|key| CitekeyResolution {
-                key: key.as_str().to_owned(),
-                item: named(&rows, key)
-                    .cloned()
-                    .map(|row| to_item_view(row, reader.user_id, 0)),
+            .map(|key| {
+                let item = named(&rows, key);
+                // Told only where the key names another's paper, not the reader's own.
+                let shadowed_own = item
+                    .filter(|row| row.item.owner_id != reader.user_id)
+                    .and_then(|_| named(&shadowed, key))
+                    .map(view);
+                CitekeyResolution {
+                    key: key.as_str().to_owned(),
+                    item: item.map(view),
+                    shadowed_own,
+                }
             })
             .collect())
     }
