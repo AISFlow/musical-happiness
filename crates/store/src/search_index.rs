@@ -8,15 +8,15 @@
 //! makes of them, the title weighed `A`, the body `B` and the nouns of the next reading
 //! `D`. The analysis is work for a processor, so a transaction does at most
 //! [`INLINE_BYTES`] of it, on a thread for blocking work; a row past that (a board that
-//! comes back from the trash with its cards, an import) is written with an empty vector
-//! and version 0, which the server's index job analyzes within seconds
-//! ([`Store::index_stale_blocks`]), as it does every row an older analyzer made.
+//! comes back from the trash with its cards, an import) is written with version 0, and
+//! the vector it had if it had one, which the server's index job analyzes within
+//! seconds ([`Store::index_stale`]), as it does every row an older analyzer made.
 //!
 //! A file's text is extracted when it is uploaded and may be long: its row is marked
 //! stale by a trigger whenever its name or text changes (`files_search_is_stale`), and
-//! the index job analyzes it ([`Store::index_stale_files`]). The job takes the stale rows
-//! with `FOR UPDATE SKIP LOCKED`, a batch of at most [`JOB_BATCH_BYTES`], and holds them
-//! while it analyzes: a write of one of them waits for it, then writes after it.
+//! the index job analyzes it. The job takes the stale rows of one organization at a
+//! time, a batch of at most [`JOB_BATCH_BYTES`], analyzes them outside any transaction
+//! and writes each only as it read it ([`job`]): it holds no row while it analyzes.
 //!
 //! What a block's files say is not in its row: the search joins the files the block
 //! shows when it asks (`workspace_search_fts`), so a file that changes changes nothing
@@ -26,7 +26,7 @@ use fvoci_analyzer::{ANALYZER_VERSION, Analysis};
 use fvoci_model::{Block, SearchKind};
 
 use crate::Store;
-use crate::db::{Id, Ids, RowLock, Scope, Time};
+use crate::db::{Id, Ids, Scope, Time};
 use crate::error::StoreError;
 
 /// The most of a body that is indexed, in bytes: past it a word is not found. Within
@@ -39,8 +39,12 @@ pub(crate) const MAX_INDEXED_BODY_BYTES: usize = 64 * 1024;
 /// machine); what is past it waits for the index job.
 pub(crate) const INLINE_BYTES: usize = 32 * 1024;
 
-/// The most bytes of text one run of the index job analyzes and holds rows for, and
-/// the most rows: the first row is taken whatever its size.
+pub mod job;
+
+pub use job::{IndexBatch, Indexed, StaleGroup};
+
+/// The most bytes of text one batch of the index job analyzes, and the most rows: the
+/// first row is taken whatever its size.
 pub(crate) const JOB_BATCH_BYTES: usize = 256 * 1024;
 const JOB_BATCH_ROWS: i64 = 64;
 
@@ -91,6 +95,23 @@ impl Lexemes {
     /// Analyzed on a thread for blocking work.
     async fn of_owned(title: String, body: String) -> Result<Self, StoreError> {
         match tokio::task::spawn_blocking(move || Self::of(&title, &body)).await {
+            Ok(lexemes) => Ok(lexemes),
+            // The analyzer does not panic: one that did is passed on as it was.
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            Err(_) => Err(StoreError::AnalysisStopped),
+        }
+    }
+
+    /// The lexemes of each title and body of `texts`, in order, analyzed on one thread
+    /// for blocking work.
+    async fn of_many(texts: Vec<(String, String)>) -> Result<Vec<Self>, StoreError> {
+        let analyzing = move || {
+            texts
+                .iter()
+                .map(|(title, body)| Self::of(title, body))
+                .collect()
+        };
+        match tokio::task::spawn_blocking(analyzing).await {
             Ok(lexemes) => Ok(lexemes),
             // The analyzer does not panic: one that did is passed on as it was.
             Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
@@ -176,8 +197,10 @@ async fn write_block(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreEr
     sql.push_bind(", ", version)
         .push_bind(", ", Time(now))
         .push(
+            // A row left to the job keeps the vector it had until the job makes its own.
             ") ON CONFLICT (org_id, block_id) DO UPDATE SET title = EXCLUDED.title, \
-             body = EXCLUDED.body, search_vector = EXCLUDED.search_vector, \
+             body = EXCLUDED.body, search_vector = CASE WHEN EXCLUDED.analyzer_version = 0 \
+             THEN search_blocks.search_vector ELSE EXCLUDED.search_vector END, \
              analyzer_version = EXCLUDED.analyzer_version, updated_at = EXCLUDED.updated_at",
         );
     scope.execute(sql).await?;
@@ -198,127 +221,6 @@ async fn block_org(scope: &mut Scope<'_>, block: &Block) -> Result<String, Store
         .ok_or_else(|| StoreError::NotFound(format!("board {}", block.container_id)))
 }
 
-/// A stale row taken by the index job.
-#[derive(Debug)]
-struct Stale {
-    org_id: String,
-    id: String,
-    title: String,
-    body: String,
-}
-
-/// Takes the first rows of `taken`, at least one, while they come to at most
-/// [`JOB_BATCH_BYTES`].
-fn within_batch(taken: Vec<Stale>) -> Vec<Stale> {
-    let mut bytes = 0_usize;
-    let mut kept = Vec::new();
-    for row in taken {
-        bytes = bytes.saturating_add(row.title.len() + row.body.len());
-        if !kept.is_empty() && bytes > JOB_BATCH_BYTES {
-            break;
-        }
-        kept.push(row);
-    }
-    kept
-}
-
-impl Store {
-    /// Analyzes a batch of the rows of `search_blocks` that are stale: written past a
-    /// transaction's budget (version 0) or by an older analyzer. Taken with
-    /// `FOR UPDATE SKIP LOCKED` across every organization, and held while they are
-    /// analyzed. Returns how many were analyzed: none when none is stale.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if a statement fails.
-    pub async fn index_stale_blocks(&self) -> Result<usize, StoreError> {
-        self.transaction(async |scope| {
-            let skipping = scope.skipping_held(RowLock::Update);
-            let mut sql = scope.sql(
-                "SELECT org_id, block_id, title, body FROM search_blocks \
-                 WHERE analyzer_version < ",
-            );
-            sql.bind(i64::from(ANALYZER_VERSION))
-                .push(" ORDER BY analyzer_version, org_id, block_id")
-                .push_bind(" LIMIT ", JOB_BATCH_ROWS)
-                .push_lock(skipping);
-            let rows = scope.fetch_all(sql).await?;
-            let taken = rows
-                .iter()
-                .map(|row| {
-                    Ok(Stale {
-                        org_id: row.id(0)?,
-                        id: row.id(1)?,
-                        title: row.text(2)?,
-                        body: row.text(3)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
-            let batch = within_batch(taken);
-            for row in &batch {
-                let lexemes = Lexemes::of_owned(row.title.clone(), row.body.clone()).await?;
-                let mut sql = scope.sql("UPDATE search_blocks SET search_vector = ");
-                sql.changing_no_access();
-                push_vector(&mut sql, &lexemes);
-                sql.push_bind(", analyzer_version = ", i64::from(ANALYZER_VERSION))
-                    .push_bind(" WHERE org_id = ", Id(&row.org_id))
-                    .push_bind(" AND block_id = ", Id(&row.id));
-                scope.execute(sql).await?;
-            }
-            Ok(batch.len())
-        })
-        .await
-    }
-
-    /// Analyzes a batch of the files whose vector is stale: new, renamed, with new
-    /// text, or of an older analyzer. Their name weighs `A` and their text `B`. Taken and
-    /// held as [`Self::index_stale_blocks`] takes the blocks. Returns how many were
-    /// analyzed.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if a statement fails.
-    pub async fn index_stale_files(&self) -> Result<usize, StoreError> {
-        self.transaction(async |scope| {
-            let skipping = scope.skipping_held(RowLock::Update);
-            let mut sql = scope.sql(
-                "SELECT org_id, id, original_name, search_text FROM files \
-                 WHERE analyzer_version < ",
-            );
-            sql.bind(i64::from(ANALYZER_VERSION))
-                .push(" ORDER BY analyzer_version, org_id, id")
-                .push_bind(" LIMIT ", JOB_BATCH_ROWS)
-                .push_lock(skipping);
-            let rows = scope.fetch_all(sql).await?;
-            let taken = rows
-                .iter()
-                .map(|row| {
-                    Ok(Stale {
-                        org_id: row.id(0)?,
-                        id: row.id(1)?,
-                        title: row.text(2)?,
-                        body: row.text(3)?,
-                    })
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
-            let batch = within_batch(taken);
-            for row in &batch {
-                let text = cut(&row.body, MAX_INDEXED_BODY_BYTES * 2).to_owned();
-                let lexemes = Lexemes::of_owned(row.title.clone(), text).await?;
-                let mut sql = scope.sql("UPDATE files SET search_vector = ");
-                sql.changing_no_access();
-                push_vector(&mut sql, &lexemes);
-                sql.push_bind(", analyzer_version = ", i64::from(ANALYZER_VERSION))
-                    .push_bind(" WHERE org_id = ", Id(&row.org_id))
-                    .push_bind(" AND id = ", Id(&row.id));
-                scope.execute(sql).await?;
-            }
-            Ok(batch.len())
-        })
-        .await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,30 +230,6 @@ mod tests {
         assert_eq!(cut("환불규정", 7), "환불");
         assert_eq!(cut("abc", 7), "abc");
         assert_eq!(cut("환불", 0), "");
-    }
-
-    #[test]
-    fn a_batch_takes_its_first_row_whatever_its_size_and_stops_at_its_bytes() {
-        let row = |bytes: usize| Stale {
-            org_id: String::new(),
-            id: String::new(),
-            title: String::new(),
-            body: "a".repeat(bytes),
-        };
-        assert_eq!(
-            within_batch(vec![row(JOB_BATCH_BYTES * 2), row(1)]).len(),
-            1
-        );
-        assert_eq!(
-            within_batch(vec![
-                row(JOB_BATCH_BYTES / 2),
-                row(JOB_BATCH_BYTES / 2),
-                row(1)
-            ])
-            .len(),
-            2
-        );
-        assert!(within_batch(Vec::new()).is_empty());
     }
 
     #[test]

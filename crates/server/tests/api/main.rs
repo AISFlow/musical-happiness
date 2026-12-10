@@ -259,6 +259,7 @@ mod search_database;
 mod search_database_size;
 mod search_engines;
 mod search_isolation;
+mod search_job;
 mod search_pages;
 mod search_scale;
 mod server_authority;

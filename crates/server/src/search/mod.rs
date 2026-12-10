@@ -42,6 +42,8 @@ pub struct Search {
     timeout: Duration,
     /// The searches of the database that may run at once ([`DATABASE_SEARCHES_AT_ONCE`]).
     database_searches: Arc<tokio::sync::Semaphore>,
+    /// What the index job keeps from one run to the next.
+    index_turns: std::sync::Mutex<index::Turns>,
 }
 
 impl Search {
@@ -52,7 +54,18 @@ impl Search {
             limiter: Limiter::new(settings.search_requests_per_second),
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
+            index_turns: std::sync::Mutex::default(),
         }
+    }
+
+    /// `with` of what the index job keeps from one run to the next, held for it alone.
+    fn turns<T>(&self, with: impl FnOnce(&mut index::Turns) -> T) -> T {
+        with(
+            &mut self
+                .index_turns
+                .lock()
+                .expect("the lock of the index job's turns is not poisoned"),
+        )
     }
 
     /// Takes one search of `user_id`'s allowance ([`Limiter`]), and says when that
