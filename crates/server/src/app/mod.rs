@@ -1,5 +1,4 @@
-//! The application layer: what the server does, independent of HTTP.
-//! [`App`] holds shared state across area modules.
+//! The application layer, what the server does apart from HTTP: [`App`] holds its state.
 
 mod about;
 mod accept_language;
@@ -9,6 +8,7 @@ mod account_erasure;
 mod accounting_data;
 mod ai;
 mod api_tokens;
+mod appearances;
 mod assembly;
 mod audience;
 mod auth;
@@ -23,6 +23,7 @@ mod board_snapshot;
 mod body_markdown;
 mod body_versions;
 mod booking_pages;
+pub(crate) mod bookmarks;
 mod calendar_feed;
 mod caller;
 mod card_filters;
@@ -174,6 +175,7 @@ mod startup;
 mod step_up;
 mod store_metrics;
 mod subscriptions;
+mod synced_blocks;
 mod teams;
 mod template_stock;
 mod templates;
@@ -199,14 +201,12 @@ mod workspaces;
 pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
 pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
+pub(crate) use blob_sink::cover::CoverPlace;
 pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
-pub use blocks::ChangeNotification;
 pub(crate) use body_markdown::comment_text_of_markdown;
 pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
 pub use caller::{Caller, CallerAuth};
 pub use card_filters::{CardsFilter, CardsOrder, CardsUnder};
-pub use cards::CardPreviews;
-pub use catalogs::StoredCover;
 pub use category_containers::DEFAULT_CATEGORY_CONTAINERS;
 pub use course_events::MEETING_REMINDER_WINDOW_MILLIS;
 pub use course_schedules::CourseEnrollment;
@@ -214,16 +214,13 @@ pub use courses::{
     CREATE_UNIT_DENIED, DELETE_UNIT_DENIED, MOVE_UNIT_DENIED, PATCH_UNIT_DENIED,
     UNDELETE_UNIT_DENIED, UNIT_TRASH_DENIED,
 };
-pub use dav::VerifiedDavToken;
 pub use diaries::{
     CREATE_ENTRY_DENIED, DELETE_ENTRY_DENIED, ENTRY_TRASH_DENIED, EntryAnswer, PATCH_ENTRY_DENIED,
     UNDELETE_ENTRY_DENIED,
 };
-pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
 pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
-pub use geo::geo_key_context;
 pub use import::{
     BundleLimits, IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, ImportCounts, ImportFormat,
     ImportSummary, ImportWarning, ImportWarningCode, Imported, MAX_REPORTED_WARNINGS,
@@ -278,10 +275,11 @@ pub use uploads::{
     UPLOAD_LIFETIME_MILLIS,
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
-pub use workspace_graph::{GraphAsked, GraphFocus};
-pub use workspaces::Entered;
+pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover};
 pub use {board_forms::OpenBoardForm, booking_pages::PageOfHost, trip_exports::TripExport};
+pub use {dav::VerifiedDavToken, export::ExportedArchive, geo::geo_key_context};
 pub use {housekeeping::TrashPurged, limits::OrgLimits, trips::TripStart, users::sanitize};
+pub use {workspace_graph::GraphAsked, workspace_graph::GraphFocus, workspaces::Entered};
 
 use std::sync::Arc;
 
@@ -372,6 +370,8 @@ struct Inner {
     accounting: Option<accounting_data::AccountingBridge>,
     /// The client of the reader: the pages and feeds the workspaces' members name.
     reader: reader::ReaderClient,
+    /// Guarded HTTP client and rate limits for SSRF-safe `/북마크` preview unfurls.
+    bookmarks: bookmarks::BookmarkClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     dav_token_limits: crate::auth::api_token::TokenLimits,

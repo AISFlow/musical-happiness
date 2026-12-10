@@ -131,4 +131,9 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ),
     ("PatchReaderHighlight", Members::Only(&[])),
     ("CreateHighlightCard", Members::Only(&["cardKind"])),
+    // Page appearances (icons, gradient presets, uploaded cover banners) & SSRF-safe bookmark unfurl.
+    ("PageAppearance", Members::All),
+    ("PutAppearanceRequest", Members::Only(&[])),
+    ("UnfurlBookmarkRequest", Members::Only(&["url"])),
+    ("UnfurledBookmark", Members::All),
 ];

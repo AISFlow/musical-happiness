@@ -149,7 +149,7 @@ impl Checkpoint {
 pub(super) fn doc_meta(changed: &TakenInPlace) -> (u64, Vec<String>, u64) {
     let clients = count(changed.doc.clients());
     let files = changed.doc.file_ids();
-    (clients, files, changed.doc.board_views())
+    (clients, files, changed.doc.workspace_embeds())
 }
 
 pub(super) fn too_many_bytes() -> Refused {
@@ -204,7 +204,9 @@ pub(super) fn take_refused(error: &TakeError) -> Refused {
             | BodyError::TooManyNodes
             | BodyError::TooDeep
             | BodyError::TooManyBoardViews
-            | BodyError::TooManyTransclusions,
+            | BodyError::TooManyTransclusions
+            | BodyError::TooManySyncedBlocks
+            | BodyError::TooManyActionButtons,
         )
         | TakeError::BodyTooLarge { .. } => Refusal::BodyTooLarge,
         TakeError::Body(_) => Refusal::NoBody,

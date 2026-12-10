@@ -8,8 +8,7 @@
 //! workspaces. `subscribeBlocks` works without a session but needs the read token of the
 //! shared board the blocks belong to.
 //!
-//! The commands and the binary frames of the bodies edited together are handed to the
-//! connection's seat among their rooms (`crate::collab::Seat`).
+//! The commands and binary frames of collaborative bodies go to the seat (`crate::collab::Seat`).
 
 mod block_message;
 mod broadcasts;
@@ -22,6 +21,7 @@ pub(crate) mod quiet;
 mod reactions;
 mod readers;
 mod subscriptions;
+pub use self::broadcasts::SyncedBlockChange;
 
 #[cfg(feature = "test-util")]
 mod testing;

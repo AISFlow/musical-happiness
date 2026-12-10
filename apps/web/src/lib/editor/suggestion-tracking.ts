@@ -15,9 +15,11 @@
  * Only text carries a suggestion: the shared document keeps a node's attributes and no
  * marks of its own (y-tiptap), and neither the server's schema nor its allowlist has a
  * suggestion for any node but text. So what takes no mark (`takesNoMark`: an image, a
- * file, a formula, a divider, a board view, a transclusion, a code block) is neither
- * taken out, put in, nor its text changed while suggesting (`changesUnmarked`): such an
- * edit is refused, and said, rather than made unseen by any reviewer.
+ * file, a formula, a divider, a board view, a transclusion, a bookmark, a synced block,
+ * an action button, a code block, and a row of columns or a column) is neither taken
+ * out, put in, nor its text changed while suggesting (`changesUnmarked`): such an edit
+ * is refused, and said, rather than made unseen by any reviewer. The text inside a
+ * column is suggested as any other.
  */
 import { Mapping, ReplaceAroundStep, ReplaceStep, type StepMap } from '@tiptap/pm/transform';
 import type { Fragment, Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
@@ -75,12 +77,22 @@ function isPendingInsert(node: ProseMirrorNode): boolean {
 }
 
 /**
+ * The containers whose structure is layout alone: a row of columns and a column. Made,
+ * unwrapped, or given a column or one fewer while suggesting, a reviewer would find no
+ * mark of it, and rejecting what was typed into it would leave the row.
+ */
+const LAYOUT = new Set(['columnList', 'columnItem']);
+
+/**
  * Whether a node takes no suggestion mark, whole: a block with no text of its own (an
- * image, a file, a formula, a divider, a board view, a transclusion), or a code block,
- * whose text takes no mark.
+ * image, a file, a formula, a divider, a board view, a transclusion, a bookmark, a
+ * synced block, an action button), a code block, whose text takes no mark, or a
+ * container of layout (`LAYOUT`).
  */
 function takesNoMark(node: ProseMirrorNode): boolean {
-  return node.isBlock && (node.isLeaf || Boolean(node.type.spec.code));
+  return (
+    node.isBlock && (node.isLeaf || Boolean(node.type.spec.code) || LAYOUT.has(node.type.name))
+  );
 }
 
 /** Whether content holds a node that takes no suggestion mark (`takesNoMark`). */
