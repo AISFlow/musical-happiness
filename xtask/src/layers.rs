@@ -113,8 +113,7 @@ pub(crate) const LAYERS: &[Layer] = &[
         name: "logic",
         owns: &[
             "fvoci_server::app",
-            // The client of the AI assistant's provider, as `search` and `webhook` are
-            // of theirs.
+            // The client of the AI assistant's provider, as `search` and `webhook` are of theirs.
             "fvoci_server::ai",
             "fvoci_server::auth",
             "fvoci_server::collab",
@@ -131,7 +130,6 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::storage",
             "fvoci_server::webhook",
             "csv",
-            // The parser under `csv`, read a field at a time by the cold-start imports.
             "csv_core",
             "encoding_rs",
             "lettre",
