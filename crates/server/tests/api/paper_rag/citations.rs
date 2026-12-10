@@ -533,6 +533,10 @@ async fn assert_same_citekey_and_reingest_visibility(
         transitioned["item"]["visibility"], "workspace",
         "{transitioned}"
     );
+    assert_eq!(
+        transitioned["item"]["citekey"], "park2026reingest",
+        "the key the item has stays when its DOI is added again: {transitioned}"
+    );
     let bob_seen: Value = ts
         .client2
         .get(&format!("{TEST_WS}/library/items/{reingest_key}"))
