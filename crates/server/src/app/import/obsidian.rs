@@ -40,7 +40,7 @@ use crate::error::AppError;
 /// # Errors
 ///
 /// The errors of [`super::notion::convert_notion_bundle`] and [`convert_vault`].
-pub(super) async fn convert_bundle(
+pub(crate) async fn convert_bundle(
     format: ImportFormat,
     bundle: &SafeBundle,
     limits: &BundleLimits,

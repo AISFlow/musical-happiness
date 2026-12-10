@@ -129,6 +129,7 @@ impl Default for Configuration {
             webhooks: super::webhooks::WebhookSettings::default(),
             uploads: super::upload_limits::UploadSettings::default(),
             large_bodies: super::large_bodies::LargeBodySettings::default(),
+            readers: super::readers::ReaderMemorySettings::default(),
             edu: super::edu::EduAndBadgeSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,

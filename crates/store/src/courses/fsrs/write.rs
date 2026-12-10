@@ -7,14 +7,16 @@
 
 use fvoci_model::fsrs::{
     DEFAULT_DESIRED_RETENTION, FSRS_MAX_CARDS_PER_USER_WORKSPACE, FsrsCard, FsrsCardChange,
-    FsrsRating, FsrsReviewLog, FsrsSnapshot, FsrsState, NewFsrsCard, check_cloze_front_and_index,
+    FsrsRating, FsrsReviewLog, FsrsSnapshot, NewFsrsCard, check_cloze_front_and_index,
     schedule_review,
 };
 use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
+pub(crate) use super::seeded::insert_card_row;
+
 use super::{decode_u64, fetch_owned_card};
 use crate::Store;
-use crate::db::{Id, LockRank, OptId, OptTime, Param, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, OptTime, Param, RowLock, Scope, Time};
 use crate::entitlements::require_fsrs;
 use crate::error::StoreError;
 
@@ -74,8 +76,15 @@ impl Store {
 
             let mut inserted = Vec::with_capacity(cards.len());
             for new in cards {
-                let card =
-                    insert_card_row(scope, workspace_id, user_id, org.clone(), new, now_ms).await?;
+                let card = insert_card_row(
+                    scope,
+                    (workspace_id, user_id),
+                    org.clone(),
+                    new,
+                    None,
+                    now_ms,
+                )
+                .await?;
                 inserted.push(card);
             }
             Ok(inserted)
@@ -359,90 +368,6 @@ pub(crate) async fn check_card_cap(
         return Err(StoreError::Refused(refused));
     }
     Ok(())
-}
-
-pub(crate) async fn insert_card_row(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-    org: Param,
-    new: &NewFsrsCard,
-    now_ms: i64,
-) -> Result<FsrsCard, StoreError> {
-    let id = new_id();
-    let deck_id = new.deck_container_id.as_deref().unwrap_or("");
-    let (src_kind, src_container, src_target, src_page, src_section, src_quote) =
-        match new.source.as_ref() {
-            Some(anchor) => (
-                Some(anchor.kind.as_str().to_owned()),
-                anchor.container_id.as_deref().unwrap_or(""),
-                Some(anchor.target_id.clone()),
-                anchor.page_number.map(i64::from),
-                anchor.section_anchor.as_str(),
-                anchor.quote.as_str(),
-            ),
-            None => (None, "", None, None, "", ""),
-        };
-
-    let mut sql = scope.sql(
-        "INSERT INTO fsrs_cards \
-         (id, org_id, workspace_id, user_id, deck_container_id, card_kind, front, back, \
-          cloze_index, tags, source_kind, source_container_id, source_target_id, \
-          source_page_number, source_section_anchor, source_quote, state, stability, \
-          difficulty, elapsed_days, scheduled_days, reps, lapses, due_at, last_review_at, \
-          created_at, updated_at) VALUES (",
-    );
-    sql.changing_no_access()
-        .bind(Id(&id))
-        .push_bind(", ", org)
-        .push_bind(", ", Id(workspace_id))
-        .push_bind(", ", Id(user_id))
-        .push_bind(", ", OptId(deck_id))
-        .push_bind(", ", new.card_kind.as_str())
-        .push_bind(", ", new.front.as_str())
-        .push_bind(", ", new.back.as_str())
-        .push_bind(", ", i64::from(new.cloze_index))
-        .push_bind(", ", Param::jsonb(&new.tags)?)
-        .push_bind(", ", Param::OptText(src_kind))
-        .push_bind(", ", OptId(src_container))
-        .push_bind(", ", Param::OptText(src_target))
-        .push_bind(", ", Param::OptInt(src_page))
-        .push_bind(", ", src_section)
-        .push_bind(", ", src_quote)
-        .push_bind(", ", i64::from(FsrsState::New.code()))
-        .push(", 0, 0, 0, 0, 0, 0")
-        .push_bind(", ", Time(now_ms))
-        .push(", NULL")
-        .push_bind(", ", Time(now_ms))
-        .push_bind(", ", Time(now_ms))
-        .push(")");
-    scope
-        .execute(sql)
-        .await
-        .map_err(|error| error.missing_reference("deck container"))?;
-
-    Ok(FsrsCard {
-        id,
-        workspace_id: workspace_id.to_owned(),
-        deck_container_id: new.deck_container_id.clone(),
-        card_kind: new.card_kind,
-        front: new.front.clone(),
-        back: new.back.clone(),
-        cloze_index: new.cloze_index,
-        tags: new.tags.clone(),
-        source: new.source.clone(),
-        state: FsrsState::New,
-        stability: 0.0,
-        difficulty: 0.0,
-        elapsed_days: 0.0,
-        scheduled_days: 0.0,
-        reps: 0,
-        lapses: 0,
-        due_at: now_ms,
-        last_review_at: None,
-        created_at: now_ms,
-        updated_at: now_ms,
-    })
 }
 
 async fn insert_review_log(

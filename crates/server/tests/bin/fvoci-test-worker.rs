@@ -13,6 +13,9 @@ fn main() -> anyhow::Result<()> {
     if let Some(ended) = fvoci_pdf_text::run_if_child() {
         return ended.map_err(anyhow::Error::from);
     }
+    if let Some(ended) = fvoci_anki_collection::run_if_child() {
+        return ended.map_err(anyhow::Error::from);
+    }
     fvoci_server::collab::run_as_worker()
         .unwrap_or_else(|| Err(anyhow!("started without the argument of a worker")))
 }

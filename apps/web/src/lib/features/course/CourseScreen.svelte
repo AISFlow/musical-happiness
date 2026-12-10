@@ -54,6 +54,8 @@
     makingExam?: boolean;
     /** Optional reserved slot for L2 "My progress". */
     progress?: Snippet | undefined;
+    /** Below the outline: a way to bring another course in (the Migration Hub's link). */
+    quickImport?: Snippet | undefined;
     /** The outline tree rendered in the left column; receives a callback to close a narrow drawer. */
     tree: Snippet<[{ closeDrawer: (restoreFocus?: boolean) => void }]>;
     /** Sticky bar outline button when headings live behind a button. */
@@ -96,6 +98,7 @@
     makingMeeting = $bindable(false),
     makingExam = $bindable(false),
     progress,
+    quickImport,
     tree,
     outlineButton,
     showBar = false,
@@ -256,6 +259,9 @@
         if (drawerOut) void closeDrawer(restoreFocus);
       },
     })}
+    {#if quickImport}
+      <div class="shrink-0 border-t px-3 empty:hidden">{@render quickImport()}</div>
+    {/if}
   </div>
 
   <!-- Shown whenever the tree is beside the page, a compact page too (a phone on its side). -->
