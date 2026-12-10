@@ -171,6 +171,7 @@ it('a starter kit not made says so in its own words', async () => {
   await waitFor(() => {
     expect(screen.getByTestId('starter-template-error')).toHaveTextContent(m.starter_tpl_failed());
   });
+  expect(screen.getByTestId('starter-template-error')).not.toHaveTextContent(BROKEN);
 });
 
 it('a button whose step the server refused for a wait says to try again in a moment', async () => {

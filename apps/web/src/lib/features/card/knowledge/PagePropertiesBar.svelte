@@ -23,6 +23,8 @@
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { frontMatterRefusal } from './front-matter-refusal.ts';
+
   interface Props {
     workspace: Workspace;
     wikiId: string;
@@ -159,17 +161,18 @@
     }
     saving = true;
     problem = '';
+    const sent: PageFrontmatter = {
+      aliases: front.aliases.filter((name) => name !== ''),
+      tags: front.tags.filter((tag) => tag !== ''),
+      properties: front.properties,
+    };
     try {
-      const run = (): Promise<PageFrontmatter> =>
-        knowledge.putProperties(wikiId, pageId, {
-          aliases: front.aliases.filter((name) => name !== ''),
-          tags: front.tags.filter((tag) => tag !== ''),
-          properties: front.properties,
-        });
+      const run = (): Promise<PageFrontmatter> => knowledge.putProperties(wikiId, pageId, sent);
       kept = await (container ? container.writeJoined(run) : run());
       editing = false;
     } catch (error) {
-      problem = problemLine(error, m.knowledge_not_saved);
+      // A rule the reader broke is named, for them to put right; anything else is said plainly.
+      problem = frontMatterRefusal(error, sent) ?? problemLine(error, m.knowledge_not_saved);
     } finally {
       saving = false;
     }

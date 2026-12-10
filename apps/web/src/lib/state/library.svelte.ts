@@ -4,6 +4,8 @@
  * monotonic sequence counters and `AbortController` cancellation so stale
  * responses from earlier tabs, queries, or workspaces are always discarded.
  */
+import { m } from '$lib/i18n/paraglide/messages.js';
+
 import type {
   BibliographyFormat,
   CreateCitationRequest,
@@ -21,9 +23,8 @@ import type {
   PieceKind,
   RekeyedItem,
 } from './library-types.ts';
-import { m } from '$lib/i18n/paraglide/messages.js';
-
 import { problemLine } from './problem-line.ts';
+import { isBackendError } from './problems.ts';
 
 export type SelectedPaperRef =
   | {
@@ -333,7 +334,7 @@ export class LibraryStore {
       await this.selectItem(res.item);
       return this.#isDisposed() ? undefined : res;
     } catch (error: unknown) {
-      if (!this.#isDisposed()) this.actionError = describeError(error);
+      if (!this.#isDisposed()) this.actionError = ingestProblem(error);
       return undefined;
     } finally {
       if (!this.#isDisposed()) this.busy = false;
@@ -446,4 +447,14 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
 /** What a failed request of the library says to its reader (`problem-line.ts`). */
 export function describeError(error: unknown): string {
   return problemLine(error, m.library_action_failed);
+}
+
+/**
+ * What a failed ingest of a DOI or arXiv ID says: the paper is kept in another workspace
+ * (409), or no paper was found for the identifier (400): neither passes on a retry.
+ */
+function ingestProblem(error: unknown): string {
+  if (isBackendError(error) && error.status === 409) return m.library_paper_elsewhere();
+  if (isBackendError(error) && error.status === 400) return m.library_check_identifier();
+  return describeError(error);
 }

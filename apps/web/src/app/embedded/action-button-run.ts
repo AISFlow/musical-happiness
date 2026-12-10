@@ -226,14 +226,18 @@ export async function executeActionButton(
     caller: callerName(workspace),
   };
   const tab = openTabNow(config);
+  // Whether a step before the one that failed made something: pressed again, the button
+  // makes it again, so the reader is asked to look first.
+  let made = false;
   try {
     for (const step of config.actions) {
       await runStep(step, templateCtx, workspace, router, nodeContext, tab);
+      if (step.type !== 'open_target') made = true;
     }
     return { ok: true };
   } catch (error) {
     // The address it was opened for is not reached.
     tab.window?.close();
-    return { ok: false, message: errorMessageOf(error) };
+    return { ok: false, message: made ? m.action_button_partly_done() : errorMessageOf(error) };
   }
 }

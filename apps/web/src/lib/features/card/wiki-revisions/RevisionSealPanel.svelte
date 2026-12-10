@@ -105,11 +105,12 @@
       seal.signOffs.some((s) => s.reviewerId === currentUserId),
   );
 
-  function describeError(error: unknown): string {
+  /** What a failure says: the plan's refusal, or `otherwise`, the action's own line. */
+  function describeError(error: unknown, otherwise: () => string): string {
     if (isBackendError(error) && error.reason === 'plan_limit') {
       return m.wiki_rev_seal_plan_required();
     }
-    return problemLine(error, m.app_problem_load);
+    return problemLine(error, otherwise);
   }
 
   function runJoined<T>(write: () => Promise<T>): Promise<T> {
@@ -127,7 +128,7 @@
       onSealChanged(created);
       verifyTick += 1;
     } catch (error) {
-      errorText = describeError(error);
+      errorText = describeError(error, m.wiki_rev_seal_failed);
     } finally {
       busy = undefined;
     }
@@ -146,7 +147,7 @@
       onSealChanged(updated);
       verifyTick += 1;
     } catch (error) {
-      errorText = describeError(error);
+      errorText = describeError(error, m.wiki_rev_signoff_failed);
     } finally {
       busy = undefined;
     }
@@ -161,7 +162,7 @@
       const receipt = await api.downloadReceipt(wikiId, pageId, version);
       saveBlob(receipt.bytes, receipt.name);
     } catch (error) {
-      errorText = describeError(error);
+      errorText = describeError(error, m.app_problem_load);
     } finally {
       busy = undefined;
     }

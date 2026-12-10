@@ -11,6 +11,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { NoteQuery, NoteRow, NotesFound, PageProperty } from '$lib/state/knowledge-types.ts';
   import { problemLine } from '$lib/state/problem-line.ts';
+  import { isBackendError } from '$lib/state/problems.ts';
 
   import { parseNoteQuery, type NoteQuestions } from './note-query-host.ts';
 
@@ -48,7 +49,11 @@
         },
         (error: unknown) => {
           if (asking.signal.aborted) return;
-          problem = problemLine(error, m.knowledge_note_query_failed);
+          // Only a question the server refused (400) is the query's to check.
+          problem =
+            isBackendError(error) && error.status === 400
+              ? m.knowledge_note_query_failed()
+              : problemLine(error, m.knowledge_note_query_unavailable);
         },
       );
     }, WAIT_MS);
