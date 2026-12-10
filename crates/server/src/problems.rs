@@ -27,6 +27,7 @@ mod passkeys;
 mod plans;
 mod seals;
 mod sign_in;
+mod sites;
 mod webhooks;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
@@ -220,7 +221,6 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::TeamSelfJoining
         | Reason::GuestRoleLimit
         | Reason::GuestCannotJoinTeam
-        | Reason::SharingDisabled
         | Reason::TokenForbiddenEndpoint
         | Reason::TokenScopeInsufficient
         | Reason::ApiTokensDisallowed
@@ -260,15 +260,15 @@ fn describe_reason(reason: Reason) -> &'static str {
     }
 }
 
-/// The description of a reason of uploads and archives, of a spreadsheet's import, of the
-/// geo proxy, a plan, a page's seals, the search of bodies, a wiki's tree or editing together.
+/// The description of a reason of uploads and archives, a spreadsheet's import, the geo
+/// proxy, a plan, a page's seals, sharing, the search of bodies, a wiki's tree or co-editing.
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
         .or_else(|| geo::describe_geo(reason).or_else(|| geo::describe_reader(reason)))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| archive::describe_archive(reason))
-        .or_else(|| seals::describe_seals(reason))
+        .or_else(|| seals::describe_seals(reason).or_else(|| sites::describe_sites(reason)))
         .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))

@@ -5,6 +5,7 @@
  */
 import type { Editor } from '@tiptap/core';
 import type { Snippet } from 'svelte';
+import { on } from 'svelte/events';
 import type { Awareness } from 'y-protocols/awareness';
 import type { Doc } from 'yjs';
 
@@ -14,7 +15,42 @@ import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
 import type { DocNode } from './schema.ts';
+import type { HeldRange } from './shared-place.ts';
+import type { EditorReviewMode } from './suggestion-marks.ts';
 import type { UploadKind } from './uploads.ts';
+
+/** Selected text range handed to the inline comment composer from the bubble bar. */
+export interface InlineCommentSelection {
+  from: number;
+  to: number;
+  quote: string;
+  /** The range held in the shared document, which follows what anybody types meanwhile. */
+  held?: HeldRange | undefined;
+}
+
+/** Who is told of a press on a mark of review: on a thread's highlight, on a suggestion. */
+type ReviewMarkHandlers = Pick<BodyEditorProps, 'onClickInlineThread' | 'onClickSuggestion'>;
+
+/** Tells presses on the marks of review in an element to the handlers `told` gives then. */
+export const reviewMarkClicks =
+  (told: () => ReviewMarkHandlers) =>
+  (element: HTMLElement): (() => void) =>
+    on(element, 'click', (event) => {
+      reviewMarkClicked(event, told());
+    });
+
+function reviewMarkClicked(event: MouseEvent, handlers: ReviewMarkHandlers): void {
+  if (!(event.target instanceof Element)) return;
+  const sug = event.target.closest<HTMLElement>('[data-suggestion-id]');
+  if (sug?.dataset.suggestionId) {
+    handlers.onClickSuggestion?.(sug.dataset.suggestionId, sug);
+    return;
+  }
+  const thread = event.target.closest<HTMLElement>('[data-inline-comment-thread]');
+  if (thread?.dataset.inlineCommentThread) {
+    handlers.onClickInlineThread?.(thread.dataset.inlineCommentThread, thread);
+  }
+}
 
 /**
  * The shared type of a body's Y document that the editor binds to, and the
@@ -181,4 +217,16 @@ export interface BodyEditorProps {
   academic?: ((editor: Editor) => void) | undefined;
   /** Opens the filing comparison studio for this editor, as `academic` opens its studio. */
   filing?: ((editor: Editor) => void) | undefined;
+  /** Track-changes mode (`'edit'` writes directly; `'suggest'` records tracked marks). */
+  reviewMode?: EditorReviewMode | undefined;
+  /** Signed-in user ID attributed to newly created suggestion marks. */
+  authorId?: string | undefined;
+  /** Offered in SelectionBubbleBar to start a new inline comment thread on the selection. */
+  onRequestInlineComment?: ((selection: InlineCommentSelection) => void) | undefined;
+  /** Invoked when a reader clicks an anchored inline comment highlight span. */
+  onClickInlineThread?: ((threadId: string, anchor: HTMLElement) => void) | undefined;
+  /** Invoked when a reader clicks a tracked suggestion mark (`ins` or `del`). */
+  onClickSuggestion?: ((suggestionId: string, anchor: HTMLElement) => void) | undefined;
+  /** Invoked after every document-changing editor transaction (e.g. to refresh suggestion list). */
+  onEditorDocChange?: ((editor: Editor) => void) | undefined;
 }

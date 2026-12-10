@@ -41,6 +41,7 @@ import { reads } from './container-access.ts';
 import type { KeptOfCard } from './body-versions.ts';
 import type { StoredNotification } from './notifications.ts';
 import type { MemoryTripData } from './trip-rows.ts';
+import type { PublicSite } from '../public-site.ts';
 import type { Reaction } from '../reaction-types.ts';
 import type { ContainerPlace } from './trash.ts';
 import type {
@@ -202,6 +203,8 @@ export class World {
   readonly members = new Map<string, ContainerMember[]>();
   /** Public links of boards, by board. */
   readonly publicLinks = new Map<string, PublicLink>();
+  /** Sites of boards and wikis, by container. */
+  readonly publicSites = new Map<string, PublicSite>();
   readonly blocks = new Map<string, StoredBlock>();
   readonly files = new Map<string, StoredFile>();
   readonly categories = new Map<string, Category[]>();

@@ -1,5 +1,9 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+#[path = "inventory_blocks.rs"]
+mod inventory_blocks;
+#[path = "inventory_journals.rs"]
+mod inventory_journals;
 #[path = "inventory_tail.rs"]
 mod inventory_tail;
 
@@ -8,6 +12,8 @@ pub(in super::super) fn workspace_routes()
     WORKSPACE_ROUTES_HEAD
         .iter()
         .chain(inventory_tail::WORKSPACE_ROUTES_TAIL.iter())
+        .chain(inventory_blocks::BLOCK_ROUTES.iter())
+        .chain(inventory_journals::JOURNAL_ROUTES.iter())
         .chain(super::reach::LIBRARY_ROUTES.iter())
 }
 
@@ -19,6 +25,7 @@ const LINK_MENTION: &str = "/blocks/{blockId}/unlinked-mentions/link";
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
+const SITE: &str = "/containers/{containerId}/public-site";
 pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("GET", "", "getWorkspace"),
     ("GET", "/accounting-data/status", "getAccountingDataStatus"),
@@ -133,16 +140,6 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "/containers/{containerId}/duplicate",
         "duplicateContainer",
     ),
-    (
-        "PUT",
-        "/containers/{containerId}/blocks/{blockId}/reactions/{emoji}",
-        "addReaction",
-    ),
-    (
-        "DELETE",
-        "/containers/{containerId}/blocks/{blockId}/reactions/{emoji}",
-        "removeReaction",
-    ),
     ("POST", "/containers/{containerId}/files", "uploadFile"),
     ("GET", "/containers/{containerId}/files/{fileId}", "getFile"),
     (
@@ -219,6 +216,9 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "/containers/{containerId}/public-link",
         "setPublicLink",
     ),
+    ("GET", SITE, "getPublicSiteSettings"),
+    ("PUT", SITE, "setPublicSiteSettings"),
+    ("DELETE", SITE, "deletePublicSiteSettings"),
     ("GET", "/boards/{boardId}/trash/cards", "getDeletedCards"),
     (
         "POST",
@@ -446,6 +446,7 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/diaries", "getDiaries"),
     ("POST", "/diaries", "createDiary"),
+    ("POST", "/diaries/import", "importDiaryDayOne"),
     ("GET", "/diaries/{diaryId}/days", "getDiaryDays"),
     ("GET", "/diaries/{diaryId}/runs", "getDiaryRuns"),
     (

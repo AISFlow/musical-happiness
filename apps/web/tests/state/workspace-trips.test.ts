@@ -178,7 +178,7 @@ describe('the trips of a workspace from the server', () => {
     expect(backend.fileUrl('t1', 'f1.txt')).toBe('/base/api/v1/w/w2/containers/t1/files/f1.txt');
   });
 
-  it('are listed with the boards, wikis and courses as the workspace is read', async () => {
+  it('are listed with the boards, wikis, journals and courses as the workspace is read', async () => {
     const urls: string[] = [];
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
       urls.push(`${init.method ?? 'GET'} ${url}`);
@@ -195,6 +195,7 @@ describe('the trips of a workspace from the server', () => {
     expect(urls.sort()).toEqual([
       'GET /base/api/v1/w/w2/boards',
       'GET /base/api/v1/w/w2/courses',
+      'GET /base/api/v1/w/w2/journals',
       'GET /base/api/v1/w/w2/trips',
       'GET /base/api/v1/w/w2/wikis',
     ]);

@@ -26,6 +26,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { InlineCommentsApi } from '../state/inline-comments-types.ts';
 import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { LibraryApi } from '../state/library-types.ts';
@@ -46,7 +47,7 @@ import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
 import { ServerCalendarFeed } from './calendar-feed.ts';
 import { ServerCardActivity } from './card-activity.ts';
-import { categoryOf, containerOf, userOf, type Schemas } from './convert.ts';
+import { categoryOf, containerOf, deletedItemsOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
@@ -82,11 +83,6 @@ export type WorkspacePath = ApiPath extends infer P
  */
 export function underWorkspace<P extends WorkspacePath>(path: P): `/api/v1/w/{workspaceId}${P}` {
   return `/api/v1/w/{workspaceId}${path}`;
-}
-
-/** The trash as the contract lists it: a board's `kind` where it says one. */
-function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[] {
-  return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
 }
 
 export class ServerRequests extends AccountRequests implements TrashReads {
@@ -186,18 +182,20 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ),
   );
   /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
-  readonly starterTemplates = (): Promise<StarterTemplates> =>
-    (this.#starterTemplates ??= import('./starter-templates.ts').then(
+  readonly starterTemplates = lazyClient<StarterTemplates>(() =>
+    import('./starter-templates.ts').then(
       ({ ServerStarterTemplates }) =>
         new ServerStarterTemplates(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-      (error: unknown) => {
-        this.#starterTemplates = undefined;
-        throw error;
-      },
-    ));
-  #starterTemplates: Promise<StarterTemplates> | undefined;
+    ),
+  );
+  /** Inline comment threads, fetched as their own chunk on first use (`inline-comments.ts`). */
+  readonly inlineComments = lazyClient<InlineCommentsApi>(() =>
+    import('./inline-comments.ts').then(
+      ({ ServerInlineComments }) => new ServerInlineComments(this.#http),
+    ),
+  );
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = lazyClient<FsrsApi>(() =>
     import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),

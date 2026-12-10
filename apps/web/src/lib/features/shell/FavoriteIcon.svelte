@@ -6,6 +6,7 @@
 <script lang="ts">
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
+  import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
   import StickyNoteIcon from '@lucide/svelte/icons/sticky-note';
 
   import type { ContainerKind } from '$lib/logic/wire.ts';
@@ -24,7 +25,13 @@
   let { kind, icon, title, containerKind, locale }: Props = $props();
 
   const KindIcon = $derived(
-    kind === 'page' ? FileTextIcon : kind === 'unit' ? GraduationCapIcon : StickyNoteIcon,
+    kind === 'page'
+      ? FileTextIcon
+      : kind === 'unit'
+        ? GraduationCapIcon
+        : kind === 'journal_entry'
+          ? ScrollTextIcon
+          : StickyNoteIcon,
   );
 </script>
 

@@ -694,6 +694,10 @@ async fn the_boards_wikis_and_diaries_copied_whole_are_counted_by_work_and_kind(
         ("export", "trip", 0.0),
         ("import", "trip", 0.0),
         ("duplicate", "trip", 0.0),
+        ("welcome", "journal", 0.0),
+        ("export", "journal", 0.0),
+        ("import", "journal", 0.0),
+        ("duplicate", "journal", 0.0),
     ];
     for (work, kind, times) in counted {
         assert_eq!(
@@ -702,12 +706,12 @@ async fn the_boards_wikis_and_diaries_copied_whole_are_counted_by_work_and_kind(
             "{work} {kind}: {body}"
         );
     }
-    // Five values of `kind`, four of `work`: nothing else is counted.
+    // Six values of `kind`, four of `work`: nothing else is counted.
     let series = body
         .lines()
         .filter(|line| line.starts_with("fvoci_containers_copied_total{"))
         .count();
-    assert_eq!(series, 20, "{body}");
+    assert_eq!(series, 24, "{body}");
     server.teardown().await;
 }
 

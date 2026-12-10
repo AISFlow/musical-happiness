@@ -142,7 +142,7 @@ async fn hold_the_pages(ts: &TestServer, seconds: u32) -> tokio::task::JoinHandl
     });
     let store = beside(ts).await;
     tokio::time::timeout(Duration::from_secs(10), async {
-        while waiting_or_holding(&store, true).await == 0 {
+        while on_the_pages(&store, Pages::Held).await == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -152,9 +152,18 @@ async fn hold_the_pages(ts: &TestServer, seconds: u32) -> tokio::task::JoinHandl
     held
 }
 
-/// How many of this test database's transactions hold `library_pages` alone
-/// (`granted`), or wait for it.
-async fn waiting_or_holding(store: &fvoci_store::Store, granted: bool) -> i64 {
+/// What a transaction has of `library_pages`.
+#[derive(Debug, Clone, Copy)]
+enum Pages {
+    /// It holds them.
+    Held,
+    /// It waits for them.
+    Awaited,
+}
+
+/// How many of this test database's transactions have `library_pages` as `pages` says.
+async fn on_the_pages(store: &fvoci_store::Store, pages: Pages) -> i64 {
+    let granted = matches!(pages, Pages::Held);
     store
         .count_rows(&format!(
             // In this test's database: the other tests' databases, copies of one
@@ -188,7 +197,7 @@ async fn searches_of_the_papers_hold_no_more_of_the_pool_than_their_turns() {
         let mut most = 0;
         // Within the search's three seconds, every search has asked by then.
         while sent.elapsed() < Duration::from_millis(2_500) {
-            most = most.max(waiting_or_holding(&store, false).await);
+            most = most.max(on_the_pages(&store, Pages::Awaited).await);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let me = tokio::time::timeout(Duration::from_secs(2), ts.client.get("/users/me")).await;

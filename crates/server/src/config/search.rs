@@ -23,8 +23,9 @@ pub(crate) const MOST_LISTED_CONTAINERS: usize = 10_000;
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct SearchSettings {
-    /// How many searches a user may make in a second, and twice as many at once after a
-    /// pause; 0 for no limit. Five. Not a key: the tests set it.
+    /// How many searches a user, or an address searching a site, may make in a second,
+    /// and twice as many at once after a pause; 0 for no limit. Five. Not a key: the
+    /// tests set it.
     #[serde(skip)]
     pub search_requests_per_second: u32,
     /// How long a search may take, all its statements together: three seconds. Not a
