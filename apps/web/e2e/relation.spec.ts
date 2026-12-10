@@ -233,3 +233,80 @@ test('the card a relation names lists the cards that name it, and opens them', a
   await expect(page).toHaveURL(new RegExp(`/${own.id}$`));
   await expect(property(page, 'After').locator('[data-slot="relation-referrers"]')).toHaveCount(0);
 });
+
+/** What the test of a relation paired with another board asks of the in-memory backend. */
+interface PairingBackend {
+  workspaces(): Promise<{ id: string }[]>;
+  views(boardId: string): Promise<{ id: string; fields: { shownProperties: string[] } }[]>;
+  createBoard(
+    workspaceId: string,
+    board: { title: string; cardProperties: [] },
+    view: { title: string; fields: Record<string, unknown> },
+  ): Promise<{ board: { id: string } }>;
+  createCard(boardId: string, card: { title: string }): Promise<{ id: string; title: string }>;
+  patchContainer(boardId: string, patch: { updatedCardProperties: unknown[] }): Promise<unknown>;
+  patchView(
+    boardId: string,
+    viewId: string,
+    patch: { updatedFields: Record<string, unknown> },
+  ): Promise<unknown>;
+  patchCard(
+    boardId: string,
+    cardId: string,
+    patch: { updatedProperties: Record<string, unknown> },
+  ): Promise<unknown>;
+}
+
+test("a relation paired with another board shows that board's cards in the table", async ({
+  page,
+}) => {
+  const place = await openTable(page);
+  const [own] = place.cards as [StoredCard];
+  const partner = await page.evaluate(
+    async ({ boardId, viewId, cardId }) => {
+      const { backend } = (window as unknown as { fvociDev: { backend: PairingBackend } }).fvociDev;
+      const [workspace] = await backend.workspaces();
+      const { board } = await backend.createBoard(
+        workspace?.id ?? '',
+        { title: 'Partners', cardProperties: [] },
+        {
+          title: 'Board',
+          fields: {
+            viewType: 'board',
+            visibleGroups: [''],
+            hiddenGroups: [],
+            sort: [],
+            filter: { operation: 'and', filters: [] },
+          },
+        },
+      );
+      const made = await backend.createCard(board.id, { title: 'Acme supplies' });
+      await backend.patchContainer(boardId, {
+        updatedCardProperties: [
+          {
+            id: 'partner',
+            name: 'Partner',
+            type: 'relation',
+            options: [],
+            pairedBoardId: board.id,
+          },
+        ],
+      });
+      const view = (await backend.views(boardId)).find((each) => each.id === viewId);
+      await backend.patchView(boardId, viewId, {
+        updatedFields: { shownProperties: [...(view?.fields.shownProperties ?? []), 'partner'] },
+      });
+      await backend.patchCard(boardId, cardId, {
+        updatedProperties: { partner: [{ card: made.id }] },
+      });
+      return made.title;
+    },
+    { boardId: place.boardId, viewId: place.viewId, cardId: own.id },
+  );
+
+  // The cell names the card of the other board, not a card of this one that is not there.
+  const cell = page
+    .getByTestId('table')
+    .locator(`[data-nav-row][data-row="${own.id}"] [data-col="partner"]`);
+  await expect(chips(cell)).toHaveText([partner]);
+});

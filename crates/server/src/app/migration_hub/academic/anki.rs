@@ -35,7 +35,7 @@ use crate::app::import::anki::{
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::cartridge::is_image;
 use crate::app::import::markdown::blocks_to_body;
-use crate::app::import::staged::{StagedArchive, StagedContainer};
+use crate::app::import::staged::{FileOrigin, StagedArchive, StagedContainer};
 use crate::app::import::summary::{BundleLimits, ImportWarningCode, MAX_REPORTED_WARNINGS};
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -233,7 +233,7 @@ async fn store_media_course(
         ..ImportOptions::default()
     };
     let made = app
-        .commit_staged_archive(staged, Some(bundle), &options, limits)
+        .commit_staged_archive(staged, FileOrigin::Bundle(bundle), &options, limits)
         .await?;
     summary.imported.courses += made.imported.courses;
     summary.imported.units += made.imported.units;

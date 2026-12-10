@@ -557,6 +557,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("audit_log", "audit_log_kept"),
     // No key says an automation is of a board of a shared organization.
     ("board_automations", "board_automations_of_shared_boards"),
+    // No key says a card template is of a board, not a template, of its workspace.
+    ("board_card_templates", "board_card_templates_of_boards"),
     // No key: what a card was sent agreeing to through a form is not rewritten.
     ("board_form_consents", "board_form_consents_are_kept"),
     // No key says an intake form is of a board of a shared organization.

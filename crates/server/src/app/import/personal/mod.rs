@@ -43,6 +43,7 @@ use fvoci_model::{
 use fvoci_store::personal_imports::PersonalBoardAppend;
 
 use super::ImportOptions;
+use super::staged::FileOrigin;
 use super::summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
     truncate_chars,
@@ -170,7 +171,7 @@ impl App {
                 ..*limits
             };
             let staged = board_plan::draft_to_staged_archive(draft)?;
-            self.commit_staged_archive(staged, None, options, &staged_limits)
+            self.commit_staged_archive(staged, FileOrigin::Nowhere, options, &staged_limits)
                 .await
         }
     }

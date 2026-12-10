@@ -10,7 +10,7 @@ use fvoci_model::CleanFilename;
 
 use super::super::bundle::{BundleEntry, has_url_scheme, resolve_relative_bundle_path};
 use super::super::markdown::{AssetResolver, ResolvedTarget};
-use super::super::staged::StagedFile;
+use super::super::staged::{FileSource, StagedFile};
 use super::super::xml_walk::{XmlRefusal, XmlStep, XmlWalk};
 use crate::app::files::stored_extension;
 
@@ -151,7 +151,7 @@ impl AssetsResolver<'_> {
         self.assets.files.push(StagedFile {
             placeholder: placeholder.clone(),
             original_name: name,
-            entry: entry.clone(),
+            source: FileSource::Entry(entry.clone()),
         });
         Some(placeholder)
     }

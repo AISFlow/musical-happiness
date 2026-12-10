@@ -18,7 +18,7 @@ use crate::Store;
 pub(crate) use crate::container_team_access::inherited_members_source;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
-use crate::{block_derived, container_kinds, members, subscriptions};
+use crate::{block_derived, card_numbers, container_kinds, members, subscriptions};
 
 /// The order of a list of boards read through the alias `b`: by when they were made,
 /// and by identifier where that is the same.
@@ -30,16 +30,16 @@ pub use crate::container_team_access::ContainerAccessFacts;
 pub(crate) const CONTAINER_COLUMNS: &str = "id, workspace_id, created_by, modified_by, \
      visibility, minimum_role, title, description, icon, show_description, is_template, \
      is_builtin, template_version, properties, card_properties, created_at, updated_at, kind, \
-     due_date_property_id, done_when";
+     due_date_property_id, done_when, card_id_prefix";
 
 /// Select list of every board column qualified with alias `b.`.
 pub(crate) const CONTAINER_SELECT_B: &str = "b.id, b.workspace_id, b.created_by, b.modified_by, \
      b.visibility, b.minimum_role, b.title, b.description, b.icon, b.show_description, \
      b.is_template, b.is_builtin, b.template_version, b.properties, b.card_properties, \
-     b.created_at, b.updated_at, b.kind, b.due_date_property_id, b.done_when";
+     b.created_at, b.updated_at, b.kind, b.due_date_property_id, b.done_when, b.card_id_prefix";
 
 /// Number of columns in [`CONTAINER_COLUMNS`] and [`CONTAINER_SELECT_B`].
-pub(crate) const CONTAINER_COLUMN_COUNT: usize = 20;
+pub(crate) const CONTAINER_COLUMN_COUNT: usize = 21;
 
 /// What joining a board did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,6 +436,7 @@ pub(crate) fn container_from_row_at(row: &Row, base: usize) -> Result<Container,
         card_properties: card_properties_from_json(row.json(base + 14, "card_properties")?)?,
         due_date_property_id: row.opt_text(base + 18)?.filter(|id| !id.is_empty()),
         done_when: done_when_from_json(row.json(base + 19, "done_when")?)?,
+        card_id_prefix: row.opt_text(base + 20)?.filter(|s| !s.is_empty()),
         created_at: row.time(base + 15)?,
         updated_at: row.time(base + 16)?,
         // A board that exists is not deleted.
@@ -639,9 +640,18 @@ pub(crate) async fn insert_container(
                 ", done_when = ",
                 Param::opt_jsonb(container.done_when.as_ref())?,
             )
+            .push_bind(
+                ", card_id_prefix = ",
+                Param::OptText(container.card_id_prefix.clone()),
+            )
             .push_bind(", updated_at = ", Time(container.updated_at))
             .push_bind(" WHERE id = ", Id(&container.id));
-        if scope.execute(sql).await? == 0 {
+        if scope
+            .execute(sql)
+            .await
+            .map_err(card_numbers::prefix_taken)?
+            == 0
+        {
             return Err(StoreError::not_found(format_args!(
                 "board ID={}",
                 container.id
@@ -687,8 +697,12 @@ pub(crate) async fn insert_container_row(
         .push_bind(", ", container.kind.as_str())
         .push_bind(", ", Param::OptText(container.due_date_property_id.clone()))
         .push_bind(", ", Param::opt_jsonb(container.done_when.as_ref())?)
+        .push_bind(", ", Param::OptText(container.card_id_prefix.clone()))
         .push(")");
-    scope.execute(sql).await?;
+    scope
+        .execute(sql)
+        .await
+        .map_err(card_numbers::prefix_taken)?;
     Ok(())
 }
 
@@ -943,20 +957,4 @@ pub(crate) async fn remove_builtin_templates(scope: &mut Scope<'_>) -> Result<()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_count_of_the_columns_is_the_columns() {
-        assert_eq!(
-            CONTAINER_COLUMNS.split(',').count(),
-            CONTAINER_COLUMN_COUNT,
-            "{CONTAINER_COLUMNS}"
-        );
-        assert_eq!(
-            CONTAINER_SELECT_B.split(',').count(),
-            CONTAINER_COLUMN_COUNT,
-            "{CONTAINER_SELECT_B}"
-        );
-    }
-}
+mod tests;

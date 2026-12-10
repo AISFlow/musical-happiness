@@ -261,7 +261,8 @@ interface TrelloListLike {
 
 /**
  * Reads an import file in `format` for the memory backend: an archive, a Trello board,
- * a wiki of a ZIP (`notion`, `obsidian`, `confluence`), or an empty board of a tracker's.
+ * a wiki of a ZIP (`notion`, `obsidian`, `confluence`), an empty board of a tracker's,
+ * or notes.
  */
 export async function readImportFile(
   file: File,
@@ -278,6 +279,20 @@ export async function readImportFile(
     return { ...parsed, skipped: [] };
   }
   if (file.size === 0) fail(400, 'cannot import an empty file');
+  if (
+    format === 'evernote' ||
+    format === 'keep' ||
+    format === 'bear' ||
+    format === 'applenotes' ||
+    format === 'logseq' ||
+    format === 'roam'
+  ) {
+    // The notes of an export are read by the server: here the export is one wiki named
+    // after it.
+    const title = file.name.replace(/\.[^.]+$/, '') || format;
+    const wiki: Container = { ...createBoard(), workspaceId, title, kind: 'wiki' };
+    return { containers: [wiki], blocks: [], schedules: new Map(), skipped: [] };
+  }
   if (format === 'trello') {
     return { ...(await readTrelloImport(file, workspaceId)), schedules: new Map() };
   }

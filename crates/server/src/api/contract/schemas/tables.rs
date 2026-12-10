@@ -4,8 +4,8 @@ mod inline_comments;
 mod synced_blocks;
 
 use super::{
-    Members, SCHEMAS, accounting, boards, catalog, goals, knowledge, learning, library, operator,
-    passkeys, sites, today, words,
+    Members, SCHEMAS, accounting, ai, boards, catalog, goals, knowledge, learning, library,
+    operator, passkeys, sites, today, words,
 };
 
 /// Every schema table combined for the contract document.
@@ -24,6 +24,7 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(inline_comments::INLINE_COMMENTS)
         .chain(today::TODAY)
         .chain(goals::GOALS)
+        .chain(ai::AI)
         .chain(boards::BOARDS)
         .chain(sites::SITES)
         .chain(synced_blocks::SYNCED_BLOCKS)

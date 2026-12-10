@@ -79,6 +79,7 @@ export class ServerContentSearch implements ContentSearch {
       containerTitle: hit.containerTitle,
       title: hit.title,
       ...(hit.number === undefined || hit.number === null ? {} : { number: hit.number }),
+      ...(hit.cardKey ? { cardKey: hit.cardKey } : {}),
       snippet: hit.snippet.map((part) => ({ text: part.text, matched: part.matched })),
     }));
   }

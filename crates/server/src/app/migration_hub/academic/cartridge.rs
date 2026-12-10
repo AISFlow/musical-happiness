@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::app::import::ImportOptions;
 use crate::app::import::bundle::SafeBundle;
 use crate::app::import::cartridge::convert_cartridge;
+use crate::app::import::staged::FileOrigin;
 use crate::app::import::summary::{BundleLimits, MAX_REPORTED_WARNINGS};
 use crate::error::AppError;
 
@@ -103,7 +104,7 @@ pub(in super::super) async fn commit_cartridge(
         ..ImportOptions::default()
     };
     let summary = app
-        .commit_staged_archive(staged, Some(&bundle), &options, &limits)
+        .commit_staged_archive(staged, FileOrigin::Bundle(&bundle), &options, &limits)
         .await?;
     Ok((
         MigrationSummary::from_import(MigrationFormat::CommonCartridge, summary),

@@ -29,6 +29,7 @@
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
   import CircleDotIcon from '@lucide/svelte/icons/circle-dot';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+  import SparklesIcon from '@lucide/svelte/icons/sparkles';
   import TrashIcon from '@lucide/svelte/icons/trash-2';
   import UserRoundIcon from '@lucide/svelte/icons/user-round';
   import XIcon from '@lucide/svelte/icons/x';
@@ -45,6 +46,8 @@
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { cn } from '$lib/utils.js';
 
+  import { AI_AUTOFILL_MAX_CARDS } from '$lib/state/assistant.ts';
+  import { useBoardAutofillOpener } from '$lib/state/board-autofill.svelte.ts';
   import { bulkProperties, cardAfter, sharedValue } from './bulk-bar.ts';
   import BulkValueEditor from './BulkValueEditor.svelte';
   import type { Selection } from './selection.svelte.ts';
@@ -95,6 +98,12 @@
   const workspace = $derived(board.workspace);
   const presentation = $derived(overlayPresentation(page.stage));
   const wide = $derived(pane.row);
+  const autofill = useBoardAutofillOpener();
+  const canAutofill = $derived(
+    autofill?.available === true &&
+      selection.ids.length >= 1 &&
+      selection.ids.length <= AI_AUTOFILL_MAX_CARDS,
+  );
 
   /** The property chosen from the menu, and how many times one was: each choice opens it anew. */
   let chosenId = $state<string | undefined>(undefined);
@@ -278,6 +287,30 @@
       {#key choices}
         {@render roleEditor(chosen, undefined, true)}
       {/key}
+    {/if}
+    {#if canAutofill && autofill}
+      <button
+        type="button"
+        aria-label={m.ai_autofill_action()}
+        title={m.ai_autofill_action()}
+        data-testid="bulk-ai-autofill"
+        aria-haspopup="dialog"
+        class={wide ? textButton : iconButton}
+        onpointerenter={() => {
+          autofill.warm();
+        }}
+        onfocusin={() => {
+          autofill.warm();
+        }}
+        onclick={() => {
+          autofill.launch(selection.ids);
+        }}
+      >
+        <SparklesIcon class="size-4 shrink-0" aria-hidden="true" />
+        {#if wide}
+          <span class="min-w-0 truncate">{m.ai_autofill_action()}</span>
+        {/if}
+      </button>
     {/if}
     {#if menuActions.length > 0}
       <ActionMenu
