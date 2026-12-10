@@ -131,6 +131,8 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::storage",
             "fvoci_server::webhook",
             "csv",
+            // The parser under `csv`, read a field at a time by the cold-start imports.
+            "csv_core",
             "encoding_rs",
             "lettre",
             "mail_builder",

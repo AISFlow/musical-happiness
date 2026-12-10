@@ -133,7 +133,7 @@ impl App {
     }
 
     /// Claims the place of an import of the user's whose file is still to arrive: it
-    /// takes one of the server's places once the file is there ([`start_claimed`]).
+    /// takes one of the server's places once the file is there (`start_claimed`).
     ///
     /// # Errors
     ///
