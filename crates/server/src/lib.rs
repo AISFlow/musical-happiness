@@ -60,7 +60,7 @@ use crate::error::{AppError, ErrorKind};
 use crate::error_response::ReportedError;
 use crate::metrics::{Job, JobOutcome};
 use crate::scheduler::RecurringTask;
-use crate::storage::FileBackend;
+use crate::storage::{FileBackend, S3Files};
 use crate::tls::TlsListener;
 use crate::web::WebRoot;
 
@@ -132,7 +132,8 @@ impl Server {
         // Held across the waits below as the pointer alone: the future stays small.
         let web = Arc::new(
             WebRoot::new(&config.web_app_path, &config.server_url)
-                .with_security_contact(config.security_contact()?),
+                .with_security_contact(config.security_contact()?)
+                .with_upload_origin(files.multipart().and_then(S3Files::upload_origin)),
         );
         let app = App::new(*settings, store, files)?;
         // Before the slow work below: an address that is taken is reported at once.

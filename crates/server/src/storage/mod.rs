@@ -26,7 +26,9 @@ pub use basemap::{BasemapMeta, BasemapStore, OpenedBasemap};
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp, RecordedOpen};
 pub use local::{LocalFiles, WRITING_DIR};
-pub use s3::{OpenMultipartUpload, S3Files, validate_r2_part_sizes};
+pub use s3::{
+    OpenMultipartUpload, S3Files, SIGNED_REQUEST_LIFETIME, SignedRequest, validate_r2_part_sizes,
+};
 use types::is_storage_failure;
 pub use types::{FileStream, ObjectListing, OpenedFile, StorageError, StoredObject};
 

@@ -1,12 +1,18 @@
 //! Uploads to the object store made part by part across requests.
 
+use std::time::Duration;
+
 use bytes::Bytes;
-use object_store::PutPayload;
 use object_store::multipart::MultipartStore;
+use object_store::path::Path;
+use object_store::{ObjectStoreExt as _, PutPayload};
 
 use super::r2_guard;
 use super::{OpenMultipartUpload, S3Files, StorageError};
 use crate::metrics::FilesOperation;
+
+/// How many times a completion is sent again after one that met no answer.
+const COMPLETION_RETRIES: u32 = 2;
 
 /// Uploads made part by part across requests. The object
 /// is not there until the upload is completed. Each step is measured here, with
@@ -102,18 +108,59 @@ impl S3Files {
     ) -> Result<(), StorageError> {
         self.part_lengths
             .validate_and_take(upload_id, parts.len(), explicit_sizes)?;
+        let length = explicit_sizes.map(|sizes| sizes.iter().sum::<u64>());
         let result = self
             .measure(FilesOperation::MultipartComplete, async {
                 let key = self.key(path)?;
-                self.watched(
-                    self.requests
-                        .complete_new(key.as_ref(), path, upload_id, &parts),
-                )
-                .await
+                self.watched(self.complete_new(&key, path, upload_id, &parts, length))
+                    .await
             })
             .await;
         self.record_result(&result);
         result
+    }
+
+    /// Completes the upload at `key` where no object is, sending the request again after
+    /// one that met no answer or a fault of the store's, as `object_store` sends its own
+    /// ([`COMPLETION_RETRIES`] times at most). An attempt that met no answer may have
+    /// completed it: a later one that finds an object there, or no upload, takes it for
+    /// the upload's if it is `length` bytes long.
+    async fn complete_new(
+        &self,
+        key: &Path,
+        path: &str,
+        upload_id: &str,
+        parts: &[String],
+        length: Option<u64>,
+    ) -> Result<(), StorageError> {
+        let mut unanswered = 0_u32;
+        loop {
+            let error = match self
+                .requests
+                .complete_new(key.as_ref(), path, upload_id, parts)
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            };
+            match error {
+                StorageError::AlreadyExists(_) | StorageError::NotFound(_) if unanswered > 0 => {
+                    return match self.store.head(key).await {
+                        Ok(meta) if length == Some(meta.size) => Ok(()),
+                        Ok(_) => Err(error),
+                        Err(head) => {
+                            tracing::warn!(%head, "an unanswered completion could not be read");
+                            Err(error)
+                        }
+                    };
+                }
+                StorageError::Io(_) if unanswered < COMPLETION_RETRIES => {
+                    unanswered += 1;
+                    tokio::time::sleep(Duration::from_millis(250 * u64::from(unanswered))).await;
+                }
+                error => return Err(error),
+            }
+        }
     }
 
     /// Aborts a multipart upload and discards its tracked part lengths.

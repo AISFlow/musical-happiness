@@ -21,6 +21,11 @@ fvoci-store = { path = "crates/store" }
 fvoci-webdav = { path = "crates/webdav" }
 
 anyhow = "1"
+# AWS Signature Version 4, AWS's own signer from the AWS SDK for Rust: SES's requests
+# and the URLs of uploads straight to the bucket. Signing alone, without the SDK's HTTP
+# client; `aws-credential-types` holds the key it signs with. License: Apache-2.0.
+aws-credential-types = "1"
+aws-sigv4 = { version = "1.7.0", default-features = false, features = ["sign-http", "http1"] }
 # AES-256-GCM, which seals the client secrets of the providers in the database. The
 # library rustls uses already, through tokio-rustls. License: ISC AND (Apache-2.0 OR ISC)
 # AND OpenSSL-style notices of the AWS-LC C library, as for rustls.

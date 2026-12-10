@@ -35,7 +35,7 @@ const MAX_ERROR_BODY_BYTES: usize = 200;
 
 /// The characters of a key written into the path of a URL as they are: those AWS's
 /// URI encoding leaves, and the slash between the segments (as `object_store` writes it).
-const KEY_IN_PATH: &AsciiSet = &NON_ALPHANUMERIC
+pub(super) const KEY_IN_PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
     .remove(b'_')

@@ -23,13 +23,15 @@ use self::requests::BucketRequests;
 use self::watched::{WatchedStream, WatchedWriter};
 use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
-use crate::config::S3Config;
+use crate::config::{PublicBucket, S3Config};
 use crate::metrics::{FilesBackend, FilesOperation, Metrics};
 
+pub use self::presign::{SIGNED_REQUEST_LIFETIME, SignedRequest};
 pub use self::r2_guard::validate_r2_part_sizes;
 pub use self::requests::OpenMultipartUpload;
 
 mod multipart;
+mod presign;
 mod r2_guard;
 mod requests;
 mod watched;
@@ -53,6 +55,10 @@ pub struct S3Files {
     part_lengths: PartLengthTracker,
     active_writes: ActiveWritePaths,
     requests: BucketRequests,
+    /// The bucket as a browser reaches it, for the uploads the server signs.
+    public: Option<PublicBucket>,
+    /// The region requests are signed for.
+    region: String,
 }
 
 impl S3Files {
@@ -131,6 +137,13 @@ impl S3Files {
         let multipart = Arc::new(store);
         let store: Arc<dyn ObjectStore> = Arc::<AmazonS3>::clone(&multipart);
         let prefix = config.key_prefix.trim_matches('/').to_owned();
+        let public = PublicBucket::parse(&config.public_url)
+            .map_err(|error| StorageError::Config(error.to_string()))?;
+        let region = if config.region.is_empty() {
+            "us-east-1".to_owned()
+        } else {
+            config.region.clone()
+        };
         let credentials = Some(Arc::clone(multipart.credentials()));
         let requests = BucketRequests::new(config, prefix.clone(), credentials)?;
         Ok(Self {
@@ -143,6 +156,8 @@ impl S3Files {
             part_lengths: PartLengthTracker::default(),
             active_writes: ActiveWritePaths::default(),
             requests,
+            public,
+            region,
         })
     }
 
