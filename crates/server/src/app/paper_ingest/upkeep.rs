@@ -25,12 +25,14 @@ const STALE_SCAN_INTERVAL: Duration = Duration::from_hours(1);
 const STALE_BATCH: i64 = 200;
 const MAX_STALE_BATCHES: usize = 50;
 
-/// What the upkeep of the papers holds: the turn of one sweep at a time, and whether the
-/// sweeps are left to [`tend`].
+/// What the upkeep of the papers holds: the turn of one sweep at a time, whether the
+/// sweeps are left to [`tend`], and whether what the plans kept out was queued again with
+/// the plans off.
 #[derive(Debug, Default)]
 pub(crate) struct Upkeep {
     pub(super) turn: tokio::sync::Mutex<()>,
     by_hand: AtomicBool,
+    pub(super) requeued_unbounded: AtomicBool,
 }
 
 impl App {

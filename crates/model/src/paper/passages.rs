@@ -7,8 +7,58 @@
 //! count is an upper estimate of what a subword tokenizer makes of the text: every Hangul,
 //! Han or kana character is a token, a run of other letters and digits is a token for
 //! every four of its characters (rounded up), and every other visible character is one.
-//! Splitting a run never raises the sum, so the count of a passage is the sum of the
-//! counts of the pieces it is made of.
+//! Splitting a run never lowers the sum, so the count of a passage is at most the sum of
+//! the counts of the pieces it is made of.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+/// What the pieces of a file's text in the library are, told by the file's bytes when it
+/// is read: the pages of a PDF, or the passages of a document that has no pages of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PieceKind {
+    /// A page of a PDF, numbered as the PDF numbers it.
+    Page,
+    /// A passage of a `.docx`, `.hwpx` or `.hwp` ([`split_passages`]), numbered from 1.
+    Passage,
+}
+
+impl PieceKind {
+    /// The kind as the database writes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Page => "page",
+            Self::Passage => "passage",
+        }
+    }
+}
+
+impl fmt::Display for PieceKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A word that names no kind of piece.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("no kind of piece is called {0:?} (page or passage)")]
+pub struct ParsePieceKindError(String);
+
+impl FromStr for PieceKind {
+    type Err = ParsePieceKindError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "page" => Ok(Self::Page),
+            "passage" => Ok(Self::Passage),
+            other => Err(ParsePieceKindError(other.to_owned())),
+        }
+    }
+}
 
 /// The most tokens one passage holds, by [`passage_tokens`].
 pub const PASSAGE_MAX_TOKENS: usize = 512;

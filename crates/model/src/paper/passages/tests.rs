@@ -78,7 +78,7 @@ fn nothing_but_whitespace_gives_no_passage() {
 }
 
 #[test]
-fn the_count_is_an_upper_estimate_that_cutting_never_raises() {
+fn the_count_is_an_upper_estimate_that_cutting_never_lowers() {
     assert_eq!(passage_tokens("한국어"), 3);
     assert_eq!(passage_tokens("attention"), 3);
     assert_eq!(passage_tokens("a, b."), 4);

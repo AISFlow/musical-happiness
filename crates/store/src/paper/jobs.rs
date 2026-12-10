@@ -4,6 +4,7 @@
 use fvoci_model::dav::is_finder_metadata_chatter;
 use fvoci_model::dav::library_item::ZoteroItemKey;
 use fvoci_model::new_id;
+use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{IngestStatus, SkipReason, is_os_junk_filename};
 
 use crate::Store;
@@ -94,6 +95,19 @@ pub struct NodeIngestInfo {
     pub skip_reason: Option<SkipReason>,
     /// Number of indexed pages (`0` if not yet extracted).
     pub page_count: u32,
+    /// What the pieces read are, once a file was read.
+    pub piece_kind: Option<PieceKind>,
+    /// Whether a bound cut the text kept.
+    pub truncated: bool,
+}
+
+/// What an extraction read: the kind of its pieces, and whether a bound cut its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadPieces {
+    /// Pages of a PDF or passages of an office document.
+    pub kind: PieceKind,
+    /// Whether a bound (of the text, of the passages or of the time) cut what was kept.
+    pub truncated: bool,
 }
 
 /// The extensions of the office documents whose text the library keeps in passages
@@ -193,6 +207,17 @@ pub(crate) async fn upsert_job_in_tx(
 /// Ends `sql` (an `UPDATE` of `library_ingest_jobs`) with the rows of `job` as it was
 /// claimed: the same etag, still `running`, and the same attempt. A worker whose lease ran
 /// out and whose job another claimed changes nothing.
+/// The kind of piece a row's `piece_kind` names, if any.
+pub(crate) fn decode_piece_kind(text: Option<String>) -> Result<Option<PieceKind>, StoreError> {
+    text.map(|kind| {
+        kind.parse().map_err(|_| StoreError::Corrupt {
+            column: "piece_kind",
+            reason: format!("unknown piece_kind {kind:?}"),
+        })
+    })
+    .transpose()
+}
+
 fn claimed(sql: &mut Sql, job: &ClaimedIngestJob) {
     sql.push_bind(" WHERE id = ", Id(&job.id))
         .push_bind(" AND node_etag = ", job.node_etag.as_str())
@@ -304,6 +329,7 @@ impl Store {
         &self,
         job: &ClaimedIngestJob,
         page_count: u32,
+        read: Option<ReadPieces>,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
             let now = scope.now_millis();
@@ -312,7 +338,15 @@ impl Store {
                  skip_reason = NULL, dead_letter_reason = NULL, page_count = ",
             );
             sql.bind(i64::from(page_count))
-                .push_bind(", updated_at = ", Time(now));
+                .push_bind(
+                    ", piece_kind = COALESCE(",
+                    Param::OptText(read.map(|read| read.kind.as_str().to_owned())),
+                )
+                .push_bind(
+                    ", piece_kind), truncated = COALESCE(",
+                    Param::OptBool(read.map(|read| read.truncated)),
+                )
+                .push_bind(", truncated), updated_at = ", Time(now));
             claimed(&mut sql, job);
             Ok(scope.execute(sql).await? > 0)
         })
@@ -320,7 +354,8 @@ impl Store {
     }
 
     /// Marks `job_id` as intentionally skipped with `reason` (`encrypted`, `scanned_no_text`,
-    /// `over_size`, `unsupported_format`, `os_junk`, `empty_file`, `not_a_pdf`).
+    /// `over_size`, `unsupported_format`, `os_junk`, `empty_file`, `not_a_pdf`,
+    /// `plan_limit`).
     ///
     /// # Errors
     ///
@@ -337,7 +372,8 @@ impl Store {
                  skip_reason = ",
             );
             sql.bind(reason.as_str()).push_bind(
-                ", dead_letter_reason = NULL, page_count = 0, updated_at = ",
+                ", dead_letter_reason = NULL, page_count = 0, piece_kind = NULL, \
+                 truncated = false, updated_at = ",
                 Time(now),
             );
             claimed(&mut sql, job);
@@ -386,8 +422,10 @@ impl Store {
     }
 
     /// Queues again every file of the handle's organization skipped for its plan
-    /// ([`SkipReason::PlanLimit`]): the plan changed, and the worker asks it again. Gives
-    /// back how many were queued.
+    /// ([`SkipReason::PlanLimit`]): the plan changed, and the worker asks it again. A file
+    /// being read now is queued again too, keeping its attempts: the worker may have asked
+    /// the plan before it changed, and the skip it writes then finds the job no longer its
+    /// own. Gives back how many were queued.
     ///
     /// # Errors
     ///
@@ -397,14 +435,16 @@ impl Store {
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "UPDATE library_ingest_jobs SET status = 'pending', skip_reason = NULL, \
-                 attempts = 0, leased_until = NULL, page_count = NULL, next_attempt_at = ",
+                 attempts = CASE WHEN status = 'running' THEN attempts ELSE 0 END, \
+                 leased_until = NULL, page_count = NULL, next_attempt_at = ",
             );
             sql.bind(Time(now))
                 .push_bind(", updated_at = ", Time(now))
                 .push_bind(
-                    " WHERE status = 'skipped' AND skip_reason = ",
+                    " WHERE status = 'running' OR (status = 'skipped' AND skip_reason = ",
                     SkipReason::PlanLimit.as_str(),
-                );
+                )
+                .push(")");
             scope.execute(sql).await
         })
         .await
@@ -421,8 +461,8 @@ impl Store {
     ) -> Result<NodeIngestInfo, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
-                "SELECT status, skip_reason, COALESCE(page_count, 0)::bigint \
-                 FROM library_ingest_jobs WHERE dav_node_id = ",
+                "SELECT status, skip_reason, COALESCE(page_count, 0)::bigint, piece_kind, \
+                 truncated FROM library_ingest_jobs WHERE dav_node_id = ",
             );
             sql.bind(Id(dav_node_id));
             let Some(row) = scope.fetch_optional(sql).await? else {
@@ -446,6 +486,8 @@ impl Store {
                 status,
                 skip_reason,
                 page_count,
+                piece_kind: decode_piece_kind(row.opt_text(3)?)?,
+                truncated: row.bool(4)?,
             })
         })
         .await

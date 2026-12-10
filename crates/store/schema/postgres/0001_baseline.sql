@@ -5256,6 +5256,10 @@ CREATE TABLE library_ingest_jobs (
     skip_reason text,
     dead_letter_reason text,
     page_count integer,
+    -- What the pieces read are, told by the file's bytes: the pages of a PDF, or the
+    -- passages of an office document; and whether a bound cut the text kept.
+    piece_kind text,
+    truncated boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     CONSTRAINT library_ingest_jobs_pkey PRIMARY KEY (org_id, id),
@@ -5275,6 +5279,8 @@ CREATE TABLE library_ingest_jobs (
         CHECK (dead_letter_reason IS NULL OR char_length(dead_letter_reason) <= 1000),
     CONSTRAINT library_ingest_jobs_page_count_check
         CHECK (page_count IS NULL OR page_count >= 0),
+    CONSTRAINT library_ingest_jobs_piece_kind_check
+        CHECK (piece_kind IS NULL OR piece_kind IN ('page', 'passage')),
     CONSTRAINT library_ingest_jobs_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT library_ingest_jobs_dav_node_org_fkey

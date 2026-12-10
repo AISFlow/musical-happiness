@@ -1,5 +1,8 @@
 //! Bounded UTF-8 text normalization and collection for extracted attachment content.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::{IsNormalized, UnicodeNormalization as _, is_nfc_quick};
 
@@ -32,6 +35,9 @@ pub(crate) struct TextCollector {
     limit: usize,
     gap: PendingGap,
     full: bool,
+    /// Set from another thread when the reading is to stop (past its deadline): every
+    /// reader's loop asks [`Self::is_full`] before its next record or event.
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl TextCollector {
@@ -43,7 +49,23 @@ impl TextCollector {
             limit,
             gap: PendingGap::None,
             full: limit == 0,
+            stop: None,
         }
+    }
+
+    /// The same collector, which says it is full once `stop` is set.
+    pub(crate) fn stopping_on(self, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            stop: Some(stop),
+            ..self
+        }
+    }
+
+    /// Whether the reading was told to stop.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::Relaxed))
     }
 
     /// Creates an empty collector capped at [`MAX_EXTRACTED_BYTES`].
@@ -51,9 +73,10 @@ impl TextCollector {
         Self::with_limit(MAX_EXTRACTED_BYTES)
     }
 
-    /// Whether no further non-whitespace characters can fit within the byte limit.
-    pub(crate) const fn is_full(&self) -> bool {
-        self.full
+    /// Whether no further non-whitespace characters can fit within the byte limit, or
+    /// the reading was told to stop.
+    pub(crate) fn is_full(&self) -> bool {
+        self.full || self.is_stopped()
     }
 
     /// Records a word-separating space unless a newline is already pending.

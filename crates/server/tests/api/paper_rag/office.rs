@@ -4,8 +4,12 @@
 //! seat), their passages gone with an overwrite, a move to another kind of name and a
 //! delete, and nothing of a diary's files ever queued.
 
+use fvoci_model::EntitlementMode;
+use fvoci_model::paper::passages::PieceKind;
 use fvoci_model::paper::{IngestStatus, SkipReason};
-use fvoci_server::file_text::fixtures::{build_simple_docx, build_simple_hwp, build_simple_hwpx};
+use fvoci_server::file_text::fixtures::{
+    build_encrypted_docx_cfb, build_simple_docx, build_simple_hwp, build_simple_hwpx,
+};
 use fvoci_store::paper::NodeIngestInfo;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -100,6 +104,8 @@ async fn office_documents_are_read_by_their_bytes_into_searchable_passages() {
         ("안건.hwp", build_simple_hwp(&[decomposed])),
         ("disguised.pdf", build_simple_hwp(&["위장한 한글 문서"])),
         ("old.docx", word97),
+        ("pictures.docx", build_simple_docx(&[])),
+        ("locked.docx", build_encrypted_docx_cfb()),
     ];
     let nodes = put_and_settle(&ts, &token, (&org_id, &alice), &files).await;
 
@@ -107,6 +113,20 @@ async fn office_documents_are_read_by_their_bytes_into_searchable_passages() {
         let read = info(&ts, &org_id, node).await;
         assert_eq!(read.status, IngestStatus::Done, "{node}: {read:?}");
         assert!(read.page_count >= 1);
+        assert_eq!(
+            read.piece_kind,
+            Some(PieceKind::Passage),
+            "by its bytes: {read:?}"
+        );
+        assert!(!read.truncated);
+    }
+    for (node, reason) in [
+        (&nodes[5], SkipReason::ScannedNoText),
+        (&nodes[6], SkipReason::Encrypted),
+    ] {
+        let read = info(&ts, &org_id, node).await;
+        assert_eq!(read.status, IngestStatus::Skipped, "{read:?}");
+        assert_eq!(read.skip_reason, Some(reason));
     }
     assert!(
         info(&ts, &org_id, &nodes[0]).await.page_count > 1,
@@ -121,6 +141,10 @@ async fn office_documents_are_read_by_their_bytes_into_searchable_passages() {
         assert_eq!(found.len(), 1, "{query}: {found:?}");
         let snippet = found[0]["snippet"].as_str().expect("snippet");
         assert!(!snippet.contains('\u{1100}'), "snippets are NFC: {snippet}");
+        assert_eq!(
+            found[0]["pieceKind"], "passage",
+            "{query}: told by the bytes"
+        );
     }
     ts.teardown().await;
 }
@@ -227,6 +251,39 @@ async fn hangul_documents_are_read_on_every_plan_with_the_entitlements_off() {
         info(&ts, &org_id, &nodes[0]).await.status,
         IngestStatus::Done
     );
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn what_the_plans_kept_out_is_read_once_the_plans_are_off() {
+    let ts = Setup::native()
+        .configure(crate::plans::on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (alice, org_id) = resolve_test_org_id(&ts).await;
+    let token = dav_token(&ts, &org_id).await;
+    // Past the office text bound, and packing too little to be taken for a ZIP bomb.
+    let long: String = (0..200_000).map(|i| format!("문단 {i} ")).collect();
+    let files = [
+        ("kept.hwp", build_simple_hwp(&["회의록 초안"])),
+        ("long.hwpx", build_simple_hwpx(&[long.as_str()])),
+    ];
+    let nodes = put_and_settle(&ts, &token, (&org_id, &alice), &files).await;
+    for node in &nodes {
+        let read = info(&ts, &org_id, node).await;
+        assert_eq!(read.skip_reason, Some(SkipReason::PlanLimit), "{read:?}");
+    }
+
+    // The server started again with `entitlements = off`: no grant comes.
+    ts.app.store().set_entitlement_mode(EntitlementMode::Off);
+    drain_dav_nodes(&ts, &org_id, &nodes).await;
+    let kept = info(&ts, &org_id, &nodes[0]).await;
+    assert_eq!(kept.status, IngestStatus::Done, "{kept:?}");
+    let long = info(&ts, &org_id, &nodes[1]).await;
+    assert_eq!(long.status, IngestStatus::Done, "{long:?}");
+    assert!(long.truncated, "a cut is recorded: {long:?}");
     ts.teardown().await;
 }
 
