@@ -199,6 +199,22 @@ describe('an upload the server has no room for', () => {
     expect(tries).toBe(3);
   });
 
+  it('a wait for room ends at once when the upload is given up', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    const stop = new AbortController();
+    const given = new Error('given up');
+    const sent = whenThereIsRoom(() => {
+      tries += 1;
+      return Promise.reject(new BackendError(429, { reason: 'too_many_uploads', retryAfter: 20 }));
+    }, stop.signal).catch((caught: unknown) => caught);
+    await vi.advanceTimersByTimeAsync(1_000);
+    stop.abort(given);
+    await expect(sent).resolves.toBe(given);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(tries).toBe(1);
+  });
+
   it('a refusal other than for room fails at once', async () => {
     const refusal = new BackendError(413, { reason: 'file_too_large' });
     let tries = 0;
