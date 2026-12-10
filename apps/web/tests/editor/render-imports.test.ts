@@ -135,15 +135,20 @@ describe('what the read-only view is made of', () => {
     );
   });
 
-  it('draws with nothing but the list, the validator, the address of files, the width of the numbers of a code block, the names of the kinds of callout and the places of a board view and of a transclusion', () => {
+  it('draws with nothing but the list, the validator, the address of files, the width of the numbers of a code block, the names of the kinds of callout, a bookmark card and the places of a board view and of a transclusion', () => {
     expect(graphOf('src/lib/editor/render.ts')).toEqual({
       files: [
         // Where the device keeps whether a code block's lines are numbered (code-lines.ts).
         'src/lib/device-storage.ts',
+        // Declarative `/button` schema & read-only placeholder.
+        'src/lib/editor/action-button-read.ts',
+        'src/lib/editor/action-button-schema.ts',
         // A callout's icon, and the name of its kind that the icon is read as.
         'src/lib/editor/block-icons.ts',
         // The place of a board view, drawn into by the app.
         'src/lib/editor/board-view-read.ts',
+        // A bookmark card, drawn as text, without the editor.
+        'src/lib/editor/bookmark-card-draw.ts',
         'src/lib/editor/callout-tones.ts',
         'src/lib/editor/code-lines.ts',
         'src/lib/editor/drawing.ts',
@@ -156,6 +161,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
         'src/lib/editor/stored-form.ts',
+        // The place of a synced block, drawn into by the app.
+        'src/lib/editor/synced-block-read.ts',
         'src/lib/editor/table-grid.ts',
         // The place of a transclusion, drawn into by the app.
         'src/lib/editor/transclusion-read.ts',
@@ -171,9 +178,12 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/BodyView.svelte',
         // An image opened larger (image-zoom.ts finds what is pressed), and its close button's icon.
         'src/lib/editor/ImageLightbox.svelte',
+        'src/lib/editor/action-button-read.ts',
+        'src/lib/editor/action-button-schema.ts',
         'src/lib/editor/block-icons.ts',
         'src/lib/editor/board-view-read.ts',
         'src/lib/editor/board-view.css',
+        'src/lib/editor/bookmark-card-draw.ts',
         'src/lib/editor/callout-tones.ts',
         // What draws a code block's bar, colours and line numbers, fetched when there is one.
         'src/lib/editor/code-block.css',
@@ -187,6 +197,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/code-paint.ts',
         'src/lib/editor/code-tokens.ts',
         'src/lib/editor/code-view.ts',
+        // Rows of columns, side by side where the page is wide enough.
+        'src/lib/editor/column-layout.css',
         'src/lib/editor/diagram-kind.ts',
         'src/lib/editor/diagram.ts',
         'src/lib/editor/drawing.ts',
@@ -209,6 +221,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
         'src/lib/editor/stored-form.ts',
+        'src/lib/editor/synced-block-read.ts',
         'src/lib/editor/table-grid.ts',
         // What a finger's press on a file's name does in a body being written; nothing it imports.
         'src/lib/editor/touch-press.ts',

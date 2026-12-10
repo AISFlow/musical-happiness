@@ -119,6 +119,14 @@ export const UNIT_WORDS: BodyWords = {
   lostFormula: m.course_body_lost_formula,
 };
 
+/** The words of a body by whose it is: a card's, a wiki's page's, a diary's entry's or a unit's. */
+export const WORDS_OF: Record<'card' | 'page' | 'entry' | 'unit', BodyWords> = {
+  card: CARD_WORDS,
+  page: PAGE_WORDS,
+  entry: ENTRY_WORDS,
+  unit: UNIT_WORDS,
+};
+
 /** How long joining or receiving lasts before it is said, in milliseconds. */
 export const LATE_NOTE = 1000;
 

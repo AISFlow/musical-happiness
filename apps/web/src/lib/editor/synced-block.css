@@ -1,0 +1,15 @@
+/*
+ * The frame of a bi-directional synced block in the editor (synced-block.ts).
+ */
+.ProseMirror .doc-synced-block {
+  padding: 0.125rem;
+  border-radius: var(--radius-lg);
+  cursor: grab;
+}
+.ProseMirror .doc-synced-block.ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ProseMirror .doc-synced-block-place {
+  cursor: auto;
+}

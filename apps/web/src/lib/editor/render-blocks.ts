@@ -12,6 +12,7 @@
  * own (the chevron's button, the tones to choose from).
  */
 import { toneIcon } from './block-icons.ts';
+import { drawBookmarkCard } from './bookmark-card-draw.ts';
 import { toneName, toneOf } from './callout-tones.ts';
 import type { DocNode } from './schema.ts';
 
@@ -55,7 +56,26 @@ function drawCallout(page: Document, node: DocNode, draw: DrawPart): HTMLElement
   return callout;
 }
 
-/** A toggle or a callout, or nothing for another node or a toggle without its parts. */
+function drawColumns(
+  page: Document,
+  node: DocNode,
+  childrenOf: (node: DocNode) => DocNode[],
+  draw: DrawPart,
+): HTMLElement | undefined {
+  const items = childrenOf(node).filter((child) => child.type === 'columnItem');
+  if (items.length < 2 || items.length > 3) return undefined;
+  const list = marked(page.createElement('div'), 'doc-column-list', 'data-column-list');
+  list.setAttribute('data-columns', String(items.length));
+  const grid = page.createElement('div');
+  grid.className = 'doc-column-grid';
+  for (const item of items) {
+    grid.append(marked(draw('div', item, false), 'doc-column-item', 'data-column-item'));
+  }
+  list.append(grid);
+  return list;
+}
+
+/** A toggle, callout, multi-column row, or bookmark card drawn for reading. */
 export function drawBlock(
   page: Document,
   node: DocNode,
@@ -64,5 +84,7 @@ export function drawBlock(
 ): HTMLElement | undefined {
   if (node.type === 'details') return drawDetails(page, node, childrenOf, draw);
   if (node.type === 'callout') return drawCallout(page, node, draw);
+  if (node.type === 'columnList') return drawColumns(page, node, childrenOf, draw);
+  if (node.type === 'bookmarkCard') return drawBookmarkCard(page, node);
   return undefined;
 }

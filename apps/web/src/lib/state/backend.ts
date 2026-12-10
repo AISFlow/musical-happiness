@@ -72,6 +72,7 @@ import type { PublicSite } from './public-site.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
 import type { OfBodies } from './references.ts';
 import type { SpreadsheetImportsOfBackend } from './spreadsheet-import-types.ts';
+import type { SyncedBlocksOfBackend } from './synced-block-types.ts';
 import type { TimeOfBackend } from './time-types.ts';
 import type { AssistantOfBackend } from './assistant.ts';
 import type { TrashReads } from './trash-reads.ts';
@@ -82,6 +83,7 @@ import type { BookingsOfBackend } from './booking-types.ts';
 import type { ComputedOfBackend } from './computed-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { StarterTemplatesOfBackend, WikiRevisionsOfBackend } from './wiki-revisions-types.ts';
+import type { PageAppearancesOfBackend } from './appearance-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
 import type { UserOrganization, WorkspaceEntry, WorkspaceInfo } from './workspace-types.ts';
 
@@ -117,6 +119,7 @@ export {
 export type * from './import-types.ts';
 export type * from './migration-types.ts';
 export type * from './spreadsheet-import-types.ts';
+export type * from './synced-block-types.ts';
 export * from './problems.ts';
 
 /**
@@ -174,6 +177,8 @@ export interface Backend
     StarterTemplatesOfBackend,
     InlineCommentsOfBackend,
     MigrationsOfBackend,
+    PageAppearancesOfBackend,
+    SyncedBlocksOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;

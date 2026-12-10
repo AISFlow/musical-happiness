@@ -49,13 +49,15 @@ pub(super) async fn hear_what_answers_a_block(
     contract_check.hear(socket, "inlineThreadsChanged").await;
 }
 
-/// Hears the configuration, notification and person broadcasts on `socket`.
+/// Hears the configuration, notification, person, and synced-block broadcasts on `socket`.
 pub(super) async fn hear_the_account_changes(
     th: &TestServer,
     socket: &mut Socket,
     contract_check: &mut ContractCheck<'_>,
     user_id: &str,
+    board_id: &str,
 ) {
+    use fvoci_server::realtime::SyncedBlockChange::Updated;
     let ws = th.app.ws();
     ws.broadcast_config_change(&th.app.client_config()).await;
     contract_check.hear(socket, "clientConfigChanged").await;
@@ -71,6 +73,10 @@ pub(super) async fn hear_the_account_changes(
     contract_check.hear(socket, "favoritesChanged").await;
     ws.broadcast_person_change(ROOT_WORKSPACE_ID, user_id).await;
     contract_check.hear(socket, "userChanged").await;
+    let sb = fvoci_model::new_id();
+    ws.broadcast_synced_block_change(ROOT_WORKSPACE_ID, board_id, &sb, 2, Updated)
+        .await;
+    contract_check.hear(socket, "syncedBlockChanged").await;
 }
 
 /// Hears what the server answers the connection itself: its presence on the board

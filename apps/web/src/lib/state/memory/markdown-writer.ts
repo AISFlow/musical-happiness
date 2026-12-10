@@ -104,6 +104,12 @@ function block(node: DocNode): string {
         heading !== '' && heading.trim() === heading && !/[[\]|\\\r\n]/.test(heading);
       return showHeading ? `![[${id}#${heading}]]` : `![[${id}]]`;
     }
+    case 'columnList': {
+      const cols = (node.content ?? []).map((col) => blocks(col.content ?? []));
+      return `:::columns\n\n${cols.join('\n\n:::column\n\n')}\n\n:::`;
+    }
+    case 'bookmarkCard':
+      return `[${escaped(attr(node, 'title'))}](<${attr(node, 'url')}>)`;
     default:
       return node.content?.some((child) => child.type === 'text')
         ? inline(node)
