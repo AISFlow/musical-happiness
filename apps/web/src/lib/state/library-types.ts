@@ -125,9 +125,21 @@ export interface PaperSearchHit {
   canOpenFile: boolean;
 }
 
+/** What became of a search's vectors: `on`, or why it went by its words alone. */
+export type VectorsUsed =
+  | 'on'
+  | 'vectors_off'
+  | 'indexing'
+  | 'busy'
+  | 'breaker_open'
+  | 'timeout'
+  | 'rate_limited'
+  | 'provider_failed';
+
 export interface PaperSearchResponse {
   hits: PaperSearchHit[];
   queryCut: boolean;
+  vectors?: VectorsUsed | null;
 }
 
 export interface PaperPageView {
