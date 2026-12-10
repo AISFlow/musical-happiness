@@ -35,7 +35,9 @@
 
   const me = Symbol('citation previews');
   /** Where the reader first meant a citation since this set began to draw. */
-  let woken = $state.raw<{ at: PointAt | undefined } | undefined>(undefined);
+  let woken = $state.raw<{ at: PointAt | undefined; citation?: HTMLElement } | undefined>(
+    undefined,
+  );
 
   const draws = $derived(setUp[0] === me && !isSharedRoute(router.route));
 
@@ -48,8 +50,8 @@
 
   $effect(() => {
     if (!draws || !workspace.backend.library) return;
-    const stop = watchCitationIntent(document.body, (at) => {
-      woken = { at };
+    const stop = watchCitationIntent(document.body, (at, citation) => {
+      woken = { at, citation };
       hostChunk.load();
     });
     return () => {
@@ -71,6 +73,7 @@
     {workspace}
     loadApi={workspace.backend.library}
     initial={woken.at}
+    initialCitation={woken.citation}
     onOpenLibrary={openLibrary}
   />
 {/if}

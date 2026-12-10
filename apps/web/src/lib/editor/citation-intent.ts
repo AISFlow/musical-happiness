@@ -6,6 +6,8 @@
  * citation cost none of its bytes; the host reads the text the same way.
  * Code, formulas and references are no text a citation is written in.
  */
+import { CITATION_ATTRIBUTE } from './citations.ts';
+
 /**
  * How long the pointer or the caret rests before a citation is meant: a reference's
  * preview waits as long (reference-preview.ts `INTENT_MS`, which a test holds equal).
@@ -87,14 +89,25 @@ export function mayCite(point: TextPoint | undefined): point is TextPoint {
   return point?.node.data.includes('[@') ?? false;
 }
 
+/** The keys that open the preview of a citation drawn as a button (citation-keys.ts). */
+export const OPENING_KEYS: readonly string[] = ['Enter', ' ', 'ArrowDown'];
+
+/** The citation drawn as a button that a plain opening key was pressed on, if any. */
+export function openedCitation(event: KeyboardEvent): HTMLElement | undefined {
+  const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+  if (event.isComposing || !plain || !OPENING_KEYS.includes(event.key)) return undefined;
+  if (!(event.target instanceof Element)) return undefined;
+  return event.target.closest<HTMLElement>(`[${CITATION_ATTRIBUTE}]`) ?? undefined;
+}
+
 /**
  * Calls `wake` once, the first time the reader means what may be a citation under
- * `root`: with the point the pointer rests at, or none for the caret. Gives back
- * what stops it.
+ * `root`: with the point the pointer rests at, none for the caret, or the citation an
+ * opening key was pressed on, whose preview opens at once. Gives back what stops it.
  */
 export function watchCitationIntent(
   root: HTMLElement,
-  wake: (at: PointAt | undefined) => void,
+  wake: (at: PointAt | undefined, citation?: HTMLElement) => void,
 ): () => void {
   const doc = root.ownerDocument;
   const view = doc.defaultView;
@@ -104,13 +117,14 @@ export function watchCitationIntent(
   const stop = (): void => {
     clearTimeout(waiting);
     root.removeEventListener('pointermove', moved);
+    root.removeEventListener('keydown', keyed);
     doc.removeEventListener('selectionchange', selected);
   };
-  const wakeOnce = (at: PointAt | undefined): void => {
+  const wakeOnce = (at: PointAt | undefined, citation?: HTMLElement): void => {
     if (woken) return;
     woken = true;
     stop();
-    wake(at);
+    wake(at, citation);
   };
   function moved(event: PointerEvent): void {
     if (event.pointerType === 'touch' || !view || !previewsHere(view)) return;
@@ -126,7 +140,14 @@ export function watchCitationIntent(
       if (mayCite(caretText(doc))) wakeOnce(undefined);
     }, INTENT_MS);
   }
+  function keyed(event: KeyboardEvent): void {
+    const citation = openedCitation(event);
+    if (!citation) return;
+    event.preventDefault();
+    wakeOnce(undefined, citation);
+  }
   root.addEventListener('pointermove', moved, { passive: true });
+  root.addEventListener('keydown', keyed);
   doc.addEventListener('selectionchange', selected);
   return stop;
 }

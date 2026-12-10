@@ -17,10 +17,11 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
 
-  import { CITATION_ATTRIBUTE, citationAt, type CitationGroup } from '$lib/editor/citations.ts';
+  import { citationAt, type CitationGroup } from '$lib/editor/citations.ts';
   import {
     caretText,
     INTENT_MS,
+    openedCitation,
     textAtPoint,
     type PointAt,
     type TextPoint,
@@ -36,11 +37,13 @@
     loadApi: () => Promise<LibraryApi>;
     /** Where the pointer rested when the reader first meant a citation; none for the caret. */
     initial?: PointAt | undefined;
+    /** The citation an opening key was pressed on before the previews were fetched. */
+    initialCitation?: HTMLElement | undefined;
     /** Opens the library of the workspace, which opens the paper asked for. */
     onOpenLibrary: () => void;
   }
 
-  let { workspace, loadApi, initial, onOpenLibrary }: Props = $props();
+  let { workspace, loadApi, initial, initialCitation, onOpenLibrary }: Props = $props();
 
   const POPOVER_ID = 'citation-preview';
   /** How long what was read is shown again without reading it, in milliseconds. */
@@ -182,13 +185,22 @@
       const items = keys.map((key) => byFold.get(key.toLowerCase()) ?? null);
       keep(cacheKey, items);
       shown = { ...now, cited: citedOf(items), status: 'ready' };
+      // Moved in while it loaded: onto its first button now that it has one.
+      if (document.activeElement?.id === POPOVER_ID) void focusInside();
     } catch {
       const now = current();
       if (mine === turn && !stop.signal.aborted && now) shown = { ...now, status: 'failed' };
     }
   }
 
-  /** Moves the focus into the preview: onto its first button, or the preview while it loads. */
+  /** Focuses the preview's first button, or the preview while it loads. */
+  async function focusInside(): Promise<void> {
+    await tick();
+    const node = document.getElementById(POPOVER_ID);
+    (node?.querySelector<HTMLElement>('button') ?? node)?.focus();
+  }
+
+  /** Moves the focus into the preview, and keeps where it was to give it back. */
   async function enter(): Promise<void> {
     const active = document.activeElement;
     const selection = document.getSelection();
@@ -196,9 +208,16 @@
       const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
       back = { element: active, range };
     }
-    await tick();
-    const node = document.getElementById(POPOVER_ID);
-    (node?.querySelector<HTMLElement>('button') ?? node)?.focus();
+    await focusInside();
+  }
+
+  /** Opens the preview of a citation drawn as a button, and moves the focus into it. */
+  function openFrom(button: Element): boolean {
+    const text = textOf(button);
+    if (!text) return false;
+    void show({ node: text, offset: 0 }, 'keyboard');
+    void enter();
+    return true;
   }
 
   function rested(at: PointAt): void {
@@ -256,14 +275,10 @@
       close();
       return;
     }
-    const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
-    const button = target?.closest(`[${CITATION_ATTRIBUTE}]`);
-    const text = button && textOf(button);
-    if (text && plain && ['Enter', ' ', 'ArrowDown'].includes(event.key)) {
+    const button = openedCitation(event);
+    if (button && !target?.closest(`#${POPOVER_ID}`) && openFrom(button)) {
       event.preventDefault();
       event.stopPropagation();
-      void show({ node: text, offset: 0 }, 'keyboard');
-      void enter();
       return;
     }
     const alone = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
@@ -302,8 +317,9 @@
   });
 
   onMount(() => {
-    // The point or the caret that woke the previews is read at once.
-    if (initial) rested(initial);
+    // The key, the point or the caret that woke the previews is read at once.
+    if (initialCitation?.isConnected) openFrom(initialCitation);
+    else if (initial) rested(initial);
     else selected();
     return () => {
       clearTimeout(waiting);
