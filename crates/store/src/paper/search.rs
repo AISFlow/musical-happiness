@@ -26,8 +26,8 @@ use crate::db::{Id, Row, Scope};
 use crate::error::StoreError;
 
 /// The letters or digits in a row a substring search needs: the `gin_trgm_ops` index has
-/// a trigram of no fewer, and without one pg_trgm reads the organization's whole index.
-/// The helpers refuse the same (`[[:alnum:]]{3}`).
+/// a trigram of no fewer, and without one `pg_trgm` reads the organization's whole
+/// index. The helpers refuse the same (`[[:alnum:]]{3}`).
 const TRGM_MIN_QUERY_CHARS: usize = 3;
 
 /// The most characters of what was typed that a substring search (`ILIKE`, and the
