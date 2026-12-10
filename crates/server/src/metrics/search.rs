@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use fvoci_model::search::embedding::VectorsUsed;
 use prometheus::{HistogramOpts, HistogramVec, IntCounter, IntCounterVec, Opts, Registry};
 
 use super::{Metrics, PREFIX};
@@ -55,16 +54,17 @@ pub(super) struct SearchMetrics {
     vectors: IntCounterVec,
 }
 
-/// Every word a search says of its vectors.
-const VECTORS_USED: [VectorsUsed; 8] = [
-    VectorsUsed::On,
-    VectorsUsed::VectorsOff,
-    VectorsUsed::Indexing,
-    VectorsUsed::Busy,
-    VectorsUsed::BreakerOpen,
-    VectorsUsed::Timeout,
-    VectorsUsed::RateLimited,
-    VectorsUsed::ProviderFailed,
+/// Every word a search says of its vectors, as the search says it (`VectorsUsed`): the
+/// values of the label `used`, each counted from zero.
+pub(crate) const VECTORS_USED: [&str; 8] = [
+    "on",
+    "vectors_off",
+    "indexing",
+    "busy",
+    "breaker_open",
+    "timeout",
+    "rate_limited",
+    "provider_failed",
 ];
 
 impl SearchMetrics {
@@ -119,7 +119,7 @@ impl SearchMetrics {
         )?;
         registry.register(Box::new(vectors.clone()))?;
         for used in VECTORS_USED {
-            vectors.with_label_values(&[used.as_str()]).reset();
+            vectors.with_label_values(&[used]).reset();
         }
         for outcome in SearchAsked::ALL {
             asked.with_label_values(&[outcome.as_str()]).reset();
@@ -170,13 +170,10 @@ impl Metrics {
         }
     }
 
-    /// Counts a search whose vectors were `used` so.
-    pub(crate) fn search_vectors(&self, used: VectorsUsed) {
+    /// Counts a search whose vectors were `used` so: one of [`VECTORS_USED`].
+    pub(crate) fn search_vectors(&self, used: &'static str) {
         if let Some(kept) = &self.kept {
-            kept.search
-                .vectors
-                .with_label_values(&[used.as_str()])
-                .inc();
+            kept.search.vectors.with_label_values(&[used]).inc();
         }
     }
 }

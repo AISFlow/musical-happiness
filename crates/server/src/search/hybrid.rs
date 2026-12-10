@@ -169,7 +169,7 @@ impl App {
         };
         let (words, (near, used)) = tokio::join!(self.papers_in_turn(asked.clone(), by), near);
         let words = words?;
-        self.metrics().search_vectors(used);
+        self.metrics().search_vectors(used.as_str());
         let mut hits = fuse(
             vec![words.hits, near],
             |page| {
@@ -188,7 +188,7 @@ impl App {
 
     /// Counts the search's vectors as `used`, with what they found.
     fn vectors_were(&self, lists: Vec<Vec<SearchHit>>, used: VectorsUsed) -> VectorLists {
-        self.metrics().search_vectors(used);
+        self.metrics().search_vectors(used.as_str());
         VectorLists {
             lists,
             used: Some(used),
