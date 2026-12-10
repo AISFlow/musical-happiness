@@ -8,6 +8,7 @@ mod cite;
 mod fixtures;
 mod office;
 mod review_fixes;
+mod similar;
 mod workspace_search;
 
 use encoding_rs::EUC_KR;

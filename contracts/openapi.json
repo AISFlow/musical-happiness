@@ -23544,6 +23544,27 @@
         ],
         "type": "object"
       },
+      "SimilarPapers": {
+        "description": "The papers most like one, by the vectors their pages already have.",
+        "properties": {
+          "hits": {
+            "description": "Up to five papers, the likest first, each at its likest page.",
+            "items": {
+              "$ref": "#/components/schemas/PaperSearchHit"
+            },
+            "type": "array"
+          },
+          "vectors": {
+            "$ref": "#/components/schemas/VectorsUsed",
+            "description": "Whether vectors answered: `vectors_off` where the organization has none."
+          }
+        },
+        "required": [
+          "hits",
+          "vectors"
+        ],
+        "type": "object"
+      },
       "SkipReason": {
         "description": "Recorded reason a document was skipped during extraction (no OCR).",
         "enum": [
@@ -59321,6 +59342,85 @@
           }
         },
         "summary": "Search visible library papers and indexed pages",
+        "tags": [
+          "library"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/similar": {
+      "get": {
+        "description": "Up to five papers the caller reads in the workspace (their own, and those shared with\nit), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the\nvectors already made of their pages, so the asking sends nothing to a provider. Only\nthe vectors of the organization's active model are read; where it makes none, or its\nmodel is being changed, `hits` is empty and `vectors` says why (`vectors_off`,\n`indexing`). An item the caller does not read is 404; a file they do not read has\nnone like it. The asking is one of the caller's searches: their allowance (429,\n`Retry-After`), a turn of the server's searches of the database, and three seconds\n(503 with the reason `search_unavailable`).",
+        "operationId": "listSimilarLibraryPapers",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "8-character uppercase Zotero item key.",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Owning member user UUID when disambiguating shared library items.",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "in": "query",
+            "name": "libraryId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "WebDAV resource UUID backing a library document.",
+            "in": "query",
+            "name": "davNodeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarPapers"
+                }
+              }
+            },
+            "description": "The papers likest it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Papers like one in the library",
         "tags": [
           "library"
         ]

@@ -20,6 +20,7 @@ import type {
   PaperVisibilityKind,
   PieceKind,
   RekeyedItem,
+  SimilarPapers,
 } from './library-types.ts';
 import { isBackendError } from './problems.ts';
 
@@ -205,6 +206,16 @@ export class LibraryStore {
       const { davNodeId, title, pieceKind } = hit;
       await this.openSelection({ kind: 'file', davNodeId, title, pieceKind }, page);
     }
+  }
+
+  /** The papers likest `ref`, by the vectors already made of their pages. */
+  async similarTo(ref: SelectedPaperRef, signal: AbortSignal): Promise<SimilarPapers> {
+    const api = await this.#loadApi();
+    const asked =
+      ref.kind === 'item'
+        ? { ownerId: ref.ownerId, libraryId: ref.libraryId, itemKey: ref.itemKey }
+        : { davNodeId: ref.davNodeId };
+    return api.similarPapers(this.workspaceId, asked, signal);
   }
 
   async openSelection(ref: SelectedPaperRef, initialPage = 1): Promise<void> {

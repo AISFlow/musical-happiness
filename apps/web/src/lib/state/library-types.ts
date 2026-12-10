@@ -142,6 +142,15 @@ export interface PaperSearchResponse {
   vectors?: VectorsUsed | null;
 }
 
+/**
+ * The papers likest one (`GET /library/similar`), by the vectors already made of their
+ * pages: none where `vectors` is not `on`.
+ */
+export interface SimilarPapers {
+  hits: PaperSearchHit[];
+  vectors: VectorsUsed;
+}
+
 export interface PaperPageView {
   pageNumber: number;
   text: string;
@@ -302,6 +311,16 @@ export interface LibraryApi {
     },
     signal?: AbortSignal,
   ): Promise<PaperBacklinksResponse>;
+  similarPapers(
+    workspaceId: string,
+    query: {
+      ownerId?: string | undefined;
+      libraryId?: string | undefined;
+      itemKey?: string | undefined;
+      davNodeId?: string | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<SimilarPapers>;
   listCardCitations(
     workspaceId: string,
     cardId: string,

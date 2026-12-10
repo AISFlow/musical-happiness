@@ -11,6 +11,9 @@
    * that another chunk holds too would be named beside the page in the shell.
    */
   const citationCopyChunk = new LazyChunk(() => import('./CitationCopy.svelte'));
+
+  /** "Similar papers in library", fetched apart once a paper with a file is open. */
+  const similarPapersChunk = new LazyChunk(() => import('./SimilarPapers.svelte'));
 </script>
 
 <script lang="ts">
@@ -57,6 +60,17 @@
   );
   $effect(() => {
     if (item?.citekey) citationCopyChunk.load();
+  });
+  /** The open paper, where it has a file to be like others: a space of a person has none. */
+  const similarOf = $derived(
+    store.selected &&
+      (store.selected.kind === 'file' || store.selected.davNodeId) &&
+      !isOwnSpace(workspace.info)
+      ? store.selected
+      : undefined,
+  );
+  $effect(() => {
+    if (similarOf) similarPapersChunk.load();
   });
 
   /** The citation the browser last refused to copy: said until one is copied, for it alone. */
@@ -368,6 +382,11 @@
             </Button>
           </div>
         </form>
+      {/if}
+
+      {#if similarOf && similarPapersChunk.value}
+        {@const SimilarPapers = similarPapersChunk.value}
+        <SimilarPapers {store} paper={similarOf} />
       {/if}
 
       <div class="flex flex-col gap-2" data-testid="library-backlinks-section">

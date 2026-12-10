@@ -357,6 +357,7 @@ pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/library/search?q=secret", "searchLibraryPapers"),
     ("GET", "/library/pages", "readLibraryPages"),
+    ("GET", "/library/similar", "listSimilarLibraryPapers"),
     ("GET", "/library/files/{davNodeId}", "downloadLibraryFile"),
     (
         "POST",

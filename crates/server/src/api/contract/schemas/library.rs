@@ -55,6 +55,7 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ),
     ("PaperSearchResponse", Members::AllBut(&["vectors"])),
     ("VectorsUsed", Members::AsWritten),
+    ("SimilarPapers", Members::All),
     ("PaperPageView", Members::All),
     (
         "PaperPagesResponse",

@@ -22,12 +22,13 @@ use std::time::Instant;
 use fvoci_model::SearchHit;
 use fvoci_model::paper::{PaperScope, PaperSearchHit, PaperSearchResponse};
 use fvoci_model::search::embedding::{Embedding, ModelId, VectorsUsed, query_text};
-use fvoci_store::embeddings::{VectorFound, VectorQuery};
+use fvoci_store::embeddings::{EmbeddingOrg, VectorFound, VectorQuery};
 use fvoci_store::paper::PaperSearchInput;
 use fvoci_store::{StoreError, TextSearch};
 
 use super::PapersAsked;
 use super::database::words;
+use super::embed::Route;
 use super::find::{Asked, Check, found_hit};
 use super::fuse::{RRF_K, fuse};
 use super::papers::{pages_asked, paper_hits};
@@ -62,6 +63,14 @@ pub(super) struct Near<'a> {
     pub(super) theirs: &'a HashSet<String>,
     /// Whether the search is of a card's number or key: no vector is asked.
     pub(super) by_number: bool,
+}
+
+/// What the vectors of an organization are read by: its route, and the model of its
+/// vectors, the same as its route's.
+pub(super) struct ActiveRoute {
+    org: EmbeddingOrg,
+    route: Route,
+    pub(super) model: ModelId,
 }
 
 /// A query's vector, owned: a search of the database is asked in a task of its own.
@@ -186,9 +195,9 @@ impl App {
         }
     }
 
-    /// The vector of `text` by the organization's active model, by `by`; or why there
-    /// is none.
-    async fn query_vector(&self, text: &str, by: Instant) -> Result<QueryVector, VectorsUsed> {
+    /// The organization's route and the model of its vectors, read by `by`: or why its
+    /// vectors are not to be read (none made, or of a model other than its route's).
+    pub(super) async fn active_route(&self, by: Instant) -> Result<ActiveRoute, VectorsUsed> {
         let read = async {
             let org = self.store().embedding_org().await?;
             let route = self.embedding_route(&org).await?;
@@ -202,22 +211,24 @@ impl App {
             }
             Err(_) => return Err(VectorsUsed::Timeout),
         };
-        let Some(model) = route.model() else {
-            return Err(VectorsUsed::VectorsOff);
-        };
-        if org.settings.active.as_ref() != Some(model) {
+        let model = route.model().cloned().ok_or(VectorsUsed::VectorsOff)?;
+        if org.settings.active.as_ref() != Some(&model) {
             return Err(VectorsUsed::Indexing);
         }
+        Ok(ActiveRoute { org, route, model })
+    }
+
+    /// The vector of `text` by the organization's active model, by `by`; or why there
+    /// is none.
+    async fn query_vector(&self, text: &str, by: Instant) -> Result<QueryVector, VectorsUsed> {
+        let ActiveRoute { org, route, model } = self.active_route(by).await?;
         let query = query_text(text, model.token_unit()).ok_or(VectorsUsed::VectorsOff)?;
         let embedder = self.search().embedder();
         let embedding = embedder
             .embed_query(&org.org_id, &route, query.as_str(), by)
             .await
             .map_err(super::embed::Fallback::used)?;
-        Ok(QueryVector {
-            model: model.clone(),
-            embedding,
-        })
+        Ok(QueryVector { model, embedding })
     }
 
     /// The blocks nearest `vector` among those `near` looks in, checked as the words'

@@ -10895,6 +10895,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/library/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Papers like one in the library
+         * @description Up to five papers the caller reads in the workspace (their own, and those shared with
+         *     it), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the
+         *     vectors already made of their pages, so the asking sends nothing to a provider. Only
+         *     the vectors of the organization's active model are read; where it makes none, or its
+         *     model is being changed, `hits` is empty and `vectors` says why (`vectors_off`,
+         *     `indexing`). An item the caller does not read is 404; a file they do not read has
+         *     none like it. The asking is one of the caller's searches: their allowance (429,
+         *     `Retry-After`), a turn of the server's searches of the database, and three seconds
+         *     (503 with the reason `search_unavailable`).
+         */
+        get: operations["listSimilarLibraryPapers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/library/sync/cards": {
         parameters: {
             query?: never;
@@ -24572,6 +24600,13 @@ export interface components {
             updatedAt?: number | null;
             /** @description Active signup valve mode. */
             valve: components["schemas"]["SignupValve"];
+        };
+        /** @description The papers most like one, by the vectors their pages already have. */
+        SimilarPapers: {
+            /** @description Up to five papers, the likest first, each at its likest page. */
+            hits: components["schemas"]["PaperSearchHit"][];
+            /** @description Whether vectors answered: `vectors_off` where the organization has none. */
+            vectors: components["schemas"]["VectorsUsed"];
         };
         /**
          * @description Recorded reason a document was skipped during extraction (no OCR).
@@ -46125,6 +46160,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaperSearchResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSimilarLibraryPapers: {
+        parameters: {
+            query?: {
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey?: string;
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
+                /** @description WebDAV resource UUID backing a library document. */
+                davNodeId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The papers likest it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarPapers"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

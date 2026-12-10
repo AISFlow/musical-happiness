@@ -20,6 +20,7 @@ mod index;
 mod limit;
 mod papers;
 mod query;
+mod similar;
 mod sites;
 mod snippet;
 mod sources;
@@ -37,6 +38,7 @@ pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
 pub use hybrid::Found;
 pub(crate) use index::start_upkeep;
 pub use index::tend;
+pub use similar::SIMILAR_PAPERS;
 pub use sources::{ScopeHoldsNoKind, Sources};
 pub(crate) use turn::PapersAsked;
 

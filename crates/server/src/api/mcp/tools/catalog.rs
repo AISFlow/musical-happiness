@@ -24,7 +24,7 @@ use crate::api::mcp::journals::{
 };
 use crate::api::mcp::papers::{
     PaperExportBibliographyArguments, PaperIngestIdentifierArguments, PaperReadPagesArguments,
-    PaperResolveCitationsArguments, PaperSearchArguments,
+    PaperResolveCitationsArguments, PaperSearchArguments, PaperSimilarArguments,
 };
 
 impl Tool {
@@ -50,6 +50,7 @@ impl Tool {
             Self::ListAutomations => "List automations of a board",
             Self::PaperSearch => "Search papers and PDF pages",
             Self::PaperReadPages => "Read pages of a paper",
+            Self::PaperSimilar => "Papers like one",
             Self::PaperResolveCitations => "Resolve citation keys",
             Self::PaperExportBibliography => "Export papers as BibTeX or RIS",
             Self::ListJournals => "List journals",
@@ -181,6 +182,12 @@ impl Tool {
                  character-offset highlights; `vectors` says whether the search ranked by meaning \
                  too, or why it went by the words alone."
             }
+            Self::PaperSimilar => {
+                "Up to five papers of the library the caller reads in the workspace that are \
+                 likest one paper (itemKey or davNodeId), each at its likest page, by the vectors \
+                 already made of their pages: nothing is sent to a provider. `vectors` says \
+                 whether they were asked (`on`) or why not (`vectors_off`, `indexing`)."
+            }
             Self::PaperReadPages => {
                 "Read up to 10 pages (capped at 32 KiB total UTF-8) of original NFC text from a \
                  visible paper or WebDAV PDF by itemKey or davNodeId, including permission-filtered \
@@ -308,6 +315,7 @@ impl Tool {
             Self::ListAutomations => ListAutomationsArguments::schema(),
             Self::PaperSearch => PaperSearchArguments::schema(),
             Self::PaperReadPages => PaperReadPagesArguments::schema(),
+            Self::PaperSimilar => PaperSimilarArguments::schema(),
             Self::PaperResolveCitations => PaperResolveCitationsArguments::schema(),
             Self::PaperExportBibliography => PaperExportBibliographyArguments::schema(),
             Self::ListJournals => ListJournalsArguments::schema(),

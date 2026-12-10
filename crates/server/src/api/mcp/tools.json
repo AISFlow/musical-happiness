@@ -946,6 +946,60 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
+        "title": "Papers like one"
+      },
+      "description": "Up to five papers of the library the caller reads in the workspace that are likest one paper (itemKey or davNodeId), each at its likest page, by the vectors already made of their pages: nothing is sent to a provider. `vectors` says whether they were asked (`on`) or why not (`vectors_off`, `indexing`).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_similar`.",
+        "properties": {
+          "davNodeId": {
+            "description": "WebDAV file UUID (provide either `itemKey` or `davNodeId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "description": "8-character uppercase Zotero item key (provide either `itemKey` or `davNodeId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Optional owning member user UUID when disambiguating shared library items.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "paper_similar",
+      "title": "Papers like one"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
         "title": "Resolve citation keys"
       },
       "description": "What citation keys (as [@key] is written in a wiki page or a card) name for the caller in the workspace: the library item's title, authors, year, venue and DOI, or null where the caller sees no item of that key. A paper shared with the workspace comes before the caller's own private one, which is then given as shadowedOwn; keys ignore case.",

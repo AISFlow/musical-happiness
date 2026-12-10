@@ -50,6 +50,7 @@ pub(super) enum Tool {
     ListAutomations,
     PaperSearch,
     PaperReadPages,
+    PaperSimilar,
     ListJournals,
     ListJournalEntries,
     GetJournalEntry,
@@ -70,7 +71,7 @@ pub(super) enum Tool {
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 36] = [
+pub(super) const TOOLS: [Tool; 37] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -90,6 +91,7 @@ pub(super) const TOOLS: [Tool; 36] = [
     Tool::ListAutomations,
     Tool::PaperSearch,
     Tool::PaperReadPages,
+    Tool::PaperSimilar,
     Tool::PaperResolveCitations,
     Tool::PaperExportBibliography,
     Tool::ListJournals,
@@ -137,6 +139,7 @@ impl Tool {
             Self::ListAutomations => "list_automations",
             Self::PaperSearch => "paper_search",
             Self::PaperReadPages => "paper_read_pages",
+            Self::PaperSimilar => "paper_similar",
             Self::ListJournals => "list_journals",
             Self::ListJournalEntries => "list_journal_entries",
             Self::GetJournalEntry => "get_journal_entry",
@@ -362,6 +365,7 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         }
         Tool::PaperSearch => papers::paper_search(app, caller, decode(arguments)?).await,
         Tool::PaperReadPages => papers::paper_read_pages(app, caller, decode(arguments)?).await,
+        Tool::PaperSimilar => papers::paper_similar(app, caller, decode(arguments)?).await,
         Tool::PaperResolveCitations => {
             papers::paper_resolve_citations(app, caller, decode(arguments)?).await
         }
