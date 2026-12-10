@@ -34,6 +34,7 @@ impl std::fmt::Debug for Configuration {
             .field("map_tiles", &self.map_tiles)
             .field("webhooks", &self.webhooks)
             .field("uploads", &self.uploads)
+            .field("large_bodies", &self.large_bodies)
             .field("edu", &self.edu)
             .field("server_url", &self.server_url)
             .field("port", &self.port)

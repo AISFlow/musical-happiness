@@ -26,6 +26,9 @@
     if (error?.status === 0) return m.app_problem_network();
     // More than the organization's plan stores, not a permission (403 `plan_limit`).
     if (error?.reason === 'plan_limit') return m.app_problem_plan_limit();
+    // Refused once more after the wait the server asked for (`large-bodies.ts`).
+    if (error?.reason === 'large_bodies_busy') return m.app_problem_large_bodies_busy();
+    if (error?.reason === 'request_too_slow') return m.app_problem_request_too_slow();
     if (error?.status === 507 || error?.reason === 'storage_full') {
       return m.app_problem_storage_full();
     }

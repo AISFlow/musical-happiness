@@ -1382,6 +1382,7 @@ dependencies = [
  "bytes",
  "clap",
  "csv",
+ "csv-core",
  "encoding_rs",
  "flate2",
  "form_urlencoded",

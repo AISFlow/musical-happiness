@@ -17,6 +17,7 @@
   import {
     AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS,
     AI_AUTOFILL_MAX_CARDS,
+    AI_AUTOFILL_OFFERED_OPTIONS_MAX,
     type BoardAiAutofillItem,
     type BoardAiAutofillPreset,
     type BoardAiAutofillResult,
@@ -84,6 +85,11 @@
     }
     return properties[0]?.id ?? '';
   });
+
+  /** How many options the chosen choice has: past what is offered, the reader is told. */
+  const optionCount = $derived(
+    properties.find((prop) => prop.id === propertyId)?.options.length ?? 0,
+  );
 
   function stop(): void {
     running?.abort();
@@ -347,6 +353,14 @@
             </button>
           {/each}
         </div>
+        {#if optionCount > AI_AUTOFILL_OFFERED_OPTIONS_MAX}
+          <p class="text-xs text-muted-foreground" data-testid="ai-autofill-options-note">
+            {m.ai_autofill_options_note({
+              count: optionCount,
+              max: AI_AUTOFILL_OFFERED_OPTIONS_MAX,
+            })}
+          </p>
+        {/if}
       </div>
 
       <div class="flex flex-col gap-1.5">

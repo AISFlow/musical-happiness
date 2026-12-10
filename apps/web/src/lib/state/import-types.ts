@@ -88,6 +88,8 @@ export interface ImportCounts {
   readonly pages: number;
   readonly units?: number;
   readonly entries?: number;
+  readonly journals?: number;
+  readonly journalEntries?: number;
   readonly comments: number;
   readonly files: number;
 }

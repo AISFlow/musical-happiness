@@ -6,6 +6,7 @@
  * to a question that was asked before the last one is dropped, and the request given
  * up, so that a slow answer never draws over a newer one.
  */
+import { importProblem } from '$lib/state/import-problem.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError } from '$lib/state/problems.ts';
 import type { FsrsCardKind } from '$lib/state/fsrs-types.ts';
@@ -18,8 +19,10 @@ import type {
   ReaderItem,
   ReaderItemChange,
   ReaderItemDetail,
+  ReaderImported,
   ReaderView,
 } from '$lib/state/reader-types.ts';
+import { SNAPSHOTS_AT_ONCE, wantsSnapshot } from '$lib/state/reader-types.ts';
 
 export interface ReaderFilter {
   view: ReaderView;
@@ -64,8 +67,17 @@ export class ReaderStore {
   opening = $state(false);
   /** What the last action said, for the live region; empty when nothing, and again after a while. */
   notice = $state('');
+  /**
+   * The items imported without a page whose page was tried and could not be read: a
+   * batch of pages moves on past them, and the screen names them.
+   */
+  unfetched = $state.raw<ReaderItem[]>([]);
 
   #doingCount = $state(0);
+  /** The filter `items` and `nextCursor` are of: the last whose first page was read. */
+  #shown: ReaderFilter | undefined;
+  /** The items deleted here: a list asked for before a deletion never shows one again. */
+  readonly #removed: Partial<Record<string, true>> = {};
   #listAsked = 0;
   #itemAsked = 0;
   #feedsAsked = 0;
@@ -138,7 +150,11 @@ export class ReaderStore {
     }
   }
 
-  /** Lists the items of `filter` from the first page, or the next page of the list shown. */
+  /**
+   * Lists the items of `filter` from the first page, or the next page of the list shown.
+   * A next page is of the filter whose first page was read: asked of another (one whose
+   * first page failed), it reads that filter's first page.
+   */
   async list(filter: ReaderFilter = this.filter, more = false): Promise<void> {
     if (this.#isLeft()) return;
     const asked = ++this.#listAsked;
@@ -147,15 +163,18 @@ export class ReaderStore {
     this.#listing = listing;
     this.filter = filter;
     this.listing = true;
+    const paging = more && this.#shown === filter;
     try {
       const api = await this.#api();
       if (this.#isLeft() || asked !== this.#listAsked) return;
-      const cursor = more ? (this.nextCursor ?? undefined) : undefined;
+      const cursor = paging ? (this.nextCursor ?? undefined) : undefined;
       const query = { ...filter, cursor, limit: 30 };
       const page = await api.items(this.workspaceId, query, listing.signal);
       if (this.#isLeft() || asked !== this.#listAsked) return;
-      this.items = more ? [...this.items, ...page.items] : page.items;
+      const kept = page.items.filter((item) => !this.#removed[item.id]);
+      this.items = paging ? [...this.items, ...kept] : kept;
       this.nextCursor = page.nextCursor;
+      this.#shown = filter;
     } catch (error) {
       if (!this.#isLeft() && asked === this.#listAsked && !listing.signal.aborted) {
         this.say(readerProblem(error));
@@ -179,6 +198,11 @@ export class ReaderStore {
       this.opening = false;
       return;
     }
+    await this.#read(itemId, asked);
+  }
+
+  /** Reads the item `itemId` into `open`, for the asking `asked`: a later asking wins. */
+  async #read(itemId: string, asked: number): Promise<void> {
     const opening = new AbortController();
     this.#opening = opening;
     this.opening = true;
@@ -212,7 +236,9 @@ export class ReaderStore {
     const asked = ++this.#changes;
     this.#changeAsked[item.id] = asked;
     try {
-      const changed = await (await this.#api()).patchItem(this.workspaceId, item.id, change);
+      const api = await this.#api();
+      if (this.#isLeft()) return;
+      const changed = await api.patchItem(this.workspaceId, item.id, change);
       if (this.#isLeft() || this.#changeAsked[item.id] !== asked) return;
       this.#replace(changed);
       void this.loadFeeds();
@@ -227,7 +253,9 @@ export class ReaderStore {
       () => m.reader_notice_deleted(),
     );
     if (!done || this.#isLeft()) return false;
+    this.#removed[item.id] = true;
     this.items = this.items.filter((one) => one.id !== item.id);
+    this.unfetched = this.unfetched.filter((one) => one.id !== item.id);
     if (this.open?.item.id === item.id) this.open = undefined;
     void this.loadFeeds();
     return true;
@@ -237,17 +265,20 @@ export class ReaderStore {
   async #doing<T>(
     action: (api: ReaderApi) => Promise<T>,
     done: (value: T) => string,
+    problem: (error: unknown) => string = readerProblem,
   ): Promise<T | undefined> {
     if (this.#isLeft()) return undefined;
     this.#doingCount += 1;
     this.say('');
     try {
-      const value = await action(await this.#api());
+      const api = await this.#api();
+      if (this.#isLeft()) return undefined;
+      const value = await action(api);
       if (this.#isLeft()) return undefined;
       this.say(done(value));
       return value;
     } catch (error) {
-      if (!this.#isLeft()) this.say(readerProblem(error));
+      if (!this.#isLeft()) this.say(problem(error));
       return undefined;
     } finally {
       this.#doingCount = Math.max(0, this.#doingCount - 1);
@@ -343,7 +374,7 @@ export class ReaderStore {
       () => m.reader_notice_highlighted(),
     );
     if (!made || this.#isLeft()) return undefined;
-    this.#withHighlights(itemId, (all) => [...all, made]);
+    this.#withHighlights(itemId, (all) => [...all.filter((one) => one.id !== made.id), made]);
     return made;
   }
 
@@ -367,5 +398,100 @@ export class ReaderStore {
     this.#withHighlights(highlight.itemId, (all) =>
       all.map((one) => (one.id === made.highlight.id ? made.highlight : one)),
     );
+  }
+
+  /**
+   * Imports the feeds of an OPML file, or the bookmarks of an export, nothing of them
+   * fetched: what it did is said, and the feeds and the inbox are read again.
+   */
+  async importFile(kind: 'opml' | 'bookmarks', file: File): Promise<ReaderImported | undefined> {
+    const done = await this.#doing(
+      (api) =>
+        kind === 'opml'
+          ? api.importOpml(this.workspaceId, file)
+          : api.importBookmarks(this.workspaceId, file),
+      (imported) =>
+        m.reader_notice_imported({
+          added: imported.added,
+          existing: imported.existing,
+          skipped: imported.skipped + imported.overLimit,
+        }),
+      (error) => importProblem(error, readerProblem),
+    );
+    if (!done || this.#isLeft()) return undefined;
+    await this.loadFeeds();
+    if (this.#isLeft()) return done;
+    await this.list({ view: 'inbox' });
+    return done;
+  }
+
+  /**
+   * The items listed that an import kept with no page read yet, as many as one request
+   * reads: those whose page could not be read are passed over.
+   */
+  get withoutPages(): ReaderItem[] {
+    const unfetched = this.unfetched.map((item) => item.id);
+    return this.items
+      .filter((item) => wantsSnapshot(item) && !unfetched.includes(item.id))
+      .slice(0, SNAPSHOTS_AT_ONCE);
+  }
+
+  /**
+   * Fetches the pages of `items` an import kept without one (at most five), each kept
+   * after what the import noted of it. Whether every page was read. A page that could
+   * not be read is named in `unfetched`, and its item left as it is: what was asked of
+   * it meanwhile (a star) stays. One past the fetches a user may ask for was not tried.
+   */
+  async snapshot(items: readonly ReaderItem[]): Promise<boolean> {
+    const ids = items
+      .filter(wantsSnapshot)
+      .slice(0, SNAPSHOTS_AT_ONCE)
+      .map((item) => item.id);
+    if (ids.length === 0) return false;
+    const since = this.#changes;
+    const done = await this.#doing(
+      (api) => api.snapshot(this.workspaceId, ids),
+      (read) =>
+        read.missed.length === 0
+          ? m.reader_notice_snapshots({ count: read.items.length })
+          : m.reader_notice_snapshots_missed({ count: read.missed.length }),
+      (error) =>
+        isBackendError(error) && error.status === 429
+          ? m.reader_problem_fetches_used()
+          : readerProblem(error),
+    );
+    if (!done || this.#isLeft()) return false;
+    const missed = done.missed.map((one) => one.itemId);
+    const untried = done.missed.filter((one) => one.code === 'busy').map((one) => one.itemId);
+    const gone = done.missed.filter((one) => one.code === 'gone').map((one) => one.itemId);
+    const settled = (id: string) => ids.includes(id) && !untried.includes(id);
+    // An item gone (deleted elsewhere) is offered no more, as one deleted here.
+    for (const id of gone) this.#removed[id] = true;
+    const there = (item: ReaderItem) => !gone.includes(item.id);
+    this.items = this.items.filter(there);
+    if (this.open && !there(this.open.item)) this.open = undefined;
+    this.unfetched = [
+      ...this.unfetched.filter((item) => !settled(item.id)),
+      ...items.filter((item) => there(item) && settled(item.id) && missed.includes(item.id)),
+    ];
+    for (const item of done.items) {
+      if (!missed.includes(item.id)) this.#replace(this.#since(item, since));
+    }
+    // The article read is shown again unless another is being opened: that one wins.
+    const openId = this.open?.item.id;
+    if (openId && ids.includes(openId) && !missed.includes(openId) && !this.opening) {
+      this.#opening?.abort();
+      await this.#read(openId, ++this.#itemAsked);
+    }
+    return done.missed.length === 0;
+  }
+
+  /** `read`, an item answered for a request sent after the change `since`: what was changed of it since stays. */
+  #since(read: ReaderItem, since: number): ReaderItem {
+    if ((this.#changeAsked[read.id] ?? 0) <= since) return read;
+    const shown = this.items.find((one) => one.id === read.id) ?? this.open?.item;
+    if (shown?.id !== read.id) return read;
+    const { isRead, isStarred, isArchived, tags } = shown;
+    return { ...read, isRead, isStarred, isArchived, tags };
   }
 }

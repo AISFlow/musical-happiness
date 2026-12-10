@@ -3,7 +3,8 @@
 //! - `F6`: the items of `users/1` and `users/12` are held in one order;
 //! - a job is ended only by its latest claim, and a file cited alone keeps its name to
 //!   who may open it (the line review's Minors);
-//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3);
+//! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3),
+//!   and an item whose file is there is not shared;
 //! - an answer says that it was cut where more matched than a helper ranks, and a
 //!   substring with no trigram is looked for nowhere (26A, R1);
 //! - a file read while its plan changes is read again (28A, the line review).
@@ -15,6 +16,7 @@ use fvoci_model::dav::library_item::{
 };
 use fvoci_model::paper::{PaperVisibilityKind, ParsedBibEntry};
 use fvoci_model::{Block, BlockType, WorkspaceRole, new_id};
+use fvoci_store::StoreError;
 use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
 use fvoci_store::paper::{NewPaperCitation, prepare_pages_for_storage};
 
@@ -456,5 +458,61 @@ async fn a_file_read_while_the_plan_changes_is_read_again() {
         .expect("claimed again");
     assert_eq!(again.len(), 1);
     assert!(again[0].attempts > running[0].attempts, "{again:?}");
+    test.teardown().await;
+}
+
+/// Sharing an item whose file is in its owner's Trash is refused and copies nothing (a
+/// file in the Trash is of no tree the share can hold, so it is not found): the item
+/// keeps its file and stays the owner's, so a restore brings the file back to it, and
+/// then it is shared with a copy of the file, as any item is.
+#[tokio::test]
+async fn an_item_whose_file_is_in_the_trash_is_not_shared() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_trash_share").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let file = upload_dav_file(&test, &root.id, "kept.pdf", &alice, 94).await;
+    let upsert = item(&alice, ZoteroLibraryId::User(1), "TRSH2345", Some(&file.id));
+    test.upsert_library_item(&upsert).await.expect("the item");
+    let keys = [(ZoteroLibraryId::User(1), upsert.item_key.clone())];
+    let share = async || {
+        let ws = PaperVisibilityKind::Workspace;
+        test.batch_set_library_visibility(&alice, &test.workspace_id, &keys, ws, CAP)
+            .await
+    };
+    let read = async || {
+        test.get_library_item(&alice, ZoteroLibraryId::User(1), &upsert.item_key)
+            .await
+            .expect("read")
+            .expect("the item")
+    };
+    test.delete_dav_node(&file.id, &alice, &FREE)
+        .await
+        .expect("delete");
+
+    let refused = share().await;
+    assert!(
+        matches!(&refused, Err(StoreError::NotFound(what)) if what == "dav_node"),
+        "{refused:?}"
+    );
+    assert_eq!(read().await.visibility, LibraryVisibility::Owner);
+    let shared = test
+        .list_library_items_in_workspace(&test.workspace_id)
+        .await
+        .expect("the shared items");
+    assert!(shared.is_empty(), "nothing is shared: {shared:?}");
+
+    let trash = DavTrashTarget::Personal(&alice);
+    let restored = test.restore_deleted_dav_node(trash, &file.id).await;
+    assert!(
+        matches!(restored, Ok(DavRestoreOutcome::Restored(_))),
+        "{restored:?}"
+    );
+    assert_eq!(read().await.dav_node_id.as_deref(), Some(file.id.as_str()));
+    let shared = share().await.expect("a restored file is shared");
+    assert_eq!(shared.updated.len(), 1, "{shared:?}");
+    let item = read().await;
+    let copy = item.dav_node_id.expect("the shared item's file");
+    assert_ne!(copy, file.id, "the workspace has a copy of its own");
     test.teardown().await;
 }

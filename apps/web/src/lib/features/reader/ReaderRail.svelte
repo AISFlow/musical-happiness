@@ -13,12 +13,14 @@
   import { Input } from '$lib/ui/input/index.js';
 
   import ReaderFeeds from './ReaderFeeds.svelte';
+  import ReaderImport from './ReaderImport.svelte';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
   let { store, beside }: { store: ReaderStore; beside: boolean } = $props();
 
   const presentation = new PickerPresentation();
   let feedsOpen = $state(false);
+  let importOpen = $state(false);
   let address = $state('');
 
   const views = $derived<{ view: ReaderView; label: string; count: number }[]>([
@@ -78,6 +80,24 @@
       </button>
     {/each}
   </nav>
+
+  <PickerSurface
+    bind:open={importOpen}
+    presentation={presentation.current}
+    title={m.reader_import_title()}
+  >
+    {#snippet trigger({ props }: { props: Record<string, unknown> })}
+      <Button
+        {...props}
+        variant="outline"
+        class="roomy:min-h-touch"
+        data-testid="reader-import-open"
+      >
+        {m.reader_import_open()}
+      </Button>
+    {/snippet}
+    <ReaderImport {store} />
+  </PickerSurface>
 
   {#if beside}
     <div class="feeds-beside">

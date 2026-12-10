@@ -4,6 +4,7 @@
 
 pub(crate) mod zotero_downloads;
 
+use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
@@ -25,7 +26,7 @@ use super::contract::params::{
     LibrarySyncListLimit, LibrarySyncWorkspaceId, OptionalLibraryIdParam, WorkerWorkspaceId,
 };
 use super::contract::tag;
-use super::limits::{BodyLimit, limit_request_body};
+use super::limits::{BodyLimit, SessionBodyLimit, limit_session_request_body};
 use super::query::{QueryParams, int_param};
 use super::workspace::InWorkspace;
 use super::{ApiResult, decode_object, json_response};
@@ -43,7 +44,7 @@ const BODY_LIMIT: BodyLimit = BodyLimit(4 * 1024 * 1024);
 
 /// Routes authenticated exclusively by a `fvoci_dav_…` device token carrying the
 /// `library_sync` scope (`Authorization: Bearer fvoci_dav_…`; browser cookies are never read),
-/// their bodies held to [`BODY_LIMIT`].
+/// their bodies bounded by [`bounded`].
 pub(super) fn device_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_cursor))
@@ -52,7 +53,17 @@ pub(super) fn device_routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_list_synced_items))
         .routes(routes!(handle_list_my_annotations))
         .routes(routes!(handle_search_sync_cards))
-        .layer(from_fn_with_state(BODY_LIMIT, limit_request_body))
+}
+
+/// The device routes behind the bound of the JSON routes, `json`, with their own limit
+/// ([`BODY_LIMIT`]): a body that passes 64 KiB takes a permit of the token's user as it
+/// does, as one of a session would, and keeps its pace (`large_bodies`).
+pub(super) fn bounded(routes: OpenApiRouter<App>, json: &SessionBodyLimit) -> Router<App> {
+    let limit = SessionBodyLimit {
+        limit: BODY_LIMIT,
+        ..json.clone()
+    };
+    Router::from(routes).layer(from_fn_with_state(limit, limit_session_request_body))
 }
 
 /// Session-authenticated workspace library annotation routes behind `InWorkspace`.

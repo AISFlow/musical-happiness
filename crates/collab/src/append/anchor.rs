@@ -97,8 +97,8 @@ impl BodyDoc {
 }
 
 /// The letters from `start` to `end`, a space after each text, and the stretches of them
-/// no thread's mark is on. `None` where a position is in no text of the document, or the
-/// end is not after the start.
+/// no thread's mark is on. `None` where a position is in no text of the document, the end
+/// is not after the start, or either falls inside a letter of two units.
 fn between<T: ReadTxn>(
     txn: &T,
     root: &XmlFragmentRef,
@@ -137,11 +137,13 @@ fn between<T: ReadTxn>(
             let len = u32::try_from(units.len()).unwrap_or(u32::MAX);
             let (low, high) = (index.max(from), index.saturating_add(len).min(to));
             if low < high {
-                let said_here = usize::try_from(low - index)
-                    .ok()
-                    .zip(usize::try_from(high - index).ok())
-                    .and_then(|(skip, upto)| units.get(skip..upto))
-                    .unwrap_or_default();
+                let (skip, upto) = (unit_at(low - index), unit_at(high - index));
+                // A crafted end between the two units of one letter would split it, and
+                // every editor would show it broken.
+                if splits_a_letter(&units, skip) || splits_a_letter(&units, upto) {
+                    return None;
+                }
+                let said_here = units.get(skip..upto).unwrap_or_default();
                 said.push_str(&String::from_utf16_lossy(said_here));
                 let marked = run.attributes.as_ref().is_some_and(|formatting| {
                     formatting.iter().any(|(name, value)| {
@@ -162,6 +164,21 @@ fn between<T: ReadTxn>(
         said.push(' ');
     }
     Some((said, stretches))
+}
+
+/// The place of a unit in a run, as an index; past the end where `u32` does not fit.
+fn unit_at(index: u32) -> usize {
+    usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+/// Whether `at` falls between a high and a low surrogate of `units`: inside one letter.
+fn splits_a_letter(units: &[u16], at: usize) -> bool {
+    let low = |unit: &u16| (0xDC00..0xE000).contains(unit);
+    let high = |unit: &u16| (0xD800..0xDC00).contains(unit);
+    at.checked_sub(1)
+        .and_then(|before| units.get(before))
+        .is_some_and(high)
+        && units.get(at).is_some_and(low)
 }
 
 /// Whether the text of a range says what its quote does, but for what was deleted from it

@@ -10,6 +10,7 @@ import type { InlineCommentSelection } from '$lib/editor/body-editor.ts';
 import type { EditorReviewMode } from '$lib/editor/suggestion-marks.ts';
 import type { ChangeListener } from '$lib/state/changes.ts';
 import type { InlineCommentsApi } from '$lib/state/inline-comments-types.ts';
+import { suggestingIn } from '$lib/state/suggesting.svelte.ts';
 
 /** What the review of a body (`InlineReviewHost.svelte`) is given, but the bridge. */
 export interface ReviewHostProps {
@@ -48,6 +49,18 @@ export class InlineReviewBridge {
       this.mode = 'edit';
       this.pendingSelection = undefined;
     }
+  }
+
+  /**
+   * Puts `blockId` in `suggestingIn` while this body is suggested in; what it returns takes
+   * it out (run as an effect, whose cleanup it is).
+   */
+  showSuggesting(blockId: string | undefined): (() => void) | undefined {
+    if (blockId === undefined || this.mode !== 'suggest') return undefined;
+    suggestingIn.add(blockId);
+    return () => {
+      suggestingIn.delete(blockId);
+    };
   }
 
   bumpEditor(): void {
