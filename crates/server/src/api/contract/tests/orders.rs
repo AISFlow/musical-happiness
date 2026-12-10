@@ -135,6 +135,10 @@ const ORDERS: &[(&str, &str)] = &[
     ("listBlockCitations", "oldest first"),
     ("listBoardAutomationRuns", "the newest first"),
     ("listBoardAutomations", "the oldest first"),
+    (
+        "listBoardCardTemplates",
+        "default template first then oldest first",
+    ),
     ("listBoardForms", "the oldest first"),
     ("listBookedSlots", "the latest first"),
     ("listBookingPages", "the oldest first"),

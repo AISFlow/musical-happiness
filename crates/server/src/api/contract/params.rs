@@ -109,6 +109,7 @@ parameter!(ReactedContainerId: Path "containerId", String, True, "The identifier
 parameter!(ReactedBlockId: Path "blockId", String, True, "The identifier of a comment, a card, a page or a unit of the container of the path. 404 for a block of another container, and for a block of any other type.");
 parameter!(ReactionEmoji: Path "emoji", String, True, "The emoji, percent-encoded as any text of a path is (`%F0%9F%91%8D` for 👍): one grapheme of at most 8 code points that has the shape of an emoji, as a pictograph with its variation selector and skin tone, joined to others by zero-width joiners, a flag or a keycap. 400 for any other text.");
 parameter!(CardId: Path "cardId", String, True, "The identifier of the card.");
+parameter!(CardTemplateId: Path "templateId", String, True, "The identifier of the board card template. 404 for one of another board.");
 parameter!(AutomationId: Path "automationId", String, True, "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.");
 parameter!(FormId: Path "formId", String, True, "The identifier of the intake form: a form of the board of the path. 404 for a form of another board.");
 parameter!(FormToken: Path "token", String, True, "The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it.");
@@ -140,6 +141,8 @@ parameter!(CalendarFeedToken: Path "token", String, True, "The secret subscripti
 parameter!(InvitationId: Path "invitationId", String, True, "The identifier of the invitation, as making it and the list answer it. It is not the link's token.");
 parameter!(FileId: Path "fileId", String, True, "The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension.");
 parameter!(FavoriteTargetId: Path "targetId", String, True, "The identifier of what the star is on: a board, wiki, journal, course or trip, or a card, page, journal entry or unit of one. A diary and an entry of one are 404, as an identifier of nothing is.");
+parameter!(AppearanceTargetKindParam: Path "targetKind", String, True, "The kind of appearance target: `container` or `block`. 400 for anything else.");
+parameter!(AppearanceTargetId: Path "targetId", String, True, "The identifier of the container or block whose icon or cover banner is read or changed.");
 parameter!(NotificationId: Path "notificationId", String, True, "The identifier of the notification: one of the user of the session.");
 parameter!(TimeEntryId: Path "entryId", String, True, "The identifier of the time entry: one of the user of the session.");
 parameter!(SubscribedUserId: Path "userId", String, True, "The identifier of the user: the user of the session.");
@@ -157,7 +160,7 @@ parameter!(WebhookEventId: Path "eventId", String, True, "The identifier of an e
 // -- in the headers --------------------------------------------------------------------
 
 parameter!(AcceptLanguage: Header "Accept-Language", String, False, "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.");
-parameter!(DeviceTimeZone: Header "X-Fvoci-Time-Zone", String, False, "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.");
+parameter!(DeviceTimeZone: Header "X-Fvoci-Time-Zone", String, False, "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.");
 parameter!(SnapshotIfNoneMatch: Header "If-None-Match", String, False, "The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at.");
 parameter!(SnsMessageType: Header "x-amz-sns-message-type", SnsMessageTypes, True, "The message's `Type`, as SNS names it; a message without it, or naming another type than its body's, is refused.");
 parameter!(TusResumable: Header "Tus-Resumable", String, True, "TUS protocol version (`1.0.0`).");
@@ -310,3 +313,4 @@ parameter!(LibraryToPage: Query "toPage", u32, False, "Inclusive 1-based ending 
 parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).");
 parameter!(LibraryVisibilityParam: Query "visibility", String, False, "Initial visibility: `owner` (private by default) or `workspace`.");
 parameter!(CitationId: Path "citationId", String, True, "Paper citation UUID.");
+parameter!(SyncedBlockId: Path "syncedBlockId", String, True, "The identifier of a workspace bi-directional synced block.");

@@ -4603,6 +4603,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/ai/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the AI assistant across readable workspace documents
+         * @description Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)
+         *     in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
+         *     and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
+         *     private containers the caller cannot read are excluded in SQL and rejected (404) if named
+         *     in `scopeContainerIds`. Every ask counts against the caller's search allowance and the
+         *     hourly AI limits before anything is read; the sources are read within the time of a
+         *     search (503 `search_unavailable` otherwise). Returns an empty answer without citations,
+         *     and without calling the external provider, when zero readable snippets match.
+         */
+        post: operations["aiAskWorkspace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/ai/assist": {
         parameters: {
             query?: never;
@@ -4647,6 +4674,43 @@ export interface paths {
          *     `AiAssistResult` as JSON, once it is whole.
          */
         post: operations["aiAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/appearances/{targetKind}/{targetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read appearance (`icon`, gradient preset, or cover metadata) of a container or block. */
+        get: operations["getAppearance"];
+        /** Update appearance (`icon`, `coverKind`, `coverPreset`, `coverPosition`) of a container or block. */
+        put: operations["putAppearance"];
+        post?: never;
+        /** Clear all custom appearance settings (and release any cover image blob) on a container or block. */
+        delete: operations["deleteAppearance"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/appearances/{targetKind}/{targetId}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream the uploaded cover image of a container or block (`nosniff`, sandboxed CSP, strong `ETag`). */
+        get: operations["getAppearanceCover"];
+        /** Upload a raster cover image (`<= 5 MiB`, PNG/JPEG/WebP/GIF/AVIF) via `StreamingBlobSink`. */
+        put: operations["uploadAppearanceCover"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4735,11 +4799,14 @@ export interface paths {
          *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
          *
          *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-         *     (`.json`), `"notion"` (`.zip`), `"ics"` (`.ics`), or `"todoist"`, `"ticktick"` and
-         *     `"mstodo"` (`.csv`/`.json`); `"dayone"` is 403 here: a Day One export goes into a
-         *     diary of the user's own space by `importDiaryDayOne`. External formats commit all
-         *     boards, wikis, blocks, and bundled local files atomically: any validation, limit, or
-         *     storage failure leaves nothing stored. Returns a structured `ImportSummary` with
+         *     (`.json`), `"notion"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
+         *     `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
+         *     (`.csv`/`.json`), `"github"` (`.json`), or one of notes (`"evernote"`, `"keep"`,
+         *     `"bear"`, `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one
+         *     wiki, grouped as `grouping` says; `"dayone"` is 403 here: a Day One export
+         *     goes into a diary of the user's own space by `importDiaryDayOne`. External formats
+         *     commit all boards, wikis, blocks, and bundled local files atomically: any validation,
+         *     limit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with
          *     counts, newly created container identifiers, native `membersLeftOut`, and bounded
          *     `skipped` / `warnings`.
          *
@@ -5114,6 +5181,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/ai-autofill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Autofill a writable text or multi-select board property with AI
+         * @description Generates bounded values for one writable `text` or `multiSelect` property across 1..=20
+         *     cards on `boardId` using each card's body and recent comments, then commits updated values
+         *     atomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,
+         *     templates, and non-board containers (404), and reuses the organization's AI key and limits.
+         *     A request given up (its connection closed) before the commit begins writes nothing and
+         *     begins no further card; a commit that has begun is completed.
+         */
+        post: operations["aiAutofillBoard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/automations": {
         parameters: {
             query?: never;
@@ -5317,6 +5409,91 @@ export interface paths {
         get: operations["getBoardCardPreviews"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List database card templates of a board
+         * @description Returns every card template defined on `boardId`, default template first then oldest
+         *     first. Available to board viewers and above. Non-board containers (wikis, diaries,
+         *     courses, trips) and board templates answer 404.
+         */
+        get: operations["listBoardCardTemplates"];
+        put?: never;
+        /**
+         * Create a database card template on a board
+         * @description Creates a reusable card template with pre-filled `titlePattern` (`{{date}}`, `{{week}}`),
+         *     `defaultProperties`, Markdown body (`<= 64 KiB`), optional default flag, and optional
+         *     recurring schedule (`daily`, `weekly`, `monthly` with IANA time zone). At most 30
+         *     templates per board. For board editors and admins (`ManageProperties`).
+         */
+        post: operations["createBoardCardTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one database card template of a board
+         * @description Reads a single card template by identifier on `boardId`. Available to board viewers
+         *     and above; returns 404 if the template belongs to another board or does not exist.
+         */
+        get: operations["getBoardCardTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a database card template from a board
+         * @description Permanently removes `templateId` from `boardId`. Existing cards previously created
+         *     from the template are unaffected. For board editors and admins (`ManageProperties`).
+         */
+        delete: operations["deleteBoardCardTemplate"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a database card template on a board
+         * @description Applies a partial patch to `templateId` on `boardId`. Setting `isDefault: true` clears
+         *     any previous default template on the board atomically. Setting `recurrence: null`
+         *     disables recurring auto-creation. For board editors and admins (`ManageProperties`).
+         */
+        patch: operations["updateBoardCardTemplate"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}/instantiate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Instantiate a new card from a database card template
+         * @description Atomically creates a new card on `boardId` from `templateId`, substituting
+         *     `{{date}}` / `{{week}}` in `titlePattern`, merging `defaultProperties` with any
+         *     request overrides, parsing `bodyMarkdown`, allocating the board's next card number
+         *     (`cardKey`), syncing two-way relations, and running board automations. For board
+         *     editors and admins (`ManageCards`).
+         */
+        post: operations["instantiateBoardCardTemplate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6389,6 +6566,30 @@ export interface paths {
          *     sent. The card it became stays. Cancelling a slot cancelled before changes nothing.
          */
         post: operations["cancelBookedSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/bookmarks/unfurl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unfurl a web address into sanitized plain-text preview card metadata.
+         * @description Validates `http://` or `https://` and every redirect hop (`<= 3` hops) against private,
+         *     loopback, link-local, and metadata IPs via `egress::check_target` + `CheckedResolver`,
+         *     enforces a `5s` deadline and `<= 1 MiB` HTML read with zero forwarded credentials, omits
+         *     all third-party image URLs (PIPA zero-IP-leak), and refuses `diary` containers and
+         *     personal spaces (`403 bookmark_egress_disabled`).
+         */
+        post: operations["unfurlBookmark"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11290,6 +11491,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/synced-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a bi-directional synced block
+         * @description Creates a workspace-scoped synced block owned by `sourceContainerId` (wiki, board, or
+         *     course — never a diary). Requires `Edit` permission on `sourceContainerId`. A body
+         *     that is left out, `null` or an empty document makes an empty synced block. Bounded
+         *     to 200 synced blocks per workspace (409 `synced_block_limit`; one that no body embeds
+         *     and nobody wrote for an hour gives its place up) and 512 KiB per body; nested
+         *     `syncedBlock` nodes are refused (400 `nested_synced_block`). The blocks that embed it
+         *     are those whose bodies have its `syncedBlock` node, put down with every write of a
+         *     body.
+         */
+        post: operations["createSyncedBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a synced block and its caller-readable host locations
+         * @description Verifies `View` permission on `sourceContainerId` — callers without access receive a
+         *     uniform 404 with zero title or content leak. The returned `usages` array lists only
+         *     host containers readable by the caller.
+         */
+        get: operations["getSyncedBlock"];
+        /**
+         * Update a synced block's content with optimistic concurrency
+         * @description Verifies `Edit` permission on `sourceContainerId` and checks `expectedVersion`,
+         *     failing with 409 `version_conflict` on concurrent writes. Broadcasts a live
+         *     `syncedBlockChanged` WebSocket event to authorized workspace listeners so open tabs
+         *     refresh immediately.
+         */
+        put: operations["updateSyncedBlock"];
+        post?: never;
+        /**
+         * Delete a synced block
+         * @description Removes a synced block; the bodies that embed it show it as unavailable. Requires `Edit` permission on
+         *     `sourceContainerId`, or, for one that no body embeds (live or in the trash), to have made it or
+         *     to administer the workspace; broadcasts a live deletion event to authorized listeners.
+         */
+        delete: operations["deleteSyncedBlock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/teams": {
         parameters: {
             query?: never;
@@ -13624,6 +13887,11 @@ export interface components {
             workspaceId: string;
         };
         /**
+         * @description What an appearance row decorates (`container` or `block`).
+         * @enum {string}
+         */
+        AppearanceTargetKind: "container" | "block";
+        /**
          * @description How a `RandomAssignment` draws.
          * @enum {string}
          */
@@ -14084,6 +14352,120 @@ export interface components {
          * @enum {string}
          */
         BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter" | "journal_entry";
+        /** @description Per-card result entry returned by board AI property autofill. */
+        BoardAiAutofillItem: {
+            /** @description Target card identifier. */
+            cardId: string;
+            /** @description Machine-readable reason when `status` is `skipped` or `failed`. */
+            reason?: string | null;
+            /** @description Whether the card's property was updated, skipped, or failed. */
+            status: components["schemas"]["BoardAiAutofillStatus"];
+            value: components["schemas"]["BoardAiAutofillValue"] | null;
+        };
+        /**
+         * @description Preset instructions for board AI property autofill.
+         * @enum {string}
+         */
+        BoardAiAutofillPreset: "summary" | "keywords" | "action_items" | "custom";
+        /** @description Request payload for board AI property autofill (`POST /w/{workspaceId}/boards/{boardId}/ai-autofill`). */
+        BoardAiAutofillRequest: {
+            /** @description Target card UUIDs on the board (`1..=20`, unique). */
+            cardIds: string[];
+            /** @description Custom instruction required when `preset` is `custom` (`<= 300` chars). */
+            customInstruction?: string;
+            /** @description Optional BCP 47 language tag for generated text (`ko`, `en-US`). */
+            language?: string;
+            /** @description Autofill instruction preset. */
+            preset: components["schemas"]["BoardAiAutofillPreset"];
+            /** @description Writable `text` or `multiSelect` property ID defined on the board. */
+            propertyId: string;
+        };
+        /** @description Result returned by board AI property autofill (`POST /w/{workspaceId}/boards/{boardId}/ai-autofill`). */
+        BoardAiAutofillResult: {
+            /** @description Per-card autofill outcomes in the request's `cardIds` order. */
+            items: components["schemas"]["BoardAiAutofillItem"][];
+            /** @description Model name that generated the values. */
+            model: string;
+            /** @description Board property identifier that was filled. */
+            propertyId: string;
+            /** @description Provider name (`anthropic`). */
+            provider: string;
+        };
+        /**
+         * @description Outcome for one card in a board AI property autofill response.
+         * @enum {string}
+         */
+        BoardAiAutofillStatus: "updated" | "skipped" | "failed";
+        /** @description Typed property value written by board AI autofill (`text` string or `multiSelect` option IDs). */
+        BoardAiAutofillValue: string | string[];
+        /** @description A reusable database card template belonging to a board. */
+        BoardCardTemplate: {
+            /** @description Board identifier. */
+            boardId: string;
+            /** @description Default Markdown body parsed when instantiating cards (`<= 64 KiB`). */
+            bodyMarkdown: string;
+            /**
+             * Format: int64
+             * @description Creation time in Unix milliseconds.
+             */
+            createdAt: number;
+            /**
+             * @description Identifier of the user who made the template or saved it last, in whose name its
+             *     recurring runs make their cards; empty if erased.
+             */
+            createdBy: string;
+            /** @description Default property values copied to instantiated cards. */
+            defaultProperties: {
+                [key: string]: unknown;
+            };
+            /** @description Optional icon string (`<= 32` chars). */
+            icon: string;
+            /** @description Template identifier. */
+            id: string;
+            /** @description Whether this template is the board's default card template. */
+            isDefault: boolean;
+            /** @description Template display name (`1..=120` chars). */
+            name: string;
+            /**
+             * Format: int64
+             * @description Next scheduled UTC timestamp in Unix milliseconds, present while recurring.
+             */
+            nextRunAt?: number;
+            /** @description Optional recurring schedule for automatic card creation. */
+            recurrence?: components["schemas"]["TemplateRecurrence"];
+            /**
+             * @description Its last due run, if it made no card: until a run makes one or the template is
+             *     saved again (which makes whoever saves it its author).
+             */
+            skipped?: components["schemas"]["TemplateSkip"];
+            /** @description Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`. */
+            titlePattern: string;
+            /**
+             * Format: int64
+             * @description Last update time in Unix milliseconds.
+             */
+            updatedAt: number;
+            /** @description Workspace identifier. */
+            workspaceId: string;
+        };
+        /** @description Partial update payload for a board card template. */
+        BoardCardTemplatePatch: {
+            /** @description Replacement Markdown body (`<= 64 KiB`). */
+            bodyMarkdown?: string | null;
+            /** @description Replacement default property map. */
+            defaultProperties?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Updated icon string (`<= 32` chars). */
+            icon?: string | null;
+            /** @description Toggle whether this template is the board's default. */
+            isDefault?: boolean | null;
+            /** @description Updated template name (`1..=120` chars). */
+            name?: string | null;
+            recurrence?: components["schemas"]["TemplateRecurrence"] | null;
+            /** @description Updated title pattern (`<= 200` chars). */
+            titlePattern?: string | null;
+        };
         /**
          * @description The values a board's server computes for its cards: by card, by property, each card's
          *     formulas and rollups that come to something (a property that comes to nothing for a
@@ -14302,7 +14684,7 @@ export interface components {
             /** @description The created, moved, or duplicated view block. */
             view: components["schemas"]["Block"];
         };
-        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
+        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 10, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
         Body: {
             [key: string]: unknown;
         };
@@ -14643,6 +15025,8 @@ export interface components {
              *     An empty paragraph is not written.
              */
             bodyMarkdown?: string;
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /**
              * @description With `bodyMarkdown`: the blocks it does not hold as they are, in the order of
              *     the body.
@@ -14689,14 +15073,7 @@ export interface components {
             modifiedBy: string;
             /**
              * Format: int32
-             * @description The card's number on its board, as `#12` names it: from 1, one more for each card
-             *     made on the board, never given again, also once the card is gone. A card keeps it
-             *     while it is one; a copy and an import are new cards with new numbers, and a card
-             *     that comes back from the trash has its own. `null` for a template of the board's
-             *     cards (`isTemplate`): a card made a template hides its number while keeping it
-             *     stored, and regains its old number without consuming a new one if made a card
-             *     again; a template created without a number takes the next number when made a card.
-             *     The server gives it: what a request sends here is ignored, whatever it is.
+             * @description The card's number on its board (`#12`), assigned sequentially by the server.
              */
             number: number | null;
             /**
@@ -14970,26 +15347,12 @@ export interface components {
         };
         /** @description What a gallery shows of a card's body. */
         CardPreview: {
-            /**
-             * @description The file the body's first image shows (`getFile` gives it, and `getSharedFile` to
-             *     the holder of the board's link); empty if the body has no image.
-             */
+            /** @description The file the body's first image shows; empty if the body has no image. */
             imageFileId: string;
-            /**
-             * @description The beginning of the body's text: its plain text as it is searched (a line per
-             *     paragraph, heading, code block and formula block, separated by `\n`; a formula
-             *     gives its source, an image and a mention nothing), at most 200 UTF-16 code units,
-             *     cut between characters as they are seen (a flag or a letter with its accent stays
-             *     whole), without white space at its end. Nothing says it was cut. Empty for a card
-             *     without text.
-             */
+            /** @description The beginning of the body's plain text, at most 200 UTF-16 code units. */
             text: string;
         };
-        /**
-         * @description What a gallery shows of the body of one card of a board
-         *     (`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an
-         *     image or text.
-         */
+        /** @description What a gallery shows of the body of one card of a board. */
         CardPreviewEntry: {
             /** @description The card's identifier. */
             id: string;
@@ -15016,6 +15379,10 @@ export interface components {
             name: string;
             /** @description Selectable options when `type` is `select` or `multiSelect`. Left out, empty. */
             options: components["schemas"]["PropertyOption"][];
+            /** @description Target board identifier for a cross-board or two-way `relation` property. */
+            pairedBoardId?: string;
+            /** @description Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active. */
+            pairedPropertyId?: string;
             /** @description What a `rollup` property gathers; only on a `rollup` property. */
             rollup?: components["schemas"]["RollupSettings"];
             /** @description The kind of values cards hold for this property. Left out in a request, `text`. */
@@ -15577,6 +15944,8 @@ export interface components {
          *     the cards apart and choose one to read.
          */
         CompactCard: {
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /** @description Whether the card has a body. */
             hasBody: boolean;
             /** @description The card's identifier. */
@@ -15657,7 +16026,7 @@ export interface components {
          * @description Why the Markdown of a body does not hold one of its blocks as it is.
          * @enum {string}
          */
-        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
+        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading" | "column_layout" | "bookmark_card" | "synced_block" | "action_button";
         /** @description A computed date, as a date value of one point. */
         ComputedDate: {
             /** @description The day (`YYYY-MM-DD`) or the moment (milliseconds since the Unix epoch). */
@@ -15737,6 +16106,8 @@ export interface components {
         ConsentSource: "signup" | "invite_accept" | "reconsent";
         /** @description A board: a set of blocks and the property definitions of its cards. */
         Container: {
+            /** @description Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`. */
+            cardIdPrefix?: string;
             /** @description The property definitions of the board's cards, in display order. */
             cardProperties: components["schemas"]["CardPropertyDefinition"][];
             /**
@@ -15848,6 +16219,8 @@ export interface components {
         };
         /** @description A partial update of a `Container`. Absent members leave the board unchanged. */
         ContainerPatch: {
+            /** @description Optional change to `cardIdPrefix`: omitted keeps it, `null` or `""` clears it. */
+            cardIdPrefix?: string | null;
             /** @description Identifiers of card property definitions to remove. */
             deletedCardProperties?: string[];
             /** @description Keys of board properties to remove. */
@@ -15860,6 +16233,13 @@ export interface components {
             /** @description The new icon. */
             icon?: string | null;
             minimumRole?: components["schemas"]["MinimumRole"] | null;
+            /**
+             * @description Optional display names for newly created reciprocal two-way relation properties on
+             *     target boards, keyed by the source property `id`.
+             */
+            pairedPropertyNames?: {
+                [key: string]: string;
+            };
             /** @description Whether the description is shown. */
             showDescription?: boolean | null;
             /** @description The new title. */
@@ -16162,6 +16542,21 @@ export interface components {
          * @enum {string}
          */
         CoverImageType: "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif";
+        /**
+         * @description Which kind of cover banner an appearance displays.
+         * @enum {string}
+         */
+        CoverKind: "none" | "gradient" | "blob";
+        /**
+         * @description Closed set of raster image MIME types accepted for cover uploads (SVG excluded).
+         * @enum {string}
+         */
+        CoverMime: "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif";
+        /**
+         * @description Closed whitelist of 10 semantic gradient cover tokens mapped to theme CSS variables.
+         * @enum {string}
+         */
+        CoverPreset: "slate" | "sand" | "sunset" | "amber" | "sage" | "forest" | "ocean" | "indigo" | "plum" | "rose";
         /** @description The body that makes a catalog. */
         CreateCatalog: {
             /** @description What it collects. */
@@ -16403,6 +16798,14 @@ export interface components {
             /** @description Starter kit preset to materialize atomically. */
             preset: components["schemas"]["StarterTemplatePreset"];
             visibility?: components["schemas"]["ContainerVisibility"] | null;
+        };
+        /** @description Request payload to create a new synced block owned by `sourceContainerId`. */
+        CreateSyncedBlockRequest: {
+            bodyJson?: components["schemas"]["Body"] | null;
+            /** @description Container that owns this synced block and governs its view/edit permissions. */
+            sourceContainerId: string;
+            /** @description Optional short label (`<= 120` chars). */
+            title?: string;
         };
         /** @description Request body for manually logging a completed time entry (`POST /users/me/time/entries`). */
         CreateTimeEntryRequest: {
@@ -18035,7 +18438,7 @@ export interface components {
          * @description The source format of an import.
          * @enum {string}
          */
-        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian" | "ics" | "todoist" | "ticktick" | "mstodo" | "dayone";
+        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian" | "ics" | "todoist" | "ticktick" | "mstodo" | "dayone" | "confluence" | "jira" | "linear" | "github" | "asana" | "evernote" | "keep" | "bear" | "applenotes" | "logseq" | "roam";
         /**
          * @description A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
          *     page.
@@ -18067,10 +18470,21 @@ export interface components {
             /**
              * @description Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
              *     default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
-             *     & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `ics` (iCalendar `.ics`), or
-             *     `todoist`, `ticktick` or `mstodo` (task export `.csv` or `.json`).
+             *     & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `confluence` (Confluence space
+             *     `.zip`), `ics` (iCalendar `.ics`), `todoist`, `ticktick` or `mstodo` (task export
+             *     `.csv` or `.json`), an issue tracker's export: `jira`, `linear`, `asana`
+             *     (`.csv`/`.json`), `github` (`.json`), or notes: `evernote` (`.enex`), `keep` (Google
+             *     Takeout `.zip`), `bear` (`.bear2bk`/`.textpack`/`.zip`), `applenotes` (`.zip`),
+             *     `logseq` (`.zip`) or `roam` (`.json`/`.zip`).
              */
             format?: components["schemas"]["ImportFormat"];
+            /**
+             * @description How the pages of notes are grouped: `none` (default) or `month`, under the year
+             *     and month each note was made in the importer's time zone (that of their settings,
+             *     or where those say `auto` the device's, `X-Fvoci-Time-Zone`, else UTC). Ignored
+             *     for formats other than notes.
+             */
+            grouping?: components["schemas"]["NoteGrouping"];
             /**
              * @description The TUS upload identifier of the archive, once every byte has been uploaded. It is
              *     removed by the import, whether the import succeeds or not.
@@ -18274,6 +18688,19 @@ export interface components {
             targetModules: components["schemas"]["MigrationTargetModule"][];
             /** @description Non-fatal degradation or skipped-item notices surfaced during dry-run analysis. */
             warnings: components["schemas"]["ImportWarning"][];
+        };
+        /** @description Optional overrides when instantiating a card from a board card template. */
+        InstantiateCardTemplateRequest: {
+            /** @description Optional parent card identifier on the same board. */
+            parentId?: string | null;
+            /** @description Optional extra property overrides merged onto `defaultProperties`. */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description Optional IANA time zone for `{{date}}` / `{{week}}` expansion. */
+            timeZone?: string | null;
+            /** @description Optional explicit card title overriding the template's `titlePattern`. */
+            title?: string | null;
         };
         /**
          * @description One thing of a request that was refused, and where in the request it is: exactly
@@ -18859,6 +19286,8 @@ export interface components {
              *     alone.
              */
             alias?: string;
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /** @description The identifier of the board, wiki or course it belongs to. */
             containerId: string;
             /** @description Whether that is a board, a wiki or a course. */
@@ -19381,6 +19810,8 @@ export interface components {
         };
         /** @description A board to make. */
         NewBoard: {
+            /** @description Optional project unique card ID prefix (`^[A-Z][A-Z0-9]{1,7}$`, e.g. `LAB`, `DEV`). */
+            cardIdPrefix?: string | null;
             /**
              * @description The property definitions of the board's cards, in display order. Each needs a
              *     non-empty `id` that no other has.
@@ -19422,6 +19853,24 @@ export interface components {
             title?: string;
             /** @description Whether the board is open or private. */
             visibility: components["schemas"]["ContainerVisibility"];
+        };
+        /** @description Request payload for creating a board card template. */
+        NewBoardCardTemplate: {
+            /** @description Default Markdown body (`<= 64 KiB`). */
+            bodyMarkdown?: string;
+            /** @description Default property values keyed by board property ID. */
+            defaultProperties?: {
+                [key: string]: unknown;
+            };
+            /** @description Optional icon string (`<= 32` chars). */
+            icon?: string;
+            /** @description Whether this template becomes the board's default template. */
+            isDefault?: boolean;
+            /** @description Template display name (`1..=120` chars). */
+            name: string;
+            recurrence?: components["schemas"]["TemplateRecurrence"] | null;
+            /** @description Optional title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`. */
+            titlePattern?: string;
         };
         /** @description An intake form to make: its title, and what else it is to be other than empty. */
         NewBoardForm: {
@@ -19918,6 +20367,11 @@ export interface components {
              */
             visibility: components["schemas"]["ContainerVisibility"];
         };
+        /**
+         * @description How the pages of an export of notes are grouped in the wiki they are imported into.
+         * @enum {string}
+         */
+        NoteGrouping: "none" | "month";
         /** @description A place a note's body names, without the note. */
         NotePlace: {
             /**
@@ -21022,6 +21476,31 @@ export interface components {
             updatedAt: number;
             /** @description The identifier of the wiki the page is of. */
             wikiId: string;
+        };
+        /** @description Appearance state of a container or block (`icon` + `cover`). */
+        PageAppearance: {
+            /** @description Active cover banner mode (`none`, `gradient`, or `blob`). */
+            coverKind: components["schemas"]["CoverKind"];
+            coverMime: components["schemas"]["CoverMime"] | null;
+            /**
+             * Format: int32
+             * @description Vertical focal point percentage (`0..=100`, default `50`).
+             */
+            coverPosition: number;
+            coverPreset: components["schemas"]["CoverPreset"] | null;
+            /** @description Optional emoji or short icon token (`1..=32` chars). */
+            icon: string | null;
+            /** @description Target identifier. */
+            targetId: string;
+            /** @description Target kind (`container` or `block`). */
+            targetKind: components["schemas"]["AppearanceTargetKind"];
+            /**
+             * Format: int64
+             * @description Last update timestamp in milliseconds since the Unix epoch (`0` when unset).
+             */
+            updatedAt: number;
+            /** @description Workspace identifier owning the target. */
+            workspaceId: string;
         };
         /**
          * @description What a comment on a page is changed to: its text, written over the comment as it was
@@ -22311,6 +22790,18 @@ export interface components {
             /** @description A board's views, naming nobody; empty for a wiki. */
             views: components["schemas"]["Block"][];
         };
+        /** @description Request body for `PUT /w/{workspaceId}/appearances/{targetKind}/{targetId}`. */
+        PutAppearanceRequest: {
+            coverKind?: components["schemas"]["CoverKind"] | null;
+            /**
+             * Format: int32
+             * @description Optional vertical focal position (`0..=100`).
+             */
+            coverPosition?: number | null;
+            coverPreset?: components["schemas"]["CoverPreset"] | null;
+            /** @description Optional icon update: omitted keeps current icon, `null` or `""` clears it. */
+            icon?: string | null;
+        };
         /** @description One member's day of a routine to write. */
         PutRoutineLog: {
             /**
@@ -23196,6 +23687,8 @@ export interface components {
         };
         /** @description One thing a search found: the user reads it now. */
         SearchHit: {
+            /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
+            cardKey?: string;
             /** @description The identifier of the board, wiki, diary or course the match is in. */
             containerId: string;
             /** @description What its container is: a board, a wiki, a diary or a course. */
@@ -23641,6 +24134,64 @@ export interface components {
              */
             suspendedAt: number | null;
         };
+        /** @description One readable host location embedding a synced block. */
+        SyncedBlockUsage: {
+            /** @description Host block (page, card, or unit) embedding the synced block. */
+            blockId: string;
+            /** @description Display title of the host block. */
+            blockTitle: string;
+            /** @description Type of the host block (`page`, `card`, or `unit`). */
+            blockType: components["schemas"]["BlockType"];
+            /** @description Container (wiki, board, or course) holding the host block. */
+            containerId: string;
+            /** @description Kind of host container (never `diary`). */
+            containerKind: components["schemas"]["ContainerKind"];
+            /** @description Display title of the host container. */
+            containerTitle: string;
+            /**
+             * Format: int64
+             * @description When the host block's body began to embed the synced block, in milliseconds
+             *     since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description A synced block returned to an authorized reader. */
+        SyncedBlockView: {
+            bodyJson: components["schemas"]["Body"] | null;
+            /** @description Whether the caller holds `Edit` permission on `source_container_id`. */
+            canEdit: boolean;
+            /**
+             * Format: int64
+             * @description Creation timestamp in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /** @description User who originally created the synced block (empty if account was erased). */
+            createdBy: string;
+            /** @description Synced block `UUIDv7` identifier. */
+            id: string;
+            /** @description Owning container whose permissions govern reading and editing this synced block. */
+            sourceContainerId: string;
+            /** @description Short label for the synced block (`<= 120` chars). */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since Unix epoch.
+             */
+            updatedAt: number;
+            /**
+             * @description The cards, pages and units whose bodies embed this synced block, those the caller
+             *     may read, at most `SYNCED_BLOCK_USAGES_MAX`. Put down by the server from every
+             *     write of a body: a block in the trash is not listed.
+             */
+            usages: components["schemas"]["SyncedBlockUsage"][];
+            /**
+             * Format: int64
+             * @description Monotonically increasing optimistic-concurrency version (starts at 1).
+             */
+            version: number;
+            /** @description Owning workspace `UUIDv7` identifier. */
+            workspaceId: string;
+        };
         /**
          * @description The next card a completion made, to take back: it goes to the trash and the card it
          *     follows repeats again as `recurrence` says.
@@ -23679,6 +24230,39 @@ export interface components {
              *     character or one that shows nothing, breaks a line or turns the text around.
              */
             name: string;
+        };
+        /** @description Schedule controlling automatic recurring card creation from a template. */
+        TemplateRecurrence: {
+            /**
+             * Format: int32
+             * @description Day selector: absent for `daily`, ISO weekday `1..=7` (Mon..Sun) for `weekly`,
+             *     or day of month `1..=31` for `monthly`.
+             */
+            day?: number;
+            /** @description Cadence: `daily`, `weekly`, or `monthly`. */
+            kind: components["schemas"]["TemplateRecurrenceKind"];
+            /** @description Local wall-clock time in 24-hour `HH:MM` format (`00:00`..`23:59`). */
+            time: string;
+            /** @description Validated IANA time zone name (for example `Asia/Seoul`, `UTC`, `America/New_York`). */
+            tz: string;
+        };
+        /**
+         * @description Cadence of a recurring board card template.
+         * @enum {string}
+         */
+        TemplateRecurrenceKind: "daily" | "weekly" | "monthly";
+        /**
+         * @description A due run of a recurring card template that made no card: its author may no longer
+         *     make cards on its board, say, or its card could not be made.
+         */
+        TemplateSkip: {
+            /**
+             * Format: int64
+             * @description When, in Unix milliseconds.
+             */
+            at: number;
+            /** @description Why, for people. */
+            reason: string;
         };
         /**
          * @description The colors of the interface.
@@ -24751,6 +25335,30 @@ export interface components {
             /** @description Updated linked user identifier (`Some(None)` clears). */
             userId?: string | null;
         };
+        /** @description Request body for `POST /w/{workspaceId}/bookmarks/unfurl`. */
+        UnfurlBookmarkRequest: {
+            /** @description Optional container identifier where the bookmark is being inserted. */
+            containerId?: string | null;
+            /** @description Target `http://` or `https://` URL to unfurl. */
+            url: string;
+        };
+        /**
+         * @description Sanitized web preview card metadata returned by `POST /w/{workspaceId}/bookmarks/unfurl`.
+         *
+         *     Contains only plain text and the validated URL/domain — never third-party image URLs.
+         */
+        UnfurledBookmark: {
+            /** @description Sanitized plain-text description (`""` when absent). */
+            description: string;
+            /** @description Lowercase host/domain badge. */
+            domain: string;
+            /** @description Sanitized plain-text site name (`""` when absent). */
+            siteName: string;
+            /** @description Sanitized plain-text title (falls back to `domain` when the page has no title). */
+            title: string;
+            /** @description Resolved `http://` or `https://` URL (credentials stripped, capped at 2,048 chars). */
+            url: string;
+        };
         /** @description A unit or chapter of a course. */
         Unit: {
             /**
@@ -25091,6 +25699,17 @@ export interface components {
             reason: string;
             /** @description Target signup valve mode. */
             valve: components["schemas"]["SignupValve"];
+        };
+        /** @description Request payload to update a synced block's content with optimistic concurrency. */
+        UpdateSyncedBlockRequest: {
+            bodyJson?: components["schemas"]["Body"] | null;
+            /**
+             * Format: int64
+             * @description Version the caller last read; mismatch fails with `409 version_conflict`.
+             */
+            expectedVersion: number;
+            /** @description Optional replacement title (`<= 120` chars). Omit to keep the current title. */
+            title?: string | null;
         };
         /**
          * @description What an upload answers: the name the file is asked for by, and the name it is kept
@@ -25686,6 +26305,59 @@ export interface components {
              */
             updatedAt: number;
         };
+        /** @description Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`). */
+        WorkspaceAiAskRequest: {
+            /** @description Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all). */
+            includeKinds?: components["schemas"]["WorkspaceAiKind"][];
+            /** @description Optional BCP 47 language tag for the answer (`ko`, `en-US`). */
+            language?: string;
+            /** @description Natural-language question asked across readable workspace documents (1..=1000 chars). */
+            question: string;
+            /** @description Optional container UUIDs restricting retrieval to specific readable containers (`<= 10`). */
+            scopeContainerIds?: string[];
+        };
+        /** @description Grounded answer returned by workspace-wide AI Q&A (`POST /w/{workspaceId}/ai/ask`). */
+        WorkspaceAiAskResult: {
+            /**
+             * @description Grounded Markdown answer with inline `[1]`, `[2]` citations; empty, with no
+             *     citation, when nothing readable matched (the reader says so in its own words).
+             */
+            answerMarkdown: string;
+            /** @description Numbered source documents provided as context, in citation order. */
+            citations: components["schemas"]["WorkspaceAiCitation"][];
+            /** @description Model name that answered (or configured model when no snippets matched). */
+            model: string;
+            /** @description Provider name (`anthropic`). */
+            provider: string;
+            /** @description True when the answer stopped at its output length ceiling. */
+            truncated: boolean;
+            usage: components["schemas"]["AiUsage"] | null;
+        };
+        /** @description One numbered source document cited by a workspace AI Q&A response. */
+        WorkspaceAiCitation: {
+            /** @description Identifier of the source card, wiki page, or course unit. */
+            blockId: string;
+            /** @description Identifier of the source board, wiki, or course container. */
+            containerId: string;
+            /** @description Kind of the source container (`board`, `wiki`, or `course`). */
+            containerKind: components["schemas"]["WorkspaceAiKind"];
+            /** @description Display title of the source container (empty when untitled). */
+            containerTitle: string;
+            /** @description Short bounded excerpt from the source document around the matched context. */
+            excerpt: string;
+            /**
+             * Format: int32
+             * @description One-based citation marker matching `[index]` in `answerMarkdown`.
+             */
+            index: number;
+            /** @description Display title of the source block. */
+            title: string;
+        };
+        /**
+         * @description Container kinds eligible for workspace-wide AI Q&A (`diary`, `trip`, `journal` cannot be).
+         * @enum {string}
+         */
+        WorkspaceAiKind: "board" | "wiki" | "course";
         /**
          * @description A workspace as its member enters it: what `getWorkspaceUsers` (without a search),
          *     `getCategories` and the list of each kind of container answer, read together.
@@ -25933,7 +26605,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -26328,7 +27000,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -26522,7 +27194,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -28131,7 +28803,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -30006,7 +30678,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -30199,7 +30871,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -32359,7 +33031,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -32688,6 +33360,42 @@ export interface operations {
             };
         };
     };
+    aiAskWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceAiAskRequest"];
+            };
+        };
+        responses: {
+            /** @description Grounded Markdown answer with numbered source citations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceAiAskResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     aiAssist: {
         parameters: {
             query?: never;
@@ -32715,6 +33423,317 @@ export interface operations {
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAppearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current appearance state (defaults when unset). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAppearance"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putAppearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutAppearanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated appearance state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAppearance"];
+                };
+            };
+            /** @description Invalid appearance fields. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Caller lacks edit permission on the owning container. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteAppearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Appearance cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Caller lacks edit permission on the owning container. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAppearanceCover: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cover image stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Cover image matches `If-None-Match`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Target or blob cover does not exist, or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    uploadAppearanceCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The kind of appearance target: `container` or `block`. 400 for anything else. */
+                targetKind: string;
+                /** @description The identifier of the container or block whose icon or cover banner is read or changed. */
+                targetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description The file. An upload needs the part to have a file name; an archive to import
+                     *     does not.
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Cover uploaded and attached. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAppearance"];
+                };
+            };
+            /** @description Missing file part or unsupported/non-raster image format. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Caller lacks edit permission on the owning container. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target does not exist or caller cannot view it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Cover image exceeds 5 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Organization storage quota is full. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -32764,7 +33783,10 @@ export interface operations {
     importArchive: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
                 workspaceId: string;
@@ -33390,6 +34412,44 @@ export interface operations {
             };
         };
     };
+    aiAutofillBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardAiAutofillRequest"];
+            };
+        };
+        responses: {
+            /** @description Per-card autofill statuses and atomically written property values. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardAiAutofillResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listBoardAutomations: {
         parameters: {
             query?: never;
@@ -33744,6 +34804,228 @@ export interface operations {
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBoardCardTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board's card templates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBoardCardTemplate"];
+            };
+        };
+        responses: {
+            /** @description The created card template. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The card template is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardCardTemplatePatch"];
+            };
+        };
+        responses: {
+            /** @description The updated card template. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardTemplate"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    instantiateBoardCardTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board card template. 404 for one of another board. */
+                templateId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstantiateCardTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description The newly created card. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Card"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -34557,7 +35839,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -34776,7 +36058,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -35627,6 +36909,87 @@ export interface operations {
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unfurlBookmark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnfurlBookmarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Sanitized web preview card metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnfurledBookmark"];
+                };
+            };
+            /** @description Invalid or non-public URL (`bookmark_url_refused`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Refused in diaries/personal spaces (`bookmark_egress_disabled`) or read-only containers. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Workspace or specified `containerId` not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target timed out, redirected > 3 times, exceeded 1 MiB, or was not HTML (`bookmark_fetch_failed`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Per-user outbound unfurl rate limit reached. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -37444,7 +38807,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -37501,7 +38864,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -39305,7 +40668,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -39561,7 +40924,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -39604,7 +40967,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -39641,7 +41004,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -39714,7 +41077,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -40552,7 +41915,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -43124,7 +44487,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -43159,7 +44522,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -43796,7 +45159,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44551,7 +45914,7 @@ export interface operations {
                 to?: string;
             };
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44586,7 +45949,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44657,7 +46020,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44698,7 +46061,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44741,7 +46104,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44780,7 +46143,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -44994,6 +46357,148 @@ export interface operations {
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Source container, title and initial body. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSyncedBlockRequest"];
+            };
+        };
+        responses: {
+            /** @description The created synced block. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedBlockView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synced block content, edit capability, version, and readable usages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedBlockView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Replacement title or body (left out: kept; `null` or an empty document: emptied) and the expected version. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSyncedBlockRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated synced block with incremented version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedBlockView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synced block deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -45283,7 +46788,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -45318,7 +46823,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {

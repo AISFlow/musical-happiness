@@ -72,6 +72,10 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "testWebhook",
     // A token the member never made.
     "revokeApiToken",
+    // A card template of the board that was never made.
+    "getBoardCardTemplate",
+    "updateBoardCardTemplate",
+    "instantiateBoardCardTemplate",
     // An organization the member administers that waits to be deleted, and a passkey of
     // the member's to step up with: there is neither.
     "cancelOrgDeletion",
@@ -114,6 +118,8 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "deleteSubscription",
     // The sweep may take a star off the card before it puts one on.
     "deleteFavorite",
+    // No cover blob was uploaded to the card, and the sweep sends JSON rather than multipart.
+    "getAppearanceCover",
     // The upload asked of is done with by then, or was never begun in parts.
     "completeUpload",
     "putUploadPart",
@@ -246,6 +252,8 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getSharedJournalEntries",
     "getSharedJournalEntry",
     "getSharedJournalTags",
+    "getAppearance",
+    "getSyncedBlock",
 ];
 
 /// Fills the placeholders of `path` that name no fixture with values of their own.

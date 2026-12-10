@@ -4,7 +4,7 @@
  * workspace holds (`referenceTitles`), the places the app leads to, and what
  * `[[` and `#` offer.
  */
-import { cardNumberText } from '$lib/logic/card-numbers.ts';
+import { cardKeyOrNumber } from '$lib/logic/card-numbers.ts';
 import { STUB_VALUE_PREFIX, titleKey } from '$lib/logic/title-links.ts';
 import type { BodyReferences } from '$lib/editor/body-editor.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -50,7 +50,8 @@ function isWikiPlace(place: BodiesPlace): place is WikiBodiesPlace {
  * its icon and title, and where it is when that is elsewhere.
  */
 export function offered(place: BodiesPlace, linked: LinkedBlock): string {
-  const number = linked.number === undefined ? '' : `${cardNumberText(linked.number)} `;
+  const badge = cardKeyOrNumber(linked);
+  const number = badge === undefined ? '' : `${badge} `;
   const title = linked.title || m.editor_reference_untitled();
   const called = linked.alias ? m.editor_reference_alias({ alias: linked.alias, title }) : title;
   const name = `${number}${linked.icon === '' ? '' : `${linked.icon} `}${called}`;

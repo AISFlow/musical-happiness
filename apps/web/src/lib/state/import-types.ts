@@ -1,13 +1,33 @@
 /**
  * Types for importing archives and external exports (`fvoci`, `trello`, `notion`,
- * `obsidian`, `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`) through the backend
- * boundary; `obsidian` is a vault as a ZIP.
+ * `obsidian`, `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`, `confluence`, the issue
+ * trackers `jira`, `linear`, `github`, `asana`, and the notes of `evernote`, `keep`,
+ * `bear`, `applenotes`, `logseq`, `roam`) through the backend boundary; `obsidian` is a
+ * vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format selectable in workspace-level archive import. */
 export type WorkspaceImportFormat =
-  'fvoci' | 'trello' | 'notion' | 'obsidian' | 'ics' | 'todoist' | 'ticktick' | 'mstodo';
+  | 'fvoci'
+  | 'trello'
+  | 'notion'
+  | 'obsidian'
+  | 'ics'
+  | 'todoist'
+  | 'ticktick'
+  | 'mstodo'
+  | 'confluence'
+  | 'jira'
+  | 'linear'
+  | 'github'
+  | 'asana'
+  | 'evernote'
+  | 'keep'
+  | 'bear'
+  | 'applenotes'
+  | 'logseq'
+  | 'roam';
 
 /** Source format selectable inside the board-level calendar & tasks import tab. */
 export type BoardExternalFormat = 'ics' | 'todoist' | 'ticktick' | 'mstodo';
@@ -25,6 +45,17 @@ export const IMPORT_FORMATS: readonly WorkspaceImportFormat[] = [
   'todoist',
   'ticktick',
   'mstodo',
+  'confluence',
+  'jira',
+  'linear',
+  'github',
+  'asana',
+  'evernote',
+  'keep',
+  'bear',
+  'applenotes',
+  'logseq',
+  'roam',
 ];
 
 /** Supported board-level calendar & task import formats in display order. */
@@ -34,6 +65,19 @@ export const BOARD_EXTERNAL_FORMATS: readonly BoardExternalFormat[] = [
   'ticktick',
   'mstodo',
 ];
+
+/** The formats whose notes become the pages of one wiki, which may be grouped by month. */
+export const NOTE_FORMATS: ReadonlySet<ImportFormat> = new Set([
+  'evernote',
+  'keep',
+  'bear',
+  'applenotes',
+  'logseq',
+  'roam',
+]);
+
+/** How the pages of imported notes are grouped: as they are, or by the month each was made. */
+export type NoteGrouping = 'none' | 'month';
 
 /** Counts of entities created by an import. */
 export interface ImportCounts {
@@ -93,4 +137,6 @@ export interface ImportOptions extends UploadOptions {
   format?: ImportFormat;
   /** Optional target board ID when appending `.ics` or task-manager items onto an existing board. */
   boardId?: string;
+  /** How the pages of notes are grouped; `'none'` when omitted. */
+  grouping?: NoteGrouping;
 }

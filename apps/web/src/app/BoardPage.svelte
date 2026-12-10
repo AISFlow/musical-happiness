@@ -4,21 +4,13 @@
   component keeps the store and the address in step.
 
   The parts are features of their own and meet here (src/lib/README.md):
-  `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`),
-  `card`, `board-import`, `board-insights` and `automations`. All six board views, the card
-  dialog, the spreadsheet import, the insights and the automations are loaded on demand via
-  `LazyChunk`.
+  `view-header`, the views (`BoardViews.svelte`), `card`, `board-import`, `board-insights`,
+  `automations` and `card-templates`. The views, the card dialog, the spreadsheet import, the
+  insights, the automations and the card templates are loaded on demand via `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
-  const kanbanChunk = new LazyChunk(() => import('$lib/features/views/kanban/Kanban.svelte'));
-  const tableChunk = new LazyChunk(() => import('$lib/features/views/table/Table.svelte'));
-  const galleryChunk = new LazyChunk(() => import('$lib/features/views/gallery/Gallery.svelte'));
-  const ganttChunk = new LazyChunk(() => import('$lib/features/views/gantt/Gantt.svelte'));
-  const canvasChunk = new LazyChunk(() => import('$lib/features/canvas/CanvasView.svelte'));
-  const mapChunk = new LazyChunk(() => import('$lib/features/views/map/BoardMapView.svelte'));
-  const calendarChunk = new LazyChunk(() => import('$lib/features/views/calendar/Calendar.svelte'));
   const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
   const importChunk = new LazyChunk(
@@ -30,33 +22,46 @@
   const automationsChunk = new LazyChunk(
     () => import('$lib/features/automations/AutomationsSheet.svelte'),
   );
+  const cardTemplatesChunk = new LazyChunk(
+    () => import('$lib/features/card-templates/CardTemplateDialog.svelte'),
+  );
 </script>
 
 <script lang="ts">
   import { tick, untrack } from 'svelte';
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
+  import type { CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
+  import CardAiAutofillAction from '$lib/features/ai/CardAiAutofillAction.svelte';
+  import { instantiateBoardCardTemplate } from '$lib/features/card-templates/instantiate.ts';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
+  import { boardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
+  import { provideBoardAutofillOpener } from '$lib/state/board-autofill.svelte.ts';
   import { boardPresence } from '$lib/state/board-presence.svelte.ts';
   import { newCardDraft } from '$lib/state/card-drafts.ts';
   import { whileHere } from '$lib/state/here.ts';
   import { newCardMaker } from '$lib/state/new-card.ts';
+  import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { isOwnSpace } from '$lib/state/workspace-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import BoardViews from './BoardViews.svelte';
   import LazyView from './LazyView.svelte';
   import { referencePlaces } from './reference-places.ts';
   import { cardIdOf, isSharedRoute, workspaceIdOf, type Router } from './router.svelte.ts';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
+
+  const autofillOpener = provideBoardAutofillOpener();
 
   $effect.pre(() => {
     referenceTitles(workspace).places = referencePlaces(router);
@@ -85,6 +90,23 @@
   });
 
   const board = $derived(workspace.board?.boardId === routeBoardId ? workspace.board : undefined);
+  const bannerHost = $derived(
+    !isSharedRoute(router.route) && board?.board?.workspaceId
+      ? pageAppearanceHost(workspace, board.board.workspaceId, 'container', board.boardId, board)
+      : undefined,
+  );
+  // No banner until the board has a cover (the views keep their room): "…" puts one on.
+  let boardBanner = $state<{ coverMenu: () => CoverMenu }>();
+  const boardAppearance = $derived(
+    bannerHost && board ? boardAppearanceMenu(board, boardBanner?.coverMenu()) : undefined,
+  );
+  $effect(() => {
+    if (bannerHost) {
+      untrack(() => {
+        pageBannerChunk.ensure();
+      });
+    }
+  });
   const view = $derived(board?.view(routeViewId));
   const shownCard = $derived(routeCardId ? board?.cardsById.get(routeCardId) : undefined);
   nameWindow(() => [
@@ -157,6 +179,14 @@
   let insightsOpen = $derived(routeBoardId ? false : false);
   /** The board's automations, from "…" of the view: closed, and let go, on another board. */
   let automationsOpen = $derived(routeBoardId ? false : false);
+  let templatesOpen = $derived(routeBoardId ? false : false);
+  let templatesVersion = $state(0);
+  const cardTemplatesOffered = $derived(
+    !isSharedRoute(router.route) &&
+      workspace.backend.boardCardTemplates !== undefined &&
+      board?.canEdit === true &&
+      board.board?.isTemplate !== true,
+  );
   /**
    * Whether "…" opens the automations: for the board's admins, on a board of a shared
    * organization that is no template, where the backend has them and not by a public link.
@@ -285,6 +315,8 @@
 {:else if view}
   {@const shownBoard = board}
   {@const shownView = view}
+  {@const instantiateTemplate = (templateId: string) =>
+    void instantiateBoardCardTemplate(shownBoard, templateId, openCard)}
   <div
     bind:this={page}
     class="relative flex h-full min-h-0 flex-col outline-none"
@@ -301,6 +333,20 @@
         joining={board.joining}
         role={board.board?.minimumRole}
         onJoin={() => void join()}
+      />
+    {/if}
+    {#if bannerHost && shownBoard.board?.workspaceId && pageBannerChunk.value}
+      {@const PageBannerHeader = pageBannerChunk.value}
+      <PageBannerHeader
+        bind:this={boardBanner}
+        host={bannerHost}
+        workspaceId={shownBoard.board.workspaceId}
+        targetKind="container"
+        targetId={shownBoard.boardId}
+        editable={shownBoard.canEdit}
+        manageIcon={false}
+        offerWhenUnset={false}
+        class="shrink-0 px-4 pt-2"
       />
     {/if}
     <ViewHeader
@@ -340,75 +386,17 @@
             automationsOpen = true;
           }
         : undefined}
+      appearance={boardAppearance}
+      onInstantiateTemplate={cardTemplatesOffered ? instantiateTemplate : undefined}
+      onOpenCardTemplates={cardTemplatesOffered
+        ? () => {
+            cardTemplatesChunk.ensure();
+            templatesOpen = true;
+          }
+        : undefined}
+      {templatesVersion}
     />
-    <div class="min-h-0 flex-1">
-      {#if view.fields.viewType === 'board'}
-        <LazyView chunk={kanbanChunk}>
-          {#snippet children(Kanban)}
-            <Kanban board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'table'}
-        <LazyView chunk={tableChunk}>
-          {#snippet children(Table)}
-            <Table board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'gallery'}
-        <LazyView chunk={galleryChunk}>
-          {#snippet children(Gallery)}
-            <Gallery board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'gantt'}
-        <!-- Another Gantt view starts with today in sight: where it is scrolled to is not this one's. -->
-        <LazyView chunk={ganttChunk}>
-          {#snippet children(Gantt)}
-            {#key shownView.id}
-              <Gantt board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'canvas'}
-        <!-- Another canvas starts where it was last looked at; what this one moved is flushed first. -->
-        <LazyView chunk={canvasChunk}>
-          {#snippet children(Canvas)}
-            {#key shownView.id}
-              <Canvas board={shownBoard} view={shownView} {cards} onOpenCard={openCard} />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {:else if view.fields.viewType === 'map'}
-        <LazyView chunk={mapChunk}>
-          {#snippet children(BoardMapView)}
-            {#key shownView.id}
-              <BoardMapView
-                board={shownBoard}
-                view={shownView}
-                {cards}
-                {cardHref}
-                onOpenCard={openCard}
-              />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {:else}
-        <!-- Another calendar view starts at today: its month and day are not this one's. -->
-        <LazyView chunk={calendarChunk}>
-          {#snippet children(Calendar)}
-            {#key shownView.id}
-              <Calendar
-                board={shownBoard}
-                view={shownView}
-                {cards}
-                {cardHref}
-                onOpenCard={openCard}
-              />
-            {/key}
-          {/snippet}
-        </LazyView>
-      {/if}
-    </div>
+    <BoardViews board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
   </div>
   <LazyDialog
     chunk={boardCardDialogChunk}
@@ -433,6 +421,7 @@
     {/snippet}
   </LazyDialog>
   <AcademicRnrStudioHost bind:open={rnrOpen} {board} />
+  <CardAiAutofillAction board={shownBoard} opener={autofillOpener} />
   <LazyDialog chunk={insightsChunk} bind:open={insightsOpen}>
     {#snippet children(BoardInsightsDialog)}
       <BoardInsightsDialog
@@ -447,6 +436,19 @@
   <LazyDialog chunk={automationsChunk} bind:open={automationsOpen}>
     {#snippet children(AutomationsSheet)}
       <AutomationsSheet bind:open={automationsOpen} {workspace} board={shownBoard} />
+    {/snippet}
+  </LazyDialog>
+  <LazyDialog chunk={cardTemplatesChunk} bind:open={templatesOpen}>
+    {#snippet children(CardTemplateDialog)}
+      <CardTemplateDialog
+        bind:open={templatesOpen}
+        {workspace}
+        board={shownBoard}
+        onChanged={() => {
+          templatesVersion += 1;
+        }}
+        onInstantiate={instantiateTemplate}
+      />
     {/snippet}
   </LazyDialog>
   <LazyDialog chunk={importChunk} bind:open={importOpen}>

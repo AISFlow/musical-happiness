@@ -16,6 +16,8 @@ use crate::db::Time;
 use crate::members;
 use crate::webhook_outbox::{self, Posting};
 
+mod keeping_times;
+
 /// Stores the change of `existing` to `block`. Where the change completes a card that
 /// repeats, its next card is stored on the board too, by another way than `rooms`, which
 /// then reads the board's room again.

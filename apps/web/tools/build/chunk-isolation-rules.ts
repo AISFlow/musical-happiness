@@ -197,11 +197,21 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/state/goals.svelte.ts',
   'src/app/CatalogPage.svelte',
   'src/lib/api/catalogs.ts',
+  'src/lib/components/page-banner/PageBannerHeader.svelte',
+  'src/lib/components/page-banner/banner-state.svelte.ts',
+  'src/lib/api/appearances.ts',
+  'src/lib/state/memory/appearances.ts',
   'src/app/ReaderPage.svelte',
   'src/lib/api/reader.ts',
   'src/app/LibraryPage.svelte',
   'src/lib/api/library.ts',
   'src/lib/state/library.svelte.ts',
+  'src/lib/features/ai/WorkspaceAiDialog.svelte',
+  'src/lib/features/ai/WorkspaceAiAnswerView.svelte',
+  'src/lib/features/ai/WorkspaceAiSources.svelte',
+  'src/lib/features/ai/workspace-qa-session.svelte.ts',
+  'src/lib/features/ai/citation-markdown.ts',
+  'src/lib/features/ai/BoardAiAutofillDialog.svelte',
 ] as const;
 
 /**

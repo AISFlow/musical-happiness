@@ -4,8 +4,12 @@
 mod accounting;
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/appearances.rs"]
+mod appearances;
 #[path = "workspace_operations/boards.rs"]
 mod boards;
+#[path = "workspace_operations/card_templates.rs"]
+mod card_templates;
 #[path = "workspace_operations/catalogs.rs"]
 mod catalogs;
 #[path = "workspace_operations/files.rs"]
@@ -40,6 +44,8 @@ mod service;
 mod shared;
 #[path = "workspace_operations/sites.rs"]
 mod sites;
+#[path = "workspace_operations/synced_blocks.rs"]
+mod synced_blocks;
 #[path = "workspace_operations/trash_valve.rs"]
 mod trash_valve;
 #[path = "workspace_operations/trips.rs"]
@@ -457,6 +463,7 @@ struct Fakes<'a> {
 async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     trash_valve::exercise_trash(case, server).await;
     actions::exercise(case).await;
+    card_templates::exercise(case).await;
     sites::exercise(case).await;
     search_content(case, fakes.index).await;
     ask_the_assistant(case).await;
@@ -465,11 +472,13 @@ async fn exercise_all(case: &mut Case, server: &TestServer, fakes: &Fakes<'_>) {
     reader::exercise(case, fakes.site).await;
     library::exercise(case, server).await;
     seals::exercise(case, server).await;
+    synced_blocks::exercise(case).await;
     inline_comments::exercise(case).await;
     journals::exercise(case, server).await;
     routines::exercise(case).await;
     accounting::exercise(case, server).await;
     catalogs::exercise(case).await;
+    appearances::exercise(case, fakes.site).await;
     service::exercise(case, server, fakes.oidc, fakes.smtp).await;
     mail_events::exercise(case, server, fakes.sns).await;
     case.assert_complete();
@@ -551,7 +560,11 @@ async fn ask_the_assistant(case: &mut Case) {
         .run(
             "createBoard",
             &[],
-            json!({"title": title, "visibility": "private"}),
+            json!({
+                "title": title,
+                "visibility": "private",
+                "cardProperties": [{"id": "prop-summary", "name": "Summary", "type": "text"}],
+            }),
         )
         .await
         .value();
@@ -560,7 +573,7 @@ async fn ask_the_assistant(case: &mut Case) {
         .run(
             "createCard",
             &[("boardId", &board)],
-            json!({"title": title}),
+            json!({"title": title, "bodyMarkdown": format!("{} roadmap details", case.label)}),
         )
         .await
         .value();
@@ -572,6 +585,43 @@ async fn ask_the_assistant(case: &mut Case) {
     case.run("getAiStatus", &[], json!({})).await;
     let asked = json!({"containerId": board, "blockId": card, "action": "summarize"});
     case.run("aiAssist", &[], asked).await;
+    let qa = case
+        .run(
+            "aiAskWorkspace",
+            &[],
+            json!({"question": format!("{} roadmap details", case.label)}),
+        )
+        .await
+        .value();
+    let ours: Vec<Value> = case
+        .client
+        .get(&format!("/w/{}/containers", case.workspace))
+        .await
+        .ok_json();
+    let ours: BTreeSet<&str> = ours.iter().filter_map(|c| c["id"].as_str()).collect();
+    let cited = qa["citations"].as_array().expect("citations");
+    assert!(
+        cited.iter().any(|c| c["blockId"] == card),
+        "workspace AI Q&A cites this organization's card: {qa}"
+    );
+    assert!(
+        cited.iter().all(|c| c["containerId"]
+            .as_str()
+            .is_some_and(|id| ours.contains(id))),
+        "workspace AI Q&A cites nothing of another organization: {qa}"
+    );
+    let autofill = case
+        .run(
+            "aiAutofillBoard",
+            &[("boardId", &board)],
+            json!({"cardIds": [card], "propertyId": "prop-summary", "preset": "summary"}),
+        )
+        .await
+        .value();
+    assert_eq!(
+        autofill["items"][0]["status"], "updated",
+        "board AI autofill must update the target card property"
+    );
 }
 
 /// The founder keeps a diary in the space of their own, which alone has diaries: every

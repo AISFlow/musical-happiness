@@ -7,7 +7,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use fvoci_model::{AI_MAX_OUTPUT_TOKENS, AiTestOutcome};
+use fvoci_model::AiTestOutcome;
 use serde_json::json;
 use tokio::time::Instant;
 
@@ -50,8 +50,7 @@ pub(crate) enum Failure {
     ModelNotFound,
     /// The provider asks to try later (429).
     RateLimited,
-    /// The provider could not be reached, did not answer in time, or failed itself
-    /// (5xx, 529).
+    /// The provider could not be reached, did not answer in time, or failed (5xx, 529).
     Unreachable,
     /// The model declined to answer, and no fallback did.
     Refused,
@@ -130,7 +129,7 @@ impl Anthropic {
             .header("anthropic-version", API_VERSION)
     }
 
-    /// Asks `model` the prompt, with the answer streamed back.
+    /// Asks `model` the prompt, with the answer streamed back in at most `max_tokens`.
     ///
     /// # Errors
     ///
@@ -140,10 +139,11 @@ impl Anthropic {
         key: &ApiKey,
         model: &str,
         prompt: &Prompt,
+        max_tokens: u32,
     ) -> Result<Answering, Failure> {
         let mut body = json!({
             "model": model,
-            "max_tokens": AI_MAX_OUTPUT_TOKENS,
+            "max_tokens": max_tokens,
             "system": prompt.system,
             "messages": [{"role": "user", "content": prompt.user}],
             "stream": true,
@@ -444,7 +444,7 @@ mod tests {
         ))
         .expect("a client");
         let mut answering = anthropic
-            .ask(&key(), "claude-opus-5-5", &question())
+            .ask(&key(), "claude-opus-5-5", &question(), 64)
             .await?;
         loop {
             match answering.next().await? {
@@ -502,7 +502,7 @@ mod tests {
             Anthropic::new(&service(url, idle, Duration::from_mins(10))).expect("a client");
         let asked = Instant::now();
         let mut answer = anthropic
-            .ask(&key(), "claude-opus-5-5", &question())
+            .ask(&key(), "claude-opus-5-5", &question(), 64)
             .await
             .expect("the answer begins");
         let failure = answer.next().await.expect_err("the answer never came");
@@ -528,7 +528,7 @@ mod tests {
             Anthropic::new(&service(url, idle, Duration::from_mins(10))).expect("a client");
         let asked = Instant::now();
         let mut answer = anthropic
-            .ask(&key(), "claude-opus-5-5", &question())
+            .ask(&key(), "claude-opus-5-5", &question(), 64)
             .await
             .expect("the answer begins");
         let first = answer.deadline;
@@ -562,7 +562,7 @@ mod tests {
         ))
         .expect("a client");
         let mut answer = anthropic
-            .ask(&key(), "claude-opus-5-5", &question())
+            .ask(&key(), "claude-opus-5-5", &question(), 64)
             .await
             .expect("the answer begins");
         let failure = loop {

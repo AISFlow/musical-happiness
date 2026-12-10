@@ -395,6 +395,7 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
             },
             fvoci_model::CardPropertyDefinition::new("due", "Due", fvoci_model::PropertyType::Date),
         ],
+        card_id_prefix: None,
         created_at: 0,
         updated_at: 0,
         deleted_at: None,
@@ -532,4 +533,193 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
     );
 
     test.teardown().await;
+}
+
+// -- a write that waits while its board is paired ------------------------------------------
+
+/// A card written while its board is being paired with another is linked back from the
+/// card it names there: the write that waited for its board reads the board's pairings
+/// again once it holds it, and takes the lock of the newly paired board before it writes
+/// anything, instead of writing the card and leaving the other board unsynced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_card_written_while_its_board_is_paired_is_linked_back() {
+    use fvoci_model::{BlockPatch, CardPropertyDefinition, PropertyChanges, PropertyType};
+    use fvoci_model::{RelationLink, relation_link_card};
+    use sqlx::Connection as _;
+
+    let test = common::setup().await;
+    let user_id = common::user(&test, "user").await;
+    let workspace_id = common::workspace(&test).await;
+    let (prop_ab, prop_ba) = (new_id(), new_id());
+    let relation = |id: &str| CardPropertyDefinition::new(id, "Linked", PropertyType::Relation);
+    let mut boards = Vec::new();
+    for prop in [&prop_ab, &prop_ba] {
+        let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Open);
+        board.card_properties = vec![relation(prop)];
+        test.insert_container(&mut board, &user_id)
+            .await
+            .expect("the board is inserted");
+        boards.push(board);
+    }
+    let mut cards = Vec::new();
+    for board in &boards {
+        let mut card = Block {
+            id: new_id(),
+            container_id: board.id.clone(),
+            block_type: BlockType::Card,
+            title: "card".to_owned(),
+            ..Block::default()
+        };
+        test.insert_block_renumbering(&mut card, &user_id)
+            .await
+            .expect("the card is inserted");
+        cards.push(card.id);
+    }
+    let (board_a, board_b) = (boards[0].id.clone(), boards[1].id.clone());
+    let (card_a, card_b) = (cards[0].clone(), cards[1].clone());
+
+    // Board A is held as a write of its pairings holds it.
+    let mut holder = common::connect_past_the_store(&test.database_connection()).await;
+    let mut pairing = holder.begin().await.expect("a transaction");
+    sqlx::query("SELECT id FROM containers WHERE id = $1::uuid FOR NO KEY UPDATE")
+        .bind(&board_a)
+        .execute(&mut *pairing)
+        .await
+        .expect("board A is held");
+    let store = test.store.clone();
+    let (written, user) = (card_a.clone(), user_id.clone());
+    let patch = BlockPatch {
+        property_changes: PropertyChanges {
+            updated: object(json!({ &prop_ab: [RelationLink::new(&card_b).to_value()] })),
+            deleted: Vec::new(),
+        },
+        ..BlockPatch::default()
+    };
+    let writing = tokio::spawn(async move {
+        store
+            .patch_block_renumbering(&written, &patch, &user, None)
+            .await
+    });
+    wait_for_a_lock_wait(&test.database_connection()).await;
+    // While the write waits, A and B are paired, as `patch_container_syncing_relations`
+    // pairs them, and that commits first.
+    for (board, prop, other_board, other_prop) in [
+        (&board_a, &prop_ab, &board_b, &prop_ba),
+        (&board_b, &prop_ba, &board_a, &prop_ab),
+    ] {
+        let mut paired = relation(prop);
+        paired.paired_board_id = Some(other_board.clone());
+        paired.paired_property_id = Some(other_prop.clone());
+        sqlx::query("UPDATE containers SET card_properties = $1::jsonb WHERE id = $2::uuid")
+            .bind(serde_json::to_string(&[paired]).expect("the definitions"))
+            .bind(board)
+            .execute(&mut *pairing)
+            .await
+            .expect("the board is paired");
+    }
+    pairing.commit().await.expect("the pairing commits");
+    writing
+        .await
+        .expect("the write ran")
+        .expect("the write succeeds once the pairing committed");
+
+    let links = |block: &Block, prop: &str| -> Vec<String> {
+        block
+            .card_values()
+            .and_then(|values| values.get(prop))
+            .and_then(Value::as_array)
+            .map_or_default(|items| {
+                items
+                    .iter()
+                    .filter_map(relation_link_card)
+                    .map(str::to_owned)
+                    .collect()
+            })
+    };
+    let stored_a = test.get_block(&card_a).await.expect("card A");
+    assert_eq!(
+        links(&stored_a, &prop_ab),
+        std::slice::from_ref(&card_b),
+        "A links to B"
+    );
+    let stored_b = test.get_block(&card_b).await.expect("card B");
+    assert_eq!(
+        links(&stored_b, &prop_ba),
+        std::slice::from_ref(&card_a),
+        "B links back to A: the write synced the pairing it waited for"
+    );
+    test.teardown().await;
+}
+
+/// A patch of a board's properties, checked against the pairings the server read of the
+/// board before it was paired, writes nothing: the relation it would delete stays, and
+/// so does the other board's half of the pair, which would be left paired with nothing.
+#[tokio::test]
+async fn a_patch_checked_against_pairings_read_before_a_pairing_is_refused() {
+    use fvoci_model::{CardPropertyDefinition, ContainerPatch, PropertyType};
+
+    let test = common::setup().await;
+    let user_id = common::user(&test, "user").await;
+    let workspace_id = common::workspace(&test).await;
+    let (prop_ab, prop_ba) = (new_id(), new_id());
+    let mut boards = Vec::new();
+    for prop in [&prop_ab, &prop_ba] {
+        let mut board = new_board(&new_id(), &workspace_id, ContainerVisibility::Open);
+        board.card_properties = vec![CardPropertyDefinition::new(
+            prop,
+            "Linked",
+            PropertyType::Relation,
+        )];
+        test.insert_container(&mut board, &user_id)
+            .await
+            .expect("the board is inserted");
+        boards.push(board);
+    }
+    let read = boards[0].clone();
+    let mut paired = read.card_properties[0].clone();
+    paired.paired_board_id = Some(boards[1].id.clone());
+    paired.paired_property_id = Some(prop_ba.clone());
+    let pairing = ContainerPatch {
+        updated_card_properties: vec![paired],
+        ..ContainerPatch::default()
+    };
+    test.patch_container_syncing_relations(&read.id, &pairing, &user_id, None)
+        .await
+        .expect("the boards are paired");
+
+    let deleting = ContainerPatch {
+        deleted_card_properties: vec![prop_ab.clone()],
+        ..ContainerPatch::default()
+    };
+    let refused = test
+        .patch_container_syncing_relations(&read.id, &deleting, &user_id, Some(&read))
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::PairingsChanged)),
+        "{refused:?}"
+    );
+    let other = test.get_container(&boards[1].id).await.expect("board B");
+    assert_eq!(other.card_properties[0].paired_property_id, Some(prop_ab));
+    let kept = test.get_container(&read.id).await.expect("board A");
+    assert_eq!(kept.card_properties.len(), 1, "the relation stays");
+    test.teardown().await;
+}
+
+/// Waits until a statement of the test's database waits for a lock another holds.
+async fn wait_for_a_lock_wait(database_connection: &str) {
+    let mut watcher = common::connect_past_the_store(database_connection).await;
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut watcher)
+        .await
+        .expect("the activity is read");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no statement came to wait for the board");
 }

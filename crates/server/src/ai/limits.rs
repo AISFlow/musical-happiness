@@ -41,12 +41,12 @@ impl HourlyLimits {
     }
 
     /// Counts a request of `user_id` in `org_id` now, if both have room for it; counts
-    /// nothing otherwise.
+    /// nothing otherwise. Returns when it was counted, for [`HourlyLimits::give_back`].
     ///
     /// # Errors
     ///
     /// Returns how long to wait until the one that is full has room again.
-    pub(crate) fn take(&self, user_id: &str, org_id: &str) -> Result<(), Duration> {
+    pub(crate) fn take(&self, user_id: &str, org_id: &str) -> Result<Instant, Duration> {
         let mut counts = self
             .counts
             .lock()
@@ -61,7 +61,7 @@ impl HourlyLimits {
     /// counts one at the clock's own: the boundary tests name their instant instead of
     /// waiting for it.
     #[cfg(test)]
-    fn take_at(&self, user_id: &str, org_id: &str, now: Instant) -> Result<(), Duration> {
+    fn take_at(&self, user_id: &str, org_id: &str, now: Instant) -> Result<Instant, Duration> {
         let mut counts = self
             .counts
             .lock()
@@ -76,7 +76,7 @@ impl HourlyLimits {
         user_id: &str,
         org_id: &str,
         now: Instant,
-    ) -> Result<(), Duration> {
+    ) -> Result<Instant, Duration> {
         let Counts { users, orgs } = counts;
         let user_wait = wait(users, user_id, self.per_user, now);
         let org_wait = wait(orgs, org_id, self.per_org, now);
@@ -91,7 +91,24 @@ impl HourlyLimits {
                 kept.entry(key.to_owned()).or_default().push_back(now);
             }
         }
-        Ok(())
+        Ok(now)
+    }
+
+    /// Uncounts the request of `user_id` in `org_id` that [`HourlyLimits::take`] counted
+    /// at `taken`: one that asked the provider nothing, and is not to cost a turn.
+    pub(crate) fn give_back(&self, user_id: &str, org_id: &str, taken: Instant) {
+        let mut counts = self
+            .counts
+            .lock()
+            .expect("the lock of the assistant's limits is not poisoned");
+        let Counts { users, orgs } = &mut *counts;
+        for (kept, key) in [(users, user_id), (orgs, org_id)] {
+            if let Some(times) = kept.get_mut(key)
+                && let Some(at) = times.iter().rposition(|time| *time == taken)
+            {
+                times.remove(at);
+            }
+        }
     }
 }
 
@@ -173,5 +190,24 @@ mod tests {
         for _ in 0..100 {
             unlimited.take_at("ann", "org", now).expect("no limit");
         }
+    }
+
+    #[test]
+    fn a_request_given_back_leaves_its_room_to_the_person_and_the_organization() {
+        let limits = HourlyLimits::new(Some(1), Some(1));
+        let now = Instant::now();
+        let taken = limits
+            .take_at("ann", "org", now)
+            .expect("the one of the hour");
+        limits
+            .take_at("ann", "org", now)
+            .expect_err("no second one");
+        limits.give_back("ann", "org", taken);
+        limits
+            .take_at("ann", "org", now)
+            .expect("the turn given back is there again");
+        limits
+            .take_at("bob", "org", now)
+            .expect_err("and only once: the organization's one is taken");
     }
 }

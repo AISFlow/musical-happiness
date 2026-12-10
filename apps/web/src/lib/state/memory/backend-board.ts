@@ -1,6 +1,7 @@
 /**
  * Call gate (`latency`, `failNext`) and board-content operations (views, cards,
- * comments, attachments, and deleted cards) for `MemoryBackend`
+ * comments, attachments, and deleted cards), what bodies embed or wear (synced blocks,
+ * page appearances), and the card templates of boards, for `MemoryBackend`
  * (`state/memory/backend.ts`).
  */
 import type { CardPreview } from '../../editor/card-preview.ts';
@@ -29,7 +30,10 @@ import {
   type UploadedFile,
   type ViewDraft,
 } from '../backend.ts';
+import type { PageAppearancesApi } from '../appearance-types.ts';
+import type { BoardCardTemplates } from '../board-card-template-types.ts';
 import type { WithReactions } from '../reaction-types.ts';
+import type { SyncedBlocks } from '../synced-block-types.ts';
 import { BlockTurns } from '../write.ts';
 
 import * as blockOps from './block-ops.ts';
@@ -54,6 +58,30 @@ export class MemoryBoardBackend {
     this.world = world;
     this.userId = userId;
   }
+
+  #pageAppearances: Promise<PageAppearancesApi> | undefined;
+  /** Built on demand (`appearances.ts`), with page banners and `/북마크` preview cards. */
+  readonly pageAppearances = (): Promise<PageAppearancesApi> =>
+    (this.#pageAppearances ??= import('./appearances.ts').then(
+      ({ MemoryPageAppearances }) =>
+        new MemoryPageAppearances(this.world, this.userId, () => this.gate('pageAppearances')),
+    ));
+  #syncedBlocks: Promise<SyncedBlocks> | undefined;
+  /** Built on demand (`synced-blocks.ts`), with bi-directional synced blocks. */
+  readonly syncedBlocks = (): Promise<SyncedBlocks> =>
+    (this.#syncedBlocks ??= import('./synced-blocks.ts').then(
+      ({ MemorySyncedBlocks }) =>
+        new MemorySyncedBlocks(this.world, this.userId, () => this.gate('syncedBlocks')),
+    ));
+  #boardCardTemplates: Promise<BoardCardTemplates> | undefined;
+  /** Built on demand (`board-card-templates.ts`), with the card templates of boards. */
+  readonly boardCardTemplates = (): Promise<BoardCardTemplates> =>
+    (this.#boardCardTemplates ??= import('./board-card-templates.ts').then(
+      ({ MemoryBoardCardTemplates }) =>
+        new MemoryBoardCardTemplates(this.world, this.userId, () =>
+          this.gate('boardCardTemplates'),
+        ),
+    ));
 
   failNext(method: MemoryMethodName, error: BackendError): void {
     this.#failures.set(method, error);

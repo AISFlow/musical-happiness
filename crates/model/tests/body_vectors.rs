@@ -16,6 +16,8 @@ fn reason(error: &BodyError) -> &'static str {
         BodyError::TooManyNodes => "tooManyNodes",
         BodyError::TooManyBoardViews => "tooManyBoardViews",
         BodyError::TooManyTransclusions => "tooManyTransclusions",
+        BodyError::TooManySyncedBlocks => "tooManySyncedBlocks",
+        BodyError::TooManyActionButtons => "tooManyActionButtons",
         BodyError::TableTooLarge { .. } => "tableTooLarge",
         BodyError::InvalidNode { .. } => "invalidNode",
     }

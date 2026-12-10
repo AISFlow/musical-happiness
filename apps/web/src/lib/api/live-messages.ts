@@ -60,6 +60,12 @@ type Message = { workspaceId?: string } & (
       reactions: Schemas['Reaction'][];
     }
   | { type: 'inlineThreadsChanged'; containerId: string; blockId: string }
+  | {
+      type: 'syncedBlockChanged';
+      syncedBlockId: string;
+      version: number;
+      deleted: boolean;
+    }
   | { type: string }
 );
 
@@ -147,6 +153,20 @@ export async function dispatchLiveMessage(
   } else if (message.type === 'tripChanged' && 'containerId' in message) {
     const { containerId, area } = message;
     sink.tellContainer(containerId, { kind: 'trip', containerId, area }, false);
+  } else if (
+    message.type === 'syncedBlockChanged' &&
+    'syncedBlockId' in message &&
+    typeof message.syncedBlockId === 'string' &&
+    typeof message.version === 'number' &&
+    typeof message.deleted === 'boolean'
+  ) {
+    sink.tellSelf({
+      kind: 'syncedBlock',
+      workspaceId: message.workspaceId ?? activeWorkspace ?? '',
+      syncedBlockId: message.syncedBlockId,
+      version: message.version,
+      deleted: message.deleted,
+    });
   }
 }
 
