@@ -310,8 +310,8 @@ async fn past_the_containers_a_statement_names_a_private_board_of_another_is_lef
     let second = th
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
         .await;
-    let one = new_card(&th.client, &first.id, "첫 환불", "").await;
-    let other = new_card(&th.client, &second.id, "둘째 환불", "").await;
+    let one = new_card(&th.client, &first.id, "첫 환불", "첫째 본문").await;
+    let other = new_card(&th.client, &second.id, "둘째 환불", "둘째 본문").await;
     let stranger = th.stranger_in(TEST_WORKSPACE_ID).await;
     let theirs = crate::boards::board_with_admin(
         &th,
