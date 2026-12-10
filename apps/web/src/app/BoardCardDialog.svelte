@@ -14,6 +14,8 @@
   const cardCitationsChunk = new LazyChunk(
     () => import('$lib/features/library/CardCitationsDialog.svelte'),
   );
+  // The citations' previews, fetched apart, as the wiki's page fetches them.
+  const citationPreviewsChunk = new LazyChunk(() => import('./CitationPreviews.svelte'));
 </script>
 
 <script lang="ts">
@@ -34,7 +36,6 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
-  import CitationPreviews from './CitationPreviews.svelte';
   import { isSharedRoute, type Router } from './router.svelte.ts';
   import TimeTargetControl from './TimeTargetControl.svelte';
 
@@ -52,6 +53,10 @@
 
   /** The editor of the open card's body, once its room's editor is made: not reactive on purpose. */
   let bodyEditor: { cardId: string; editor: TiptapEditor } | undefined;
+
+  $effect(() => {
+    if (workspace.backend.library) citationPreviewsChunk.load();
+  });
 
   /** The studios the card body's `/` opens. */
   const studios = new BodyStudios();
@@ -137,7 +142,9 @@
 </CardDialog>
 
 <BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
-<CitationPreviews {workspace} {router} />
+{#if citationPreviewsChunk.value}
+  <citationPreviewsChunk.value {workspace} {router} />
+{/if}
 
 {#if workspace.backend.fsrs && board.board?.workspaceId && flashcardCardId}
   {@const cardWorkspaceId = board.board.workspaceId}

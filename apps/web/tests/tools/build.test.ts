@@ -623,6 +623,27 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       }
     }
 
+    // (g3) The citations' previews are fetched apart: out of the shell and the pages that
+    // fetch them, the library's host out of every page.
+    for (const mod of [
+      '/repo/apps/web/src/app/CitationPreviews.svelte',
+      '/repo/apps/web/src/lib/editor/citation-intent.ts',
+      '/repo/apps/web/src/lib/features/library/CitationPreviewHost.svelte',
+    ]) {
+      for (const prefix of [
+        'static/WorkspaceShellHost-',
+        'static/WikiPage-',
+        'static/BoardPage-',
+      ]) {
+        const leaked = cleanGraph.map((node) =>
+          node.fileName.startsWith(prefix)
+            ? { ...node, moduleIds: [...node.moduleIds, mod] }
+            : node,
+        );
+        expect(verifyChunkIsolation(leaked)[0]).toContain(path.posix.basename(mod));
+      }
+    }
+
     // (h) FileVersionDiffDialog must remain lazy-split out of App, WorkspaceShellHost,
     // BoardPage, WikiPage, and FileViewer static closures.
     const diffDialogMod =
@@ -641,24 +662,6 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       );
       expect(verifyChunkIsolation(leaked)[0]).toContain('FileVersionDiffDialog.svelte');
     }
-  });
-
-  it('keeps the previews of citations out of the shell, and the library out of every page', () => {
-    const graph = (stem: string, extra: string): ChunkGraphNode[] => [
-      {
-        fileName: `static/${stem}-0000000000000001.js`,
-        imports: [],
-        moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, `/repo/apps/web/src/${extra}`],
-      },
-    ];
-    expect(lazyFeatureLeaks(graph('WikiPage', 'lib/editor/citation-intent.ts'))).toEqual([]);
-    expect(lazyFeatureLeaks(graph('BoardPage', 'lib/editor/citation-keys.ts'))).toEqual([]);
-    expect(lazyFeatureLeaks(graph('WorkspaceShellHost', 'lib/editor/citation-intent.ts'))).toEqual([
-      expect.stringContaining('citation-intent.ts'),
-    ]);
-    expect(
-      lazyFeatureLeaks(graph('WikiPage', 'lib/features/library/CitationPreviewHost.svelte')),
-    ).toEqual([expect.stringContaining('CitationPreviewHost.svelte')]);
   });
 
   it('keeps the filing comparison studio out of the boot, pre-auth and shell closures, and all but its opener out of the pages', () => {

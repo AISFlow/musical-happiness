@@ -2,9 +2,10 @@
   The previews of the inline citations (`[@key]`) of a wiki's pages and of an
   open card: where the reader first means one (editor/citation-intent.ts: a
   pointer that rests on one, the caret in one), the previews
-  (CitationPreviewHost.svelte) are fetched and drawn. Set by the wiki's page and
-  the card's dialog, never on a shared link, and not by a diary, a published
-  site or the shell, so that none of it is in the shell's bytes. One set draws
+  (CitationPreviewHost.svelte) are fetched and drawn. Fetched apart and set by
+  the wiki's page and the card's dialog, never on a shared link, and not by a
+  diary, a published site or the shell, so that none of it is in the shell's
+  bytes nor among the chunks it names (chunk-isolation-rules.ts). One set draws
   a page's previews: where two are set (a card over a page), the first draws
   them for every body, and the other takes over when it goes.
 -->

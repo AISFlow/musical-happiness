@@ -13,8 +13,6 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
 
-  import { untrack } from 'svelte';
-
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace } from '$lib/state/backend.ts';
   import type {
@@ -29,7 +27,6 @@
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
-  import { takeRequestedPaper } from './requested.ts';
   import { formatAuthors, pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
@@ -50,16 +47,21 @@
 
   $effect(() => {
     const active = store;
+    let open = true;
     void active.loadList('all');
-    // A paper a citation's preview asked for (requested.ts): opened at once.
-    const asked = takeRequestedPaper(active.workspaceId);
-    if (asked) {
-      void active.openSelection({ kind: 'item', ...asked });
-      untrack(() => {
+    // A paper a citation's preview asked for (requested.ts), opened at once. Fetched
+    // apart: a module the preview and this screen both held would be a chunk of its
+    // own, named in the shell beside the library's page.
+    void import('./requested.ts')
+      .then(({ takeRequestedPaper }) => {
+        const asked = open ? takeRequestedPaper(active.workspaceId) : undefined;
+        if (!asked) return;
+        void active.openSelection({ kind: 'item', ...asked });
         mobileDetailOpen = true;
-      });
-    }
+      })
+      .catch(() => undefined);
     return () => {
+      open = false;
       active.dispose();
     };
   });

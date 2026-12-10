@@ -21,7 +21,7 @@
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
 
-  import { formatAuthors } from './snippet.ts';
+  import { citationByline } from './citation-byline.ts';
 
   interface Props {
     /** Where the citation is on screen. */
@@ -86,12 +86,6 @@
     if (!(to instanceof Node && event.currentTarget instanceof Node)) return;
     if (!event.currentTarget.contains(to)) onFocusOut();
   }
-
-  function byline(item: LibraryItemView): string {
-    return [formatAuthors(item.authors), item.year ? String(item.year) : '', item.venue ?? '']
-      .filter((part) => part !== '')
-      .join(' · ');
-  }
 </script>
 
 <div
@@ -123,7 +117,7 @@
           {#if each.item}
             {@const item = each.item}
             <p class="title">{item.title || item.citekey || item.itemKey}</p>
-            {#if byline(item) !== ''}<p class="muted">{byline(item)}</p>{/if}
+            {#if citationByline(item) !== ''}<p class="muted">{citationByline(item)}</p>{/if}
             {#if item.doi}<p class="muted">DOI: {item.doi}</p>{/if}
             <button
               type="button"

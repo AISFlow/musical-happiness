@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { authorsLine, citationByline } from '../../src/lib/features/library/citation-byline.ts';
 import {
   formatAuthors,
   pieceLabel,
@@ -20,6 +21,27 @@ describe('pieceLabel', () => {
     expect(pieceLabel('page', 3)).toBe('p.3');
     expect(pieceLabel(null, 3)).toBe('p.3');
     expect(pieceLabel(undefined, 3)).toBe('p.3');
+  });
+});
+
+describe('the byline of a citation', () => {
+  const people = [
+    { family: 'Vaswani', given: 'Ashish' },
+    { literal: 'Google Brain' },
+    { given: 'Noam' },
+    { family: 'Parmar' },
+    {},
+  ];
+  it('lists the authors as the library does', () => {
+    for (const authors of [people, [], null, undefined]) {
+      expect(authorsLine(authors)).toBe(formatAuthors(authors));
+    }
+  });
+  it('adds the year and the venue it has', () => {
+    expect(citationByline({ authors: people.slice(0, 1), year: 2017, venue: 'NeurIPS' })).toBe(
+      'Vaswani, Ashish · 2017 · NeurIPS',
+    );
+    expect(citationByline({ authors: [], year: null, venue: null })).toBe('');
   });
 });
 

@@ -21,7 +21,6 @@
   import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { markdownReader } from '$lib/state/markdown-types.ts';
-  import { isGuest } from '$lib/state/people.ts';
   import { saveBlob } from '$lib/save.ts';
 
   interface Props {
@@ -75,7 +74,7 @@
   }
 
   const citing = $derived<MenuAction[]>(
-    workspace.backend.library && !isGuest(workspace)
+    workspace.backend.library && workspace.info?.role !== 'guest'
       ? [
           {
             id: 'export-overleaf',

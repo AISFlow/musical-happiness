@@ -3,6 +3,16 @@
   toggle (private by default ↔ shared to workspace), bounded page reader,
   permission-filtered Lab Citation Backlinks, and inline "Cite to Card" picker.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  /**
+   * The button that copies a citation, fetched apart: a module the library's page held
+   * that another chunk holds too would be named beside the page in the shell.
+   */
+  const citationCopyChunk = new LazyChunk(() => import('./CitationCopy.svelte'));
+</script>
+
 <script lang="ts">
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -12,7 +22,6 @@
   import QuoteIcon from '@lucide/svelte/icons/quote';
   import { untrack } from 'svelte';
 
-  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
@@ -46,6 +55,10 @@
   const pieceKind = $derived(
     item?.pieceKind ?? (store.selected?.kind === 'file' ? store.selected.pieceKind : undefined),
   );
+  $effect(() => {
+    if (item?.citekey) citationCopyChunk.load();
+  });
+
   /** The citation the browser last refused to copy: said until one is copied, for it alone. */
   let copyRefused = $state<string | undefined>(undefined);
 
@@ -180,19 +193,18 @@
                   <code class="rounded bg-muted px-1.5 py-0.5" data-testid="library-citation">
                     {cite}
                   </code>
-                  <CopyButton
-                    iconOnly
-                    variant="ghost"
-                    text={cite}
-                    label={m.library_copy_citation_named({ citation: cite })}
-                    testId="library-copy-citation"
-                    onCopied={() => {
-                      copyRefused = undefined;
-                    }}
-                    onFailed={() => {
-                      copyRefused = cite;
-                    }}
-                  />
+                  {#if citationCopyChunk.value}
+                    {@const CitationCopy = citationCopyChunk.value}
+                    <CitationCopy
+                      {cite}
+                      onCopied={() => {
+                        copyRefused = undefined;
+                      }}
+                      onFailed={() => {
+                        copyRefused = cite;
+                      }}
+                    />
+                  {/if}
                 </span>
                 <!-- In the page with the citation: a live region that appears with its words is often not read. -->
                 <span role="alert" class="text-destructive empty:hidden">

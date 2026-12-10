@@ -96,6 +96,11 @@ export const FORBIDDEN_PREAUTH_MODULES = [
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
 export const LAZY_SPLIT_MODULES = [
+  // The previews of inline citations (`[@key]`): fetched apart by the wiki's page and the
+  // card's dialog, what watches for a reader meaning a citation with them; the library's
+  // host after (its folder is a lazy feature).
+  'src/app/CitationPreviews.svelte',
+  'src/lib/editor/citation-intent.ts',
   'src/lib/features/search/SearchDialogBody.svelte',
   'src/lib/features/notifications/NotificationBellPanel.svelte',
   'src/lib/features/view-header/FilterEditor.svelte',
@@ -264,11 +269,6 @@ export const LAZY_FEATURES: readonly {
   // Strictly lazy inline comment threads & Suggest Edits review UI.
   { directory: 'src/lib/features/card/inline-review/', opens: [] },
   { directory: 'src/lib/features/journal/', opens: [] },
-  // The previews of inline citations (`[@key]`): the library's host is fetched when a reader
-  // first means a citation (the library's folder is kept out below), and what watches for
-  // that, and draws a citation of a body only read as a button, is in the pages that open
-  // them, never in the shell.
-  { directory: 'src/lib/editor/citation-', opens: ['intent.ts', 'keys.ts'] },
   // Routines and their grass: their page, and Today's strip, which the hub fetches when shown.
   { directory: 'src/lib/features/routines/', opens: [] },
   { directory: 'src/lib/features/migration-hub/', opens: [] },

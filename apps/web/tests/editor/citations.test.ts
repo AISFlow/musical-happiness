@@ -8,6 +8,8 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { INTENT_MS as CITATION_INTENT_MS } from '$lib/editor/citation-intent.ts';
+import { INTENT_MS as REFERENCE_INTENT_MS } from '$lib/editor/reference-preview.ts';
 import {
   citationAt,
   citedKeys,
@@ -92,5 +94,11 @@ describe('the keys of a body', () => {
     };
     for (let depth = 0; depth < 50_000; depth += 1) node = { type: 'blockquote', content: [node] };
     expect(textSegments({ type: 'doc', content: [node] })).toEqual(['[@deep]']);
+  });
+});
+
+describe('the wait before a citation is meant', () => {
+  it('is the wait before a reference is', () => {
+    expect(CITATION_INTENT_MS).toBe(REFERENCE_INTENT_MS);
   });
 });

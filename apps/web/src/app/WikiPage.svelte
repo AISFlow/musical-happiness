@@ -17,6 +17,7 @@
     VersionsReading,
   } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { wikiRevisionsDialogChunk } from './wiki-revisions-chunk.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
@@ -51,7 +52,6 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
-  import CitationPreviews from './CitationPreviews.svelte';
   import LocalGraphAside from './LocalGraphAside.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
@@ -200,6 +200,10 @@
   });
 
   /** The page the reader asked to delete, while it is asked whether to. */
+  const citationPreviews = new LazyChunk(() => import('./CitationPreviews.svelte'));
+  $effect(() => {
+    if (workspace.backend.library) citationPreviews.load();
+  });
   let deleting = $state.raw<WikiPage | undefined>(undefined);
   let deleteOpen = $state(false);
   /** How many pages are below the page to delete: they go with it. */
@@ -490,4 +494,6 @@
 {/if}
 
 <BodyStudiosHost {studios} secret={workspace.secretAccountingEnabled} />
-<CitationPreviews {workspace} {router} />
+{#if citationPreviews.value}
+  <citationPreviews.value {workspace} {router} />
+{/if}

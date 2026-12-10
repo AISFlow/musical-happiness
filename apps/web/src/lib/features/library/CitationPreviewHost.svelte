@@ -20,11 +20,11 @@
   import { CITATION_ATTRIBUTE, citationAt, type CitationGroup } from '$lib/editor/citations.ts';
   import {
     caretText,
+    INTENT_MS,
     textAtPoint,
     type PointAt,
     type TextPoint,
   } from '$lib/editor/citation-intent.ts';
-  import { INTENT_MS } from '$lib/editor/reference-preview.ts';
   import type { LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 

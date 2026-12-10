@@ -6,7 +6,20 @@
  * citation cost none of its bytes; the host reads the text the same way.
  * Code, formulas and references are no text a citation is written in.
  */
-import { INTENT_MS, previewsHere } from './reference-preview.ts';
+/**
+ * How long the pointer or the caret rests before a citation is meant: a reference's
+ * preview waits as long (reference-preview.ts `INTENT_MS`, which a test holds equal).
+ * Not imported from there: what the shell holds of the references' previews would
+ * then be split into a chunk of its own, for the pages that set the citations' previews.
+ */
+export const INTENT_MS = 250;
+
+/** Whether previews open here: not on a narrow screen without a pointer that hovers. */
+export function previewsHere(view: Window): boolean {
+  const narrowTouch =
+    view.matchMedia('(hover: none)').matches && view.matchMedia('(max-width: 767px)').matches;
+  return !narrowTouch;
+}
 
 /**
  * The root of a body, editable or only read (BodyEditor.svelte, BodyView.svelte).
