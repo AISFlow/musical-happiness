@@ -31,13 +31,21 @@ export function problemText(env, error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Which failure an alert is for: the action (its heading) and what the server answered,
+// not the words shown, which many failures share. The same failure again, a sync that
+// keeps failing say, alerts once.
+function failureKey(heading, error) {
+  const answer = error instanceof FvociApiError ? [error.status, error.reason ?? ""] : [];
+  return JSON.stringify([heading, ...answer, error instanceof Error ? error.message : String(error)]);
+}
+
 export function reportSyncErrorOnce(env, error, title) {
   env.Zotero.logError(error);
-  const msg = problemText(env, error);
-  if (lastShownError === msg) return false;
-  lastShownError = msg;
   const heading = title || formatMessageSync(env, "fvoci-error-sync-title");
-  env.Services.prompt?.alert?.(env.Zotero.getMainWindows?.()[0] ?? null, heading, msg);
+  const key = failureKey(heading, error);
+  if (lastShownError === key) return false;
+  lastShownError = key;
+  env.Services.prompt?.alert?.(env.Zotero.getMainWindows?.()[0] ?? null, heading, problemText(env, error));
   return true;
 }
 
