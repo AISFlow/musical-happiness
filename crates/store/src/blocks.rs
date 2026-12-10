@@ -911,7 +911,7 @@ async fn insert_block_inner(
         actor.created_by.clone_into(&mut block.created_by);
         block.created_at = now;
         block.edited_at = 0;
-        crate::diaries::stamp_entry_body_time(block, None);
+        crate::journals::stamp_entry_body_time(block, None);
         crate::card_recurrence::settle_new(scope, block, how.telling).await?;
         insert_block_row(scope, block, how.new_files).await?;
         crate::card_events::note_created(scope, block, modifier).await?;

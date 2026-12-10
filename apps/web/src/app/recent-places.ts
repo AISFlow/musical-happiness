@@ -26,7 +26,13 @@ export interface RecentPlace {
   readonly kind: FavoriteKind;
 }
 
-const KINDS: ReadonlySet<string> = new Set<FavoriteKind>(['container', 'card', 'page', 'unit']);
+const KINDS: ReadonlySet<string> = new Set<FavoriteKind>([
+  'container',
+  'card',
+  'page',
+  'unit',
+  'journal_entry',
+]);
 
 /** An identifier as the server takes one: a UUID in small letters, not the nil one. */
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -81,6 +87,11 @@ export function recentOfRoute(route: Route): RecentPlace | undefined {
     return route.unitId
       ? { id: route.unitId, kind: 'unit' }
       : { id: route.courseId, kind: 'container' };
+  }
+  if (route.kind === 'journal') {
+    return route.entryId
+      ? { id: route.entryId, kind: 'journal_entry' }
+      : { id: route.journalId, kind: 'container' };
   }
   if (route.kind === 'trip') return { id: route.tripId, kind: 'container' };
   return undefined;

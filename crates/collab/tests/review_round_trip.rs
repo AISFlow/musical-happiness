@@ -176,7 +176,19 @@ fn binding_vectors_exercise_every_allowlisted_node_and_mark() {
             "transclusion",
         ]
     );
-    assert_eq!(marks, ["bold", "code", "italic", "link", "strike"]);
+    assert_eq!(
+        marks,
+        [
+            "bold",
+            "code",
+            "inlineComment",
+            "italic",
+            "link",
+            "strike",
+            "suggestionDelete",
+            "suggestionInsert",
+        ]
+    );
 }
 
 #[test]

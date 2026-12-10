@@ -2,7 +2,8 @@
   The bar over a phone's keyboard while a body is written in: one row that
   scrolls sideways, of what is done to the line (format-actions.ts: three
   headings, a to-do list, two lists, a quote, a table, a file) and to the
-  chosen text (the marks, a link, a formula), with undo and redo at its end,
+  chosen text (the marks, a link, a formula, a comment where comments are
+  taken), with undo and redo at its end,
   always in reach. Each button is as tall and as wide as a finger needs
   (44px). "Link" asks for the address in the bar itself (LinkField.svelte).
 
@@ -20,6 +21,7 @@
 -->
 <script lang="ts">
   import LinkIcon from '@lucide/svelte/icons/link';
+  import MessageSquarePlusIcon from '@lucide/svelte/icons/message-square-plus';
   import type { Editor } from '@tiptap/core';
   import { on } from 'svelte/events';
 
@@ -34,6 +36,8 @@
     lineActions,
     type FormatAction,
   } from './format-actions.ts';
+  import type { InlineCommentSelection } from './body-editor.ts';
+  import { commentSelectionOf } from './inline-comment-mark.ts';
   import { canLink } from './link-address.ts';
   import LinkField from './LinkField.svelte';
 
@@ -45,9 +49,11 @@
     uploads: boolean;
     /** The focus is in the bar. Bindable. */
     within?: boolean;
+    /** Starts a new anchored inline comment thread on the chosen text. */
+    onComment?: ((selection: InlineCommentSelection) => void) | undefined;
   }
 
-  let { editor, changes, uploads, within = $bindable(false) }: Props = $props();
+  let { editor, changes, uploads, within = $bindable(false), onComment }: Props = $props();
 
   /** The address of a link is being written, in place of the buttons. */
   let linking = $state(false);
@@ -62,7 +68,27 @@
     },
   };
 
-  const line = $derived([...lineActions(uploads), ...MARK_ACTIONS, LINK_ACTION, FORMULA_ACTION]);
+  /** A comment on the chosen text, where comments are taken. */
+  function commentAction(comment: (selection: InlineCommentSelection) => void): FormatAction {
+    return {
+      id: 'inline-comment',
+      label: m.inline_review_comment_add_label,
+      icon: MessageSquarePlusIcon,
+      can: (chosen) => commentSelectionOf(chosen) !== undefined,
+      run: (chosen) => {
+        const picked = commentSelectionOf(chosen);
+        if (picked) comment(picked);
+      },
+    };
+  }
+
+  const line = $derived([
+    ...lineActions(uploads),
+    ...MARK_ACTIONS,
+    LINK_ACTION,
+    FORMULA_ACTION,
+    ...(onComment ? [commentAction(onComment)] : []),
+  ]);
 
   /** Each button's state where the selection is now; asked again on each change. */
   function statesNow(..._changed: unknown[]) {

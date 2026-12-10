@@ -16,12 +16,13 @@ use crate::body::{
 use crate::id::is_id;
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
 
+mod suggestion;
+pub use suggestion::{is_suggested_insertion, is_suggestion_meta};
+
 /// The members a node may have. Any other, and any member that is `null`, is refused.
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
-
 /// The members a mark may have.
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
-
 /// The nodes that stand as blocks: in the document, a quote, a list entry, a cell of a
 /// table, a callout and what a toggle hides.
 const BLOCKS: [&str; 11] = [
@@ -37,7 +38,6 @@ const BLOCKS: [&str; 11] = [
     "file",
     "blockMath",
 ];
-
 /// The nodes that stand in the document itself and in the content of a toggle: the
 /// blocks, a table, a toggle, a callout, a board view and a transclusion. None of these
 /// stands anywhere else, so that no table is in another: a cell holds blocks, and so does
@@ -56,24 +56,18 @@ const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
     }
     nodes
 };
-
 /// The nodes that stand only where [`DOCUMENT_BLOCKS`] do.
 const DOCUMENT_ONLY: [&str; 5] = ["table", "details", "callout", "boardView", "transclusion"];
-
 /// The two parts of a toggle, in their order: the line it shows, and what it hides.
 const DETAILS_PARTS: [&str; 2] = ["detailsSummary", "detailsContent"];
-
 /// The tones of a callout, of which it has one. (A toggle has no attribute: whether it
 /// is open is how each reader's own page shows it, so that opening one opens it for
 /// nobody else and reading writes nothing.)
 const CALLOUT_TONES: &[&str] = &["info", "tip", "warn", "danger"];
-
 /// The nodes that stand inside a line.
 const INLINE: &[&str] = &["text", "hardBreak", "mention", "reference", "inlineMath"];
-
 /// The parts of a table, below it.
 const TABLE_PARTS: &[&str] = &["tableRow", "tableHeader", "tableCell"];
-
 /// The types of node a body may hold besides the document itself and the items of its
 /// lists: those that stand in the document, the parts of a table and of a toggle, then
 /// those that stand inside a line.
@@ -88,16 +82,13 @@ pub fn body_node_types() -> impl Iterator<Item = &'static str> {
 
 /// The longest source of a formula.
 const LATEX_MAX: usize = 4000;
-
 /// The longest link.
 const HREF_MAX: usize = 2048;
 
 /// The longest heading a transclusion shows the part of its page below.
 const TRANSCLUSION_HEADING_MAX: usize = 300;
-
 /// The schemes a link may have; a link without one is a path inside the app.
 const LINK_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
-
 /// What an attribute's value must be.
 #[derive(Debug, Clone, Copy)]
 enum Rule {
@@ -116,9 +107,11 @@ enum Rule {
     /// A stored file name of an image or file block: `[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?`,
     /// at most 100 ASCII characters.
     FileId,
-    /// An identifier, of a user or of a block: one in form, whether or not it names
-    /// anything.
+    /// An identifier, of a user, a block, a thread or a suggestion: one in form, whether
+    /// or not it names anything.
     Id,
+    /// Suggestion mark attribution: `<suggestionId>|<authorId>|<createdAt>`.
+    SuggestionMeta,
     /// One of these strings.
     OneOf(&'static [&'static str]),
 }
@@ -194,6 +187,8 @@ const MENTION: &[Attribute] = &[required("userId", Rule::Id)];
 const REFERENCE: &[Attribute] = &[required("id", Rule::Id)];
 const MATH: &[Attribute] = &[required("latex", Rule::NonEmptyText(LATEX_MAX))];
 const LINK: &[Attribute] = &[required("href", Rule::Href)];
+const INLINE_COMMENT: &[Attribute] = &[required("threadId", Rule::Id)];
+const SUGGESTION: &[Attribute] = &[required("meta", Rule::SuggestionMeta)];
 const CALLOUT: &[Attribute] = &[required("tone", Rule::OneOf(CALLOUT_TONES))];
 /// A board view names the view of a board it shows, and nothing else: what the view
 /// shows, and how, is the view's, read where the body is shown.
@@ -242,6 +237,8 @@ fn mark_spec(name: &str) -> Option<&'static [Attribute]> {
     match name {
         "bold" | "italic" | "strike" | "code" => Some(&[]),
         "link" => Some(LINK),
+        "inlineComment" => Some(INLINE_COMMENT),
+        "suggestionInsert" | "suggestionDelete" => Some(SUGGESTION),
         _ => None,
     }
 }
@@ -339,6 +336,7 @@ impl Rule {
             Self::Href => value.as_str().is_some_and(is_allowed_href),
             Self::FileId => value.as_str().is_some_and(is_file_id),
             Self::Id => value.as_str().is_some_and(is_id),
+            Self::SuggestionMeta => value.as_str().is_some_and(is_suggestion_meta),
             Self::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
         }
     }
@@ -661,6 +659,7 @@ pub(crate) fn plain_text(document: &Value) -> String {
 fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
     let latex = || node["attrs"]["latex"].as_str().unwrap_or("").to_owned();
     match node["type"].as_str().unwrap_or("") {
+        "text" if is_suggested_insertion(node) => String::new(),
         "text" => node["text"].as_str().unwrap_or("").to_owned(),
         "hardBreak" => "\n".to_owned(),
         "inlineMath" => latex(),

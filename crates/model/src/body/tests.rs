@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -133,6 +133,53 @@ fn clearing_the_mentions_empties_every_user_id() {
         value["content"][1]["content"][0]["content"][0]["content"][0],
         mention("")
     );
+}
+
+/// A body as accepted leaves out the text of a suggested insertion and keeps a suggested
+/// deletion's as plain text, also deep in a list, with no mark of inline review left; the
+/// other marks stay, and a paragraph that held only an insertion is empty.
+#[test]
+fn a_body_as_accepted_keeps_no_suggestion_nor_comment_mark() {
+    let meta =
+        "01a1c8e0-e250-735f-b851-4aaaa2ad2d83|01a1c8e0-e250-735f-b851-4aaaa2ad2d84|1765000000000";
+    let thread = "01a1c8e0-e250-735f-b851-4aaaa2ad2d85";
+    let marked = |text: &str, marks: Value| json!({"type": "text", "text": text, "marks": marks});
+    let insert = json!({"type": "suggestionInsert", "attrs": {"meta": meta}});
+    let delete = json!({"type": "suggestionDelete", "attrs": {"meta": meta}});
+    let comment = json!({"type": "inlineComment", "attrs": {"threadId": thread}});
+    let mut body = Body::parse(document(&[
+        json!({"type": "paragraph", "content": [
+            {"type": "text", "text": "kept "},
+            marked("added ", json!([insert])),
+            marked("removed ", json!([delete])),
+            marked("noted", json!([{"type": "bold"}, comment])),
+        ]}),
+        json!({"type": "bulletList", "content": [{"type": "listItem", "content": [
+            {"type": "paragraph", "content": [marked("only added", json!([insert]))]},
+        ]}]}),
+    ]))
+    .expect("a body")
+    .expect("not empty");
+    body.accept_suggestions();
+    let value = serde_json::to_value(&body).expect("JSON");
+    assert_eq!(
+        value["content"][0]["content"],
+        json!([
+            {"type": "text", "text": "kept "},
+            {"type": "text", "text": "removed "},
+            {"type": "text", "text": "noted", "marks": [{"type": "bold"}]},
+        ]),
+        "{value}"
+    );
+    assert_eq!(
+        value["content"][1]["content"][0]["content"][0]["content"],
+        json!([]),
+        "{value}"
+    );
+    let text = value.to_string();
+    for gone in ["added", "suggestion", "inlineComment", thread, meta] {
+        assert!(!text.contains(gone), "{gone} is left: {text}");
+    }
 }
 
 /// Every reference that names none of what is shown loses its identifier, also deep

@@ -34,6 +34,7 @@ const UNTITLED: Record<string, string> = {
   page: 'page',
   unit: 'unit',
   entry: 'entry',
+  journal_entry: 'entry',
 };
 
 /** `title` as a name of a file: nothing a system refuses or a link reads otherwise. */

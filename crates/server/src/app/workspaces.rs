@@ -18,12 +18,11 @@ use crate::auth::now_millis;
 use crate::collab::AccessScope;
 use crate::error::{AppError, OrMissing, Reason};
 
-/// What an agent reaches of a workspace by a token: the kinds of container named here,
-/// never a diary, which is its owner's alone. A kind that comes later is reached once
-/// it is named.
+/// Container kinds reachable by an API token (excludes diaries and trips).
 pub(crate) const AGENT_KINDS: ContainerKinds = ContainerKinds::BOARDS
     .union(ContainerKinds::WIKIS)
-    .union(ContainerKinds::COURSES);
+    .union(ContainerKinds::COURSES)
+    .union(ContainerKinds::JOURNALS);
 
 /// A workspace as a member of it enters it: the application behind the wall between
 /// organizations, and what the user is in the workspace and in its organization.

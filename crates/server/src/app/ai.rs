@@ -311,10 +311,7 @@ impl App {
         Ok(AiStatus { available })
     }
 
-    /// The card, page, or course unit `request` names, as `user_id` reads it through this
-    /// handle: a block of another container, of another type (a chapter, comment, or
-    /// entry), or of a container that is not there for the handle (a diary, behind its
-    /// `InShared` wall) is not found.
+    /// The card, page, unit or journal entry `request` names (diaries are hidden by `InShared`).
     async fn ai_block(&self, user_id: &str, request: &AiAssistRequest) -> Result<Block, AppError> {
         const WHAT: &str = "block";
         let on = self.reach(user_id, &request.container_id).await?;
@@ -323,7 +320,7 @@ impl App {
         if !on.holds(&block)
             || !matches!(
                 block.block_type,
-                BlockType::Card | BlockType::Page | BlockType::Unit
+                BlockType::Card | BlockType::Page | BlockType::Unit | BlockType::JournalEntry
             )
         {
             return Err(AppError::not_found(WHAT));

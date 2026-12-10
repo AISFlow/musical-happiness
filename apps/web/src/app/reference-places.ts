@@ -30,6 +30,9 @@ function routeOf(router: Router, linked: LinkedBlock): RouteTarget | undefined {
   if (isSharedRoute(route)) return undefined;
   const workspaceId = workspaceIdOf(route);
   if (linked.kind === 'page') return { workspaceId, wikiId: linked.containerId, pageId: linked.id };
+  if (linked.kind === 'journal_entry') {
+    return { workspaceId, journalId: linked.containerId, entryId: linked.id };
+  }
   if (linked.kind === 'unit') {
     return { workspaceId, courseId: linked.containerId, unitId: linked.id };
   }
@@ -61,6 +64,12 @@ export function referencePlaces(router: Router): ReferencePlaces {
         linked.containerId === now.wikiId
       ) {
         router.openPage(linked.id);
+      } else if (
+        linked.kind === 'journal_entry' &&
+        now.kind === 'journal' &&
+        linked.containerId === now.journalId
+      ) {
+        router.openJournalEntry(linked.id);
       } else if (
         linked.kind === 'unit' &&
         now.kind === 'course' &&

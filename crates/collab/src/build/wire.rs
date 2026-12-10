@@ -11,7 +11,7 @@
 mod item;
 
 use fvoci_model::Body;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use yrs::encoding::write::Write as _;
 use yrs::updates::encoder::Encoder;
 use yrs::{Any, ClientID, ID, Number};
@@ -199,7 +199,7 @@ fn start_client_for(plan: BodyPlan, writer: u64) -> u64 {
 #[derive(Clone, PartialEq)]
 enum MarkAttrs<'a> {
     Empty,
-    LinkHref(&'a str),
+    Strings(&'a Map<String, Value>),
     Other(Any),
 }
 
@@ -602,11 +602,9 @@ impl<'doc> WireBuilder<'doc> {
                 enc.write_key(name);
                 enc.write_string("{}");
             }),
-            MarkAttrs::LinkHref(href) => {
+            MarkAttrs::Strings(map) => {
                 self.json_buf.clear();
-                self.json_buf.extend_from_slice(br#"{"href":"#);
-                let _ = serde_json::to_writer(&mut self.json_buf, *href);
-                self.json_buf.push(b'}');
+                let _ = serde_json::to_writer(&mut self.json_buf, *map);
                 let json = self.json_buf.as_slice();
                 self.writer.emit_item(spec, |enc| {
                     enc.write_key(name);
@@ -722,12 +720,8 @@ fn mark_attrs_of(given: Option<&Value>) -> Option<MarkAttrs<'_>> {
         None => Some(MarkAttrs::Empty),
         Some(Value::Null) => None,
         Some(Value::Object(map)) if map.is_empty() => Some(MarkAttrs::Empty),
-        Some(val @ Value::Object(map)) if map.len() == 1 => {
-            if let Some(Value::String(href)) = map.get("href") {
-                Some(MarkAttrs::LinkHref(href.as_str()))
-            } else {
-                Some(MarkAttrs::Other(any_of(val)))
-            }
+        Some(Value::Object(map)) if map.values().all(Value::is_string) => {
+            Some(MarkAttrs::Strings(map))
         }
         Some(other) => {
             let any = any_of(other);

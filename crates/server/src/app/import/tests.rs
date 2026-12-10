@@ -1,10 +1,11 @@
 use std::io::{self, Cursor, Read};
 
-use fvoci_model::{Block, Container, MAX_FILENAME_BYTES};
+use fvoci_model::{Block, CleanFilename, Container, MAX_FILENAME_BYTES};
 
 use super::archive::{
     CENTRAL_HEADER, SCAN_CHUNK_BYTES, clean_dir, count_central_headers, split_entry_name,
 };
+use super::files::FileNames;
 use super::native_stream::read_bounded_line;
 use super::*;
 use crate::error::{ErrorKind, Reason};
