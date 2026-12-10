@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use fvoci_model::ai::{BoardAiAutofillResult, BoardAiAutofillStatus, BoardAiAutofillValue};
+use fvoci_model::new_id;
 use fvoci_server::config::ai::AiSettings;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -683,4 +684,100 @@ async fn verify_invalid_autofill_requests(admin: &Client, board_id: &str, card1:
             .await
             .check_status(StatusCode::BAD_REQUEST);
     }
+}
+
+/// Autofill writes no two-way relation (29N's pairs): a relation property is refused
+/// before anything is asked of the model, and a text filled on a card that links a card
+/// of the paired board leaves both halves of the link as they were. The fill is written
+/// as every card patch is (`Store::patch_blocks_renumbering`), holding the board and the
+/// boards paired with it in the order of their identifiers, as the sweep of recurring
+/// templates does, so neither waits on the other in reverse.
+#[tokio::test]
+async fn autofill_writes_no_two_way_relation_and_keeps_the_pair_of_a_card_it_fills() {
+    let fake = FakeAnthropic::start().await;
+    fake.set_answer("이슈와 이어진 요약");
+    let (ts, org_id) = server_with(fake.settings()).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true, "apiKey": ORG_KEY})).await;
+    let board_id = create_autofill_board(admin, ROOT_WS, "private").await;
+    let issues: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({"title": "Issues", "visibility": "private"}),
+        )
+        .await
+        .created_json();
+    let issues_id = id_of(&issues);
+    let (link, back) = (new_id(), new_id());
+    admin
+        .patch(
+            &format!("{ROOT_WS}/containers/{board_id}"),
+            &json!({"updatedCardProperties": [{
+                "id": link, "name": "Issues", "type": "relation",
+                "pairedBoardId": issues_id, "pairedPropertyId": back,
+            }]}),
+        )
+        .await
+        .check_ok();
+    let card = create_card(
+        admin,
+        ROOT_WS,
+        &board_id,
+        "연결된 카드",
+        "이슈와 이어진 카드",
+    )
+    .await;
+    let issue = create_card(admin, ROOT_WS, &issues_id, "이슈", "").await;
+    admin
+        .patch(
+            &format!("{ROOT_WS}/cards/{card}"),
+            &json!({"updatedProperties": { &link: [{"card": issue}] }}),
+        )
+        .await
+        .check_ok();
+
+    let refused = autofill(
+        admin,
+        ROOT_WS,
+        &board_id,
+        &json!({"cardIds": [card], "propertyId": link, "preset": "summary"}),
+    )
+    .await;
+    refused.check_status(StatusCode::BAD_REQUEST);
+    assert!(
+        fake.requests().is_empty(),
+        "nothing is asked for a relation"
+    );
+
+    let filled: BoardAiAutofillResult = autofill(
+        admin,
+        ROOT_WS,
+        &board_id,
+        &json!({"cardIds": [card], "propertyId": "prop-summary", "preset": "summary"}),
+    )
+    .await
+    .ok_json();
+    assert_eq!(filled.items[0].status, BoardAiAutofillStatus::Updated);
+    let saved: Value = admin
+        .get(&format!("{ROOT_WS}/cards/{card}"))
+        .await
+        .ok_json();
+    assert_eq!(saved["properties"]["prop-summary"], "이슈와 이어진 요약");
+    assert_eq!(
+        saved["properties"][&link][0]["card"],
+        json!(issue),
+        "{saved}"
+    );
+    let paired: Value = admin
+        .get(&format!("{ROOT_WS}/cards/{issue}"))
+        .await
+        .ok_json();
+    assert_eq!(
+        paired["properties"][&back][0]["card"],
+        json!(card),
+        "{paired}"
+    );
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
 }
