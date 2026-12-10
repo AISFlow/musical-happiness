@@ -81,14 +81,15 @@ pub(crate) const LAYERS: &[Layer] = &[
             "reqwest::StatusCode",
             "reqwest::Version",
         ],
-        // `pdf_text`, `anki_collection`: `main` runs the readers' children before
-        // anything else, and says what confines them.
+        // `pdf_text`, `anki_collection`, `anki_child`: `main` runs the readers' children
+        // before anything else, and says what confines them.
         may_use: &[
             "logic",
             "metrics",
             "model",
             "pdf_text",
             "anki_collection",
+            "anki_child",
             "webdav",
         ],
         handles: &[],
@@ -131,6 +132,8 @@ pub(crate) const LAYERS: &[Layer] = &[
             "analyzer",
             "pdf_text",
             "anki_collection",
+            // The tests' collections, written with SQLite: `test-util` only.
+            "anki_fixtures",
         ],
         handles: &[],
         unlayered: None,
@@ -245,17 +248,16 @@ pub(crate) const LAYERS: &[Layer] = &[
     Layer {
         name: "anki_collection",
         owns: &["fvoci_anki_collection"],
-        may_use: &["sqlite", "confine", "model"],
+        may_use: &["anki_child", "confine", "model"],
         handles: &[],
         // The parent opens the member's copy of a collection, starts the child and
-        // speaks to it through pipes under a clock; the child reads the copy from its
-        // standard input into SQLite's memory and writes records to its standard
-        // output. The child names no file and no socket. How it confines itself, and the
-        // thread its children are started on, are `confine`'s.
+        // speaks to it through pipes under a clock. It names no SQLite: what it knows of
+        // the child is the child's arguments and, for the tests, its answer read in this
+        // process. How the child confines itself, and the thread its children are
+        // started on, are `confine`'s.
         unlayered: Some(&[
             "std::collections::HashMap",
             "std::collections::HashSet",
-            "std::env::args_os",
             "std::ffi::OsString",
             "std::fmt",
             "std::io",
@@ -270,13 +272,10 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::process::ExitStatus",
             "std::process::Stdio",
             "std::process::id",
-            "std::ptr::NonNull",
             "std::str::from_utf8",
             "std::sync::Arc",
             "std::time::Duration",
             "std::time::Instant",
-            "serde::Deserialize",
-            "serde_json::from_str",
             "thiserror",
             "tokio::fs::File",
             "tokio::io",
@@ -287,6 +286,41 @@ pub(crate) const LAYERS: &[Layer] = &[
             "tokio::try_join",
             "tracing",
         ]),
+    },
+    // The only code of the workspace that names SQLite: the child, which reads a member's
+    // collection in a process of its own, and the tests' writer of collections. The
+    // parent, and so the server, opens no connection.
+    Layer {
+        name: "anki_child",
+        owns: &["fvoci_anki_collection::child"],
+        may_use: &[
+            "sqlite",
+            "confine",
+            "model",
+            "anki_collection",
+            "anki_fixtures",
+        ],
+        handles: &[],
+        // The child reads the copy from its standard input into SQLite's memory and
+        // writes records to its standard output. It names no file and no socket.
+        unlayered: Some(&[
+            "std::collections::HashMap",
+            "std::collections::HashSet",
+            "std::env::args_os",
+            "std::io",
+            "std::ptr::NonNull",
+            "std::time::Instant",
+            "serde::Deserialize",
+            "serde_json::from_str",
+            "thiserror",
+        ]),
+    },
+    Layer {
+        name: "anki_fixtures",
+        owns: &["fvoci_anki_collection::fixtures"],
+        may_use: &["sqlite", "anki_collection"],
+        handles: &[],
+        unlayered: Some(&[]),
     },
     Layer {
         name: "sqlite",

@@ -30,12 +30,26 @@ fn planted_workspace(name: &str) -> std::path::PathBuf {
             "use fvoci_model::Board;",
         );
     }
-    for member in ["model", "analyzer", "pdf-text", "anki-collection"] {
+    for member in ["model", "analyzer", "pdf-text"] {
         write(&root, &format!("crates/{member}/src/lib.rs"), "");
     }
-    // The module of the kernel's files is in the table, as a server's module is.
+    // The modules of the kernel's files and of SQLite are in the table, as a server's
+    // modules are.
     write(&root, "crates/confine/src/lib.rs", "mod kernel;");
     write(&root, "crates/confine/src/kernel.rs", "");
+    write(
+        &root,
+        "crates/anki-collection/src/lib.rs",
+        "mod child;
+mod fixtures;",
+    );
+    for module in ["child", "fixtures"] {
+        write(
+            &root,
+            &format!("crates/anki-collection/src/{module}.rs"),
+            "",
+        );
+    }
     root
 }
 

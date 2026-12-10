@@ -1,7 +1,7 @@
 use super::{scan::read_source, walk::walk_crate, *};
 use crate::files::testing::{scratch, write};
 
-mod confine;
+mod readers;
 mod workspace;
 
 /// The sources of a workspace made of `files`: each a module and its source.
