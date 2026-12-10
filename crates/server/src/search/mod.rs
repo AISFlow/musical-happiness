@@ -27,6 +27,7 @@ mod limit;
 mod meilisearch;
 mod opensearch;
 mod query;
+mod sites;
 mod snippet;
 mod transport;
 mod upkeep;
@@ -44,6 +45,7 @@ pub(crate) use upkeep::{settle_at_start, start_upkeep, stop_upkeep};
 
 use backend::{ClientError, SearchEngineBackend};
 use limit::Limiter;
+use sites::SiteSearches;
 use version::Versions;
 
 use crate::config::search::SearchSettings;
@@ -69,11 +71,13 @@ pub struct Search {
     /// `None` where no search server is configured: the database is searched.
     engine: Option<Engine>,
     /// How often one user may search, either way.
-    limiter: Limiter,
+    limiter: Limiter<String>,
     /// How long a search may take, all its pages and checks together.
     timeout: Duration,
     /// The searches of the database that may run at once ([`DATABASE_SEARCHES_AT_ONCE`]).
     database_searches: Arc<tokio::sync::Semaphore>,
+    /// The searches of published sites, apart from those of members.
+    sites: SiteSearches,
 }
 
 /// Where a search is asked.
@@ -170,7 +174,13 @@ impl Search {
             limiter: Limiter::new(settings.search_requests_per_second),
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
+            sites: SiteSearches::new(settings.search_requests_per_second),
         })
+    }
+
+    /// The limits on the searches of published sites.
+    pub(crate) fn sites(&self) -> &SiteSearches {
+        &self.sites
     }
 
     /// Whether the configuration names a search server, whatever became of it.

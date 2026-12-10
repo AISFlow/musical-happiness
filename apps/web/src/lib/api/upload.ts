@@ -302,12 +302,48 @@ export async function importInParts(
     },
     options,
   );
-  const request: Schemas['ImportRequest'] = options.format
-    ? { uploadId, format: options.format }
-    : { uploadId };
+  const request: Schemas['ImportRequest'] = {
+    uploadId,
+    ...(options.format ? { format: options.format } : {}),
+    ...(options.boardId ? { boardId: options.boardId } : {}),
+  };
   try {
     return await http.request<Schemas['ImportSummary']>(
       underWorkspace('/archive/import'),
+      { workspaceId },
+      { method: 'POST', json: request, signal: options.signal },
+    );
+  } catch (error) {
+    if (!(error instanceof BackendError && error.status === 0)) {
+      void terminateQuietly(http, workspaceId, uploadId);
+    }
+    throw error;
+  }
+}
+
+/** Uploads a Day One `.zip` via TUS (`purpose=import`) and triggers `importDiaryDayOne`. */
+export async function importDiaryDayOneInParts(
+  http: Http,
+  workspaceId: string,
+  diaryId: string,
+  file: File,
+  options: UploadOptions = {},
+): Promise<Schemas['ImportSummary']> {
+  const { uploadId } = await sendTus(
+    http,
+    workspaceId,
+    file,
+    {
+      purpose: 'import',
+      filename: uploadName(file),
+      contentType: file.type || undefined,
+    },
+    options,
+  );
+  const request: Schemas['ImportDiaryDayOneRequest'] = { diaryId, uploadId };
+  try {
+    return await http.request<Schemas['ImportSummary']>(
+      underWorkspace('/diaries/import'),
       { workspaceId },
       { method: 'POST', json: request, signal: options.signal },
     );

@@ -54,9 +54,11 @@ mod fsrs;
 pub(crate) mod geo_tiles;
 mod goals;
 mod graph;
+mod inline_comments;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod journals;
 mod knowledge;
 mod library;
 mod limits;
@@ -87,6 +89,7 @@ mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
+mod public_sites;
 mod query;
 mod reactions;
 mod reader;
@@ -200,6 +203,7 @@ fn routes() -> Routes {
         .merge(wiki_seals::routes())
         .merge(diaries::routes())
         .merge(diary_versions::routes())
+        .merge(journals::routes())
         .merge(courses::routes())
         .merge(course_events::routes())
         .merge(course_schedules::routes())
@@ -309,11 +313,10 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 
 /// The routes under `/api/v1`.
 ///
-/// Every request that changes something is checked for cross-site request forgery, and
-/// responses are marked as not cacheable unless a handler set its own policy. Request bodies are limited: to
-/// `max_request_bytes` where a route takes JSON and the request has a session, to less
-/// where no session is needed, none is claimed, or the claimed one does not exist. The
-/// routes that take files are outside these limits.
+/// Every request that changes something is checked for cross-site request forgery, and a
+/// response is not cacheable unless its handler says so. Request bodies are limited: to
+/// `max_request_bytes` where a route takes JSON with a session, to less where no session is
+/// needed, none is claimed, or the claimed one does not exist. Uploads are outside them.
 pub fn router(app: &App) -> Router<App> {
     let session_limit = SessionBodyLimit {
         app: app.clone(),

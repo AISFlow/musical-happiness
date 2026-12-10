@@ -76,15 +76,18 @@ pub(crate) enum Module {
     Course,
     /// A trip: duplicated whole, and exported only as travel formats (no archive).
     Trip,
+    /// A journal: exported, imported, and duplicated whole.
+    Journal,
 }
 
 impl Module {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Board,
         Self::Wiki,
         Self::Diary,
         Self::Course,
         Self::Trip,
+        Self::Journal,
     ];
 
     /// The value of the `kind` label.
@@ -95,6 +98,7 @@ impl Module {
             Self::Diary => "diary",
             Self::Course => "course",
             Self::Trip => "trip",
+            Self::Journal => "journal",
         }
     }
 }

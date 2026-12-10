@@ -150,6 +150,25 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION board_forms_of_shared_boards() FROM PUBLIC;
 
+-- A public site is a board or a wiki of an organization that people work in together,
+-- published to anyone: never a diary, a course or a trip, nor anything of the space of
+-- one account.
+CREATE FUNCTION public_sites_of_shared_containers() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   JOIN organizations AS o ON o.id = c.org_id
+                   WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id
+                     AND c.kind IN ('board', 'wiki') AND o.kind = 'shared') THEN
+        RAISE EXCEPTION 'a public site is a board or a wiki of a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public_sites_of_shared_containers() FROM PUBLIC;
+
 -- An automation runs on the cards of a board that people work on together: never on a
 -- diary, a page tree or a template, nor in the space of one account.
 CREATE FUNCTION board_automations_of_shared_boards() RETURNS trigger
@@ -716,7 +735,7 @@ CREATE TABLE containers (
     done_when jsonb,
     CONSTRAINT containers_pkey PRIMARY KEY (id),
     CONSTRAINT containers_id_org_id_key UNIQUE (id, org_id),
-    CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip')),
+    CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip', 'journal')),
     CONSTRAINT containers_minimum_role_check
         CHECK (minimum_role IN ('viewer', 'commenter', 'editor')),
     CONSTRAINT containers_visibility_check CHECK (visibility IN ('open', 'private')),
@@ -772,7 +791,8 @@ CREATE TABLE blocks (
     CONSTRAINT blocks_container_id_id_key UNIQUE (container_id, id),
     CONSTRAINT blocks_id_org_id_key UNIQUE (id, org_id),
     CONSTRAINT blocks_type_check CHECK (type IN (
-        'card', 'view', 'comment', 'attachment', 'page', 'entry', 'unit', 'chapter')),
+        'card', 'view', 'comment', 'attachment', 'page', 'entry', 'unit', 'chapter',
+        'journal_entry')),
     CONSTRAINT blocks_container_id_parent_id_fkey
         FOREIGN KEY (container_id, parent_id) REFERENCES blocks (container_id, id),
     CONSTRAINT blocks_container_org_fkey
@@ -783,7 +803,8 @@ CREATE TABLE blocks (
 CREATE UNIQUE INDEX blocks_container_id_number_idx ON blocks (container_id, number);
 CREATE INDEX blocks_container_id_parent_id_idx ON blocks (container_id, parent_id);
 CREATE INDEX blocks_container_titled_updated_at_idx
-    ON blocks (container_id, updated_at DESC, id) WHERE type IN ('card', 'page', 'unit');
+    ON blocks (container_id, updated_at DESC, id)
+    WHERE type IN ('card', 'page', 'unit', 'journal_entry');
 CREATE INDEX blocks_container_type_created_at_idx
     ON blocks (container_id, type, created_at, id);
 CREATE INDEX blocks_created_by_idx ON blocks (created_by);
@@ -1662,7 +1683,7 @@ CREATE TABLE favorites (
     created_at timestamptz NOT NULL,
     CONSTRAINT favorites_pkey PRIMARY KEY (org_id, user_id, target_id),
     CONSTRAINT favorites_target_kind_check CHECK (target_kind IN (
-        'container', 'card', 'page', 'unit')),
+        'container', 'card', 'page', 'unit', 'journal_entry')),
     CONSTRAINT favorites_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT favorites_workspace_org_fkey
@@ -1790,6 +1811,46 @@ CREATE TRIGGER invitations_of_a_space BEFORE INSERT OR UPDATE OF org_id ON invit
 ALTER TABLE invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invitations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON invitations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE journal_entries (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    entry_id uuid NOT NULL,
+    recorded_at timestamptz NOT NULL,
+    CONSTRAINT journal_entries_pkey PRIMARY KEY (org_id, entry_id),
+    CONSTRAINT journal_entries_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT journal_entries_entry_org_fkey
+        FOREIGN KEY (org_id, entry_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX journal_entries_timeline_idx
+    ON journal_entries (org_id, container_id, recorded_at DESC, entry_id DESC);
+ALTER TABLE journal_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE journal_entries FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON journal_entries USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE journal_entry_tags (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    entry_id uuid NOT NULL,
+    tag text NOT NULL,
+    CONSTRAINT journal_entry_tags_pkey PRIMARY KEY (org_id, entry_id, tag),
+    CONSTRAINT journal_entry_tags_tag_check CHECK (char_length(tag) BETWEEN 1 AND 40),
+    CONSTRAINT journal_entry_tags_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT journal_entry_tags_entry_org_fkey
+        FOREIGN KEY (org_id, entry_id) REFERENCES journal_entries (org_id, entry_id)
+        ON DELETE CASCADE
+);
+CREATE INDEX journal_entry_tags_container_tag_idx
+    ON journal_entry_tags (org_id, container_id, tag, entry_id);
+ALTER TABLE journal_entry_tags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE journal_entry_tags FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON journal_entry_tags USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -2124,6 +2185,44 @@ CREATE TRIGGER public_links_of_no_diary
 ALTER TABLE public_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public_links FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON public_links USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A board or a wiki published as a site at `/s/{slug}`. The slug is one address over
+-- the whole server, whichever organization holds it; it is read before the
+-- organization is known. A site is shown while `enabled` and its organization has its
+-- public links on; it is indexed by search engines only with `allow_indexing`.
+-- `modified_by` is the admin who last kept its settings, as for a public link.
+CREATE TABLE public_sites (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    slug text NOT NULL,
+    enabled boolean NOT NULL DEFAULT false,
+    site_title text NOT NULL DEFAULT '',
+    site_description text NOT NULL DEFAULT '',
+    allow_search boolean NOT NULL DEFAULT true,
+    allow_template_clone boolean NOT NULL DEFAULT false,
+    allow_indexing boolean NOT NULL DEFAULT false,
+    modified_by uuid,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT public_sites_pkey PRIMARY KEY (org_id, container_id),
+    CONSTRAINT public_sites_slug_check CHECK (slug ~ '^[a-z0-9][a-z0-9-]{2,62}[a-z0-9]$'),
+    CONSTRAINT public_sites_site_title_check CHECK (char_length(site_title) <= 120),
+    CONSTRAINT public_sites_site_description_check CHECK (char_length(site_description) <= 300),
+    CONSTRAINT public_sites_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT public_sites_modified_by_fkey
+        FOREIGN KEY (modified_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX public_sites_slug_key ON public_sites (slug);
+CREATE INDEX public_sites_modified_by_idx ON public_sites (modified_by)
+    WHERE modified_by IS NOT NULL;
+CREATE TRIGGER public_sites_of_shared_containers
+    BEFORE INSERT OR UPDATE OF org_id, container_id ON public_sites
+    FOR EACH ROW EXECUTE FUNCTION public_sites_of_shared_containers();
+ALTER TABLE public_sites ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public_sites FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON public_sites USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -4558,6 +4657,85 @@ CREATE TRIGGER wiki_revision_seal_signoffs_are_kept
 ALTER TABLE wiki_revision_seal_signoffs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Anchored inline text-range comment threads on live Wiki pages, Board cards, and Course
+-- units (`inline_comment_threads`) and their ordered messages (`inline_comment_messages`).
+-- Threads stay bounded (<= 300 per block, <= 100 messages per thread). Like body versions
+-- they name their block and container without a key: a thread waits in the trash with its
+-- block or container and comes back with it, and goes when the block is gone for good
+-- (`block_derived::forget_gone_blocks`, `forget_block`) or with its workspace. Erased
+-- accounts leave NULL actor IDs.
+CREATE TABLE inline_comment_threads (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    anchor_quote text NOT NULL,
+    status text NOT NULL DEFAULT 'open',
+    created_by uuid,
+    resolved_by uuid,
+    resolved_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT inline_comment_threads_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT inline_comment_threads_anchor_quote_check
+        CHECK (char_length(anchor_quote) <= 500),
+    CONSTRAINT inline_comment_threads_status_check
+        CHECK (status IN ('open', 'resolved')),
+    CONSTRAINT inline_comment_threads_resolved_state_check
+        CHECK ((status = 'open' AND resolved_at IS NULL AND resolved_by IS NULL)
+            OR (status = 'resolved' AND resolved_at IS NOT NULL)),
+    CONSTRAINT inline_comment_threads_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT inline_comment_threads_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT inline_comment_threads_resolved_by_fkey
+        FOREIGN KEY (resolved_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX inline_comment_threads_block_status_idx
+    ON inline_comment_threads (org_id, block_id, status, created_at ASC, id ASC);
+CREATE INDEX inline_comment_threads_workspace_idx
+    ON inline_comment_threads (org_id, workspace_id);
+CREATE INDEX inline_comment_threads_created_by_idx
+    ON inline_comment_threads (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE INDEX inline_comment_threads_resolved_by_idx
+    ON inline_comment_threads (resolved_by)
+    WHERE resolved_by IS NOT NULL;
+ALTER TABLE inline_comment_threads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE inline_comment_threads FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON inline_comment_threads USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE inline_comment_messages (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    thread_id uuid NOT NULL,
+    author_id uuid,
+    body text NOT NULL,
+    edited_at timestamptz,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT inline_comment_messages_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT inline_comment_messages_body_check
+        CHECK (char_length(body) BETWEEN 1 AND 4000),
+    CONSTRAINT inline_comment_messages_thread_org_fkey
+        FOREIGN KEY (org_id, thread_id) REFERENCES inline_comment_threads (org_id, id)
+        ON DELETE CASCADE,
+    CONSTRAINT inline_comment_messages_author_id_fkey
+        FOREIGN KEY (author_id) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX inline_comment_messages_thread_idx
+    ON inline_comment_messages (org_id, thread_id, created_at ASC, id ASC);
+CREATE INDEX inline_comment_messages_author_id_idx
+    ON inline_comment_messages (author_id)
+    WHERE author_id IS NOT NULL;
+ALTER TABLE inline_comment_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE inline_comment_messages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON inline_comment_messages USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

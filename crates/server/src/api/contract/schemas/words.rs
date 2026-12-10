@@ -79,6 +79,7 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("StarterTemplatePreset", Members::AsWritten),
     ("CreateStarterTemplateRequest", Members::AsWritten),
     ("StarterTemplateCreated", Members::All),
+    ("ImportDiaryDayOneRequest", Members::All),
     ("MigrationFormat", Members::AsWritten),
     ("ConceptBridgeKey", Members::AsWritten),
     ("MigrationTargetModule", Members::AsWritten),

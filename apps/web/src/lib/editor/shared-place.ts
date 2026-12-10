@@ -162,6 +162,49 @@ export function placeNow(
   return pos === null ? null : Math.min(pos, doc.content.size);
 }
 
+/** A range of text held in the shared document: its start and its end. */
+export interface HeldRange {
+  start: Y.RelativePosition;
+  end: Y.RelativePosition;
+}
+
+/** Holds `from`–`to` in the shared document; undefined in an editor bound to none. */
+export function holdRange(state: EditorState, from: number, to: number): HeldRange | undefined {
+  const bound = bindingOf(state);
+  if (!bound) return undefined;
+  try {
+    return {
+      start: absolutePositionToRelativePosition(from, bound.sync.type, bound.mapping),
+      end: absolutePositionToRelativePosition(to, bound.sync.type, bound.mapping),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Where a held range is now, followed through what anybody typed since; `null` when it
+ * does not read, undefined in an editor bound to none.
+ */
+export function rangeNow(
+  state: EditorState,
+  held: HeldRange,
+): { from: number; to: number } | null | undefined {
+  const bound = bindingOf(state);
+  if (!bound) return undefined;
+  const { sync, mapping } = bound;
+  const from = relativePositionToAbsolutePosition(sync.doc, sync.type, held.start, mapping);
+  const to = relativePositionToAbsolutePosition(sync.doc, sync.type, held.end, mapping);
+  return from === null || to === null || from >= to ? null : { from, to };
+}
+
+/** A held range as the server takes it (`InlineCommentAnchor`): each end in base64. */
+export function encodeRange(held: HeldRange): { start: string; end: string } {
+  const base64 = (position: Y.RelativePosition): string =>
+    btoa(String.fromCharCode(...Y.encodeRelativePosition(position)));
+  return { start: base64(held.start), end: base64(held.end) };
+}
+
 /** Whether a transaction is a change of the shared document (another's, or the shared undo). */
 export function fromShared(tr: Transaction): boolean {
   const meta = tr.getMeta(ySyncPluginKey) as { isChangeOrigin?: boolean } | undefined;

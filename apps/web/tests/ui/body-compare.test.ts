@@ -122,12 +122,22 @@ import {
   NODE_SPECS,
   toStoredDoc,
   validateDoc,
+  type DocMark,
   type DocNode,
 } from '$lib/editor/schema.ts';
 
 import { SAMPLES } from './fixtures/body-samples.ts';
 import { templateDocuments } from '../support/templates.ts';
-import { HAND_MADE, PEOPLE, UNRESOLVED_FILE_PREFIX, WITH_DIAGRAMS } from '../support/body-docs.ts';
+import {
+  commented,
+  HAND_MADE,
+  link,
+  PEOPLE,
+  suggestedDelete,
+  suggestedInsert,
+  UNRESOLVED_FILE_PREFIX,
+  WITH_DIAGRAMS,
+} from '../support/body-docs.ts';
 
 // The editor draws a diagram under its source as soon as it has one. The
 // diagram library needs a real browser to lay text out; here it is replaced by
@@ -454,7 +464,7 @@ describe('the view draws what the editor draws', () => {
     const nodeTypes = Object.keys(NODE_SPECS);
     const markTypes = Object.keys(MARK_SPECS);
     expect(nodeTypes).toHaveLength(29);
-    expect(markTypes).toHaveLength(5);
+    expect(markTypes).toHaveLength(8);
     expect(times(compared.nodes, nodeTypes)).toEqual(nodeTypes.map((type) => [type, true]));
     expect(times(compared.marks, markTypes)).toEqual(markTypes.map((type) => [type, true]));
     expect([...compared.nodes.keys()].sort()).toEqual([...nodeTypes].sort());
@@ -527,33 +537,49 @@ describe('the view draws what the editor draws', () => {
 });
 
 describe('where the editor and the view are set up alike', () => {
-  it('nests marks in the order of the editor', () => {
-    // render.ts keeps this order by hand; here it is read from the editor.
-    const { schema } = drawWithEditor({ type: 'doc', content: [{ type: 'paragraph' }] });
-    const marks = ['code', 'strike', 'italic', 'bold', 'link'].map((type) =>
-      type === 'link' ? { type, attrs: { href: '/x' } } : { type },
-    );
-    const view = renderBody({
-      type: 'doc',
-      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks }] }],
-    });
-    if (!view.ok) throw new Error('not drawn');
-    const nesting: string[] = [];
-    for (
-      let at = view.fragment.querySelector('p')?.firstElementChild;
-      at;
-      at = at.firstElementChild
-    )
-      nesting.push(at.tagName.toLowerCase());
-    const tags: Record<string, string> = {
-      link: 'a',
-      bold: 'strong',
-      italic: 'em',
-      strike: 's',
-      code: 'code',
-    };
-    expect(nesting).toEqual(Object.keys(schema.marks).map((type) => tags[type]));
-  });
+  // A suggested insertion and a suggested deletion exclude each other: each is nested
+  // among the other marks on its own.
+  it.each([suggestedInsert, suggestedDelete])(
+    'nests marks in the order of the editor, with $type',
+    (suggested) => {
+      // render.ts keeps this order by hand; here it is read from the editor.
+      const { schema } = drawWithEditor({ type: 'doc', content: [{ type: 'paragraph' }] });
+      const marks: DocMark[] = [
+        suggested,
+        commented,
+        ...['code', 'strike', 'italic', 'bold'].map((type) => ({ type })),
+        link('/x'),
+      ];
+      const view = renderBody({
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks }] }],
+      });
+      if (!view.ok) throw new Error('not drawn');
+      const nesting: string[] = [];
+      for (
+        let at = view.fragment.querySelector('p')?.firstElementChild;
+        at;
+        at = at.firstElementChild
+      )
+        nesting.push(at.tagName.toLowerCase());
+      const tags: Record<string, string> = {
+        link: 'a',
+        bold: 'strong',
+        italic: 'em',
+        strike: 's',
+        code: 'code',
+        inlineComment: 'span',
+        suggestionInsert: 'ins',
+        suggestionDelete: 'del',
+      };
+      const given = new Set(marks.map((mark) => mark.type));
+      expect(nesting).toEqual(
+        Object.keys(schema.marks)
+          .filter((type) => given.has(type))
+          .map((type) => tags[type]),
+      );
+    },
+  );
 
   it('gives a link the attributes the editor gives it', () => {
     const doc: DocNode = {

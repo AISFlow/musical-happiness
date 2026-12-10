@@ -471,6 +471,9 @@ const NOT_SHOWN: Record<'views' | 'properties' | 'nodes' | 'marks', Record<strin
   },
   marks: {
     link: 'a link leads to an address, and the templates name none',
+    inlineComment: 'anchors a thread of one block, and a template is copied where no thread is',
+    suggestionInsert: "is a reviewer's edit of one body awaiting a decision, which no copy has",
+    suggestionDelete: "is a reviewer's edit of one body awaiting a decision, which no copy has",
   },
 };
 

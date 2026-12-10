@@ -8,6 +8,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
+    "importDiaryDayOne",
     "getDiaryDays",
     "getDiaryRuns",
     "getDiaryEntriesOn",
@@ -88,6 +89,12 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "cancelBookedSlot",
     "getPublicBookingPage",
     "claimBookingSlot",
+    // A site's address the member was never given.
+    "clonePublicSite",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
+    "searchPublicSite",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
@@ -102,6 +109,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "restoreCardComment",
     "restoreUnit",
     "restoreUnitComment",
+    "restoreJournalEntry",
     // The member's subscription is to the card, by its own identifier.
     "deleteSubscription",
     // The sweep may take a star off the card before it puts one on.
@@ -227,6 +235,17 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "listGoals",
     "getGoal",
     "listGoalCheckins",
+    "getJournals",
+    "listJournalEntries",
+    "listJournalTags",
+    "getJournalEntry",
+    "getJournalEntryBodyVersions",
+    "getJournalEntryBodyVersion",
+    "getJournalEntryBodyVersionDiff",
+    "listJournalEntryRevisionSeals",
+    "getSharedJournalEntries",
+    "getSharedJournalEntry",
+    "getSharedJournalTags",
 ];
 
 /// Fills the placeholders of `path` that name no fixture with values of their own.
@@ -246,6 +265,7 @@ pub(super) fn fill_static_placeholders(path: &str) -> String {
         // an administrator's.
         .replace("{tokenId}", "a-token-never-made")
         .replace("{token}", "a-token-never-made")
+        .replace("{slug}", "a-site-never-made")
         // A passkey never made: the member's own, which they have none of.
         .replace("{passkeyId}", "a-passkey-never-made")
         // The instance's suppression list of outgoing mail, which no member reads.
@@ -262,4 +282,45 @@ pub(super) fn fill_static_placeholders(path: &str) -> String {
         // A booking page and a slot never made: the routes are their host's.
         .replace("{bookingPageId}", "a-page-never-made")
         .replace("{slotId}", "a-slot-never-made")
+}
+
+/// Creates an open journal with one entry (two body revisions so version 1 exists) and
+/// returns `(journal_id, entry_id)`.
+pub(super) async fn journal_with_entry(
+    founder: &crate::common::Client,
+    at: &str,
+    name: &str,
+) -> (String, String) {
+    let journal = founder
+        .post(
+            &format!("{at}/journals"),
+            &serde_json::json!({"title": format!("{name} journal"), "visibility": "open"}),
+        )
+        .await
+        .value();
+    let journal = journal["id"].as_str().expect("journal id").to_owned();
+    let entry = founder
+        .post(
+            &format!("{at}/journals/{journal}/entries"),
+            &serde_json::json!({"title": format!("{name} entry"), "tags": ["lab"]}),
+        )
+        .await
+        .value();
+    let entry_id = entry["id"].as_str().expect("entry id").to_owned();
+    let at_entry = format!("{at}/journals/{journal}/entries/{entry_id}");
+    let mut read_at = entry["updatedAt"].clone();
+    for text in [format!("{name} v1"), format!("{name} v2")] {
+        let written = founder
+            .patch(
+                &at_entry,
+                &serde_json::json!({
+                    "readAt": read_at,
+                    "body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]}
+                }),
+            )
+            .await;
+        written.check_ok();
+        read_at = written.value()["updatedAt"].clone();
+    }
+    (journal, entry_id)
 }

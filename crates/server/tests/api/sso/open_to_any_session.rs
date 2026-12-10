@@ -2,8 +2,8 @@
 //! still reaches, for the sweep of `nothing_of_the_organization_is_reached_around_the_wall`.
 
 /// The operations of the contract that are the account's own, come before there is a
-/// session, or read a board or wiki by its public link, which asks for none: what a session
-/// that does not open the organization still does.
+/// session, or read a board, wiki, course, trip or journal by its public link, which asks
+/// for none: what a session that does not open the organization still does.
 pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // Deleting the account is the account's own, and so is leaving an organization by
     // it. An organization that would go with the account is asked for
@@ -108,6 +108,9 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getSharedCards",
     "getSharedFile",
     "getSharedFileRecord",
+    "getSharedJournalEntries",
+    "getSharedJournalEntry",
+    "getSharedJournalTags",
     "getSharedPage",
     "getSharedPageTree",
     "getSharedTrip",
@@ -119,6 +122,14 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "submitPublicForm",
     "getPublicBookingPage",
     "claimBookingSlot",
+    // A published site is read and found by anybody, with no session; its copy is made
+    // in a workspace the session opens, and holds nothing of the people of the site's
+    // organization (`public_sites`).
+    "clonePublicSite",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
+    "searchPublicSite",
     "getUserSettings",
     "hello",
     // Asking to be told when sign-up opens comes before there is an account.

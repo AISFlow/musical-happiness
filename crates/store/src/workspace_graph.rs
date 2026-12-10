@@ -79,11 +79,11 @@ pub struct GraphCards {
 }
 
 /// The kinds of container a graph shows, as the literal a statement holds them to.
-const SHOWN_KINDS: &str = "('board', 'wiki', 'course')";
+const SHOWN_KINDS: &str = "('board', 'wiki', 'course', 'journal')";
 
 /// The blocks a graph shows, as the literal a statement holds them to: also what lets
 /// the database take the partial index `blocks_container_titled_updated_at_idx`.
-const SHOWN_TYPES: &str = "('card', 'page', 'unit')";
+const SHOWN_TYPES: &str = "('card', 'page', 'unit', 'journal_entry')";
 
 /// The columns of a [`GraphBlock`], read by [`graph_block`].
 const GRAPH_BLOCK_COLUMNS: &str = "id, container_id, type, title, updated_at";
@@ -103,7 +103,12 @@ fn graph_block(row: &Row) -> Result<GraphBlock, StoreError> {
 fn push_types(sql: &mut Sql, column: &'static str, types: &[BlockType]) {
     let shown: Vec<&'static str> = types
         .iter()
-        .filter(|kind| matches!(kind, BlockType::Card | BlockType::Page | BlockType::Unit))
+        .filter(|kind| {
+            matches!(
+                kind,
+                BlockType::Card | BlockType::Page | BlockType::Unit | BlockType::JournalEntry
+            )
+        })
         .map(|kind| kind.as_str())
         .collect();
     sql.push(" AND ").push(column);
@@ -449,11 +454,11 @@ fn links_between(scope: &Scope<'_>, container_ids: &[&str]) -> Sql {
         .push(" WHERE s.container_id IN (")
         .bind_list(container_ids.iter().map(|id| Id(id)))
         .push(
-            ") AND (s.type IN ('card', 'page', 'unit') \
+            ") AND (s.type IN ('card', 'page', 'unit', 'journal_entry') \
              OR (s.type = 'comment' AND s.parent_id IS NOT NULL)) AND t.container_id IN (",
         )
         .bind_list(container_ids.iter().map(|id| Id(id)))
-        .push(") AND t.type IN ('card', 'page', 'unit', 'view') AND ")
+        .push(") AND t.type IN ('card', 'page', 'unit', 'journal_entry', 'view') AND ")
         .push(&json_not_template(scope, "s.fields"))
         .push(" AND ")
         .push(&json_not_template(scope, "t.fields"));

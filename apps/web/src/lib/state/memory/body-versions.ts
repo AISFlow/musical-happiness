@@ -218,7 +218,7 @@ export class MemoryBodyVersions implements BodyVersions {
   readonly #userId: string;
   /** The wait every call of the backend starts with, and the failure a test asked for. */
   readonly #enter: () => Promise<void>;
-  readonly #of: 'card' | 'page' | 'unit' | 'entry';
+  readonly #of: 'card' | 'page' | 'unit' | 'entry' | 'journal_entry';
   /** The kind of the container when it is not the one `of` is of: a trip's notes are pages. */
   readonly #container: 'trip' | undefined;
 
@@ -226,7 +226,7 @@ export class MemoryBodyVersions implements BodyVersions {
     world: World,
     userId: string,
     enter: () => Promise<void>,
-    of: 'card' | 'page' | 'unit' | 'entry' = 'card',
+    of: 'card' | 'page' | 'unit' | 'entry' | 'journal_entry' = 'card',
     container?: 'trip',
   ) {
     this.#world = world;
@@ -236,11 +236,12 @@ export class MemoryBodyVersions implements BodyVersions {
     this.#container = container;
   }
 
-  get #kind(): 'board' | 'wiki' | 'course' | 'diary' | 'trip' {
+  get #kind(): 'board' | 'wiki' | 'course' | 'diary' | 'journal' | 'trip' {
     if (this.#container) return this.#container;
     if (this.#of === 'page') return 'wiki';
     if (this.#of === 'unit') return 'course';
     if (this.#of === 'entry') return 'diary';
+    if (this.#of === 'journal_entry') return 'journal';
     return 'board';
   }
 
