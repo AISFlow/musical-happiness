@@ -5,7 +5,9 @@
     processing stopped (PIPA Articles 20 and 37);
   - warns clearly when PIPA Article 37 processing suspension is active;
   - downloads the PIPA Article 35 personal data JSON package safely as
-    `fvoci-personal-data-YYYY-MM-DD.json`.
+    `fvoci-personal-data-YYYY-MM-DD.json`;
+  - downloads the portable ZIP archive, and where it holds too much to be written
+    whole, offers it one space at a time instead of again.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -27,13 +29,21 @@
 
   import CollectionSources from './CollectionSources.svelte';
 
+  /** A space whose part of the archive can be downloaded alone, by the name it is shown by. */
+  interface ArchiveSpace {
+    id: string;
+    name: string;
+  }
+
   interface Props {
     me: User;
     locale: string;
     timeZone: string;
     exportPersonalData: () => Promise<PersonalDataPackage>;
-    /** Streams the caller's PIPA Article 35 portable ZIP archive. */
-    exportPersonalArchive?: (() => Promise<Blob>) | undefined;
+    /** Streams the caller's PIPA Article 35 portable ZIP archive, or its part of one space. */
+    exportPersonalArchive?: ((workspaceId?: string) => Promise<Blob>) | undefined;
+    /** The spaces the archive can be downloaded one at a time by. */
+    archiveSpaces?: readonly ArchiveSpace[];
     /** Confirms the account password for step-up protected ZIP export. */
     confirmPassword?: ((password: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
@@ -48,6 +58,7 @@
     timeZone,
     exportPersonalData,
     exportPersonalArchive,
+    archiveSpaces = [],
     confirmPassword,
     readCollectionNotice,
     reveal = false,
@@ -62,7 +73,11 @@
   let working = $state(false);
   let archiveWorking = $state(false);
   let exported = $state(false);
-  let archiveExported = $state(false);
+  let archiveDone = $state('');
+  /** The whole archive held too much to be written: it is offered a space at a time. */
+  let archiveTooLong = $state(false);
+  /** The space whose part the password is confirmed for; none for the whole archive. */
+  let askedSpace: ArchiveSpace | undefined;
   let needStepUp = $state(false);
   let stepUpPassword = $state('');
   let problem = $state('');
@@ -96,24 +111,31 @@
       working = false;
     }
   }
-  async function downloadPersonalArchive(): Promise<void> {
+  /** Downloads the whole archive, or the part of `space` alone. */
+  async function downloadPersonalArchive(space?: ArchiveSpace): Promise<void> {
     if (archiveWorking || !exportPersonalArchive) return;
     archiveWorking = true;
-    archiveExported = false;
+    archiveDone = '';
     problem = '';
+    askedSpace = space;
     try {
-      const blob = await exportPersonalArchive();
+      const blob = await exportPersonalArchive(space?.id);
       const day = dateOfInstant(Date.now(), timeZone);
-      const name = fileName(`fvoci-my-data-${day}`, '.zip', 'fvoci-my-data');
-      saveBlob(blob, name);
+      const stem = space ? `fvoci-my-data-${day}-${space.name}` : `fvoci-my-data-${day}`;
+      saveBlob(blob, fileName(stem, '.zip', 'fvoci-my-data'));
       needStepUp = false;
       stepUpPassword = '';
-      archiveExported = true;
+      archiveDone = space
+        ? m.account_privacy_archive_part_done({ space: space.name })
+        : m.account_privacy_archive_done();
     } catch (error) {
       if (isPasswordConfirmationRequired(error) && confirmPassword && me.hasPassword !== false) {
         needStepUp = true;
       } else if (isBackendError(error) && error.status === 429) {
         problem = m.account_privacy_archive_rate_limited();
+      } else if (isBackendError(error) && error.reason === 'personal_export_too_long') {
+        if (space) problem = m.account_privacy_archive_part_too_long({ space: space.name });
+        else archiveTooLong = true;
       } else {
         problem = m.account_privacy_export_failed();
       }
@@ -143,7 +165,7 @@
       return;
     }
     archiveWorking = false;
-    await downloadPersonalArchive();
+    await downloadPersonalArchive(askedSpace);
   }
 </script>
 
@@ -208,7 +230,8 @@
         type="button"
         variant="outline"
         class="roomy:min-h-touch"
-        disabled={archiveWorking}
+        disabled={archiveWorking || archiveTooLong}
+        aria-describedby="{uid}-archive-contents"
         data-testid="export-personal-archive"
         onclick={() => void downloadPersonalArchive()}
       >
@@ -217,6 +240,40 @@
       </Button>
     {/if}
   </div>
+  {#if exportPersonalArchive}
+    <p
+      id="{uid}-archive-contents"
+      class="text-xs text-muted-foreground"
+      data-testid="export-personal-archive-contents"
+    >
+      {m.account_privacy_archive_contents()}
+    </p>
+  {/if}
+  {#if archiveTooLong && exportPersonalArchive}
+    <div class="grid gap-2 rounded-md border p-3 text-sm" data-testid="export-archive-parts">
+      <p id="{uid}-archive-parts" class="text-muted-foreground" role="alert">
+        {m.account_privacy_archive_too_long()}
+      </p>
+      <ul class="flex flex-wrap gap-2" aria-labelledby="{uid}-archive-parts">
+        {#each archiveSpaces as space (space.id)}
+          <li>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="roomy:min-h-touch"
+              disabled={archiveWorking}
+              data-testid="export-archive-part"
+              onclick={() => void downloadPersonalArchive(space)}
+            >
+              <DownloadIcon class="size-4" aria-hidden="true" />
+              <span>{m.account_privacy_archive_part_button({ space: space.name })}</span>
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
 
   {#if needStepUp && confirmPassword}
     <form
@@ -261,13 +318,13 @@
       {m.account_privacy_export_done()}
     </p>
   {/if}
-  {#if archiveExported}
+  {#if archiveDone}
     <p
       class="text-xs text-muted-foreground"
       role="status"
       data-testid="export-personal-archive-done"
     >
-      {m.account_privacy_archive_done()}
+      {archiveDone}
     </p>
   {/if}
   {#if problem}

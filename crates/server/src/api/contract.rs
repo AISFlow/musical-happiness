@@ -113,7 +113,7 @@ operation's path does not have is 405.
 
 A request without a session whose JSON body has more than 64 KiB is 413 before it is 401. \
 A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` \
-in bytes. A JSON body is read past 64 KiB while its account (by a session or a token) sends no more than two such at once, and the server reads no more than eight (unless configured otherwise): one more is 429 with `Retry-After` and the reason `large_bodies_busy`. Past 64 KiB a body must keep coming, with no pause over 5 seconds and no slower than 64 KiB a second on average once 10 seconds have passed, or it is 408 with the reason `request_too_slow`. Either way nothing was done.
+in bytes. A JSON body is read past 64 KiB while its account (by a session or a token) sends no more than two such at once, and the server reads no more than eight (unless configured otherwise): one more is 429 with `Retry-After` and the reason `large_bodies_busy`. Past 64 KiB a body must keep coming, with no pause over 5 seconds and no slower than 64 KiB a second on average once 10 seconds have passed, or it is 408 with the reason `request_too_slow`. Either way nothing was done. An import the server has no room for at once is 429 with `Retry-After` and the reason `server_imports_busy` (one of the user's own still running is `import_running`): nothing was done, an upload it names stays to be named again, and the same request may be sent again after the wait.
 
 Any request may be answered 503 with the reason `database_busy`: the database did not take \
 one of its statements in time (another write held the file, or no connection to it was to be \

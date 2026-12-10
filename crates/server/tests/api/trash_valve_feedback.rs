@@ -25,7 +25,7 @@ use crate::email_verification::{SIGNUP_PASSWORD, complete_elsewhere, link_token,
 use crate::fake_smtp::FakeSmtp;
 use crate::own_space::own_workspace;
 
-async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
+pub(crate) async fn confirm_password(ts: &TestServer, client: &Client) -> Client {
     let res = client
         .post("/users/me/password/confirm", &json!({"password": PASSWORD}))
         .await;
@@ -44,7 +44,7 @@ fn stored_blob_count(ts: &TestServer) -> usize {
         .count()
 }
 
-fn read_zip_entries(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
+pub(crate) fn read_zip_entries(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("valid ZIP archive");
     let mut out = std::collections::BTreeMap::new();
     for i in 0..archive.len() {
