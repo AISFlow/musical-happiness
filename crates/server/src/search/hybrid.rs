@@ -123,10 +123,7 @@ impl App {
             match list {
                 Ok(list) if !list.is_empty() => lists.push(list),
                 Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "the vectors of a search were not answered");
-                    used = VectorsUsed::Timeout;
-                }
+                Err(why) => used = why,
             }
         }
         self.vectors_were(lists, used)
@@ -152,10 +149,7 @@ impl App {
             };
             match self.nearest_pages_of(&asked, &vector, by).await {
                 Ok(pages) => (pages, VectorsUsed::On),
-                Err(error) => {
-                    tracing::warn!(%error, "the vectors of a search were not answered");
-                    (Vec::new(), VectorsUsed::Timeout)
-                }
+                Err(why) => (Vec::new(), why),
             }
         };
         let (words, (near, used)) = tokio::join!(self.papers_in_turn(asked.clone(), by), near);
@@ -221,14 +215,16 @@ impl App {
     }
 
     /// The blocks nearest `vector` among those `near` looks in, checked as the words'
-    /// hits are, the nearest first.
+    /// hits are, the nearest first; or why there are none ([`Search::vector_in_turn`]).
+    ///
+    /// [`Search::vector_in_turn`]: super::Search::vector_in_turn
     async fn nearest_blocks(
         &self,
         near: Near<'_>,
         asked: &Asked,
         vector: &QueryVector,
         by: Instant,
-    ) -> Result<Vec<SearchHit>, AppError> {
+    ) -> Result<Vec<SearchHit>, VectorsUsed> {
         let mut listed: Vec<String> = near.theirs.iter().cloned().collect();
         listed.sort_unstable();
         let containers = (listed.len() <= self.search().most_listed).then_some(listed);
@@ -259,10 +255,16 @@ impl App {
                 VectorFound::OutOfTime => None,
             })
         };
-        let ids = self.search().in_turn(by, ask).await?;
+        let ids = self.search().vector_in_turn(by, ask).await?;
         let mut check = Check::new(near.user_id, near.workspace_id, kind, near.theirs);
         let words = words(&asked.text);
-        let kept = self.check_hits(&mut check, ids, |id| id).await?;
+        let kept = self
+            .check_hits(&mut check, ids, |id| id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "the blocks nearest a search were not checked");
+                VectorsUsed::Timeout
+            })?;
         Ok(kept
             .into_iter()
             .map(|(_, document)| {
@@ -280,7 +282,7 @@ impl App {
         asked: &Asked,
         vector: &QueryVector,
         by: Instant,
-    ) -> Result<Vec<PaperSearchHit>, AppError> {
+    ) -> Result<Vec<PaperSearchHit>, VectorsUsed> {
         let asked = PapersAsked {
             caller_id: near.user_id.to_owned(),
             workspace_id: near.workspace_id.to_owned(),
@@ -291,13 +293,14 @@ impl App {
         self.nearest_pages_of(&asked, vector, by).await
     }
 
-    /// The pages of the library nearest `vector` that `asked` would search.
+    /// The pages of the library nearest `vector` that `asked` would search; or why there
+    /// are none, as for the blocks.
     async fn nearest_pages_of(
         &self,
         asked: &PapersAsked,
         vector: &QueryVector,
         by: Instant,
-    ) -> Result<Vec<PaperSearchHit>, AppError> {
+    ) -> Result<Vec<PaperSearchHit>, VectorsUsed> {
         let store = self.store().clone();
         let (asked, vector) = (asked.clone(), vector.clone());
         let ask = async move {
@@ -311,6 +314,6 @@ impl App {
             };
             store.nearest_pages(&input, vector.query()).await
         };
-        self.search().in_turn(by, ask).await
+        self.search().vector_in_turn(by, ask).await
     }
 }

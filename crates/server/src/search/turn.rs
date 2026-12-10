@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fvoci_model::paper::PaperScope;
+use fvoci_model::search::embedding::VectorsUsed;
 use fvoci_model::{Block, SearchHit};
 use fvoci_store::StoreError;
 use fvoci_store::paper::{PaperSearchInput, PaperSearchResult};
@@ -94,6 +95,36 @@ impl Search {
             Err(error) if error.is_pool_timeout() => Err(late(Late::Answer)),
             Err(error) => Err(AppError::from(error)),
         }
+    }
+}
+
+impl Search {
+    /// What `ask`, an ask of vectors, answers, asked as [`Search::in_turn`] asks: but
+    /// only in one of the few turns the vectors may hold at once
+    /// ([`super::VECTOR_SEARCHES_AT_ONCE`]), kept until its statement ends, so that a
+    /// vector table held or slow never takes the turns of the words.
+    ///
+    /// # Errors
+    ///
+    /// `busy` where none of those turns is free; `timeout`, said in the log, where the
+    /// database gives no turn or answer by `by`, or fails.
+    pub(super) async fn vector_in_turn<T: Send + 'static>(
+        &self,
+        by: Instant,
+        ask: impl Future<Output = Result<Option<T>, StoreError>> + Send + 'static,
+    ) -> Result<T, VectorsUsed> {
+        let Ok(slot) = Arc::clone(&self.vector_searches).try_acquire_owned() else {
+            return Err(VectorsUsed::Busy);
+        };
+        // Boxed: the ask is moved into its task, and would make every caller's future large.
+        let ask = Box::pin(async move {
+            let _slot = slot;
+            ask.await
+        });
+        self.in_turn(by, ask).await.map_err(|error| {
+            tracing::warn!(%error, "the vectors of a search were not answered");
+            VectorsUsed::Timeout
+        })
     }
 }
 
