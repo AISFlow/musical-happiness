@@ -30,6 +30,27 @@ fn text_of(bytes: &[u8]) -> ExtractedText {
 const WORD_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
 
 #[test]
+fn a_word_document_that_names_its_namespace_otherwise_than_w_is_read() {
+    let ns = WORD_NS.replace("xmlns:w=", "xmlns:ns0=");
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ns0:document {ns}><ns0:body><ns0:p>\
+         <ns0:r><ns0:t>Written by ElementTree</ns0:t></ns0:r></ns0:p></ns0:body></ns0:document>"
+    );
+    let text = text_of(&build_docx(&body, &[]));
+    assert!(text.text.contains("Written by ElementTree"), "{text:?}");
+    // Nor is a `t` of another namespace read as the document's.
+    let other = format!(
+        "<?xml version=\"1.0\"?><ns0:document {ns}><ns0:body><ns0:p><ns0:r>\
+         <ns0:t>kept</ns0:t><w:t>not Word here</w:t></ns0:r></ns0:p></ns0:body></ns0:document>"
+    );
+    let text = text_of(&build_docx(&other, &[]));
+    assert!(
+        text.text.contains("kept") && !text.text.contains("not Word"),
+        "{text:?}"
+    );
+}
+
+#[test]
 fn the_format_is_told_by_the_bytes_whatever_the_name_says() {
     let docx = build_simple_docx(&["word"]);
     let hwpx = build_simple_hwpx(&["한글"]);

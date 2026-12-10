@@ -182,34 +182,40 @@ pub(crate) fn numbered_xml_parts(names: &[String], prefix: &str, suffix: &str) -
 #[derive(Debug, Default)]
 struct DocxHandler {
     text_depth: usize,
+    /// The prefix the part names `WordprocessingML` by: its root's, which is of it (a
+    /// document, a header, a footer, the notes), whatever the writer called it: `w` for
+    /// Word, `ns0` for Python's `ElementTree`, none where it is the default namespace.
+    prefix: Option<String>,
 }
 
 impl DocxHandler {
-    fn is_word_tag(name: &str, expected: &str) -> bool {
-        match name.split_once(':') {
-            Some((prefix, local)) => prefix == "w" && local == expected,
-            None => name == expected,
-        }
+    fn is_word_tag(&self, name: &str, expected: &str) -> bool {
+        let (prefix, local) = name.split_once(':').unwrap_or(("", name));
+        local == expected && self.prefix.as_deref() == Some(prefix)
     }
 }
 
 impl XmlHandler for DocxHandler {
     fn on_start(&mut self, name: &str, kind: TagKind, out: &mut TextCollector) {
-        if Self::is_word_tag(name, "t") && kind == TagKind::Open {
+        if self.prefix.is_none() {
+            let prefix = name.split_once(':').map_or("", |(prefix, _)| prefix);
+            self.prefix = Some(prefix.to_owned());
+        }
+        if self.is_word_tag(name, "t") && kind == TagKind::Open {
             self.text_depth = self.text_depth.saturating_add(1);
-        } else if Self::is_word_tag(name, "tab") {
+        } else if self.is_word_tag(name, "tab") {
             out.push_space();
-        } else if Self::is_word_tag(name, "br") || Self::is_word_tag(name, "cr") {
+        } else if self.is_word_tag(name, "br") || self.is_word_tag(name, "cr") {
             out.push_newline();
         }
     }
 
     fn on_end(&mut self, name: &str, out: &mut TextCollector) {
-        if Self::is_word_tag(name, "t") {
+        if self.is_word_tag(name, "t") {
             self.text_depth = self.text_depth.saturating_sub(1);
-        } else if Self::is_word_tag(name, "p") || Self::is_word_tag(name, "tr") {
+        } else if self.is_word_tag(name, "p") || self.is_word_tag(name, "tr") {
             out.push_newline();
-        } else if Self::is_word_tag(name, "tc") {
+        } else if self.is_word_tag(name, "tc") {
             out.push_space();
         }
     }
