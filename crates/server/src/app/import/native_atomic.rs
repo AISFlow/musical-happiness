@@ -28,7 +28,7 @@ use super::native_stream_write::{
 };
 use super::{
     ANNOUNCE_CHUNK_BLOCKS, ArchiveFiles, ImportCounts, ImportOptions, Imported, name_in,
-    no_more_than_holdable, tally_container_counts,
+    no_more_than_holdable,
 };
 use crate::app::files::{FilePlace, file_record};
 use crate::app::{App, Changes};
@@ -425,4 +425,23 @@ fn map_stream_write_error(error: StreamCreateError<AppError>) -> AppError {
             AppError::from(error).context("error inserting archive blocks")
         }
     }
+}
+
+/// Tallies created container counts into `counts` and returns container IDs in creation order.
+fn tally_container_counts(
+    created_order: &[(ContainerKind, String)],
+    counts: &mut ImportCounts,
+) -> Vec<String> {
+    let mut container_ids = Vec::with_capacity(created_order.len());
+    for (kind, id) in created_order {
+        match kind {
+            ContainerKind::Board => counts.boards += 1,
+            ContainerKind::Wiki => counts.wikis += 1,
+            ContainerKind::Course => counts.courses += 1,
+            ContainerKind::Journal => counts.journals += 1,
+            ContainerKind::Diary | ContainerKind::Trip => {}
+        }
+        container_ids.push(id.clone());
+    }
+    container_ids
 }

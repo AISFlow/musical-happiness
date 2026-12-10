@@ -1,86 +1,16 @@
 //! What one file can make the server hold or compute while it is read, counted by the
-//! allocator of this test binary on the thread that reads it: files whose few bytes the
-//! readers could multiply, each with the bound the reader keeps.
+//! allocator of the unit tests ([`super::super::heap`]) on the thread that reads it:
+//! files whose few bytes the readers could multiply, each with the bound the reader
+//! keeps.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use super::super::heap::{made_by, peak_of};
 use super::{bookmark_rows, bookmarks, gmaps, opml};
 use crate::egress::Addresses;
 
 const PUBLIC: Addresses = Addresses::PublicOnly;
-
-thread_local! {
-    static NOW: Cell<usize> = const { Cell::new(0) };
-    static MOST: Cell<usize> = const { Cell::new(0) };
-    static ALL: Cell<usize> = const { Cell::new(0) };
-}
-
-/// The system's allocator, counting what each thread holds, the most it held, and all it
-/// was given.
-struct Counting;
-
-impl Counting {
-    fn took(size: usize) {
-        NOW.with(|now| {
-            let held = now.get() + size;
-            now.set(held);
-            MOST.with(|most| most.set(most.get().max(held)));
-        });
-        ALL.with(|all| all.set(all.get() + size));
-    }
-
-    fn gave(size: usize) {
-        NOW.with(|now| now.set(now.get().saturating_sub(size)));
-    }
-}
-
-// SAFETY: every call is handed on to the system's allocator with the arguments it was
-// given; the counters are constant-initialized thread locals without a destructor,
-// which allocate nothing.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        Self::took(layout.size());
-        // SAFETY: the caller keeps the contract of `alloc` for this layout.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        Self::took(layout.size());
-        // SAFETY: the caller keeps the contract of `alloc_zeroed` for this layout.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        Self::gave(layout.size());
-        // SAFETY: the caller gives a block this allocator gave it with this layout.
-        unsafe { System.dealloc(pointer, layout) }
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        Self::gave(layout.size());
-        Self::took(new_size);
-        // SAFETY: the caller gives a block this allocator gave it with this layout, and
-        // keeps the contract of `realloc` for the new size.
-        unsafe { System.realloc(pointer, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static COUNTING: Counting = Counting;
-
-/// What this thread held at most while `run` ran, above what it held before, and all it
-/// was given meanwhile.
-fn cost_of<T>(run: impl FnOnce() -> T) -> (usize, usize, T) {
-    let before = NOW.with(Cell::get);
-    MOST.with(|most| most.set(before));
-    let given = ALL.with(Cell::get);
-    let outcome = run();
-    let most = MOST.with(Cell::get).saturating_sub(before);
-    (most, ALL.with(Cell::get) - given, outcome)
-}
 
 /// A deadline no test reaches: for a test of another bound than the reading time.
 fn unhurried() -> Instant {
@@ -99,7 +29,7 @@ fn a_bookmark_holds_no_copy_of_the_folders_around_it() {
     for index in 0..300 {
         write!(file, "<DT><A HREF=\"https://e.com/{index}\">x</A>").expect("text");
     }
-    let (most, _, read) = cost_of(|| bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried()));
+    let (read, most) = peak_of(|| bookmarks::read_until(file.as_bytes(), PUBLIC, unhurried()));
     let read = read.expect("a bookmarks export");
     assert_eq!(read.bookmarks.len(), 300);
     let tags = &read.bookmarks[0].item.tags;
@@ -135,7 +65,7 @@ fn an_outline_costs_its_own_title_and_not_the_titles_around_it() {
         write!(outlines, "<outline xmlUrl=\"https://e.com/{index}\"/>").expect("text");
     }
     let file = format!("<opml><body>{outlines}</body></opml>");
-    let (_, made, read) = cost_of(|| opml::read_until(file.as_bytes(), unhurried()));
+    let (read, made) = made_by(|| opml::read_until(file.as_bytes(), unhurried()));
     let read = read.expect("an OPML file");
     assert_eq!(read.feeds.len(), 1_000);
     let folder = &read.feeds[0].folder;
@@ -165,7 +95,7 @@ fn an_opml_file_is_read_no_longer_than_the_reading_time() {
 fn a_column_of_tags_holds_ten_however_many_it_names() {
     let commas = ",".repeat(2 * 1024 * 1024);
     let list = format!("Title,URL,Tags\nPlace,,\"a,b,{commas}\"\n");
-    let (most, _, read) = cost_of(|| gmaps::read(list.as_bytes()));
+    let (read, most) = peak_of(|| gmaps::read(list.as_bytes()));
     let read = read.expect("a saved list");
     assert_eq!(read.places[0].tags, ["a", "b"]);
     assert!(
@@ -182,7 +112,7 @@ fn a_column_of_folders_or_highlights_holds_what_can_be_kept() {
     let rows = format!(
         "url,folder,highlights\nhttps://e.com/1,\"{folders}\",\nhttps://e.com/2,,\"{passages}\"\n"
     );
-    let (most, _, read) = cost_of(|| bookmark_rows::read(rows.as_bytes(), PUBLIC));
+    let (read, most) = peak_of(|| bookmark_rows::read(rows.as_bytes(), PUBLIC));
     let read = read.expect("a CSV of bookmarks");
     assert_eq!(read.bookmarks.len(), 2);
     assert!(
@@ -194,7 +124,7 @@ fn a_column_of_folders_or_highlights_holds_what_can_be_kept() {
 
 /// What reading the `GeoJSON` file `file` held at most, the file read as a collection.
 fn geojson_held(file: &str) -> (usize, gmaps::Places) {
-    let (most, _, read) = cost_of(|| gmaps::read(file.as_bytes()));
+    let (read, most) = peak_of(|| gmaps::read(file.as_bytes()));
     (most, read.expect("a collection"))
 }
 

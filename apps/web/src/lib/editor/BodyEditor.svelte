@@ -1,17 +1,14 @@
 <!--
-  The editor of a document body: the description of a card, a comment.
-
+  The editor of a document body: the description of a card, a page or a unit, a comment.
   Everything comes in as values and callbacks; nothing here knows the server
   or the app's state. The caller fetches this component when a body is first
   edited (`await import('$lib/editor/BodyEditor.svelte')`): the editing
   library is large and no part of the first screen.
-
   Bound to a shared document (`collab`, a card's body in its room), the
   editor shows what the document holds and writes into it: `doc`,
   `revision`, `onLoad` and `onChange` are not read. With `carets` it shows
   where the others who edit it are (carets.ts). What the editor cannot
   draw is kept, the editor says so and stops editing until it fits again.
-
   Without one (the stories, and the editor's own tests), the document is
   read when the component is made and again whenever `revision` goes up,
   and at no other time: a change of `doc` alone never overwrites what is
@@ -19,11 +16,11 @@
   form, `null` for an empty body. A body the validator refuses is not
   loaded: editing it would mean saving the editor's guess at what it meant
   over the original. The editor then stays empty and read-only and says so.
-
   Around the text: `/` offers the kinds of block (block-menu.ts); chosen
   text gets a bubble of marks, and on a phone a bar over the keyboard does
   what the bubble and the menu do (EditorTools.svelte). An image opens
-  larger from its bubble, or on a press while the editor is read-only.
+  larger from its bubble, or on a press while the editor is read-only. The
+  marks of review (threads, suggestions) are told when pressed (`onClick*`).
 -->
 <script lang="ts">
   import { Editor } from '@tiptap/core';
@@ -35,11 +32,16 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 
   import { slashEntries } from './block-menu.ts';
-  import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
-  import { noteQueryEntry } from './note-query.ts';
+  import { bodyEmbeds } from './body-embeds.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
+  import './column-layout.css';
   import EditorTools from './EditorTools.svelte';
-  import { BODY_FIELD, type BodyEditorProps, type BodyReferences } from './body-editor.ts';
+  import {
+    BODY_FIELD,
+    reviewMarkClicks,
+    type BodyEditorProps,
+    type BodyReferences,
+  } from './body-editor.ts';
   import { CheckedCollaboration, hasInvalidContent } from './content-check.ts';
   import { drawReferences } from './reference-chip.ts';
   import { fromShared, setMayWrite, type DroppedWhy } from './shared-place.ts';
@@ -47,6 +49,7 @@
   import './carets.css';
   import './editor.css';
   import './editing-place.css';
+  import './review-marks.css';
   import { loadEmoji, searchEmoji } from './emoji.ts';
   import { bodyExtensions, type MentionOptions } from './extensions.ts';
   import { heldWritten, placeOf } from './editing-place.ts';
@@ -54,10 +57,8 @@
   import { MovesKept } from './moves-kept.ts';
   import type { ReferenceOptions } from './reference.ts';
   import { emptyDoc, isEmptyDoc, toStoredDoc, validateDoc, type DocNode } from './schema.ts';
-  import { choiceList, suggestionList } from './suggestion-list.ts';
-  import { SlashMenu, type SlashEntry } from './slash-menu.ts';
-  import type { TransclusionOptions } from './transclusion.ts';
-  import { transclusionEntry } from './transclusion-suggest.ts';
+  import { suggestionList } from './suggestion-list.ts';
+  import { SlashMenu } from './slash-menu.ts';
   import { BodyUpload, fromUpload } from './uploads.ts';
   import { SaveKey } from './save-key.ts';
 
@@ -71,6 +72,8 @@
     boardViews,
     notes,
     transclusions,
+    syncedBlocks,
+    actionButtons,
     onChange,
     onFocus,
     onBlur,
@@ -93,6 +96,13 @@
     onSave,
     academic,
     filing,
+    reviewMode = 'edit',
+    authorId,
+    onRequestInlineComment,
+    onClickInlineThread,
+    onClickSuggestion,
+    onEditorDocChange,
+    unfurlBookmark,
   }: BodyEditorProps = $props();
 
   let host: HTMLDivElement;
@@ -101,12 +111,12 @@
   /** Whether the document that was last read could not be loaded. */
   let unreadable = $state(false);
   /**
-   * The last thing that came of something the reader did and is to be said:
-   * an image or a file block not put in (`upload`), whole-document tidying
-   * (`tidy`), or a formula's source not kept (`formula`, which an upload's
-   * does not replace). Gone once the reader writes again.
+   * The last thing that came of something the reader did and is to be said: an image or
+   * a file block not put in (`upload`), whole-document tidying (`tidy`), a formula's
+   * source not kept (`formula`, which an upload's does not replace), or an edit 제안 mode
+   * cannot track (`suggest`). Gone once the reader writes again.
    */
-  let said = $state<{ text: string; kind: 'formula' | 'upload' | 'tidy' }>();
+  let said = $state<{ text: string; kind: 'formula' | 'upload' | 'tidy' | 'suggest' }>();
 
   const status = $derived(unreadable ? m.editor_body_unreadable() : (said?.text ?? ''));
 
@@ -126,11 +136,6 @@
   function loadable(stored: DocNode | null): DocNode | undefined {
     if (stored === null) return emptyDoc();
     return validateDoc(stored).length === 0 ? stored : undefined;
-  }
-
-  /** Whether a shared document the editor could not draw fits it again. */
-  function fitsAgain(current: Editor): boolean {
-    return !hasInvalidContent(current.state);
   }
 
   /** What an editor holds, as it would be stored; `null` for an empty body. */
@@ -188,11 +193,11 @@
   };
 
   /**
-   * Files pasted, dropped or chosen go up through `uploadFile` as they are asked; what is
-   * said of one that went up and ends otherwise than in the body.
+   * Files pasted, dropped or chosen go up through `uploadFile` as they are asked, but not
+   * while suggesting; what is said of one that went up and ends otherwise than in the body.
    */
   const uploading = BodyUpload.configure({
-    upload: () => uploadFile,
+    upload: () => (reviewMode === 'suggest' ? undefined : uploadFile),
     uploadingLabel: (kind) =>
       kind === 'file' ? m.editor_file_uploading() : m.editor_image_uploading(),
     onProgress: (ended, destroyed) => {
@@ -208,40 +213,16 @@
     },
   });
 
-  /**
-   * The board views of a body that may show them: drawn by the app, put in by
-   * the slash menu and by pasting a view's address (board-view.ts). Read when
-   * the editor is made: a body that may show them always may.
-   */
-  const viewHost = untrack(() => boardViews);
-  const boardView: BoardViewOptions = viewHost
-    ? {
-        ...viewHost,
-        allowed: true,
-        choices: choiceList({ kind: 'board-view', label: m.editor_board_view_paste_label }),
-      }
-    : { allowed: false };
-  const viewEntries = viewHost ? boardViewEntry(viewHost.choose) : undefined;
-  /** The transclusions of a body that may show them, read when the editor is made (transclusion.ts). */
-  const shownHost = untrack(() => transclusions);
-  const transclusion: TransclusionOptions = shownHost
-    ? {
-        ...shownHost,
-        allowed: true,
-        render: suggestionList({ kind: 'transclusion', label: m.editor_suggest_transclusions }),
-      }
-    : { allowed: false };
-  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion, or a note query. */
-  const wideEntries = (current: Editor): SlashEntry[] => [
-    ...(viewEntries?.(current) ?? []),
-    ...(shownHost ? transclusionEntry(current) : []),
-    ...(notes ? [noteQueryEntry()] : []),
-  ];
+  /** The blocks as wide as the page and the bookmark cards, their hosts read once (body-embeds.ts). */
+  const embeds = bodyEmbeds(
+    untrack(() => ({ boardViews, transclusions, syncedBlocks, actionButtons })),
+    { notes: () => notes, unfurl: () => unfurlBookmark },
+  );
 
   /** The slash menu: the kinds of block, tables, board views, studios where enabled, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
     entries: (current) =>
-      slashEntries(current, uploadFile !== undefined, wideEntries, academic, filing),
+      slashEntries(current, uploadFile !== undefined, embeds.wideEntries, academic, filing),
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 
@@ -288,9 +269,15 @@
           readPlaceholder,
           mention,
           reference,
-          boardView,
           notes: () => notes,
-          transclusion,
+          ...embeds.options,
+          suggest: {
+            getMode: () => reviewMode,
+            getAuthorId: () => authorId,
+            onRefused: fromEditor(() => {
+              said = { text: m.editor_suggest_refused(), kind: 'suggest' };
+            }),
+          },
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);
@@ -304,13 +291,16 @@
         slashMenu,
       ],
       editorProps: { attributes: rootAttributes() },
-      onTransaction: fromEditor(({ transaction }: { transaction: Transaction }) => {
-        changes += 1;
-        // The reader writes again: what was said of before is over.
-        const reader =
-          !fromShared(transaction) && !fromUpload(transaction) && !fromTidy(transaction);
-        if (transaction.docChanged && reader) said = undefined;
-      }),
+      onTransaction: fromEditor(
+        ({ editor: current, transaction }: { editor: Editor; transaction: Transaction }) => {
+          changes += 1;
+          // The reader writes again: what was said of before is over.
+          const reader =
+            !fromShared(transaction) && !fromUpload(transaction) && !fromTidy(transaction);
+          if (transaction.docChanged && reader) said = undefined;
+          if (transaction.docChanged) onEditorDocChange?.(current);
+        },
+      ),
       onUpdate: fromEditor(({ editor: current }: { editor: Editor }) =>
         onChange?.(storedOf(current)),
       ),
@@ -328,7 +318,7 @@
     // What it could not draw is gone again: the editor, which took nothing from the shared
     // document meanwhile, is made anew from it (never made editable on what it last showed).
     const fits = (): void => {
-      if (unreadable && fitsAgain(created)) onFitsAgain?.();
+      if (unreadable && !hasInvalidContent(created.state)) onFitsAgain?.();
     };
     shared?.on('afterTransaction', fits);
     if (!shared) onLoad?.(first === undefined ? undefined : storedOf(created));
@@ -466,6 +456,7 @@
     oncompositionupdate={composes}
     oncompositionend={composed}
     {@attach saveKeys}
+    {@attach reviewMarkClicks(() => ({ onClickInlineThread, onClickSuggestion }))}
   ></div>
   <!-- Said aloud when it changes: an upload under way, an upload that failed, a body that cannot be edited. -->
   <p class="doc-editor-status" role="status" data-shown={status === '' ? undefined : ''}>
@@ -477,6 +468,7 @@
       {changes}
       editable={editable && !unreadable}
       uploads={uploadFile !== undefined}
+      onComment={onRequestInlineComment}
     />
   {/if}
 </div>

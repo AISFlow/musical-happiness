@@ -33,11 +33,15 @@ export type Change =
   | { kind: 'entries'; containerId: string; entries: DiaryEntry[] }
   /** Chapters and units of a course (`containerId`) that were made or changed, without their bodies. */
   | { kind: 'units'; containerId: string; units: CourseUnit[] }
+  /** Chronological journal entries (`containerId`) that were made or changed: reload the timeline. */
+  | { kind: 'journalEntries'; containerId: string; entryIds: string[] }
   | { kind: 'members'; containerId: string; members: ContainerMember[] }
   /** A part of a trip changed (`tripChanged`: its stops, a list, its settings): read it again. */
   | { kind: 'trip'; containerId: string; area: string }
   /** All the reactions to a block of the container as they are now (`reactionsChanged`). */
   | { kind: 'reactions'; containerId: string; blockId: string; reactions: readonly Reaction[] }
+  /** The inline comment threads of a block changed (`inlineThreadsChanged`): read them again. */
+  | { kind: 'inlineThreads'; containerId: string; blockId: string }
   | { kind: 'categories'; categories: Category[] }
   | { kind: 'settings'; settings: AccountSettings }
   /** Somebody's name changed: whoever holds them reads them again. */
@@ -48,6 +52,14 @@ export type Change =
   | { kind: 'favorites'; workspaceId: string }
   /** Somebody's workspace role changed (`admin`, `member`, `guest`, or `''` on removal). */
   | { kind: 'workspaceRole'; workspaceId: string; userId: string; role: string }
+  /** A bi-directional synced block changed or was deleted (`syncedBlockChanged`). */
+  | {
+      kind: 'syncedBlock';
+      workspaceId: string;
+      syncedBlockId: string;
+      version: number;
+      deleted: boolean;
+    }
   /**
    * Changes may have been missed (the connection to the server dropped and
    * is back): read again what is shown. The memory backend never sends it.

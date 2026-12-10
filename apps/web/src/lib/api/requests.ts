@@ -18,6 +18,7 @@ import {
 } from '../state/backend.ts';
 import type { AccountingData } from '../state/accounting-types.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
+import type { PageAppearancesApi } from '../state/appearance-types.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
 import type { DavTokens } from '../state/dav-tokens.ts';
 import type { CardActivity } from '../state/activity-types.ts';
@@ -26,6 +27,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { InlineCommentsApi } from '../state/inline-comments-types.ts';
 import type { RoutinesApi } from '../state/routine-types.ts';
 import type { MigrationHubApi } from '../state/migration-types.ts';
 import type { LibraryApi } from '../state/library-types.ts';
@@ -46,7 +48,7 @@ import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
 import { ServerCalendarFeed } from './calendar-feed.ts';
 import { ServerCardActivity } from './card-activity.ts';
-import { categoryOf, containerOf, userOf, type Schemas } from './convert.ts';
+import { categoryOf, containerOf, deletedItemsOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
@@ -82,11 +84,6 @@ export type WorkspacePath = ApiPath extends infer P
  */
 export function underWorkspace<P extends WorkspacePath>(path: P): `/api/v1/w/{workspaceId}${P}` {
   return `/api/v1/w/{workspaceId}${path}`;
-}
-
-/** The trash as the contract lists it: a board's `kind` where it says one. */
-function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[] {
-  return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
 }
 
 export class ServerRequests extends AccountRequests implements TrashReads {
@@ -131,19 +128,14 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The AI assistant of the organizations the reader works in. */
   readonly assistant: ServerAssistant;
   /** The trips' calls, fetched as their own chunk the first time a trip is opened (`trips.ts`). */
-  readonly trips = (): Promise<Trips> =>
-    (this.#trips ??= import('./trips.ts').then(
+  readonly trips = lazyClient<Trips>(() =>
+    import('./trips.ts').then(
       ({ ServerTrips }) =>
         new ServerTrips(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-      (error: unknown) => {
-        // Not kept: the next trip opened asks for the chunk again.
-        this.#trips = undefined;
-        throw error;
-      },
-    ));
-  #trips: Promise<Trips> | undefined;
+    ),
+  );
   /** The accounting data module's calls, fetched as their own chunk when its page opens. */
   readonly accountingData = lazyClient<AccountingData>(() =>
     import('./accounting-data.ts').then(
@@ -186,18 +178,20 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     ),
   );
   /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
-  readonly starterTemplates = (): Promise<StarterTemplates> =>
-    (this.#starterTemplates ??= import('./starter-templates.ts').then(
+  readonly starterTemplates = lazyClient<StarterTemplates>(() =>
+    import('./starter-templates.ts').then(
       ({ ServerStarterTemplates }) =>
         new ServerStarterTemplates(this.#http, (made) => {
           this.learnPlaces(made);
         }),
-      (error: unknown) => {
-        this.#starterTemplates = undefined;
-        throw error;
-      },
-    ));
-  #starterTemplates: Promise<StarterTemplates> | undefined;
+    ),
+  );
+  /** Inline comment threads, fetched as their own chunk on first use (`inline-comments.ts`). */
+  readonly inlineComments = lazyClient<InlineCommentsApi>(() =>
+    import('./inline-comments.ts').then(
+      ({ ServerInlineComments }) => new ServerInlineComments(this.#http),
+    ),
+  );
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = lazyClient<FsrsApi>(() =>
     import('./fsrs.ts').then(({ ServerFsrs }) => new ServerFsrs(this.#http)),
@@ -222,6 +216,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
   readonly catalogs = lazyClient<CatalogsApi>(() =>
     import('./catalogs.ts').then(({ ServerCatalogs }) => new ServerCatalogs(this.#http)),
+  );
+  /** Page icons, cover banners and bookmark unfurls, fetched as their own chunk (`appearances.ts`). */
+  readonly pageAppearances = lazyClient<PageAppearancesApi>(() =>
+    import('./appearances.ts').then((api) => new api.ServerPageAppearances(this.#http)),
   );
   /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
   readonly security = lazyClient<Security>(() =>

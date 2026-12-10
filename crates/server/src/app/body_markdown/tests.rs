@@ -742,3 +742,63 @@ fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
         reference
     );
 }
+
+/// A pending suggestion is read as the text accepted so far: its deletion is still the
+/// text, its insertion not yet, as a replacement of "Friday" by "Monday" shows.
+#[test]
+fn a_pending_suggestion_is_written_as_the_text_accepted_so_far() {
+    let meta = json!({"meta": "01930000-0000-7000-8000-00000000d001|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"});
+    let body = doc(&json!([paragraph(&[
+        text("deadline is "),
+        marked(
+            "Friday",
+            &json!([{"type": "suggestionDelete", "attrs": meta}])
+        ),
+        marked(
+            "Monday",
+            &json!([{"type": "suggestionInsert", "attrs": meta}])
+        ),
+        text("."),
+    ])]));
+    let written = body_to_markdown(body.document(), &Names::default());
+    assert_eq!(written.markdown.trim(), "deadline is Friday.");
+    assert_eq!(body.text(), "deadline is Friday.");
+}
+
+/// A row of columns and a bookmark card are written as the web reads them back, but
+/// the server's reader of Markdown does not: they are named, and a body that holds one
+/// is not replaced by its Markdown read back (409), which would flatten the row into
+/// paragraphs of its markers and the card into a link.
+#[test]
+fn columns_and_a_bookmark_card_are_named_and_keep_the_body_whole() {
+    let para =
+        |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+    let body = doc(&json!([
+        {"type": "columnList", "content": [
+            {"type": "columnItem", "content": [para("Left")]},
+            {"type": "columnItem", "content": [para("Right")]},
+        ]},
+        {"type": "bookmarkCard", "attrs": {
+            "url": "https://example.com/a", "domain": "example.com", "title": "A page",
+            "description": "What it says", "siteName": "Example",
+        }},
+    ]));
+    let written = body_to_markdown(body.document(), &Names::default());
+    assert_eq!(
+        written.markdown,
+        ":::columns\n\nLeft\n\n:::column\n\nRight\n\n:::\n\n[A page](https://example.com/a)"
+    );
+    let named: Vec<(&str, ComplexBlockReason)> = written
+        .complex
+        .iter()
+        .map(|block| (block.path.as_str(), block.reason))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("/content/0", ComplexBlockReason::ColumnLayout),
+            ("/content/1", ComplexBlockReason::BookmarkCard),
+        ]
+    );
+    assert!(super::body_of_markdown(Some(&body), &written.markdown).is_err());
+}

@@ -10,6 +10,7 @@
 //! back the database transaction so nothing is left behind.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use fvoci_model::{
     Block, BlockType, CleanFilename, Container, ContainerKind, ContainersAndBlocks,
@@ -17,6 +18,7 @@ use fvoci_model::{
 };
 
 use super::bundle::{BundleEntry, SafeBundle};
+use super::notes::Base64Span;
 use super::staged_authors::StagedAuthors;
 use super::staged_blobs::StagedBlobs;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
@@ -28,15 +30,54 @@ use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use fvoci_store::{NewContainers, StoreError};
 
-/// A staged file belonging to a [`StagedContainer`], referencing a validated bundle entry.
+/// A staged file belonging to a [`StagedContainer`], and where its bytes are read from.
 #[derive(Debug, Clone)]
 pub(crate) struct StagedFile {
     /// Synthetic single-segment placeholder used as `fileId` in staged block bodies.
     pub(crate) placeholder: String,
     /// The name of the file in the bundle, its last segment ([`upload_name_of`]).
     pub(crate) original_name: String,
-    /// Source entry inside the validated [`SafeBundle`].
-    pub(crate) entry: BundleEntry,
+    /// Where its bytes are: an entry of the bundle, or a span of the upload.
+    pub(crate) source: FileSource,
+}
+
+/// Where the bytes of a [`StagedFile`] are read from.
+#[derive(Debug, Clone)]
+pub(crate) enum FileSource {
+    /// An entry inside the validated [`SafeBundle`] ([`FileOrigin::Bundle`]).
+    Entry(BundleEntry),
+    /// Base64 text in a span of the uploaded file itself ([`FileOrigin::Upload`]), as an
+    /// Evernote `.enex` holds its attachments.
+    Base64(Base64Span),
+}
+
+impl FileSource {
+    /// How many bytes the file is, as its source was measured when it was read.
+    pub(crate) const fn unpacked_bytes(&self) -> u64 {
+        match self {
+            Self::Entry(entry) => entry.unpacked_bytes,
+            Self::Base64(span) => span.decoded_bytes,
+        }
+    }
+
+    /// What names the file in a refusal: its entry's path, or the name it was given.
+    fn label<'a>(&'a self, original_name: &'a str) -> &'a str {
+        match self {
+            Self::Entry(entry) => &entry.path,
+            Self::Base64(_) => original_name,
+        }
+    }
+}
+
+/// What the files of a [`StagedArchive`] are read from when they are stored.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FileOrigin<'a> {
+    /// Nothing: the import stores no file (a Trello export).
+    Nowhere,
+    /// The entries of a bundle ([`FileSource::Entry`]).
+    Bundle(&'a SafeBundle),
+    /// The uploaded file at this path ([`FileSource::Base64`]).
+    Upload(&'a Path),
 }
 
 /// One converted board or wiki with its blocks and local files, ready to validate and store.
@@ -56,9 +97,9 @@ pub(crate) struct StagedArchive {
 }
 
 /// File prepared for streaming into [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
-pub(super) struct PreparedFile {
-    pub(super) record: FileRecord,
-    pub(super) entry: BundleEntry,
+pub(crate) struct PreparedFile {
+    pub(crate) record: FileRecord,
+    pub(crate) source: FileSource,
 }
 
 impl App {
@@ -99,11 +140,12 @@ impl App {
 
     /// Validates and atomically commits a [`StagedArchive`] into the workspace.
     ///
-    /// If `bundle` is `Some`, staged files are streamed from it one at a time, without a
-    /// temporary file, into content-addressed blobs ([`StagedBlobs`]) committed before
-    /// the single database transaction that records the containers and their files. If
-    /// any validation, blob write, or database statement fails, every staged blob
-    /// reference is released and nothing is stored.
+    /// Staged files are streamed from `origin` one at a time, without a temporary file,
+    /// into content-addressed blobs ([`StagedBlobs`]) committed before the single
+    /// database transaction that records the containers and their files. If any
+    /// validation, blob write, or database statement fails, every staged blob reference
+    /// is released and nothing is stored. Blocks that came with times of their own
+    /// (`created_at`, the notes of an export) keep them.
     ///
     /// # Errors
     ///
@@ -112,11 +154,23 @@ impl App {
     /// database failure.
     pub(crate) async fn commit_staged_archive(
         &self,
-        staged: StagedArchive,
-        bundle: Option<&SafeBundle>,
+        mut staged: StagedArchive,
+        origin: FileOrigin<'_>,
         options: &ImportOptions,
         limits: &BundleLimits,
     ) -> Result<ImportSummary, AppError> {
+        // Only the notes of an export keep the times they came with: what the other
+        // formats bring (a Trello comment's date) is made now, as it always was.
+        let keeps_times = staged.summary.format.is_notes();
+        if !keeps_times {
+            for block in staged
+                .containers
+                .iter_mut()
+                .flat_map(|item| &mut item.blocks)
+            {
+                block.created_at = 0;
+            }
+        }
         let org_id = self
             .require_import_workspace(&options.workspace_id, &options.modified_by)
             .await?;
@@ -128,25 +182,26 @@ impl App {
             self.require_makes(container)?;
         }
 
-        let staged_blobs = StagedBlobs::stream_bundle_files(
-            self,
-            bundle,
-            &mut prepared_files,
-            limits.max_file_bytes,
-        )
-        .await?;
+        let staged_blobs =
+            StagedBlobs::stream_files(self, origin, &mut prepared_files, limits.max_file_bytes)
+                .await?;
 
         let records: Vec<FileRecord> = prepared_files.into_iter().map(|file| file.record).collect();
-        let commit_result = self
-            .store()
-            .create_containers(
-                NewContainers::whole(&mut combined)
-                    .recording_committed_blobs(&records)
-                    .preserving_block_creators(),
-                &options.modified_by,
-            )
-            .await
-            .map_err(StoreError::from);
+        let commit_result = if keeps_times {
+            self.store()
+                .create_containers_keeping_times(&mut combined, &records, &options.modified_by)
+                .await
+        } else {
+            self.store()
+                .create_containers(
+                    NewContainers::whole(&mut combined)
+                        .recording_committed_blobs(&records)
+                        .preserving_block_creators(),
+                    &options.modified_by,
+                )
+                .await
+                .map_err(StoreError::from)
+        };
 
         let members = match commit_result {
             Ok(members) => {
@@ -296,7 +351,10 @@ fn stamp_container_and_blocks(
             block.created_by.clone_from(&options.modified_by);
         }
         block.modified_by.clone_from(&options.modified_by);
-        block.updated_at = now;
+        // A block made where it came from keeps when it was last changed there.
+        if block.created_at <= 0 {
+            block.updated_at = now;
+        }
         block.deleted_at = None;
     }
 }
@@ -313,7 +371,8 @@ fn bind_staged_files(
     for (container, files) in renewed.containers.iter().zip(staged_files_by_index) {
         let mut rename_map = HashMap::with_capacity(files.len());
         for staged_file in files {
-            if staged_file.entry.unpacked_bytes > limits.max_file_bytes {
+            let bytes = staged_file.source.unpacked_bytes();
+            if bytes > limits.max_file_bytes {
                 return Err(AppError::too_large(
                     format_args!(
                         "imported file {} exceeds {} bytes",
@@ -323,18 +382,14 @@ fn bind_staged_files(
                 )
                 .with_reason(Reason::ArchiveEntryTooLarge));
             }
-            let name = upload_name_of(&staged_file.original_name, &staged_file.entry.path)?;
+            let label = staged_file.source.label(&staged_file.original_name);
+            let name = upload_name_of(&staged_file.original_name, label)?;
             let place = FilePlace::new(org_id, &container.id, &name);
-            let record = file_record(
-                &container.id,
-                place,
-                staged_file.entry.unpacked_bytes,
-                &options.modified_by,
-            );
+            let record = file_record(&container.id, place, bytes, &options.modified_by);
             rename_map.insert(staged_file.placeholder, record.stored_name.clone());
             prepared_files.push(PreparedFile {
                 record,
-                entry: staged_file.entry,
+                source: staged_file.source,
             });
         }
         file_maps.insert(container.id.clone(), rename_map);
@@ -386,6 +441,7 @@ fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts 
             ContainerKind::Board => counts.boards += 1,
             ContainerKind::Wiki => counts.wikis += 1,
             ContainerKind::Course => counts.courses += 1,
+            ContainerKind::Journal => counts.journals += 1,
             ContainerKind::Diary | ContainerKind::Trip => {}
         }
     }
@@ -394,6 +450,7 @@ fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts 
             BlockType::Card => counts.cards += 1,
             BlockType::Page => counts.pages += 1,
             BlockType::Unit => counts.units += 1,
+            BlockType::JournalEntry => counts.journal_entries += 1,
             BlockType::Comment => counts.comments += 1,
             _ => {}
         }

@@ -108,7 +108,8 @@ impl Store {
                 return Ok(None);
             };
             let kind = directory::org_kind(&row, 0)?;
-            let (mut boards, mut wikis, mut diaries, mut courses, mut trips) = (0, 0, 0, 0, 0);
+            let (mut boards, mut wikis, mut diaries, mut courses, mut trips, mut journals) =
+                (0, 0, 0, 0, 0, 0);
             let mut sql = scope.sql(
                 "SELECT c.kind, CAST(COUNT(*) AS BIGINT) FROM containers AS c \
                  JOIN workspaces AS w ON w.id = c.workspace_id \
@@ -125,6 +126,7 @@ impl Store {
                     ContainerKind::Diary => diaries = row.int(1)?,
                     ContainerKind::Course => courses = row.int(1)?,
                     ContainerKind::Trip => trips = row.int(1)?,
+                    ContainerKind::Journal => journals = row.int(1)?,
                 }
             }
             let mut sql = scope.sql(
@@ -146,6 +148,7 @@ impl Store {
                 diaries: Some(diaries),
                 courses: Some(courses),
                 trips: Some(trips),
+                journals: Some(journals),
                 files: Some(files),
             }))
         })

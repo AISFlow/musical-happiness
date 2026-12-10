@@ -60,7 +60,7 @@ fn import_format_round_trips_strings() {
         assert_eq!(parsed.to_string(), wire, "Display matches {wire}");
     }
     assert!(
-        "jira".parse::<ImportFormat>().is_err(),
+        "clickup".parse::<ImportFormat>().is_err(),
         "unknown format is rejected"
     );
 }

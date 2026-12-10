@@ -108,7 +108,8 @@ fn source(lines: &[&str]) -> String {
 /// every organization: the store itself, the directory (and the two reads of it that a
 /// transaction of one organization makes of all, each named for what it asks:
 /// `directory/every_organization.rs`; and those of a feature that finds its rows before
-/// it enters an organization: `directory/board_forms.rs`, `directory/board_automations.rs`),
+/// it enters an organization: `directory/board_forms.rs`, `directory/board_automations.rs`,
+/// `directory/public_sites.rs`),
 /// the records of the server's
 /// operator in each organization of a person, the deleting of a person's account (whose
 /// memberships are of several organizations), and the one function of the server that its housekeeping works through;
@@ -124,7 +125,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 27] = [
+    const ALLOWED: [&str; 28] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -140,6 +141,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/directory/board_automations.rs",
         "store/src/directory/board_forms.rs",
         "store/src/directory/every_organization.rs",
+        "store/src/directory/public_sites.rs",
         "store/src/directory/sign_in.rs",
         // The operator's switch of secret modules: the flag's trigger wants the system.
         "store/src/entitlements/secret_modules.rs",
@@ -615,12 +617,14 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 19] = [
+    const ALLOWED: [&str; 21] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
+        // The cards of recurring templates: named from stored rows.
+        "app/board_templates_sweep.rs",
         // The organization of a booking page, as the store found it by its token.
         "app/booking_pages.rs",
         "app/dav/tokens.rs",
@@ -645,6 +649,8 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // The archive of what is the account's own: each organization of a workspace
         // the session is let into (`App::workspaces_let_in`).
         "app/personal_export.rs",
+        // A site as its address opens it: in the organization the directory found it of.
+        "app/public_sites.rs",
         // The application's own `App::scoped`.
         "app/reach.rs",
         "app/templates.rs",

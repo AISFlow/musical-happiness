@@ -59,6 +59,13 @@ type Message = { workspaceId?: string } & (
       blockId: string;
       reactions: Schemas['Reaction'][];
     }
+  | { type: 'inlineThreadsChanged'; containerId: string; blockId: string }
+  | {
+      type: 'syncedBlockChanged';
+      syncedBlockId: string;
+      version: number;
+      deleted: boolean;
+    }
   | { type: string }
 );
 
@@ -132,6 +139,9 @@ export async function dispatchLiveMessage(
     const { containerId, blockId } = message;
     const reactions = reactionsOf(message.reactions);
     sink.tellContainer(containerId, { kind: 'reactions', containerId, blockId, reactions }, false);
+  } else if (message.type === 'inlineThreadsChanged' && 'blockId' in message) {
+    const { containerId, blockId } = message;
+    sink.tellContainer(containerId, { kind: 'inlineThreads', containerId, blockId }, false);
   } else if (
     (message.type === 'containerMemberChanged' || message.type === 'containerMemberRemoved') &&
     'member' in message
@@ -143,6 +153,20 @@ export async function dispatchLiveMessage(
   } else if (message.type === 'tripChanged' && 'containerId' in message) {
     const { containerId, area } = message;
     sink.tellContainer(containerId, { kind: 'trip', containerId, area }, false);
+  } else if (
+    message.type === 'syncedBlockChanged' &&
+    'syncedBlockId' in message &&
+    typeof message.syncedBlockId === 'string' &&
+    typeof message.version === 'number' &&
+    typeof message.deleted === 'boolean'
+  ) {
+    sink.tellSelf({
+      kind: 'syncedBlock',
+      workspaceId: message.workspaceId ?? activeWorkspace ?? '',
+      syncedBlockId: message.syncedBlockId,
+      version: message.version,
+      deleted: message.deleted,
+    });
   }
 }
 
@@ -179,6 +203,14 @@ function receiveBlock(
     sink.tellContainer(
       block.containerId,
       { kind: 'units', containerId: block.containerId, units: [unitOfBlock(block)] },
+      false,
+    );
+    return;
+  }
+  if (block.type === 'journal_entry') {
+    sink.tellContainer(
+      block.containerId,
+      { kind: 'journalEntries', containerId: block.containerId, entryIds: [block.id] },
       false,
     );
     return;

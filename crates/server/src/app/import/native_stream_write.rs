@@ -115,6 +115,7 @@ pub(super) fn spawn_archive_streamer(
                     combined.counts.cards += streamer.stats.counts.cards;
                     combined.counts.pages += streamer.stats.counts.pages;
                     combined.counts.units += streamer.stats.counts.units;
+                    combined.counts.journal_entries += streamer.stats.counts.journal_entries;
                     combined.counts.comments += streamer.stats.counts.comments;
                     combined
                         .inserted_block_ids
@@ -340,6 +341,11 @@ impl<'a> BoardStreamer<'a> {
             clear_block_values_of_another_kind(&mut block, defs);
         }
         block.container_id.clone_from(new_cid);
+        // A button acts on the copies of what came with it, and on nothing else.
+        if let Some(body) = block.body.as_mut() {
+            let (here, there) = (&self.plan.renamed, &*self.shared.all_copies);
+            body.point_actions_at_copies(|id| here.get(id).or_else(|| there.get(id)).cloned());
+        }
         rewrite_block_ids(
             &mut block,
             new_block_id,
@@ -408,6 +414,7 @@ impl<'a> BoardStreamer<'a> {
             BlockType::Card => self.stats.counts.cards += 1,
             BlockType::Page => self.stats.counts.pages += 1,
             BlockType::Unit => self.stats.counts.units += 1,
+            BlockType::JournalEntry => self.stats.counts.journal_entries += 1,
             BlockType::Comment => self.stats.counts.comments += 1,
             _ => {}
         }

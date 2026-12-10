@@ -557,6 +557,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("audit_log", "audit_log_kept"),
     // No key says an automation is of a board of a shared organization.
     ("board_automations", "board_automations_of_shared_boards"),
+    // No key says a card template is of a board, not a template, of its workspace.
+    ("board_card_templates", "board_card_templates_of_boards"),
     // No key: what a card was sent agreeing to through a form is not rewritten.
     ("board_form_consents", "board_form_consents_are_kept"),
     // No key says an intake form is of a board of a shared organization.
@@ -611,6 +613,12 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("privacy_destruction_log", "privacy_destruction_log_is_kept"),
     // Nor that no link leads into a diary.
     ("public_links", "public_links_of_no_diary"),
+    // Nor that a site is a board or a wiki of a shared organization.
+    ("public_sites", "public_sites_of_shared_containers"),
+    // No key says a synced block, or a block that embeds one, is of its workspace and of
+    // no diary.
+    ("synced_blocks", "synced_blocks_no_diary"),
+    ("synced_block_usages", "synced_block_usages_no_diary"),
     ("unit_notes", "unit_notes_course_of_its_organization"),
     ("unit_progress", "unit_progress_course_of_its_organization"),
     ("unit_reviews", "unit_reviews_course_of_its_organization"),
@@ -741,6 +749,9 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("public_links", "(container_id)"),
             // A secret the server makes.
             ("public_links", "(token)"),
+            // A site's address is one over the server; it is read before its
+            // organization is known.
+            ("public_sites", "(slug)"),
             ("subscriptions", "(block_id, user_id)"),
             // Server-generated identifier for each personal time entry.
             ("time_entries", "(id)"),

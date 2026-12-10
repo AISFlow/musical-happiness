@@ -12,6 +12,7 @@ import { readDisplaySettings } from '../logic/display.ts';
 import { readLanguageSettings } from '../logic/language.ts';
 import { readNotifySettings } from '../logic/notify-settings.ts';
 import type { PersonName } from '../logic/person-names.ts';
+import { readRecurrence } from '../logic/recurrence.ts';
 import { readRegionalSettings } from '../logic/regional.ts';
 import {
   createBoardView,
@@ -37,13 +38,16 @@ import {
   type Comment,
   type CommentVersion,
   type Category,
+  type DeletedItem,
   type PublicLink,
+  type TodayCardItem,
   type WorkspaceInfo,
   type User,
   type ViewDraft,
 } from '../state/backend.ts';
 import type { BoardForm } from '../state/board-form-types.ts';
 import type { BodySummary } from '../state/body-summary.ts';
+import type { PublicSite } from '../state/public-site.ts';
 
 import type { components } from './contract.ts';
 
@@ -119,6 +123,18 @@ function wireDoneWhen(rule: ContainerPatch['doneWhen']): Schemas['ContainerPatch
   return { propertyId: rule.propertyId, optionIds: [] };
 }
 
+/** A card of Today, its recurrence read from the wire. */
+export function todayCardOf(card: Schemas['TodayCardItem']): TodayCardItem {
+  const { recurrence: raw, ...rest } = card;
+  const recurrence = readRecurrence(raw);
+  return recurrence ? { ...rest, recurrence } : rest;
+}
+
+/** The trash as the contract lists it: a board's `kind` where it says one. */
+export function deletedItemsOf(items: readonly Schemas['DeletedItem'][]): DeletedItem[] {
+  return items.map(({ kind, ...item }) => (kind ? { ...item, kind } : item));
+}
+
 export function containerOf(board: Schemas['Container']): Container {
   const doneWhen = doneWhenOf(board.doneWhen);
   return {
@@ -142,6 +158,7 @@ export function containerOf(board: Schemas['Container']): Container {
       ? {}
       : { dueDatePropertyId: board.dueDatePropertyId }),
     ...(doneWhen === undefined ? {} : { doneWhen }),
+    ...(board.cardIdPrefix === undefined ? {} : { cardIdPrefix: board.cardIdPrefix }),
     createdAt: board.createdAt,
     updatedAt: board.updatedAt,
     ...(board.deletedAt === undefined ? {} : { deletedAt: board.deletedAt }),
@@ -209,6 +226,7 @@ export function cardOf(card: Schemas['Card']): CardSummary {
       updatedAt: card.updatedAt,
       ...(card.deletedAt === undefined ? {} : { deletedAt: card.deletedAt }),
       ...(card.number === null ? {} : { number: card.number }),
+      ...(card.cardKey ? { cardKey: card.cardKey } : {}),
     }),
     hasBody: card.hasBody,
     tasksTotal: card.tasksTotal,
@@ -370,6 +388,21 @@ export function settingsChangeOf(patch: AccountSettingsPatch): Schemas['Settings
 /** A public link; one that was never on has no token. */
 export function publicLinkOf(link: Schemas['PublicLink']): PublicLink {
   return { enabled: link.enabled, token: link.token ?? '' };
+}
+
+/** A site's settings, without when they last changed. */
+export function publicSiteOf(site: PublicSite): PublicSite {
+  const { slug, enabled, siteTitle, siteDescription } = site;
+  const { allowSearch, allowTemplateClone, allowIndexing } = site;
+  return {
+    slug,
+    enabled,
+    siteTitle,
+    siteDescription,
+    allowSearch,
+    allowTemplateClone,
+    allowIndexing,
+  };
 }
 
 /**

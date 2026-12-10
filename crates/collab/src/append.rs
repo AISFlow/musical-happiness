@@ -1,7 +1,10 @@
 //! An update that adds nodes after the last of a body's document, written by a client
 //! that has written nothing in it: for an agent that adds to a body while its editors
 //! type in it. The editors take the update as one of another editor's, and what they
-//! typed meanwhile stays where they typed it.
+//! typed meanwhile stays where they typed it. So is the mark of an inline comment's
+//! anchor written for who may not write ([`anchor`]).
+
+mod anchor;
 
 use std::collections::HashMap;
 use std::sync::Arc;

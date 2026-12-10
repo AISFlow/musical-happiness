@@ -29,6 +29,9 @@
   import type { ClassValue } from 'svelte/elements';
 
   import './editor.css';
+  import './review-marks.css';
+  import './column-layout.css';
+  import { mountActionButtons, type ActionButtonHost } from './action-button-read.ts';
   import { CODE_COPY_TEXTS } from './code-copy-texts.ts';
   import { drawCodeBlocksLater } from './code-later.ts';
   import { mountBoardViews, type BoardViewHost } from './board-view-read.ts';
@@ -41,6 +44,7 @@
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
   import { mountNoteQueries, type NoteQueryHost } from './note-query-read.ts';
   import { renderBody } from './render.ts';
+  import { mountSyncedBlocks, type SyncedBlockHost } from './synced-block-read.ts';
   import { mountTransclusions, type TransclusionHost } from './transclusion-read.ts';
 
   interface Props {
@@ -58,6 +62,10 @@
     notes?: NoteQueryHost | undefined;
     /** What draws what the transclusions of a card's, a page's or a unit's body show. */
     transclusions?: TransclusionHost | undefined;
+    /** What draws live bi-directional synced blocks inside the body. */
+    syncedBlocks?: SyncedBlockHost | undefined;
+    /** What draws interactive `/button` action blocks inside the body. */
+    actionButtons?: ActionButtonHost | undefined;
     /** Optional file source override for images and file blocks from another container. */
     files?: FileSource | undefined;
     /** Shown in place of a body that cannot be shown; gets what is wrong with it. */
@@ -77,6 +85,8 @@
     boardViews,
     notes,
     transclusions,
+    syncedBlocks,
+    actionButtons,
     files,
     invalid,
     empty,
@@ -123,6 +133,8 @@
     {@attach (element: HTMLElement) => mountBoardViews(element, boardViews?.mount, nodes)}
     {@attach (element: HTMLElement) => mountNoteQueries(element, notes, nodes)}
     {@attach (element: HTMLElement) => mountTransclusions(element, transclusions?.mount, nodes)}
+    {@attach (element: HTMLElement) => mountSyncedBlocks(element, syncedBlocks?.mount, nodes)}
+    {@attach (element: HTMLElement) => mountActionButtons(element, actionButtons?.mount, nodes)}
     {@attach (element: HTMLElement) => drawCodeBlocksLater(element, CODE_COPY_TEXTS, nodes)}
     {@attach (element: HTMLElement) => zoomImagesIn(element, zoomImages, nodes)}
   ></div>

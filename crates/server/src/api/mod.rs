@@ -6,6 +6,7 @@ mod accounting_data;
 mod admin;
 mod ai;
 mod api_tokens;
+mod appearances;
 mod archive;
 mod attachments;
 mod auth;
@@ -14,9 +15,11 @@ mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
+mod board_templates;
 mod body;
 mod body_versions;
 mod booking_pages;
+mod bookmarks;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -54,9 +57,11 @@ pub(crate) mod geo_tiles;
 mod goals;
 mod graph;
 mod import_form;
+mod inline_comments;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod journals;
 mod knowledge;
 mod library;
 mod limits;
@@ -87,6 +92,7 @@ mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
+mod public_sites;
 mod query;
 mod reactions;
 mod reader;
@@ -98,6 +104,7 @@ mod shared;
 mod signup_cookie;
 mod signup_valve;
 mod subscriptions;
+mod synced_blocks;
 mod system;
 mod teams;
 mod templates;
@@ -126,6 +133,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTR
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
+use tokio_util::sync::CancellationToken;
 use {serde::Serialize, utoipa_axum::router::OpenApiRouter};
 
 pub(crate) use access::{
@@ -200,6 +208,7 @@ fn routes() -> Routes {
         .merge(wiki_seals::routes())
         .merge(diaries::routes())
         .merge(diary_versions::routes())
+        .merge(journals::routes())
         .merge(courses::routes())
         .merge(course_events::routes())
         .merge(course_schedules::routes())
@@ -292,6 +301,7 @@ fn upload_routes() -> OpenApiRouter<App> {
         .merge(library::upload_routes())
         .merge(catalogs::upload_routes())
         .merge(reader::upload_routes())
+        .merge(appearances::upload_routes())
 }
 
 /// The routes before a session: what asks whether the server is there needs none either.
@@ -310,11 +320,10 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 
 /// The routes under `/api/v1`.
 ///
-/// Every request that changes something is checked for cross-site request forgery, and
-/// responses are marked as not cacheable unless a handler set its own policy. Request bodies are limited: to
-/// `max_request_bytes` where a route takes JSON and the request has a session, to less
-/// where no session is needed, none is claimed, or the claimed one does not exist. The
-/// routes that take files are outside these limits.
+/// Every request that changes something is checked for cross-site request forgery, and a
+/// response is not cacheable unless its handler says so. Request bodies are limited: to
+/// `max_request_bytes` where a route takes JSON with a session, to less where no session is
+/// needed, none is claimed, or the claimed one does not exist. Uploads are outside them.
 pub fn router(app: &App) -> Router<App> {
     let session_limit = SessionBodyLimit {
         app: app.clone(),
@@ -359,20 +368,8 @@ pub fn router(app: &App) -> Router<App> {
         ))
 }
 
-/// The administration routes, with their full paths (`/api/v1/admin/...`).
-///
-/// They are to be served on the local Unix socket only, and refuse every request that
-/// arrives another way. Whatever else is asked on that socket gets a 404.
-pub fn admin_router() -> Router<App> {
-    // The one body this socket takes is a password; it gets the small limit, and the
-    // refusal in the API's own format.
-    admin::routes()
-        .layer(from_fn_with_state(
-            UNAUTHENTICATED_BODY_LIMIT,
-            limit_request_body,
-        ))
-        .layer(DefaultBodyLimit::disable())
-}
+/// The administration routes, served on the local Unix socket only ([`admin::router`]).
+pub use admin::router as admin_router;
 
 /// Refuses cross-site forged state-changing requests (`Origin` + `X-Requested-With`).
 pub(crate) async fn guard_against_forgery(
@@ -421,12 +418,21 @@ pub(crate) fn foreign_origin() -> AppError {
         .with_reason(Reason::ForeignOrigin)
 }
 
-/// Runs the rest of the request in a tracked task so multi-step mutations finish even on disconnect.
+/// Cancelled once the client of a request has gone away (its connection closed): for a
+/// handler that gives up what no one waits for any more, where the rest run to completion.
+#[derive(Debug, Clone)]
+pub(crate) struct ClientGone(pub(crate) CancellationToken);
+
+/// Runs the rest of the request in a tracked task so multi-step mutations finish even on
+/// disconnect; the request's [`ClientGone`] is cancelled when this future is dropped.
 pub(crate) async fn run_to_completion(
     State(app): State<App>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    let gone = CancellationToken::new();
+    request.extensions_mut().insert(ClientGone(gone.clone()));
+    let _cancelled_when_dropped = gone.drop_guard();
     match app.spawn_tracked(next.run(request)).await {
         Ok(response) => response,
         // Let the panic layer see a panic of the handler as if it had happened here.

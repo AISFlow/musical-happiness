@@ -17,10 +17,14 @@ import type {
   AiAvailability,
   AiSuggestion,
   Assistant,
+  BoardAiAutofillInput,
+  BoardAiAutofillResult,
   OrgAi,
   OrgAiChange,
   OrgAiSettings,
   OrgAiTest,
+  WorkspaceAiAskInput,
+  WorkspaceAiAskResult,
 } from '../state/assistant.ts';
 
 import type { Schemas } from './convert.ts';
@@ -114,6 +118,9 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
     case 'unit':
       [containerId, blockId] = [ask.target.courseId, ask.target.unitId];
       break;
+    case 'journal_entry':
+      [containerId, blockId] = [ask.target.journalId, ask.target.entryId];
+      break;
   }
   const prompt = ask.prompt?.trim();
   return {
@@ -194,6 +201,67 @@ export class ServerAssistant implements Assistant {
       }
     }
     throw new BackendError(503, { reason: 'ai_unavailable' });
+  }
+
+  async askWorkspace(
+    workspaceId: string,
+    input: WorkspaceAiAskInput,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceAiAskResult> {
+    const json: Schemas['WorkspaceAiAskRequest'] = {
+      question: input.question.trim(),
+      ...(input.scopeContainerIds && input.scopeContainerIds.length > 0
+        ? { scopeContainerIds: [...input.scopeContainerIds] }
+        : {}),
+      ...(input.includeKinds && input.includeKinds.length > 0
+        ? { includeKinds: [...input.includeKinds] }
+        : {}),
+      ...(input.language ? { language: input.language } : {}),
+    };
+    const answered = await this.#http.request<Schemas['WorkspaceAiAskResult']>(
+      '/api/v1/w/{workspaceId}/ai/ask',
+      { workspaceId },
+      { method: 'POST', json, ...(signal ? { signal } : {}) },
+    );
+    return {
+      answerMarkdown: answered.answerMarkdown,
+      citations: answered.citations,
+      model: answered.model,
+      provider: answered.provider,
+      truncated: answered.truncated,
+    };
+  }
+
+  async autofillBoard(
+    workspaceId: string,
+    boardId: string,
+    input: BoardAiAutofillInput,
+    signal?: AbortSignal,
+  ): Promise<BoardAiAutofillResult> {
+    const customInstruction = input.customInstruction?.trim();
+    const json: Schemas['BoardAiAutofillRequest'] = {
+      cardIds: [...input.cardIds],
+      propertyId: input.propertyId,
+      preset: input.preset,
+      ...(customInstruction ? { customInstruction } : {}),
+      ...(input.language ? { language: input.language } : {}),
+    };
+    const answered = await this.#http.request<Schemas['BoardAiAutofillResult']>(
+      '/api/v1/w/{workspaceId}/boards/{boardId}/ai-autofill',
+      { workspaceId, boardId },
+      { method: 'POST', json, ...(signal ? { signal } : {}) },
+    );
+    return {
+      propertyId: answered.propertyId,
+      model: answered.model,
+      provider: answered.provider,
+      items: answered.items.map((item) => ({
+        cardId: item.cardId,
+        status: item.status,
+        value: item.value,
+        ...(item.reason ? { reason: item.reason } : {}),
+      })),
+    };
   }
 }
 

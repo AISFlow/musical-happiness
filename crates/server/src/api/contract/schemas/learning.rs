@@ -75,6 +75,21 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("FsrsSourceJump", Members::All),
     ("ImportAnkiTsvRequest", Members::Only(&["content"])),
     ("AnkiImportResult", Members::All),
+    // Journals (chronological multi-entry logbooks).
+    ("NewJournal", Members::Only(&[])),
+    (
+        "JournalEntry",
+        Members::AllBut(&["bodyMarkdown", "hasComplexBlocks"]),
+    ),
+    ("JournalEntrySummary", Members::All),
+    (
+        "JournalEntriesPage",
+        Members::AllBut(&["nextBeforeRecordedAt", "nextBeforeId"]),
+    ),
+    ("JournalTagCount", Members::All),
+    ("DeletedJournalEntry", Members::All),
+    ("NewJournalEntry", Members::Only(&[])),
+    ("JournalEntryPatch", Members::Only(&[])),
     ("RoutineKind", Members::AsWritten),
     ("RoutineColor", Members::AsWritten),
     ("RoutineLog", Members::All),
@@ -124,4 +139,9 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("ReaderSnapshots", Members::All),
     ("SnapshotReaderItems", Members::Only(&["itemIds"])),
     ("ImportReaderFileForm", Members::Only(&["file"])),
+    // Page appearances (icons, gradient presets, uploaded cover banners) & SSRF-safe bookmark unfurl.
+    ("PageAppearance", Members::All),
+    ("PutAppearanceRequest", Members::Only(&[])),
+    ("UnfurlBookmarkRequest", Members::Only(&["url"])),
+    ("UnfurledBookmark", Members::All),
 ];

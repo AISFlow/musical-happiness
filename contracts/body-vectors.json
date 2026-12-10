@@ -1,6 +1,6 @@
 {
   "description": "Shared test vectors for the body of a card or a comment: documents and what the server and the web app's validator must do with them. expect is accept (stored as sent), empty (stored as no body) or reject; a rejection names its kind in reason: notDocument, tooLarge, tooDeep, tooManyNodes, tooManyBoardViews, tableTooLarge, invalidNode. An accepted case may give text, the plain text the server stores for searching : a line per paragraph, heading, code block and formula block, the lines of blocks without words left out; a hard break is a line break kept inside its block's line, a formula inside a line gives its source there, a table gives the lines of its cells row after row, a toggle (details) gives its summary as a line and then the lines of what it hides, and a mention, a reference, a board view and a transclusion give nothing. Whole numbers count however they are written (1, 1.0, 1e0). Lengths are UTF-16 code units. The limits of depth (60), nodes (100,000) and size (8 MiB) are tested with documents each side builds from a case's build, which stands for body: {depth: n} is a document nesting n deep (doc, then n-2 blockquotes, then an empty paragraph); {nodes: n} is a document of n nodes (doc, then one paragraph of n-2 hardBreaks); {bytes: n} is a document of one paragraph of one text of the letter a, as long as makes its JSON without whitespace n bytes of UTF-8; {rows: n, columns: m} is a document of one table of n rows of m cells, each cell an empty paragraph. A table has at most 200 rows and 20 columns (its cells' spans across a row): past them is tableTooLarge. The server's test is crates/model/tests/body_vectors.rs. Either side that finds the two disagree adds a case. The allowlist is crates/model/src/allowlist.rs on the server and apps/web/src/lib/editor/schema.ts in the web app; bodyVersion is the version of it the cases are written for.",
-  "bodyVersion": 8,
+  "bodyVersion": 10,
   "cases": [
     {
       "name": "null",
@@ -9839,6 +9839,514 @@
                     ]
                   }
                 ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "inline comment and suggestion marks",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "reviewed",
+                "marks": [
+                  {
+                    "type": "inlineComment",
+                    "attrs": {
+                      "threadId": "01930000-0000-7000-8000-00000000e001"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " added",
+                "marks": [
+                  {
+                    "type": "suggestionInsert",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d001|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " removed",
+                "marks": [
+                  {
+                    "type": "suggestionDelete",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d002|01930000-0000-7000-8000-00000000c001|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "accept"
+    },
+    {
+      "name": "inline comment mark with invalid threadId",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "bad",
+                "marks": [
+                  {
+                    "type": "inlineComment",
+                    "attrs": {
+                      "threadId": "not-a-uuid"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "suggestionInsert mark with malformed meta",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "bad",
+                "marks": [
+                  {
+                    "type": "suggestionInsert",
+                    "attrs": {
+                      "meta": "01930000-0000-7000-8000-00000000d001|not-a-user|2026-12-09T00:00:00.000Z"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "two columns",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "Left" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "Right" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": "Left\nRight"
+    },
+    {
+      "name": "three columns with callout and bookmark card",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "Col 1" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "callout",
+                    "attrs": { "tone": "info" },
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [{ "type": "text", "text": "Note" }]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "bookmarkCard",
+                    "attrs": {
+                      "url": "https://fvoci.dev/docs",
+                      "domain": "fvoci.dev",
+                      "title": "fvoci Docs"
+                    }
+                  },
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "Col 3" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": "Col 1\nNote\nCol 3"
+    },
+    {
+      "name": "one column alone, as two who each take a column off a row of three leave it",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "Only" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": "Only"
+    },
+    {
+      "name": "four columns, as two who each add a third to a row of two leave them",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "1" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "2" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "3" }]
+                  }
+                ]
+              },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "paragraph",
+                    "content": [{ "type": "text", "text": "4" }]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": "1\n2\n3\n4"
+    },
+    {
+      "name": "a row of columns with no column",
+      "body": { "type": "doc", "content": [{ "type": "columnList" }] },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "nested columns",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "columnList",
+            "content": [
+              { "type": "columnItem", "content": [{ "type": "paragraph" }] },
+              {
+                "type": "columnItem",
+                "content": [
+                  {
+                    "type": "columnList",
+                    "content": [
+                      {
+                        "type": "columnItem",
+                        "content": [{ "type": "paragraph" }]
+                      },
+                      {
+                        "type": "columnItem",
+                        "content": [{ "type": "paragraph" }]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "a bookmark card with description and site name",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "bookmarkCard",
+            "attrs": {
+              "url": "https://example.com/guide",
+              "domain": "example.com",
+              "title": "Field Guide",
+              "description": "Sanitized plain-text summary",
+              "siteName": "Example Press"
+            }
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": ""
+    },
+    {
+      "name": "a bookmark card with javascript url",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "bookmarkCard",
+            "attrs": {
+              "url": "javascript:alert(1)",
+              "domain": "example.com",
+              "title": "Bad"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "a bookmark card with relative url",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "bookmarkCard",
+            "attrs": {
+              "url": "/local/path",
+              "domain": "example.com",
+              "title": "Relative"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "a synced block in the document",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "syncedBlock",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000d001"
+            }
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": ""
+    },
+    {
+      "name": "a synced block with an invalid id",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "syncedBlock",
+            "attrs": {
+              "id": "not-a-uuid"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "a synced block in a quote",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "blockquote",
+            "content": [
+              {
+                "type": "syncedBlock",
+                "attrs": {
+                  "id": "01930000-0000-7000-8000-00000000d001"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "an action button in the document",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "+ 오늘 회의록 블록 삽입",
+              "icon": "plus",
+              "actionsJson": "[{\"type\":\"insert_blocks\",\"placement\":\"below\",\"markdown\":\"## {{today}} 회의\"}]"
+            }
+          }
+        ]
+      },
+      "expect": "accept",
+      "text": ""
+    },
+    {
+      "name": "an action button with an empty action list",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "Empty",
+              "actionsJson": "[]"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "an action button with an unsafe javascript url",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "Evil",
+              "actionsJson": "[{\"type\":\"open_target\",\"targetKind\":\"url\",\"href\":\"javascript:alert(1)\"}]"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "an action button whose target member is null",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "actionButton",
+            "attrs": {
+              "label": "Docs",
+              "actionsJson": "[{\"type\":\"open_target\",\"targetKind\":\"url\",\"href\":\"https://example.com\",\"containerId\":null}]"
+            }
+          }
+        ]
+      },
+      "expect": "reject",
+      "reason": "invalidNode"
+    },
+    {
+      "name": "an action button in a quote",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "blockquote",
+            "content": [
+              {
+                "type": "actionButton",
+                "attrs": {
+                  "label": "Nope",
+                  "actionsJson": "[{\"type\":\"insert_blocks\",\"placement\":\"below\",\"markdown\":\"x\"}]"
+                }
               }
             ]
           }

@@ -9,16 +9,75 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 
 import {
+  ACTION_BUTTON_LABEL_MAX,
+  isActionButtonActions,
+  isActionButtonIcon,
+} from './action-button-schema.ts';
+import {
+  BOOKMARK_DESCRIPTION_MAX,
+  BOOKMARK_DOMAIN_MAX,
+  BOOKMARK_SITE_NAME_MAX,
+  BOOKMARK_TITLE_MAX,
   isAllowedHref,
   isBlockId,
   isCalloutTone,
   isFileId,
   isLanguage,
+  isSuggestionMeta,
   isUserId,
+  isWebUrl,
   MAX_LATEX,
 } from './schema.ts';
 import { isTransclusionHeading } from './schema-rules.ts';
 import { allowedSpan, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
+
+function checkBookmarkCardAttrs(attrs: Record<string, unknown>): void {
+  if (!isWebUrl(attrs.url)) throw new RangeError('Invalid bookmarkCard url attribute');
+  if (
+    typeof attrs.domain !== 'string' ||
+    attrs.domain.length === 0 ||
+    attrs.domain.length > BOOKMARK_DOMAIN_MAX
+  ) {
+    throw new RangeError('Invalid bookmarkCard domain attribute');
+  }
+  if (
+    typeof attrs.title !== 'string' ||
+    attrs.title.length === 0 ||
+    attrs.title.length > BOOKMARK_TITLE_MAX
+  ) {
+    throw new RangeError('Invalid bookmarkCard title attribute');
+  }
+  if (
+    attrs.description !== undefined &&
+    attrs.description !== null &&
+    (typeof attrs.description !== 'string' || attrs.description.length > BOOKMARK_DESCRIPTION_MAX)
+  ) {
+    throw new RangeError('Invalid bookmarkCard description attribute');
+  }
+  if (
+    attrs.siteName !== undefined &&
+    attrs.siteName !== null &&
+    (typeof attrs.siteName !== 'string' || attrs.siteName.length > BOOKMARK_SITE_NAME_MAX)
+  ) {
+    throw new RangeError('Invalid bookmarkCard siteName attribute');
+  }
+}
+
+function checkActionButtonAttrs(attrs: Record<string, unknown>): void {
+  if (
+    typeof attrs.label !== 'string' ||
+    attrs.label.length === 0 ||
+    attrs.label.length > ACTION_BUTTON_LABEL_MAX
+  ) {
+    throw new RangeError('Invalid actionButton label attribute');
+  }
+  if (attrs.icon !== undefined && attrs.icon !== null && !isActionButtonIcon(attrs.icon)) {
+    throw new RangeError('Invalid actionButton icon attribute');
+  }
+  if (!isActionButtonActions(attrs.actionsJson)) {
+    throw new RangeError('Invalid actionButton actionsJson attribute');
+  }
+}
 
 function checkNodeAttrs(node: ProseMirrorNode): void {
   const attrs = node.attrs as Record<string, unknown>;
@@ -72,6 +131,12 @@ function checkNodeAttrs(node: ProseMirrorNode): void {
       )
         throw new RangeError('Invalid transclusion heading attribute');
       break;
+    case 'syncedBlock':
+      if (!isBlockId(attrs.id)) throw new RangeError('Invalid syncedBlock id attribute');
+      break;
+    case 'actionButton':
+      checkActionButtonAttrs(attrs);
+      break;
     case 'inlineMath':
     case 'blockMath':
       if (
@@ -94,12 +159,23 @@ function checkNodeAttrs(node: ProseMirrorNode): void {
     case 'callout':
       if (!isCalloutTone(attrs.tone)) throw new RangeError('Invalid callout tone attribute');
       break;
+    case 'bookmarkCard':
+      checkBookmarkCardAttrs(attrs);
+      break;
     default:
       break;
   }
   for (const mark of node.marks) {
-    if (mark.type.name === 'link' && !isAllowedHref((mark.attrs as Record<string, unknown>).href)) {
+    const markAttrs = mark.attrs as Record<string, unknown>;
+    if (mark.type.name === 'link' && !isAllowedHref(markAttrs.href)) {
       throw new RangeError('Invalid link href attribute');
+    } else if (mark.type.name === 'inlineComment' && !isBlockId(markAttrs.threadId)) {
+      throw new RangeError('Invalid inlineComment threadId attribute');
+    } else if (
+      (mark.type.name === 'suggestionInsert' || mark.type.name === 'suggestionDelete') &&
+      !isSuggestionMeta(markAttrs.meta)
+    ) {
+      throw new RangeError(`Invalid ${mark.type.name} meta attribute`);
     }
   }
 }

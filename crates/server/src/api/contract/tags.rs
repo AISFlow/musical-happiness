@@ -10,6 +10,7 @@ pub(crate) mod tag {
     pub(crate) const CONTAINERS: &str = "boards";
     pub(crate) const WIKIS: &str = "wikis";
     pub(crate) const DIARIES: &str = "diaries";
+    pub(crate) const JOURNALS: &str = "journals";
     pub(crate) const COURSES: &str = "courses";
     pub(crate) const TRIPS: &str = "trips";
     pub(crate) const GOALS: &str = "goals";
@@ -20,6 +21,7 @@ pub(crate) mod tag {
     pub(crate) const AUTOMATIONS: &str = "automations";
     pub(crate) const CARDS: &str = "cards";
     pub(crate) const REFERENCES: &str = "references";
+    pub(crate) const SYNCED_BLOCKS: &str = "synced-blocks";
     pub(crate) const SIDEBAR: &str = "sidebar";
     pub(crate) const FILES: &str = "files";
     pub(crate) const LIBRARY: &str = "library";
@@ -37,7 +39,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 31] = [
+pub(super) const TAGS: [(&str, &str); 33] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -79,6 +81,15 @@ pub(super) const TAGS: [(&str, &str); 31] = [
          operations under `/boards/{boardId}` and `/wikis/{wikiId}`: a diary has no \
          blocks but its entries, no cards, no views, no pages, no comments and no \
          templates; and no reference names an entry.",
+    ),
+    (
+        tag::JOURNALS,
+        "Journals and their chronological multi-entry logbook entries, available in both \
+         personal and shared workspaces. A journal is a container of the kind `journal` \
+         that supports multiple timestamped entries per day, tags, search, backlinks, \
+         optional public links, API tokens/MCP tools, AI assist, and SHA-256 revision \
+         sealing. Membership, sharing, files, sidebar placement, trash, and export work \
+         under `/containers/{containerId}` with the journal's identifier.",
     ),
     (
         tag::COURSES,
@@ -132,6 +143,13 @@ pub(super) const TAGS: [(&str, &str); 31] = [
         "What the bodies of a workspace name: a body holds the identifier of a card, a \
          page or a unit (the node `reference`), and what that is called is told here, to \
          each user what they read.",
+    ),
+    (
+        tag::SYNCED_BLOCKS,
+        "Bi-directional synced blocks shared across wiki pages, board cards, and course \
+         units within one workspace (never diaries). Governed by the view and edit \
+         permissions of `sourceContainerId` with optimistic concurrency and live \
+         WebSocket refresh.",
     ),
     (
         tag::SIDEBAR,

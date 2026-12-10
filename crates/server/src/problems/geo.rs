@@ -58,6 +58,22 @@ pub(super) fn describe_reader(reason: Reason) -> Option<&'static str> {
              no HTML page (a clip) or no RSS or Atom feed (a subscription). The `detail` \
              names which."
         }
+        Reason::BookmarkUrlRefused => {
+            "Status 400 from `unfurlBookmark`: `url` is not a valid `http://` or `https://` \
+             URL of at most 2048 characters without credentials, or its host (or a redirect \
+             hop) resolves to a loopback, private-network, link-local, metadata, or other \
+             non-public IP address."
+        }
+        Reason::BookmarkFetchFailed => {
+            "Status 422 from `unfurlBookmark`: the target page did not respond within 5 \
+             seconds, redirected more than 3 times, exceeded 1 MiB, sent a compressed or \
+             non-HTML body, or answered with a non-2xx HTTP status."
+        }
+        Reason::BookmarkEgressDisabled => {
+            "Status 403 from `unfurlBookmark`: external web preview unfurling is refused for \
+             `diary` containers and personal spaces so zero outbound network traffic leaves \
+             private personal notes."
+        }
         _ => return None,
     })
 }

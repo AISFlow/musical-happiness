@@ -23,11 +23,12 @@ export const offersAssistant = (info: WorkspaceInfo | undefined): boolean =>
 /** What the assistant is asked to do. */
 export type AiAction = 'summarize' | 'improve' | 'checklist' | 'quiz';
 
-/** What the assistant is asked about: a card of a board, a page of a wiki, or a unit of a course. */
+/** What the assistant is asked about: a card, a wiki page, a course unit, or a journal entry. */
 export type AiTarget =
   | { kind: 'card'; boardId: string; cardId: string }
   | { kind: 'page'; wikiId: string; pageId: string }
-  | { kind: 'unit'; courseId: string; unitId: string };
+  | { kind: 'unit'; courseId: string; unitId: string }
+  | { kind: 'journal_entry'; journalId: string; entryId: string };
 
 export interface AiAsk {
   target: AiTarget;
@@ -42,6 +43,68 @@ export interface AiAsk {
 
 /** The most characters of the reader's own words a request takes. */
 export const AI_MAX_PROMPT_CHARS = 2000;
+
+/** Workspace AI Q&A bounds mirrored from the server contract. */
+export const AI_WORKSPACE_QUESTION_MAX_CHARS = 1000;
+export const AI_WORKSPACE_SCOPE_CONTAINERS_MAX = 10;
+
+/** Board DB AI property autofill bounds mirrored from the server contract. */
+export const AI_AUTOFILL_MAX_CARDS = 20;
+export const AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS = 300;
+
+/** Container kinds eligible for workspace AI Q&A (`diary` and `trip` are unrepresentable). */
+export type WorkspaceAiKind = 'board' | 'wiki' | 'course';
+
+export interface WorkspaceAiAskInput {
+  question: string;
+  scopeContainerIds?: readonly string[];
+  includeKinds?: readonly WorkspaceAiKind[];
+  language?: string;
+}
+
+export interface WorkspaceAiCitation {
+  index: number;
+  blockId: string;
+  containerId: string;
+  containerKind: WorkspaceAiKind;
+  containerTitle: string;
+  title: string;
+  excerpt: string;
+}
+
+export interface WorkspaceAiAskResult {
+  answerMarkdown: string;
+  citations: WorkspaceAiCitation[];
+  model: string;
+  provider: string;
+  truncated: boolean;
+}
+
+export type BoardAiAutofillPreset = 'summary' | 'keywords' | 'action_items' | 'custom';
+
+export interface BoardAiAutofillInput {
+  cardIds: readonly string[];
+  propertyId: string;
+  preset: BoardAiAutofillPreset;
+  customInstruction?: string;
+  language?: string;
+}
+
+export type BoardAiAutofillStatus = 'updated' | 'skipped' | 'failed';
+
+export interface BoardAiAutofillItem {
+  cardId: string;
+  status: BoardAiAutofillStatus;
+  value: string | string[] | null;
+  reason?: string | undefined;
+}
+
+export interface BoardAiAutofillResult {
+  propertyId: string;
+  model: string;
+  provider: string;
+  items: BoardAiAutofillItem[];
+}
 
 /** What the assistant suggested, whole. */
 export interface AiSuggestion {
@@ -83,6 +146,25 @@ export interface Assistant {
     onText: (text: string) => void,
     signal?: AbortSignal,
   ): Promise<AiSuggestion>;
+  /**
+   * Answers a natural-language question across readable non-diary containers in
+   * `workspaceId` with numbered source citations.
+   */
+  askWorkspace?(
+    workspaceId: string,
+    input: WorkspaceAiAskInput,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceAiAskResult>;
+  /**
+   * Generates and atomically writes values for one writable `text` or
+   * `multiSelect` property across `1..=20` cards on `boardId`.
+   */
+  autofillBoard?(
+    workspaceId: string,
+    boardId: string,
+    input: BoardAiAutofillInput,
+    signal?: AbortSignal,
+  ): Promise<BoardAiAutofillResult>;
 }
 
 /** Where a backend keeps the assistant; absent on shared links, where nobody is signed in. */

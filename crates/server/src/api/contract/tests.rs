@@ -5,6 +5,8 @@ use super::{
     path_parameters, rename_paths, require_members, sorted, strip_defaults,
 };
 
+mod orders;
+
 #[test]
 fn the_document_can_be_made() {
     let text = document().expect("the routes and schemas are fit for the contract");
@@ -16,9 +18,8 @@ fn the_document_can_be_made() {
     assert!(text.ends_with("}\n"), "the text ends with one line break");
 }
 
-/// The operations that answer some refusals in a protocol of their own, besides the
-/// problem: the MCP server answers a body that is no JSON-RPC message with the JSON-RPC
-/// error, as the transport has it.
+/// Operations that answer some refusals in their own protocol (MCP answers non-JSON-RPC
+/// bodies with its JSON-RPC error).
 const SPOKEN_IN_THEIR_PROTOCOL: [(&str, &str, &str); 1] = [("post", "/api/v1/mcp", "400")];
 
 #[test]
@@ -111,7 +112,7 @@ fn the_contract_says_when_each_reason_comes() {
 
 /// The operations that need no session at all. The providers' events of mail
 /// (`take*MailEvent`) are signed instead.
-const NO_SESSION: [&str; 28] = [
+const NO_SESSION: [&str; 32] = [
     "claimBookingSlot",
     "completeEduVerification",
     "completeEmailVerification",
@@ -124,6 +125,9 @@ const NO_SESSION: [&str; 28] = [
     "getLoginOptions",
     "getPublicBookingPage",
     "getPublicForm",
+    "getPublicSite",
+    "getPublicSiteFile",
+    "getPublicSitePage",
     "joinWaitlist",
     "login",
     "loginWithPasskey",
@@ -134,6 +138,7 @@ const NO_SESSION: [&str; 28] = [
     "requestEmailVerification",
     "requestPasswordReset",
     "revertEmailChange",
+    "searchPublicSite",
     "startOidcCarryOver",
     "startOidcLogin",
     "startPasskeyLogin",
@@ -142,13 +147,16 @@ const NO_SESSION: [&str; 28] = [
     "takeSnsMailEvent",
 ];
 /// The operations that read a shared container with its read token, and look at no session.
-const READ_TOKEN: [&str; 11] = [
+const READ_TOKEN: [&str; 14] = [
     "getSharedBlocks",
     "getSharedCardPreviews",
     "getSharedCards",
     "getSharedContainer",
     "getSharedFile",
     "getSharedFileRecord",
+    "getSharedJournalEntries",
+    "getSharedJournalEntry",
+    "getSharedJournalTags",
     "getSharedPage",
     "getSharedPageTree",
     "getSharedTrip",
@@ -227,8 +235,8 @@ fn an_answer_has_every_member_and_a_patch_needs_none() {
         board["required"].as_array().map(Vec::len),
         board["properties"]
             .as_object()
-            .map(|members| members.len() - 3),
-        "every member of a board but deletedAt, dueDatePropertyId and doneWhen is always there"
+            .map(|members| members.len() - 4),
+        "every member of a board but deletedAt, dueDatePropertyId, doneWhen and cardIdPrefix is always there"
     );
     assert_eq!(
         schemas["ContainerPatch"]["required"],
@@ -595,237 +603,6 @@ fn a_schema_that_is_written_where_it_is_used_is_finished_too() {
     );
 }
 
-/// What each operation that answers a list says about the order of the list: words
-/// of its description, or of the description of its answer.
-const ORDERS: &[(&str, &str)] = &[
-    ("batchPatchCards", "in the order of `cardIds`"),
-    (
-        "duplicateContainer",
-        "in the order of the source board's, oldest first",
-    ),
-    ("getApiTokens", "the newest first"),
-    ("getBoardCardPreviews", "Oldest first, all of them at once"),
-    ("getBoardViews", "Oldest first"),
-    ("getCardActivity", "the newest first"),
-    ("getCardAttachments", "Oldest first"),
-    ("getCardBodyVersions", "The newest first"),
-    ("getCardCommentVersions", "the first one first"),
-    ("getCardComments", "oldest first"),
-    ("getCards", "Oldest first; the pages cut that order"),
-    ("getCategories", "by `sortOrder`, lowest first"),
-    (
-        "getContainerTeams",
-        "Ordered by team name in any letter case, by code point, then by identifier",
-    ),
-    ("getCourses", "Oldest first"),
-    ("getDavTokens", "newest first"),
-    (
-        "getDeletedCards",
-        "The last deleted first; the pages cut that order",
-    ),
-    (
-        "getDeletedContainers",
-        "The last deleted first; the pages cut that order",
-    ),
-    (
-        "getDeletedDavNodes",
-        "The last deleted first; the pages cut that order",
-    ),
-    ("getDeletedDiaryEntries", "the last deleted first"),
-    (
-        "getDeletedPages",
-        "The last deleted first; the pages cut that order",
-    ),
-    (
-        "getDeletedUnits",
-        "The last deleted first; the pages cut that order",
-    ),
-    ("getDiaries", "oldest first"),
-    ("getDiaryDays", "the earliest first"),
-    ("getDiaryEntriesOn", "the latest year first"),
-    ("getDiaryEntryBodyVersions", "the newest first"),
-    ("getDiaryRuns", "the earliest first"),
-    ("getFavorites", "in their order"),
-    ("getFileVersions", "The newest first"),
-    ("getInvitations", "The newest first"),
-    ("getMembers", "By the identifier of the user"),
-    ("getMyCourseProgress", "ordered by `unitId`"),
-    ("getMyIdentities", "Oldest first"),
-    ("getMyMemberships", "By the identifier of the board"),
-    ("getMyOrgDeletions", "the soonest to go first"),
-    ("getMyOrganizations", "Oldest first"),
-    ("getMyPasskeys", "oldest first"),
-    ("getMyWorkspaces", "the oldest workspace first"),
-    ("getNotifications", "the newest first"),
-    ("getOrgApiTokens", "the newest first"),
-    ("getOrgAudit", "the newest first"),
-    ("getOrgMembers", "the oldest member first"),
-    ("getOrgWorkspaces", "the oldest first"),
-    ("getPageBodyVersions", "the newest first"),
-    ("getPageCommentVersions", "the first one first"),
-    ("getPageComments", "oldest first"),
-    (
-        "getPageTree",
-        "By `order` as strings compare by code unit, then by `id`",
-    ),
-    ("getReferencesTo", "Oldest first"),
-    (
-        "getSharedBlocks",
-        "Oldest first; the blocks that one request made come in the order that request had them in",
-    ),
-    ("getSharedCardPreviews", "Oldest first"),
-    ("getSharedCards", "Oldest first; the pages cut that order"),
-    (
-        "getSharedPageTree",
-        "By `order` as strings compare by code unit, then by `id`",
-    ),
-    (
-        "getSharedUnitTree",
-        "By `order` as strings compare by code unit, then by `id`",
-    ),
-    (
-        "getSubscriptions",
-        "Oldest first, and by the identifier of the block",
-    ),
-    (
-        "getTeams",
-        "ordered by name in any letter case, by code point",
-    ),
-    ("getTemplates", "Each of the two oldest first"),
-    ("getTripNoteBodyVersions", "the newest first"),
-    ("getTripNoteCommentVersions", "the first one first"),
-    ("getTripNoteComments", "oldest first"),
-    ("getUnitBodyVersions", "the newest first"),
-    ("getUnitCommentVersions", "the first one first"),
-    ("getUnitComments", "oldest first"),
-    (
-        "getUnitTree",
-        "By `order` as strings compare by code unit, then by `id`",
-    ),
-    ("getUnlinkedMentions", "the one changed last first"),
-    ("getWikis", "Oldest first"),
-    ("getWorkspaceAudit", "the newest first"),
-    ("getWorkspaceBoards", "Oldest first"),
-    ("getWorkspaceMembers", "The oldest membership first"),
-    (
-        "getWorkspaceTodayReviews",
-        "Ordered by `scheduledDate` ascending",
-    ),
-    ("getWorkspaceUsers", "Oldest account first"),
-    (
-        "getWorkspaceUsersById",
-        "Oldest account first, not in the order of the request",
-    ),
-    ("listBlockCitations", "oldest first"),
-    ("listBoardAutomationRuns", "the newest first"),
-    ("listBoardAutomations", "the oldest first"),
-    ("listBoardForms", "the oldest first"),
-    ("listBookedSlots", "the latest first"),
-    ("listBookingPages", "the oldest first"),
-    ("listCardCitations", "oldest first"),
-    ("listCardFiles", "oldest first"),
-    ("listCatalogs", "by `sortOrder`, then the oldest first"),
-    ("listContainerFiles", "oldest first"),
-    (
-        "listCourseExams",
-        "ordered by `examDate` ascending (exams without a date last), then by `createdAt` and `id`",
-    ),
-    (
-        "listCourseMeetings",
-        "ordered by `startsAt` ascending, then by `id`",
-    ),
-    (
-        "listMyCourseReviews",
-        "Ordered by `scheduledDate` ascending",
-    ),
-    ("listMyUnitNotes", "Ordered by `createdAt` descending"),
-    ("listOrgVerifiedDomains", "Listed oldest first"),
-    ("listPageRevisionSeals", "newest revision first"),
-    (
-        "listTripExpenses",
-        "ordered by `expenseDate` ascending, then `createdAt`, then `id`",
-    ),
-    (
-        "listTripTravelers",
-        "ordered by `sortOrder` ascending, then by `id`",
-    ),
-    (
-        "listTrips",
-        "ordered by `createdAt` descending, then by `id`",
-    ),
-    ("listWebhookDeliveries", "the newest first"),
-    ("listWebhooks", "The oldest first"),
-    ("listWorkspaceContainers", "Oldest first"),
-    ("reorderCardProperties", "in their new order"),
-    ("reorderCategories", "in their new order"),
-    ("reorderCategoryContainers", "in their new order"),
-    ("resolveReferences", "in the order they were first named"),
-    ("searchReferences", "the one changed last first"),
-    ("searchWorkspaceBoards", "Oldest first"),
-    ("searchWorkspaceContent", "The best match first"),
-];
-
-/// Whether what an operation answers is a list, or boards with their blocks.
-fn answers_a_list(responses: &Value) -> bool {
-    responses
-        .as_object()
-        .expect("responses")
-        .iter()
-        .filter(|(status, _)| status.starts_with('2'))
-        .any(|(_, response)| {
-            let schema = &response["content"]["application/json"]["schema"];
-            schema["type"] == "array"
-                || [
-                    "#/components/schemas/ContainersAndBlocks",
-                    "#/components/schemas/CardsOfPage",
-                ]
-                .contains(&schema["$ref"].as_str().unwrap_or_default())
-        })
-}
-
-#[test]
-fn every_list_says_its_order() {
-    let text = document().expect("the document");
-    let document: Value = serde_json::from_str(&text).expect("JSON");
-    let mut lists = Vec::new();
-    for item in document["paths"].as_object().expect("paths").values() {
-        for operation in item.as_object().expect("a path item").values() {
-            if !answers_a_list(&operation["responses"]) {
-                continue;
-            }
-            let id = operation["operationId"].as_str().expect("an operation id");
-            let said: String = [&operation["description"]]
-                .into_iter()
-                .chain(
-                    operation["responses"]
-                        .as_object()
-                        .expect("responses")
-                        .values()
-                        .map(|response| &response["description"]),
-                )
-                .filter_map(Value::as_str)
-                .flat_map(str::split_whitespace)
-                .collect::<Vec<_>>()
-                .join(" ");
-            let order = ORDERS
-                .iter()
-                .find(|(operation, _)| *operation == id)
-                .map(|(_, order)| *order);
-            let Some(order) = order else {
-                panic!("{id} answers a list and ORDERS does not say in which order");
-            };
-            assert!(
-                said.contains(order),
-                "{id} is to say its list comes {order:?}; it says: {said}"
-            );
-            lists.push(id.to_owned());
-        }
-    }
-    lists.sort_unstable();
-    let named: Vec<&str> = ORDERS.iter().map(|(operation, _)| *operation).collect();
-    assert_eq!(lists, named, "the operations that answer a list");
-}
-
 #[test]
 fn the_routes_that_share_a_position_are_named_apart() {
     let text = document().expect("the document");
@@ -938,27 +715,23 @@ fn members_are_written_in_the_order_of_their_names() {
 
 #[test]
 fn new_automation_contract_matches_settings_limits_and_non_nullable_fields() {
-    let text = document().expect("the document");
-    let document: Value = serde_json::from_str(&text).expect("JSON");
+    use fvoci_model::{
+        AUTOMATION_ACTIONS_MAX, AUTOMATION_CONDITIONS_MAX, AUTOMATION_NAME_MAX_CHARS,
+    };
+    let document: Value = serde_json::from_str(&document().expect("the document")).expect("JSON");
     let schemas = &document["components"]["schemas"];
-    let members = &schemas["NewAutomation"]["properties"];
-    assert_eq!(members["name"]["minLength"], json!(1));
+    let m = &schemas["NewAutomation"]["properties"];
+    assert_eq!(m["name"]["minLength"], json!(1));
+    assert_eq!(m["name"]["maxLength"], json!(AUTOMATION_NAME_MAX_CHARS));
     assert_eq!(
-        members["name"]["maxLength"],
-        json!(fvoci_model::AUTOMATION_NAME_MAX_CHARS)
+        m["conditions"]["maxItems"],
+        json!(AUTOMATION_CONDITIONS_MAX)
     );
-    assert_eq!(
-        members["conditions"]["maxItems"],
-        json!(fvoci_model::AUTOMATION_CONDITIONS_MAX)
-    );
-    assert_eq!(members["actions"]["minItems"], json!(1));
-    assert_eq!(
-        members["actions"]["maxItems"],
-        json!(fvoci_model::AUTOMATION_ACTIONS_MAX)
-    );
-    assert_eq!(members["enabled"]["type"], json!("boolean"));
-    assert_eq!(members["conditions"]["type"], json!("array"));
-    assert_eq!(members["timeZone"]["type"], json!("string"));
+    assert_eq!(m["actions"]["minItems"], json!(1));
+    assert_eq!(m["actions"]["maxItems"], json!(AUTOMATION_ACTIONS_MAX));
+    assert_eq!(m["enabled"]["type"], json!("boolean"));
+    assert_eq!(m["conditions"]["type"], json!("array"));
+    assert_eq!(m["timeZone"]["type"], json!("string"));
 
     let due_reached = schemas["AutomationTrigger"]["oneOf"]
         .as_array()

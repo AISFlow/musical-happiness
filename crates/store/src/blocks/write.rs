@@ -16,6 +16,8 @@ use crate::db::Time;
 use crate::members;
 use crate::webhook_outbox::{self, Posting};
 
+mod keeping_times;
+
 /// Stores the change of `existing` to `block`. Where the change completes a card that
 /// repeats, its next card is stored on the board too, by another way than `rooms`, which
 /// then reads the board's room again.
@@ -34,7 +36,7 @@ pub(super) async fn update_existing_block_row(
     // in SQL while leaving the caller's in-memory `block.created_by` field as passed.
     block.created_at = existing.created_at;
     block.updated_at = now.max(existing.updated_at.saturating_add(1));
-    crate::diaries::stamp_entry_body_time(block, Some(existing));
+    crate::journals::stamp_entry_body_time(block, Some(existing));
     let next =
         crate::card_recurrence::settle_change(scope, existing, block, how.telling, user_id).await?;
     // A block stays on its board: the update is keyed by the board too, and a block
@@ -432,7 +434,7 @@ pub(crate) async fn patch_block_naming(
         )));
     };
     let existing = get_block(scope, block_id).await?;
-    let (min_read_at, stored_updated_at) = crate::diaries::read_at_window(&existing);
+    let (min_read_at, stored_updated_at) = crate::journals::read_at_window(&existing);
     let mut block = patched(&existing, patch)?;
     if let Some(read_at) = patch.read_at
         && !(min_read_at..=stored_updated_at).contains(&read_at)

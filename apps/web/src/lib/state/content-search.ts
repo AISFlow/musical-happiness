@@ -9,7 +9,7 @@
 import type { ContainerKind } from '../logic/wire.ts';
 
 /** What a search finds: a card of a board, a page of a wiki, an entry of a diary, a unit of a course, or a trip. */
-export type SearchKind = 'card' | 'page' | 'entry' | 'unit' | 'trip';
+export type SearchKind = 'card' | 'page' | 'entry' | 'journal_entry' | 'unit' | 'trip';
 
 /** A stretch of a snippet: plain text, which matched what was asked or not. */
 export interface SnippetPart {
@@ -30,6 +30,8 @@ export interface SearchHit {
   title: string;
   /** A card's number on its board; none for a page. */
   number?: number;
+  /** Project unique card key (`LAB-42`) when the card's board configures `cardIdPrefix`. */
+  cardKey?: string;
   /**
    * A piece of its body around what matched, its stretches one after the
    * other; empty for a body that changed a moment ago, or has nothing to show.

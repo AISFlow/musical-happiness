@@ -21,24 +21,29 @@ export function boardViewCount(doc: ProseMirrorNode): number {
   return count;
 }
 
-/** The nodes a board view, and a transclusion, stands in. */
+/** The nodes a transclusion stands in. */
 export const HOLDERS = new Set(['doc', 'detailsContent']);
 
+/** The nodes a board view stands in: the document, a toggle, or a column. */
+export const BOARD_VIEW_HOLDERS = new Set(['doc', 'detailsContent', 'columnItem']);
+
 /**
- * Where a board view of the selection goes: over an empty line of the
- * document or of a toggle, after a block there that is not empty (or that
- * is selected), and nowhere else (in a list, a quote, a callout, a cell).
+ * Where a board view (or transclusion, when `holders = HOLDERS`) of the selection
+ * goes: over an empty line of `holders`, or after a block there.
  */
-export function boardViewPlace(selection: Selection): { from: number; to: number } | undefined {
+export function boardViewPlace(
+  selection: Selection,
+  holders: ReadonlySet<string> = BOARD_VIEW_HOLDERS,
+): { from: number; to: number } | undefined {
   if (selection instanceof NodeSelection) {
     const { $from } = selection;
-    return HOLDERS.has($from.parent.type.name)
+    return holders.has($from.parent.type.name)
       ? { from: selection.to, to: selection.to }
       : undefined;
   }
   const { $from } = selection;
   if ($from.depth < 1 || !$from.parent.isTextblock) return undefined;
-  if (!HOLDERS.has($from.node($from.depth - 1).type.name)) return undefined;
+  if (!holders.has($from.node($from.depth - 1).type.name)) return undefined;
   const [before, after] = [$from.before(), $from.after()];
   const empty = $from.parent.type.name === 'paragraph' && $from.parent.content.size === 0;
   return empty ? { from: before, to: after } : { from: after, to: after };

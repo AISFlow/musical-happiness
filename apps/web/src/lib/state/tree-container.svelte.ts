@@ -128,6 +128,8 @@ export abstract class TreeContainer<
       : this.permissions,
   );
   readonly canEdit = $derived(this.shownPermissions.canEdit);
+  readonly canComment = $derived(this.shownPermissions.canComment);
+  readonly canManageOthersComments = $derived(this.shownPermissions.canManageOthersComments);
   readonly canManage = $derived(
     this.shownPermissions.canManageVisibility || this.shownPermissions.canManageRoles,
   );

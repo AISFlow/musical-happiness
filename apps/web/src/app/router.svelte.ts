@@ -389,6 +389,14 @@ export class Router {
     this.go({ workspaceId: this.route.workspaceId, wikiId: this.route.wikiId, pageId }, options);
   }
 
+  openJournalEntry(entryId: string | undefined, options: { replace?: boolean } = {}): void {
+    if (this.route.kind !== 'journal') return;
+    this.go(
+      { workspaceId: this.route.workspaceId, journalId: this.route.journalId, entryId },
+      options,
+    );
+  }
+
   openDay(
     monthDay: string,
     options: { year?: string; reach?: number; replace?: boolean } = {},

@@ -164,7 +164,7 @@ export default defineConfig(({ command }) => ({
               // Merge tiny zero-import leaf modules (<150 B minified) so their combined chunk
               // shrinks under gzip as well as brotli/zstd (`fvoci:precompress` checks all three).
               name: 'leaf-constants',
-              test: /src[\\/](?:lib[\\/](?:state[\\/](?:file-versions|diary-types|course-types|presence|knowledge-types)|editor[\\/]body-editor)|viewer-frame[\\/]yield-thread)\.ts$/,
+              test: /src[\\/](?:lib[\\/](?:state[\\/](?:assistant|file-versions|diary-types|course-types|presence|knowledge-types)|editor[\\/]body-editor)|viewer-frame[\\/]yield-thread)\.ts$/,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },
@@ -242,6 +242,14 @@ export default defineConfig(({ command }) => ({
               // must not load.
               name: 'i18n-forms',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:intake|boardform)_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // The strings of a published site's page (`/s/...`), which is read before
+              // signing in: kept out of the board's group, which a pre-auth page must not load.
+              name: 'i18n-site',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]site_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

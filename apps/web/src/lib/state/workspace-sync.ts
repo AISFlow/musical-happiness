@@ -14,6 +14,7 @@ import {
   type DownloadedFile,
   type ImportFormat,
   type ImportSummary,
+  type NoteGrouping,
   type WorkspaceInfo,
 } from './backend.ts';
 import type { CacheableBoard } from './board-cache.ts';
@@ -163,14 +164,21 @@ export async function importWorkspaceArchive<B extends CacheableBoard>(
   refresh: () => Promise<void>,
   file: File,
   format: ImportFormat = 'fvoci',
+  into: { boardId?: string; grouping?: NoteGrouping } = {},
 ): Promise<ImportSummary | undefined> {
   const workspace = currentWorkspace();
   if (!workspace) return undefined;
   const done = await transfers.run(
     'import',
-    `import ${format} ${file.name} ${file.size} ${file.lastModified}`,
+    `import ${format} ${into.boardId ?? ''} ${into.grouping ?? 'none'} ${file.name} ${file.size} ${file.lastModified}`,
     file.name,
-    (options) => backend.importArchive(workspace.id, file, { ...options, format }),
+    (options) =>
+      backend.importArchive(workspace.id, file, {
+        ...options,
+        format,
+        ...(into.boardId ? { boardId: into.boardId } : {}),
+        ...(into.grouping ? { grouping: into.grouping } : {}),
+      }),
   );
   if (currentWorkspace()?.id === workspace.id) await refresh();
   else caches.workspaces.delete(workspace.id);

@@ -12,7 +12,7 @@ import { splitQuery, transclusionValue } from '$lib/editor/transclusion-read.ts'
 import { isTransclusionHeading } from '$lib/editor/schema-rules.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
-import { acquireTranscluded } from '$lib/state/transcluded.svelte.ts';
+import { acquireTranscluded, isTranscludedKind } from '$lib/state/transcluded.svelte.ts';
 import { mentionedIn } from '$lib/state/user-names.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -20,9 +20,6 @@ import { offered } from './body-references.ts';
 
 /** How many headings the list offers. */
 const HEADINGS_OFFERED = 20;
-
-/** What may be shown whole: a card, a page, a unit. */
-const SHOWN_KINDS = new Set(['card', 'page', 'unit']);
 
 /** What `![[` offers in the body of `ownerId` for `query`, what was typed after it. */
 export async function transclusionChoices(
@@ -33,7 +30,7 @@ export async function transclusionChoices(
   const { title, heading } = splitQuery(query);
   const place = { workspace };
   const found = (await referenceTitles(workspace).search(title)).filter(
-    (linked) => linked.id !== ownerId && SHOWN_KINDS.has(linked.kind),
+    (linked) => linked.id !== ownerId && isTranscludedKind(linked.kind),
   );
   if (heading === undefined) {
     return found.map((linked) => ({ value: linked.id, label: offered(place, linked) }));

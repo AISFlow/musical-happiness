@@ -19,8 +19,12 @@ use crate::app::{App, Reached};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
+/// The routes of reactions, and of the inline comment threads (`inline_comments`) that
+/// are the other answer to a block's text.
 pub(super) fn routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_add_reaction, handle_remove_reaction))
+    OpenApiRouter::new()
+        .routes(routes!(handle_add_reaction, handle_remove_reaction))
+        .merge(super::inline_comments::routes())
 }
 
 const DENIED: &str = "access denied to react in the container";

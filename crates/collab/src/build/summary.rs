@@ -1,23 +1,22 @@
 //! Zero-allocation canonical stored-form [`BlockCache`] prefill from a [`fvoci_model::Body`].
-//!
-//! Validates every node, attribute, mark, table grid, and limit against the exact
-//! allowlist rules of [`fvoci_model::Body::parse`] while computing each top-level block's
-//! canonical [`BlockSummary`] and deduplicated document-order `file_ids` in one `O(N)`
-//! pass without projecting the Yjs document back to `serde_json::Value`. Any body outside
-//! the allowlist (for example a malformed `Body::from_stored`) returns `None` so callers
-//! fall back cleanly to `BlockCache::build` / `build_or_repair_cache`.
+//! Validates every node, attribute, mark, table grid, and limit against [`fvoci_model::Body::parse`]
+//! in one `O(N)` pass; returns `None` outside the allowlist so callers fall back cleanly.
 
 use std::collections::HashSet;
 
-use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_allowed_href, is_id};
+use fvoci_model::action_button::is_valid_action_button_actions;
+use fvoci_model::bookmark::is_bookmark_url;
+use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
-use crate::block_cache::{BlockCache, BlockEntry, BlockSummary};
+use crate::block_cache::{BlockCache, BlockEntry, BlockSummary, EmbedCounts};
 use crate::schema::{self, AtFallback, Attribute, Fallback};
 
+mod marks;
 mod spec;
 
+use marks::{CanonicalMark, canonical_mark_bytes, extract_canonical_marks};
 use spec::{AttrRule, AttrSpec, DETAILS_PARTS, DOCUMENT_BLOCKS, node_spec};
 
 const EMPTY_PARAGRAPH_BYTES: usize = r#"{"type":"paragraph"}"#.len();
@@ -27,7 +26,6 @@ const CONTENT_FIELD_OVERHEAD: usize = r#","content":[]"#.len();
 const TEXT_SHELL_BYTES: usize = r#"{"text":"","type":"text"}"#.len();
 const MARKS_FIELD_OVERHEAD: usize = r#""marks":[],"#.len();
 const PLAIN_MARK_SHELL_BYTES: usize = r#"{"type":""}"#.len();
-const LINK_MARK_SHELL_BYTES: usize = r#"{"attrs":{"href":},"type":""}"#.len();
 
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
@@ -88,8 +86,7 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
         json_bytes: u32::try_from(bytes).ok()?,
         is_empty_paragraph,
         has_empty_row_text: false,
-        board_views: u32::try_from(files.board_views).ok()?,
-        transclusions: u32::try_from(files.transclusions).ok()?,
+        embeds: files.embeds,
     };
     Some(BlockEntry {
         summary,
@@ -97,15 +94,12 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
     })
 }
 
-/// Collects deduplicated document-order `fileId`s for one top-level block with zero
-/// allocation when a block contains no `image` or `file` nodes, and counts its board
-/// views and transclusions.
+/// Collects deduplicated document-order `fileId`s and wide embed counts.
 #[derive(Default)]
 struct FileCollector<'a> {
     ids: Vec<String>,
     seen: HashSet<&'a str>,
-    board_views: usize,
-    transclusions: usize,
+    embeds: EmbedCounts,
 }
 
 impl<'a> FileCollector<'a> {
@@ -138,11 +132,7 @@ fn count_element<'a>(
     }
     let spec = node_spec(kind)?;
     let schema_attrs = schema::node_attributes(kind)?;
-    match kind {
-        "boardView" => files.board_views += 1,
-        "transclusion" => files.transclusions += 1,
-        _ => {}
-    }
+    files.embeds.bump_kind(kind);
     let given_attrs = match check_attrs_match(members.get("attrs"), spec.attrs) {
         AttrsCheck::Invalid => return None,
         AttrsCheck::Absent => None,
@@ -154,7 +144,10 @@ fn count_element<'a>(
         Some(Value::Array(arr)) => arr.as_slice(),
         Some(_) => return None,
     };
-    if children.len() < spec.min_children || (!children.is_empty() && spec.children.is_empty()) {
+    if children.len() < spec.min_children
+        || spec.max_children.is_some_and(|max| children.len() > max)
+        || (!children.is_empty() && spec.children.is_empty())
+    {
         return None;
     }
     if matches!(kind, "listItem" | "taskItem")
@@ -368,13 +361,6 @@ fn count_content<'a>(
     Some((direct_children, total_nodes, sum_bytes))
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct CanonicalMark<'a> {
-    rank: usize,
-    name: &'a str,
-    href: Option<&'a str>,
-}
-
 /// Validates and counts canonical `(coalesced_runs, sum_run_bytes)` for a text stretch.
 fn count_text_stretch(nodes: &[Value], depth: usize) -> Option<(usize, usize)> {
     if depth > BODY_MAX_DEPTH {
@@ -435,66 +421,6 @@ fn validate_text_node<'a>(
     Some(letters)
 }
 
-fn extract_canonical_marks<'a>(
-    given: Option<&'a Value>,
-    out: &mut Vec<CanonicalMark<'a>>,
-) -> Option<()> {
-    out.clear();
-    let Some(marks) = given else {
-        return Some(());
-    };
-    let marks = marks.as_array()?;
-    for mark in marks {
-        let obj = mark.as_object()?;
-        if obj
-            .iter()
-            .any(|(k, v)| !MARK_MEMBERS.contains(&k.as_str()) || v.is_null())
-        {
-            return None;
-        }
-        let name = obj.get("type")?.as_str()?;
-        let rank = schema::mark_rank(name)?;
-        if out.iter().any(|existing| existing.name == name) {
-            return None;
-        }
-        let attrs = match obj.get("attrs") {
-            None => None,
-            Some(Value::Object(map)) => Some(map),
-            Some(_) => return None,
-        };
-        let href = match schema::mark_attributes(name) {
-            [] => {
-                if attrs.is_some_and(|map| !map.is_empty()) {
-                    return None;
-                }
-                None
-            }
-            ["href"] => {
-                let map = attrs?;
-                if map.len() != 1 {
-                    return None;
-                }
-                let href = map.get("href")?.as_str()?;
-                if !is_allowed_href(href) {
-                    return None;
-                }
-                Some(href)
-            }
-            _ => return None,
-        };
-        out.push(CanonicalMark { rank, name, href });
-    }
-    out.sort_unstable_by(|a, b| (a.rank, a.name).cmp(&(b.rank, b.name)));
-    Some(())
-}
-
-fn canonical_mark_bytes(mark: &CanonicalMark<'_>) -> usize {
-    match mark.href {
-        None => PLAIN_MARK_SHELL_BYTES + mark.name.len(),
-        Some(href) => LINK_MARK_SHELL_BYTES + json_str_len(href) + mark.name.len(),
-    }
-}
-
 fn attr_rule_allows(rule: AttrRule, value: &Value) -> bool {
     match rule {
         AttrRule::Text(max) => value.as_str().is_some_and(|text| utf16_len(text) <= max),
@@ -507,7 +433,9 @@ fn attr_rule_allows(rule: AttrRule, value: &Value) -> bool {
         AttrRule::Boolean => value.is_boolean(),
         AttrRule::Language => value.as_str().is_some_and(is_language),
         AttrRule::Id => value.as_str().is_some_and(is_id),
+        AttrRule::WebUrl => value.as_str().is_some_and(is_bookmark_url),
         AttrRule::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
+        AttrRule::ActionButtonActions => value.as_str().is_some_and(is_valid_action_button_actions),
     }
 }
 
