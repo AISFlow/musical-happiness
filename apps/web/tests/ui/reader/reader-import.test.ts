@@ -9,11 +9,13 @@
  * while one whose page is fetched keeps the focus.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ReaderImport from '$lib/features/reader/ReaderImport.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import ReaderScreen from '$lib/features/reader/ReaderScreen.svelte';
+import ReaderScreenHarness from './ReaderScreenHarness.svelte';
 import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import type {
@@ -22,6 +24,7 @@ import type {
   ReaderItem,
   ReaderItemPage,
   ReaderItemQuery,
+  ReaderSnapshots,
 } from '$lib/state/reader-types.ts';
 
 afterEach(cleanup);
@@ -254,6 +257,29 @@ describe('the reader store', () => {
     expect(store.withoutPages.map((one) => one.id)).toEqual(['1', '2']);
   });
 
+  it('offers no more an item answered gone, and says when the fetches are used up', async () => {
+    const snapshot = vi.fn((_ws: string, ids: string[]) =>
+      Promise.resolve({
+        items: ids.filter((id) => id !== '1').map(imported),
+        missed: [
+          { itemId: '1', code: 'gone' },
+          { itemId: '2', code: 'http_404' },
+        ],
+      }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(api({ snapshot })));
+    store.items = ['1', '2', '3'].map(imported);
+    store.open = { item: imported('1'), contentMarkdown: 'Noted.', highlights: [] };
+    await store.snapshot(store.withoutPages);
+    expect(store.open, 'the article open is gone too').toBeUndefined();
+    expect(store.unfetched.map((one) => one.id)).toEqual(['2']);
+    expect(store.withoutPages.map((one) => one.id)).toEqual(['3']);
+    expect(store.items.map((one) => one.id)).toEqual(['2', '3']);
+    snapshot.mockRejectedValueOnce(new BackendError(429, { detail: 'too many attempts' }));
+    await store.snapshot(store.withoutPages);
+    expect(store.notice).toBe(m.reader_problem_fetches_used());
+  });
+
   it('keeps a star given while a page that could not be read was asked for', async () => {
     let answer: (read: {
       items: ReaderItem[];
@@ -421,6 +447,83 @@ describe('the reader screen', () => {
       await waitFor(() => {
         expect(document.activeElement?.classList.contains('reader-pane')).toBe(true);
       });
+    } finally {
+      if (!hadResizeObserver) globalThis.ResizeObserver = before;
+    }
+  });
+
+  it('leaves focus where it was moved once another article is opened meanwhile', async () => {
+    const hadResizeObserver = 'ResizeObserver' in globalThis;
+    const before = globalThis.ResizeObserver;
+    if (!hadResizeObserver) {
+      globalThis.ResizeObserver = class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      };
+    }
+    try {
+      let answer: () => void = () => undefined;
+      const snapshot = vi.fn(
+        () =>
+          new Promise<ReaderSnapshots>((resolve) => {
+            answer = () => {
+              resolve({ items: [imported('a')], missed: [{ itemId: 'a', code: 'timeout' }] });
+            };
+          }),
+      );
+      const reading = api({
+        // The article chosen next is still being opened when the page asked for comes.
+        item: vi.fn((_ws: string, id: string) =>
+          id === 'b'
+            ? new Promise<never>(() => undefined)
+            : Promise.resolve({ item: imported(id), contentMarkdown: 'Noted.', highlights: [] }),
+        ),
+        snapshot,
+      });
+      let open: (id: string) => void = () => undefined;
+      render(ReaderScreenHarness, {
+        props: {
+          reader: () => Promise.resolve(reading),
+          itemId: 'a',
+          opens: (to: (id: string) => void) => {
+            open = to;
+          },
+        },
+      });
+      const fetch = await screen.findByTestId('reader-snapshot-fetch');
+      /** Presses "Fetch the page", lets `meanwhile` happen, then answers it. */
+      const fetchMeanwhile = async (calls: number, meanwhile: () => Promise<void>) => {
+        fetch.focus();
+        await fireEvent.click(fetch);
+        await vi.waitFor(() => {
+          expect(snapshot).toHaveBeenCalledTimes(calls);
+        });
+        await meanwhile();
+        answer();
+        // The fetch is over once its button, if it is still there, may be pressed again;
+        // focus moves, if at all, as soon as the article is drawn after it.
+        await waitFor(() => {
+          const button = screen.queryByTestId('reader-snapshot-fetch');
+          expect(button?.hasAttribute('disabled') ?? false).toBe(false);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      const list = screen.getByTestId('reader-screen').querySelector<HTMLElement>('.reader-list');
+      list?.setAttribute('tabindex', '-1');
+      await fetchMeanwhile(1, () => {
+        list?.focus();
+        return Promise.resolve();
+      });
+      expect(document.activeElement, 'focus moved to the list stays there').toBe(list);
+      // WebKit leaves focus on the page's body when a link is clicked.
+      await fetchMeanwhile(2, async () => {
+        open('b');
+        await tick();
+        fetch.blur();
+      });
+      expect(screen.getByTestId('reader-snapshot-fetch'), 'a is drawn while b opens').toBe(fetch);
+      expect(document.activeElement, 'another article was chosen').toBe(document.body);
     } finally {
       if (!hadResizeObserver) globalThis.ResizeObserver = before;
     }

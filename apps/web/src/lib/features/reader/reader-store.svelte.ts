@@ -455,14 +455,24 @@ export class ReaderStore {
         read.missed.length === 0
           ? m.reader_notice_snapshots({ count: read.items.length })
           : m.reader_notice_snapshots_missed({ count: read.missed.length }),
+      (error) =>
+        isBackendError(error) && error.status === 429
+          ? m.reader_problem_fetches_used()
+          : readerProblem(error),
     );
     if (!done || this.#isLeft()) return false;
     const missed = done.missed.map((one) => one.itemId);
     const untried = done.missed.filter((one) => one.code === 'busy').map((one) => one.itemId);
+    const gone = done.missed.filter((one) => one.code === 'gone').map((one) => one.itemId);
     const settled = (id: string) => ids.includes(id) && !untried.includes(id);
+    // An item gone (deleted elsewhere) is offered no more, as one deleted here.
+    for (const id of gone) this.#removed[id] = true;
+    const there = (item: ReaderItem) => !gone.includes(item.id);
+    this.items = this.items.filter(there);
+    if (this.open && !there(this.open.item)) this.open = undefined;
     this.unfetched = [
       ...this.unfetched.filter((item) => !settled(item.id)),
-      ...items.filter((item) => settled(item.id) && missed.includes(item.id)),
+      ...items.filter((item) => there(item) && settled(item.id) && missed.includes(item.id)),
     ];
     for (const item of done.items) {
       if (!missed.includes(item.id)) this.#replace(this.#since(item, since));

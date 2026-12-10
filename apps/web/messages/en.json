@@ -5237,6 +5237,7 @@
   "reader_problem_unreadable": "That page could not be read.",
   "reader_problem_plan": "Your current plan doesn't include this.",
   "reader_problem_busy": "Refreshed a moment ago. Please try again shortly.",
+  "reader_problem_fetches_used": "You have fetched as many pages as you may for now. Try again in a minute.",
   "reader_problem_invalid": "Please check what you entered.",
   "reader_problem_forbidden": "Only its creator or an admin can do this.",
   "reader_problem_gone": "Not found. It may have been removed.",

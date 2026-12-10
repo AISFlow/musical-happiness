@@ -61,10 +61,14 @@
   /**
    * Fetches the page of `item`, the article open. Focus stays where it was: on the button
    * pressed while the page is still to be fetched, else on the article, which shows it.
+   * Someone who has meanwhile opened another article, or moved focus, keeps their place.
    */
   async function fetchPage(item: ReaderItem, button: HTMLElement): Promise<void> {
     await store.snapshot([item]);
     await tick();
+    const active = document.activeElement;
+    const stayed = active === null || active === button || active === document.body;
+    if (itemId !== item.id || store.open?.item.id !== item.id || !stayed) return;
     if (button.isConnected) button.focus();
     else pane?.focus();
   }
