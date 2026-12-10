@@ -201,6 +201,15 @@ impl FakeS3 {
         self.inner.stalled.store(true, Ordering::SeqCst);
     }
 
+    /// Whether the bucket holds an object at `key` (after the bucket).
+    pub(crate) fn has_object(&self, key: &str) -> bool {
+        self.inner
+            .objects
+            .lock()
+            .expect("objects lock")
+            .contains_key(key)
+    }
+
     /// Replaces the bytes of the object at `key` (after the bucket), as a write past
     /// the server would.
     pub(crate) fn put_object(&self, key: &str, bytes: Vec<u8>) {

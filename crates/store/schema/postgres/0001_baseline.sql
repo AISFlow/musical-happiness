@@ -3752,6 +3752,79 @@ ALTER TABLE uploads
         ON DELETE SET NULL (reservation_id);
 CREATE INDEX uploads_reservation_id_idx ON uploads (org_id, reservation_id) WHERE reservation_id IS NOT NULL;
 
+-- A file a browser sends to the bucket itself on URLs the server signs, until the server
+-- makes it a file (`completed_file_id`) or gives it up. `path` is the fresh key of its
+-- object, listed as being written (`loose_objects`) from the start and held while the
+-- row is open; closing the row empties it. No URL is signed after `expires_at`, and none
+-- is good after `signed_until`. The sweep takes the row from `sweep_after`, and moves a
+-- row it fails on further. Like `uploads`, it names its board without a key, so that the
+-- board's Trash leaves it alone; a trigger holds the board to the row's organization.
+CREATE TABLE signed_uploads (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    name text NOT NULL,
+    size bigint NOT NULL,
+    content_type text NOT NULL,
+    blob_id uuid NOT NULL,
+    path text NOT NULL,
+    -- The upload in parts the server opened for a file of more than one part; '' for one
+    -- sent whole.
+    multipart_id text NOT NULL DEFAULT '',
+    reservation_id uuid,
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    signed_until timestamptz NOT NULL,
+    sweep_after timestamptz NOT NULL,
+    -- The commit that holds the row, and since when: one at a time.
+    commit_lease uuid,
+    committing_since timestamptz,
+    closed_at timestamptz,
+    completed_file_id text NOT NULL DEFAULT '',
+    CONSTRAINT signed_uploads_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT signed_uploads_size_check CHECK (size >= 0),
+    CONSTRAINT signed_uploads_content_type_check CHECK (char_length(content_type) <= 255),
+    CONSTRAINT signed_uploads_signed_until_check CHECK (signed_until <= expires_at + interval '5 minutes'),
+    CONSTRAINT signed_uploads_lease_check CHECK ((commit_lease IS NULL) = (committing_since IS NULL)),
+    CONSTRAINT signed_uploads_completed_check CHECK (completed_file_id = '' OR closed_at IS NOT NULL),
+    CONSTRAINT signed_uploads_path_check CHECK (path <> '' OR closed_at IS NOT NULL),
+    CONSTRAINT signed_uploads_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT signed_uploads_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT signed_uploads_reservation_org_fkey
+        FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
+        ON DELETE SET NULL (reservation_id)
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX signed_uploads_sweep_after_idx ON signed_uploads (sweep_after);
+CREATE INDEX signed_uploads_path_idx ON signed_uploads (path);
+CREATE INDEX signed_uploads_user_id_idx ON signed_uploads (user_id);
+CREATE INDEX signed_uploads_reservation_id_idx
+    ON signed_uploads (org_id, reservation_id) WHERE reservation_id IS NOT NULL;
+CREATE FUNCTION signed_uploads_target_of_its_organization() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM containers WHERE id = NEW.container_id AND org_id = NEW.org_id
+    ) THEN
+        RAISE foreign_key_violation USING
+            MESSAGE = 'the board of a signed upload is not one of its organization';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION signed_uploads_target_of_its_organization() FROM PUBLIC;
+CREATE TRIGGER signed_uploads_target_of_its_organization
+    BEFORE INSERT OR UPDATE OF container_id, org_id ON signed_uploads
+    FOR EACH ROW EXECUTE FUNCTION signed_uploads_target_of_its_organization();
+ALTER TABLE signed_uploads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE signed_uploads FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON signed_uploads USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- Organization webhook payload presets (`fvoci` native JSON, Slack Block Kit, Discord
 -- Embeds) and verified email-domain claims for ENTERPRISE OIDC SSO discovery.
 ALTER TABLE webhook_endpoints

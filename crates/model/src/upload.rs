@@ -160,3 +160,47 @@ mod tests {
         assert_eq!(UploadPurpose::from_name("other"), None);
     }
 }
+
+/// A file a browser sends to the bucket itself, on URLs the server signs, until the
+/// server makes it a file or gives it up (`signed_uploads`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignedUpload {
+    /// UUID identifier, the one the commit names.
+    pub id: String,
+    /// The user who asked for it; no other user may sign for it or commit it.
+    pub user_id: String,
+    /// The board the file goes to.
+    pub container_id: String,
+    /// Validated filename (`CleanFilename`).
+    pub name: String,
+    /// The exact length the object must have, in bytes.
+    pub size: i64,
+    /// The type the browser declared and the URL signs.
+    pub content_type: String,
+    /// The blob the object becomes, unless its bytes are a blob's already.
+    pub blob_id: String,
+    /// The fresh key of the object, `blobs/{blob_id}`.
+    pub path: String,
+    /// The upload in parts the server opened at `path`; empty for an object sent whole.
+    pub multipart_id: String,
+    /// The reservation holding `size` bytes of the organization's storage until the file
+    /// is made or the upload given up.
+    pub reservation_id: Option<String>,
+    /// When it was asked for, in milliseconds since the Unix epoch.
+    pub created_at: i64,
+    /// After this no URL is signed for it and no commit takes it.
+    pub expires_at: i64,
+    /// The end of the last URL signed for it: no request of its URLs is good after it.
+    pub signed_until: i64,
+    /// From when the sweep takes it: an open one is given up, a closed one forgotten.
+    pub sweep_after: i64,
+    /// The commit that holds it, if one does.
+    pub commit_lease: Option<String>,
+    /// When that commit took it or last said it was still at work.
+    pub committing_since: Option<i64>,
+    /// When it was made a file or given up.
+    pub closed_at: Option<i64>,
+    /// The stored name of the file it was made (`Fvoci-File-Id`); empty until then, and
+    /// for one given up.
+    pub completed_file_id: String,
+}

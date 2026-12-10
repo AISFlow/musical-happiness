@@ -5,6 +5,7 @@
 //! enforcing strict `Upload-Offset` matching and persisting part-boundary `Sha256` state.
 
 mod patch;
+mod signed;
 
 use std::collections::HashSet;
 
@@ -18,12 +19,19 @@ use crate::storage_quota;
 
 pub use patch::TusPatchAdvance;
 pub(crate) use patch::{lock_and_verify_tus_lease_in_tx, mark_tus_upload_completed_in_tx};
+pub(crate) use signed::{lock_and_verify_signed_lease_in_tx, mark_signed_upload_completed_in_tx};
 
 const UPLOAD_COLUMNS: &str = "id, user_id, container_id, name, size, content_type, \
                               created_at, expires_at, closed_at, multipart_id, path, purpose, \
                               upload_offset, sha256_state, blob_id, reservation_id, part_etags, \
                               staged_tail_bytes, patching, patching_since, patch_lease, \
                               tail_lease, tail_sha256, completed_file_id, client_mtime";
+
+/// The upload sessions of either kind, TUS and signed, and the end of a clause that
+/// keeps those open at the time bound after it.
+pub(crate) const OPEN_SESSIONS_AT: &str = " FROM (SELECT user_id, size, closed_at, expires_at \
+     FROM uploads UNION ALL SELECT user_id, size, closed_at, expires_at FROM signed_uploads) \
+     AS sessions WHERE closed_at IS NULL AND expires_at > ";
 
 /// What the open upload sessions hold back across the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -296,7 +304,10 @@ impl Store {
         self.system()
             .with_conn(async |scope| {
                 let ids: Vec<String> = scope
-                    .all(scope.sql("SELECT multipart_id FROM uploads WHERE multipart_id <> ''"))
+                    .all(scope.sql(
+                        "SELECT multipart_id FROM uploads WHERE multipart_id <> '' \
+                         UNION SELECT multipart_id FROM signed_uploads WHERE multipart_id <> ''",
+                    ))
                     .await?;
                 Ok(ids.into_iter().collect())
             })

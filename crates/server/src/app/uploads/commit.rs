@@ -18,12 +18,11 @@ use crate::app::files::{
 };
 use crate::app::loose_objects::Written;
 use crate::app::upload_limits::{remove_local_file, serialize_sha256};
+use crate::app::uploads::extraction_without_capture;
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
-use crate::file_text::{
-    CaptureSpill, ExtractedText, ExtractionClass, MAX_EXTRACT_INPUT_BYTES, extraction_class,
-};
+use crate::file_text::CaptureSpill;
 
 impl TusStreamState<'_> {
     pub(super) async fn flush_full_10mib_part(&mut self) -> Result<(), AppError> {
@@ -190,7 +189,7 @@ impl TusStreamState<'_> {
         let part_i64 = i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
 
         // Extract searchable text before moving `self.buffer` into storage (zero S3 GET).
-        let extraction = self.extract_text_without_reread(&extension, part_i64).await;
+        let extraction = self.extract_text_without_reread(&extension).await;
 
         let mut final_hasher = self.part_hasher.clone();
         final_hasher.update(&self.buffer);
@@ -264,30 +263,17 @@ impl TusStreamState<'_> {
         })
     }
 
-    async fn extract_text_without_reread(
-        &self,
-        extension: &str,
-        part_i64: i64,
-    ) -> StoredTextExtraction {
+    /// The text of the file, read from the bytes the last `PATCH` holds when the file is
+    /// of one part; a longer one is read when it is asked for, so that TUS completion
+    /// never issues a post-upload storage `GET` ([`extraction_without_capture`]).
+    async fn extract_text_without_reread(&self, extension: &str) -> StoredTextExtraction {
+        if let Some(settled) = extraction_without_capture(extension, self.upload.size) {
+            return settled;
+        }
         let size = u64::try_from(self.upload.size.max(0)).unwrap_or(u64::MAX);
-        if extraction_class(extension) == ExtractionClass::NoText {
-            return StoredTextExtraction::Completed(ExtractedText::EMPTY);
-        }
-        if self.upload.size <= part_i64 {
-            let mut spill =
-                CaptureSpill::with_declared_len(self.app.config().tmp_dir(), Some(size));
-            spill.observe(&self.buffer).await;
-            return extract_captured_upload(self.app, spill.into_captured().await).await;
-        }
-        if size > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX) {
-            return StoredTextExtraction::Completed(ExtractedText {
-                text: String::new(),
-                truncated: extraction_class(extension) == ExtractionClass::Document,
-            });
-        }
-        // > 10 MiB and <= 32 MiB candidate docs defer to lazy extraction on demand so TUS
-        // completion never issues a post-upload Class B storage GET.
-        StoredTextExtraction::TransientFailure
+        let mut spill = CaptureSpill::with_declared_len(self.app.config().tmp_dir(), Some(size));
+        spill.observe(&self.buffer).await;
+        extract_captured_upload(self.app, spill.into_captured().await).await
     }
 
     async fn finalize_short_blob(

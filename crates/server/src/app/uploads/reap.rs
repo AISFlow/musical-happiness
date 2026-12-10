@@ -1,4 +1,4 @@
-//! Background sweep of expired TUS uploads, expired storage reservations, residual
+//! Background sweep of expired TUS and signed uploads, expired storage reservations, residual
 //! `< 10 MiB` staged tails, and orphaned S3 multipart uploads (`ListMultipartUploads`).
 
 use super::CLOSED_UPLOAD_GRACE_MILLIS;
@@ -55,6 +55,10 @@ impl App {
                 }
             }
         }
+
+        let (swept, left) = self.sweep_signed_uploads(now).await;
+        summary.removed += swept;
+        summary.left += left;
 
         match self.store().reap_expired_reservations(now).await {
             Ok(reaped) => {

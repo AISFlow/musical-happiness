@@ -1,6 +1,7 @@
 //! Every schema table of the contract document, combined.
 
 mod inline_comments;
+mod signed_uploads;
 mod synced_blocks;
 
 use super::{
@@ -28,4 +29,5 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(boards::BOARDS)
         .chain(sites::SITES)
         .chain(synced_blocks::SYNCED_BLOCKS)
+        .chain(signed_uploads::SIGNED_UPLOADS)
 }
