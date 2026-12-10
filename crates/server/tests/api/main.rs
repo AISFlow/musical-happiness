@@ -223,6 +223,7 @@ mod people;
 mod people_authors;
 mod person_names;
 mod personal_export_kinds;
+mod personal_export_parts;
 mod personal_export_runs;
 mod personal_imports;
 mod plans;

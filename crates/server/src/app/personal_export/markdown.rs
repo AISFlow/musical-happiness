@@ -13,7 +13,7 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::Space;
-use super::pages::BlockPages;
+use super::pages::{BlockPages, Written};
 use super::support::UniqueNames;
 use crate::app::App;
 use crate::app::body_markdown::{ExportPlaces, Exported, MarkdownReader};
@@ -103,8 +103,9 @@ impl MarkdownFolder {
 
 impl App {
     /// Writes each live block of `kind` of `container` (of the workspace `space`) that
-    /// `file_of` names a file for into the folder `prefix`, a page at a time, and returns
-    /// how many it wrote. What its writers typed is stored first.
+    /// `file_of` names a file for into the folder `prefix`, a page at a time (what its
+    /// writers typed stored first, a page at a time: [`BlockPages`]), and returns how
+    /// many it wrote.
     pub(super) async fn export_markdown_blocks(
         &self,
         writer: &mut ArchiveWriter,
@@ -113,11 +114,10 @@ impl App {
         prefix: &str,
         kind: BlockType,
         file_of: impl Fn(&Block) -> Option<MarkdownFile>,
-    ) -> Result<u64, AppError> {
-        self.write_container_bodies(&container.id).await?;
+    ) -> Result<Written<u64>, AppError> {
         let mut folder = MarkdownFolder::new(prefix.to_owned(), "untitled");
         let mut count = 0_u64;
-        let mut pages = BlockPages::new(space.run, &container.id, kind);
+        let mut pages = BlockPages::new(space, &container.id, kind);
         while let Some(page) = pages.next(self).await? {
             for block in &page {
                 let Some(file) = file_of(block) else {
@@ -129,7 +129,7 @@ impl App {
                 count += 1;
             }
         }
-        Ok(count)
+        Ok(pages.written(count))
     }
 
     /// `block` of the container `container_id` as one Markdown file: its front matter

@@ -38506,8 +38506,19 @@
     },
     "/api/v1/users/me/personal-data/export": {
       "get": {
-        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`; of what the caller may read now, live:\nboards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule\nJSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records\nJSON; and owner-only personal Diary Markdown entries). Requires recent password\nconfirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,\nand is rate-limited per user (429 with reason `personal_export_rate_limited`). Who\nmay read each container is asked again before each of its reads; an archive that\ntakes longer than 10 minutes to write is given up (503 with reason\n`personal_export_too_long`).",
+        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`; of what the caller may read now, live:\nboards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule\nJSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records\nJSON; and owner-only personal Diary Markdown entries), of every workspace the\nsession lets the caller in, or with `workspaceId` of that one alone: the parts, one\na workspace, hold together what the whole archive holds. `manifest.json` lists under\n`partial` the folders of containers the caller stopped reading while they were\nwritten, which hold what was read of them. Requires recent password confirmation\n(`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is\nrate-limited per user (429 with reason `personal_export_rate_limited`); a run that\nfails is not counted. Whether the session still lets the caller in, and who may read\neach container, are asked again before each read: a session that ends, or that a\nworkspace's organization no longer takes, stops the run (401). An archive that takes\nlonger to write than an export may take is given up (503 with reason\n`personal_export_too_long`): its parts are to be asked for one at a time.",
         "operationId": "exportMyPersonalData",
+        "parameters": [
+          {
+            "description": "The one workspace whose containers the archive holds, with the profile and the\ncaller's own study data of its organization: for an archive too large to write\nwhole. A workspace the session does not let the caller in is 404.",
+            "in": "query",
+            "name": "workspaceId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -38537,6 +38548,26 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The session ended, or no longer opens a workspace, while the archive was written; nothing was sent."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The workspace of the part asked for is not one the session lets the caller in."
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -38565,7 +38596,7 @@
                 }
               }
             },
-            "description": "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent."
+            "description": "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time."
           },
           "default": {
             "content": {

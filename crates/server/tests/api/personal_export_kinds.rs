@@ -23,7 +23,13 @@ pub(crate) const EXPORT: &str = "/users/me/personal-data/export";
 
 /// The archive `client` downloads, entry by entry; it must have confirmed its password.
 pub(crate) async fn archive(client: &Client) -> BTreeMap<String, String> {
-    let exported = client.get(EXPORT).await;
+    archive_at(client, EXPORT).await
+}
+
+/// The archive `client` downloads from `path` (the download, or a part of it), entry by
+/// entry.
+pub(crate) async fn archive_at(client: &Client, path: &str) -> BTreeMap<String, String> {
+    let exported = client.get(path).await;
     exported.check_ok();
     read_zip_entries(&exported.body)
 }
@@ -578,10 +584,31 @@ async fn what_the_member_may_not_read_is_left_out() {
     // confirmed one.
     let first = &confirm_password(&ts, &ts.client).await;
     let second = &ts.client2;
-    for kind in ["journals", "courses", "trips"] {
+    for kind in ["courses", "trips"] {
         let private = json!({"title": format!("Private {kind}"), "visibility": "private"});
         made(second, &format!("{TEST_WS}/{kind}"), &private).await;
     }
+    // A journal of no entry has no file: the private one has one, and the member reads
+    // none of it.
+    let private = journal_with(second, TEST_WS, "Private journals", &["Private words"]).await;
+    second
+        .patch(
+            &format!("{TEST_WS}/containers/{private}"),
+            &json!({"visibility": "private"}),
+        )
+        .await
+        .check_ok();
+    let refused = first
+        .get(&format!("{TEST_WS}/journals/{private}/entries"))
+        .await;
+    assert!(
+        matches!(
+            refused.status,
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ),
+        "the member does not read the private journal: {}",
+        refused.text()
+    );
     let their_space = format!("/w/{}", own_workspace(second).await.id);
     journal_with(second, &their_space, "Their Own Log", &["Their own words"]).await;
     journal_with(second, TEST_WS, "Open Journal", &["Open words"]).await;
@@ -602,12 +629,12 @@ async fn what_the_member_may_not_read_is_left_out() {
     assert!(
         !entries
             .values()
-            .any(|text| text.contains("Their own words")),
-        "nothing of another member's own space"
+            .any(|text| text.contains("Their own words") || text.contains("Private words")),
+        "nothing of another member's own space or private journal"
     );
     assert!(
-        !held_in(&entries, "journals", "Open Journal").is_empty(),
-        "what the member may read is there: {paths:?}"
+        entries.values().any(|text| text.contains("Open words")),
+        "what the member may read is there, by its entry's words: {paths:?}"
     );
 
     let guest = guest_of_the_workspace(&ts).await;
@@ -715,11 +742,12 @@ async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
     ts.teardown().await;
 }
 
-/// A journal of more entries than two pages of the download is written whole, an entry
-/// a file, entries made at the same moment included.
+/// A journal read over many pages of the download (of 16 entries first, twice as many
+/// each page after, up to 200) is written whole, an entry a file, in the order they
+/// were made, entries made at the same moment included.
 #[tokio::test]
-async fn a_journal_of_more_than_two_pages_is_written_whole() {
-    /// Two pages of 200 and some.
+async fn a_journal_read_over_many_pages_is_written_whole() {
+    /// More than two pages of the most a page holds (200).
     const ENTRIES: i64 = 2 * 200 + 37;
     let ts = crate::common::Setup::native()
         .start()
@@ -788,11 +816,12 @@ async fn a_journal_of_more_than_two_pages_is_written_whole() {
     ts.teardown().await;
 }
 
-/// A trip of more expenses than a page of the download is written whole: every expense
-/// once, in the trip's order, those of the same day included.
+/// A trip's expenses are read whole, with its settings and travelers in one statement,
+/// as `getTrip` reads them: more than a page of blocks holds are written every one once,
+/// in the trip's order, those of the same day included.
 #[tokio::test]
-async fn a_trip_of_more_expenses_than_a_page_is_written_whole() {
-    /// A page of 200 and some, over three days.
+async fn a_trip_of_many_expenses_is_written_whole_from_one_read() {
+    /// More than a page of blocks holds (200), over three days.
     const EXPENSES: usize = 200 + 23;
     let ts = crate::common::Setup::native()
         .start()
@@ -831,5 +860,48 @@ async fn a_trip_of_more_expenses_than_a_page_is_written_whole() {
     assert_eq!(written, in_order, "every expense once, in the trip's order");
     let manifest = json_entry(&entries, "manifest.json");
     assert_eq!(manifest["counts"]["tripExpenses"], EXPENSES, "{manifest}");
+    ts.teardown().await;
+}
+
+/// `trip.json` lists a trip's notes in the trip's order, as `getTrip` lists them: a note
+/// moved to the top is first, whenever it was made.
+#[tokio::test]
+async fn a_trip_lists_its_notes_in_the_trips_order() {
+    let ts = crate::common::Setup::native()
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let client = &confirm_password(&ts, &ts.client).await;
+    let trip = json!({"title": "Ordered Trip", "visibility": "open"});
+    let trip = id_of(&made(client, &format!("{TEST_WS}/trips"), &trip).await);
+    let base = format!("{TEST_WS}/trips/{trip}");
+    let mut made_notes = Vec::new();
+    for day in ["2026-12-20", "2026-12-21", "2026-12-22"] {
+        let note = json!({"title": format!("Day {day}"), "sectionKind": "day", "dayDate": day});
+        made_notes.push(id_of(&made(client, &format!("{base}/notes"), &note).await));
+    }
+    let moved = &made_notes[2];
+    client
+        .patch(&format!("{base}/notes/{moved}"), &json!({"after": ""}))
+        .await
+        .check_ok();
+    let snapshot: TripSnapshot = client.get(&base).await.ok_json();
+    let in_order: Vec<String> = snapshot.notes.iter().map(|note| note.id.clone()).collect();
+    assert_eq!(
+        in_order.first(),
+        Some(moved),
+        "the trip's order: {in_order:?}"
+    );
+
+    let entries = archive(client).await;
+    let held = json_entry(&held_in(&entries, "trips", "Ordered Trip"), "trip.json");
+    let written: Vec<String> = held["notes"]
+        .as_array()
+        .expect("the notes")
+        .iter()
+        .map(id_of)
+        .collect();
+    assert_eq!(written, in_order, "the notes in the trip's order");
     ts.teardown().await;
 }

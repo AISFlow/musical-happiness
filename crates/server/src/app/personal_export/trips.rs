@@ -6,9 +6,11 @@
 //! the map proxy), and its expenses with their splits.
 //!
 //! The settings, travelers and expenses are read in one statement, so that every
-//! expense, its splits and the travelers they name are of one moment; and a note's line
-//! in `trip.json` is made from the row its Markdown is made from, so that the two
-//! never tell of different notes. The notes are read once, a page at a time.
+//! expense, its splits and the travelers they name are of one moment, and held whole as
+//! `getTrip` holds them; and a note's line in `trip.json` is made from the row its
+//! Markdown is made from, so that the two never tell of different notes. The notes are
+//! read once, a page at a time, and listed in `trip.json` in the trip's order (`order`,
+//! then `id`), as `getTrip` lists them.
 
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, NotePlace, PAGE_ORDER_FIELD, TRIP_DAY_DATE_FIELD,
@@ -20,7 +22,7 @@ use serde::Serialize;
 use super::Space;
 use super::json::{to_json, write_item};
 use super::markdown::{MarkdownFile, MarkdownFolder, field_lines, quoted};
-use super::pages::BlockPages;
+use super::pages::{BlockPages, Written};
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
 use crate::error::AppError;
@@ -112,24 +114,25 @@ impl App {
     /// Writes the trip `container` (of the workspace `space`) into the folder `dir`: its
     /// notes' Markdown a page at a time, then its `trip.json`. Its settings, travelers
     /// and expenses are held whole as every read of a trip holds them (at most 200
-    /// travelers and 5,000 expenses), and the notes' lines without their bodies (at most
-    /// 200). Nothing if the trip went to the trash since the run listed it.
+    /// travelers and 5,000 expenses, with their splits), and the notes' lines without
+    /// their bodies (at most 200). Nothing if the trip went to the trash since the run
+    /// listed it; its notes written so far and no `trip.json` if the member stops
+    /// reading it while it is written.
     pub(super) async fn archive_trip(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
         container: &Container,
         dir: &str,
-    ) -> Result<Option<TripCount>, AppError> {
+    ) -> Result<Option<Written<TripCount>>, AppError> {
         let records = match self.store().read_trip_records(&container.id).await {
             Ok(records) => records,
             Err(error) if error.is_not_found() => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        self.write_container_bodies(&container.id).await?;
         let mut folder = MarkdownFolder::new(format!("{dir}/notes"), "untitled");
         let mut lines = Vec::new();
-        let mut pages = BlockPages::new(space.run, &container.id, BlockType::Page);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Page);
         while let Some(page) = pages.next(self).await? {
             for block in page {
                 let Some(file) = note_file(&block) else {
@@ -141,6 +144,14 @@ impl App {
                 lines.push(NoteLine::from(TripNote::from(block)));
             }
         }
+        if pages.stopped() {
+            let notes = u64::try_from(lines.len()).map_err(AppError::internal)?;
+            return Ok(Some(pages.written(TripCount {
+                notes,
+                ..TripCount::default()
+            })));
+        }
+        lines.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
         let count = write_trip_json(
             writer,
             &format!("{dir}/trip.json"),
@@ -149,7 +160,7 @@ impl App {
             &lines,
         )
         .await?;
-        Ok(Some(count))
+        Ok(Some(pages.written(count)))
     }
 }
 

@@ -4218,12 +4218,18 @@ export interface paths {
          *     bounded memory (`profile/personal-data.json`; of what the caller may read now, live:
          *     boards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule
          *     JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
-         *     JSON; and owner-only personal Diary Markdown entries). Requires recent password
-         *     confirmation (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts,
-         *     and is rate-limited per user (429 with reason `personal_export_rate_limited`). Who
-         *     may read each container is asked again before each of its reads; an archive that
-         *     takes longer than 10 minutes to write is given up (503 with reason
-         *     `personal_export_too_long`).
+         *     JSON; and owner-only personal Diary Markdown entries), of every workspace the
+         *     session lets the caller in, or with `workspaceId` of that one alone: the parts, one
+         *     a workspace, hold together what the whole archive holds. `manifest.json` lists under
+         *     `partial` the folders of containers the caller stopped reading while they were
+         *     written, which hold what was read of them. Requires recent password confirmation
+         *     (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is
+         *     rate-limited per user (429 with reason `personal_export_rate_limited`); a run that
+         *     fails is not counted. Whether the session still lets the caller in, and who may read
+         *     each container, are asked again before each read: a session that ends, or that a
+         *     workspace's organization no longer takes, stops the run (401). An archive that takes
+         *     longer to write than an export may take is given up (503 with reason
+         *     `personal_export_too_long`): its parts are to be asked for one at a time.
          */
         get: operations["exportMyPersonalData"];
         put?: never;
@@ -33635,7 +33641,14 @@ export interface operations {
     };
     exportMyPersonalData: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The one workspace whose containers the archive holds, with the profile and the
+                 *     caller's own study data of its organization: for an archive too large to write
+                 *     whole. A workspace the session does not let the caller in is 404.
+                 */
+                workspaceId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -33655,6 +33668,24 @@ export interface operations {
                     "application/zip": string;
                 };
             };
+            /** @description The session ended, or no longer opens a workspace, while the archive was written; nothing was sent. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The workspace of the part asked for is not one the session lets the caller in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Export slot busy or per-user personal export rate limit reached. */
             429: {
                 headers: {
@@ -33666,7 +33697,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent. */
+            /** @description The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time. */
             503: {
                 headers: {
                     [name: string]: unknown;

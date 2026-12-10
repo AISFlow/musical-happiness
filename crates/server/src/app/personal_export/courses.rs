@@ -16,7 +16,7 @@ use serde::Serialize;
 use super::Space;
 use super::json::{to_json, write_item};
 use super::markdown::{FrontMatter, MarkdownFile, MarkdownFolder, field_lines, quoted};
-use super::pages::BlockPages;
+use super::pages::{BlockPages, Written};
 use super::support::UniqueNames;
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
@@ -80,20 +80,24 @@ impl App {
     /// chapter or in `units/`, then `course.json` with the course's schedule and its
     /// outline made of the very rows the Markdown is made of (its chapters, read first,
     /// and its units), so that the two never tell of different units. The outline has no
-    /// bodies and is bounded by the limits of a course (2,000 units and 200 chapters).
+    /// bodies, is held whole, and is bounded by the limits of a course (2,000 units and
+    /// 200 chapters). Its units written so far and no `course.json` if the member stops
+    /// reading it while it is written.
     pub(super) async fn archive_course(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
         container: &Container,
         dir: &str,
-    ) -> Result<CourseCount, AppError> {
-        self.write_container_bodies(&container.id).await?;
+    ) -> Result<Written<CourseCount>, AppError> {
         let schedule = self.store().get_course_schedule(&container.id).await?;
         let mut outline = Vec::new();
-        let mut pages = BlockPages::new(space.run, &container.id, BlockType::Chapter);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Chapter);
         while let Some(page) = pages.next(self).await? {
             outline.extend(page.into_iter().map(UnitNode::from));
+        }
+        if pages.stopped() {
+            return Ok(pages.written(CourseCount::default()));
         }
         sort_units(&mut outline);
         let mut count = CourseCount::default();
@@ -106,7 +110,7 @@ impl App {
             count.chapters += 1;
         }
         let mut top = MarkdownFolder::new(format!("{dir}/units"), "unit");
-        let mut pages = BlockPages::new(space.run, &container.id, BlockType::Unit);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Unit);
         while let Some(page) = pages.next(self).await? {
             for unit in page {
                 let folder = chapters
@@ -129,6 +133,9 @@ impl App {
                 count.units += 1;
             }
         }
+        if pages.stopped() {
+            return Ok(pages.written(count));
+        }
         sort_units(&mut outline);
         let head = CourseHead {
             id: &container.id,
@@ -137,6 +144,6 @@ impl App {
             schedule: schedule.as_ref(),
         };
         write_course_json(writer, &format!("{dir}/course.json"), &head, &outline).await?;
-        Ok(count)
+        Ok(pages.written(count))
     }
 }

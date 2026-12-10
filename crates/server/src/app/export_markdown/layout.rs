@@ -109,9 +109,8 @@ fn entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> {
 }
 
 /// The start of the file name of a journal entry recorded at `recorded_at`: its day and
-/// minute in UTC (`2026-12-08-0930`), or `entry` for a moment no calendar has. The
-/// member's own download names a journal's entries the same way.
-pub(in crate::app) fn recorded_stamp(recorded_at: i64) -> String {
+/// minute in UTC (`2026-12-08-0930`), or `entry` for a moment no calendar has.
+fn recorded_stamp(recorded_at: i64) -> String {
     jiff::Timestamp::from_millisecond(recorded_at).map_or_else(
         |_| "entry".to_owned(),
         |ts| {
@@ -126,6 +125,18 @@ pub(in crate::app) fn recorded_stamp(recorded_at: i64) -> String {
             )
         },
     )
+}
+
+/// What the file of a journal entry titled `title`, recorded at `recorded_at`, is named
+/// before it is made one of its own in its folder: the moment, then the title as a link
+/// may name it ([`name_of`]); the moment alone for an entry of no title.
+pub(in crate::app) fn journal_entry_stem(recorded_at: i64, title: &str) -> String {
+    let stamp = recorded_stamp(recorded_at);
+    if title.trim().is_empty() {
+        stamp
+    } else {
+        format!("{stamp}-{}", name_of(title, "entry"))
+    }
 }
 
 /// A journal's entries in `entries/`, ordered chronologically by `(recordedAt, id)`.
@@ -146,19 +157,13 @@ fn journal_entries<'a>(root: &[String], blocks: &'a [Block]) -> Vec<Placed<'a>> 
     items
         .into_iter()
         .map(|(recorded_at, entry)| {
-            let stamp = recorded_stamp(recorded_at);
-            let title_part = name_of(&entry.title, "entry");
-            let stem = if entry.title.trim().is_empty() {
-                stamp.clone()
-            } else {
-                format!("{stamp}-{title_part}")
-            };
+            let stem = journal_entry_stem(recorded_at, &entry.title);
             Placed {
                 block: entry,
                 folder: folder.clone(),
                 name: names.take(&stem, ".md"),
                 title: if entry.title.is_empty() {
-                    stamp
+                    recorded_stamp(recorded_at)
                 } else {
                     entry.title.clone()
                 },

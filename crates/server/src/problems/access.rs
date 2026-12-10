@@ -61,7 +61,7 @@ pub(super) fn describe_access(reason: Reason) -> Option<&'static str> {
             "Status 429: too many personal data archive exports were requested recently. Wait for `Retry-After` seconds before retrying."
         }
         Reason::PersonalExportTooLong => {
-            "Status 503: writing the personal data archive took longer than an export may take (10 minutes), so it was given up: nothing was sent and the export slots are free again."
+            "Status 503: writing the personal data archive took longer than an export may take, so it was given up: nothing was sent, the export slots are free again, and the run is not counted. Ask for its parts one at a time (`workspaceId`)."
         }
         _ => return None,
     })

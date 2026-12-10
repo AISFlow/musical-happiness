@@ -43,12 +43,21 @@ struct LimiterState {
     order: VecDeque<String>,
 }
 
+/// An export the limiter counted for a user: given back if its run fails
+/// ([`PersonalExportLimiter::give_back`]).
+#[derive(Debug, Clone, Copy)]
+pub(in crate::app) struct Taken {
+    /// When the window it was counted in began.
+    since: Instant,
+}
+
 /// Per-user rate limiter for self-service PIPA Article 35 portable ZIP exports.
 #[derive(Debug, Default)]
 pub(in crate::app) struct PersonalExportLimiter {
     state: Mutex<LimiterState>,
     /// What a test sets in place of [`EXPORT_RUN_TIME`]
-    /// (`App::set_personal_export_run_time`); nothing but in a test.
+    /// (`App::set_personal_export_run_time`).
+    #[cfg(feature = "test-util")]
     run_time: Mutex<Option<Duration>>,
     /// Where a test pauses the next run ([`App::pause_personal_export`]).
     #[cfg(feature = "test-util")]
@@ -73,10 +82,15 @@ struct ExportPause {
 impl PersonalExportLimiter {
     /// How long a run of the download may take: [`EXPORT_RUN_TIME`], or what a test set.
     pub(in crate::app) fn run_time(&self) -> Duration {
-        self.run_time
+        #[cfg(feature = "test-util")]
+        if let Some(time) = *self
+            .run_time
             .lock()
             .expect("the export run time is not poisoned")
-            .unwrap_or(EXPORT_RUN_TIME)
+        {
+            return time;
+        }
+        EXPORT_RUN_TIME
     }
 
     /// Before a read of the blocks of `kind` of the container `container_id`: waits there
@@ -100,8 +114,19 @@ impl PersonalExportLimiter {
         }
     }
 
+    /// Gives back the export `taken` for `user_id`, of a run that failed: it is not
+    /// counted against them. Nothing if the window it was counted in is over.
+    pub(in crate::app) fn give_back(&self, user_id: &str, taken: Taken) {
+        let mut guard = self.state.lock().expect("personal export limiter poisoned");
+        if let Some(entry) = guard.by_user.get_mut(user_id)
+            && entry.since == taken.since
+        {
+            entry.count = entry.count.saturating_sub(1);
+        }
+    }
+
     /// Admits one export for `user_id` or returns `429 personal_export_rate_limited`.
-    pub(in crate::app) fn take(&self, user_id: &str) -> Result<(), AppError> {
+    pub(in crate::app) fn take(&self, user_id: &str) -> Result<Taken, AppError> {
         let now = Instant::now();
         let mut guard = self.state.lock().expect("personal export limiter poisoned");
         let LimiterState { by_user, order } = &mut *guard;
@@ -112,7 +137,7 @@ impl PersonalExportLimiter {
                     since: now,
                     count: 1,
                 };
-                return Ok(());
+                return Ok(Taken { since: now });
             }
             if entry.count >= MAX_EXPORTS_PER_WINDOW {
                 return Err(AppError::quota_reached(
@@ -122,7 +147,7 @@ impl PersonalExportLimiter {
                 ));
             }
             entry.count = entry.count.saturating_add(1);
-            return Ok(());
+            return Ok(Taken { since: entry.since });
         }
         if by_user.len() >= MAX_TRACKED_USERS
             && let Some(oldest) = order.pop_front()
@@ -137,7 +162,7 @@ impl PersonalExportLimiter {
             },
         );
         order.push_back(user_id.to_owned());
-        Ok(())
+        Ok(Taken { since: now })
     }
 }
 
