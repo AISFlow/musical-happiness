@@ -301,6 +301,6 @@ mod tests {
             .len(),
             2
         );
-        assert!(within_batch(Vec::new()).is_empty());
+        assert_eq!(within_batch(Vec::new()), Vec::<String>::new());
     }
 }
