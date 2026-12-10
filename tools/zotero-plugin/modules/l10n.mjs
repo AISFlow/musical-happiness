@@ -14,6 +14,10 @@ const FALLBACK_MESSAGES = Object.freeze({
   "fvoci-error-sharing-title": "fvoci Sharing Error",
   "fvoci-error-citation-title": "fvoci Citation Error",
   "fvoci-error-no-workspace": "No accessible fvoci workspace was found for this token",
+  "fvoci-keys-unsettled-title": "fvoci Citation Keys",
+  "fvoci-keys-unsettled-intro": "fvoci could not give these papers the citation key they asked for: every key like it is taken in your fvoci library. Give them another key in Zotero, then sync again.",
+  "fvoci-keys-unsettled-none": "{ $title }: no key",
+  "fvoci-keys-unsettled-kept": "{ $title }: still { $key }",
 });
 
 let cachedSyncBundle = null;

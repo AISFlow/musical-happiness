@@ -8,8 +8,9 @@ mod batch;
 use fvoci_model::WorkspaceRole;
 use fvoci_model::dav::library_item::{LibraryAuthor, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::dav::library_sync::{
-    LibraryCollection, LibrarySyncWorkspace, LibraryTag, SyncedLibraryItem,
-    SyncedLibraryItemCursor, SyncedLibraryItemsPage, SyncedLibraryVisibility, ZoteroVersion,
+    LIBRARY_SYNC_MAX_WORKSPACES, LibraryCollection, LibrarySyncWorkspace, LibraryTag,
+    SyncedLibraryItem, SyncedLibraryItemCursor, SyncedLibraryItemsPage, SyncedLibraryVisibility,
+    ZoteroVersion,
 };
 
 use crate::Store;
@@ -305,7 +306,8 @@ impl Store {
     }
 
     /// Lists non-guest, non-deleted workspaces of `user_id` inside the scoped organization,
-    /// restricted to `pinned_workspace_id` when the device token is workspace-pinned.
+    /// restricted to `pinned_workspace_id` when the device token is workspace-pinned: at
+    /// most [`LIBRARY_SYNC_MAX_WORKSPACES`] of them, the oldest first.
     ///
     /// # Errors
     ///
@@ -329,7 +331,8 @@ impl Store {
             if let Some(ws_id) = pinned_workspace_id {
                 sql.push_bind(" AND w.id = ", Id(ws_id));
             }
-            sql.push(" ORDER BY w.created_at, w.id");
+            let most = i64::try_from(LIBRARY_SYNC_MAX_WORKSPACES).unwrap_or(i64::MAX);
+            sql.push_bind(" ORDER BY w.created_at, w.id LIMIT ", most);
             scope.all(sql).await
         })
         .await

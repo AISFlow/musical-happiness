@@ -4,8 +4,9 @@
 use fvoci_model::Sha256Digest;
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::dav::library_sync::{
-    AnnotationColor, AnnotationPosition, AnnotationType, LibraryCollection, LibrarySyncBatch,
-    LibraryTag, SyncAnnotationInput, SyncLibraryItemInput, ZoteroVersion,
+    AnnotationColor, AnnotationPosition, AnnotationType, LIBRARY_SYNC_MAX_WORKSPACES,
+    LibraryCollection, LibrarySyncBatch, LibraryTag, SyncAnnotationInput, SyncLibraryItemInput,
+    ZoteroVersion,
 };
 use fvoci_store::Store;
 use fvoci_store::dav::library_sync::UpsertLibraryItemSync;
@@ -320,5 +321,45 @@ async fn a_member_who_leaves_takes_the_plugins_rows_along() {
         let left = test.texts_unchecked(&count).await.expect("counted");
         assert_eq!(left, ["0"], "{table}");
     }
+    test.teardown().await;
+}
+
+/// The plugin is offered at most [`LIBRARY_SYNC_MAX_WORKSPACES`] workspaces to sync
+/// into, the oldest of its owner's: one more is left out, and a token pinned to that one
+/// still finds it.
+#[tokio::test]
+async fn the_plugin_is_offered_no_more_workspaces_than_the_bound() {
+    let test = common::setup().await;
+    let ann = common::user(&test, "ann").await;
+    let mut made = Vec::new();
+    for _ in 0..=LIBRARY_SYNC_MAX_WORKSPACES {
+        made.push(common::workspace_of(&test, &[&ann]).await);
+    }
+
+    let offered: Vec<String> = test
+        .list_library_sync_workspaces(&ann, None)
+        .await
+        .expect("listed")
+        .into_iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert_eq!(offered.len(), LIBRARY_SYNC_MAX_WORKSPACES);
+    let newest = made.last().expect("made");
+    assert!(
+        offered.contains(&made[0]) && !offered.contains(newest),
+        "the oldest are offered, the newest left out"
+    );
+    let pinned = test
+        .list_library_sync_workspaces(&ann, Some(newest))
+        .await
+        .expect("listed");
+    assert_eq!(
+        pinned
+            .iter()
+            .map(|workspace| &workspace.id)
+            .collect::<Vec<_>>(),
+        [newest],
+        "a token pinned to the one left out still finds it"
+    );
     test.teardown().await;
 }

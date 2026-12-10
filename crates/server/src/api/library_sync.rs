@@ -209,7 +209,8 @@ async fn handle_get_cursor(
 /// List workspaces reachable by a library-sync device token
 ///
 /// Returns the non-guest workspaces inside the token's organization that the token owner may
-/// target (filtered to the pinned workspace if the token is workspace-restricted).
+/// target (filtered to the pinned workspace if the token is workspace-restricted): at most
+/// 200 of them, the oldest first.
 #[utoipa::path(
     get,
     path = "/library/sync/workspaces",

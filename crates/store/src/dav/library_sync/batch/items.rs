@@ -4,13 +4,14 @@ use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::dav::library_sync::{SyncLibraryItemInput, ZoteroVersion};
-use fvoci_model::paper::RekeyedItem;
+use fvoci_model::paper::{RekeyedItem, UnsettledItem};
 
 use super::{DavAttachmentMap, SortedBatch};
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::library_items::item_lock_key;
-use crate::paper::{citekeys, upsert_item_search_in_tx};
+use crate::paper::citekeys::{self, Settled};
+use crate::paper::upsert_item_search_in_tx;
 
 /// What an update of an item does with its link to its WebDAV file.
 enum FileLink<'a> {
@@ -32,7 +33,7 @@ struct StoredSyncRow {
 /// order under [`LockRank::LibraryItem`] (held as [`item_lock_key`] names them, as every
 /// write of items does), each item written with its row of the library's search, then
 /// settles the keys of the items written ([`settle_keys_in_tx`]); gives back the counts
-/// and the items given another key.
+/// and what came of the keys.
 pub(super) async fn apply_items_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
@@ -40,7 +41,7 @@ pub(super) async fn apply_items_in_tx(
     plan: &SortedBatch<'_>,
     dav_map: &DavAttachmentMap,
     now: i64,
-) -> Result<(usize, usize, usize, Vec<RekeyedItem>), StoreError> {
+) -> Result<(usize, usize, usize, SettledKeys), StoreError> {
     let mut deleted_items = 0_usize;
     let mut upserted_items = 0_usize;
     let mut linked_dav_nodes = 0_usize;
@@ -87,31 +88,39 @@ pub(super) async fn apply_items_in_tx(
             }
         }
     }
-    let rekeyed = settle_keys_in_tx(scope, owner_id, library_id, &written).await?;
-    Ok((deleted_items, upserted_items, linked_dav_nodes, rekeyed))
+    let keys = settle_keys_in_tx(scope, owner_id, library_id, &written).await?;
+    Ok((deleted_items, upserted_items, linked_dav_nodes, keys))
 }
 
-/// Settles the keys of the items the batch wrote ([`citekeys::settle_in_tx`]), which put
-/// down no key: once every row of the batch is held, under the turns of keys, as sharing
-/// and the `.bib` import take them after their rows. A key the plugin brought that
-/// another item has, or that is no key, gives the item the next free one, and the answer
-/// says so; an item that brings none keeps the one it has, or is given one of its
+/// The keys of the items a batch wrote, as its answer tells them: those given another key
+/// than they brought, and those given none they wanted.
+#[derive(Default)]
+pub(super) struct SettledKeys {
+    pub(super) rekeyed: Vec<RekeyedItem>,
+    pub(super) unsettled: Vec<UnsettledItem>,
+}
+
+/// Settles the keys of the items the batch wrote ([`citekeys::settle_or_keep_in_tx`]),
+/// which put down no key: once every row of the batch is held, under the turns of keys,
+/// as sharing and the `.bib` import take them after their rows. A key the plugin brought
+/// that another item has, or that is no key, gives the item the next free one, and the
+/// answer says so; an item that brings none keeps the one it has, or is given one of its
 /// metadata. No key fails the batch: an item every candidate of whose key is taken keeps
-/// what it had.
+/// what it had, and the answer names it (`unsettled`).
 async fn settle_keys_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     library_id: ZoteroLibraryId,
     written: &[(&SyncLibraryItemInput, LibraryVisibility)],
-) -> Result<Vec<RekeyedItem>, StoreError> {
+) -> Result<SettledKeys, StoreError> {
+    let mut keys = SettledKeys::default();
     if written.is_empty() {
-        return Ok(Vec::new());
+        return Ok(keys);
     }
     let shared = written
         .iter()
         .filter_map(|(_, seen)| citekeys::shared_in(seen));
     citekeys::take_turns(scope, owner_id, shared).await?;
-    let mut rekeyed = Vec::new();
     for (item, visibility) in written {
         let upsert = UpsertLibraryItem {
             owner_id: owner_id.to_owned(),
@@ -126,13 +135,17 @@ async fn settle_keys_in_tx(
             citekey: item.citekey.clone(),
             dav_node_id: None,
         };
-        let key = match citekeys::settle_in_tx(scope, &upsert).await {
-            Ok(key) => key,
-            Err(StoreError::InvalidInput(reason)) => {
-                tracing::warn!(item_key = %item.item_key.as_str(), reason, "the item keeps its key");
+        let key = match citekeys::settle_or_keep_in_tx(scope, &upsert).await? {
+            Settled::Key(key) => key,
+            Settled::Taken { wanted, kept } => {
+                keys.unsettled.push(UnsettledItem {
+                    library_id: library_id.to_string(),
+                    item_key: item.item_key.as_str().to_owned(),
+                    wanted,
+                    kept,
+                });
                 continue;
             }
-            Err(error) => return Err(error),
         };
         let mut sql = scope.sql("UPDATE library_items SET citekey = ");
         sql.bind(key.as_str())
@@ -143,7 +156,7 @@ async fn settle_keys_in_tx(
         scope.execute(sql).await?;
         let brought = item.citekey.as_deref().map(str::trim);
         if let Some(brought) = brought.filter(|brought| !brought.is_empty() && *brought != key) {
-            rekeyed.push(RekeyedItem {
+            keys.rekeyed.push(RekeyedItem {
                 library_id: library_id.to_string(),
                 item_key: item.item_key.as_str().to_owned(),
                 from: brought.to_owned(),
@@ -151,7 +164,7 @@ async fn settle_keys_in_tx(
             });
         }
     }
-    Ok(rekeyed)
+    Ok(keys)
 }
 
 /// Writes one item of the batch, its key left to [`settle_keys_in_tx`]: `None` for an

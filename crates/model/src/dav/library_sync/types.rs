@@ -11,6 +11,10 @@ use crate::dav::library_item::ZoteroItemKey;
 /// Maximum bibliographic items accepted in a single incremental sync batch.
 pub const LIBRARY_SYNC_MAX_ITEMS: usize = 100;
 
+/// Maximum workspaces the plugin is offered to sync into (`listLibrarySyncWorkspaces`):
+/// the oldest of the token owner's.
+pub const LIBRARY_SYNC_MAX_WORKSPACES: usize = 200;
+
 /// Maximum PDF annotations accepted in a single incremental sync batch.
 pub const LIBRARY_SYNC_MAX_ANNOTATIONS: usize = 500;
 

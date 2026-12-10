@@ -42,6 +42,22 @@ const logSkipped = (env) => (field, rec, size) => {
   env.Zotero.logError(new Error(`fvoci: ${what} is too large for one sync request${size ? ` (${size} bytes)` : ""} and was not sent`));
 };
 
+// The papers the server could give no citation key of their own (`unsettled`), each by its
+// title: every key like the one each asked for is taken in the reader's fvoci library, so
+// it keeps the key it had there, or has none.
+function tellUnsettled(env, delta, unsettled) {
+  const titles = new Map(delta.items.map((rec) => [rec.itemKey, rec.title]));
+  const lines = unsettled.map((item) => {
+    const title = titles.get(item.itemKey) || item.itemKey;
+    return item.kept
+      ? formatMessageSync(env, "fvoci-keys-unsettled-kept", { title, key: item.kept })
+      : formatMessageSync(env, "fvoci-keys-unsettled-none", { title });
+  });
+  const intro = formatMessageSync(env, "fvoci-keys-unsettled-intro");
+  const heading = formatMessageSync(env, "fvoci-keys-unsettled-title");
+  env.Services.prompt?.alert?.(env.Zotero.getMainWindows?.()[0] ?? null, heading, [intro, ...lines].join("\n"));
+}
+
 async function runSync(env, { libraryID, apiClient } = {}) {
   try {
     const libID = libraryID ?? env.Zotero.Libraries.userLibraryID;
@@ -63,6 +79,7 @@ async function runSync(env, { libraryID, apiClient } = {}) {
       await saveSyncRecord(env, doc).catch((err) => env.Zotero.logError(err));
     }
     resetErrorNoticeState();
+    if (totals.unsettled.length) tellUnsettled(env, delta, totals.unsettled);
     return { libraryId, ...totals };
   } catch (error) {
     reportSyncErrorOnce(env, error);

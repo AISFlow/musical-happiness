@@ -67,6 +67,17 @@ struct Taken {
     soft: HashSet<String>,
 }
 
+/// What settling the key of an item comes to.
+pub(crate) enum Settled {
+    /// The key the item is to have.
+    Key(String),
+    /// Every candidate of the key it wanted is taken: it keeps the key it has, if any.
+    Taken {
+        wanted: String,
+        kept: Option<String>,
+    },
+}
+
 /// The key `item`, about to be written, is to have.
 ///
 /// # Errors
@@ -77,6 +88,25 @@ pub(crate) async fn settle_in_tx(
     scope: &mut Scope<'_>,
     item: &UpsertLibraryItem,
 ) -> Result<String, StoreError> {
+    match settle_or_keep_in_tx(scope, item).await? {
+        Settled::Key(key) => Ok(key),
+        Settled::Taken { .. } => Err(StoreError::InvalidInput(
+            "every citation key of this item is taken",
+        )),
+    }
+}
+
+/// What the key of `item`, about to be written, comes to: the key it is to have, or,
+/// where every candidate of the key it wants is taken, what it wanted and keeps. A write
+/// that may not fail for a key (the Zotero plugin's batch) tells its writer so.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Database`].
+pub(crate) async fn settle_or_keep_in_tx(
+    scope: &mut Scope<'_>,
+    item: &UpsertLibraryItem,
+) -> Result<Settled, StoreError> {
     let holder = Holder {
         owner_id: &item.owner_id,
         library_id: item.library_id.to_string(),
@@ -103,35 +133,38 @@ pub(crate) async fn settle_in_tx(
             Citekey::generate(item.authors.as_deref(), item.year, item.title.as_deref())
         }
     };
-    let key = settled(scope, &holder, &wanted, kept.as_ref()).await?;
-    Ok(key.as_str().to_owned())
+    Ok(
+        match settled(scope, &holder, &wanted, kept.as_ref()).await? {
+            Some(key) => Settled::Key(key.as_str().to_owned()),
+            None => Settled::Taken {
+                wanted: wanted.as_str().to_owned(),
+                kept: kept.map(|kept| kept.as_str().to_owned()),
+            },
+        },
+    )
 }
 
 /// The key of `holder`, which wants `wanted` and has `kept`: `kept` while it is a
 /// candidate of `wanted` and no item it may not share a key with has it, else the first
-/// candidate of `wanted` free of every key taken.
+/// candidate of `wanted` free of every key taken; `None` if none is.
 async fn settled(
     scope: &mut Scope<'_>,
     holder: &Holder<'_>,
     wanted: &Citekey,
     kept: Option<&Citekey>,
-) -> Result<Citekey, StoreError> {
+) -> Result<Option<Citekey>, StoreError> {
     let taken = taken_like(scope, holder, wanted).await?;
     let candidates = || (0..).map_while(|attempt| wanted.candidate(attempt));
     if let Some(kept) = kept
         && !taken.hard.contains(&kept.folded())
         && candidates().any(|candidate| candidate.folded() == kept.folded())
     {
-        return Ok(kept.clone());
+        return Ok(Some(kept.clone()));
     }
-    candidates()
-        .find(|candidate| {
-            let folded = candidate.folded();
-            !taken.hard.contains(&folded) && !taken.soft.contains(&folded)
-        })
-        .ok_or(StoreError::InvalidInput(
-            "every citation key of this item is taken",
-        ))
+    Ok(candidates().find(|candidate| {
+        let folded = candidate.folded();
+        !taken.hard.contains(&folded) && !taken.soft.contains(&folded)
+    }))
 }
 
 /// Settles again the keys of `items`, `owner_id`'s items held for update and about to be
@@ -168,7 +201,12 @@ pub(crate) async fn share_in_tx(
             item_key: item.item_key.as_str(),
             shared_in: Some(workspace_id),
         };
-        let key = settled(scope, &holder, &kept, Some(&kept)).await?;
+        let key =
+            settled(scope, &holder, &kept, Some(&kept))
+                .await?
+                .ok_or(StoreError::InvalidInput(
+                    "every citation key of this item is taken",
+                ))?;
         if key == kept {
             continue;
         }

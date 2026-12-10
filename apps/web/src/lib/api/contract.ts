@@ -777,7 +777,8 @@ export interface paths {
         /**
          * List workspaces reachable by a library-sync device token
          * @description Returns the non-guest workspaces inside the token's organization that the token owner may
-         *     target (filtered to the pinned workspace if the token is workspace-restricted).
+         *     target (filtered to the pinned workspace if the token is workspace-restricted): at most
+         *     200 of them, the oldest first.
          */
         get: operations["listLibrarySyncWorkspaces"];
         put?: never;
@@ -3009,7 +3010,8 @@ export interface paths {
          *     not let readers search it (`allowSearch`), as for an address that opens nothing; 400
          *     for a `q` longer than 200 characters or a `limit` outside 1 to 30; 429 for a client
          *     address that searches more often than a user may (`Retry-After` says how long to
-         *     wait); 503 while the searches of sites are busy, or for one that took too long.
+         *     wait); 503 with the reason `search_unavailable`, as for a member's search, while the
+         *     searches of sites or of the database are busy, or for one that took too long.
          */
         get: operations["searchPublicSite"];
         put?: never;
@@ -19888,6 +19890,11 @@ export interface components {
              *     it, or it was no key, and the item has the next free one.
              */
             rekeyed: components["schemas"]["RekeyedItem"][];
+            /**
+             * @description The items no key could be settled for, every one like the key each wanted being
+             *     taken: each keeps the key it had, or has none. The batch is applied all the same.
+             */
+            unsettled: components["schemas"]["UnsettledItem"][];
             /** @description Number of annotations inserted or updated. */
             upsertedAnnotations: number;
             /** @description Number of items inserted or updated. */
@@ -23387,7 +23394,11 @@ export interface components {
             siteDescription: string;
             /** @description The site's title, at most 120 characters; empty for the container's own. */
             siteTitle: string;
-            /** @description The address of the site, `/s/{slug}`: one over the server (`PublicSite::is_address`). */
+            /**
+             * @description The address of the site, `/s/{slug}`: one over the server (`PublicSite::is_address`).
+             *     Empty for a container never published, and for a site whose address another site
+             *     took while it was in the trash, which is published again at an address of its own.
+             */
             slug: string;
             /**
              * Format: int64
@@ -26549,6 +26560,21 @@ export interface components {
              * @description How many.
              */
             count: number;
+        };
+        /**
+         * @description An item no key could be settled for: every candidate of the key it wanted (that key,
+         *     then `-b` to `-zz`) is taken among the keys its owner may not share. It keeps the key
+         *     it had, if it had one.
+         */
+        UnsettledItem: {
+            /** @description 8-character Zotero item key. */
+            itemKey: string;
+            /** @description The key it keeps; absent for an item that has none. */
+            kept?: string | null;
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+            libraryId: string;
+            /** @description The key it wanted: the one it brought, or one made of its metadata. */
+            wanted: string;
         };
         /** @description Operator request to update the instance signup valve. */
         UpdateSignupValveRequest: {

@@ -10,7 +10,7 @@ use crate::dav::library_item::{
     LIBRARY_KEY_MAX_CHARS, LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS, LIBRARY_VENUE_MAX_CHARS,
     LibraryAuthor, ZoteroItemKey, ZoteroLibraryId,
 };
-use crate::paper::RekeyedItem;
+use crate::paper::{RekeyedItem, UnsettledItem};
 use crate::{RefusalReason, Refusals};
 
 /// Most characters of one part of an author's name (`family`, `given` or `literal`) a
@@ -32,8 +32,8 @@ pub use self::types::{
     InvalidLibraryLabel, InvalidZoteroVersion, LIBRARY_COLLECTION_NAME_MAX_CHARS,
     LIBRARY_SYNC_MAX_ANNOTATIONS, LIBRARY_SYNC_MAX_COLLECTIONS,
     LIBRARY_SYNC_MAX_DELETED_ANNOTATIONS, LIBRARY_SYNC_MAX_DELETED_ITEMS, LIBRARY_SYNC_MAX_ITEMS,
-    LIBRARY_SYNC_MAX_TAGS, LIBRARY_TAG_MAX_CHARS, LibraryCollection, LibraryTag,
-    ParseSyncedLibraryVisibilityError, SyncedLibraryVisibility, ZoteroVersion,
+    LIBRARY_SYNC_MAX_TAGS, LIBRARY_SYNC_MAX_WORKSPACES, LIBRARY_TAG_MAX_CHARS, LibraryCollection,
+    LibraryTag, ParseSyncedLibraryVisibilityError, SyncedLibraryVisibility, ZoteroVersion,
 };
 
 /// One bibliographic item carried inside a [`LibrarySyncBatch`].
@@ -372,6 +372,9 @@ pub struct LibrarySyncResult {
     /// The items whose citation key is not the one the batch brought: another item had
     /// it, or it was no key, and the item has the next free one.
     pub rekeyed: Vec<RekeyedItem>,
+    /// The items no key could be settled for, every one like the key each wanted being
+    /// taken: each keeps the key it had, or has none. The batch is applied all the same.
+    pub unsettled: Vec<UnsettledItem>,
 }
 
 /// Stored bibliographic item paired with its Zotero sync state.

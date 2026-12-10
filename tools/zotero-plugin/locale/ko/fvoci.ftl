@@ -32,3 +32,7 @@ fvoci-error-sync-title = fvoci 동기화 오류
 fvoci-error-sharing-title = fvoci 공유 오류
 fvoci-error-citation-title = fvoci 인용 오류
 fvoci-error-no-workspace = 이 토큰으로 접근할 수 있는 fvoci 워크스페이스가 없습니다
+fvoci-keys-unsettled-title = fvoci 인용 키
+fvoci-keys-unsettled-intro = 이 논문들이 요청한 인용 키를 fvoci가 줄 수 없었습니다. fvoci 서재에서 그와 비슷한 키가 모두 쓰이고 있습니다. Zotero에서 다른 키를 준 뒤 다시 동기화해 주세요.
+fvoci-keys-unsettled-none = { $title }: 키 없음
+fvoci-keys-unsettled-kept = { $title }: 그대로 { $key }
