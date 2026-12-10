@@ -1175,6 +1175,8 @@
   "shell_import_count_pages": "페이지 {count}",
   "shell_import_count_units": "단원 {count}",
   "shell_import_count_entries": "다이어리 글 {count}",
+  "shell_import_count_journals": "저널 {count}",
+  "shell_import_count_journal_entries": "저널 기록 {count}",
   "shell_import_count_comments": "댓글 {count}",
   "shell_import_count_files": "파일 {count}",
   "shell_import_created_heading": "새로 만든 항목",
