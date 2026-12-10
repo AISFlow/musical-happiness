@@ -388,8 +388,6 @@ async fn filed_and_starred(store: &Store, workspace_id: &str, user_id: &str, boa
 /// written, notifications made and to be made, a cover, a synced block a card embeds, and a
 /// board and a card in the trash. Returns the trashed card's identifier and the user's.
 async fn something_in_every_table(store: &Store, username: &str) -> (String, String) {
-    // As on a server that has a search server: what changes is noted for it.
-    store.keep_search_outbox();
     let user_id = common::user(store, username).await;
     let comment = crate::files::posted_comment(store, &user_id).await;
     let board_id = comment.container_id.clone();

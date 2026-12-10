@@ -5,6 +5,8 @@
   and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
   import FileUpIcon from '@lucide/svelte/icons/file-up';
   import GlobeIcon from '@lucide/svelte/icons/globe';
@@ -26,6 +28,7 @@
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
+  import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
   import { formatAuthors, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
@@ -50,6 +53,16 @@
     return () => {
       active.dispose();
     };
+  });
+
+  // A paper the search chose: opened at its page, once, whether the library was shown already or not.
+  $effect(() => {
+    const jump = takePaperJump(workspaceId);
+    if (!jump) return;
+    untrack(() => {
+      mobileDetailOpen = true;
+      void store.openSelection(jump.ref, jump.page);
+    });
   });
 
   function switchScope(next: PaperScope): void {

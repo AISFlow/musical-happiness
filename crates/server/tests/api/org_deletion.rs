@@ -502,7 +502,8 @@ async fn an_operator_removes_an_organization_that_waits_at_once() {
 }
 
 /// Checks that no table that has an organization's rows has one of `org_id` but those
-/// the removal leaves to the file storage and the search server.
+/// the removal leaves to the file storage (and the list of what a search is to be told,
+/// which no server keeps now).
 async fn check_nothing_left(ts: &TestServer, org_id: &str) {
     let tables = ts
         .app
@@ -510,7 +511,7 @@ async fn check_nothing_left(ts: &TestServer, org_id: &str) {
         .system()
         .texts_unchecked(
             "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' \
-             AND column_name = 'org_id' AND table_name NOT IN ('loose_objects', 'search_outbox') \
+             AND column_name = 'org_id' AND table_name NOT IN ('loose_objects') \
              ORDER BY table_name",
         )
         .await

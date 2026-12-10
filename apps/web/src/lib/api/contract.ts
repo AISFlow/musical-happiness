@@ -10755,8 +10755,15 @@ export interface paths {
         /**
          * Search visible library papers and indexed pages
          * @description Searches Korean and multilingual page-level text and bibliographic metadata using
-         *     PostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and
-         *     original NFC snippets mapped by character offsets.
+         *     PostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at
+         *     most 32 lexemes of the query, taken in no order of relevance) with `pg_trgm` fallback
+         *     (for three letters or digits in a row), returning page numbers and original NFC
+         *     snippets mapped by character offsets. Where more matched than are ranked, or the
+         *     query was cut, `queryCut` says so. A search is one of the caller's allowance of
+         *     searches (429, `Retry-After`, once it is spent), takes one of the turns of the
+         *     server's searches of the database, and is answered within three seconds or not at all
+         *     (503 with the reason `search_unavailable`), its waits for a turn and a connection
+         *     included.
          */
         get: operations["searchLibraryPapers"];
         put?: never;
@@ -11505,41 +11512,52 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Search what the cards, pages, entries and units of a workspace say
+         * Search what the cards, pages, entries and units of a workspace say, and its papers
          * @description The cards of the boards, the pages of the wikis and the units of the courses of the
          *     workspace that the user has a role on, their own or a team's, the pages of its open
          *     wikis and the units of its open courses for who works there (an open board they have
          *     not joined is not searched), and, in the workspace of the user's own space, the
-         *     entries of its diaries, whose title and body together hold every word of `q`. When
-         *     `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012` normalized to
-         *     `12`) and `kind` is omitted or `card`, it matches non-template cards across every
-         *     readable board of the workspace whose `number` equals that positive integer; any
-         *     other text (including non-digits mixed in) or other `kind` runs ordinary word search. The
-         *     title of an entry is its day (`2026-11-21`). Chapters, comments, property values and
-         *     attached files are not searched, and neither are templates. How words match depends
-         *     on the server: with a search server, Korean is matched by its words, whatever
-         *     particles and endings they carry, and a compound by its parts too ("환불 규정" finds
-         *     "환불규정을"); without one, each word (what is between white space) is in the title
-         *     or the body as it is written there, ASCII letters in either case ("환불" finds
-         *     "환불규정을", "배포하다" does not find "배포합니다"). Each hit is the card, the page,
-         *     the entry or the unit as it is now: its `kind`, its `title`, the container it is in
-         *     (`containerId`, `containerKind`, and `containerTitle`, by which a client tells their
-         *     addresses and names apart),
-         *     and `snippet`, a piece of its body in stretches of plain text, those that matched
-         *     marked; the snippet is empty for a body that changed a moment ago, or has nothing to
-         *     show. The best match first (without a search server: those whose title holds every
-         *     word, then the most recently changed). Nothing says how many match in all: fewer than
-         *     `limit` means that no more of what the user reads matches (for a user with a role on
-         *     more containers than a search names, 1,000 with a search server and 10,000 without:
-         *     among the 10,000 best matches of the workspace).
+         *     entries of its diaries, whose title and body, or one file they show, hold every word
+         *     of `q`. When `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012`
+         *     normalized to `12`) and `kind` is omitted or `card`, it matches non-template cards
+         *     across every readable board of the workspace whose `number` equals that positive
+         *     integer; any other text (including non-digits mixed in) or other `kind` runs ordinary
+         *     word search. The title of an entry is its day (`2026-11-21`). Chapters, comments and
+         *     property values are not searched, and neither are templates; the names and the
+         *     extracted text of the files a card or a page shows are searched with it. The words
+         *     are read as the index read the text: Korean by its morphemes, whatever particles and
+         *     endings they carry, and a compound by its parts too ("환불 규정" finds "환불규정을",
+         *     "배포하다" finds "배포합니다"), other scripts by their words in either case. Where that
+         *     finds fewer than `limit`, a `q` of three characters or more is also looked for by its
+         *     letters: a part of a word in a title or a body, and a file's name by a part or a
+         *     typo. A file's text is found once the server analyzed it, within seconds of its
+         *     upload. Each hit is the card, the page, the entry or the unit as it is now: its
+         *     `kind`, its `title`, the container it is in (`containerId`, `containerKind`, and
+         *     `containerTitle`, by which a client tells their addresses and names apart), and
+         *     `snippet`, a piece of its body in stretches of plain text, those that matched marked;
+         *     the snippet is empty for a body that has nothing to show; where it is a file the
+         *     block shows that matched and not its own text, `file` names that file. The best match
+         *     first: the words in the title above those in the body, and both above a file's, then
+         *     the most recently changed. Nothing says how many match in all: fewer than `limit`
+         *     means that no more of what the user reads matches among the 400 that match first.
          *
-         *     A `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1
-         *     to 50 are 400; a `q` that is empty finds nothing. A user who searches more often
-         *     than the server lets one is told to wait (429, `Retry-After`). While the search
-         *     server does not answer, where it cannot hold its index, or where a search takes more
-         *     than three seconds, the answer is 503 with the reason `search_unavailable`: nothing
-         *     else of the server waits for it, and the database does not stand in for a search
-         *     server.
+         *     `scope` says where to look: everywhere (`all`), the boards' cards, the wikis' pages,
+         *     the papers, or the blocks by the files they show alone (`files`). The papers are
+         *     those `searchLibraryPapers` finds for the user, each once, at the page that matched
+         *     best: `kind` `paper`, no container, `page`, `paper` (how the library opens it) and a
+         *     snippet of that page. They are looked at for a session of one who works in the
+         *     workspace: for a guest or a personal API token, the papers find nothing. Where both
+         *     are looked at, the cards and pages and the papers are one list, ranked by their
+         *     places in their own lists (reciprocal rank fusion, k = 60): the first of each come
+         *     first, and the search is one of the user's allowance, under one time.
+         *
+         *     A `q` of more than 200 characters, a `kind` that is none, a `scope` that is none or
+         *     that holds no such `kind`, and a `limit` outside 1 to 50 are 400; a `q` that is empty
+         *     finds nothing. A user who searches more often
+         *     than the server lets one is told to wait (429, `Retry-After`). Where a search takes
+         *     more than three seconds, the database stops it and the answer is 503 with the reason
+         *     `search_unavailable`, whether the cards and pages or the papers were late: nothing
+         *     else of the server waits for it.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -15964,9 +15982,8 @@ export interface components {
             privacyVersion: string;
             /**
              * @description Whether what cards and pages say can be searched (`searchWorkspaceContent`):
-             *     always, on this server. It searches its search server, or its database where none
-             *     is configured; a search server that does not answer, or cannot hold the index,
-             *     answers each search 503 (`search_unavailable`).
+             *     always, on this server, which searches its database; a search the database does
+             *     not finish in its time is answered 503 (`search_unavailable`).
              */
             searchEnabled: boolean;
             /**
@@ -18551,6 +18568,12 @@ export interface components {
          * @enum {string}
          */
         HighlightColor: "yellow" | "green" | "blue" | "pink";
+        /**
+         * @description What a hit is: a kind of thing in a container (`SearchKind`), or a paper of the
+         *     library.
+         * @enum {string}
+         */
+        HitKind: "card" | "page" | "entry" | "unit" | "trip" | "journal_entry" | "paper";
         /**
          * @description How the hours of a day are written. The names are those of the browsers' `Intl`.
          * @enum {string}
@@ -22062,6 +22085,20 @@ export interface components {
             /** @description True when output stopped early at the 32 KiB per-call byte ceiling. */
             truncated: boolean;
         };
+        /**
+         * @description How the library opens a paper a search found: by its item, where it is one, else by
+         *     its file.
+         */
+        PaperPlace: {
+            /** @description The file of the paper. */
+            davNodeId?: string | null;
+            /** @description The 8-character key of the item. */
+            itemKey?: string | null;
+            /** @description The library of the item. */
+            libraryId?: string | null;
+            /** @description Whose library item it is. */
+            ownerId?: string | null;
+        };
         /** @description One ranked search hit from `library_pages` or `library_item_search`. */
         PaperSearchHit: {
             /** @description Bibliographic authors if known. */
@@ -22089,7 +22126,7 @@ export interface components {
             pageNumber?: number | null;
             /**
              * Format: double
-             * @description Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).
+             * @description Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).
              */
             score: number;
             /** @description Excerpt cut from the original NFC text (never split morphemes). */
@@ -22110,7 +22147,12 @@ export interface components {
         PaperSearchResponse: {
             /** @description Ranked paper hits. */
             hits: components["schemas"]["PaperSearchHit"][];
-            /** @description Whether the query exceeded the analyzer's 1,024-character bound. */
+            /**
+             * @description Whether the answer may leave out what matched best: the query was cut (past the
+             *     analyzer's 1,024 characters, or past the 256 a substring is looked for by), or
+             *     more matched than are ranked (400 pages or items by their words, four times the
+             *     limit by their letters, taken in no order of relevance).
+             */
             queryCut: boolean;
         };
         /**
@@ -24002,21 +24044,41 @@ export interface components {
         SearchHit: {
             /** @description Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`. */
             cardKey?: string;
-            /** @description The identifier of the board, wiki, diary or course the match is in. */
-            containerId: string;
-            /** @description What its container is: a board, a wiki, a diary or a course. */
-            containerKind: components["schemas"]["ContainerKind"];
-            /** @description The title of the board, wiki, diary or course the match is in; empty if untitled. */
-            containerTitle: string;
-            /** @description The identifier of the card, the page, the entry or the unit. */
+            /**
+             * @description The identifier of the board, wiki, diary or course the match is in; absent for a
+             *     paper.
+             */
+            containerId?: string | null;
+            containerKind?: components["schemas"]["ContainerKind"] | null;
+            /**
+             * @description The title of the board, wiki, diary or course the match is in; empty if untitled,
+             *     and for a paper.
+             */
+            containerTitle?: string;
+            /**
+             * @description The name of the file a card, a page, an entry or a unit shows whose name or text
+             *     matched, where its own title and body did not.
+             */
+            file?: string | null;
+            /**
+             * @description The identifier of the card, the page, the entry or the unit; of a paper, its file,
+             *     or its item in its library (`{libraryId}/{itemKey}`) where it has no file.
+             */
             id: string;
             /** @description What it is. */
-            kind: components["schemas"]["SearchKind"];
+            kind: components["schemas"]["HitKind"];
             /**
              * Format: int32
              * @description A card's number on its board, as `Card.number` gives it; absent for a page.
              */
             number?: number | null;
+            /**
+             * Format: int32
+             * @description The page of a paper the match is on, from 1; absent where its title or its
+             *     authors matched, and for what is no paper.
+             */
+            page?: number | null;
+            paper?: components["schemas"]["PaperPlace"] | null;
             /**
              * @description A piece of its body around what matched, in stretches that follow one
              *     another; empty where the body has changed since it was indexed, or has nothing
@@ -46852,6 +46914,8 @@ export interface operations {
                 q?: string;
                 /** @description The kind of thing to find: `card`, `page`, `entry`, `journal_entry`, `unit` or `trip`. Left out, every kind. Anything else is 400. */
                 kind?: string;
+                /** @description Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries, journal entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else. */
+                scope?: string;
                 /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
                 limit?: number;
             };

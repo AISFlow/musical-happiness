@@ -1,10 +1,9 @@
 /**
- * The search of what cards say, on the real server through the tests' fake
- * search server (`tools/live-server.ts`, nine ports up), which finds by the
- * letters: a card is found by a word of its body and opened from the
- * dialog; another person's private board and a card template are not found;
- * a page of a wiki is found by a word of its body and opened over its wiki; a search
- * server that is down is said so, and searched again once it is up.
+ * The search of what cards say, on the real server, which searches its database: a
+ * card is found by a word of its body and opened from the dialog; another person's
+ * private board and a card template are not found; a page of a wiki is found by a word
+ * of its body and opened over its wiki; a search the server could not answer (503) is
+ * said so, and searched again on the reader's word.
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
@@ -27,17 +26,6 @@ const body = (text: string): object => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 
-/** The fake search server beside the live server of `baseURL`. */
-async function fake(baseURL: string, route: string): Promise<void> {
-  const port = Number(new URL(baseURL).port) + 9;
-  // A closed local port can hang here instead of refusing: never wait long.
-  const answer = await fetch(`http://127.0.0.1:${port}/_fake/${route}`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(5000),
-  });
-  expect(answer.ok, `fake search ${route}`).toBe(true);
-}
-
 /** Makes a card with a body on a board, a template of the board where asked. */
 async function cardWithBody(
   api: APIRequestContext,
@@ -53,7 +41,7 @@ async function cardWithBody(
   return ((await answer.json()) as Schemas['Card']).id;
 }
 
-/** What the server finds for `words`, by identifier: once the cards have reached the index. */
+/** What the server finds for `words`, by identifier. */
 async function foundBy(api: APIRequestContext, workspaceId: string, words: string) {
   const answer = await api.get(`/api/v1/w/${workspaceId}/search`, { params: { q: words } });
   expect(answer.ok(), await answer.text()).toBe(true);
@@ -61,12 +49,6 @@ async function foundBy(api: APIRequestContext, workspaceId: string, words: strin
 }
 
 const dialog = (page: Page) => page.getByTestId('search-dialog');
-
-// The search server is up again after each test, passed or failed: the tests after
-// these share it.
-test.afterEach(async ({ baseURL }) => {
-  await fake(baseURL ?? '', 'up');
-});
 
 test('a card is found by a word of its body and opened; what the reader cannot read is not found', async ({
   page,
@@ -88,8 +70,7 @@ test('a card is found by a word of its body and opened; what the reader cannot r
   const other = await makeBoard(theirs, { title: 'Private notes' });
   const strangers = await cardWithBody(theirs, other, 'Their survey', `Their ${word} too`);
 
-  // Each finds their own card once the server has sent it to the search server,
-  // and neither a template nor what is not theirs.
+  // Each finds their own card, and neither a template nor what is not theirs.
   await expect.poll(() => foundBy(theirs, other.workspaceId, word)).toEqual([strangers]);
   await expect.poll(() => foundBy(api, board.workspaceId, word)).toEqual([card]);
 
@@ -165,7 +146,7 @@ test('a page of a wiki is found by a word of its body and opened over its wiki',
   expect(errors).toEqual([]);
 });
 
-test('a search server that is down is said so, and searched again once it is up', async ({
+test('a search the server could not answer is said so, and searched again', async ({
   page,
   baseURL,
 }) => {
@@ -177,17 +158,30 @@ test('a search server that is down is said so, and searched again once it is up'
   const word = `wallaby${Date.now().toString(36)}`;
   const board = await makeBoard(api, { title: 'Outages' });
   const card = await cardWithBody(api, board, 'Postmortem', `The ${word} incident`);
-  // Sent before the search server goes down: nothing is written while it is.
-  await expect.poll(() => foundBy(api, board.workspaceId, word)).toEqual([card]);
+  expect(await foundBy(api, board.workspaceId, word)).toEqual([card]);
 
   await page.goto('/');
   await signInOnPage(page, owner);
   await page.getByTestId('open-search').click();
-  await fake(base, 'down');
+  // The server's answer to a search the database did not finish in its time.
+  const unavailable = '**/api/v1/w/*/search?*';
+  await page.route(unavailable, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'application/problem+json',
+      body: JSON.stringify({
+        type: '/problems/search-unavailable',
+        title: 'Search unavailable',
+        status: 503,
+        reason: 'search_unavailable',
+        detail: 'the search is not available for now',
+      }),
+    }),
+  );
   await page.getByTestId('search-field').fill(word);
   await expect(dialog(page)).toHaveAttribute('data-status', 'unavailable');
   await expect(dialog(page)).toContainText('Search is not available right now.');
-  await fake(base, 'up');
+  await page.unroute(unavailable);
   await page.getByTestId('search-retry').click();
   await expect(dialog(page)).toHaveAttribute('data-status', 'found');
   await expect(dialog(page).getByRole('option')).toHaveCount(1);

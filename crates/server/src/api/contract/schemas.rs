@@ -173,7 +173,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ),
     ("Readiness", Members::All),
     ("ReadinessCheck", Members::AsWritten),
-    ("SearchHit", Members::AllBut(&["number", "cardKey"])),
+    ("SearchHit", Members::AsWritten),
     ("ServerMetadata", Members::AsWritten),
     ("Automation", Members::AllBut(&["paused"])),
     ("AutomationSettings", Members::All),

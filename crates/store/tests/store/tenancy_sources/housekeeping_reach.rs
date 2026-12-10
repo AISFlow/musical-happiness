@@ -8,12 +8,12 @@ use super::{file_takes, rust_sources};
 /// The files of the server that take the housekeeping's reach (`App::housekeeping`),
 /// which is the system's, behind a name `the_systems_reach_is_asked_for_in_few_places`
 /// does not look for: the jobs the server runs by itself (the start and the schedule
-/// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
-/// tell and the notifications read long ago, the meetings that come up, the reminders
-/// of due dates and the automations they fire, the cards of recurring templates, the
-/// yearly privacy notice as it is swept and as the drain writes it, the removal of the
-/// organizations whose 30 days ran out, the reading of the papers' files, the waitlist's
-/// addresses kept past their time),
+/// in `lib.rs`, the housekeeping, the index job of the search, the list of whom to tell
+/// and the notifications read long ago, the meetings that come up, the reminders of due
+/// dates and the automations they fire, the cards of recurring templates, the yearly
+/// privacy notice as it is swept and as the drain writes it, the removal of the
+/// organizations whose 30 days ran out, the reading of the papers' files, the
+/// waitlist's addresses kept past their time),
 /// the erasing of an account, which is of several organizations, and the operator's
 /// command on the administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
@@ -39,7 +39,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/privacy_notice.rs", 2),
         ("app/webhook_drain.rs", 1),
         ("lib.rs", 8),
-        ("search/upkeep.rs", 3),
+        ("search/index.rs", 1),
     ];
     let server = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

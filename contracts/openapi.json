@@ -5167,7 +5167,7 @@
             "type": "string"
           },
           "searchEnabled": {
-            "description": "Whether what cards and pages say can be searched (`searchWorkspaceContent`):\nalways, on this server. It searches its search server, or its database where none\nis configured; a search server that does not answer, or cannot hold the index,\nanswers each search 503 (`search_unavailable`).",
+            "description": "Whether what cards and pages say can be searched (`searchWorkspaceContent`):\nalways, on this server, which searches its database; a search the database does\nnot finish in its time is answered 503 (`search_unavailable`).",
             "type": "boolean"
           },
           "termsUrl": {
@@ -10717,6 +10717,19 @@
           "green",
           "blue",
           "pink"
+        ],
+        "type": "string"
+      },
+      "HitKind": {
+        "description": "What a hit is: a kind of thing in a container (`SearchKind`), or a paper of the\nlibrary.",
+        "enum": [
+          "card",
+          "page",
+          "entry",
+          "unit",
+          "trip",
+          "journal_entry",
+          "paper"
         ],
         "type": "string"
       },
@@ -17801,6 +17814,40 @@
         ],
         "type": "object"
       },
+      "PaperPlace": {
+        "description": "How the library opens a paper a search found: by its item, where it is one, else by\nits file.",
+        "properties": {
+          "davNodeId": {
+            "description": "The file of the paper.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "description": "The 8-character key of the item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "The library of the item.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Whose library item it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PaperSearchHit": {
         "description": "One ranked search hit from `library_pages` or `library_item_search`.",
         "properties": {
@@ -17877,7 +17924,7 @@
             ]
           },
           "score": {
-            "description": "Fused ranking score (`ts_rank_cd` primary + `pg_trgm` fallback/tie-breaker).",
+            "description": "Fused ranking score (`ts_rank` primary + `pg_trgm` fallback/tie-breaker).",
             "format": "double",
             "type": "number"
           },
@@ -17930,7 +17977,7 @@
             "type": "array"
           },
           "queryCut": {
-            "description": "Whether the query exceeded the analyzer's 1,024-character bound.",
+            "description": "Whether the answer may leave out what matched best: the query was cut (past the\nanalyzer's 1,024 characters, or past the 256 a substring is looked for by), or\nmore matched than are ranked (400 pages or items by their words, four times the\nlimit by their letters, taken in no order of relevance).",
             "type": "boolean"
           }
         },
@@ -20216,11 +20263,6 @@
             "reason": "invitation_mail_limit",
             "title": "Hourly invitation mail limit reached",
             "type": "/problems/invitation-mail-limit"
-          },
-          {
-            "reason": "search_not_configured",
-            "title": "Search not configured",
-            "type": "/problems/search-not-configured"
           },
           {
             "reason": "search_unavailable",
@@ -22755,23 +22797,40 @@
             "type": "string"
           },
           "containerId": {
-            "description": "The identifier of the board, wiki, diary or course the match is in.",
-            "type": "string"
+            "description": "The identifier of the board, wiki, diary or course the match is in; absent for a\npaper.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "containerKind": {
-            "$ref": "#/components/schemas/ContainerKind",
-            "description": "What its container is: a board, a wiki, a diary or a course."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContainerKind",
+                "description": "What its container is: a board, a wiki, a diary or a course; absent for a paper."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "containerTitle": {
-            "description": "The title of the board, wiki, diary or course the match is in; empty if untitled.",
+            "description": "The title of the board, wiki, diary or course the match is in; empty if untitled,\nand for a paper.",
             "type": "string"
           },
+          "file": {
+            "description": "The name of the file a card, a page, an entry or a unit shows whose name or text\nmatched, where its own title and body did not.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
-            "description": "The identifier of the card, the page, the entry or the unit.",
+            "description": "The identifier of the card, the page, the entry or the unit; of a paper, its file,\nor its item in its library (`{libraryId}/{itemKey}`) where it has no file.",
             "type": "string"
           },
           "kind": {
-            "$ref": "#/components/schemas/SearchKind",
+            "$ref": "#/components/schemas/HitKind",
             "description": "What it is."
           },
           "number": {
@@ -22781,6 +22840,26 @@
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "page": {
+            "description": "The page of a paper the match is on, from 1; absent where its title or its\nauthors matched, and for what is no paper.",
+            "format": "int32",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "paper": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PaperPlace",
+                "description": "How the library opens a paper; absent for what is no paper."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "snippet": {
@@ -22796,13 +22875,10 @@
           }
         },
         "required": [
-          "containerId",
-          "containerKind",
-          "containerTitle",
           "id",
           "kind",
-          "snippet",
-          "title"
+          "title",
+          "snippet"
         ],
         "type": "object"
       },
@@ -28956,7 +29032,7 @@
     }
   },
   "info": {
-    "description": "The API of an fvoci server.\n\n## Signing in\n\n`login` answers with a `Set-Cookie` header that carries the session: the cookie `__Host-fvoci_session` where the server is reached over HTTPS, `fvoci_session` over plain HTTP. It is `HttpOnly`, so a page's scripts never see it, and a browser sends it by itself. A client that is no browser may send the cookie's value as `Authorization: Bearer <value>` instead. The operations under `/shared/{containerId}` need no session: they read a shared board with its `readToken`, and look at no session that comes along.\n\n## Personal API tokens\n\nA user makes a personal API token (`createApiToken`) for an agent, which sends it as `Authorization: Bearer fvoci_pat_...`, never in a cookie. A token reaches the workspaces it names, of those its owner works in (no guest's), and the owner's own space if it was given that, but never a diary. It reads (`scope` `read`), or reads and writes the content of cards, pages, units, their comments and files (`write`): an operation says in its description whether a token is taken, and which. Every other operation answers a token with 403 and the reason `token_forbidden_endpoint`, the websocket too: what is of the account, of who is on what, of what is shared, and of an administrator is done by a person. A token that reads only is answered 403 with the reason `token_scope_insufficient` where an operation writes. A token sends at most 120 requests a minute, and the tokens that reach one organization 600 together; past that it is answered 429 with `Retry-After` and the reason `token_rate_limited`. It lasts as long as it was made for (90 days unless asked, at most 365, at most 90 where it reaches an organization that takes only sessions made through its provider), and ends with what ends its owner's sessions: a password changed, set or reset, the identity it was made through unlinked, the provider it was made through changed or removed, the account put out of use. An organization that takes only sessions made through its provider holds to its 90 days a token made before it did: older, the token is answered 401 there with the reason `token_expired_for_organization`.\n\nAn agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), which takes a token and nothing else: its tools read and write as the operations above do, for the same token, with the same limits and refusals, and a token that reads only is told of no tool that writes.\n\n## Requests that change something\n\nEvery request whose method is not `GET`, `HEAD` or `OPTIONS` needs the header `X-Requested-With: XMLHttpRequest`, unless it has a bearer token, and is refused with 403 and the reason `csrf` without it. If it has an `Origin` header, the origin must be the server's own (or one the server was configured to accept); otherwise it is refused with 403 and the reason `foreign_origin`.\n\nA page should make these requests with `fetch` in its default mode, `cors`. The server sends its pages with `Referrer-Policy: no-referrer`, and under that policy a browser writes `Origin: null` on a changing request of any other mode (`same-origin`, `no-cors`, or a form the browser posts itself), which is refused as a foreign origin.\n\n## Answers\n\nAn operation answers 200 with a body, 201 with what it made, or 204 with no body. Every other status comes with a `Problem`, the problem details of RFC 9457, as `application/problem+json`: `type` names the kind of the problem and is the same for every problem of the kind, `title` is its name, `status` repeats the status and `detail` says what went wrong this time. `type` is `/problems/<name>` under the path the server is served at, the address of a page of text about the kind; `/problems` lists them, and so does `x-problem-types` of the schema `Problem`, as they are on a server at the root of its host (a server under a path has that path before each). `reason` tells apart causes a client must tell apart; a problem with a `reason` has the `type` of that name, written with hyphens, and any other the `type` of its status. `errors` lists what of the request was refused, each by a JSON Pointer into the body (`pointer`), the name of a parameter of the query or the path (`parameter`), or the name of a header (`header`). `limit` is the limit that was exceeded: bytes for a body that was too large (413), a count for too many of something. `instance` is the request, `urn:uuid:` and its `requestId`. A session that is missing or over is 401. What the user may not see is 404, as if it were not there; what they may see but not do is 403. A path that is no operation is 404 too, and a method an operation's path does not have is 405.\n\nA request without a session whose JSON body has more than 64 KiB is 413 before it is 401. A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` in bytes.\n\nAny request may be answered 503 with the reason `database_busy`: the database did not take one of its statements in time (another write held the file, or no connection to it was to be had). That statement did nothing and may be taken a moment later. A request of one step may be sent again as it is; of one of several (`tusPatch`, `importArchive`) what was done before stays done, and sent again it is answered as its operation says.\n\nThe identifiers of users, workspaces, boards, blocks and categories are UUIDs, written lower-case with hyphens; a client takes every identifier as an opaque string. A `fileId` is no UUID: it is an unguessable name that ends in the file's extension. Times are milliseconds since the Unix epoch.\n\n## Lists\n\nEvery list comes in an order, and the description of each operation says which. Where it says nothing else, the order is that of creation, oldest first, and by identifier among what was created in the same millisecond.\n\n## Cards of a board\n\nA board has at most 10000 cards that are no templates, sub-cards among them; those in the trash are not counted. Every write that would add one more (`createCard`, a template made a card, `duplicateCard`, the next card of a completed card that repeats, `batchRestoreCards`, `importArchive`) is refused with 400, the reason `too_many_cards` and the `limit`; a template is not counted. The board's manual order is the cards' own: each card has its place (`order`), which the server gives it (last, for a new card), and which only `moveViewCards`, `duplicateCard` and `revertCards` change. Cards are listed in it by `order` and identifier, and those without one after them, oldest first.\n\n## The user's own space\n\nEvery account has a space of its own from the moment it is made, however it was made: an organization of the `kind` `personal` with the account as its only member and one workspace, which `getMyWorkspaces` lists with that `kind`. Its workspace is a workspace like another to the operations under `/w/{workspaceId}`: boards, wikis, files, search, the trash, export and import, and sharing by a public link (`setPublicLink`) work in it as anywhere. It has no name (a client calls it by the reader's language) and takes none.\n\nWhat it has not is other people, and anybody to administer it. Its identifier is 404 for every operation under `/org/{orgId}` (the organization and its settings, its members, its workspaces, joining one as an administrator, its audit log, its provider of sign-ins), for its owner as for anybody else, and no answer of those operations names it. Under its workspace these are 404, as for a workspace that is not there: `createInvitation`, `getInvitations`, `revokeInvitation`, `emailInvitation`, `setGuestInvitations`, `setWorkspaceRole`, `removeWorkspaceMember`, the operations on teams (`/w/{workspaceId}/teams` and what is under it) and on the teams of a board or a wiki (`/w/{workspaceId}/containers/{containerId}/teams`). It has no login page (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is moved to or from another organization but by export and import, and no reference reaches into it from outside or out of it. What changes in it is told to nobody else: it has no webhook endpoint (`createWebhook` is 404 for it, as `OrgAdmin` is), and it is in no audit log anybody but its owner reads.\n\nAn account that was made by a sign-in through an organization's provider has no password (`hasPassword` of `getMe`), and until it has one its space is reached by any session of the account. It is given one by `setPassword`, so that its person reaches the space when they are no longer in that organization. Once the account has a password, the space takes only sessions that have shown it: one made with it (`login`), and one made through a provider that gave it since (`confirmPassword`). A provider is an organization's, and whoever holds it could make a session of the account. To a session made through a provider that has not given the password, the routes under the space's `/w/{workspaceId}` then answer 401 with the reason `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without what is in it, and the websocket follows nothing of it for such a session (`contracts/websocket.md`). The session stays and opens what it opened of the organizations.\n\nThere are two ways in from there. `confirmPassword` keeps the session: it gives the password once, and from then until it ends the session opens the space beside what it opened before, so that somebody whose organization takes only sessions made through its provider (`sso_required`) goes between that organization and the space without signing in again. Signing in with the password (`login`) opens the space too, in a new session, which such an organization then asks to sign in through its provider again. What a session confirmed opens the account's own space and nothing else: not what is another account's, and nothing of an organization that takes only sessions made through a provider other than the session's own. It goes with the session: a change of the password (`changePassword`, a reset, the operator's) ends the account's other sessions, as it always did, and what they confirmed with them. What is shared from the space by a public link is read without a session, and is not closed so.\n\nIt goes with its account: `getAccountDeletion` names it among `organizations` always, and while the account waits to be deleted it is closed with the account: what is shared from it by a public link answers 404 as a link that is not there, and answers again if the deletion is cancelled.\n\n## Bodies edited together\n\nWhile people edit a card's body together the server holds it as a Y document. What it refuses of an editor has the reason `update_refused`, `update_out_of_step`, `update_too_large`, `document_too_large` or `table_too_large` (`table_too_large` also comes from writing a body whole over HTTP when a table has more than 200 rows or more than 20 columns); `too_many_documents` and `document_unavailable` say that it cannot take the document for now. A write of a card's whole body here (a patch of the card or of blocks, a card stored again) first writes to the card what its editors typed: a `readAt` from before that is refused with 409, and if it cannot be written the write is refused with `document_unavailable`. The editors themselves speak to the server over the websocket, whose messages name the same reasons (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and `too_many_frames` come only there. The page of each kind says when it comes. `search_not_configured` comes from none of these operations: only from the reindex of the administration socket, on a server configured without a search server (a search there searches its database).\n\n## Request bodies\n\nA request schema lists the members a request is for. A member that is not required may be left out. `null` is a value only of a member whose schema allows it, and is then none; `null` for any other member is refused with 400, as a value of another type is. A member the schema marks as required is one the request cannot do without; where the server takes a missing one as empty instead of refusing the request, the result is that of the empty value (a login without a password is a failed login). A body with members the schema does not list is mostly not refused for them. The exceptions: `patchUserSettings`, `patchMe` and `createSubscription` refuse every member they do not know, `createBoard` and `createCategory` refuse an `id`, and `setPublicLink` refuses a `token`.",
+    "description": "The API of an fvoci server.\n\n## Signing in\n\n`login` answers with a `Set-Cookie` header that carries the session: the cookie `__Host-fvoci_session` where the server is reached over HTTPS, `fvoci_session` over plain HTTP. It is `HttpOnly`, so a page's scripts never see it, and a browser sends it by itself. A client that is no browser may send the cookie's value as `Authorization: Bearer <value>` instead. The operations under `/shared/{containerId}` need no session: they read a shared board with its `readToken`, and look at no session that comes along.\n\n## Personal API tokens\n\nA user makes a personal API token (`createApiToken`) for an agent, which sends it as `Authorization: Bearer fvoci_pat_...`, never in a cookie. A token reaches the workspaces it names, of those its owner works in (no guest's), and the owner's own space if it was given that, but never a diary. It reads (`scope` `read`), or reads and writes the content of cards, pages, units, their comments and files (`write`): an operation says in its description whether a token is taken, and which. Every other operation answers a token with 403 and the reason `token_forbidden_endpoint`, the websocket too: what is of the account, of who is on what, of what is shared, and of an administrator is done by a person. A token that reads only is answered 403 with the reason `token_scope_insufficient` where an operation writes. A token sends at most 120 requests a minute, and the tokens that reach one organization 600 together; past that it is answered 429 with `Retry-After` and the reason `token_rate_limited`. It lasts as long as it was made for (90 days unless asked, at most 365, at most 90 where it reaches an organization that takes only sessions made through its provider), and ends with what ends its owner's sessions: a password changed, set or reset, the identity it was made through unlinked, the provider it was made through changed or removed, the account put out of use. An organization that takes only sessions made through its provider holds to its 90 days a token made before it did: older, the token is answered 401 there with the reason `token_expired_for_organization`.\n\nAn agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), which takes a token and nothing else: its tools read and write as the operations above do, for the same token, with the same limits and refusals, and a token that reads only is told of no tool that writes.\n\n## Requests that change something\n\nEvery request whose method is not `GET`, `HEAD` or `OPTIONS` needs the header `X-Requested-With: XMLHttpRequest`, unless it has a bearer token, and is refused with 403 and the reason `csrf` without it. If it has an `Origin` header, the origin must be the server's own (or one the server was configured to accept); otherwise it is refused with 403 and the reason `foreign_origin`.\n\nA page should make these requests with `fetch` in its default mode, `cors`. The server sends its pages with `Referrer-Policy: no-referrer`, and under that policy a browser writes `Origin: null` on a changing request of any other mode (`same-origin`, `no-cors`, or a form the browser posts itself), which is refused as a foreign origin.\n\n## Answers\n\nAn operation answers 200 with a body, 201 with what it made, or 204 with no body. Every other status comes with a `Problem`, the problem details of RFC 9457, as `application/problem+json`: `type` names the kind of the problem and is the same for every problem of the kind, `title` is its name, `status` repeats the status and `detail` says what went wrong this time. `type` is `/problems/<name>` under the path the server is served at, the address of a page of text about the kind; `/problems` lists them, and so does `x-problem-types` of the schema `Problem`, as they are on a server at the root of its host (a server under a path has that path before each). `reason` tells apart causes a client must tell apart; a problem with a `reason` has the `type` of that name, written with hyphens, and any other the `type` of its status. `errors` lists what of the request was refused, each by a JSON Pointer into the body (`pointer`), the name of a parameter of the query or the path (`parameter`), or the name of a header (`header`). `limit` is the limit that was exceeded: bytes for a body that was too large (413), a count for too many of something. `instance` is the request, `urn:uuid:` and its `requestId`. A session that is missing or over is 401. What the user may not see is 404, as if it were not there; what they may see but not do is 403. A path that is no operation is 404 too, and a method an operation's path does not have is 405.\n\nA request without a session whose JSON body has more than 64 KiB is 413 before it is 401. A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` in bytes.\n\nAny request may be answered 503 with the reason `database_busy`: the database did not take one of its statements in time (another write held the file, or no connection to it was to be had). That statement did nothing and may be taken a moment later. A request of one step may be sent again as it is; of one of several (`tusPatch`, `importArchive`) what was done before stays done, and sent again it is answered as its operation says.\n\nThe identifiers of users, workspaces, boards, blocks and categories are UUIDs, written lower-case with hyphens; a client takes every identifier as an opaque string. A `fileId` is no UUID: it is an unguessable name that ends in the file's extension. Times are milliseconds since the Unix epoch.\n\n## Lists\n\nEvery list comes in an order, and the description of each operation says which. Where it says nothing else, the order is that of creation, oldest first, and by identifier among what was created in the same millisecond.\n\n## Cards of a board\n\nA board has at most 10000 cards that are no templates, sub-cards among them; those in the trash are not counted. Every write that would add one more (`createCard`, a template made a card, `duplicateCard`, the next card of a completed card that repeats, `batchRestoreCards`, `importArchive`) is refused with 400, the reason `too_many_cards` and the `limit`; a template is not counted. The board's manual order is the cards' own: each card has its place (`order`), which the server gives it (last, for a new card), and which only `moveViewCards`, `duplicateCard` and `revertCards` change. Cards are listed in it by `order` and identifier, and those without one after them, oldest first.\n\n## The user's own space\n\nEvery account has a space of its own from the moment it is made, however it was made: an organization of the `kind` `personal` with the account as its only member and one workspace, which `getMyWorkspaces` lists with that `kind`. Its workspace is a workspace like another to the operations under `/w/{workspaceId}`: boards, wikis, files, search, the trash, export and import, and sharing by a public link (`setPublicLink`) work in it as anywhere. It has no name (a client calls it by the reader's language) and takes none.\n\nWhat it has not is other people, and anybody to administer it. Its identifier is 404 for every operation under `/org/{orgId}` (the organization and its settings, its members, its workspaces, joining one as an administrator, its audit log, its provider of sign-ins), for its owner as for anybody else, and no answer of those operations names it. Under its workspace these are 404, as for a workspace that is not there: `createInvitation`, `getInvitations`, `revokeInvitation`, `emailInvitation`, `setGuestInvitations`, `setWorkspaceRole`, `removeWorkspaceMember`, the operations on teams (`/w/{workspaceId}/teams` and what is under it) and on the teams of a board or a wiki (`/w/{workspaceId}/containers/{containerId}/teams`). It has no login page (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is moved to or from another organization but by export and import, and no reference reaches into it from outside or out of it. What changes in it is told to nobody else: it has no webhook endpoint (`createWebhook` is 404 for it, as `OrgAdmin` is), and it is in no audit log anybody but its owner reads.\n\nAn account that was made by a sign-in through an organization's provider has no password (`hasPassword` of `getMe`), and until it has one its space is reached by any session of the account. It is given one by `setPassword`, so that its person reaches the space when they are no longer in that organization. Once the account has a password, the space takes only sessions that have shown it: one made with it (`login`), and one made through a provider that gave it since (`confirmPassword`). A provider is an organization's, and whoever holds it could make a session of the account. To a session made through a provider that has not given the password, the routes under the space's `/w/{workspaceId}` then answer 401 with the reason `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without what is in it, and the websocket follows nothing of it for such a session (`contracts/websocket.md`). The session stays and opens what it opened of the organizations.\n\nThere are two ways in from there. `confirmPassword` keeps the session: it gives the password once, and from then until it ends the session opens the space beside what it opened before, so that somebody whose organization takes only sessions made through its provider (`sso_required`) goes between that organization and the space without signing in again. Signing in with the password (`login`) opens the space too, in a new session, which such an organization then asks to sign in through its provider again. What a session confirmed opens the account's own space and nothing else: not what is another account's, and nothing of an organization that takes only sessions made through a provider other than the session's own. It goes with the session: a change of the password (`changePassword`, a reset, the operator's) ends the account's other sessions, as it always did, and what they confirmed with them. What is shared from the space by a public link is read without a session, and is not closed so.\n\nIt goes with its account: `getAccountDeletion` names it among `organizations` always, and while the account waits to be deleted it is closed with the account: what is shared from it by a public link answers 404 as a link that is not there, and answers again if the deletion is cancelled.\n\n## Bodies edited together\n\nWhile people edit a card's body together the server holds it as a Y document. What it refuses of an editor has the reason `update_refused`, `update_out_of_step`, `update_too_large`, `document_too_large` or `table_too_large` (`table_too_large` also comes from writing a body whole over HTTP when a table has more than 200 rows or more than 20 columns); `too_many_documents` and `document_unavailable` say that it cannot take the document for now. A write of a card's whole body here (a patch of the card or of blocks, a card stored again) first writes to the card what its editors typed: a `readAt` from before that is refused with 409, and if it cannot be written the write is refused with `document_unavailable`. The editors themselves speak to the server over the websocket, whose messages name the same reasons (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and `too_many_frames` come only there. The page of each kind says when it comes.\n\n## Request bodies\n\nA request schema lists the members a request is for. A member that is not required may be left out. `null` is a value only of a member whose schema allows it, and is then none; `null` for any other member is refused with 400, as a value of another type is. A member the schema marks as required is one the request cannot do without; where the server takes a missing one as empty instead of refusing the request, the result is that of the empty value (a login without a password is a failed login). A body with members the schema does not list is mostly not refused for them. The exceptions: `patchUserSettings`, `patchMe` and `createSubscription` refuse every member they do not know, `createBoard` and `createCategory` refuse an `id`, and `setPublicLink` refuses a `token`.",
     "license": {
       "identifier": "MIT",
       "name": "MIT"
@@ -58432,7 +58508,7 @@
     },
     "/api/v1/w/{workspaceId}/library/search": {
       "get": {
-        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 `ts_rank_cd` with `pg_trgm` fallback, returning page numbers and\noriginal NFC snippets mapped by character offsets.",
+        "description": "Searches Korean and multilingual page-level text and bibliographic metadata using\nPostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at\nmost 32 lexemes of the query, taken in no order of relevance) with `pg_trgm` fallback\n(for three letters or digits in a row), returning page numbers and original NFC\nsnippets mapped by character offsets. Where more matched than are ranked, or the\nquery was cut, `queryCut` says so. A search is one of the caller's allowance of\nsearches (429, `Retry-After`, once it is spent), takes one of the turns of the\nserver's searches of the database, and is answered within three seconds or not at all\n(503 with the reason `search_unavailable`), its waits for a turn and a connection\nincluded.",
         "operationId": "searchLibraryPapers",
         "parameters": [
           {
@@ -60638,7 +60714,7 @@
     },
     "/api/v1/w/{workspaceId}/search": {
       "get": {
-        "description": "The cards of the boards, the pages of the wikis and the units of the courses of the\nworkspace that the user has a role on, their own or a team's, the pages of its open\nwikis and the units of its open courses for who works there (an open board they have\nnot joined is not searched), and, in the workspace of the user's own space, the\nentries of its diaries, whose title and body together hold every word of `q`. When\n`q` is `#` followed only by ASCII digits (such as `#12`, or `#00012` normalized to\n`12`) and `kind` is omitted or `card`, it matches non-template cards across every\nreadable board of the workspace whose `number` equals that positive integer; any\nother text (including non-digits mixed in) or other `kind` runs ordinary word search. The\ntitle of an entry is its day (`2026-11-21`). Chapters, comments, property values and\nattached files are not searched, and neither are templates. How words match depends\non the server: with a search server, Korean is matched by its words, whatever\nparticles and endings they carry, and a compound by its parts too (\"환불 규정\" finds\n\"환불규정을\"); without one, each word (what is between white space) is in the title\nor the body as it is written there, ASCII letters in either case (\"환불\" finds\n\"환불규정을\", \"배포하다\" does not find \"배포합니다\"). Each hit is the card, the page,\nthe entry or the unit as it is now: its `kind`, its `title`, the container it is in\n(`containerId`, `containerKind`, and `containerTitle`, by which a client tells their\naddresses and names apart),\nand `snippet`, a piece of its body in stretches of plain text, those that matched\nmarked; the snippet is empty for a body that changed a moment ago, or has nothing to\nshow. The best match first (without a search server: those whose title holds every\nword, then the most recently changed). Nothing says how many match in all: fewer than\n`limit` means that no more of what the user reads matches (for a user with a role on\nmore containers than a search names, 1,000 with a search server and 10,000 without:\namong the 10,000 best matches of the workspace).\n\nA `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1\nto 50 are 400; a `q` that is empty finds nothing. A user who searches more often\nthan the server lets one is told to wait (429, `Retry-After`). While the search\nserver does not answer, where it cannot hold its index, or where a search takes more\nthan three seconds, the answer is 503 with the reason `search_unavailable`: nothing\nelse of the server waits for it, and the database does not stand in for a search\nserver.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The cards of the boards, the pages of the wikis and the units of the courses of the\nworkspace that the user has a role on, their own or a team's, the pages of its open\nwikis and the units of its open courses for who works there (an open board they have\nnot joined is not searched), and, in the workspace of the user's own space, the\nentries of its diaries, whose title and body, or one file they show, hold every word\nof `q`. When `q` is `#` followed only by ASCII digits (such as `#12`, or `#00012`\nnormalized to `12`) and `kind` is omitted or `card`, it matches non-template cards\nacross every readable board of the workspace whose `number` equals that positive\ninteger; any other text (including non-digits mixed in) or other `kind` runs ordinary\nword search. The title of an entry is its day (`2026-11-21`). Chapters, comments and\nproperty values are not searched, and neither are templates; the names and the\nextracted text of the files a card or a page shows are searched with it. The words\nare read as the index read the text: Korean by its morphemes, whatever particles and\nendings they carry, and a compound by its parts too (\"환불 규정\" finds \"환불규정을\",\n\"배포하다\" finds \"배포합니다\"), other scripts by their words in either case. Where that\nfinds fewer than `limit`, a `q` of three characters or more is also looked for by its\nletters: a part of a word in a title or a body, and a file's name by a part or a\ntypo. A file's text is found once the server analyzed it, within seconds of its\nupload. Each hit is the card, the page, the entry or the unit as it is now: its\n`kind`, its `title`, the container it is in (`containerId`, `containerKind`, and\n`containerTitle`, by which a client tells their addresses and names apart), and\n`snippet`, a piece of its body in stretches of plain text, those that matched marked;\nthe snippet is empty for a body that has nothing to show; where it is a file the\nblock shows that matched and not its own text, `file` names that file. The best match\nfirst: the words in the title above those in the body, and both above a file's, then\nthe most recently changed. Nothing says how many match in all: fewer than `limit`\nmeans that no more of what the user reads matches among the 400 that match first.\n\n`scope` says where to look: everywhere (`all`), the boards' cards, the wikis' pages,\nthe papers, or the blocks by the files they show alone (`files`). The papers are\nthose `searchLibraryPapers` finds for the user, each once, at the page that matched\nbest: `kind` `paper`, no container, `page`, `paper` (how the library opens it) and a\nsnippet of that page. They are looked at for a session of one who works in the\nworkspace: for a guest or a personal API token, the papers find nothing. Where both\nare looked at, the cards and pages and the papers are one list, ranked by their\nplaces in their own lists (reciprocal rank fusion, k = 60): the first of each come\nfirst, and the search is one of the user's allowance, under one time.\n\nA `q` of more than 200 characters, a `kind` that is none, a `scope` that is none or\nthat holds no such `kind`, and a `limit` outside 1 to 50 are 400; a `q` that is empty\nfinds nothing. A user who searches more often\nthan the server lets one is told to wait (429, `Retry-After`). Where a search takes\nmore than three seconds, the database stops it and the answer is 503 with the reason\n`search_unavailable`, whether the cards and pages or the papers were late: nothing\nelse of the server waits for it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "searchWorkspaceContent",
         "parameters": [
           {
@@ -60663,6 +60739,15 @@
             "description": "The kind of thing to find: `card`, `page`, `entry`, `journal_entry`, `unit` or `trip`. Left out, every kind. Anything else is 400.",
             "in": "query",
             "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries, journal entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else.",
+            "in": "query",
+            "name": "scope",
             "required": false,
             "schema": {
               "type": "string"
@@ -60704,7 +60789,7 @@
             "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
           }
         },
-        "summary": "Search what the cards, pages, entries and units of a workspace say",
+        "summary": "Search what the cards, pages, entries and units of a workspace say, and its papers",
         "tags": [
           "workspaces"
         ],

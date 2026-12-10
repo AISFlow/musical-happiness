@@ -78,11 +78,13 @@ type Function = (String, Option<Vec<String>>, bool, Vec<String>);
 /// other role has `EXECUTE`.
 #[tokio::test]
 async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
-    const PAPER_SEARCH_HELPERS: [&str; 4] = [
+    const SEARCH_HELPERS: [&str; 6] = [
         "paper_search_items_fts",
         "paper_search_items_trgm",
         "paper_search_pages_fts",
         "paper_search_pages_trgm",
+        "workspace_search_fts",
+        "workspace_search_trgm",
     ];
     let test = common::setup().await;
     let mut conn = common::connect_past_the_store(&test.database_connection()).await;
@@ -124,8 +126,8 @@ async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
             !callers.iter().any(|r| r == "PUBLIC"),
             "{name}: must never grant EXECUTE to PUBLIC, got {callers:?}"
         );
-        if PAPER_SEARCH_HELPERS.contains(&name.as_str()) {
-            assert!(definer, "{name}: paper search helper runs SECURITY DEFINER");
+        if SEARCH_HELPERS.contains(&name.as_str()) {
+            assert!(definer, "{name}: a search helper runs SECURITY DEFINER");
             assert_eq!(
                 callers,
                 vec![app_role.clone()],
@@ -142,8 +144,8 @@ async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
     }
     assert_eq!(
         seen_helpers.len(),
-        PAPER_SEARCH_HELPERS.len(),
-        "expected all four paper search helpers in catalog, saw {seen_helpers:?}"
+        SEARCH_HELPERS.len(),
+        "expected every search helper in the catalog, saw {seen_helpers:?}"
     );
     test.teardown().await;
 }
@@ -240,14 +242,13 @@ async fn every_organizations_table_holds_what_it_writes_to_what_it_reads() {
 /// mail providers' events, and the sessions),
 /// paired with whether they also keep a tenth of each page (`fillfactor = 90`) for HOT
 /// updates (`sessions`, whose `last_used_at` is updated in place).
-const CHURNED: [(&str, bool); 8] = [
+const CHURNED: [(&str, bool); 7] = [
     ("body_updates", false),
     ("library_ingest_jobs", false),
     ("loose_objects", false),
     ("mail_events", false),
     ("mail_outbox", false),
     ("notification_outbox", false),
-    ("search_outbox", false),
     ("sessions", true),
 ];
 

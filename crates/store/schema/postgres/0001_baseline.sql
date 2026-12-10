@@ -32,6 +32,11 @@ SELECT set_config('fvoci.system', 'on', true);
 SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS btree_gin;
+-- pgvector, which the images of every major carry (`pgvector/pgvector`): a stock
+-- `postgres` image has no `vector`, and the schema is refused there at once rather than
+-- run without it. It is no trusted extension: an owner of the tables that is no
+-- superuser needs it made first by the database's administrator.
+CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE FUNCTION audit_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
@@ -1860,7 +1865,10 @@ CREATE TABLE files (
     search_text text NOT NULL DEFAULT '',
     search_text_extracted boolean NOT NULL DEFAULT false,
     search_text_truncated boolean NOT NULL DEFAULT false,
+    search_vector tsvector,
+    analyzer_version integer NOT NULL DEFAULT 0,
     CONSTRAINT files_pkey PRIMARY KEY (id),
+    CONSTRAINT files_analyzer_version_check CHECK (analyzer_version >= 0),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
     CONSTRAINT files_container_org_fkey
         FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
@@ -1868,6 +1876,12 @@ CREATE TABLE files (
 CREATE INDEX files_created_by_idx ON files (created_by);
 CREATE INDEX files_path_idx ON files (path);
 CREATE INDEX files_unreferenced_at_idx ON files (unreferenced_at);
+-- The workspace search (Wave 26A): the analyzed name and text, the name's trigrams for a
+-- typo or a part of it, and the files the index job is still to analyze (version 0,
+-- or an older analyzer's).
+CREATE INDEX files_search_vector_gin_idx ON files USING gin (org_id, search_vector);
+CREATE INDEX files_original_name_trgm_gin_idx ON files USING gin (org_id, original_name gin_trgm_ops);
+CREATE INDEX files_analyzer_version_idx ON files (analyzer_version, org_id, id);
 ALTER TABLE files ENABLE ROW LEVEL SECURITY;
 ALTER TABLE files FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_templates ON files FOR SELECT USING (
@@ -2353,33 +2367,6 @@ CREATE INDEX reactions_user_id_idx ON reactions (user_id);
 ALTER TABLE reactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reactions FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON reactions USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE search_index_state (
-    id smallint NOT NULL,
-    name text NOT NULL,
-    uuid text NOT NULL,
-    version bigint NOT NULL,
-    CONSTRAINT search_index_state_pkey PRIMARY KEY (id),
-    CONSTRAINT search_index_state_id_check CHECK (id = 1)
-);
-
-CREATE TABLE search_outbox (
-    scope text NOT NULL,
-    id uuid NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    seq bigint NOT NULL,
-    due_at timestamptz NOT NULL,
-    attempts bigint NOT NULL DEFAULT 0,
-    CONSTRAINT search_outbox_pkey PRIMARY KEY (org_id, scope, id),
-    CONSTRAINT search_outbox_scope_check CHECK (scope IN ('block', 'container'))
-) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
--- In the order the drain reads, as `notification_outbox_due_at_idx` is.
-CREATE INDEX search_outbox_due_at_idx ON search_outbox (due_at, scope, id);
-ALTER TABLE search_outbox ENABLE ROW LEVEL SECURITY;
-ALTER TABLE search_outbox FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON search_outbox USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -5126,11 +5113,33 @@ CREATE POLICY org_wall ON library_item_search USING (
 -- visibility and limits inside the function so PG17-19 executes a composite GIN
 -- `Bitmap Index Scan` scoped strictly to the active organization without materializing
 -- unbounded `content_text`.
+--
+-- Every helper is bounded before it ranks (#220, R2-F8): the rows that match and that
+-- the caller may see are taken off the index up to a fixed number (400 for the analyzed
+-- vectors, four times the limit for trigrams), in the order the index gives them, and
+-- only those are ranked. One more is taken to tell whether more matched: then each row
+-- says so (`cut`), and the search answers that it was cut, since the best of what
+-- matched may be among those not ranked. Ranking every match would read every one, the
+-- cost the bound is there to stop. `ts_rank` weighs them against `p_rank_tsquery`, at
+-- most 32 lexemes of the query any of which may match
+-- (`fvoci_analyzer::Query::rank_tsquery`), never `ts_rank_cd` and never the whole
+-- query: at the analyzer's 1,024-character bound against a text written to match,
+-- `ts_rank` of the whole query took 0.65 s a row and `ts_rank_cd` 70 s. The trigram
+-- helpers look for nothing without three letters or digits in a row: the index has no
+-- trigram for fewer (`...`, `a.b`), and pg_trgm would read every row of the
+-- organization's index instead.
+--
+-- The pages' helpers look each matching page's node up from the page (`LATERAL`,
+-- `OFFSET 0`): the pages come off their index first and stop at the bound, whatever
+-- the planner thinks of the nodes a caller may see. It took them for few and started
+-- from them, and a query that matched none of their pages read every one (10,000
+-- papers of 20 pages: 87 ms by words, 200 ms by letters).
 CREATE FUNCTION paper_search_pages_fts(
     p_caller_id uuid,
     p_workspace_id uuid,
     p_scope text,
     p_tsquery tsquery,
+    p_rank_tsquery tsquery,
     p_trgm_query text,
     p_limit integer
 ) RETURNS TABLE (
@@ -5147,7 +5156,8 @@ CREATE FUNCTION paper_search_pages_fts(
     citekey text,
     page_number bigint,
     content_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -5158,21 +5168,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_tsquery IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_tsquery IS NULL OR p_rank_tsquery IS NULL
+       OR p_scope NOT IN ('all', 'mine', 'shared') THEN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT
-            p.org_id,
-            p.dav_node_id,
-            p.page_number,
-            ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', p.search_vector, p_tsquery, 32)::double precision AS fts_rank
-        FROM library_pages AS p
-        WHERE p.org_id = v_org
-          AND p.search_vector @@ p_tsquery
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             p.org_id,
             p.dav_node_id,
@@ -5188,12 +5189,17 @@ BEGIN
             li.year::bigint AS year,
             li.doi,
             li.venue,
-            li.citekey,
-            p.fts_rank
-        FROM matched AS p
-        JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
+            li.citekey
+        FROM library_pages AS p
+        JOIN LATERAL (
+            SELECT * FROM dav_nodes AS d
+            WHERE d.org_id = p.org_id AND d.id = p.dav_node_id
+            OFFSET 0
+        ) AS n ON true
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE n.deleted_at IS NULL
+        WHERE p.org_id = v_org
+          AND p.search_vector @@ p_tsquery
+          AND n.deleted_at IS NULL
           AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
@@ -5242,31 +5248,41 @@ BEGIN
                   OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
               ))
           )
-        ORDER BY fts_rank DESC, p.page_number ASC
+        LIMIT 401
+    ),
+    ranked AS (
+        SELECT
+            c.*,
+            ts_rank('{0.1, 0.2, 0.4, 1.0}', p.search_vector, p_rank_tsquery, 32)::double precision AS fts_rank
+        FROM (SELECT * FROM candidates LIMIT 400) AS c
+        JOIN library_pages AS p
+          ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
+        ORDER BY fts_rank DESC, c.page_number ASC
         LIMIT v_lim * 4
     )
     SELECT
-        c.owner_id,
-        c.library_id,
-        c.item_key,
-        c.dav_node_id,
-        c.visibility,
-        c.title,
-        c.authors,
-        c.year,
-        c.doi,
-        c.venue,
-        c.citekey,
-        c.page_number::bigint,
+        r.owner_id,
+        r.library_id,
+        r.item_key,
+        r.dav_node_id,
+        r.visibility,
+        r.title,
+        r.authors,
+        r.year,
+        r.doi,
+        r.venue,
+        r.citekey,
+        r.page_number::bigint,
         p.content_text,
-        (1.0 + c.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score
-    FROM candidates AS c
+        (1.0 + r.fts_rank + 0.05 * word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision) AS score,
+        (SELECT count(*) > 400 FROM candidates) AS cut
+    FROM ranked AS r
     JOIN library_pages AS p
-      ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
-    ORDER BY score DESC, c.page_number ASC
+      ON p.org_id = r.org_id AND p.dav_node_id = r.dav_node_id AND p.page_number = r.page_number
+    ORDER BY score DESC, r.page_number ASC
     LIMIT v_lim;
 END $$;
-REVOKE ALL ON FUNCTION paper_search_pages_fts(uuid, uuid, text, tsquery, text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION paper_search_pages_fts(uuid, uuid, text, tsquery, tsquery, text, integer) FROM PUBLIC;
 
 CREATE FUNCTION paper_search_pages_trgm(
     p_caller_id uuid,
@@ -5289,7 +5305,8 @@ CREATE FUNCTION paper_search_pages_trgm(
     citekey text,
     page_number bigint,
     content_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -5300,17 +5317,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared')
+       OR p_trgm_query IS NULL OR p_trgm_query !~ '[[:alnum:]]{3}' THEN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT p.org_id, p.dav_node_id, p.page_number
-        FROM library_pages AS p
-        WHERE p.org_id = v_org
-          AND p.content_text ILIKE p_like_pattern
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             p.org_id,
             p.dav_node_id,
@@ -5327,10 +5339,16 @@ BEGIN
             li.doi,
             li.venue,
             li.citekey
-        FROM matched AS p
-        JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id
+        FROM library_pages AS p
+        JOIN LATERAL (
+            SELECT * FROM dav_nodes AS d
+            WHERE d.org_id = p.org_id AND d.id = p.dav_node_id
+            OFFSET 0
+        ) AS n ON true
         LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
-        WHERE n.deleted_at IS NULL
+        WHERE p.org_id = v_org
+          AND p.content_text ILIKE p_like_pattern
+          AND n.deleted_at IS NULL
           AND NOT n.is_metadata_hidden
           AND n.kind = 'resource'
           AND (
@@ -5379,7 +5397,7 @@ BEGIN
                   OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
               ))
           )
-        LIMIT v_lim * 4
+        LIMIT v_lim * 4 + 1
     )
     SELECT
         c.owner_id,
@@ -5395,8 +5413,9 @@ BEGIN
         c.citekey,
         c.page_number::bigint,
         p.content_text,
-        (0.25 * GREATEST(word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision, 0.01)) AS score
-    FROM candidates AS c
+        (0.25 * GREATEST(word_similarity(p_trgm_query, left(p.content_text, 4096))::double precision, 0.01)) AS score,
+        (SELECT count(*) > v_lim * 4 FROM candidates) AS cut
+    FROM (SELECT * FROM candidates LIMIT v_lim * 4) AS c
     JOIN library_pages AS p
       ON p.org_id = c.org_id AND p.dav_node_id = c.dav_node_id AND p.page_number = c.page_number
     ORDER BY score DESC, c.page_number ASC
@@ -5409,6 +5428,7 @@ CREATE FUNCTION paper_search_items_fts(
     p_workspace_id uuid,
     p_scope text,
     p_tsquery tsquery,
+    p_rank_tsquery tsquery,
     p_trgm_query text,
     p_limit integer
 ) RETURNS TABLE (
@@ -5425,7 +5445,8 @@ CREATE FUNCTION paper_search_items_fts(
     citekey text,
     page_number bigint,
     search_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -5436,22 +5457,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_tsquery IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_tsquery IS NULL OR p_rank_tsquery IS NULL
+       OR p_scope NOT IN ('all', 'mine', 'shared') THEN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT
-            s.org_id,
-            s.owner_id,
-            s.library_id,
-            s.item_key,
-            ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_tsquery, 32)::double precision AS fts_rank
-        FROM library_item_search AS s
-        WHERE s.org_id = v_org
-          AND s.search_vector @@ p_tsquery
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             s.org_id,
             li.owner_id,
@@ -5465,13 +5476,14 @@ BEGIN
             li.doi,
             li.venue,
             li.citekey,
-            li.updated_at,
-            s.fts_rank
-        FROM matched AS s
+            li.updated_at
+        FROM library_item_search AS s
         JOIN library_items AS li
           ON li.org_id = s.org_id AND li.owner_id = s.owner_id
          AND li.library_id = s.library_id AND li.item_key = s.item_key
-        WHERE (
+        WHERE s.org_id = v_org
+          AND s.search_vector @@ p_tsquery
+          AND (
               (p_scope = 'all' AND (
                   (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
                   OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
@@ -5483,32 +5495,43 @@ BEGIN
                   AND li.visibility = 'workspace'
                   AND li.workspace_id = p_workspace_id)
           )
-        ORDER BY fts_rank DESC, li.updated_at DESC
+        LIMIT 401
+    ),
+    ranked AS (
+        SELECT
+            c.*,
+            ts_rank('{0.1, 0.2, 0.4, 1.0}', s.search_vector, p_rank_tsquery, 32)::double precision AS fts_rank
+        FROM (SELECT * FROM candidates LIMIT 400) AS c
+        JOIN library_item_search AS s
+          ON s.org_id = c.org_id AND s.owner_id = c.owner_id
+         AND s.library_id = c.library_id AND s.item_key = c.item_key
+        ORDER BY fts_rank DESC, c.updated_at DESC
         LIMIT v_lim * 4
     )
     SELECT
-        c.owner_id,
-        c.library_id,
-        c.item_key,
-        c.dav_node_id,
-        c.visibility,
-        c.title,
-        c.authors,
-        c.year,
-        c.doi,
-        c.venue,
-        c.citekey,
+        r.owner_id,
+        r.library_id,
+        r.item_key,
+        r.dav_node_id,
+        r.visibility,
+        r.title,
+        r.authors,
+        r.year,
+        r.doi,
+        r.venue,
+        r.citekey,
         NULL::bigint,
         s.search_text,
-        (1.0 + 1.15 * c.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score
-    FROM candidates AS c
+        (1.0 + 1.15 * r.fts_rank + 0.05 * word_similarity(p_trgm_query, s.search_text)::double precision) AS score,
+        (SELECT count(*) > 400 FROM candidates) AS cut
+    FROM ranked AS r
     JOIN library_item_search AS s
-      ON s.org_id = c.org_id AND s.owner_id = c.owner_id
-     AND s.library_id = c.library_id AND s.item_key = c.item_key
-    ORDER BY score DESC, c.updated_at DESC
+      ON s.org_id = r.org_id AND s.owner_id = r.owner_id
+     AND s.library_id = r.library_id AND s.item_key = r.item_key
+    ORDER BY score DESC, r.updated_at DESC
     LIMIT v_lim;
 END $$;
-REVOKE ALL ON FUNCTION paper_search_items_fts(uuid, uuid, text, tsquery, text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION paper_search_items_fts(uuid, uuid, text, tsquery, tsquery, text, integer) FROM PUBLIC;
 
 CREATE FUNCTION paper_search_items_trgm(
     p_caller_id uuid,
@@ -5531,7 +5554,8 @@ CREATE FUNCTION paper_search_items_trgm(
     citekey text,
     page_number bigint,
     search_text text,
-    score double precision
+    score double precision,
+    cut boolean
 )
     LANGUAGE plpgsql
     STABLE
@@ -5542,17 +5566,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
 BEGIN
-    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared') THEN
+    IF v_org IS NULL OR p_like_pattern IS NULL OR p_scope NOT IN ('all', 'mine', 'shared')
+       OR p_trgm_query IS NULL OR p_trgm_query !~ '[[:alnum:]]{3}' THEN
         RETURN;
     END IF;
     RETURN QUERY
-    WITH matched AS MATERIALIZED (
-        SELECT s.org_id, s.owner_id, s.library_id, s.item_key
-        FROM library_item_search AS s
-        WHERE s.org_id = v_org
-          AND s.search_text ILIKE p_like_pattern
-    ),
-    candidates AS (
+    WITH candidates AS MATERIALIZED (
         SELECT
             s.org_id,
             li.owner_id,
@@ -5567,11 +5586,13 @@ BEGIN
             li.venue,
             li.citekey,
             li.updated_at
-        FROM matched AS s
+        FROM library_item_search AS s
         JOIN library_items AS li
           ON li.org_id = s.org_id AND li.owner_id = s.owner_id
          AND li.library_id = s.library_id AND li.item_key = s.item_key
-        WHERE (
+        WHERE s.org_id = v_org
+          AND s.search_text ILIKE p_like_pattern
+          AND (
               (p_scope = 'all' AND (
                   (li.owner_id = p_caller_id AND (li.visibility = 'owner' OR li.workspace_id = p_workspace_id))
                   OR (li.visibility = 'workspace' AND li.workspace_id = p_workspace_id)
@@ -5583,7 +5604,7 @@ BEGIN
                   AND li.visibility = 'workspace'
                   AND li.workspace_id = p_workspace_id)
           )
-        LIMIT v_lim * 4
+        LIMIT v_lim * 4 + 1
     )
     SELECT
         c.owner_id,
@@ -5599,8 +5620,9 @@ BEGIN
         c.citekey,
         NULL::bigint,
         s.search_text,
-        (0.25 * GREATEST(word_similarity(p_trgm_query, s.search_text)::double precision, 0.01)) AS score
-    FROM candidates AS c
+        (0.25 * GREATEST(word_similarity(p_trgm_query, s.search_text)::double precision, 0.01)) AS score,
+        (SELECT count(*) > v_lim * 4 FROM candidates) AS cut
+    FROM (SELECT * FROM candidates LIMIT v_lim * 4) AS c
     JOIN library_item_search AS s
       ON s.org_id = c.org_id AND s.owner_id = c.owner_id
      AND s.library_id = c.library_id AND s.item_key = c.item_key
@@ -5629,7 +5651,7 @@ BEGIN
         WHERE r.rolname = 'fvoci' AND r.rolname <> current_user
     LOOP
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_fts(uuid, uuid, text, tsquery, text, integer) TO %s',
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_pages_fts(uuid, uuid, text, tsquery, tsquery, text, integer) TO %s',
             current_schema(), grantee
         );
         EXECUTE format(
@@ -5637,11 +5659,277 @@ BEGIN
             current_schema(), grantee
         );
         EXECUTE format(
-            'GRANT EXECUTE ON FUNCTION %I.paper_search_items_fts(uuid, uuid, text, tsquery, text, integer) TO %s',
+            'GRANT EXECUTE ON FUNCTION %I.paper_search_items_fts(uuid, uuid, text, tsquery, tsquery, text, integer) TO %s',
             current_schema(), grantee
         );
         EXECUTE format(
             'GRANT EXECUTE ON FUNCTION %I.paper_search_items_trgm(uuid, uuid, text, text, text, integer) TO %s',
+            current_schema(), grantee
+        );
+    END LOOP;
+END $$;
+
+-- ============================================================================
+-- Wave 26A: the workspace search on PostgreSQL 18 (no search server)
+-- ============================================================================
+
+-- The analyzed text of each block a workspace search finds: the cards, pages, diary
+-- entries and course units that are no template (`search_docs::select_documents`
+-- says which). A write of a block writes its row in the same transaction
+-- (`search_index`): analyzed there while the transaction's budget for it lasts, and
+-- otherwise with an empty vector and version 0, which the server's index job analyzes
+-- within seconds, as it does every row of an older analyzer. `title` and `body` are
+-- the text as written, the body cut at 64 KiB: what the substring search reads. A
+-- block that goes (the trash, or for good) takes its row with it.
+CREATE TABLE search_blocks (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    block_id uuid NOT NULL,
+    title text NOT NULL,
+    body text NOT NULL,
+    search_vector tsvector NOT NULL,
+    analyzer_version integer NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT search_blocks_pkey PRIMARY KEY (org_id, block_id),
+    CONSTRAINT search_blocks_analyzer_version_check CHECK (analyzer_version >= 0),
+    CONSTRAINT search_blocks_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT search_blocks_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX search_blocks_vector_gin_idx ON search_blocks USING gin (org_id, search_vector);
+CREATE INDEX search_blocks_title_trgm_gin_idx ON search_blocks USING gin (org_id, title gin_trgm_ops);
+CREATE INDEX search_blocks_body_trgm_gin_idx ON search_blocks USING gin (org_id, body gin_trgm_ops);
+CREATE INDEX search_blocks_analyzer_version_idx ON search_blocks (analyzer_version, org_id, block_id);
+ALTER TABLE search_blocks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE search_blocks FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON search_blocks USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A file whose name or text changes is to be analyzed again: the index job reads the
+-- files of version 0 (`search_index::drain_files`). Its own write changes neither.
+CREATE FUNCTION files_search_is_stale() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    NEW.analyzer_version := 0;
+    NEW.search_vector := NULL;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION files_search_is_stale() FROM PUBLIC;
+CREATE TRIGGER files_search_is_stale
+    BEFORE UPDATE OF search_text, original_name ON files
+    FOR EACH ROW
+    WHEN (OLD.search_text IS DISTINCT FROM NEW.search_text
+          OR OLD.original_name IS DISTINCT FROM NEW.original_name)
+    EXECUTE FUNCTION files_search_is_stale();
+
+-- The two searches of a workspace, as 25B's paper helpers are: `SECURITY DEFINER`,
+-- the organization bound fail-closed from `fvoci.org`, so that the GIN indexes are
+-- used (under the wall `@@` and `ILIKE` are no index conditions: they are not
+-- leakproof). Each is bounded before it ranks (#220, R2-F8): the rows that match and
+-- that the asker's containers, kinds and the exclusions of templates and trips let
+-- through are taken off the index, at most 400 of the blocks' own text and 400 of the
+-- files they show, in no order; only those are ranked, by `ts_rank` against at most 32
+-- lexemes (`fvoci_analyzer::Query::rank_tsquery`), the title above the body and the
+-- files below both. `p_own` false looks at the files alone (the scope `files`). Each
+-- block found comes with the name of the best file of it that matched where its own
+-- text did not (`file_name`, NULL where it did). What the server asks for it checks
+-- again, one by one, against what the reader reads. A plan is made for each call
+-- (`plan_cache_mode`): how many rows a query matches is what decides the plan, and a
+-- generic plan knows no query.
+CREATE FUNCTION workspace_search_fts(
+    p_workspace_id uuid,
+    p_containers uuid[],
+    p_types text[],
+    p_own boolean,
+    p_tsquery tsquery,
+    p_rank_tsquery tsquery,
+    p_limit integer
+) RETURNS TABLE (block_id uuid, score double precision, file_name text)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    SET plan_cache_mode = force_custom_plan
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 400);
+BEGIN
+    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
+       OR p_tsquery IS NULL OR p_rank_tsquery IS NULL THEN
+        RETURN;
+    END IF;
+    RETURN QUERY
+    WITH own AS MATERIALIZED (
+        SELECT s.block_id AS id, b.updated_at, s.search_vector AS v
+        FROM search_blocks AS s
+        JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id
+        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+        WHERE p_own
+          AND s.org_id = v_org
+          AND s.search_vector @@ p_tsquery
+          AND c.workspace_id = p_workspace_id
+          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+          AND b.type = ANY (p_types)
+          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+        LIMIT 400
+    ),
+    shown AS MATERIALIZED (
+        SELECT b.id, b.updated_at, f.search_vector AS v, f.original_name AS file_name
+        FROM files AS f
+        JOIN file_refs AS r
+          ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+        JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
+        JOIN blocks AS b
+          ON b.org_id = holder.org_id AND b.container_id = holder.container_id
+         AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
+        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+        WHERE f.org_id = v_org
+          AND f.search_vector @@ p_tsquery
+          AND r.in_block
+          AND c.workspace_id = p_workspace_id
+          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+          AND b.type = ANY (p_types)
+          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+        LIMIT 400
+    ),
+    ranked AS (
+        SELECT o.id, o.updated_at,
+               ts_rank('{0.1, 0.2, 0.4, 1.0}', o.v, p_rank_tsquery, 32)::double precision AS rank,
+               NULL::text AS file_name
+        FROM own AS o
+        UNION ALL
+        SELECT h.id, h.updated_at,
+               0.5 * ts_rank('{0.1, 0.2, 0.4, 1.0}', h.v, p_rank_tsquery, 32)::double precision,
+               h.file_name
+        FROM shown AS h
+    )
+    SELECT r.id, max(r.rank),
+           CASE WHEN bool_or(r.file_name IS NULL) THEN NULL
+                ELSE (array_agg(r.file_name ORDER BY r.rank DESC, r.file_name))[1] END
+    FROM ranked AS r
+    GROUP BY r.id
+    ORDER BY max(r.rank) DESC, max(r.updated_at) DESC, r.id
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION workspace_search_fts(uuid, uuid[], text[], boolean, tsquery, tsquery, integer) FROM PUBLIC;
+
+-- What the analysis does not find: a part of a word (`port` of `report`) in a title or
+-- a body, and a file's name by a part or a typo (`quartely` for `quarterly.pdf`), by
+-- trigrams. At least three letters or digits in a row, of the first 256 characters:
+-- fewer make no trigram (`...`, `a.b`), and the index would be read whole. Bounded as
+-- `workspace_search_fts` is, a title above a body and a name below both, and `p_own`
+-- and `file_name` the same.
+CREATE FUNCTION workspace_search_trgm(
+    p_workspace_id uuid,
+    p_containers uuid[],
+    p_types text[],
+    p_own boolean,
+    p_text text,
+    p_limit integer
+) RETURNS TABLE (block_id uuid, score double precision, file_name text)
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    SET plan_cache_mode = force_custom_plan
+    SET pg_trgm.word_similarity_threshold = 0.5
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+    v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 400);
+    v_text text := lower(btrim(left(COALESCE(p_text, ''), 256)));
+    v_like text;
+BEGIN
+    IF v_org IS NULL OR p_workspace_id IS NULL OR p_types IS NULL OR p_own IS NULL
+       OR v_text !~ '[[:alnum:]]{3}' THEN
+        RETURN;
+    END IF;
+    v_like := '%' || replace(replace(replace(v_text, '\', '\\'), '%', '\%'), '_', '\_') || '%';
+    RETURN QUERY
+    WITH own AS MATERIALIZED (
+        SELECT s.block_id AS id, b.updated_at,
+               CASE WHEN s.title ILIKE v_like THEN 1.0 ELSE 0.4 END::double precision AS rank
+        FROM search_blocks AS s
+        JOIN blocks AS b ON b.org_id = s.org_id AND b.id = s.block_id
+        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+        WHERE p_own
+          AND s.org_id = v_org
+          AND (s.title ILIKE v_like OR s.body ILIKE v_like)
+          AND c.workspace_id = p_workspace_id
+          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+          AND b.type = ANY (p_types)
+          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+        LIMIT 400
+    ),
+    named AS MATERIALIZED (
+        SELECT b.id, b.updated_at,
+               (0.3 * word_similarity(v_text, lower(f.original_name)))::double precision AS rank,
+               f.original_name AS file_name
+        FROM files AS f
+        JOIN file_refs AS r
+          ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+        JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
+        JOIN blocks AS b
+          ON b.org_id = holder.org_id AND b.container_id = holder.container_id
+         AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
+        JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id
+        WHERE f.org_id = v_org
+          AND (f.original_name ILIKE v_like OR v_text <% f.original_name)
+          AND r.in_block
+          AND c.workspace_id = p_workspace_id
+          AND (p_containers IS NULL OR b.container_id = ANY (p_containers))
+          AND b.type = ANY (p_types)
+          AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+          AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+        LIMIT 400
+    ),
+    ranked AS (
+        SELECT o.id, o.updated_at, o.rank, NULL::text AS file_name FROM own AS o
+        UNION ALL
+        SELECT n.id, n.updated_at, n.rank, n.file_name FROM named AS n
+    )
+    SELECT r.id, max(r.rank),
+           CASE WHEN bool_or(r.file_name IS NULL) THEN NULL
+                ELSE (array_agg(r.file_name ORDER BY r.rank DESC, r.file_name))[1] END
+    FROM ranked AS r
+    GROUP BY r.id
+    ORDER BY max(r.rank) DESC, max(r.updated_at) DESC, r.id
+    LIMIT v_lim;
+END $$;
+REVOKE ALL ON FUNCTION workspace_search_trgm(uuid, uuid[], text[], boolean, text, integer) FROM PUBLIC;
+
+-- EXECUTE on the two helpers only to the server role(s) that read `search_blocks`
+-- (and `fvoci` if there is one), never to PUBLIC, as for the paper helpers.
+DO $$
+DECLARE
+    tbl regclass := to_regclass(format('%I.search_blocks', current_schema()));
+    grantee text;
+BEGIN
+    FOR grantee IN
+        SELECT DISTINCT quote_ident(r.rolname)
+        FROM pg_class AS c
+        CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+        JOIN pg_roles AS r ON r.oid = a.grantee
+        WHERE c.oid = tbl AND a.grantee <> c.relowner AND a.grantee <> 0
+          AND a.privilege_type = 'SELECT'
+        UNION
+        SELECT quote_ident(r.rolname)
+        FROM pg_roles AS r
+        WHERE r.rolname = 'fvoci' AND r.rolname <> current_user
+    LOOP
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.workspace_search_fts(uuid, uuid[], text[], boolean, tsquery, tsquery, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.workspace_search_trgm(uuid, uuid[], text[], boolean, text, integer) TO %s',
             current_schema(), grantee
         );
     END LOOP;

@@ -1,6 +1,6 @@
-//! `cargo xtask docker`: builds the two images of `docker/`, and the server's once more
-//! from a source older than the build cache, which must still be what is built. Then it
-//! starts them with `docker/compose.yaml` as an installation would, and tries them from
+//! `cargo xtask docker`: builds the server's image of `docker/`, and once more from a
+//! source older than the build cache, which must still be what is built. Then it starts
+//! it with `docker/compose.yaml` as an installation would, and tries them from
 //! outside: ping names the commit, sign up, a board, a card, words in its body, and a
 //! search that finds them; a reset link mailed by each provider's settings to a fake
 //! provider, and no start with `email_verification` and no mail. Then it looks at what
@@ -46,8 +46,8 @@ pub(crate) use images::print_push_plan;
 /// and taken down by the next one in the same worktree.
 const PROJECT_PREFIX: &str = "fvoci-smoke";
 
-/// How long the services may take to become healthy, in seconds: the search server's
-/// first start makes its certificates and its security index.
+/// How long the services may take to become healthy, in seconds: PostgreSQL's first start
+/// makes its cluster, and the migration then makes the schema.
 const WAIT_SECONDS: &str = "300";
 
 /// How long `docker compose down` gives each container to stop, in seconds: the server
@@ -644,7 +644,6 @@ struct Secrets {
     postgres: String,
     database: String,
     secret_key: String,
-    search: String,
     metrics: String,
 }
 
@@ -654,7 +653,6 @@ impl Secrets {
             postgres: hex(&random::<24>()?),
             database: hex(&random::<24>()?),
             secret_key: base64(&random::<32>()?),
-            search: hex(&random::<24>()?),
             metrics: hex(&random::<32>()?),
         })
     }
@@ -664,7 +662,6 @@ impl Secrets {
             self.postgres.clone(),
             self.database.clone(),
             self.secret_key.clone(),
-            self.search.clone(),
             self.metrics.clone(),
         ]
     }
@@ -672,19 +669,13 @@ impl Secrets {
     /// The `.env` of the trial, as an operator writes it from `.env.example`.
     fn env_file(&self, images: &images::Names, port: u16) -> String {
         format!(
-            "FVOCI_IMAGE={}\nFVOCI_SEARCH_IMAGE={}\nFVOCI_HOST_PORT={port}\n\
+            "FVOCI_IMAGE={}\nFVOCI_HOST_PORT={port}\n\
              FVOCI_SERVER_URL=http://localhost:{port}\nFVOCI_ORG_CREATION=open\n\
              POSTGRES_PASSWORD={}\nFVOCI_DB_PASSWORD={}\nFVOCI_SECRET_KEY={}\n\
-             FVOCI_SEARCH_PASSWORD={}\nFVOCI_METRICS_TOKEN={}\n\
+             FVOCI_METRICS_TOKEN={}\n\
              FVOCI_S3_ACCESS_KEY_ID=\nFVOCI_S3_SECRET_ACCESS_KEY=\nFVOCI_SMTP_PASSWORD=\n\
              FVOCI_ANTHROPIC_API_KEY=\n",
-            images.server.local,
-            images.search.local,
-            self.postgres,
-            self.database,
-            self.secret_key,
-            self.search,
-            self.metrics
+            images.server.local, self.postgres, self.database, self.secret_key, self.metrics
         )
     }
 }

@@ -489,13 +489,13 @@ fn affects_visibility(text: &str) -> bool {
         || sql_writes::written(text) == Written::Unknown
 }
 
-/// The lists a write keeps of what to do later: whom to tell, what to index again, who
-/// watches what, what to post to the webhooks. None of them lets anybody see anything,
-/// though the statements that fill them join the boards, the workspaces and the
-/// organizations to find whose rows they note.
+/// The lists a write keeps of what to do later or beside the blocks: whom to tell, what
+/// the search finds, who watches what, what to post to the webhooks. None of them lets
+/// anybody see anything, though the statements that fill them join the boards, the
+/// workspaces and the organizations to find whose rows they note.
 const NOTED_FOR_LATER: [&str; 4] = [
     "notification_outbox",
-    "search_outbox",
+    "search_blocks",
     "subscriptions",
     "webhook_deliveries",
 ];

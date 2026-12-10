@@ -8,7 +8,6 @@ use fvoci_model::{
 use super::block_moves::put_blocks_in_trash;
 use super::stored::{KnownUsers, StoredFiles, StoredPlace};
 use super::{container_not_in_trash, from_json, take_blocks_out_of_trash};
-use crate::block_derived;
 use crate::blocks;
 use crate::category_containers::{self, ContainerPlace};
 use crate::containers;
@@ -75,7 +74,6 @@ pub(crate) async fn delete_container(
     crate::board_templates::keep_with_trashed(scope, container_id).await?;
 
     crate::container_team_trash::keep(scope, container_id).await?;
-    block_derived::container_trashed(scope, container_id).await?;
 
     // The blocks first: a board does not go while it has any. With the board go its
     // memberships, its sharing, its file records and where users filed it (kept above).

@@ -1,4 +1,5 @@
-//! Attachment `search_text`, `file_refs.in_block` GC/search, and version outbox tests.
+//! Attachment `search_text`, `file_refs.in_block` GC/search, and the files' analysis by
+//! the index job once a version changes their text.
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
@@ -7,8 +8,8 @@ use fvoci_model::{
     DuplicateAs, FileRecord, JsonMap, new_id,
 };
 use fvoci_store::{
-    CopyChanges, CopyTitles, RestoredCopy, SearchDocument, SearchTarget, Store, Tenant, TextFound,
-    TextSearch, VersionAdded, VersionRestored, VersionSearchText,
+    CopyChanges, CopyTitles, RestoredCopy, SearchDocument, Store, Tenant, TextFound, TextSearch,
+    VersionAdded, VersionRestored, VersionSearchText,
 };
 use serde_json::json;
 
@@ -16,7 +17,6 @@ use crate::common;
 
 const EMPTY_IDS: [String; 0] = [];
 const EMPTY_DOCS: [SearchDocument; 0] = [];
-const EMPTY_CHANGES: [(SearchTarget, String); 0] = [];
 
 fn file_body(text: &str, file_ids: &[&str]) -> Body {
     let mut content = vec![json!({
@@ -34,7 +34,7 @@ fn file_body(text: &str, file_ids: &[&str]) -> Body {
         .expect("non-empty body")
 }
 
-fn plain_body(text: &str) -> Body {
+pub(crate) fn plain_body(text: &str) -> Body {
     Body::parse(json!({
         "type": "doc",
         "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
@@ -43,7 +43,7 @@ fn plain_body(text: &str) -> Body {
     .expect("non-empty body")
 }
 
-async fn save_doc_file(
+pub(crate) async fn save_doc_file(
     store: &Store,
     org_id: &str,
     container_id: &str,
@@ -72,7 +72,7 @@ async fn save_doc_file(
     record
 }
 
-async fn insert_card_with_files(
+pub(crate) async fn insert_card_with_files(
     store: &Store,
     board_id: &str,
     user_id: &str,
@@ -126,25 +126,27 @@ async fn run_text_search_in(
     containers: Option<&[String]>,
     words: &[&str],
 ) -> Vec<String> {
-    let owned: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
-    let begun = AtomicBool::new(false);
+    index(store).await;
+    let typed = words.join(" ");
+    let query = fvoci_analyzer::analyze_query(&typed);
     let found = store
         .search_text(
             &TextSearch {
                 workspace_id,
                 containers,
                 kind: None,
-                words: &owned,
-                begun: &begun,
+                own: true,
+                query: query.as_ref(),
+                typed: &typed,
+                begun: &AtomicBool::new(false),
             },
-            0,
             50,
             Instant::now() + Duration::from_secs(10),
         )
         .await
         .expect("search_text succeeds");
     match found {
-        TextFound::Ids(ids) => ids,
+        TextFound::Found(hits) => hits.into_iter().map(|hit| hit.id).collect(),
         TextFound::OutOfTime => panic!("search_text timed out"),
     }
 }
@@ -153,24 +155,21 @@ async fn run_text_search(store: &Store, workspace_id: &str, words: &[&str]) -> V
     run_text_search_in(store, workspace_id, None, words).await
 }
 
-async fn settle_outbox(store: &Store) -> Vec<(SearchTarget, String)> {
-    let changes = store
-        .due_search_changes(i64::MAX, 1_000)
-        .await
-        .expect("due changes");
-    let mut listed = Vec::with_capacity(changes.len());
-    for change in changes {
-        listed.push((change.target, change.id.clone()));
-        assert!(
-            store
-                .settle_search_change(&change)
-                .await
-                .expect("settle change"),
-            "change should settle: {change:?}"
-        );
+/// Runs the index job until nothing is stale: the files whose text a version changed,
+/// and the rows a transaction left to it.
+pub(crate) async fn index(store: &Store) {
+    let system = store.system();
+    loop {
+        let mut analyzed = 0;
+        for group in system.stale_search_groups().await.expect("the stale rows") {
+            let batch = system.index_stale(&group, &[]).await.expect("a batch");
+            assert!(batch.failed.is_empty(), "{:?}", batch.failed);
+            analyzed += batch.analyzed;
+        }
+        if analyzed == 0 {
+            break;
+        }
     }
-    listed.sort_by(|a, b| a.1.cmp(&b.1));
-    listed
 }
 
 async fn setup_board_and_files(
@@ -232,14 +231,6 @@ async fn assert_finds_card(store: &Store, workspace_id: &str, words: &[&str], ca
     );
 }
 
-async fn assert_outbox_block(store: &Store, block_id: &str) {
-    assert_eq!(
-        settle_outbox(store).await,
-        [(SearchTarget::Block, block_id.to_owned())],
-        "expected outbox entry for {block_id}"
-    );
-}
-
 async fn promote_version(
     store: &Store,
     org_id: &str,
@@ -273,10 +264,9 @@ async fn promote_version(
 }
 
 #[tokio::test]
-async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_changes() {
+async fn attachment_search_finds_the_files_a_card_shows_and_their_new_versions() {
     let test = common::setup().await;
     let store = &test.store;
-    store.keep_search_outbox();
     let (org_id, user_id, workspace_id, board, hwpx, pdf, side_hwp) =
         setup_board_and_files(store, "attsearch").await;
 
@@ -305,18 +295,17 @@ async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_chan
     assert_finds_card(store, &workspace_id, &["계약특약조항"], &card.id).await;
     assert_finds_card(store, &workspace_id, &["연간예산안"], &card.id).await;
     assert_finds_card(store, &workspace_id, &["별첨초판문구"], &card.id).await;
-    assert_finds_card(
-        store,
-        &workspace_id,
-        &["프로젝트", "계약특약조항"],
-        &card.id,
-    )
-    .await;
-    settle_outbox(store).await;
+    // Every word in the card's own text, or every word in one file it shows: words
+    // split between the two are not found together.
+    assert_eq!(
+        run_text_search(store, &workspace_id, &["프로젝트", "계약특약조항"]).await,
+        EMPTY_IDS
+    );
+    index(store).await;
 
     // New version of body `.hwpx` updates search_text and enqueues referencing card.
     promote_version(store, &org_id, &hwpx, 1, "개정판신규특약", &user_id).await;
-    assert_outbox_block(store, &card.id).await;
+    index(store).await;
     assert_finds_card(store, &workspace_id, &["개정판신규특약"], &card.id).await;
     assert_eq!(
         run_text_search(store, &workspace_id, &["계약특약조항"]).await,
@@ -325,7 +314,7 @@ async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_chan
 
     // New version of child sidebar `.hwp` also enqueues parent card.
     promote_version(store, &org_id, &side_hwp, 1, "별첨개정문구", &user_id).await;
-    assert_outbox_block(store, &card.id).await;
+    index(store).await;
     assert_finds_card(store, &workspace_id, &["별첨개정문구"], &card.id).await;
 
     // Restoring v1 updates search_text and enqueues parent card again.
@@ -352,7 +341,7 @@ async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_chan
         matches!(restored, VersionRestored::Written(_)),
         "{restored:?}"
     );
-    assert_outbox_block(store, &card.id).await;
+    index(store).await;
     assert_finds_card(store, &workspace_id, &["복원된초판특약"], &card.id).await;
 
     test.teardown().await;
@@ -362,7 +351,6 @@ async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_chan
 async fn attachment_in_block_separation_keeps_gc_protection_while_excluding_from_search() {
     let test = common::setup().await;
     let store = &test.store;
-    store.keep_search_outbox();
     let (org_id, user_id, workspace_id, board, hwpx, _, side_hwp) =
         setup_board_and_files(store, "inblock").await;
 
@@ -394,7 +382,7 @@ async fn attachment_in_block_separation_keeps_gc_protection_while_excluding_from
         )
         .await
         .expect("card body cleared");
-    settle_outbox(store).await;
+    index(store).await;
 
     // Removed attachment vanishes from both DB search and SearchDocument while
     // `in_block = false` protects it from GC.
@@ -438,16 +426,19 @@ async fn attachment_in_block_separation_keeps_gc_protection_while_excluding_from
             .is_ok()
     );
 
-    // Updating a history-only (`in_block = false`) file must not enqueue the card.
+    // Updating a history-only (`in_block = false`) file does not bring the card back.
     promote_version(store, &org_id, &hwpx, 1, "과거버전갱신", &user_id).await;
-    assert_eq!(settle_outbox(store).await, EMPTY_CHANGES);
+    assert_eq!(
+        run_text_search(store, &workspace_id, &["과거버전갱신"]).await,
+        EMPTY_IDS
+    );
 
     // Trashing & restoring the child sidebar attachment notifies parent card and updates search.
     store
         .delete_block(&attachment.id, &user_id)
         .await
         .expect("attachment trashed");
-    assert_outbox_block(store, &card.id).await;
+    index(store).await;
     assert_eq!(
         run_text_search(store, &workspace_id, &["별첨초판문구"]).await,
         EMPTY_IDS
@@ -457,7 +448,7 @@ async fn attachment_in_block_separation_keeps_gc_protection_while_excluding_from
         .undelete_block(&attachment.id, &user_id)
         .await
         .expect("attachment restored");
-    assert_outbox_block(store, &card.id).await;
+    index(store).await;
     assert_finds_card(store, &workspace_id, &["별첨초판문구"], &card.id).await;
 
     test.teardown().await;
