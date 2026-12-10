@@ -352,7 +352,15 @@ export class EntryStore {
     this.#bodyUploads.giveUp();
   }
 
-  async #flush(options: { keepalive?: boolean } = {}): Promise<void> {
+  /** The key what is written here is kept under while the server has not read it (`KeptSaves`). */
+  get keptKey(): string | undefined {
+    return this.entry ? `diary:${this.entry.id}` : undefined;
+  }
+
+  /** Writes the draft; `again` when `KeptSaves` sends it again, which tells another refusal. */
+  async #flush(
+    options: { keepalive?: boolean; account?: string; again?: boolean } = {},
+  ): Promise<void> {
     const entry = this.entry;
     const diaries = this.host.workspace.backend.diary;
     const draft = this.draft;
@@ -360,7 +368,13 @@ export class EntryStore {
     this.flushing = true;
     const notes = this.#notes.unanswered() ?? {};
     try {
-      const written = await this.#writeDraft(diaries, entry, { draft, notes }, options);
+      const { keepalive, account } = options;
+      const written = await this.#writeDraft(
+        diaries,
+        entry,
+        { draft, notes },
+        { keepalive, account },
+      );
       if (this.entry?.id !== entry.id) return;
       this.#notes.carried(notes);
       if (this.draft === draft) [this.draft, this.drafting] = [null, false];
@@ -371,16 +385,20 @@ export class EntryStore {
     } catch (error) {
       if (this.entry?.id !== entry.id) return;
       this.unsaved = true;
-      // A large text the server did not read stays here, kept until "Save again"
-      // sends it, while the day still has this entry and the text.
-      const [kept, key] = [this.host.workspace.keptSaves, `diary:${entry.id}`];
-      if (!keepsWhatWasWritten(error)) kept.saved(key);
-      else {
+      // A text the server did not read stays here, kept and sent again by itself while
+      // the day still has this entry and the text (`KeptSaves`): told only once that
+      // stops. A refusal for another reason is told, and takes nothing kept away.
+      if (keepsWhatWasWritten(error)) {
         const there = (): boolean => this.entry?.id === entry.id && this.draft !== null;
-        kept.keep(key, () => this.#flush(), there);
-      }
-      this.host.workspace.report('save', error);
+        this.host.workspace.keptSaves.keep(
+          `diary:${entry.id}`,
+          { again: (account) => this.#flush({ account, again: true }), there },
+          error,
+        );
+      } else if (!options.again) this.host.workspace.report('save', error);
       void this.#notes.send();
+      // Sent again by `KeptSaves`, refused for another reason: its to tell, and to stop.
+      if (options.again && !keepsWhatWasWritten(error)) throw error;
     } finally {
       this.flushing = false;
     }
@@ -390,7 +408,7 @@ export class EntryStore {
     diaries: Diaries,
     entry: DiaryEntryDetail,
     { draft, notes }: { draft: DocNode; notes: Partial<DayNotes> },
-    options: { keepalive?: boolean },
+    options: { keepalive?: boolean; account?: string },
   ): Promise<DiaryEntryDetail> {
     return diaries.patchEntry(
       this.host.diaryId,

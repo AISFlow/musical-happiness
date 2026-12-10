@@ -81,6 +81,7 @@ export class ServerSyncedBlocks implements SyncedBlocks {
     workspaceId: string,
     syncedBlockId: string,
     input: UpdateSyncedBlockInput,
+    account?: string,
   ): Promise<SyncedBlockView> {
     const json: Schemas['UpdateSyncedBlockRequest'] = {
       expectedVersion: input.expectedVersion,
@@ -90,7 +91,13 @@ export class ServerSyncedBlocks implements SyncedBlocks {
     const raw = await this.#http.request<Schemas['SyncedBlockView']>(
       underWorkspace('/synced-blocks/{syncedBlockId}'),
       { workspaceId, syncedBlockId },
-      { method: 'PUT', json },
+      {
+        method: 'PUT',
+        json,
+        // The view keeps a body the server did not read and sends it again itself.
+        resends: false,
+        ...(account === undefined ? {} : { account }),
+      },
     );
     return viewOf(raw);
   }

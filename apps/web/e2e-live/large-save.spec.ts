@@ -4,8 +4,9 @@
  * (an account sends two at once), a card's text value of about 100 KiB (in
  * Hangul, within a card's 64,000 characters) is refused (429
  * `large_bodies_busy`), and refused again as it is sent again while they are
- * held: it stays in its field with nothing told, and is stored once the two are
- * done, as the server and a load show.
+ * held: it stays in its field, marked not saved yet on the card, with nothing
+ * told, and is stored once the two are done, as the server and a load show. It
+ * is sent again as the account it was written by (`X-Fvoci-Account`).
  *
  * A card's values are the web's one write over HTTP whose body passes 64 KiB as
  * people use it; the bodies of cards, pages and diary days go through their
@@ -82,8 +83,11 @@ test('a card’s value past 64 KiB waits for room, kept as written, and is store
   await expect(page.getByTestId('card-dialog')).toBeVisible();
 
   let sent = 0;
+  const accounts: (string | undefined)[] = [];
   page.on('request', (request) => {
-    if (request.method() === 'PATCH' && request.url().endsWith(`/cards/${cardId}`)) sent += 1;
+    if (request.method() !== 'PATCH' || !request.url().endsWith(`/cards/${cardId}`)) return;
+    sent += 1;
+    accounts.push(request.headers()['x-fvoci-account']);
   });
   const cookie = (await page.context().cookies())
     .map((each) => `${each.name}=${each.value}`)
@@ -115,16 +119,22 @@ test('a card’s value past 64 KiB waits for room, kept as written, and is store
     await page.keyboard.press('Enter');
     const answer = await refused;
     expect(((await answer.json()) as { reason?: string }).reason).toBe('large_bodies_busy');
-    // Sent again, and refused again, while the two are held: still as written, nothing told.
+    // Sent again, and refused again, while the two are held: still as written, marked, nothing
+    // told.
     await expect.poll(() => sent, { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
     await expect(property(page, 'Note').locator('input')).toHaveValue(text);
+    await expect(page.getByTestId('kept-mark')).toBeVisible();
     await expect(page.locator('[data-problem]')).toHaveCount(0);
     expect(await note()).toBeUndefined();
 
     for (const socket of held) socket.destroy();
     await expect.poll(note, { timeout: 120_000 }).toBe(text);
     await expect(property(page, 'Note').locator('input')).toHaveValue(text);
+    await expect(page.getByTestId('kept-mark')).toHaveCount(0);
     await expect(page.locator('[data-problem]')).toHaveCount(0);
+    // The first send names no account; each sent again names the one it was written by.
+    const me = ((await (await api.get('/api/v1/users/me')).json()) as Schemas['Me']).id;
+    expect([accounts[0], new Set(accounts.slice(1))]).toEqual([undefined, new Set([me])]);
     await page.reload();
     await expect(page.getByTestId('card-dialog')).toBeVisible();
     await expect(property(page, 'Note').locator('input')).toHaveValue(

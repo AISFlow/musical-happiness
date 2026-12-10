@@ -20062,6 +20062,11 @@
             "type": "/problems/request-too-slow"
           },
           {
+            "reason": "another_account",
+            "title": "Signed in as another account",
+            "type": "/problems/another-account"
+          },
+          {
             "reason": "file_version_stale",
             "title": "The file has a newer version",
             "type": "/problems/file-version-stale"

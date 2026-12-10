@@ -387,6 +387,7 @@
   "app_problem_large_bodies_busy": "아직 저장하지 못했습니다. 쓴 내용은 그대로 있습니다.",
   "app_problem_request_too_slow": "연결이 느려 저장하지 못했습니다. 쓴 내용은 그대로 있습니다. 연결을 확인해 보세요.",
   "app_problem_save_again": "다시 저장",
+  "app_kept_not_saved_yet": "아직 저장하지 못함",
   "app_problem_import_running": "가져오기가 하나 아직 끝나지 않았습니다. 그것이 끝난 뒤 이것을 시작해 보세요.",
   "app_problem_import_later": "지금은 가져오기를 시작하지 못했습니다. 잠시 뒤 다시 해 보세요.",
   "app_problem_export": "아카이브를 만들지 못했습니다.",

@@ -171,13 +171,20 @@ export class ServerDiaries implements Diaries {
     diaryId: string,
     entryId: string,
     patch: EntryPatch,
-    options: { keepalive?: boolean } = {},
+    options: { keepalive?: boolean; account?: string } = {},
   ): Promise<DiaryEntryDetail> {
     return entryDetailOf(
       await this.#request<Schemas['DiaryEntry']>(
         '/diaries/{diaryId}/entries/{entryId}',
         { diaryId, entryId },
-        { method: 'PATCH', json: entryPatchOf(patch), keepalive: options.keepalive },
+        {
+          method: 'PATCH',
+          json: entryPatchOf(patch),
+          keepalive: options.keepalive,
+          // The entry keeps a text the server did not read and sends it again itself.
+          resends: false,
+          ...(options.account === undefined ? {} : { account: options.account }),
+        },
       ),
     );
   }

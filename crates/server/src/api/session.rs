@@ -149,9 +149,10 @@ pub(crate) fn claims_session(app: &App, headers: &HeaderMap) -> bool {
 ///
 /// # Errors
 ///
-/// Returns a 401 if the request carries no token or one that is no session's, 403
-/// (`processing_suspended`) if processing is suspended, and the store's error if the
-/// session cannot be looked up.
+/// Returns a 401 if the request carries no token or one that is no session's, 412
+/// (`another_account`) if it names in `X-Fvoci-Account` a user the session is not of,
+/// 403 (`processing_suspended`) if processing is suspended, and the store's error if
+/// the session cannot be looked up.
 pub(crate) async fn session_of(
     app: &App,
     headers: &HeaderMap,
@@ -187,8 +188,23 @@ async fn raw_session_of(
     {
         renewal.note(token);
     }
-    Ok(authenticated.session)
+    let session = authenticated.session;
+    // A write the page sends again after it was refused names the user it was written
+    // as: sent under another's session, it would be theirs.
+    if headers
+        .get(ACCOUNT_HEADER)
+        .is_some_and(|account| account.as_bytes() != session.user_id.as_bytes())
+    {
+        return Err(
+            AppError::precondition_failed("the request is of another account")
+                .with_reason(Reason::AnotherAccount),
+        );
+    }
+    Ok(session)
 }
+
+/// The header a page sends a write again with: the user it was first sent as.
+const ACCOUNT_HEADER: &str = "x-fvoci-account";
 
 /// Who sends a request to a route that takes what `admits` says: its session, or, where
 /// it takes one, the personal API token in its `Authorization` header. A token in the

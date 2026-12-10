@@ -2,9 +2,12 @@
  * A large write the server did not read, for room (429 `large_bodies_busy`) or
  * pace (408 `request_too_slow`), after it was sent again for a while
  * (`large-bodies.ts`), keeps what the reader wrote where they wrote it: the
- * card's text stays as written, not taken back, and the reader is told it is
- * not saved yet; so do the cards of a change of several at once. A refusal for
- * any other reason still takes the write back.
+ * card's text stays as written, not taken back, and marked not saved yet (the
+ * shell's line tells it once it is no longer sent again by itself); so do the
+ * cards of a change of several at once. A refusal for any other reason still
+ * takes the write back. What is kept is never folded into a later write: that
+ * goes as it was made, and the kept value is sent again by itself, a field a
+ * request, unless a write begun later stored that field.
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -42,13 +45,13 @@ describe('a large write the server did not read', () => {
     [429, 'large_bodies_busy'],
     [408, 'request_too_slow'],
   ] as const) {
-    it(`stays as written, and is told not saved yet (${reason})`, async () => {
+    it(`stays as written, and is marked not saved yet (${reason})`, async () => {
       const { board, backend, workspace, cardId } = await noted();
       vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(new BackendError(status, { reason }));
       await board.setCardProperty(cardId, NOTE, LONG);
       await settle();
       expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
-      expect(workspace.problems.map((problem) => problem.error?.reason)).toEqual([reason]);
+      expect([workspace.keptSaves.keys.has(cardId), workspace.problems]).toEqual([true, []]);
     });
   }
 
@@ -64,9 +67,7 @@ describe('a large write the server did not read', () => {
     await settle();
     expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
     expect(board.card(other.id)?.fields.properties[NOTE]).toBe(LONG);
-    expect(workspace.problems.map((problem) => problem.error?.reason)).toEqual([
-      'large_bodies_busy',
-    ]);
+    expect([...workspace.keptSaves.keys].sort()).toEqual([cardId, other.id].sort());
   });
 
   it('is taken back on the cards of a change of several when refused for another reason', async () => {
@@ -120,9 +121,9 @@ describe('a large write kept unsaved', () => {
     expect(workspace.keptSaves.count).toBe(0);
   });
 
-  it('stays shown over a newer version of its card, and goes with the card’s next write', async () => {
+  it('stays shown, and only it, over a newer version of its card, received or read again', async () => {
     const made = await noted();
-    const { board, backend, workspace, cardId } = made;
+    const { board, backend, cardId } = made;
     vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
     await board.setCardProperty(cardId, NOTE, LONG);
     await settle();
@@ -132,7 +133,44 @@ describe('a large write kept unsaved', () => {
     expect(board.card(cardId)?.title).toBe('Named elsewhere');
     expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
 
+    const another = await board.createCard({ title: 'Another' });
+    if (!another) throw new Error('the card was not made');
+    await settle();
+    const [kept, accepted] = (await backend.cards(board.boardId))
+      .filter((card) => card.id === cardId || card.id === another.id)
+      .sort((a) => (a.id === cardId ? -1 : 1));
+    if (!kept || !accepted) throw new Error('the cards are not stored');
+    board.receiveCards([
+      { ...kept, title: 'Named with another', updatedAt: kept.updatedAt + 2 },
+      { ...accepted, title: 'Another, renamed', updatedAt: accepted.updatedAt + 1 },
+    ]);
+    expect([board.card(cardId)?.title, board.card(cardId)?.fields.properties[NOTE]]).toEqual([
+      'Named with another',
+      LONG,
+    ]);
+
+    await backend.patchCard(board.boardId, cardId, { title: 'Named again' });
+    await board.refresh();
+    await settle();
+    expect(board.card(cardId)?.title).toBe('Named again');
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
+  });
+
+  it('does not go with the card’s next write, which is not held behind it', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+
     await board.setCardTitle(cardId, 'Named here');
+    await settle();
+    const card = (await backend.cards(board.boardId)).find((one) => one.id === cardId);
+    expect([card?.title, card?.fields.properties[NOTE]]).toEqual(['Named here', undefined]);
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
+    expect(workspace.keptSaves.count).toBe(1);
+
+    await workspace.keptSaves.saveAgain();
     await settle();
     expect(await stored(made, cardId)).toBe(LONG);
     expect(workspace.keptSaves.count).toBe(0);
@@ -220,7 +258,7 @@ describe('a large write kept unsaved, and what came after it', () => {
     }
   });
 
-  it('goes with a later change of its card, which undoes as it was made', async () => {
+  it('stays kept through a later change of its card, which undoes as it was made', async () => {
     const made = await noted();
     const { board, backend, workspace, cardId } = made;
     vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
@@ -232,8 +270,109 @@ describe('a large write kept unsaved, and what came after it', () => {
     await workspace.undoLast();
     await settle();
     const card = (await backend.cards(board.boardId)).find((one) => one.id === cardId);
-    expect([card?.title, card?.fields.properties[NOTE]]).toEqual(['Long', LONG]);
+    expect([card?.title, card?.fields.properties[NOTE]]).toEqual(['Long', undefined]);
+    expect([board.card(cardId)?.fields.properties[NOTE], workspace.keptSaves.count]).toEqual([
+      LONG,
+      1,
+    ]);
+  });
+
+  it('gives way to a write of its field begun after it and stored before its refusal', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    const other = await board.createCard({ title: 'Long too' });
+    if (!other) throw new Error('the card was not made');
+    await settle();
+    let refuse = (): void => undefined;
+    vi.spyOn(backend, 'batchPatchCards').mockImplementationOnce(
+      () =>
+        new Promise((_, refused) => {
+          refuse = () => {
+            refused(BUSY());
+          };
+        }),
+    );
+    const several = setCardsProperty(board, [cardId, other.id], NOTE, LONG).catch(() => undefined);
+    await settle();
+    const one = board.setCardProperty(cardId, NOTE, 'short');
+    await settle();
+    refuse();
+    await Promise.all([several, one]);
+    await settle();
+    await workspace.keptSaves.saveAgain();
+    await settle();
+    expect([await stored(made, cardId), await stored(made, other.id)]).toEqual(['short', LONG]);
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe('short');
+  });
+
+  it('is not saved again over a write of its field begun later and still under way', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    const other = await board.createCard({ title: 'Long too' });
+    if (!other) throw new Error('the card was not made');
+    await settle();
+    vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+    const batch = backend.batchPatchCards.bind(backend);
+    let release = (): void => undefined;
+    // The server stores the change of several at once; its answer comes late.
+    const batching = vi
+      .spyOn(backend, 'batchPatchCards')
+      .mockImplementationOnce(async (...args) => {
+        const answer = await batch(...args);
+        return new Promise((resolve) => {
+          release = () => {
+            resolve(answer);
+          };
+        });
+      });
+    const several = setCardsProperty(board, [cardId, other.id], NOTE, 'short');
+    await settle();
+    expect(batching).toHaveBeenCalledTimes(1);
+    const saving = workspace.keptSaves.saveAgain();
+    await settle();
+    release();
+    await Promise.all([several, saving]);
+    await settle();
+    await workspace.keptSaves.saveAgain();
+    await settle();
+    expect(await stored(made, cardId)).toBe('short');
     expect(workspace.keptSaves.count).toBe(0);
+  });
+
+  it('is kept per card and per field when a change of several was refused', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    const other = await board.createCard({ title: 'Long too' });
+    if (!other) throw new Error('the card was not made');
+    await settle();
+    vi.spyOn(backend, 'batchPatchCards').mockRejectedValueOnce(BUSY());
+    await setCardsProperty(board, [cardId, other.id], NOTE, LONG).catch(() => undefined);
+    await settle();
+
+    await board.setCardProperty(cardId, NOTE, 'short');
+    await settle();
+    await workspace.keptSaves.saveAgain();
+    await settle();
+    expect([await stored(made, cardId), await stored(made, other.id)]).toEqual(['short', LONG]);
+    expect(workspace.keptSaves.count).toBe(0);
+  });
+
+  it('stays kept and shown when a later write of its card is refused for another reason', async () => {
+    const { board, backend, workspace, cardId } = await noted();
+    vi.spyOn(backend, 'patchCard')
+      .mockRejectedValueOnce(BUSY())
+      .mockRejectedValueOnce(new BackendError(400, { reason: 'invalid' }));
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+    await board.setCardTitle(cardId, 'Refused').catch(() => undefined);
+    await settle();
+    expect([board.card(cardId)?.title, board.card(cardId)?.fields.properties[NOTE]]).toEqual([
+      'Long',
+      LONG,
+    ]);
+    expect(workspace.keptSaves.count).toBe(1);
   });
 });
 
@@ -270,6 +409,24 @@ describe('a diary day’s large first text kept unsaved', () => {
     await workspace.keptSaves.saveAgain();
     expect([entry.unsaved, entry.draft, workspace.keptSaves.count]).toEqual([false, null, 0]);
     expect(patching).toHaveBeenCalledTimes(2);
+    store.close();
+  });
+
+  it('is told, kept, and no longer sent by itself when sent again and refused for another reason', async () => {
+    const { workspace, backend, store, entry } = await aDay();
+    const invalid = new BackendError(400, { reason: 'invalid' });
+    const patching = vi
+      .spyOn(backend.diary, 'patchEntry')
+      .mockRejectedValueOnce(BUSY())
+      .mockRejectedValueOnce(invalid);
+    entry.closeBody();
+    await vi.waitFor(() => {
+      expect(workspace.keptSaves.count).toBe(1);
+    });
+    await workspace.keptSaves.saveAgain();
+    expect(workspace.problems.map((problem) => problem.error)).toEqual([invalid]);
+    expect([workspace.keptSaves.count, workspace.keptSaves.told]).toEqual([1, BUSY()]);
+    expect([patching.mock.calls.length, entry.unsaved]).toEqual([2, true]);
     store.close();
   });
 

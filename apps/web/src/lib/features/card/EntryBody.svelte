@@ -30,6 +30,7 @@
 
   import { bodyReferences } from './body-references.ts';
   import CardBody from './CardBody.svelte';
+  import KeptMark from './KeptMark.svelte';
   import { entryVersions, keepVersion, type KeepOutcome } from './body-versions.svelte.ts';
   import { editorChunk } from './editor-chunk.svelte.ts';
 
@@ -190,3 +191,4 @@
 {#if entry.unsaved}
   <p class="text-sm text-destructive" role="alert">{m.diary_not_saved({ date: label })}</p>
 {/if}
+<KeptMark keptSaves={entry.host.workspace.keptSaves} keptKey={entry.keptKey} />

@@ -24,7 +24,24 @@ export async function revertCardsForUndo(
     for (const item of batch) {
       if (item.takeBackNext) store.deleting(item.takeBackNext.nextId);
     }
-    const reverted = await backend.revertCards(store.boardId, batch, { quiet: true });
+    // Each card's values set back are a write of it begun now: the reader's later word
+    // over what a card kept unsaved, once stored.
+    const writes = batch.map((item) => {
+      const patch = {
+        ...(item.updatedProperties ? { updatedProperties: item.updatedProperties } : {}),
+        ...(item.deletedProperties ? { deletedProperties: [...item.deletedProperties] } : {}),
+      };
+      return { cardId: item.cardId, patch, order: store.beginCardWrite(item.cardId, patch) };
+    });
+    let reverted: Awaited<ReturnType<typeof backend.revertCards>>;
+    try {
+      reverted = await backend.revertCards(store.boardId, batch, { quiet: true });
+    } catch (error) {
+      for (const write of writes)
+        store.cardRefused(write.cardId, write.patch, write.order, undefined, true);
+      throw error;
+    }
+    for (const write of writes) store.cardStored(write.cardId, write.patch, write.order);
     store.receiveCards(reverted.cards);
     const gone = new Set(reverted.deletedNextIds);
     if (gone.size > 0) store.cards = store.cards.filter((card) => !gone.has(card.id));

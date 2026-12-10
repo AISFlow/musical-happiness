@@ -55,6 +55,12 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
              HTTP/1.1 the connection closes after it. Send it again over a faster or \
              steadier connection."
         }
+        Reason::AnotherAccount => {
+            "Status 412 from any operation a session sends. The request named, in \
+             `X-Fvoci-Account`, the user whose write it sends again, and the session is \
+             another user's: someone else signed in meanwhile. Nothing was done. The page \
+             keeps what was written and sends it no more."
+        }
         Reason::StorageFull => {
             "Status 507. Storing the upload, copy, or archive would take the organization's \
              logical storage past its quota (`limit`, in bytes). Delete unused files or purge \

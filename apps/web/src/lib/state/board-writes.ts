@@ -18,11 +18,12 @@
  */
 import type { BlockPatch, Container, ContainerPatch, BoardView } from '../logic/wire.ts';
 
-import { isBackendError, type CardPatch, type CardSummary } from './backend.ts';
+import { isBackendError, type CardPatch, type CardSummary, type CardTelling } from './backend.ts';
 import { keepsWhatWasWritten } from './problems.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { reckoningOf, storedAsAdvance } from './card-advances.ts';
 import { InverseValues, sameValue } from './inverse-values.ts';
+import { KeptFields, type KeptValue } from './kept-fields.ts';
 import type { KeptSaves } from './kept-saves.svelte.ts';
 import { Inverses } from './inverses.ts';
 import { applyContainerPatch, applyCardPatch, applyViewPatch } from './patches.ts';
@@ -110,35 +111,43 @@ interface BlockWays<T, P> {
   show: (block: T) => void;
   /** Shows what the backend says of a block (unless what is shown is newer). */
   answered: (block: T) => void;
-  /** Sends a write: a `quiet` one was said before (undo, redo), and tells nobody of it. */
-  send: (id: string, patch: P, own: (key: string) => boolean, quiet: boolean) => Promise<T>;
   /**
-   * Where a write the server did not read for room or pace is kept until it is
-   * saved; without it, such a write is taken back as any refused one.
+   * Sends a write: a `quiet` one was said before (undo, redo), and tells nobody of it.
+   * One sent again by its writer names the `account` it was written under.
+   */
+  send: (
+    id: string,
+    patch: P,
+    own: (key: string) => boolean,
+    quiet: boolean,
+    account?: string,
+  ) => Promise<T>;
+  /**
+   * Where a write the server did not read is kept until it is saved (`KeptSaves`);
+   * without it, such a write is taken back as any refused one.
    */
   kept?: Pick<KeptSaves, 'keep' | 'saved'>;
 }
 
-/**
- * A write the server did not read, kept shown until it is saved, what takes it
- * back, and when it began among the writes of its block (`order`).
- */
-interface Unsaved<P> {
-  patch: P;
-  reverse: P;
-  order: number;
+/** Whether a patch is written over a version of the block (`readAt`): one that is not kept. */
+function guarded(patch: object): boolean {
+  return (patch as { readAt?: unknown }).readAt !== undefined;
 }
 
-/** The writes of a board's cards, or of its views: by identifier, as `BoardWrites` for the board. */
+/**
+ * The writes of a board's cards, or of its views: by identifier, as `BoardWrites` for the
+ * board. A write the server did not read for room or pace (`keepsWhatWasWritten`) is not
+ * taken back: its values stay shown, kept field by field with the place of the write
+ * among the block's writes (`KeptFields`), and are sent again, one field a request, by
+ * themselves (`KeptSaves`): never folded into a later write, never sent over a value a
+ * write begun later stored.
+ */
 export class BlockWrites<T extends { id: string; updatedAt: number }, P extends object> {
   readonly #pending = new PendingWrites<T>();
   readonly #inverses: Inverses<P>;
   readonly #values: InverseValues;
   readonly #ways: BlockWays<T, P>;
-  /** The writes kept unsaved (`hold`), by block: shown over what the backend says of it. */
-  readonly #unsaved = new Map<string, Unsaved<P>>();
-  /** How many writes have begun: a write's place among them (`Unsaved.order`). */
-  #begun = 0;
+  readonly #fields = new KeptFields();
 
   /** `updated` and `deleted` name the map of values a patch sets and the list it clears. */
   constructor(updated: string, deleted: string, ways: BlockWays<T, P>) {
@@ -147,96 +156,111 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
     this.#ways = ways;
   }
 
-  /**
-   * A version from the backend: true to show it now, false while writes of it are
-   * under way, or when a write of it is kept unsaved, which is shown over it here.
-   */
+  /** A version from the backend: true to show it now (`over`), false while writes of it are under way. */
   receive(block: T): boolean {
-    const now = this.#pending.receive(block);
-    const kept = this.#unsaved.get(block.id);
-    if (!now || !kept) return now;
-    this.#ways.show(this.#ways.apply(block, kept.patch));
-    return false;
+    return this.#pending.receive(block);
+  }
+
+  /** `block` as it is shown: with the values kept unsaved over it that no later write is writing. */
+  over(block: T): T {
+    const ready = this.#fields.ready(block.id);
+    if (ready.size === 0) return block;
+    const patch: Record<string, unknown> = {};
+    for (const [field, kept] of ready) this.#values.put(patch, field, kept.value);
+    return this.#ways.apply(block, patch as P);
+  }
+
+  /** A write of `patch` on `id` begins without `write` (one of several cards, an undo): its place. */
+  begin(id: string, patch: P): number {
+    return this.#fields.begin(id, this.#names(patch));
+  }
+
+  /** The write begun at `order` stored `patch`: what it names is no longer kept from before it. */
+  stored(id: string, patch: P, order: number): void {
+    this.#fields.stored(id, this.#names(patch), order);
+    this.#settled(id);
   }
 
   /**
-   * Keeps `patch` shown on `id` though the server did not read it, until "Save
-   * again" or the next write of `id` sends it; `reverse` takes it back should
-   * that be refused for another reason. False where nothing keeps writes.
+   * The write begun at `order` was refused with `error`: true if it is kept, the
+   * server having not read it (`keepsWhatWasWritten`), each value unless a write
+   * begun later stored or kept its field; it is then sent again by itself.
    */
-  hold(id: string, patch: P, reverse: P, order = ++this.#begun): boolean {
+  refused(id: string, patch: P, order: number, error: unknown, quiet = false): boolean {
+    const keeps = keepsWhatWasWritten(error) && this.#ways.kept !== undefined && !guarded(patch);
+    const values = keeps ? this.#values.read(patch as Record<string, unknown>) : undefined;
+    this.#fields.ended(id, this.#names(patch), order, values, quiet);
+    this.#settled(id, keeps ? error : undefined);
+    return keeps;
+  }
+
+  /** Tells `KeptSaves` what is kept of `id` now, and of a refusal that kept more. */
+  #settled(id: string, error?: unknown): void {
     const kept = this.#ways.kept;
-    if (!kept) return false;
-    // Of two writes held, the one begun later is shown and sent, whichever was refused first;
-    // the one begun earlier takes back.
-    const held = { patch, reverse, order };
-    const earlier = this.#unsaved.get(id);
-    const [before, after] = earlier && earlier.order > order ? [held, earlier] : [earlier, held];
-    this.#unsaved.set(
-      id,
-      before
-        ? {
-            patch: this.#merged(before.patch, after.patch),
-            reverse: this.#merged(after.reverse, before.reverse),
-            order: after.order,
-          }
-        : held,
-    );
-    kept.keep(
-      id,
-      () => this.#again(id),
-      () => this.#unsaved.has(id) && this.#ways.shown(id) !== undefined,
-    );
-    return true;
+    if (!kept) return;
+    if (!this.#fields.has(id)) kept.saved(id);
+    else if (error !== undefined) {
+      kept.keep(
+        id,
+        {
+          again: (account) => this.#again(id, account),
+          there: () => this.#fields.has(id) && this.#ways.shown(id) !== undefined,
+        },
+        error,
+      );
+    }
+  }
+
+  #names(patch: P): string[] {
+    return [...this.#values.read(patch as Record<string, unknown>).keys()];
   }
 
   /**
-   * A write of `id` made without `write` (one of several cards at once) was
-   * stored: the values it names are the reader's later word, no longer kept
-   * unsaved, and no longer shown over what the backend says.
+   * Sends what is kept of `id` once more, a field at a time, each once no write of it
+   * begun later is under way (that write's answer says whether it is still to be sent).
    */
-  stored(id: string, patch: P): void {
-    const unsaved = this.#unsaved.get(id);
-    if (!unsaved) return;
-    const left = this.#picked(unsaved.patch, patch, false);
-    if (this.#values.read(left as Record<string, unknown>).size > 0) {
-      const reverse = this.#picked(unsaved.reverse, patch, false);
-      this.#unsaved.set(id, { patch: left, reverse, order: unsaved.order });
-      return;
-    }
-    this.#unsaved.delete(id);
-    this.#ways.kept?.saved(id);
-  }
-
-  async #again(id: string): Promise<void> {
-    const unsaved = this.#unsaved.get(id);
-    this.#unsaved.delete(id);
-    if (!unsaved || !this.#ways.shown(id)) {
-      this.#ways.kept?.saved(id);
-      return;
-    }
-    await this.write(id, unsaved.patch, unsaved.reverse, true);
-  }
-
-  /** `later` over `earlier`: every value either names, the later one where both do. */
-  #merged(earlier: P, later: P): P {
-    const merged: Record<string, unknown> = {};
-    for (const patch of [earlier, later]) {
-      for (const [key, value] of this.#values.read(patch as Record<string, unknown>)) {
-        this.#values.put(merged, key, value);
+  async #again(id: string, account: string | undefined): Promise<void> {
+    for (;;) {
+      if (!this.#ways.shown(id)) {
+        this.#fields.forget(id);
+        this.#settled(id);
+        return;
       }
+      const [next] = this.#fields.ready(id);
+      if (!next || !(await this.#resend(id, next[0], next[1], account))) return;
     }
-    return merged as P;
   }
 
-  /** The values of `patch` that `names` names too (`named`), or those it does not. */
-  #picked(patch: P, names: P, named: boolean): P {
-    const keys = this.#values.read(names as Record<string, unknown>);
-    const picked: Record<string, unknown> = {};
-    for (const [key, value] of this.#values.read(patch as Record<string, unknown>)) {
-      if (keys.has(key) === named) this.#values.put(picked, key, value);
+  /**
+   * Sends a kept value alone, at its write's place and as quiet as it was. Nothing kept
+   * is taken back by a refusal: one the server did not read is kept again, and any other
+   * (too large alone, say) is thrown, to be told.
+   */
+  async #resend(
+    id: string,
+    field: string,
+    { value, order, quiet }: KeptValue,
+    account: string | undefined,
+  ): Promise<boolean> {
+    const patch: Record<string, unknown> = {};
+    this.#values.put(patch, field, value);
+    this.#fields.under(id, [field], order);
+    this.#pending.begin(id);
+    try {
+      const answer = await this.#ways.send(id, patch as P, () => true, quiet, account);
+      this.#fields.stored(id, [field], order);
+      const latest = this.#pending.end(id, answer);
+      if (latest) this.#ways.answered(this.over(latest));
+      this.#settled(id);
+      return true;
+    } catch (error) {
+      const latest = this.#pending.end(id);
+      this.#fields.ended(id, [field], order, new Map([[field, value]]), quiet);
+      if (latest) this.#ways.show(this.over(latest));
+      if (!keepsWhatWasWritten(error)) throw error;
+      this.#settled(id, error);
+      return false;
     }
-    return picked as P;
   }
 
   /** Resolves once no write of `id` is under way. */
@@ -251,23 +275,19 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
   }
 
   /**
-   * Shows `patch` on the block and sends it, with a write of it kept unsaved;
-   * on refusal takes back what is still its own, but for a large body the
-   * server did not read for room or pace (`keepsWhatWasWritten`): nothing was
-   * done, and what was written stays shown, kept (`hold`) for the reader to
-   * save again. A `quiet` write was said before (undo, redo): it tells nobody
-   * whom it names.
+   * Shows `patch` on the block and sends it; on refusal takes back what is still its
+   * own, but for a large body the server did not read for room or pace
+   * (`keepsWhatWasWritten`): nothing was done, and what was written stays shown, kept
+   * to be sent again by itself (`refused`); the write then ends as made. A `quiet`
+   * write was said before (undo, redo): it tells nobody whom it names. What is kept
+   * of the block stays shown whatever another write's refusal takes back.
    */
-  async write(id: string, given: P, givenReverse: P, quiet = false): Promise<void> {
+  async write(id: string, given: P, reverse: P, quiet = false): Promise<void> {
     const ways = this.#ways;
     const current = ways.shown(id);
     if (!current) return;
-    const unsaved = this.#unsaved.get(id);
-    this.#unsaved.delete(id);
-    const patch = unsaved ? this.#merged(unsaved.patch, given) : given;
-    const reverse = unsaved ? this.#merged(givenReverse, unsaved.reverse) : givenReverse;
-    const written = structuredClone(patch);
-    const order = ++this.#begun;
+    const written = structuredClone(given);
+    const order = this.begin(id, written);
     ways.show(ways.apply(current, written));
     this.#pending.begin(id);
     let restore: P | undefined;
@@ -281,25 +301,18 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
           restore = refused;
         },
       );
+      this.#fields.stored(id, this.#names(written), order);
       const latest = this.#pending.end(id, answer);
-      if (latest) ways.answered(latest);
-      if (!this.#unsaved.has(id)) ways.kept?.saved(id);
+      if (latest) ways.answered(this.over(latest));
+      this.#settled(id);
     } catch (error) {
       const latest = this.#pending.end(id);
-      if (keepsWhatWasWritten(error) && ways.kept) {
-        // Only the values a later write did not replace on the screen (those
-        // `restore` names) are still this write's to keep.
-        const own = restore ? this.#picked(written, restore, true) : written;
-        if (this.#values.read(own as Record<string, unknown>).size > 0) {
-          this.hold(id, own, restore ?? reverse, order);
-        } else if (!this.#unsaved.has(id)) ways.kept.saved(id);
-        const kept = this.#unsaved.get(id);
-        if (latest) ways.show(kept ? ways.apply(latest, kept.patch) : latest);
-        throw error;
+      if (this.refused(id, written, order, error, quiet)) {
+        if (latest) ways.show(this.over(latest));
+        return;
       }
-      if (!this.#unsaved.has(id)) ways.kept?.saved(id);
       const shown = latest ?? ways.shown(id);
-      if (shown) ways.show(latest ?? ways.apply(shown, restore ?? reverse));
+      if (shown) ways.show(this.over(latest ?? ways.apply(shown, restore ?? reverse)));
       throw error;
     }
   }
@@ -371,7 +384,7 @@ export function patchCardOrStored(
   cardId: string,
   patch: CardPatch,
   own: (key: string) => boolean,
-  quiet = false,
+  telling?: CardTelling,
 ): Promise<CardSummary> {
   const { backend } = store.workspace;
   // As shown when sent: the write's values on the card as the server last sent it.
@@ -387,7 +400,7 @@ export function patchCardOrStored(
       updatedProperties: card.fields.properties,
     }),
     {
-      send: () => backend.patchCard(store.boardId, cardId, patch, quiet ? { quiet } : undefined),
+      send: () => backend.patchCard(store.boardId, cardId, patch, telling),
       read: async () => {
         // Its reactions are the open card's, read with it there.
         const {
@@ -433,8 +446,21 @@ export function cardWritesOf(store: BoardStore): BlockWrites<CardSummary, CardPa
       store.cards = take(store.cards, card);
       store.openCard?.cardChanged(card);
     },
-    send: (cardId: string, patch: CardPatch, own: (key: string) => boolean, quiet: boolean) =>
-      patchCardOrStored(store, cardId, patch, own, quiet),
+    // An ordinary write tells nothing: a quiet one, or one sent again, says so.
+    send: (
+      cardId: string,
+      patch: CardPatch,
+      own: (key: string) => boolean,
+      quiet: boolean,
+      account?: string,
+    ) =>
+      patchCardOrStored(
+        store,
+        cardId,
+        patch,
+        own,
+        quiet || account ? { quiet, account } : undefined,
+      ),
     kept: store.workspace.keptSaves,
   });
 }

@@ -284,6 +284,8 @@ export function patchCardRequest(
   method: 'PATCH';
   json: Schemas['CardPatch'];
   query: { disableNotify: 'true' | undefined };
+  resends: false;
+  account?: string;
 } {
   const json: Schemas['CardPatch'] = {};
   if (patch.parentId !== undefined) json.parentId = patch.parentId;
@@ -295,7 +297,15 @@ export function patchCardRequest(
   const deleted = patch.deletedProperties ?? [];
   if (deleted.length > 0) json.deletedProperties = deleted;
   if (patch.readAt !== undefined) json.readAt = patch.readAt;
-  return { method: 'PATCH', json, query: { disableNotify: telling?.quiet ? 'true' : undefined } };
+  // Sent in the card's turn: a refusal for room or pace ends it at once, the card's
+  // writer keeping what it wrote (`BlockWrites`), so that the card's later writes go.
+  return {
+    method: 'PATCH',
+    json,
+    query: { disableNotify: telling?.quiet ? 'true' : undefined },
+    resends: false,
+    ...(telling?.account === undefined ? {} : { account: telling.account }),
+  };
 }
 
 /**

@@ -508,6 +508,30 @@ describe('Synced Blocks saves, cache and bodies', () => {
     expect(workspace.keptSaves.count).toBe(0);
   });
 
+  it('does not keep a large save still on its way once its view is closed, the block shown elsewhere', async () => {
+    const { workspace, api, store, id } = await shownInView();
+    // Another view of the same block stays open.
+    const elsewhere = store.acquire(id);
+    let refuse = (): void => undefined;
+    const sent = vi.spyOn(api, 'update').mockImplementationOnce(
+      () =>
+        new Promise((_, refused) => {
+          refuse = () => {
+            refused(new BackendError(429, { reason: 'large_bodies_busy' }));
+          };
+        }),
+    );
+    await typeInSyncedBlock(' typed here');
+    await vi.waitFor(() => {
+      expect(sent).toHaveBeenCalledTimes(1);
+    });
+    cleanup();
+    refuse();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(workspace.keptSaves.count).toBe(0);
+    elsewhere();
+  });
+
   it('reads a cached block again when it is shown again after nobody showed it', async () => {
     const { wsId, id, api, store } = await shownBlock();
     const release = store.acquire(id);

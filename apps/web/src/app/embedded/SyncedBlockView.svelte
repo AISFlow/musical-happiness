@@ -57,8 +57,9 @@
 
   const editorToken = allocateEditorToken();
   // What is typed here and was not read by the server for room or pace (`keepsWhatWasWritten`)
-  // is kept for "Save again" while this view is shown.
+  // is kept, and sent again, while this view is shown: not once it is gone (`destroyed`).
   const keptKey = `synced:${editorToken}`;
+  let destroyed = false;
   const store = $derived(syncedBlocksStore(workspace));
   const entry = $derived(store.entry(syncedBlockId));
   const view = $derived(entry.view);
@@ -108,6 +109,7 @@
     const release = activeStore.acquire(id);
     const keptSaves = untrack(() => workspace.keptSaves);
     return () => {
+      destroyed = true;
       keptSaves.saved(keptKey);
       clearTimeout(debounceTimer);
       clearTimeout(copyTimer);
@@ -169,7 +171,8 @@
     return saveState.pendingDoc !== undefined;
   }
 
-  async function flushSave(): Promise<void> {
+  /** Saves what is typed; `account`, for a save sent again, is the one it was written under. */
+  async function flushSave(account?: string): Promise<void> {
     clearTimeout(debounceTimer);
     if (!saveState.dirty || saveState.pendingDoc === undefined) return;
     if (entry.saving) {
@@ -179,13 +182,18 @@
     const docToSave = saveState.pendingDoc;
     saveState.dirty = false;
     saveState.queuedAfterSave = false;
-    const updated = await store.save(syncedBlockId, docToSave, editorToken, editorBase);
+    const updated = await store.save(syncedBlockId, docToSave, editorToken, editorBase, {
+      account,
+    });
+    // Closed meanwhile: what the save came to is no longer this view's to keep.
+    if (destroyed) return;
     // Not saved (a conflict, a failure): the editor still holds what the server has not, and a
     // write from elsewhere must not replace it.
     if (!updated && holdsTyped()) saveState.dirty = true;
     if (!updated && holdsTyped() && keepsWhatWasWritten(entry.error)) {
-      workspace.keptSaves.keep(keptKey, flushSave, holdsTyped);
-    } else workspace.keptSaves.saved(keptKey);
+      const again = (as: string | undefined): Promise<void> => flushSave(as);
+      workspace.keptSaves.keep(keptKey, { again, there: holdsTyped }, entry.error);
+    } else if (updated || !holdsTyped()) workspace.keptSaves.saved(keptKey);
     // Saved, and nothing typed since: the editor holds nothing of its own any more, and what a
     // write from elsewhere shows next is what a detach takes.
     if (updated && saveState.pendingDoc === docToSave && !saveState.dirty) {

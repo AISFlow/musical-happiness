@@ -104,10 +104,13 @@ export class Workspace {
   activeContainer = $state.raw<ActiveContainer | undefined>(undefined);
 
   readonly undo = new UndoManager();
-  /** The saves the server did not read for room or pace, kept until saved again. */
-  readonly keptSaves = new KeptSaves((error) => {
-    this.report('save', error);
-  });
+  /** The saves the server did not read, kept and sent again until stored, as the reader. */
+  readonly keptSaves = new KeptSaves(
+    (error) => {
+      this.report('save', error);
+    },
+    { account: () => this.me?.id },
+  );
   canUndo = $state(false);
   canRedo = $state(false);
   undoBusy = $state(false);

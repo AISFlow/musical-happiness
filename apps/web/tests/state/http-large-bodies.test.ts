@@ -2,8 +2,10 @@
  * A JSON body over 64 KiB the server did not read, for room (429
  * `large_bodies_busy`) or pace (408 `request_too_slow`), is sent again by
  * itself after the wait the server asks for or a wait that doubles, for up to
- * five minutes in all; only then is the refusal the request's. Any other
- * refusal is the request's at once.
+ * five minutes from the first refusal, the requests' own time included; only
+ * then is the refusal the request's. Any other refusal is the request's at
+ * once, and so is this one for a request whose writer sends it again itself
+ * (`resends: false`). Sent again, it says the account it was refused under.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -123,6 +125,59 @@ describe('a large body the server had no room for', () => {
     await given;
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.sent()).toBe(1);
+  });
+});
+
+describe('a large body sent again', () => {
+  it('is sent for five minutes from the first refusal, the requests’ own time included', async () => {
+    const start = Date.now();
+    const sent: number[] = [];
+    // The server takes twenty seconds to refuse each.
+    vi.stubGlobal('fetch', () => {
+      sent.push(Date.now() - start);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(busy(1)());
+        }, 20_000);
+      });
+    });
+    const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    const refused = expect(answer).rejects.toMatchObject({ reason: 'large_bodies_busy' });
+    await vi.advanceTimersByTimeAsync(900_000);
+    await refused;
+    // Refused first at 20 s; waits of 2, 4, 8, 16, 32 and 60 seconds, each after a
+    // twenty-second request: the next send, at 342 s, would be past 320 s.
+    expect(sent).toEqual([0, 22_000, 46_000, 74_000, 110_000, 162_000, 242_000]);
+  });
+
+  it('is not sent again here when its writer sends it again itself', async () => {
+    const server = answering(busy(1), saved);
+    const answer = new Http('').request(CARD, PARAMS, {
+      method: 'PATCH',
+      json: {},
+      resends: false,
+    });
+    await expect(answer).rejects.toMatchObject({ status: 429, reason: 'large_bodies_busy' });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(server.sent()).toBe(1);
+  });
+
+  it('says, sent again, the account it was refused under, though another signed in since', async () => {
+    const accounts: (string | null)[] = [];
+    const answers = [busy(2), saved];
+    vi.stubGlobal('fetch', (_address: string, init: RequestInit) => {
+      accounts.push(new Headers(init.headers).get('X-Fvoci-Account'));
+      return Promise.resolve((answers.shift() ?? saved)());
+    });
+    const http = new Http('');
+    let account = 'ann';
+    http.account = () => account;
+    const answer = http.request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    await vi.advanceTimersByTimeAsync(1_000);
+    account = 'bob';
+    await vi.advanceTimersByTimeAsync(1_000);
+    await answer;
+    expect(accounts).toEqual([null, 'ann']);
   });
 });
 

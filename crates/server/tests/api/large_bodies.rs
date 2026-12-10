@@ -5,7 +5,8 @@
 //! line or past it, is answered 408 (`request_too_slow`); an account's grace is lent to
 //! one of its bodies at a time and spent by one that needs it; a permit is given back
 //! however its request ends; and no operation that takes JSON reads past 64 KiB of it
-//! without a permit.
+//! without a permit. A write sent again names the user it was first sent as, and is
+//! refused under another user's session.
 
 use std::time::{Duration, Instant};
 
@@ -254,6 +255,45 @@ async fn until_busy(client: &Client, path: &str, body: &str) -> ApiResponse {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("the held requests took no permit");
+}
+
+/// A write the page sends again names, in `X-Fvoci-Account`, the user it was first sent
+/// as: under another user's session it is refused 412 (`another_account`) and does
+/// nothing; under that user's own it is read as any.
+#[tokio::test]
+async fn a_write_sent_again_as_another_user_is_refused_and_does_nothing() {
+    let th = Setup::native().start().await.init_basic().await;
+    let mine = th.client.me().await.id;
+    let theirs = th.client2.me().await.id;
+
+    let refused = Client::send(
+        th.client
+            .request(Method::POST, &boards())
+            .header("X-Fvoci-Account", &theirs)
+            .json(&json!({"title": "sent as another", "visibility": "private"})),
+    )
+    .await;
+    refused.check_status(StatusCode::PRECONDITION_FAILED);
+    assert_eq!(
+        refused.error_reason(),
+        "another_account",
+        "{}",
+        refused.text()
+    );
+    assert_eq!(refused.value()["type"], json!("/problems/another-account"));
+    let titles = th.client.get(&boards()).await.text();
+    assert!(!titles.contains("sent as another"), "{titles}");
+
+    let sent = Client::send(
+        th.client
+            .request(Method::POST, &boards())
+            .header("X-Fvoci-Account", &mine)
+            .json(&json!({"title": "sent as mine", "visibility": "private"})),
+    )
+    .await;
+    sent.check_status(StatusCode::CREATED);
+    let titles = th.client.get(&boards()).await.text();
+    assert!(titles.contains("sent as mine"), "{titles}");
 }
 
 /// Two large bodies of one account are read at once; a third waits. Another account's

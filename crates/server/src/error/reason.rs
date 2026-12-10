@@ -116,6 +116,9 @@ reasons! {
     LargeBodiesBusy => "large_bodies_busy", "Too many large request bodies at once";
     /// A JSON body over 64 KiB stopped coming, or came slower than it must.
     RequestTooSlow => "request_too_slow", "The request body came too slowly";
+    /// A write a page sends again names the account it was first refused under
+    /// (`X-Fvoci-Account`), and the session is now another account's.
+    AnotherAccount => "another_account", "Signed in as another account";
     /// A version of a file was written from a version that is the file's newest no more.
     FileVersionStale => "file_version_stale", "The file has a newer version";
     /// A lease of a file was asked for while another is held: somebody edits it.

@@ -255,16 +255,30 @@ export class BoardStore {
   }
 
   /**
-   * Keeps a write of a card shown though the server did not read it, until it is
-   * saved again (`BlockWrites.hold`); false where it cannot be kept.
+   * A write of `patch` on a card begins without its own writer (a change of several
+   * cards, an undo): its place among the card's writes (`BlockWrites.begin`).
    */
-  holdCard(cardId: string, patch: CardPropertiesPatch, reverse: CardPropertiesPatch): boolean {
-    return this.#runtime.cardWrites.hold(cardId, patch, reverse);
+  beginCardWrite(cardId: string, patch: CardPropertiesPatch): number {
+    return this.#runtime.cardWrites.begin(cardId, patch);
   }
 
-  /** A change of several cards stored `patch` on a card: what it names is no longer kept (`hold`). */
-  cardStored(cardId: string, patch: CardPropertiesPatch): void {
-    this.#runtime.cardWrites.stored(cardId, patch);
+  /** That write stored `patch`: what it names is no longer kept from before it. */
+  cardStored(cardId: string, patch: CardPropertiesPatch, order: number): void {
+    this.#runtime.cardWrites.stored(cardId, patch, order);
+  }
+
+  /**
+   * That write was refused with `error`: true where the card keeps it, the server
+   * having not read it, to send it again by itself (`BlockWrites.refused`).
+   */
+  cardRefused(
+    cardId: string,
+    patch: CardPropertiesPatch,
+    order: number,
+    error: unknown,
+    quiet: boolean,
+  ): boolean {
+    return this.#runtime.cardWrites.refused(cardId, patch, order, error, quiet);
   }
 
   /** Resolves once no write of one of `cardIds` alone is under way: what is read then is what it stored. */

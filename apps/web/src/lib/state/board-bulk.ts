@@ -62,7 +62,6 @@ import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { sameValue } from './inverse-values.ts';
 import { nextCardNotices, noteNextCards, type MadeNext } from './next-cards.svelte.ts';
 import { applyCardPatch, cardPatches, isEmptyCardPatch } from './patches.ts';
-import { keepsWhatWasWritten } from './problems.ts';
 
 /** A card's part of a batch: the values to show and send, and those to show again if it fails. */
 interface CardWrite {
@@ -231,18 +230,24 @@ async function after(earlier: readonly Writing[], writes: readonly CardWrite[]):
 }
 
 /**
- * Sends the batches of `writes`: what is answered is shown, what is refused
- * taken back, unless it was a large body the server did not read. Says which cards were refused and still show what the refused
- * batch wrote: one the server sent anew meanwhile ({@link sentAnew}) is not
- * named, so that a batch after it takes back to what the server sent.
+ * Sends the batches of `writes`, each card's write at its place among the card's
+ * writes (`orders`): what is answered is shown, what is refused taken back. A batch
+ * the server did not read for room or pace is not: nothing was done, and its values
+ * stay shown, kept on each card, field by field, to be sent again by the card's
+ * writer (`BoardStore.cardRefused`), unless it completes cards over the version read
+ * (`read`). Says which cards were refused and still show what the refused batch
+ * wrote: one the server sent anew meanwhile ({@link sentAnew}) is not named, so that
+ * a batch after it takes back to what the server sent.
  */
 async function sendAll(
   store: BoardStore,
   writes: readonly CardWrite[],
-  quiet: boolean,
+  sending: { quiet: boolean; orders: ReadonlyMap<string, number> },
   before: ReadonlyMap<string, CardSummary>,
   read: Readonly<Record<string, number>>,
 ): Promise<{ refused: Set<string>; error?: Error }> {
+  const { quiet, orders } = sending;
+  const orderOf = (write: CardWrite): number => orders.get(write.cardId) ?? 0;
   const batches = batchesOf(writes);
   const answers = await Promise.allSettled(
     batches.map((batch) => send(store, batch, quiet, read, before)),
@@ -252,20 +257,23 @@ async function sendAll(
   answers.forEach((answer, at) => {
     const batch = batches[at] ?? [];
     if (answer.status === 'fulfilled') {
-      // What it stored is the reader's later word over a value a card kept unsaved.
-      for (const write of batch) store.cardStored(write.cardId, write.patch);
+      // What it stored is the reader's later word over a value kept from a write begun before.
+      for (const write of batch) store.cardStored(write.cardId, write.patch, orderOf(write));
       store.receiveCards(answer.value);
       return;
     }
-    // A large batch the server did not read for room or pace, after it was sent
-    // again for a while: nothing was done, and it stays shown as written, each
-    // card's write kept to save again as a card's own write is (`holdCard`). Its
-    // cards are named refused all the same, so that a batch after it takes back
-    // to what the server stored.
-    const kept =
-      keepsWhatWasWritten(answer.reason) &&
-      batch.every((write) => store.holdCard(write.cardId, write.patch, write.restore));
-    if (!kept) takeBack(store, batch, before);
+    const guarded = batch.some((write) => read[write.cardId] !== undefined);
+    const kept = batch.map((write) =>
+      store.cardRefused(
+        write.cardId,
+        write.patch,
+        orderOf(write),
+        guarded ? undefined : answer.reason,
+        quiet,
+      ),
+    );
+    if (kept.every(Boolean)) return;
+    takeBack(store, batch, before);
     for (const write of batch) {
       const shown = store.card(write.cardId);
       if (!shown || !sentAnew(shown, before)) refused.add(write.cardId);
@@ -301,6 +309,9 @@ async function writeCards(
     if (completesAdvancing(store.board, card, after)) completing.push(card.id);
   }
   show(store, shown);
+  const orders = new Map(
+    present.map((write) => [write.cardId, store.beginCardWrite(write.cardId, write.patch)]),
+  );
 
   const cards = new Set(present.map((write) => write.cardId));
   const all = underWay.get(store) ?? new Set<Writing>();
@@ -315,13 +326,18 @@ async function writeCards(
   };
   all.add(mine);
   let refused: ReadonlySet<string> = new Set();
+  let sent: Awaited<ReturnType<typeof sendAll>> | undefined;
   try {
     await after(earlier, present);
     const read = await readNow(store, completing);
-    const sent = await sendAll(store, present, quiet, before, read);
+    sent = await sendAll(store, present, { quiet, orders }, before, read);
     refused = sent.refused;
     if (sent.error) throw sent.error;
   } finally {
+    // Not sent at all (the reading before failed): its writes end, keeping nothing.
+    for (const write of sent ? [] : present) {
+      store.cardRefused(write.cardId, write.patch, orders.get(write.cardId) ?? 0, undefined, quiet);
+    }
     answered(refused);
     all.delete(mine);
   }

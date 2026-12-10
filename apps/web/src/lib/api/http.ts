@@ -20,7 +20,7 @@ import {
 } from '../state/backend.ts';
 
 import type { paths } from './contract.ts';
-import { largeBodyWait, waitToResend } from './large-bodies.ts';
+import { ACCOUNT_HEADER, Resends, waitToResend } from './large-bodies.ts';
 import { untilStaying } from './leaving.ts';
 import type { FileForm } from './upload-name.ts';
 
@@ -137,6 +137,15 @@ export interface RequestOptions {
    * and retry under the new cookie.
    */
   rotates?: boolean;
+  /**
+   * Whether a large body the server did not read for room or pace is sent again
+   * here for a while (`large-bodies.ts`): false where the caller keeps what was
+   * written and sends it again itself, and for a write in a block's turn, which
+   * would hold the block's later writes behind it.
+   */
+  resends?: boolean;
+  /** The account the request is sent as, sent again by its writer (`ACCOUNT_HEADER`). */
+  account?: string;
 }
 
 /**
@@ -214,6 +223,11 @@ export class Http {
   #rotation = 0;
   /** In-flight requests whose success replaces the session cookie. */
   readonly #rotations = new Set<Promise<void>>();
+  /**
+   * The account the page is signed in as, where known: a request sent again
+   * here says it is that of the account it was refused under.
+   */
+  account: () => string | undefined = () => undefined;
 
   constructor(basePath: string, credentials: RequestCredentials = 'same-origin') {
     this.basePath = basePath.replace(/\/$/, '');
@@ -287,18 +301,20 @@ export class Http {
   /**
    * Sends one request, retrying when a concurrent session-cookie rotation
    * (`rotates`) succeeded while this request was sent under the previous cookie,
-   * and, for a while, after a wait when the server did not read a large body
-   * for room or pace (`large-bodies.ts`). Genuine session loss (no rotation, or
-   * still 401 after rotation) throws as is.
+   * and, unless `resends` is false, after a wait when the server did not read a
+   * large body for room or pace, for five minutes from the refusal
+   * (`large-bodies.ts`), as the account it was refused under. Genuine session
+   * loss (no rotation, or still 401 after rotation) throws as is.
    */
   async #send(
-    send: () => Promise<Response>,
+    send: (account?: string) => Promise<Response>,
     noAnswer: string,
     options: {
       rotates?: boolean;
       signal?: AbortSignal;
       rethrowAbort: boolean;
       conditional?: boolean;
+      resends?: boolean;
     },
   ): Promise<Response> {
     const answered = (response: Response) =>
@@ -310,23 +326,30 @@ export class Http {
         return response;
       });
     }
-    let [resends, waited] = [0, 0];
-    for (let attempt = 0; ; attempt += 1) {
+    const resends = new Resends();
+    let [rotated, account] = [0, undefined as string | undefined];
+    for (;;) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
-      const response = await this.#fetch(send, noAnswer, options.signal, options.rethrowAbort);
+      const response = await this.#fetch(
+        () => send(account),
+        noAnswer,
+        options.signal,
+        options.rethrowAbort,
+      );
       if (answered(response)) return response;
       const error = await errorOf(response);
       if (
-        attempt < MAX_ROTATION_RETRIES &&
+        rotated < MAX_ROTATION_RETRIES &&
         sessionOver(error) === 'signedOut' &&
         (await this.#rotatedSince(epoch, pending, noAnswer, options.signal, options.rethrowAbort))
       ) {
+        rotated += 1;
         continue;
       }
-      const wait = largeBodyWait(error, resends, waited);
+      const wait = options.resends === false ? undefined : resends.next(error);
       if (wait === undefined) throw error;
-      [resends, waited] = [resends + 1, waited + wait];
+      account ??= this.account();
       await waitToResend(wait, options.signal);
     }
   }
@@ -373,11 +396,12 @@ export class Http {
       headers['Content-Type'] ??= 'application/json';
       body = JSON.stringify(options.json);
     }
+    if (options.account !== undefined) headers[ACCOUNT_HEADER] = options.account;
     const address = this.url(path, params, options.query);
-    const send = () =>
+    const send = (account?: string) =>
       fetch(address, {
         method,
-        headers,
+        headers: account === undefined ? headers : { ...headers, [ACCOUNT_HEADER]: account },
         body,
         credentials: this.#credentials,
         signal: options.signal,
@@ -388,13 +412,14 @@ export class Http {
     // back, it would be lost to a page that goes.
     const read = (safe || options.reads === true) && options.keepalive !== true;
     return this.#send(
-      () => (read ? whenStaying(send, options.signal) : send()),
+      (account) => (read ? whenStaying(() => send(account), options.signal) : send(account)),
       `${method} ${path}: no answer`,
       {
         rotates: options.rotates,
         signal: options.signal,
         rethrowAbort: true,
         conditional: asksIfChanged(headers),
+        resends: options.resends,
       },
     );
   }
