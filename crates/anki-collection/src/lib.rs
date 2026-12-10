@@ -33,4 +33,4 @@ pub use error::{ProtocolError, ReadError};
 pub use fvoci_confine::{Confinement, Death, MemoryBudget, MemorySource};
 pub use limits::{CARD_MEDIA, Limits};
 pub use notes::card_sides;
-pub use parent::{ChildCommand, Reader};
+pub use parent::{ChildCommand, Reader, memory_of_this_host};

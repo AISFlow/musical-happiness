@@ -6,7 +6,7 @@ mod exchange;
 
 use std::ffi::OsString;
 use std::io;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -88,6 +88,16 @@ enum Source {
     InProcess,
 }
 
+/// The memory the children of the server's readers, of PDFs and of Anki decks, take
+/// together on this host ([`MemoryBudget::of_this_host`]): the least `memory.max` of the
+/// server's cgroup on its way to the root, or `configured` if it is less or if no cgroup
+/// sets one, else the host's, less `headroom`. The server asks it of the reader, as it
+/// asks for the reader: `fvoci-confine` is the readers' to name.
+#[must_use]
+pub fn memory_of_this_host(configured: Option<NonZeroU64>, headroom: u64) -> MemoryBudget {
+    MemoryBudget::of_this_host(configured, headroom)
+}
+
 impl Reader {
     /// A reader that starts `command`, with at most `max_children` children at once,
     /// each once its address space is reserved from `memory`.
@@ -108,6 +118,16 @@ impl Reader {
                 starter: Starter::start("anki-collection-children")?,
             },
         })
+    }
+
+    /// A reader of one child at a time, admitted by its number alone: one that asks a
+    /// child what confines it ([`Self::confinement`]) and reads no deck.
+    ///
+    /// # Errors
+    ///
+    /// If the thread that starts the children cannot be started.
+    pub fn of_one_child(command: ChildCommand) -> io::Result<Self> {
+        Self::new(command, NonZeroUsize::MIN, MemoryBudget::unbounded())
     }
 
     /// A reader that reads in this process, with SQLite of its own, no child and no

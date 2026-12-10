@@ -41,9 +41,11 @@ use super::Layer;
 /// * **sqlite** is `rusqlite`. Only `anki_collection` may name it, so that no other
 ///   code reads a member's database in its own process.
 /// * **confine** is how a child holds itself to its limits: the ids of its process and
-///   its parent, its resource limits, Landlock and a filter of system calls, and the
-///   thread the parents start their children on. The readers of PDFs and of Anki decks
-///   use it; it names no reader.
+///   its parent, its resource limits, its score for the out-of-memory killer, Landlock
+///   and a filter of system calls, the thread the parents start their children on, and
+///   the memory the parents' children take together. The readers of PDFs and of Anki
+///   decks use it; it names no reader, and the server asks the readers for what it
+///   needs of it.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
@@ -220,6 +222,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::thread::scope",
             "std::thread::spawn",
             "std::time::Duration",
+            "std::time::Instant",
             "rustix::process::Signal::Kill",
             "rustix::process::parent_process_death_signal",
             "rustix::system::sysinfo",
@@ -252,6 +255,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::fmt",
             "std::io",
             "std::iter::repeat_n",
+            "std::mem::replace",
             "std::mem::take",
             "std::num::NonZeroU32",
             "std::num::NonZeroU64",
@@ -292,26 +296,35 @@ pub(crate) const LAYERS: &[Layer] = &[
         owns: &["fvoci_confine"],
         may_use: &[],
         handles: &[],
-        // A child sets its own limits (`libc`, `rustix`), its ids, Landlock and a filter
-        // of system calls; the parents name the server's own executable and start their
-        // children on a thread of its own, on a runtime of one thread. No file, socket
-        // or database.
+        // A child sets its own limits (`libc`, `rustix`), its ids, its score for the
+        // out-of-memory killer, Landlock and a filter of system calls; the parents name
+        // the server's own executable, start their children on a thread of its own, on a
+        // runtime of one thread, and reserve each child's memory from a budget. No socket
+        // or database, and no file but the kernel's own: the child's
+        // `/proc/self/oom_score_adj`, and the server's cgroup and its `memory.max`.
         unlayered: Some(&[
             "std::env::current_exe",
             "std::error::Error",
             "std::fmt",
+            // The kernel's files alone: `/proc/self/oom_score_adj`, `/proc/self/cgroup`
+            // and the `memory.max` of the cgroups on its way to the root.
+            "std::fs::read_to_string",
+            "std::fs::write",
             "std::io",
             "std::num::NonZeroU32",
             "std::num::NonZeroU64",
             "std::os::unix::process::ExitStatusExt",
             "std::os::unix::process::parent_id",
             "std::panic::resume_unwind",
+            "std::path::Component",
             "std::path::Path",
             "std::path::PathBuf",
             "std::process::ExitStatus",
             "std::process::id",
+            "std::sync::Arc",
             "std::sync::mpsc::sync_channel",
             "std::thread::Builder",
+            "std::time::Instant",
             "landlock",
             "libc",
             "rustix::process::Resource",
@@ -320,14 +333,18 @@ pub(crate) const LAYERS: &[Layer] = &[
             "rustix::process::getrlimit",
             "rustix::process::set_parent_process_death_signal",
             "rustix::process::setrlimit",
+            "rustix::system::sysinfo",
             "rustix::thread::set_no_new_privs",
             "seccompiler::apply_filter",
             "seccompiler::sock_filter",
             "thiserror",
             "tokio::runtime::Builder",
             "tokio::runtime::Handle",
+            "tokio::sync::OwnedSemaphorePermit",
+            "tokio::sync::Semaphore",
             "tokio::sync::oneshot",
             "tokio::task::JoinHandle",
+            "tokio::time::timeout_at",
             "tracing",
         ]),
     },

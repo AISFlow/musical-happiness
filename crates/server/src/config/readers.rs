@@ -1,12 +1,9 @@
 //! The memory the children of the server's readers, of PDFs and of Anki decks, may take
 //! together: each child reserves its address space from it before it is started
-//! (`fvoci_confine::MemoryBudget`), so that their limits, summed, fit what the server's
-//! container leaves them.
-
-use std::num::NonZeroU64;
+//! (`fvoci_anki_collection::memory_of_this_host`), so that their limits, summed, fit
+//! what the server's container leaves them.
 
 use anyhow::bail;
-use fvoci_anki_collection::MemoryBudget;
 use serde::Deserialize;
 
 /// The default of `reader_memory_headroom_bytes`: what the server keeps for itself of
@@ -50,17 +47,6 @@ impl ReaderMemorySettings {
         }
         Ok(())
     }
-
-    /// The budget of the children on this host: the memory of the server's cgroup, or
-    /// the configured memory if it is less or no cgroup sets one, else the host's, less
-    /// the headroom.
-    #[must_use]
-    pub fn budget(self) -> MemoryBudget {
-        MemoryBudget::of_this_host(
-            NonZeroU64::new(self.reader_memory_bytes),
-            self.reader_memory_headroom_bytes,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -94,7 +80,10 @@ mod tests {
             "both keys are read"
         );
         // Where no cgroup sets less, the children take 3 GiB of the 4.
-        let budget = set.readers.budget();
+        let budget = fvoci_anki_collection::memory_of_this_host(
+            std::num::NonZeroU64::new(set.readers.reader_memory_bytes),
+            set.readers.reader_memory_headroom_bytes,
+        );
         assert!(
             budget.bytes().is_some_and(|bytes| bytes <= 3 << 30),
             "{budget:?}"

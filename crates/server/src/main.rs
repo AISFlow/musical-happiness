@@ -158,11 +158,7 @@ async fn log_anki_confinement() {
             return;
         }
     };
-    let reader = match fvoci_anki_collection::Reader::new(
-        command,
-        std::num::NonZeroUsize::MIN,
-        fvoci_anki_collection::MemoryBudget::unbounded(),
-    ) {
+    let reader = match fvoci_anki_collection::Reader::of_one_child(command) {
         Ok(reader) => reader,
         Err(error) => {
             tracing::error!(%error, "the Anki deck reader cannot start its children");
