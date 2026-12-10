@@ -93,6 +93,7 @@
     { chip: 'all', label: () => m.search_kind_all() },
     { chip: 'boards', label: () => m.search_scope_boards() },
     { chip: 'wikis', label: () => m.search_scope_wikis() },
+    { chip: 'journals', label: () => m.search_kind_journal_entries() },
     { chip: 'units', label: () => m.search_kind_units() },
     ...(withEntries ? [{ chip: 'entries' as const, label: () => m.search_kind_entries() }] : []),
     { chip: 'papers', label: () => m.search_scope_papers() },

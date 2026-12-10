@@ -71,6 +71,7 @@
     container={store}
     card={unit}
     of="unit"
+    blockId={unit.unitId}
     testId="unit-body"
     references={bodyReferences(store, unit.unitId)}
     boardViews={embeddedBoards(workspace).host}

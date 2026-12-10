@@ -328,5 +328,8 @@ async fn past_the_containers_a_statement_names_a_private_board_of_another_is_lef
     found.sort();
     let mut mine = vec![one.id, other.id];
     mine.sort();
-    assert_eq!(found, mine, "theirs, and nothing of the stranger's private board");
+    assert_eq!(
+        found, mine,
+        "theirs, and nothing of the stranger's private board"
+    );
 }

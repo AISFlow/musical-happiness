@@ -22,6 +22,7 @@ const LOADS: Record<WarmedPage, () => Promise<unknown>> = {
   course: () => import('./CoursePage.svelte'),
   trip: () => import('./TripPage.svelte'),
   diary: () => import('./DiaryPage.svelte'),
+  journal: () => import('./JournalPage.svelte'),
   today: () => import('./TodayHubPage.svelte'),
   graph: () => import('./GraphPage.svelte'),
   routines: () => import('./RoutinesPage.svelte'),

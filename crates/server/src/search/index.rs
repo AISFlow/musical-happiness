@@ -91,8 +91,7 @@ impl Turns {
 
     /// Forgets the rows whose time is up long enough that they no longer fail in a row.
     fn forget_past(&mut self, now: Instant) {
-        self.left
-            .retain(|_, left| left.until + LONGEST_LEAVE > now);
+        self.left.retain(|_, left| left.until + LONGEST_LEAVE > now);
     }
 }
 
@@ -210,7 +209,11 @@ mod tests {
         turns.last = Some("a".to_owned());
         assert_eq!(orgs(&turns), ["b", "c", "a", "a"]);
         turns.last = Some("c".to_owned());
-        assert_eq!(orgs(&turns), ["a", "a", "b", "c"], "after the last, the first");
+        assert_eq!(
+            orgs(&turns),
+            ["a", "a", "b", "c"],
+            "after the last, the first"
+        );
     }
 
     #[test]
@@ -219,12 +222,21 @@ mod tests {
         let now = Instant::now();
         turns.failed(Indexed::Files, "f".to_owned(), now);
         assert_eq!(turns.leaving(Indexed::Files, now), ["f"]);
-        assert!(turns.leaving(Indexed::Blocks, now).is_empty(), "of its kind");
-        assert!(turns.leaving(Indexed::Files, now + FIRST_LEAVE).is_empty());
+        assert!(
+            turns.leaving(Indexed::Blocks, now).is_empty(),
+            "of its kind"
+        );
+        assert_eq!(
+            turns.leaving(Indexed::Files, now + FIRST_LEAVE),
+            Vec::<String>::new()
+        );
         turns.failed(Indexed::Files, "f".to_owned(), now + FIRST_LEAVE);
         let again = now + FIRST_LEAVE;
         assert_eq!(turns.leaving(Indexed::Files, again + FIRST_LEAVE), ["f"]);
-        assert!(turns.leaving(Indexed::Files, again + FIRST_LEAVE * 2).is_empty());
+        assert_eq!(
+            turns.leaving(Indexed::Files, again + FIRST_LEAVE * 2),
+            Vec::<String>::new()
+        );
         for _ in 0..40 {
             turns.failed(Indexed::Files, "f".to_owned(), now);
         }

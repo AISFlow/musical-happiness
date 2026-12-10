@@ -58,7 +58,16 @@ describe('the list of what a body may contain', () => {
       'text',
       'transclusion',
     ]);
-    expect(Object.keys(MARK_SPECS).sort()).toEqual(['bold', 'code', 'italic', 'link', 'strike']);
+    expect(Object.keys(MARK_SPECS).sort()).toEqual([
+      'bold',
+      'code',
+      'inlineComment',
+      'italic',
+      'link',
+      'strike',
+      'suggestionDelete',
+      'suggestionInsert',
+    ]);
   });
 });
 

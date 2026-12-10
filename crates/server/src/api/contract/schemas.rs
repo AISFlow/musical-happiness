@@ -9,6 +9,7 @@ mod learning;
 mod library;
 mod operator;
 mod passkeys;
+mod sites;
 mod tables;
 mod today;
 mod words;
@@ -44,7 +45,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("AccountDeletionAsked", Members::All),
     (
         "LeavingOrganization",
-        Members::AllBut(&["boards", "wikis", "diaries", "courses", "trips", "files"]),
+        Members::Only(&["id", "kind", "name"]),
     ),
     ("OrganizationName", Members::All),
     (
@@ -187,7 +188,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ReadinessCheck", Members::AsWritten),
     ("SearchHit", Members::AsWritten),
     ("ServerMetadata", Members::AsWritten),
-    ("PublicLink", Members::AllBut(&["token", "updatedAt"])),
     ("Automation", Members::AllBut(&["paused"])),
     ("AutomationSettings", Members::All),
     ("AutomationRun", Members::AllBut(&["reason"])),
@@ -525,7 +525,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("NewOrganization", Members::All),
     ("SetPasswordRequest", Members::All),
     ("SettingsChange", Members::AsWritten),
-    ("PublicLinkRequest", Members::AsWritten),
     ("NewBoardForm", Members::AsWritten),
     ("BoardFormPatch", Members::Only(&[])),
     ("NewAutomation", Members::AsWritten),

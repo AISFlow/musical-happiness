@@ -57,7 +57,10 @@ impl Indexed {
     /// which reads no text (`octet_length` of a stored text is its size).
     const fn bytes(self) -> [&'static str; 2] {
         match self {
-            Self::Blocks => ["octet_length(title) + least(octet_length(body), ", "::integer)"],
+            Self::Blocks => [
+                "octet_length(title) + least(octet_length(body), ",
+                "::integer)",
+            ],
             Self::Files => [
                 "octet_length(original_name) + least(octet_length(search_text), ",
                 "::integer)",

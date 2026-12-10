@@ -28,8 +28,7 @@ use crate::error::AppError;
 /// databases bind: a user who reads more is searched for in the whole workspace, a page
 /// after another, and what comes back is checked the same. The tests lower it for the
 /// blocks (`SearchSettings::most_listed_containers`).
-pub(super) const MAX_BOUND_CONTAINERS: usize =
-    crate::config::search::MOST_LISTED_CONTAINERS;
+pub(super) const MAX_BOUND_CONTAINERS: usize = crate::config::search::MOST_LISTED_CONTAINERS;
 
 /// Why a page of a search in the database was not answered in its time. The answer is
 /// a 503 all the same; the log tells them apart.

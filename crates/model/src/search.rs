@@ -21,14 +21,30 @@ pub enum SearchKind {
     Unit,
     /// A trip container, stop, or booking.
     Trip,
+    /// An entry of a journal.
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
 }
 
 impl SearchKind {
     /// Every kind there is.
-    pub const ALL: [Self; 5] = [Self::Card, Self::Page, Self::Entry, Self::Unit, Self::Trip];
+    pub const ALL: [Self; 6] = [
+        Self::Card,
+        Self::Page,
+        Self::Entry,
+        Self::Unit,
+        Self::Trip,
+        Self::JournalEntry,
+    ];
 
     /// Kinds backed by rows in the `blocks` table.
-    pub const BLOCK_KINDS: [Self; 4] = [Self::Card, Self::Page, Self::Entry, Self::Unit];
+    pub const BLOCK_KINDS: [Self; 5] = [
+        Self::Card,
+        Self::Page,
+        Self::Entry,
+        Self::Unit,
+        Self::JournalEntry,
+    ];
 
     /// The kind of thing a block of this type is to a search; `None` for a block a
     /// search never finds: a view, a comment, an attachment, a chapter.
@@ -39,6 +55,7 @@ impl SearchKind {
             BlockType::Page => Some(Self::Page),
             BlockType::Entry => Some(Self::Entry),
             BlockType::Unit => Some(Self::Unit),
+            BlockType::JournalEntry => Some(Self::JournalEntry),
             _ => None,
         }
     }
@@ -51,6 +68,7 @@ impl SearchKind {
             Self::Page => Some(BlockType::Page),
             Self::Entry => Some(BlockType::Entry),
             Self::Unit => Some(BlockType::Unit),
+            Self::JournalEntry => Some(BlockType::JournalEntry),
             Self::Trip => None,
         }
     }
@@ -64,6 +82,7 @@ impl SearchKind {
             Self::Entry => "entry",
             Self::Unit => "unit",
             Self::Trip => "trip",
+            Self::JournalEntry => "journal_entry",
         }
     }
 }
@@ -105,6 +124,9 @@ pub enum HitKind {
     Unit,
     /// A trip container, stop, or booking.
     Trip,
+    /// An entry of a journal.
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
     /// A paper of the library, at the page that matched best.
     Paper,
 }
@@ -117,6 +139,7 @@ impl From<SearchKind> for HitKind {
             SearchKind::Entry => Self::Entry,
             SearchKind::Unit => Self::Unit,
             SearchKind::Trip => Self::Trip,
+            SearchKind::JournalEntry => Self::JournalEntry,
         }
     }
 }
@@ -136,7 +159,7 @@ pub enum SearchScope {
     Wikis,
     /// The papers of the library.
     Papers,
-    /// The cards, pages, entries and units by the files they show alone.
+    /// The cards, pages, entries, journal entries and units by the files they show alone.
     Files,
 }
 
@@ -267,7 +290,11 @@ mod tests {
         for kind in SearchKind::ALL {
             // A new kind is added to `ALL` too: the store reads the blocks of its kinds.
             match kind {
-                SearchKind::Card | SearchKind::Page | SearchKind::Entry | SearchKind::Unit => {
+                SearchKind::Card
+                | SearchKind::Page
+                | SearchKind::Entry
+                | SearchKind::Unit
+                | SearchKind::JournalEntry => {
                     let block_type = kind.block_type().expect("block-backed kind");
                     assert_eq!(
                         SearchKind::of_block(&block_type),

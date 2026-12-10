@@ -16,6 +16,7 @@ import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 import Share2Icon from '@lucide/svelte/icons/share-2';
 import Trash2Icon from '@lucide/svelte/icons/trash-2';
 import Undo2Icon from '@lucide/svelte/icons/undo-2';
+import UploadIcon from '@lucide/svelte/icons/upload';
 import UsersIcon from '@lucide/svelte/icons/users';
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -40,20 +41,20 @@ function printAction(onPrint: (() => void) | undefined, separated: boolean): Men
 }
 
 export interface ContainerBarShareTool {
-  readonly testId: 'share-wiki' | 'share-course';
+  readonly testId: 'share-wiki' | 'share-course' | 'share-journal';
   readonly label: string;
   readonly onOpen: () => void;
 }
 
 export interface ContainerBarTrashTool {
-  readonly testId: 'open-page-trash' | 'open-unit-trash';
-  readonly narrowId: 'page-trash' | 'unit-trash';
+  readonly testId: 'open-page-trash' | 'open-unit-trash' | 'open-journal-trash';
+  readonly narrowId: 'page-trash' | 'unit-trash' | 'journal-trash';
   readonly label: string;
   readonly onOpen: () => void;
 }
 
 export interface ContainerBarMenuTool {
-  readonly testId: 'wiki-menu' | 'course-menu' | 'diary-menu';
+  readonly testId: 'wiki-menu' | 'course-menu' | 'diary-menu' | 'journal-menu';
   readonly title: string;
   readonly label: string;
   readonly actions: readonly MenuAction[];
@@ -111,8 +112,7 @@ export function containerBarToolsOf(
   return toolsBySlot.get(slotKey(workspace, containerId))?.();
 }
 
-/** Builds container-bar tools for an open wiki. */
-export function wikiBarTools(options: {
+interface DocBarOptions {
   title: string;
   canEdit: boolean;
   canManage: boolean;
@@ -124,7 +124,21 @@ export function wikiBarTools(options: {
   onEdit: () => void;
   onDelete: () => void;
   onPrint?: (() => void) | undefined;
-}): ContainerBarTools {
+}
+
+interface DocBarSpec {
+  kind: 'wiki' | 'journal';
+  editId: string;
+  editLabel: string;
+  deleteId: string;
+  deleteLabel: string;
+  shareTestId: ContainerBarShareTool['testId'];
+  trash: Omit<ContainerBarTrashTool, 'onOpen'>;
+  menuTestId: ContainerBarMenuTool['testId'];
+  menuLabel: string;
+}
+
+function docBarTools(options: DocBarOptions, spec: DocBarSpec): ContainerBarTools {
   const {
     title,
     canEdit,
@@ -140,26 +154,19 @@ export function wikiBarTools(options: {
   } = options;
   const exporting =
     workspace && containerId && !joinable
-      ? exportActions(workspace, { id: containerId, kind: 'wiki' }, canManage)
+      ? exportActions(workspace, { id: containerId, kind: spec.kind }, canManage)
       : [];
   const actions: MenuAction[] = [
     ...(canManage
-      ? [
-          {
-            id: 'edit-wiki',
-            label: m.wiki_settings_title(),
-            icon: PencilIcon,
-            afterClose: onEdit,
-          },
-        ]
+      ? [{ id: spec.editId, label: spec.editLabel, icon: PencilIcon, afterClose: onEdit }]
       : []),
     ...exporting,
     printAction(onPrint, canManage && exporting.length === 0),
     ...(canManage
       ? [
           {
-            id: 'delete-wiki',
-            label: m.shell_delete_wiki(),
+            id: spec.deleteId,
+            label: spec.deleteLabel,
             icon: Trash2Icon,
             destructive: true,
             separated: true,
@@ -170,25 +177,28 @@ export function wikiBarTools(options: {
   ];
   return {
     share: {
-      testId: 'share-wiki',
+      testId: spec.shareTestId,
       label: canManage ? m.shell_share() : m.share_members_title(),
       onOpen: onShare,
     },
-    trash: canEdit
-      ? {
-          testId: 'open-page-trash',
-          narrowId: 'page-trash',
-          label: m.wiki_trash(),
-          onOpen: onTrash,
-        }
-      : undefined,
-    menu: {
-      testId: 'wiki-menu',
-      title,
-      label: m.wiki_menu({ title }),
-      actions,
-    },
+    trash: canEdit && !joinable ? { ...spec.trash, onOpen: onTrash } : undefined,
+    menu: { testId: spec.menuTestId, title, label: spec.menuLabel, actions },
   };
+}
+
+/** Builds container-bar tools for an open wiki. */
+export function wikiBarTools(options: DocBarOptions): ContainerBarTools {
+  return docBarTools(options, {
+    kind: 'wiki',
+    editId: 'edit-wiki',
+    editLabel: m.wiki_settings_title(),
+    deleteId: 'delete-wiki',
+    deleteLabel: m.shell_delete_wiki(),
+    shareTestId: 'share-wiki',
+    trash: { testId: 'open-page-trash', narrowId: 'page-trash', label: m.wiki_trash() },
+    menuTestId: 'wiki-menu',
+    menuLabel: m.wiki_menu({ title: options.title }),
+  });
 }
 
 interface CourseBarOptions {
@@ -302,6 +312,21 @@ export function courseBarTools(options: CourseBarOptions): ContainerBarTools {
   };
 }
 
+/** Builds container-bar tools for an open journal. */
+export function journalBarTools(options: DocBarOptions): ContainerBarTools {
+  return docBarTools(options, {
+    kind: 'journal',
+    editId: 'edit-journal',
+    editLabel: m.journal_settings_title(),
+    deleteId: 'delete-journal',
+    deleteLabel: m.shell_delete_journal(),
+    shareTestId: 'share-journal',
+    trash: { testId: 'open-journal-trash', narrowId: 'journal-trash', label: m.journal_trash() },
+    menuTestId: 'journal-menu',
+    menuLabel: m.journal_menu({ title: options.title }),
+  });
+}
+
 /** Builds container-bar tools for an open diary. */
 export function diaryBarTools(options: {
   title: string;
@@ -309,14 +334,27 @@ export function diaryBarTools(options: {
   containerId?: string | undefined;
   onRename: () => void;
   onTrash: () => void;
+  onImportDayOne?: (() => void) | undefined;
   onDelete: () => void;
   onPrint?: (() => void) | undefined;
 }): ContainerBarTools {
-  const { title, workspace, containerId, onRename, onTrash, onDelete, onPrint } = options;
+  const { title, workspace, containerId, onRename, onTrash, onImportDayOne, onDelete, onPrint } =
+    options;
   const label = m.diary_menu({ title });
+  const importing: MenuAction[] = onImportDayOne
+    ? [
+        {
+          id: 'import-dayone',
+          label: m.diary_import_dayone(),
+          icon: UploadIcon,
+          separated: true,
+          afterClose: onImportDayOne,
+        },
+      ]
+    : [];
   const exporting =
     workspace && containerId
-      ? exportActions(workspace, { id: containerId, kind: 'diary' }, true)
+      ? exportActions(workspace, { id: containerId, kind: 'diary' }, importing.length === 0)
       : [];
   return {
     menu: {
@@ -331,8 +369,9 @@ export function diaryBarTools(options: {
           icon: RotateCcwIcon,
           afterClose: onTrash,
         },
+        ...importing,
         ...exporting,
-        printAction(onPrint, exporting.length === 0),
+        printAction(onPrint, importing.length === 0 && exporting.length === 0),
         {
           id: 'delete',
           label: m.shell_delete_diary(),

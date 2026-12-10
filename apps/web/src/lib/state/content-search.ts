@@ -7,8 +7,8 @@
 
 import type { ContainerKind } from '../logic/wire.ts';
 
-/** What a search finds in a container: a card of a board, a page of a wiki, an entry of a diary, a unit of a course, or a trip. */
-export type SearchKind = 'card' | 'page' | 'entry' | 'unit' | 'trip';
+/** What a search finds in a container: a card of a board, a page of a wiki, an entry of a diary or of a journal, a unit of a course, or a trip. */
+export type SearchKind = 'card' | 'page' | 'entry' | 'journal_entry' | 'unit' | 'trip';
 
 /**
  * Where a search looks: everywhere; the cards of the boards; the pages of the

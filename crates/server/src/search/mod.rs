@@ -17,6 +17,7 @@ mod index;
 mod limit;
 mod papers;
 mod query;
+mod sites;
 mod snippet;
 mod sources;
 mod turn;
@@ -34,6 +35,7 @@ pub use sources::{ScopeHoldsNoKind, Sources};
 pub(crate) use turn::PapersAsked;
 
 use limit::Limiter;
+use sites::SiteSearches;
 
 use crate::config::search::SearchSettings;
 
@@ -46,7 +48,7 @@ const DATABASE_SEARCHES_AT_ONCE: usize = 4;
 #[derive(Debug)]
 pub struct Search {
     /// How often one user may search.
-    limiter: Limiter,
+    limiter: Limiter<String>,
     /// How long a search may take, all its pages and checks together.
     timeout: Duration,
     /// The searches of the database that may run at once ([`DATABASE_SEARCHES_AT_ONCE`]).
@@ -55,6 +57,8 @@ pub struct Search {
     index_turns: std::sync::Mutex<index::Turns>,
     /// The most containers a statement names (`SearchSettings::most_listed_containers`).
     most_listed: usize,
+    /// The searches of published sites, apart from those of members.
+    sites: SiteSearches,
 }
 
 impl Search {
@@ -67,6 +71,7 @@ impl Search {
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
             index_turns: std::sync::Mutex::default(),
             most_listed: settings.most_listed_containers,
+            sites: SiteSearches::new(settings.search_requests_per_second),
         }
     }
 
@@ -87,5 +92,10 @@ impl Search {
     pub(crate) fn admit(&self, user_id: &str) -> Result<std::time::Instant, Duration> {
         self.limiter.take(user_id, Instant::now())?;
         Ok(std::time::Instant::now() + self.timeout)
+    }
+
+    /// The limits on the searches of published sites.
+    pub(crate) fn sites(&self) -> &SiteSearches {
+        &self.sites
     }
 }

@@ -12,15 +12,19 @@
   the next Tab moves the focus on, as it does anywhere. Text not yet put in
   the body is not lost: leaving the page or the card puts it in, before its
   room is left, and closing the window asks first. Markdown the body cannot
-  hold says so, and stays to be fixed.
+  hold says so, and stays to be fixed. While edits are suggested (제안 mode) the
+  switch is not offered: a block written back from the text would be one
+  suggestion of all of it; text shown when suggesting starts goes in as the
+  edit it was written as.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
 
   import { changedRange, readSource, sourceOf, type Source } from '$lib/editor/markdown-source.ts';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
+  import { SUGGEST_META } from '$lib/editor/suggestion-actions.ts';
   import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
@@ -30,13 +34,15 @@
     references?: ReferenceDrawing | undefined;
     /** The body may be written in: the switch is offered. */
     enabled: boolean;
+    /** Edits are suggested (제안 mode): the switch is not offered. */
+    suggesting?: boolean;
     /** Runs `flush` just before the body's room is left or settled; optional `hasDraft` tells whether uncommitted text awaits. */
     leaving?:
       ((flush: () => void, hasDraft?: () => boolean) => (() => void) | undefined) | undefined;
     children: Snippet;
   }
 
-  let { editor, references, enabled, leaving, children }: Props = $props();
+  let { editor, references, enabled, suggesting = false, leaving, children }: Props = $props();
 
   const INDENT = '  ';
   const uid = $props.id();
@@ -51,6 +57,7 @@
   let tabMoves = false;
 
   const dirty = $derived(mode === 'source' && source !== undefined && text !== source.text);
+  const offered = $derived(enabled && !suggesting);
 
   function namesOf(shown: TiptapEditor): Parameters<typeof sourceOf>[1] {
     return {
@@ -73,8 +80,11 @@
     area?.focus();
   }
 
-  /** Puts what the text changed into the body; says whether it could. */
-  function commit(): boolean {
+  /**
+   * Puts what the text changed into the body; says whether it could. `edited`: as the
+   * edit it was written as, which suggesting does not track.
+   */
+  function commit(edited = false): boolean {
     const shown = editor;
     if (!shown || shown.isDestroyed || !source || text === source.text) return true;
     const names = namesOf(shown);
@@ -114,7 +124,13 @@
           problem = 'invalid';
           return false;
         }
+        if (edited) tr.setMeta(SUGGEST_META, true);
         shown.view.dispatch(tr);
+        // Not taken (while suggesting, what takes no suggestion mark): the text stays here.
+        if (shown.state.doc === doc) {
+          problem = 'invalid';
+          return false;
+        }
       } catch {
         problem = 'invalid';
         return false;
@@ -143,7 +159,7 @@
   }
 
   function switched(event: KeyboardEvent): void {
-    if (!enabled || event.code !== 'KeyM' || !event.shiftKey || !(event.metaKey || event.ctrlKey)) {
+    if (!offered || event.code !== 'KeyM' || !event.shiftKey || !(event.metaKey || event.ctrlKey)) {
       return;
     }
     event.preventDefault();
@@ -213,6 +229,17 @@
     }
   });
 
+  // Suggesting starts with the text shown: what it changed was written while editing, and
+  // goes in as that edit; where it cannot, it stays to be fixed, and goes in suggested.
+  $effect(() => {
+    if (!suggesting || mode !== 'source') return;
+    untrack(() => {
+      if (!commit(true)) return;
+      mode = 'rich';
+      source = undefined;
+    });
+  });
+
   // Leaving the page or the card with text not yet in the body puts it in first: the
   // store leaves the room before this goes away (another page shown, the card closed).
   $effect(() => {
@@ -261,7 +288,7 @@
     {@render children()}
   </div>
   <!-- Below the body: the body starts where it does without the switch, and nothing moves when the editor arrives. -->
-  {#if enabled && editor}
+  {#if offered && editor}
     <div class="switch" role="group" aria-label={m.editor_source_mode()}>
       {#each [['rich', m.editor_source_rich()], ['source', m.editor_source_markdown()]] as const as [name, label] (name)}
         <button

@@ -168,6 +168,9 @@ export function changeOf(containerId: string, block: StoredBlock): Change {
   if (block.type === 'unit' || block.type === 'chapter') {
     return { kind: 'units', containerId, units: [unitOf(block)] };
   }
+  if (block.type === 'journal_entry') {
+    return { kind: 'journalEntries', containerId, entryIds: [block.id] };
+  }
   return { kind: 'blocks', containerId, blocks: [wireOf(block)] };
 }
 

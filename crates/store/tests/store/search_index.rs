@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use fvoci_store::{Store, TextFound, TextHit, TextSearch};
 
 use crate::attachment_search::{index, insert_card_with_files, save_doc_file};
-use crate::common::execute_raw;
 use crate::common;
+use crate::common::execute_raw;
 
 /// The version of the analysis the rows are made by.
 const VERSION: i32 = fvoci_analyzer::ANALYZER_VERSION;
@@ -339,16 +339,29 @@ async fn a_file_a_restored_board_shows_is_found_by_its_text_once_the_job_ran() {
         "복원된 첨부의 본문",
     )
     .await;
-    let card = insert_card_with_files(store, &board_id, &user_id, "첨부", "파일", &[&file.stored_name])
-        .await;
+    let card = insert_card_with_files(
+        store,
+        &board_id,
+        &user_id,
+        "첨부",
+        "파일",
+        &[&file.stored_name],
+    )
+    .await;
     index(store).await;
-    assert_eq!(found_now(store, &workspace_id, "복원 본문").await, [card.id.as_str()]);
+    assert_eq!(
+        found_now(store, &workspace_id, "복원 본문").await,
+        [card.id.as_str()]
+    );
 
     store
         .delete_container(&board_id, &user_id)
         .await
         .expect("board trashed");
-    assert_eq!(found_now(store, &workspace_id, "복원 본문").await, Vec::<String>::new());
+    assert_eq!(
+        found_now(store, &workspace_id, "복원 본문").await,
+        Vec::<String>::new()
+    );
     store
         .undelete_container(&board_id, &user_id)
         .await
@@ -430,9 +443,15 @@ async fn marks_alone_are_looked_for_by_no_letters() {
     let test = common::setup().await;
     let store = &test.store;
     let (user_id, workspace_id, board_id) = a_board(store).await;
-    let card =
-        insert_card_with_files(store, &board_id, &user_id, "잠깐...", "그래서... 다음은???", &[])
-            .await;
+    let card = insert_card_with_files(
+        store,
+        &board_id,
+        &user_id,
+        "잠깐...",
+        "그래서... 다음은???",
+        &[],
+    )
+    .await;
     for marks in ["...", "???", "a.b.c"] {
         assert_eq!(
             found_now(store, &workspace_id, marks).await,
@@ -449,7 +468,12 @@ async fn marks_alone_are_looked_for_by_no_letters() {
             .await
             .expect("the helper answers")
     };
-    assert_eq!(by_the_helper("다음은").await, 1, "by its letters: {}", card.id);
+    assert_eq!(
+        by_the_helper("다음은").await,
+        1,
+        "by its letters: {}",
+        card.id
+    );
     assert_eq!(by_the_helper("...").await, 0, "every card holds `...`");
     assert_eq!(by_the_helper("???").await, 0);
     test.teardown().await;

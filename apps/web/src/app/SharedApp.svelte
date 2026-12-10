@@ -9,6 +9,7 @@
   const sharedBoardChunk = new LazyChunk(() => import('./BoardPage.svelte'));
   const sharedTreeChunk = new LazyChunk(() => import('./SharedTreeReader.svelte'));
   const sharedTripChunk = new LazyChunk(() => import('./SharedTripPage.svelte'));
+  const sharedJournalChunk = new LazyChunk(() => import('./SharedJournalPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -53,7 +54,11 @@
       sharedReadToken &&
       !unstarted &&
       workspace?.status === 'ready' &&
-      (kind === 'board' || kind === 'wiki' || kind === 'course' || kind === 'trip')
+      (kind === 'board' ||
+        kind === 'wiki' ||
+        kind === 'course' ||
+        kind === 'trip' ||
+        kind === 'journal')
       ? `${sharedContainerId}/${sharedReadToken}`
       : undefined,
   );
@@ -73,7 +78,9 @@
     openedViewer = { file, scope };
   });
   const container = $derived(
-    kind === 'wiki' || kind === 'course' || kind === 'trip' ? meta : workspace?.board?.board,
+    kind === 'wiki' || kind === 'course' || kind === 'trip' || kind === 'journal'
+      ? meta
+      : workspace?.board?.board,
   );
   const containerTitle = $derived(
     container?.title ||
@@ -81,7 +88,9 @@
         ? m.wiki_untitled()
         : kind === 'course'
           ? m.course_untitled()
-          : m['Sidebar.untitled-board']()),
+          : kind === 'journal'
+            ? m.journal_untitled()
+            : m['Sidebar.untitled-board']()),
   );
   nameWindow(() => [container ? containerTitle : undefined]);
 
@@ -126,7 +135,12 @@
             const opened = await read.container(containerId);
             if (isLeft()) return;
             kind = opened.kind;
-            if (opened.kind === 'wiki' || opened.kind === 'course' || opened.kind === 'trip') {
+            if (
+              opened.kind === 'wiki' ||
+              opened.kind === 'course' ||
+              opened.kind === 'trip' ||
+              opened.kind === 'journal'
+            ) {
               meta = { title: opened.title, icon: opened.icon ?? '' };
             }
           } catch (error) {
@@ -210,6 +224,18 @@
         {#snippet children(SharedTripPage)}
           <SharedTripPage
             backend={tripBackend}
+            containerId={sharedContainerId}
+            locale={currentLocale()}
+            {router}
+          />
+        {/snippet}
+      </LazyView>
+    {:else if kind === 'journal' && backend}
+      {@const journalBackend = backend}
+      <LazyView chunk={sharedJournalChunk}>
+        {#snippet children(SharedJournalPage)}
+          <SharedJournalPage
+            backend={journalBackend}
             containerId={sharedContainerId}
             locale={currentLocale()}
             {router}

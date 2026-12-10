@@ -19,7 +19,7 @@ export const ANY_VIEW = '-';
 
 /** A card, a page, a diary entry, a course unit, a course meeting, a trip, or a container itself, and where it is. */
 export interface Place {
-  kind: 'card' | 'page' | 'entry' | 'unit' | 'meeting' | 'trip' | 'container';
+  kind: 'card' | 'page' | 'entry' | 'journal_entry' | 'unit' | 'meeting' | 'trip' | 'container';
   id: string;
   containerId: string;
   containerKind?: ContainerKind;
@@ -44,9 +44,14 @@ export function routeOfPlace(router: Router, place: Place): RouteFields {
         return { workspaceId, diaryId: containerId };
       case 'trip':
         return { workspaceId, tripId: containerId };
+      case 'journal':
+        return { workspaceId, journalId: containerId };
       default:
         return assertNeverContainerKind(kind);
     }
+  }
+  if (place.kind === 'journal_entry') {
+    return { workspaceId, journalId: containerId, entryId: id };
   }
   if (place.kind === 'trip') return { workspaceId, tripId: containerId };
   if (place.kind === 'meeting') {
@@ -87,6 +92,7 @@ export function goToPlace(router: Router, place: Place): void {
       case 'wiki':
       case 'course':
       case 'diary':
+      case 'journal':
         router.openContainer({
           id: place.containerId,
           workspaceId: place.workspaceId ?? '',
@@ -99,6 +105,14 @@ export function goToPlace(router: Router, place: Place): void {
       default:
         assertNeverContainerKind(kind);
     }
+  } else if (
+    place.kind === 'journal_entry' &&
+    now.kind === 'journal' &&
+    now.journalId === place.containerId
+  ) {
+    router.openJournalEntry(place.id);
+  } else if (place.kind === 'journal_entry') {
+    router.go(route);
   } else if (place.kind === 'trip') {
     router.go({ workspaceId: place.workspaceId, tripId: place.containerId });
   } else if (place.kind === 'page' && now.kind === 'wiki' && now.wikiId === place.containerId) {
