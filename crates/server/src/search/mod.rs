@@ -29,6 +29,7 @@ mod opensearch;
 mod query;
 mod snippet;
 mod transport;
+mod turn;
 mod upkeep;
 mod version;
 mod worker;
@@ -40,6 +41,7 @@ use tokio::time::Instant;
 
 pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
+pub(crate) use turn::PapersAsked;
 pub use upkeep::{reindex, tend};
 pub(crate) use upkeep::{settle_at_start, start_upkeep, stop_upkeep};
 
@@ -175,8 +177,9 @@ impl Search {
     }
 
     /// Takes one search of `user_id`'s allowance ([`Limiter`]), and says when that
-    /// search is to be answered by: for a search of the papers, which the database
-    /// answers under that deadline. The wait before the next is the refusal.
+    /// search is to be answered by: for a search of the papers, asked under that
+    /// deadline in a turn of the searches of the database (`App::papers_in_turn`). The
+    /// wait before the next is the refusal.
     pub(crate) fn admit(&self, user_id: &str) -> Result<std::time::Instant, Duration> {
         self.limiter.take(user_id, Instant::now())?;
         Ok(std::time::Instant::now() + self.timeout)

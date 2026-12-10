@@ -2,6 +2,7 @@
 //! search, negation prefixes, NFC snippets, bounded page reads, hostile inputs, private-by-
 //! default visibility, and `Bearer fvoci_dav_` (`library_sync`) auth.
 
+mod bounds;
 mod citations;
 mod fixtures;
 mod review_fixes;
