@@ -127,7 +127,9 @@ async fn papers_found(client: &crate::common::Client, scope: &str, q: &str) -> V
     let hits: Vec<Value> = search_with(client, TEST_WS, &[("q", q), ("scope", scope)])
         .await
         .ok_json();
-    hits.into_iter().filter(|hit| hit["kind"] == "paper").collect()
+    hits.into_iter()
+        .filter(|hit| hit["kind"] == "paper")
+        .collect()
 }
 
 #[tokio::test]
@@ -140,7 +142,14 @@ async fn a_member_finds_no_paper_of_another_but_what_is_shared_and_a_guest_finds
     )
     .await;
     let mine = build_unicode_pdf(&["앨리스만 보는 형태소 실험"]);
-    dav_put_ok(&ts, &dav.token, "/dav/personal/mine.pdf", mine, "application/pdf").await;
+    dav_put_ok(
+        &ts,
+        &dav.token,
+        "/dav/personal/mine.pdf",
+        mine,
+        "application/pdf",
+    )
+    .await;
     drain_personal_files(&ts, &org_id, &alice_id, &["mine.pdf"]).await;
     let shared = build_unicode_pdf(&["함께 보는 형태소 실험"]);
     let shared_path = format!("/dav/w/{TEST_WORKSPACE_ID}/shared.pdf");
