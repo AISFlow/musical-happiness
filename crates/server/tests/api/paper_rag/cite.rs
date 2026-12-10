@@ -521,13 +521,13 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         "Accuracy rose 5% [@kim2026costs, p. 3] and R & D #2 x_1^2 ~$3 {a} \\input{/etc/passwd} \
          \\immediate\\write18{rm -rf ~} [@kim2026costs; @missing1].",
     );
-    let written: Value = alice
+    alice
         .patch(
             &format!("{pages}/{page_id}"),
             &json!({"body": body, "readAt": page["updatedAt"]}),
         )
         .await
-        .ok_json();
+        .check_ok();
     let bundle = alice
         .get(&format!(
             "{TEST_WS}/containers/{wiki}/blocks/{page_id}/overleaf"
@@ -559,7 +559,30 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         "{references}"
     );
 
-    // A body that cites more keys than are looked up says which were not.
+    ts.teardown().await;
+}
+
+/// A body that cites more keys than are looked up (the first 200) has those past the
+/// bound listed at the head of the Overleaf bundle's `references.bib`, as a key that
+/// names nothing is.
+#[tokio::test]
+async fn keys_past_those_looked_up_are_listed_in_the_overleaf_bundle() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let alice = &ts.client;
+    let wiki: Value = alice
+        .post(
+            &format!("{TEST_WS}/wikis"),
+            &json!({"title": "Lab", "visibility": "open"}),
+        )
+        .await
+        .created_json();
+    let wiki = wiki["id"].as_str().expect("id").to_owned();
+    let pages = format!("{TEST_WS}/wikis/{wiki}/pages");
+    let page: Value = alice
+        .post(&pages, &json!({"title": "Many"}))
+        .await
+        .created_json();
+    let page_id = page["id"].as_str().expect("id").to_owned();
     let keys: Vec<String> = (0..203).map(|at| format!("@many{at}")).collect();
     let groups: Vec<String> = keys
         .chunks(10)
@@ -569,7 +592,7 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
     alice
         .patch(
             &format!("{pages}/{page_id}"),
-            &json!({"body": many, "readAt": written["updatedAt"]}),
+            &json!({"body": many, "readAt": page["updatedAt"]}),
         )
         .await
         .check_ok();
@@ -579,7 +602,7 @@ async fn bibliographies_escape_and_the_overleaf_bundle_cites() {
         ))
         .await;
     bundle.check_ok();
-    let references = entry(&bundle.body, "연구 노트/references.bib");
+    let references = entry(&bundle.body, "Many/references.bib");
     assert!(
         references.contains(
             "% Cited past the first 200 keys, which are all looked up, so with no entry here: \

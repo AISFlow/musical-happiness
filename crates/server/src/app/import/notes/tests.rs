@@ -420,9 +420,11 @@ fn a_span_of_code_is_closed_only_by_a_run_of_as_many_backticks() {
     );
     // Runs of 1, 2, … backticks, each of its own length: none is code, and each is
     // looked at once.
-    let runs: String = (1..2_000)
-        .map(|n| format!("{} __x__ ", "`".repeat(n)))
-        .collect();
+    let runs = (1..2_000).fold(String::new(), |mut runs, n| {
+        runs.push_str(&"`".repeat(n));
+        runs.push_str(" __x__ ");
+        runs
+    });
     assert_eq!(
         roam(&runs),
         runs.replace("__x__", "*x*"),
