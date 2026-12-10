@@ -1,8 +1,6 @@
 //! Application service layer for Wave 25B Paper RAG library reads, visibility updates,
 //! paper search, bounded page reads, and DAV file streaming.
 
-use std::collections::HashMap;
-
 use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::paper::{
     BatchVisibilityRequest, BatchVisibilityResponse, IngestIdentifierRequest,
@@ -169,16 +167,7 @@ impl App {
             .list_visible_library_items(reader.user_id, reader.workspace_id, scope, limit, offset)
             .await?;
         let readable = self.readable_citation_container_ids(reader).await?;
-        let mut counts: HashMap<(String, String, String), u32> = self
-            .store()
-            .count_paper_backlinks_by_item(&readable)
-            .await?;
-        for (item, inline) in self
-            .inline_backlink_counts(reader, &rows, &readable)
-            .await?
-        {
-            *counts.entry(item).or_default() += inline;
-        }
+        let counts = self.backlink_counts(reader, &rows, &readable).await?;
         let items = rows
             .into_iter()
             .map(|row| {

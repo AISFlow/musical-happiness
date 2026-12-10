@@ -170,6 +170,21 @@ impl App {
         Ok(manual)
     }
 
+    /// How many cards and pages of `readable` cite each of `rows`: by a citation attached
+    /// to them, and in their text ([`Self::inline_backlink_counts`]).
+    pub(crate) async fn backlink_counts(
+        &self,
+        reader: PaperReader<'_>,
+        rows: &[VisibleLibraryItemRow],
+        readable: &[String],
+    ) -> Result<HashMap<ItemId, u32>, AppError> {
+        let mut counts = self.store().count_paper_backlinks_by_item(readable).await?;
+        for (item, inline) in self.inline_backlink_counts(reader, rows, readable).await? {
+            *counts.entry(item).or_default() += inline;
+        }
+        Ok(counts)
+    }
+
     /// How many cards and pages of `readable` cite each of `rows` in their text, for the
     /// rows whose keys name them for the reader; a block that cites the row by a citation
     /// attached to it too is not counted again, as the row's detail lists it once.
