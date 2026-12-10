@@ -137,7 +137,7 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     this.presence = this.#live.presence;
     this.privacy = {
       personalData: () => this.personalData(),
-      exportPersonalArchive: () => this.exportPersonalArchive(),
+      exportPersonalArchive: (workspaceId) => this.exportPersonalArchive(workspaceId),
       reconsent: (request) => this.reconsent(request),
       legalPolicy: () => this.legalPolicy(),
     };

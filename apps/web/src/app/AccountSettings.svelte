@@ -21,6 +21,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import AccountDeletion from '$lib/features/account/AccountDeletion.svelte';
   import CalendarFeedSection from '$lib/features/account/CalendarFeedSection.svelte';
   import LegalLinks from '$lib/features/account/LegalLinks.svelte';
@@ -32,6 +33,7 @@
   import PasskeysSection from '$lib/features/account/PasskeysSection.svelte';
   import { leavableOrganizations } from '$lib/features/account/organization-leaving.ts';
   import PersonalPrivacySection from '$lib/features/account/PersonalPrivacySection.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
   import { confirmPassword } from '$lib/state/account.ts';
   import type { NewApiToken } from '$lib/state/api-tokens.ts';
   import type { NewDavToken } from '$lib/state/dav-tokens.ts';
@@ -121,6 +123,12 @@
   });
 
   const leavable = $derived(leavableOrganizations(organizations));
+  /** The spaces this session opens, whose part of the archive can be downloaded alone. */
+  const archiveSpaces = $derived(
+    workspace.workspaces
+      .filter((shown) => !shown.ssoRequired && !shown.passwordRequired)
+      .map((shown) => ({ id: shown.id, name: nameOfWorkspace(shown, m.shell_workspace_unnamed) })),
+  );
 
   /** Forgets the organization left, and goes from its workspace if that was `shown`. */
   function forget(orgId: string, shown: boolean): void {
@@ -219,13 +227,14 @@
     timeZone={workspace.regional.timeZone}
     exportPersonalData={() => signedIn(() => currentPrivacy.personalData())}
     exportPersonalArchive={currentPrivacy.exportPersonalArchive
-      ? () =>
+      ? (workspaceId?: string) =>
           signedIn(
             () =>
-              currentPrivacy.exportPersonalArchive?.() ??
+              currentPrivacy.exportPersonalArchive?.(workspaceId) ??
               Promise.reject(new Error('Personal archive export unavailable')),
           )
       : undefined}
+    {archiveSpaces}
     confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
     readCollectionNotice={() =>
       signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}

@@ -151,7 +151,14 @@ describe('uploads in the stack', () => {
     const failing = (error: BackendError) => (): Promise<string> => Promise.reject(error);
     const tried = [
       [new BackendError(413, { limit: 2048, reason: 'file_too_large' }), false],
-      [new BackendError(400, { detail: 'name' }), false],
+      [
+        new BackendError(400, {
+          detail: 'name',
+          errors: [{ header: 'Upload-Metadata', reason: 'invalid', detail: 'name' }],
+        }),
+        false,
+      ],
+      [new BackendError(400, { detail: 'upload timed out waiting for data' }), true],
       [new BackendError(403, { detail: 'not yours' }), false],
       [new BackendError(0, { detail: 'gone' }), true],
       [new BackendError(429, { reason: 'uploads_pending' }), true],
@@ -321,14 +328,21 @@ describe('uploads in the stack', () => {
 describe('why an upload failed', () => {
   it.each([
     [new BackendError(0, { detail: 'no answer' }), { failure: 'network' }],
-    [new BackendError(400, { detail: 'bad name' }), { failure: 'refused' }],
+    [
+      new BackendError(400, {
+        detail: 'the upload filename is too long',
+        errors: [{ header: 'Upload-Metadata', reason: 'invalid', detail: 'too long' }],
+      }),
+      { failure: 'refused' },
+    ],
+    [new BackendError(400, { detail: 'upload timed out waiting for data' }), { failure: 'failed' }],
     [new BackendError(403, { detail: 'no' }), { failure: 'forbidden' }],
     [new BackendError(403, { reason: 'plan_limit' }), { failure: 'plan' }],
     [new BackendError(404, { detail: 'gone' }), { failure: 'forbidden' }],
     [new BackendError(413, { limit: 5 }), { failure: 'too-large', limit: 5 }],
     [new BackendError(413, { detail: 'big' }), { failure: 'too-large' }],
     [new BackendError(429, { reason: 'too_many_uploads' }), { failure: 'busy' }],
-    [new BackendError(429, { reason: 'uploads_busy' }), { failure: 'busy' }],
+    [new BackendError(429, { reason: 'uploads_busy' }), { failure: 'room' }],
     [new BackendError(429, { reason: 'uploads_pending' }), { failure: 'room' }],
     [new BackendError(429, { reason: 'server_uploads_pending' }), { failure: 'room' }],
     [new BackendError(507, { reason: 'storage_full' }), { failure: 'storage-full' }],
