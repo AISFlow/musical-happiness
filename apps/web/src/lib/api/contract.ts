@@ -9676,10 +9676,14 @@ export interface paths {
          * Search visible library papers and indexed pages
          * @description Searches Korean and multilingual page-level text and bibliographic metadata using
          *     PostgreSQL 18 full-text search (at most 400 matches ranked by `ts_rank` against at
-         *     most 32 lexemes of the query) with `pg_trgm` fallback, returning page numbers and
-         *     original NFC snippets mapped by character offsets. A search is one of the caller's
-         *     allowance of searches (429, `Retry-After`, once it is spent) and is answered within
-         *     three seconds or not at all (503 with the reason `search_unavailable`).
+         *     most 32 lexemes of the query, taken in no order of relevance) with `pg_trgm` fallback
+         *     (for three letters or digits in a row), returning page numbers and original NFC
+         *     snippets mapped by character offsets. Where more matched than are ranked, or the
+         *     query was cut, `queryCut` says so. A search is one of the caller's allowance of
+         *     searches (429, `Retry-After`, once it is spent), takes one of the turns of the
+         *     server's searches of the database, and is answered within three seconds or not at all
+         *     (503 with the reason `search_unavailable`), its waits for a turn and a connection
+         *     included.
          */
         get: operations["searchLibraryPapers"];
         put?: never;
@@ -20299,7 +20303,12 @@ export interface components {
         PaperSearchResponse: {
             /** @description Ranked paper hits. */
             hits: components["schemas"]["PaperSearchHit"][];
-            /** @description Whether the query exceeded the analyzer's 1,024-character bound. */
+            /**
+             * @description Whether the answer may leave out what matched best: the query was cut (past the
+             *     analyzer's 1,024 characters, or past the 256 a substring is looked for by), or
+             *     more matched than are ranked (400 pages or items by their words, four times the
+             *     limit by their letters, taken in no order of relevance).
+             */
             queryCut: boolean;
         };
         /**
