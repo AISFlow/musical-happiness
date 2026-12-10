@@ -20,6 +20,7 @@ mod body;
 mod body_versions;
 mod booking_pages;
 mod bookmarks;
+mod bounded_form;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -343,8 +344,9 @@ pub fn router(app: &App) -> Router<App> {
         limit_session_request_body,
     ));
     let unauthenticated = Router::from(routes.unauthenticated).layer(unauth_limit.clone());
-    // Not behind the limits above: uploads and archives bound parts as they are read.
-    let uploads = Router::from(routes.uploads);
+    // Not behind the limits above: uploads and archives bound parts as they are read,
+    // and the header sections of a form are bounded before its parser reads them.
+    let uploads = Router::from(routes.uploads).layer(from_fn(bounded_form::bound_part_headers));
     // Shared boards are read with their read token alone; any session is ignored.
     let shared = Router::from(routes.shared).layer(unauth_limit);
     // Mail provider webhooks are signed, with no session.
