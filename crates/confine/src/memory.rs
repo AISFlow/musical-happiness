@@ -98,7 +98,7 @@ impl MemoryBudget {
     #[must_use]
     pub fn of_this_host(configured: Option<NonZeroU64>, headroom: u64) -> Self {
         let configured = configured.map(NonZeroU64::get);
-        let (memory, source) = match (cgroup_memory(), configured) {
+        let (memory, source) = match (crate::kernel::cgroup_memory(), configured) {
             (Some(cgroup), Some(configured)) => (cgroup.min(configured), MemorySource::Cgroup),
             (Some(cgroup), None) => (cgroup, MemorySource::Cgroup),
             (None, Some(configured)) => (configured, MemorySource::Configured),
@@ -176,56 +176,6 @@ impl MemoryBudget {
 /// The whole mebibytes a child of `address_space` bytes reserves: one at least.
 fn mebibytes_of(address_space: u64) -> u64 {
     address_space.div_ceil(MIB).max(1)
-}
-
-/// The memory of this process's cgroup (v2), if one sets it.
-#[cfg(target_os = "linux")]
-fn cgroup_memory() -> Option<u64> {
-    let membership = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    cgroup_memory_max(&membership, std::path::Path::new("/sys/fs/cgroup"))
-}
-
-/// No cgroup off Linux.
-#[cfg(not(target_os = "linux"))]
-fn cgroup_memory() -> Option<u64> {
-    None
-}
-
-/// The least `memory.max` of the cgroup (v2) that `membership` (as `/proc/self/cgroup`
-/// has it, `0::/path`) names and of those above it, as the cgroup file system mounted at
-/// `root` has them: `None` if none of them sets one (`max`, or no such file). A path that
-/// climbs above its namespace's root (`..`) is read at the root alone.
-#[cfg(any(test, target_os = "linux"))]
-pub(crate) fn cgroup_memory_max(membership: &str, root: &std::path::Path) -> Option<u64> {
-    let path = membership
-        .lines()
-        .find_map(|line| line.strip_prefix("0::"))?
-        .trim();
-    let path = std::path::Path::new(path);
-    let climbs = path
-        .components()
-        .any(|part| matches!(part, std::path::Component::ParentDir));
-    let mut at = if climbs {
-        std::path::Path::new("/")
-    } else {
-        path
-    };
-    let mut least: Option<u64> = None;
-    loop {
-        let file = root
-            .join(at.strip_prefix("/").unwrap_or(at))
-            .join("memory.max");
-        let set = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| text.trim().parse::<u64>().ok());
-        if let Some(bytes) = set {
-            least = Some(least.map_or(bytes, |least| least.min(bytes)));
-        }
-        let Some(parent) = at.parent() else {
-            return least;
-        };
-        at = parent;
-    }
 }
 
 /// The memory of the host, as the kernel reports it.

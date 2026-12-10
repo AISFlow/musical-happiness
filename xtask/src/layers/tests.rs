@@ -1,8 +1,7 @@
-use super::scan::read_source;
-use super::walk::walk_crate;
-use super::*;
+use super::{scan::read_source, walk::walk_crate, *};
 use crate::files::testing::{scratch, write};
 
+mod confine;
 mod workspace;
 
 /// The sources of a workspace made of `files`: each a module and its source.
@@ -723,7 +722,7 @@ fn an_entry_of_the_table_that_is_no_module_is_noticed() {
     let modules: Vec<(&str, &str)> = LAYERS
         .iter()
         .flat_map(|layer| layer.owns)
-        .filter(|owned| owned.starts_with("fvoci_server::"))
+        .filter(|owned| owned.starts_with("fvoci_") && owned.contains("::"))
         .map(|module| (*module, ""))
         .collect();
     assert_eq!(
