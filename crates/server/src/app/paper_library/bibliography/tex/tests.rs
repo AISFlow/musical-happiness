@@ -185,9 +185,13 @@ fn nesting(tex: &str) -> (usize, usize) {
 
 #[test]
 fn lists_and_quotes_nested_deeper_than_latex_takes_are_written_as_paragraphs() {
-    let bullets: String = (0..7)
-        .map(|depth| format!("{}- level {depth}\n", "  ".repeat(depth)))
-        .collect();
+    let bullets = (0..7).fold(String::new(), |mut bullets, depth| {
+        bullets.push_str(&"  ".repeat(depth));
+        bullets.push_str("- level ");
+        bullets.push_str(&depth.to_string());
+        bullets.push('\n');
+        bullets
+    });
     let quotes = format!("{} deep quote\n", "> ".repeat(9));
     let mixed = "> > > - one\n>   - two\n>     - three\n>       - four\n";
     for markdown in [bullets.as_str(), quotes.as_str(), mixed] {

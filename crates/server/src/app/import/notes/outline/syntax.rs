@@ -48,7 +48,7 @@ pub(in super::super) fn inline(
     out
 }
 
-/// The spans of code in a line, as CommonMark reads them: a run of backticks opens one,
+/// The spans of code in a line, as `CommonMark` reads them: a run of backticks opens one,
 /// and the next run of as many closes it, so a span may hold a run of another length; a
 /// run with none as long after it is text. Each run is looked at once, however many a
 /// line has.
