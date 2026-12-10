@@ -10,6 +10,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { Container, ContainerVisibility } from '$lib/logic/wire.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
   import type { StarterTemplatePreset } from '$lib/state/wiki-revisions-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -65,7 +66,7 @@
       const primary = result.containers[0];
       if (primary) onCreated(primary);
     } catch (error) {
-      errorText = error instanceof Error && error.message ? error.message : m.starter_tpl_failed();
+      errorText = problemLine(error, m.starter_tpl_failed);
     } finally {
       creating = undefined;
     }

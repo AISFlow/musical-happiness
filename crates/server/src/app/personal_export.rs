@@ -1,94 +1,120 @@
 //! PIPA Article 35 self-service portable data export (`GET /users/me/personal-data/export`).
 //!
-//! Produces a streaming `O(1)`-RAM UTF-8 NFC `.zip` archive written directly to a doomed
-//! temporary file via [`ArchiveWriter`] and streamed back to the authenticated owner's
-//! browser: profile JSON, readable live boards/cards JSON, readable live wikis Markdown,
-//! caller's own time/study entries JSON, and caller's own personal `Diary` entries Markdown
-//! (never included in org-admin or operator exports).
+//! Produces a streaming UTF-8 NFC `.zip` archive written directly to a doomed temporary
+//! file via [`ArchiveWriter`] and streamed back to the authenticated owner's browser: the
+//! profile JSON; of each container the caller may read now, live, in the workspaces it
+//! is let into (or in the one workspace a part is of): boards/cards JSON, wikis
+//! Markdown, journals Markdown, courses (outline and schedule JSON, units Markdown) and
+//! trips (JSON, notes Markdown); the caller's own time/study entries JSON; and the
+//! caller's own personal `Diary` entries Markdown (never included in org-admin or
+//! operator exports).
+//!
+//! What it holds at once of a container's blocks is one page ([`pages::BlockPages`],
+//! bounded by number and by the weight of their bodies as JSON text); and whole, as
+//! every read of them does: a trip's settings, travelers and expenses (as `getTrip`
+//! reads them), the lines of its notes without their bodies, a course's outline, and the
+//! names given in one folder. Before every read it looks again whether the session it
+//! was asked in still lets the caller in and whether the caller still reads the
+//! container, and the run is given up past its time ([`pages::Run`]), so that the export
+//! slots it holds come back.
 
+mod courses;
+mod journals;
+mod json;
+mod manifest;
+mod markdown;
+mod pages;
+mod study;
 mod support;
+mod trips;
 
-use std::collections::BTreeSet;
-use std::fmt::Write as _;
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
 use fvoci_model::{
-    Block, BlockType, Card, Container, ContainerKind, ContainerKinds, ENTRY_DATE_FIELD,
-    ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD, ENTRY_WEATHER_FIELD, OrgKind, Session, UserWorkspace,
+    Block, BlockType, Card, Container, ContainerKind, ContainerKinds, ENTRY_DATE_FIELD, OrgKind,
+    Session, UserWorkspace,
 };
-use serde::Serialize;
 use serde_json::json;
-use unicode_normalization::UnicodeNormalization as _;
 
+use self::json::{to_json, to_pretty_json, write_item};
+use self::manifest::ExportCounts;
+use self::markdown::MarkdownFile;
+use self::pages::{BlockPages, Run, Written};
 pub(super) use self::support::PersonalExportLimiter;
-use self::support::UniqueNames;
-use super::body_markdown::{ExportPlaces, Exported, MarkdownReader};
-use super::export::{ArchiveWriter, ExportedArchive, utc};
+use self::support::{ExportKind, UniqueNames};
+use super::body_markdown::MarkdownReader;
+use super::export::{ArchiveWriter, ExportedArchive};
 use super::oidc_pending::require_fresh_sign_in;
 use super::operator_compliance::OPERATOR_STEP_UP_WINDOW_MILLIS;
 use super::sso::Asker;
 use super::{App, Slot};
 use crate::auth::now_millis;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 
-/// Page size for streaming study/time entries without unbounded memory use.
-const STREAM_PAGE_SIZE: i64 = 500;
-
-/// Page size for streaming container blocks (cards/pages/entries) in bounded RAM.
-const BLOCK_EXPORT_PAGE_SIZE: i64 = 200;
-
-#[derive(Debug, Default)]
-struct ExportCounts {
-    boards: u64,
-    cards: u64,
-    wikis: u64,
-    wiki_pages: u64,
-    diaries: u64,
-    diary_entries: u64,
-    time_entries: u64,
-    unit_progress: u64,
-    unit_reviews: u64,
-    fsrs_cards: u64,
+/// The folders of one workspace's containers in the archive, a kind each: the names
+/// given in each, so that two containers of a kind never share one.
+#[derive(Default)]
+struct Folders {
+    boards: UniqueNames,
+    wikis: UniqueNames,
+    diaries: UniqueNames,
+    journals: UniqueNames,
+    courses: UniqueNames,
+    trips: UniqueNames,
 }
 
-async fn write_json_array_entry<T, F, Fut>(
-    writer: &mut ArchiveWriter,
-    entry_path: &str,
-    mut fetch_page: F,
-    mut cursor_of: impl FnMut(&T) -> String,
-) -> Result<u64, AppError>
-where
-    T: Serialize,
-    F: FnMut(Option<String>) -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<T>, AppError>>,
-{
-    writer.start_entry(entry_path).await?;
-    writer.write(b"[").await?;
-    let mut cursor: Option<String> = None;
-    let mut total: u64 = 0;
-    loop {
-        let page = fetch_page(cursor.clone()).await?;
-        if page.is_empty() {
-            break;
-        }
-        let next = page.last().map(&mut cursor_of);
-        let done = i64::try_from(page.len()).unwrap_or(0) < STREAM_PAGE_SIZE;
-        for item in &page {
-            if total > 0 {
-                writer.write(b",\n").await?;
+impl Folders {
+    /// The folder of `container` (of the workspace whose folder is `ws_dir` in each
+    /// kind's folder), under a name of its own among its kind's; a diary's is in
+    /// `diary/`, as the only diary in the archive is the caller's own.
+    fn of(&mut self, container: &Container, ws_dir: &str) -> String {
+        let (names, kind, fallback) = match container.kind {
+            ContainerKind::Board => (&mut self.boards, "boards", "board"),
+            ContainerKind::Wiki => (&mut self.wikis, "wikis", "wiki"),
+            ContainerKind::Diary => {
+                return format!("diary/{}", self.diaries.claim(&container.title, "diary"));
             }
-            let bytes = serde_json::to_vec(item)
-                .map_err(|e| AppError::internal(format_args!("export json failed: {e}")))?;
-            writer.write(&bytes).await?;
-            total += 1;
-        }
-        if done {
-            break;
-        }
-        cursor = next;
+            ContainerKind::Journal => (&mut self.journals, "journals", "journal"),
+            ContainerKind::Course => (&mut self.courses, "courses", "course"),
+            ContainerKind::Trip => (&mut self.trips, "trips", "trip"),
+        };
+        format!(
+            "{kind}/{ws_dir}/{}",
+            names.claim(&container.title, fallback)
+        )
     }
-    writer.write(b"]\n").await?;
-    Ok(total)
+}
+
+/// The workspace the containers being written are of, as the run reads it.
+#[derive(Debug, Clone, Copy)]
+struct Space<'a> {
+    run: &'a Run<'a>,
+    /// Who reads the bodies, and in which workspace.
+    reader: MarkdownReader<'a>,
+    /// The workspace's folder in each kind's folder.
+    dir: &'a str,
+    kind: OrgKind,
+}
+
+/// The Markdown file of a wiki's page: named by its title.
+fn page_file(page: &Block) -> MarkdownFile {
+    MarkdownFile {
+        stem: page.title.clone(),
+        front: Vec::new(),
+    }
+}
+
+/// The Markdown file of a diary's entry: named by its day, or its title without one.
+fn diary_file(entry: &Block) -> MarkdownFile {
+    let day = entry
+        .fields
+        .get(ENTRY_DATE_FIELD)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    MarkdownFile {
+        stem: day.unwrap_or(&entry.title).to_owned(),
+        front: Vec::new(),
+    }
 }
 
 impl App {
@@ -115,82 +141,106 @@ impl App {
     }
 
     /// Streams a PIPA Article 35 UTF-8 NFC `.zip` archive of the caller's personal data
-    /// (profile, readable live boards/cards JSON, live wikis Markdown, study/time entries,
-    /// and owner-only personal `Diary` entries) in bounded `O(1)` memory.
+    /// (profile; readable live boards/cards JSON, wikis, journals, courses and trips;
+    /// study/time entries; and owner-only personal `Diary` entries) a page at a time: of
+    /// every workspace the session lets the caller in, or of the one workspace `part`
+    /// alone (with the profile and the study data of its organization), for an archive
+    /// too large to write whole within its time. The whole archive and its parts are
+    /// counted apart, each against its own hourly allowance; a run that fails is not
+    /// counted, but for one given up at its time, which held an export slot all that
+    /// time.
     ///
     /// # Errors
     ///
-    /// Returns `403` when step-up proof is missing/stale, `429` when rate-limited or an
-    /// export slot is busy, or store/IO errors.
+    /// Returns `403` when step-up proof is missing/stale, `404` for a part of a
+    /// workspace the session does not let the caller in, `429` when rate-limited or an
+    /// export slot is busy, `401` when the session ends or no longer opens a workspace
+    /// while the archive is written, `503` when the archive takes longer to write than an
+    /// export may take, or store/IO errors.
     pub async fn export_my_personal_data(
         &self,
         session: &Session,
+        part: Option<&str>,
     ) -> Result<(ExportedArchive, Slot), AppError> {
         self.require_personal_export_step_up(session).await?;
         let slot = self.start_export(&session.user_id)?;
-        self.personal_exports().take(&session.user_id)?;
+        let kind = if part.is_some() {
+            ExportKind::Part
+        } else {
+            ExportKind::Whole
+        };
+        let taken = self.personal_exports().take(&session.user_id, kind)?;
+        let run = Run::start(self, session);
+        let written = run
+            .bounded(Box::pin(self.write_personal_archive(&run, part)))
+            .await;
+        // A run given up at its time held one of the server's export slots all that
+        // time: it stays counted, or one member could hold a slot without end.
+        if let Err(error) = &written
+            && error.reason() != Some(Reason::PersonalExportTooLong)
+        {
+            self.personal_exports().give_back(&session.user_id, taken);
+        }
+        Ok((written?, slot))
+    }
+
+    /// Writes the archive of [`App::export_my_personal_data`] for the run `run`: whole,
+    /// or the part of the workspace `part`.
+    async fn write_personal_archive(
+        &self,
+        run: &Run<'_>,
+        part: Option<&str>,
+    ) -> Result<ExportedArchive, AppError> {
         let exported_at = now_millis();
-        let package = self.my_personal_data(&session.user_id).await?;
-        let workspaces = self.workspaces_let_in(Asker::from(session)).await?;
+        let mut workspaces = self.workspaces_let_in(Asker::from(run.session())).await?;
+        if let Some(workspace_id) = part {
+            workspaces.retain(|ws| ws.id == workspace_id);
+            if workspaces.is_empty() {
+                return Err(AppError::not_found("workspace"));
+            }
+        }
+        let package = self.my_personal_data(run.user_id()).await?;
         let path = self.new_export_file("zip").await?;
         let mut writer = ArchiveWriter::create(path.path()).await?;
 
         writer.start_entry("profile/personal-data.json").await?;
-        let pkg_bytes = serde_json::to_vec_pretty(&package)
-            .map_err(|e| AppError::internal(format_args!("cannot serialize profile: {e}")))?;
-        writer.write(&pkg_bytes).await?;
+        writer.write(&to_pretty_json(&package, "profile")?).await?;
 
         let mut counts = ExportCounts::default();
         let mut ws_names = UniqueNames::default();
-        let mut org_ids = BTreeSet::new();
+        // Each organization's study data once, asked through the first of its
+        // workspaces the session lets the caller in.
+        let mut orgs = BTreeMap::new();
         for ws in &workspaces {
-            org_ids.insert(ws.org_id.clone());
-            self.export_workspace_for_user(&mut writer, session, ws, &mut ws_names, &mut counts)
+            orgs.entry(ws.org_id.as_str()).or_insert(ws.id.as_str());
+            self.export_workspace_for_user(&mut writer, run, ws, &mut ws_names, &mut counts)
                 .await?;
         }
-        for org_id in &org_ids {
+        for (org_id, workspace_id) in orgs {
             let org_app = self.in_organization(org_id)?;
             self.export_org_study_data(
                 &mut writer,
                 &org_app,
-                org_id,
-                &session.user_id,
+                (org_id, workspace_id),
+                run,
                 &mut counts,
             )
             .await?;
         }
+        run.in_time()?;
 
-        let manifest = json!({
-            "formatVersion": 1,
-            "encoding": "UTF-8 NFC",
-            "exportedAt": utc(exported_at),
-            "exportedAtMillis": exported_at,
-            "userId": session.user_id,
-            "counts": {
-                "boards": counts.boards,
-                "cards": counts.cards,
-                "wikis": counts.wikis,
-                "wikiPages": counts.wiki_pages,
-                "diaries": counts.diaries,
-                "diaryEntries": counts.diary_entries,
-                "timeEntries": counts.time_entries,
-                "unitProgress": counts.unit_progress,
-                "unitReviews": counts.unit_reviews,
-                "fsrsCards": counts.fsrs_cards,
-            }
-        });
         writer.start_entry("manifest.json").await?;
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest)
-            .map_err(|e| AppError::internal(format_args!("cannot serialize manifest: {e}")))?;
-        writer.write(&manifest_bytes).await?;
+        writer
+            .write(&counts.manifest(exported_at, run.user_id(), part)?)
+            .await?;
         writer.finish().await?;
-        Ok((ExportedArchive::open(path).await?, slot))
+        ExportedArchive::open(path).await
     }
 
     async fn export_workspace_for_user(
         &self,
         writer: &mut ArchiveWriter,
-        session: &Session,
+        run: &Run<'_>,
         ws: &UserWorkspace,
         ws_names: &mut UniqueNames,
         counts: &mut ExportCounts,
@@ -199,7 +249,7 @@ impl App {
             .in_organization(&ws.org_id)?
             .reaching(ContainerKinds::EVERY);
         let containers = org_app
-            .readable_workspace_containers(&session.user_id, &ws.id, ws.role)
+            .readable_workspace_containers(run.user_id(), &ws.id, ws.role)
             .await?;
         let ws_dir = ws_names.claim(
             &ws.name,
@@ -209,103 +259,144 @@ impl App {
                 "workspace"
             },
         );
-        let reader = MarkdownReader {
-            user_id: &session.user_id,
-            workspace_id: &ws.id,
-            role: ws.role,
+        let space = Space {
+            run,
+            reader: MarkdownReader {
+                user_id: run.user_id(),
+                workspace_id: &ws.id,
+                role: ws.role,
+            },
+            dir: &ws_dir,
+            kind: ws.kind,
         };
-        let mut board_names = UniqueNames::default();
-        let mut wiki_names = UniqueNames::default();
-        let mut diary_names = UniqueNames::default();
+        let mut folders = Folders::default();
         for container in &containers {
-            match container.kind {
-                ContainerKind::Board => {
-                    let dir = board_names.claim(&container.title, "board");
-                    let entry = format!("boards/{ws_dir}/{dir}/cards.json");
-                    counts.cards += org_app.export_board_json(writer, container, &entry).await?;
+            org_app
+                .export_container(writer, space, container, &mut folders, counts)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Writes `container` of the workspace `space` into its kind's folder, and counts
+    /// what it wrote; nothing if the caller no longer reads it (listed when the run
+    /// began). One the caller stops reading while it is written is counted by what was
+    /// written of it, and listed as written in part ([`ExportCounts::ended`]). A diary is
+    /// in its owner's archive alone: the only personal space the archive walks is the
+    /// caller's.
+    async fn export_container(
+        &self,
+        writer: &mut ArchiveWriter,
+        space: Space<'_>,
+        container: &Container,
+        folders: &mut Folders,
+        counts: &mut ExportCounts,
+    ) -> Result<(), AppError> {
+        let personal = space.kind == OrgKind::Personal;
+        if (container.kind == ContainerKind::Diary && !personal)
+            || !space
+                .run
+                .still_reads(self, space.reader.workspace_id, &container.id)
+                .await?
+        {
+            return Ok(());
+        }
+        let folder = folders.of(container, space.dir);
+        let (writer, folder) = (writer, folder.as_str());
+        match container.kind {
+            ContainerKind::Board => {
+                let cards = self
+                    .export_board_json(writer, space, container, folder)
+                    .await?;
+                counts.cards += cards.count;
+                if counts.ended(folder, cards.files(1)) {
                     counts.boards += 1;
                 }
-                ContainerKind::Wiki => {
-                    let dir = wiki_names.claim(&container.title, "wiki");
-                    let prefix = format!("wikis/{ws_dir}/{dir}");
-                    counts.wiki_pages += org_app
-                        .export_markdown_blocks(writer, reader, container, &prefix, BlockType::Page)
-                        .await?;
+            }
+            ContainerKind::Wiki => {
+                let pages = self
+                    .export_markdown_blocks(
+                        writer,
+                        space,
+                        container,
+                        folder,
+                        BlockType::Page,
+                        |page| Some(page_file(page)),
+                    )
+                    .await?;
+                counts.wiki_pages += pages.count;
+                if counts.ended(folder, pages) {
                     counts.wikis += 1;
                 }
-                ContainerKind::Diary if ws.kind == OrgKind::Personal => {
-                    let dir = diary_names.claim(&container.title, "diary");
-                    let prefix = format!("diary/{dir}");
-                    counts.diary_entries += org_app
-                        .export_markdown_blocks(
-                            writer,
-                            reader,
-                            container,
-                            &prefix,
-                            BlockType::Entry,
-                        )
-                        .await?;
+            }
+            ContainerKind::Diary => {
+                let entries = self
+                    .export_markdown_blocks(
+                        writer,
+                        space,
+                        container,
+                        folder,
+                        BlockType::Entry,
+                        |entry| Some(diary_file(entry)),
+                    )
+                    .await?;
+                counts.diary_entries += entries.count;
+                if counts.ended(folder, entries) {
                     counts.diaries += 1;
                 }
-                ContainerKind::Diary
-                | ContainerKind::Course
-                | ContainerKind::Trip
-                | ContainerKind::Journal => {}
+            }
+            ContainerKind::Journal => {
+                let entries = self
+                    .archive_journal(writer, space, container, folder)
+                    .await?;
+                counts.journal_entries += entries.count;
+                if counts.ended(folder, entries) {
+                    counts.journals += 1;
+                }
+            }
+            ContainerKind::Course => {
+                let course = self
+                    .archive_course(writer, space, container, folder)
+                    .await?;
+                counts.add_course(folder, course);
+            }
+            ContainerKind::Trip => {
+                if let Some(trip) = self.archive_trip(writer, space, container, folder).await? {
+                    counts.add_trip(folder, trip);
+                }
             }
         }
         Ok(())
     }
 
+    /// Writes the board `container` (of the workspace `space`) as `cards.json` in the
+    /// folder `folder`, a page of its cards at a time; gives how many cards it wrote.
     async fn export_board_json(
         &self,
         writer: &mut ArchiveWriter,
+        space: Space<'_>,
         container: &Container,
-        entry_path: &str,
-    ) -> Result<u64, AppError> {
-        self.write_container_bodies(&container.id).await?;
-        writer.start_entry(entry_path).await?;
-        let header = serde_json::to_vec(&json!({
-            "id": container.id,
-            "title": container.title,
-            "kind": container.kind,
-            "cardProperties": container.card_properties,
-        }))
-        .map_err(|e| AppError::internal(format_args!("board header json failed: {e}")))?;
+        folder: &str,
+    ) -> Result<Written<u64>, AppError> {
+        writer.start_entry(&format!("{folder}/cards.json")).await?;
+        let header = to_json(
+            &json!({
+                "id": container.id,
+                "title": container.title,
+                "kind": container.kind,
+                "cardProperties": container.card_properties,
+            }),
+            "board header",
+        )?;
         writer.write(b"{\"board\":").await?;
         writer.write(&header).await?;
         writer.write(b",\"cards\":[").await?;
         let mut count = 0_u64;
-        let mut cursor: Option<(i64, String)> = None;
-        loop {
-            let after = cursor.as_ref().map(|(at, id)| (*at, id.as_str()));
-            let page = self
-                .store()
-                .blocks_for_container_page(
-                    &container.id,
-                    BlockType::Card,
-                    after,
-                    BLOCK_EXPORT_PAGE_SIZE,
-                )
-                .await?;
-            if page.is_empty() {
-                break;
-            }
-            let done = i64::try_from(page.len()).unwrap_or(0) < BLOCK_EXPORT_PAGE_SIZE;
-            for block in &page {
-                if block.is_template() {
-                    continue;
-                }
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Card);
+        while let Some(page) = pages.next(self).await? {
+            for block in page.iter().filter(|block| !block.is_template()) {
                 match Card::from_block(block, 0) {
-                    Ok(card) => {
-                        if count > 0 {
-                            writer.write(b",\n").await?;
-                        }
-                        let bytes = serde_json::to_vec(&card).map_err(|e| {
-                            AppError::internal(format_args!("card json failed: {e}"))
-                        })?;
-                        writer.write(&bytes).await?;
-                        count += 1;
-                    }
+                    Ok(card) => write_item(writer, &mut count, &card, "card").await?,
                     Err(error) => {
                         tracing::warn!(
                             container_id = %container.id,
@@ -316,174 +407,8 @@ impl App {
                     }
                 }
             }
-            if done {
-                break;
-            }
-            cursor = page.last().map(|b| (b.created_at, b.id.clone()));
         }
         writer.write(b"]}\n").await?;
-        Ok(count)
-    }
-
-    async fn export_markdown_blocks(
-        &self,
-        writer: &mut ArchiveWriter,
-        reader: MarkdownReader<'_>,
-        container: &Container,
-        prefix: &str,
-        kind: BlockType,
-    ) -> Result<u64, AppError> {
-        self.write_container_bodies(&container.id).await?;
-        let places = Arc::new(ExportPlaces::default());
-        let mut names = UniqueNames::default();
-        let mut count = 0_u64;
-        let mut cursor: Option<(i64, String)> = None;
-        loop {
-            let after = cursor.as_ref().map(|(at, id)| (*at, id.as_str()));
-            let page = self
-                .store()
-                .blocks_for_container_page(&container.id, kind, after, BLOCK_EXPORT_PAGE_SIZE)
-                .await?;
-            if page.is_empty() {
-                break;
-            }
-            let done = i64::try_from(page.len()).unwrap_or(0) < BLOCK_EXPORT_PAGE_SIZE;
-            for block in &page {
-                let stem = if kind == BlockType::Entry {
-                    block
-                        .fields
-                        .get(ENTRY_DATE_FIELD)
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&block.title)
-                } else {
-                    &block.title
-                };
-                let file = names.claim(stem, "untitled");
-                let text = self
-                    .render_block_markdown(reader, container, block, &places)
-                    .await?;
-                let full = format!("{prefix}/{file}.md");
-                writer.start_entry(&full).await?;
-                writer.write(text.as_bytes()).await?;
-                count += 1;
-            }
-            if done {
-                break;
-            }
-            cursor = page.last().map(|b| (b.created_at, b.id.clone()));
-        }
-        Ok(count)
-    }
-
-    async fn render_block_markdown(
-        &self,
-        reader: MarkdownReader<'_>,
-        container: &Container,
-        block: &Block,
-        places: &Arc<ExportPlaces>,
-    ) -> Result<String, AppError> {
-        let mut text = String::from("---\n");
-        let title_nfc: String = block.title.nfc().collect();
-        let _ = writeln!(text, "title: {}", serde_json::json!(title_nfc));
-        let _ = writeln!(text, "created: {}", utc(block.created_at));
-        let _ = writeln!(text, "updated: {}", utc(block.updated_at));
-        for (key, field) in [
-            ("date", ENTRY_DATE_FIELD),
-            ("mood", ENTRY_MOOD_FIELD),
-            ("weather", ENTRY_WEATHER_FIELD),
-            ("place", ENTRY_PLACE_FIELD),
-        ] {
-            if let Some(val) = block.fields.get(field).and_then(|v| v.as_str())
-                && !val.is_empty()
-            {
-                let _ = writeln!(
-                    text,
-                    "{key}: {}",
-                    serde_json::json!(val.nfc().collect::<String>())
-                );
-            }
-        }
-        text.push_str("---\n\n");
-        let heading = title_nfc.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ");
-        if !heading.trim().is_empty() {
-            let _ = write!(text, "# {}\n\n", heading.trim());
-        }
-        let body = self
-            .body_in_exported_markdown(
-                reader,
-                &container.id,
-                block.body.as_ref(),
-                Exported {
-                    from: Vec::new(),
-                    places: Arc::clone(places),
-                },
-            )
-            .await?;
-        text.push_str(&body);
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-        Ok(text)
-    }
-
-    async fn export_org_study_data(
-        &self,
-        writer: &mut ArchiveWriter,
-        org_app: &Self,
-        org_id: &str,
-        user_id: &str,
-        counts: &mut ExportCounts,
-    ) -> Result<(), AppError> {
-        let prefix = format!("study/{org_id}");
-        counts.time_entries += write_json_array_entry(
-            writer,
-            &format!("{prefix}/time-entries.json"),
-            |cursor| async move {
-                Ok(org_app
-                    .store()
-                    .export_user_time_entries_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
-                    .await?)
-            },
-            |row| row.id.clone(),
-        )
-        .await?;
-        counts.unit_progress += write_json_array_entry(
-            writer,
-            &format!("{prefix}/unit-progress.json"),
-            |cursor| async move {
-                Ok(org_app
-                    .store()
-                    .export_user_unit_progress_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
-                    .await?)
-            },
-            |row| row.unit_id.clone(),
-        )
-        .await?;
-        counts.unit_reviews += write_json_array_entry(
-            writer,
-            &format!("{prefix}/unit-reviews.json"),
-            |cursor| async move {
-                Ok(org_app
-                    .store()
-                    .export_user_unit_reviews_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
-                    .await?)
-            },
-            |row| row.id.clone(),
-        )
-        .await?;
-        counts.fsrs_cards += write_json_array_entry(
-            writer,
-            &format!("{prefix}/fsrs-cards.json"),
-            |cursor| async move {
-                Ok(org_app
-                    .store()
-                    .export_user_fsrs_cards_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
-                    .await?)
-            },
-            |row| row.id.clone(),
-        )
-        .await?;
-        Ok(())
+        Ok(pages.written(count))
     }
 }
