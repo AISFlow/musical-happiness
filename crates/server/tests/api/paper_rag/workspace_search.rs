@@ -1,13 +1,14 @@
 //! The papers in the workspace's one search (26A): found with the cards for a session of
 //! one who works in the workspace, each at its page, ranked among them; never for a
 //! personal API token, nor by the assistant's tool (`search_workspace`), which reach no
-//! paper. A scope and a kind that say otherwise of each other are 400.
+//! paper, nor for a guest; of another's, only what they shared with the workspace. A
+//! scope and a kind that say otherwise of each other are 400.
 
-use fvoci_model::{Container, ContainerVisibility};
+use fvoci_model::{Container, ContainerVisibility, WorkspaceRole};
 use serde_json::{Value, json};
 
 use super::fixtures::build_unicode_pdf;
-use super::{dav_put_ok, drain_personal_files, resolve_test_org_id};
+use super::{dav_put_ok, drain_dav_nodes, drain_personal_files, resolve_test_org_id};
 use crate::boards::new_board;
 use crate::common::{TEST_WORKSPACE_ID, TEST_WS};
 use crate::content_search::{new_card, search_with, started};
@@ -119,4 +120,68 @@ async fn the_one_search_finds_papers_at_their_page_for_a_session_alone() {
     let tool_hits = said["hits"].as_array().cloned().unwrap_or_default();
     assert_eq!(kinds(&tool_hits), ["card"], "{said}");
     ts.teardown().await;
+}
+
+/// The papers the search finds for `client`, of `scope`, for `q`.
+async fn papers_found(client: &crate::common::Client, scope: &str, q: &str) -> Vec<Value> {
+    let hits: Vec<Value> = search_with(client, TEST_WS, &[("q", q), ("scope", scope)])
+        .await
+        .ok_json();
+    hits.into_iter().filter(|hit| hit["kind"] == "paper").collect()
+}
+
+#[tokio::test]
+async fn a_member_finds_no_paper_of_another_but_what_is_shared_and_a_guest_finds_none() {
+    let ts = started().await;
+    let (alice_id, org_id) = resolve_test_org_id(&ts).await;
+    let dav = issue_dav_token(
+        &ts.client,
+        json!({"name": "drive", "scopes": ["dav"], "orgId": org_id}),
+    )
+    .await;
+    let mine = build_unicode_pdf(&["앨리스만 보는 형태소 실험"]);
+    dav_put_ok(&ts, &dav.token, "/dav/personal/mine.pdf", mine, "application/pdf").await;
+    drain_personal_files(&ts, &org_id, &alice_id, &["mine.pdf"]).await;
+    let shared = build_unicode_pdf(&["함께 보는 형태소 실험"]);
+    let shared_path = format!("/dav/w/{TEST_WORKSPACE_ID}/shared.pdf");
+    dav_put_ok(&ts, &dav.token, &shared_path, shared, "application/pdf").await;
+    let org_store = ts.app.store().for_org(&org_id).expect("the organization");
+    let root = org_store
+        .ensure_workspace_root(TEST_WORKSPACE_ID, &alice_id)
+        .await
+        .expect("the workspace's drive");
+    let shared_node = org_store
+        .resolve_dav_path(&root.id, &["shared.pdf"])
+        .await
+        .expect("the path")
+        .target
+        .expect("the shared paper");
+    drain_dav_nodes(&ts, &org_id, std::slice::from_ref(&shared_node.id)).await;
+    let bob = ts.add_user("bob-papers-member").await;
+    let carol = ts.add_user("carol-papers-guest").await;
+    let carol_id = carol.me().await.id;
+    org_store
+        .change_workspace_role(
+            TEST_WORKSPACE_ID,
+            &carol_id,
+            (WorkspaceRole::Member, WorkspaceRole::Guest),
+            &alice_id,
+        )
+        .await
+        .expect("carol is a guest");
+
+    let alices = papers_found(&ts.client, "papers", "형태소").await;
+    let bobs = papers_found(&bob, "papers", "형태소").await;
+    let bobs_everywhere = papers_found(&bob, "all", "형태소").await;
+    let carols = papers_found(&carol, "papers", "형태소").await;
+    let carols_everywhere = papers_found(&carol, "all", "형태소").await;
+    ts.teardown().await;
+
+    assert_eq!(alices.len(), 2, "her own and the shared: {alices:?}");
+    for found in [&bobs, &bobs_everywhere] {
+        assert_eq!(found.len(), 1, "the shared alone: {found:?}");
+        assert_eq!(found[0]["paper"]["davNodeId"], shared_node.id.as_str());
+    }
+    assert!(carols.is_empty(), "a guest finds no paper: {carols:?}");
+    assert!(carols_everywhere.is_empty(), "{carols_everywhere:?}");
 }
