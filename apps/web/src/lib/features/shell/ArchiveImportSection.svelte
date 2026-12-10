@@ -1,5 +1,6 @@
 <!--
-  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`) inside the
+  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`,
+  `confluence`, `jira`, `linear`, `github`, `asana`: `import-formats.ts`) inside the
   workspace settings dialog. Shows inline upload progress while an import runs,
   then renders a structured result summary with created counts, skipped/warning
   details, members left out, and direct links to newly created boards or wikis.

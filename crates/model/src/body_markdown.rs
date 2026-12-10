@@ -44,4 +44,15 @@ pub enum ComplexBlockReason {
     /// `[`, a `]`, a `|`, a `\\` or a line break): it is written as the transclusion of
     /// the whole.
     TransclusionHeading,
+    /// Blocks side by side in columns: written as `:::columns`, `:::column` and `:::`
+    /// around each column's blocks, which the server's reader of Markdown reads as
+    /// paragraphs of their own.
+    ColumnLayout,
+    /// A bookmark card: written as a link to its address, named by its title, without
+    /// its description and its site's name.
+    BookmarkCard,
+    /// A bi-directional synced block embedded in the body.
+    SyncedBlock,
+    /// A 1-click inline action button embedded in the body.
+    ActionButton,
 }

@@ -8,9 +8,11 @@ import {
   isEmptyDoc,
   isFileId,
   MARK_SPECS,
+  MAX_ACTION_BUTTONS,
   MAX_DEPTH,
   MAX_LATEX,
   MAX_NODES,
+  MAX_SYNCED_BLOCKS,
   MAX_TRANSCLUSIONS,
   NODE_SPECS,
   storedSize,
@@ -25,15 +27,19 @@ const paragraph = (...content: DocNode[]): DocNode => ({ type: 'paragraph', cont
 const doc = (...content: DocNode[]): DocNode => ({ type: 'doc', content });
 
 describe('the list of what a body may contain', () => {
-  it('has the twenty-nine nodes and five marks of version 8', () => {
-    expect(BODY_VERSION).toBe(8);
+  it('has the thirty-four nodes and eight marks of version 10', () => {
+    expect(BODY_VERSION).toBe(10);
     expect(Object.keys(NODE_SPECS).sort()).toEqual([
+      'actionButton',
       'blockMath',
       'blockquote',
       'boardView',
+      'bookmarkCard',
       'bulletList',
       'callout',
       'codeBlock',
+      'columnItem',
+      'columnList',
       'details',
       'detailsContent',
       'detailsSummary',
@@ -49,6 +55,7 @@ describe('the list of what a body may contain', () => {
       'orderedList',
       'paragraph',
       'reference',
+      'syncedBlock',
       'table',
       'tableCell',
       'tableHeader',
@@ -551,5 +558,59 @@ describe('formulas', () => {
     expect(isEmptyDoc(doc(paragraph(inline('x'))))).toBe(false);
     expect(isEmptyDoc(emptyDoc())).toBe(true);
     expect(isEmptyDoc(doc(paragraph(), paragraph()))).toBe(false);
+  });
+
+  it('validates syncedBlock and actionButton limits and attributes', () => {
+    const sbId = '01930000-0000-7000-8000-0000000d0001';
+    const validActions = JSON.stringify([
+      { type: 'insert_blocks', placement: 'below', markdown: '## {{today}}' },
+    ]);
+    expect(
+      validateDoc(
+        doc(
+          { type: 'syncedBlock', attrs: { id: sbId } },
+          {
+            type: 'actionButton',
+            attrs: { label: 'Add notes', icon: 'plus', actionsJson: validActions },
+          },
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      validateDoc(doc({ type: 'syncedBlock', attrs: { id: 'not-a-uuid' } })).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateDoc(
+        doc({
+          type: 'actionButton',
+          attrs: {
+            label: 'Bad',
+            actionsJson: JSON.stringify([
+              { type: 'open_target', targetKind: 'url', href: 'javascript:alert(1)' },
+            ]),
+          },
+        }),
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      validateDoc(
+        doc(
+          ...Array.from({ length: MAX_SYNCED_BLOCKS + 1 }, () => ({
+            type: 'syncedBlock',
+            attrs: { id: sbId },
+          })),
+        ),
+      ).join(' '),
+    ).toContain('synced blocks');
+    expect(
+      validateDoc(
+        doc(
+          ...Array.from({ length: MAX_ACTION_BUTTONS + 1 }, () => ({
+            type: 'actionButton',
+            attrs: { label: 'Add', actionsJson: validActions },
+          })),
+        ),
+      ).join(' '),
+    ).toContain('action buttons');
   });
 });

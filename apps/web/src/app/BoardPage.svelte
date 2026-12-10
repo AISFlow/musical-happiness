@@ -36,8 +36,11 @@
   import { tick, untrack } from 'svelte';
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
+  import type { CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
   import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
+  import { boardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -48,6 +51,7 @@
   import { newCardDraft } from '$lib/state/card-drafts.ts';
   import { whileHere } from '$lib/state/here.ts';
   import { newCardMaker } from '$lib/state/new-card.ts';
+  import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { isOwnSpace } from '$lib/state/workspace-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -85,6 +89,23 @@
   });
 
   const board = $derived(workspace.board?.boardId === routeBoardId ? workspace.board : undefined);
+  const bannerHost = $derived(
+    !isSharedRoute(router.route) && board?.board?.workspaceId
+      ? pageAppearanceHost(workspace, board.board.workspaceId, 'container', board.boardId, board)
+      : undefined,
+  );
+  // No banner until the board has a cover (the views keep their room): "…" puts one on.
+  let boardBanner = $state<{ coverMenu: () => CoverMenu }>();
+  const boardAppearance = $derived(
+    bannerHost && board ? boardAppearanceMenu(board, boardBanner?.coverMenu()) : undefined,
+  );
+  $effect(() => {
+    if (bannerHost) {
+      untrack(() => {
+        pageBannerChunk.ensure();
+      });
+    }
+  });
   const view = $derived(board?.view(routeViewId));
   const shownCard = $derived(routeCardId ? board?.cardsById.get(routeCardId) : undefined);
   nameWindow(() => [
@@ -303,6 +324,20 @@
         onJoin={() => void join()}
       />
     {/if}
+    {#if bannerHost && shownBoard.board?.workspaceId && pageBannerChunk.value}
+      {@const PageBannerHeader = pageBannerChunk.value}
+      <PageBannerHeader
+        bind:this={boardBanner}
+        host={bannerHost}
+        workspaceId={shownBoard.board.workspaceId}
+        targetKind="container"
+        targetId={shownBoard.boardId}
+        editable={shownBoard.canEdit}
+        manageIcon={false}
+        offerWhenUnset={false}
+        class="shrink-0 px-4 pt-2"
+      />
+    {/if}
     <ViewHeader
       {board}
       {view}
@@ -340,6 +375,7 @@
             automationsOpen = true;
           }
         : undefined}
+      appearance={boardAppearance}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}

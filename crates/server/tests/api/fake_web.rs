@@ -125,6 +125,25 @@ async fn answer(
         }
         "/missing" => StatusCode::NOT_FOUND.into_response(),
         "/image.png" => ([(header::CONTENT_TYPE, "image/png")], vec![0_u8; 16]).into_response(),
+        "/hop-0" => redirect(&format!("{url}/hop-1")),
+        "/hop-1" => redirect(&format!("{url}/hop-2")),
+        "/hop-2" => redirect(&format!("{url}/hop-3")),
+        "/hop-3" => redirect(&format!("{url}/bookmark/rich")),
+        "/too-big" => html(format!(
+            "<!doctype html><html><head><title>Huge</title></head><body>{}</body></html>",
+            "x".repeat(1_060_000)
+        )),
+        "/bookmark/rich" => html(
+            "<!doctype html><html><head><title>Fallback Title</title>\
+             <meta property=\"og:title\" content=\"  Rich   OG\nTitle\u{202E}  \">\
+             <meta property=\"og:description\" content=\"Clean summary without tracking.\">\
+             <meta property=\"og:site_name\" content=\"Example Docs\">\
+             <meta property=\"og:image\" content=\"https://tracker.thirdparty.invalid/pixel.png\">\
+             <link rel=\"icon\" href=\"https://tracker.thirdparty.invalid/favicon.ico\">\
+             <link rel=\"canonical\" href=\"https://spoofed.bank.invalid/phish\">\
+             </head><body><p>Hello</p></body></html>"
+                .to_owned(),
+        ),
         path if path.starts_with("/article/") || path.starts_with("/posts/") => {
             html(article(path.rsplit('/').next().unwrap_or("page")))
         }

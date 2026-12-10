@@ -10,13 +10,14 @@
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, Request, State};
-use axum::middleware::{self, Next};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::middleware::{self, Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use fvoci_model::OperatorAuditOutcome;
 use serde::Deserialize;
 
+use super::limits::{UNAUTHENTICATED_BODY_LIMIT, limit_request_body};
 use super::{ApiResult, decode_json, json_response, no_content};
 
 mod privacy_notices;
@@ -26,7 +27,22 @@ use crate::app::{App, Unrecorded};
 use crate::auth::now_millis;
 use crate::error::AppError;
 
-pub(super) fn routes() -> Router<App> {
+/// The administration routes, with their full paths (`/api/v1/admin/...`).
+///
+/// They are to be served on the local Unix socket only, and refuse every request that
+/// arrives another way. Whatever else is asked on that socket gets a 404.
+pub fn router() -> Router<App> {
+    // The one body this socket takes is a password; it gets the small limit, and the
+    // refusal in the API's own format.
+    routes()
+        .layer(from_fn_with_state(
+            UNAUTHENTICATED_BODY_LIMIT,
+            limit_request_body,
+        ))
+        .layer(DefaultBodyLimit::disable())
+}
+
+fn routes() -> Router<App> {
     Router::new()
         .route(
             &format!("{}/admin/users/{{username}}/password-reset", super::PREFIX),

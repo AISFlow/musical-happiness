@@ -7,6 +7,33 @@
 use fvoci_model::{
     Category, ClientConfig, Container, ContainerCategoryWebsocketData, ContainerMember,
 };
+use serde::Serialize;
+
+/// Kind of real-time change broadcast for a workspace synced block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncedBlockChange {
+    /// Content or host usage list changed.
+    Updated,
+    /// Synced block was deleted.
+    Deleted,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncedBlockChangedMessage<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    workspace_id: &'a str,
+    synced_block_id: &'a str,
+    version: i64,
+    deleted: bool,
+}
+
+impl Outgoing for SyncedBlockChangedMessage<'_> {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+}
 
 use super::{
     Access, CategoryContainersReorderMessage, CategoryReorderMessage, Hub, ListenerId, Outgoing,
@@ -32,6 +59,36 @@ impl Hub {
             Access::Members {
                 workspace: workspace_id,
                 readers: Readers::Now(&container.id),
+                also: None,
+            },
+        )
+        .await;
+    }
+
+    /// Tells the synced block's authorized readers in the workspace that its content,
+    /// usages, or existence changed.
+    pub async fn broadcast_synced_block_change(
+        &self,
+        workspace_id: &str,
+        source_container_id: &str,
+        synced_block_id: &str,
+        version: i64,
+        change: SyncedBlockChange,
+    ) {
+        let message = SyncedBlockChangedMessage {
+            kind: "syncedBlockChanged",
+            workspace_id,
+            synced_block_id,
+            version,
+            deleted: change == SyncedBlockChange::Deleted,
+        };
+        let recipients = self.workspace_listeners(workspace_id);
+        self.send(
+            &recipients,
+            &message,
+            Access::Members {
+                workspace: workspace_id,
+                readers: Readers::Now(source_container_id),
                 also: None,
             },
         )
