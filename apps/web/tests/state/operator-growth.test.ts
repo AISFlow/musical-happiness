@@ -1,6 +1,7 @@
 /**
  * The Growth tab's lists: a Refresh while a next page is read leaves paging to the
- * fresh read, and an entry erased while a read was under way does not come back with it.
+ * fresh read, and an entry erased while a read was under way does not come back with it,
+ * in the list or in its total.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -65,5 +66,32 @@ describe('the Growth tab', () => {
     asked[1]?.answer({ entries: [entry('a'), entry('b')], total: 2, nextBefore: null });
     await reading;
     expect(store.waitlistEntries.map((each) => each.id)).toEqual(['b']);
+    expect(store.waitlistTotal).toBe(1);
+  });
+
+  it('counts no entry erased while a next page was read, though it was listed on another', async () => {
+    const { store, asked } = heldWaitlist();
+    const first = store.load();
+    asked[0]?.answer({ entries: [entry('a'), entry('b')], total: 4, nextBefore: 'b' });
+    await first;
+    const next = store.loadMoreWaitlist();
+    await store.eraseWaitlistEntry('a', 'asked to be forgotten');
+    expect(store.waitlistTotal).toBe(3);
+    asked[1]?.answer({ entries: [entry('c'), entry('d')], total: 4, nextBefore: null });
+    await next;
+    expect(store.waitlistEntries.map((each) => each.id)).toEqual(['b', 'c', 'd']);
+    expect(store.waitlistTotal).toBe(3);
+  });
+
+  it('takes the total of a read begun after an erasure as it is', async () => {
+    const { store, asked } = heldWaitlist();
+    const first = store.load();
+    asked[0]?.answer({ entries: [entry('a'), entry('b')], total: 2, nextBefore: null });
+    await first;
+    await store.eraseWaitlistEntry('a', 'asked to be forgotten');
+    const fresh = store.load();
+    asked[1]?.answer({ entries: [entry('b'), entry('e')], total: 2, nextBefore: null });
+    await fresh;
+    expect(store.waitlistTotal).toBe(2);
   });
 });

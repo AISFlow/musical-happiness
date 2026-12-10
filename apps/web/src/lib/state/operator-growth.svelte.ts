@@ -3,8 +3,6 @@
  * paginated waitlist entries with PIPA erasure, and paginated native feedback submissions.
  * Owned by `OperatorAdminStore`, which intercepts step-up, sign-out, and admin-role errors.
  */
-import { SvelteSet } from 'svelte/reactivity';
-
 import type { FeedbackEntry, OperatorAdminApi, SignupValve, WaitlistEntry } from './backend.ts';
 
 const PAGE_SIZE = 50;
@@ -41,7 +39,14 @@ export class OperatorGrowthStore {
 
   #growthGen = 0;
   /** What this store erased: a read begun before the erasure does not bring it back. */
-  readonly #gone = new SvelteSet<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only by the reads' answers, not rendered
+  readonly #gone = new Set<string>();
+  /**
+   * How many waitlist entries this store has erased. A read begun before an erasure
+   * answers a total that still counts the entry, wherever it is listed: the erasures
+   * made while a read was out are taken off its total.
+   */
+  #waitlistErased = 0;
 
   constructor(api: OperatorAdminApi, hooks: OperatorGrowthHooks) {
     this.#api = api;
@@ -56,6 +61,7 @@ export class OperatorGrowthStore {
     this.waitlistLoadingMore = false;
     this.feedbackLoadingMore = false;
     this.error = undefined;
+    const erased = this.#waitlistErased;
     try {
       const [wl, fb] = await Promise.all([
         this.#api.listWaitlist?.({ limit: PAGE_SIZE }),
@@ -64,7 +70,7 @@ export class OperatorGrowthStore {
       if (gen !== this.#growthGen) return false;
       if (wl) {
         this.waitlistEntries = this.#kept(wl.entries);
-        this.waitlistTotal = wl.total;
+        this.waitlistTotal = this.#totalSince(wl.total, erased);
         this.waitlistNextBefore = wl.nextBefore ?? undefined;
       }
       if (fb) {
@@ -92,11 +98,12 @@ export class OperatorGrowthStore {
     const gen = this.#growthGen;
     this.waitlistLoadingMore = true;
     this.error = undefined;
+    const erased = this.#waitlistErased;
     try {
       const page = await this.#api.listWaitlist({ limit: PAGE_SIZE, before });
       if (gen !== this.#growthGen) return false;
       this.waitlistEntries = appendUnique(this.waitlistEntries, this.#kept(page.entries));
-      this.waitlistTotal = page.total;
+      this.waitlistTotal = this.#totalSince(page.total, erased);
       this.waitlistNextBefore = page.nextBefore ?? undefined;
       return true;
     } catch (error) {
@@ -148,6 +155,7 @@ export class OperatorGrowthStore {
     try {
       await this.#api.eraseWaitlistEntry(entryId, reason);
       this.#gone.add(entryId);
+      this.#waitlistErased += 1;
       this.waitlistEntries = this.waitlistEntries.filter((e) => e.id !== entryId);
       this.waitlistTotal = Math.max(0, this.waitlistTotal - 1);
       await this.#hooks.changed();
@@ -165,6 +173,14 @@ export class OperatorGrowthStore {
     } catch (error) {
       if (!this.#hooks.intercept(error)) throw error;
     }
+  }
+
+  /**
+   * The total a read answered, begun when this store had erased `erased` entries: less
+   * the entries erased since, and never fewer than are listed.
+   */
+  #totalSince(total: number, erased: number): number {
+    return Math.max(this.waitlistEntries.length, total - (this.#waitlistErased - erased));
   }
 
   #kept<T extends { id: string }>(entries: readonly T[]): T[] {
