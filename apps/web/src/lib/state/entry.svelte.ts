@@ -10,6 +10,7 @@ import { BodyUploads } from './body-uploads.svelte.ts';
 import { CollaborativeBodyState } from './collab-body.svelte.ts';
 import type { DayNotes, Diaries, DiaryEntry, DiaryEntryDetail } from './diary-types.ts';
 import { EntryNotes, type NotesHost } from './entry-notes.svelte.ts';
+import { keepsWhatWasWritten } from './problems.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 export interface EntryHost {
@@ -364,11 +365,16 @@ export class EntryStore {
       this.#notes.carried(notes);
       if (this.draft === draft) [this.draft, this.drafting] = [null, false];
       [this.entry, this.unsaved, this.#changedHere] = [this.#notes.over(written), false, false];
+      this.host.workspace.keptSaves.saved(`diary:${entry.id}`);
       this.host.received(this.entry);
       void this.#notes.send();
     } catch (error) {
       if (this.entry?.id !== entry.id) return;
       this.unsaved = true;
+      // A large text the server did not read stays here, kept until "Save again" sends it.
+      const kept = this.host.workspace.keptSaves;
+      if (keepsWhatWasWritten(error)) kept.keep(`diary:${entry.id}`, () => this.#flush());
+      else kept.saved(`diary:${entry.id}`);
       this.host.workspace.report('save', error);
       void this.#notes.send();
     } finally {

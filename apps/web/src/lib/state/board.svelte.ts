@@ -20,6 +20,7 @@ import type {
   PropertyValue,
 } from '../logic/wire.ts';
 
+import type { CardPropertiesPatch } from './authority-types.ts';
 import {
   READ_ONLY_PERMISSIONS,
   type CardDraft,
@@ -251,6 +252,14 @@ export class BoardStore {
     groupId?: string,
   ): Promise<void> {
     return changeBoardCard(this, this.#runtime.cardWrites, cardId, change, description, groupId);
+  }
+
+  /**
+   * Keeps a write of a card shown though the server did not read it, until it is
+   * saved again (`BlockWrites.hold`); false where it cannot be kept.
+   */
+  holdCard(cardId: string, patch: CardPropertiesPatch, reverse: CardPropertiesPatch): boolean {
+    return this.#runtime.cardWrites.hold(cardId, patch, reverse);
   }
 
   /** Resolves once no write of one of `cardIds` alone is under way: what is read then is what it stored. */

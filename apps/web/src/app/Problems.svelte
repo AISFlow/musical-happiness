@@ -12,6 +12,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
+  import { keepsWhatWasWritten } from '$lib/state/problems.ts';
   import { importRefused, largeSaveRefused } from '$lib/state/refusal-lines.ts';
   import type { Problem, Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -94,12 +95,26 @@
     }
   }
 
+  /** A line of a large save kept unsaved: it stays, with "Save again", while one is kept. */
+  function lasting(problem: Problem): boolean {
+    return keepsWhatWasWritten(problem.error) && workspace.keptSaves.count > 0;
+  }
+
+  function saveAgain(): void {
+    for (const problem of workspace.problems) {
+      if (keepsWhatWasWritten(problem.error)) workspace.dismissProblem(problem.id);
+    }
+    void workspace.keptSaves.saveAgain();
+  }
+
   $effect(() => {
-    const timers = workspace.problems.map((problem) =>
-      setTimeout(() => {
-        workspace.dismissProblem(problem.id);
-      }, STAY),
-    );
+    const timers = workspace.problems
+      .filter((problem) => !lasting(problem))
+      .map((problem) =>
+        setTimeout(() => {
+          workspace.dismissProblem(problem.id);
+        }, STAY),
+      );
     return () => {
       for (const timer of timers) clearTimeout(timer);
     };
@@ -129,6 +144,16 @@
       data-problem={problem.action}
     >
       <p class="min-w-0 flex-1">{text(problem)}</p>
+      {#if lasting(problem)}
+        <button
+          type="button"
+          class="shrink-0 rounded-md px-2 py-1 text-sm font-medium hover:bg-muted roomy:min-h-touch"
+          data-testid="save-again"
+          onclick={saveAgain}
+        >
+          {m.app_problem_save_again()}
+        </button>
+      {/if}
       <button
         type="button"
         class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted roomy:size-touch"

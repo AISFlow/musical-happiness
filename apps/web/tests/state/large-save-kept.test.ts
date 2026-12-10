@@ -88,3 +88,65 @@ describe('a large write the server did not read', () => {
     expect(board.card(cardId)?.fields.properties[NOTE]).toBeUndefined();
   });
 });
+
+/** The note of `cardId` as the backend stores it. */
+async function stored(made: Awaited<ReturnType<typeof noted>>, cardId: string): Promise<unknown> {
+  const cards = await made.backend.cards(made.board.boardId);
+  return cards.find((card) => card.id === cardId)?.fields.properties[NOTE];
+}
+
+const BUSY = () => new BackendError(429, { reason: 'large_bodies_busy' });
+
+describe('a large write kept unsaved', () => {
+  it('is stored when saved again, and kept in memory only until then', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+    expect([await stored(made, cardId), workspace.keptSaves.count]).toEqual([undefined, 1]);
+    const storage = JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]);
+    expect(storage).not.toContain(LONG.slice(0, 64));
+
+    await workspace.keptSaves.saveAgain();
+    await settle();
+    expect(await stored(made, cardId)).toBe(LONG);
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
+    expect(workspace.keptSaves.count).toBe(0);
+  });
+
+  it('stays shown over a newer version of its card, and goes with the card’s next write', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+    const newer = (await backend.cards(board.boardId)).find((card) => card.id === cardId);
+    if (!newer) throw new Error('the card is not stored');
+    board.receiveCards([{ ...newer, title: 'Named elsewhere', updatedAt: newer.updatedAt + 1 }]);
+    expect(board.card(cardId)?.title).toBe('Named elsewhere');
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
+
+    await board.setCardTitle(cardId, 'Named here');
+    await settle();
+    expect(await stored(made, cardId)).toBe(LONG);
+    expect(workspace.keptSaves.count).toBe(0);
+  });
+
+  it('is stored on every card of a change of several when saved again', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    const other = await board.createCard({ title: 'Long too' });
+    if (!other) throw new Error('the card was not made');
+    await settle();
+    vi.spyOn(backend, 'batchPatchCards').mockRejectedValueOnce(BUSY());
+    await setCardsProperty(board, [cardId, other.id], NOTE, LONG).catch(() => undefined);
+    await settle();
+    expect(workspace.keptSaves.count).toBe(2);
+
+    await workspace.keptSaves.saveAgain();
+    await settle();
+    expect([await stored(made, cardId), await stored(made, other.id)]).toEqual([LONG, LONG]);
+    expect(workspace.keptSaves.count).toBe(0);
+  });
+});

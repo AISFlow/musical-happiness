@@ -31,6 +31,7 @@ import type { CourseStore } from './course.svelte.ts';
 import type { DiaryStore } from './diary.svelte.ts';
 import { reactiveBrowserTimeZone } from './device-time-zone.svelte.ts';
 import type { EmbeddedBoards } from './embedded-board.svelte.ts';
+import { KeptSaves } from './kept-saves.svelte.ts';
 import { readerOf } from './memberships.svelte.ts';
 import { hiddenContainersOf, sidebarOf, type SidebarCategory } from './order.ts';
 import { SidebarWrites } from './sidebar-writes.ts';
@@ -103,6 +104,10 @@ export class Workspace {
   activeContainer = $state.raw<ActiveContainer | undefined>(undefined);
 
   readonly undo = new UndoManager();
+  /** The saves the server did not read for room or pace, kept until saved again. */
+  readonly keptSaves = new KeptSaves((error) => {
+    this.report('save', error);
+  });
   canUndo = $state(false);
   canRedo = $state(false);
   undoBusy = $state(false);

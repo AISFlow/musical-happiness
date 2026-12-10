@@ -256,10 +256,14 @@ async function sendAll(
     }
     const batch = batches[at] ?? [];
     // A large batch the server did not read for room or pace, after it was sent
-    // again for a while: nothing was done, and it stays shown as written, as a
-    // card's own write does (`BlockWrites`). Its cards are named refused all the
-    // same, so that a batch after it takes back to what the server stored.
-    if (!keepsWhatWasWritten(answer.reason)) takeBack(store, batch, before);
+    // again for a while: nothing was done, and it stays shown as written, each
+    // card's write kept to save again as a card's own write is (`holdCard`). Its
+    // cards are named refused all the same, so that a batch after it takes back
+    // to what the server stored.
+    const kept =
+      keepsWhatWasWritten(answer.reason) &&
+      batch.every((write) => store.holdCard(write.cardId, write.patch, write.restore));
+    if (!kept) takeBack(store, batch, before);
     for (const write of batch) {
       const shown = store.card(write.cardId);
       if (!shown || !sentAnew(shown, before)) refused.add(write.cardId);

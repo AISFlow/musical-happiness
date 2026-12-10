@@ -23,6 +23,7 @@ import { keepsWhatWasWritten } from './problems.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { reckoningOf, storedAsAdvance } from './card-advances.ts';
 import { InverseValues, sameValue } from './inverse-values.ts';
+import type { KeptSaves } from './kept-saves.svelte.ts';
 import { Inverses } from './inverses.ts';
 import { applyContainerPatch, applyCardPatch, applyViewPatch } from './patches.ts';
 import { PendingWrites, put, take } from './write.ts';
@@ -111,23 +112,85 @@ interface BlockWays<T, P> {
   answered: (block: T) => void;
   /** Sends a write: a `quiet` one was said before (undo, redo), and tells nobody of it. */
   send: (id: string, patch: P, own: (key: string) => boolean, quiet: boolean) => Promise<T>;
+  /**
+   * Where a write the server did not read for room or pace is kept until it is
+   * saved; without it, such a write is taken back as any refused one.
+   */
+  kept?: Pick<KeptSaves, 'keep' | 'saved'>;
+}
+
+/** A write the server did not read, kept shown until it is saved, and what takes it back. */
+interface Unsaved<P> {
+  patch: P;
+  reverse: P;
 }
 
 /** The writes of a board's cards, or of its views: by identifier, as `BoardWrites` for the board. */
 export class BlockWrites<T extends { id: string; updatedAt: number }, P extends object> {
   readonly #pending = new PendingWrites<T>();
   readonly #inverses: Inverses<P>;
+  readonly #values: InverseValues;
   readonly #ways: BlockWays<T, P>;
+  /** The writes kept unsaved (`hold`), by block: shown over what the backend says of it. */
+  readonly #unsaved = new Map<string, Unsaved<P>>();
 
   /** `updated` and `deleted` name the map of values a patch sets and the list it clears. */
   constructor(updated: string, deleted: string, ways: BlockWays<T, P>) {
     this.#inverses = new Inverses(updated, deleted);
+    this.#values = new InverseValues(updated, deleted);
     this.#ways = ways;
   }
 
-  /** A version from the backend: true to show it now, false while writes of it are under way. */
+  /**
+   * A version from the backend: true to show it now, false while writes of it are
+   * under way, or when a write of it is kept unsaved, which is shown over it here.
+   */
   receive(block: T): boolean {
-    return this.#pending.receive(block);
+    const now = this.#pending.receive(block);
+    const kept = this.#unsaved.get(block.id);
+    if (!now || !kept) return now;
+    this.#ways.show(this.#ways.apply(block, kept.patch));
+    return false;
+  }
+
+  /**
+   * Keeps `patch` shown on `id` though the server did not read it, until "Save
+   * again" or the next write of `id` sends it; `reverse` takes it back should
+   * that be refused for another reason. False where nothing keeps writes.
+   */
+  hold(id: string, patch: P, reverse: P): boolean {
+    const kept = this.#ways.kept;
+    if (!kept) return false;
+    const earlier = this.#unsaved.get(id);
+    this.#unsaved.set(
+      id,
+      earlier
+        ? {
+            patch: this.#merged(earlier.patch, patch),
+            reverse: this.#merged(reverse, earlier.reverse),
+          }
+        : { patch, reverse },
+    );
+    kept.keep(id, () => this.#again(id));
+    return true;
+  }
+
+  async #again(id: string): Promise<void> {
+    const unsaved = this.#unsaved.get(id);
+    if (!unsaved) return;
+    this.#unsaved.delete(id);
+    await this.write(id, unsaved.patch, unsaved.reverse, true);
+  }
+
+  /** `later` over `earlier`: every value either names, the later one where both do. */
+  #merged(earlier: P, later: P): P {
+    const merged: Record<string, unknown> = {};
+    for (const patch of [earlier, later]) {
+      for (const [key, value] of this.#values.read(patch as Record<string, unknown>)) {
+        this.#values.put(merged, key, value);
+      }
+    }
+    return merged as P;
   }
 
   /** Resolves once no write of `id` is under way. */
@@ -142,16 +205,21 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
   }
 
   /**
-   * Shows `patch` on the block and sends it; on refusal takes back what is
-   * still its own, but for a large body the server did not read for room or
-   * pace (`keepsWhatWasWritten`): nothing was done, and what was written stays
-   * shown, the reader's to save again. A `quiet` write was said before (undo,
-   * redo): it tells nobody whom it names.
+   * Shows `patch` on the block and sends it, with a write of it kept unsaved;
+   * on refusal takes back what is still its own, but for a large body the
+   * server did not read for room or pace (`keepsWhatWasWritten`): nothing was
+   * done, and what was written stays shown, kept (`hold`) for the reader to
+   * save again. A `quiet` write was said before (undo, redo): it tells nobody
+   * whom it names.
    */
-  async write(id: string, patch: P, reverse: P, quiet = false): Promise<void> {
+  async write(id: string, given: P, givenReverse: P, quiet = false): Promise<void> {
     const ways = this.#ways;
     const current = ways.shown(id);
     if (!current) return;
+    const unsaved = this.#unsaved.get(id);
+    this.#unsaved.delete(id);
+    const patch = unsaved ? this.#merged(unsaved.patch, given) : given;
+    const reverse = unsaved ? this.#merged(givenReverse, unsaved.reverse) : givenReverse;
     const written = structuredClone(patch);
     ways.show(ways.apply(current, written));
     this.#pending.begin(id);
@@ -168,12 +236,14 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
       );
       const latest = this.#pending.end(id, answer);
       if (latest) ways.answered(latest);
+      if (!this.#unsaved.has(id)) ways.kept?.saved(id);
     } catch (error) {
       const latest = this.#pending.end(id);
-      if (keepsWhatWasWritten(error)) {
+      if (keepsWhatWasWritten(error) && this.hold(id, written, restore ?? reverse)) {
         if (latest) ways.show(ways.apply(latest, written));
         throw error;
       }
+      if (!this.#unsaved.has(id)) ways.kept?.saved(id);
       const shown = latest ?? ways.shown(id);
       if (shown) ways.show(latest ?? ways.apply(shown, restore ?? reverse));
       throw error;
@@ -311,6 +381,7 @@ export function cardWritesOf(store: BoardStore): BlockWrites<CardSummary, CardPa
     },
     send: (cardId: string, patch: CardPatch, own: (key: string) => boolean, quiet: boolean) =>
       patchCardOrStored(store, cardId, patch, own, quiet),
+    kept: store.workspace.keptSaves,
   });
 }
 

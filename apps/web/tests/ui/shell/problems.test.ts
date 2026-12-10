@@ -1,6 +1,6 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import Problems from '../../../src/app/Problems.svelte';
 import { BackendError } from '$lib/state/backend.ts';
@@ -58,4 +58,22 @@ describe('the problems told', () => {
       expect(told).not.toHaveTextContent('server');
     });
   }
+
+  it('offers to save again what is kept, and sends it', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    render(Problems, { workspace });
+    workspace.report('save', new BackendError(429, { reason: 'large_bodies_busy' }));
+    await tick();
+    // Nothing kept (a comment's composer keeps its own text): no button.
+    expect(screen.queryByTestId('save-again')).toBeNull();
+
+    const again = vi.fn(() => Promise.resolve());
+    workspace.keptSaves.keep('card', again);
+    await tick();
+    await fireEvent.click(screen.getByTestId('save-again'));
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('problems')).not.toHaveTextContent('Not saved yet');
+    workspace.keptSaves.saved('card');
+  });
 });
