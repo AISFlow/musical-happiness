@@ -226,7 +226,7 @@ async fn delete_container_ends_sharing_category_filing_and_subscriptions() {
         .await
         .expect("the board is deleted");
 
-    full.assert_sharing_gone_and_watchers(&test, &[]).await;
+    full.assert_unshared_and_watchers(&test, &[]).await;
     assert_eq!(
         full.filed_by_editor(&test).await,
         Vec::<String>::new(),
@@ -341,7 +341,7 @@ async fn undelete_container_brings_back_category_filing_subscriptions_and_its_li
         !link.enabled && link.token.is_empty(),
         "turned off, the old token forgotten: {link:?}"
     );
-    full.assert_watchers(&test, &[&full.admin_id, &full.editor_id])
+    full.assert_unshared_and_watchers(&test, &[&full.admin_id, &full.editor_id])
         .await;
     assert_eq!(
         full.filed_by_editor(&test).await,
