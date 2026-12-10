@@ -4,7 +4,8 @@ use anyhow::bail;
 use serde::Deserialize;
 
 /// The default of `max_concurrent_large_bodies`: decoding a body of 12 MiB into a JSON
-/// tree took about 200 MB, so eight take up to about 1.6 GB.
+/// tree took 268.4 MB (21.3 times its length), and its buffer holds up to 16 MiB more (a
+/// body that declares no length grows it by doubling), so eight take up to about 2.3 GB.
 pub(crate) const DEFAULT_MAX_CONCURRENT_LARGE_BODIES: u32 = 8;
 
 /// The default of `max_concurrent_large_bodies_per_account`: two, so that one account

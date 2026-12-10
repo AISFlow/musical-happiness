@@ -1,15 +1,16 @@
-//! The bound on the large JSON bodies in flight: a body over 64 KiB takes a permit of its
-//! account's before it is read, at most two of one account at once and
+//! The bound on the large JSON bodies in flight: a body takes a permit of its account's as
+//! what it sent passes 64 KiB, at most two of one account at once and
 //! `max_concurrent_large_bodies` of the server. One more is refused with 429,
-//! `Retry-After` and the reason `large_bodies_busy`, and a permit is given back however
-//! its request ends.
+//! `Retry-After` and the reason `large_bodies_busy`; a body that stops coming is answered
+//! 408 (`request_too_slow`); and a permit is given back however its request ends.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
+use tokio::task::JoinHandle;
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::mcp::agent_of;
@@ -31,51 +32,145 @@ fn board_of_length(length: usize) -> String {
     )
 }
 
-/// A request of `token`'s held open after it took its permit. It declares a large body
-/// and asks to be told to send it (`Expect: 100-continue`); the server says so once it
-/// reads the body, which it does only once the permit is taken. The body never comes.
+/// The length a held request declares: as much as the server reads, so that its body
+/// does not end while a test runs.
+const DECLARED: usize = 12 * 1024 * 1024;
+
+/// A connection to the server with the head of a request of `token`'s sent: a JSON body
+/// of `length` bytes to `path`, sent once the server asks for it (`Expect: 100-continue`).
+async fn head(th: &TestServer, token: &str, path: &str, length: usize) -> TcpStream {
+    let address = th.base_url.trim_start_matches("http://");
+    let (host, base) = match address.split_once('/') {
+        Some((host, base)) => (host, format!("/{base}")),
+        None => (address, String::new()),
+    };
+    let mut socket = TcpStream::connect(host).await.expect("the server is there");
+    let head = format!(
+        "POST {base}/api/v1{path} HTTP/1.1\r\nHost: {host}\r\n\
+         Authorization: Bearer {token}\r\nContent-Type: application/json\r\n\
+         Content-Length: {length}\r\nExpect: 100-continue\r\n\r\n"
+    );
+    socket
+        .write_all(head.as_bytes())
+        .await
+        .expect("the head is sent");
+    socket
+}
+
+/// What the server answers on `socket`, as text: an interim answer once its head has
+/// come, another once all of it has, or what came before the server closed.
+async fn answer_on(socket: &mut TcpStream) -> String {
+    let mut answer = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let read = match socket.read(&mut buffer).await {
+            Ok(read) => read,
+            // A connection the server reset ends the answer as one it closed does.
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => 0,
+            Err(error) => panic!("the answer cannot be read: {error}"),
+        };
+        answer.extend_from_slice(&buffer[..read]);
+        let text = String::from_utf8_lossy(&answer);
+        let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+            head.starts_with("HTTP/1.1 1")
+                || head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .and_then(|length| length.trim().parse::<usize>().ok())
+                    .is_some_and(|length| body.len() >= length)
+        });
+        if read == 0 || whole {
+            return text.into_owned();
+        }
+    }
+}
+
+/// A request that says it will send a large body and sends none of it: it declares a
+/// large body, is told to send it (`100 Continue`, once the server reads it), and then
+/// sends nothing, or a byte a second.
+enum Said {
+    Silent { _connection: TcpStream },
+    Dripping { _dripping: AbortOnDrop },
+}
+
+impl Said {
+    /// The connection of a request of `token`'s that was told to send its large body.
+    async fn asked(th: &TestServer, token: &str) -> TcpStream {
+        let mut socket = head(th, token, &boards(), DECLARED).await;
+        let answer = answer_on(&mut socket).await;
+        assert!(
+            answer.starts_with("HTTP/1.1 100"),
+            "the body is asked for: {answer}"
+        );
+        socket
+    }
+
+    async fn silent(th: &TestServer, token: &str) -> Self {
+        Self::Silent {
+            _connection: Self::asked(th, token).await,
+        }
+    }
+
+    async fn dripping(th: &TestServer, token: &str) -> Self {
+        let mut socket = Self::asked(th, token).await;
+        let dripping = tokio::spawn(async move {
+            while socket.write_all(b" ").await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        Self::Dripping {
+            _dripping: AbortOnDrop(dripping),
+        }
+    }
+}
+
+/// A connection with a request of `token`'s to `path` that declared a body of `length`
+/// bytes and has sent more than 64 KiB of it, which the server read: it is told to send
+/// it (`100 Continue`) once the server reads it, and the server takes what came at once.
+/// The requests a test then sends to see the permit taken come after.
+async fn past_the_line(th: &TestServer, token: &str, path: &str, length: usize) -> TcpStream {
+    let mut socket = head(th, token, path, length).await;
+    let answer = answer_on(&mut socket).await;
+    assert!(
+        answer.starts_with("HTTP/1.1 100"),
+        "the body is asked for: {answer}"
+    );
+    socket
+        .write_all(&vec![b' '; SMALL + 1024])
+        .await
+        .expect("the body's start is sent");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    socket
+}
+
+/// A request of `token`'s that holds a permit: it sends more than 64 KiB of a large body,
+/// and then keeps sending it well over the slowest a large body may come, until it is
+/// dropped.
 struct Held {
-    /// The request's connection, open while the request is held.
-    _connection: TcpStream,
+    _feeding: AbortOnDrop,
 }
 
 impl Held {
     async fn open(th: &TestServer, token: &str, path: &str) -> Self {
-        let address = th.base_url.trim_start_matches("http://");
-        let (host, base) = match address.split_once('/') {
-            Some((host, base)) => (host, format!("/{base}")),
-            None => (address, String::new()),
-        };
-        let mut socket = TcpStream::connect(host).await.expect("the server is there");
-        let head = format!(
-            "POST {base}/api/v1{path} HTTP/1.1\r\nHost: {host}\r\n\
-             Authorization: Bearer {token}\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nExpect: 100-continue\r\n\r\n",
-            4 * SMALL
-        );
-        socket
-            .write_all(head.as_bytes())
-            .await
-            .expect("the head is sent");
-        let mut answer = Vec::new();
-        let mut buffer = [0u8; 1024];
-        while !answer.windows(4).any(|window| window == b"\r\n\r\n") {
-            let read = socket.read(&mut buffer).await.expect("the server answers");
-            assert!(
-                read > 0,
-                "the server closed: {}",
-                String::from_utf8_lossy(&answer)
-            );
-            answer.extend_from_slice(&buffer[..read]);
-        }
-        assert!(
-            answer.starts_with(b"HTTP/1.1 100"),
-            "the body is asked for once the permit is taken: {}",
-            String::from_utf8_lossy(&answer)
-        );
+        let mut socket = past_the_line(th, token, path, DECLARED).await;
+        let feeding = tokio::spawn(async move {
+            let piece = vec![b' '; 16 * 1024];
+            while socket.write_all(&piece).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
         Self {
-            _connection: socket,
+            _feeding: AbortOnDrop(feeding),
         }
+    }
+}
+
+/// A task that ends when this is dropped, and its connection with it.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -128,6 +223,20 @@ async fn read_once_given_back(client: &Client, path: &str) {
     panic!("the permits were not given back");
 }
 
+/// Sends a large body as `client` until it is refused for the permits, as it is once the
+/// requests that hold them have sent past 64 KiB.
+async fn until_busy(client: &Client, path: &str, body: &str) -> ApiResponse {
+    for _ in 0..400 {
+        let response = client.send_raw_body(Method::POST, path, body).await;
+        if response.status == StatusCode::TOO_MANY_REQUESTS {
+            return response;
+        }
+        check_read(&response);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the held requests took no permit");
+}
+
 /// Two large bodies of one account are read at once; a third waits. Another account's
 /// is read meanwhile, as is a small one of the first account's, and the permits come
 /// back when the two requests are dropped.
@@ -140,11 +249,7 @@ async fn one_account_sends_two_large_bodies_at_once() {
     let first = Held::open(&th, &token, &boards()).await;
     let second = Held::open(&th, &token, &boards()).await;
 
-    let third = th
-        .client
-        .send_raw_body(Method::POST, &boards(), &board_of_length(SMALL + 1))
-        .await;
-    check_busy(&third);
+    check_busy(&until_busy(&th.client, &boards(), &board_of_length(SMALL + 1)).await);
 
     let small = th
         .client
@@ -178,10 +283,7 @@ async fn the_server_reads_as_many_large_bodies_at_once_as_configured() {
         Held::open(&th, &token, &boards()).await,
     ];
 
-    let theirs = other
-        .send_raw_body(Method::POST, &boards(), &board_of_length(2 * SMALL))
-        .await;
-    check_busy(&theirs);
+    check_busy(&until_busy(&other, &boards(), &board_of_length(2 * SMALL)).await);
     let small = other
         .send_raw_body(Method::POST, &boards(), &board_of_length(SMALL))
         .await;
@@ -205,7 +307,7 @@ async fn the_mcp_endpoint_takes_the_permits_of_the_token_s_user() {
     let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
                          "params": {"pad": "x".repeat(2 * SMALL)}})
     .to_string();
-    check_busy(&agent.send_raw_body(Method::POST, "/mcp", &message).await);
+    check_busy(&until_busy(&agent, "/mcp", &message).await);
     check_busy(
         &th.client
             .send_raw_body(Method::POST, &boards(), &board_of_length(2 * SMALL))
@@ -230,5 +332,55 @@ async fn a_refused_large_body_gives_its_permit_back() {
             .await;
         response.check_status(StatusCode::BAD_REQUEST);
     }
+    th.teardown().await;
+}
+
+/// A body is large for what it sends, not for what it says: four accounts that each
+/// declare two large bodies and send nothing, or a byte a second, hold none of the
+/// server's eight permits, and a fifth account's large body is read.
+#[tokio::test]
+async fn a_body_that_only_says_it_is_large_holds_no_permit() {
+    let th = Setup::native().start().await.init_basic().await;
+    let mut said = Vec::new();
+    for name in ["first", "second", "third", "fourth"] {
+        let account = th.add_user(name).await;
+        said.push(Said::silent(&th, &account.token).await);
+        said.push(Said::dripping(&th, &account.token).await);
+    }
+    let fifth = th.add_user("fifth").await;
+    for _ in 0..3 {
+        let theirs = fifth
+            .send_raw_body(Method::POST, &boards(), &board_of_length(2 * SMALL))
+            .await;
+        check_read(&theirs);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    drop(said);
+    th.teardown().await;
+}
+
+/// A large body that stops coming gives its permit back within seconds, and is answered
+/// 408 with the reason `request_too_slow`.
+#[tokio::test]
+async fn a_large_body_that_stops_coming_gives_its_permit_back_in_seconds() {
+    let th = Setup::native()
+        .configure(|config| config.large_bodies.max_concurrent_large_bodies = 1)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let other = th.add_user("other").await;
+    let token = th.client.token.clone();
+    let mut stalled = past_the_line(&th, &token, &boards(), 4 * SMALL).await;
+    check_busy(&until_busy(&other, &boards(), &board_of_length(2 * SMALL)).await);
+    let stopped = Instant::now();
+    let answer = tokio::time::timeout(Duration::from_secs(30), answer_on(&mut stalled))
+        .await
+        .expect("the stalled request is answered");
+    assert!(answer.starts_with("HTTP/1.1 408"), "{answer}");
+    assert!(answer.contains("request_too_slow"), "{answer}");
+    let took = stopped.elapsed();
+    assert!(took < Duration::from_secs(20), "answered after {took:?}");
+    read_once_given_back(&other, &boards()).await;
     th.teardown().await;
 }

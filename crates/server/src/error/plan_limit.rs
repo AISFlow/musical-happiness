@@ -78,4 +78,14 @@ impl AppError {
         error.more().retry_after = Some(retry_after_seconds.max(1));
         error
     }
+
+    /// A 408 error for a JSON body over 64 KiB that stopped coming, or fell behind the
+    /// pace it must keep while it holds a permit (`api::large_bodies`).
+    pub fn request_too_slow() -> Self {
+        Self::new(
+            ErrorKind::RequestTimeout,
+            "the request body stopped coming, or came too slowly",
+        )
+        .with_reason(Reason::RequestTooSlow)
+    }
 }

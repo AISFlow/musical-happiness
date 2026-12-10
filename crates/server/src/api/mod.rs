@@ -121,8 +121,6 @@ mod wikis;
 mod workspace;
 mod workspace_members;
 
-use std::sync::Arc;
-
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -141,10 +139,8 @@ pub(crate) use delegated::{Delegated, Read, Write};
 pub(crate) use limits::WEBSOCKET_MESSAGE_LIMIT;
 pub(crate) use session::{OptionalSession, RequiredSession, RightsSession};
 
-use large_bodies::LargeBodies;
 use limits::{
-    BodyLimit, SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body,
-    limit_session_request_body,
+    SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body, limit_session_request_body,
 };
 
 use crate::app::{App, Device};
@@ -318,11 +314,7 @@ fn unauthenticated_routes() -> OpenApiRouter<App> {
 /// where no session is needed, none is claimed, or the claimed one does not exist. The
 /// routes that take files are outside these limits.
 pub fn router(app: &App) -> Router<App> {
-    let session_limit = SessionBodyLimit {
-        app: app.clone(),
-        limit: BodyLimit(app.config().max_request_bytes),
-        large_bodies: Arc::new(LargeBodies::new(app.config().large_bodies)),
-    };
+    let session_limit = SessionBodyLimit::new(app);
     let routes = routes();
     let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);
     let json = Router::from(routes.json).layer(from_fn_with_state(

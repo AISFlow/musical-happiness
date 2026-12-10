@@ -33,11 +33,18 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
              `retryAfter` (`Retry-After`) seconds before trying again."
         }
         Reason::LargeBodiesBusy => {
-            "Status 429 from any operation that takes JSON. The request's body is over \
-             64 KiB, and its account (by its session or its personal API token) or the \
-             server has as many such bodies being read and decoded as it may: two of one \
+            "Status 429 from any operation that takes JSON. The request's body passed \
+             64 KiB while its account (by its session or its personal API token) or the \
+             server had as many such bodies being read and decoded as it may: two of one \
              account and eight of the server, unless the server is configured otherwise. \
              Nothing was done. Wait `retryAfter` (`Retry-After`) seconds and send it again."
+        }
+        Reason::RequestTooSlow => {
+            "Status 408 from any operation that takes JSON. The request's body passed \
+             64 KiB, and then paused for more than 5 seconds, or came slower than 64 KiB a \
+             second on average once 10 seconds had passed. Nothing was done, and what the \
+             server held for the body is free again. Send it again over a faster or \
+             steadier connection."
         }
         Reason::StorageFull => {
             "Status 507. Storing the upload, copy, or archive would take the organization's \
