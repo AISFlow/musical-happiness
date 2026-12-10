@@ -1,15 +1,13 @@
 //! Public import format, summary, warning, and security-limit types.
 
-use std::fmt;
-use std::path::Path;
-use std::str::FromStr;
+mod format;
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use utoipa::ToSchema;
 
-use crate::error::AppError;
+pub use format::{ImportFormat, NoteGrouping, ParseImportFormatError};
 
 /// Maximum number of skipped items or warnings kept in [`ImportSummary`] to bound memory
 /// and response payload size.
@@ -20,95 +18,6 @@ const MAX_WARNING_ITEM_CHARS: usize = 200;
 
 /// Maximum characters stored in an [`ImportWarning::reason`] field.
 const MAX_WARNING_REASON_CHARS: usize = 500;
-
-/// The source format of an import.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum ImportFormat {
-    /// Native fvoci version 1 `.fvoci` ZIP archive.
-    #[default]
-    Fvoci,
-    /// Trello board JSON export.
-    Trello,
-    /// Notion Markdown and CSV ZIP export.
-    Notion,
-    /// An Obsidian vault as a ZIP: its notes become a wiki.
-    Obsidian,
-}
-
-impl ImportFormat {
-    /// Wire representation of the import format.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fvoci => "fvoci",
-            Self::Trello => "trello",
-            Self::Notion => "notion",
-            Self::Obsidian => "obsidian",
-        }
-    }
-
-    /// Validates that an uploaded file name and byte size match this import format.
-    ///
-    /// - `fvoci`: requires `.fvoci` or `.zip` and non-empty bytes.
-    /// - `trello`: requires `.json` and non-empty bytes.
-    /// - `notion` and `obsidian`: require `.zip` and non-empty bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns 400 Bad Request when the upload is empty or its extension does not match
-    /// this format.
-    pub fn validate_upload(self, file_name: &str, size: i64) -> Result<(), AppError> {
-        if size <= 0 {
-            return Err(AppError::bad_request("cannot import an empty file"));
-        }
-        let ext = Path::new(file_name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase);
-        let ok = match self {
-            Self::Fvoci => matches!(ext.as_deref(), Some("fvoci" | "zip")),
-            Self::Trello => matches!(ext.as_deref(), Some("json")),
-            Self::Notion | Self::Obsidian => matches!(ext.as_deref(), Some("zip")),
-        };
-        if !ok {
-            let expected = match self {
-                Self::Fvoci => ".fvoci or .zip",
-                Self::Trello => ".json",
-                Self::Notion | Self::Obsidian => ".zip",
-            };
-            return Err(AppError::bad_request(format_args!(
-                "import format `{self}` requires a {expected} file"
-            )));
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Display for ImportFormat {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Error returned when a string names no supported [`ImportFormat`].
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("unsupported import format: {0:?}")]
-pub struct ParseImportFormatError(String);
-
-impl FromStr for ImportFormat {
-    type Err = ParseImportFormatError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "fvoci" => Ok(Self::Fvoci),
-            "trello" => Ok(Self::Trello),
-            "notion" => Ok(Self::Notion),
-            "obsidian" => Ok(Self::Obsidian),
-            other => Err(ParseImportFormatError(other.to_owned())),
-        }
-    }
-}
 
 /// Counts of entities created by an import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
@@ -121,6 +30,9 @@ pub struct ImportCounts {
     /// Number of courses created (`ContainerKind::Course`).
     #[serde(default)]
     pub courses: usize,
+    /// Number of journals created (`ContainerKind::Journal`).
+    #[serde(default)]
+    pub journals: usize,
     /// Number of cards created (`BlockType::Card`).
     pub cards: usize,
     /// Number of wiki pages created (`BlockType::Page`).
@@ -128,6 +40,13 @@ pub struct ImportCounts {
     /// Number of course units created (`BlockType::Unit`).
     #[serde(default)]
     pub units: usize,
+    /// Number of entries of a diary export imported: Day One's, several of one day going
+    /// into that day's one diary entry (`BlockType::Entry`).
+    #[serde(default)]
+    pub entries: usize,
+    /// Number of journal entries created (`BlockType::JournalEntry`).
+    #[serde(default)]
+    pub journal_entries: usize,
     /// Number of comments created (`BlockType::Comment`).
     pub comments: usize,
     /// Number of files stored.
@@ -152,6 +71,8 @@ pub enum ImportWarningCode {
     MarkdownDegraded,
     /// An unsupported or duplicate entry in the bundle was skipped.
     UnsupportedEntrySkipped,
+    /// A duplicate item (such as a repeated iCalendar `UID`) was skipped.
+    DuplicateSkipped,
     /// A source item referenced an unknown list, card, or container ID.
     UnresolvedReference,
     /// A CSV row or companion Markdown file produced a non-fatal notice.

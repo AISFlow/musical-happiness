@@ -1,6 +1,6 @@
 /**
  * Container, membership, permissions, cross-workspace copy, template, and
- * public-link HTTP operations for `ServerBackend` (`api/backend.ts`), including
+ * public-link and site HTTP operations for `ServerBackend` (`api/backend.ts`), including
  * per-container `BlockTurns` serialization and `learnPlaces` workspace tracking.
  */
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../logic/wire.ts';
@@ -15,6 +15,7 @@ import {
   type PublicLinkChange,
   type ViewDraft,
 } from '../state/backend.ts';
+import type { PublicSite } from '../state/public-site.ts';
 import type { BlockTurns } from '../state/write.ts';
 
 import {
@@ -23,6 +24,7 @@ import {
   memberOf,
   newBoardOf,
   publicLinkOf,
+  publicSiteOf,
   viewOf,
   type Schemas,
 } from './convert.ts';
@@ -104,7 +106,9 @@ export class ServerContainers {
       Object.keys(patch.updatedProperties ?? {}).length > 0 ||
       (patch.deletedProperties?.length ?? 0) > 0 ||
       patch.dueDatePropertyId !== undefined ||
-      patch.doneWhen !== undefined;
+      patch.doneWhen !== undefined ||
+      patch.cardIdPrefix !== undefined ||
+      patch.pairedPropertyNames !== undefined;
     if (mutatesProperties) {
       return this.#deps.turns.run(`container ${id}`, send);
     }
@@ -246,6 +250,24 @@ export class ServerContainers {
         '/containers/{containerId}/public-link',
         { containerId: id },
         { method: 'POST', json },
+      ),
+    );
+  }
+
+  async publicSite(id: string): Promise<PublicSite> {
+    return publicSiteOf(
+      await this.#deps.inWorkspace<Schemas['PublicSite']>('/containers/{containerId}/public-site', {
+        containerId: id,
+      }),
+    );
+  }
+
+  async setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
+    return publicSiteOf(
+      await this.#deps.inWorkspace<Schemas['PublicSite']>(
+        '/containers/{containerId}/public-site',
+        { containerId: id },
+        { method: 'PUT', json: publicSiteOf(site) },
       ),
     );
   }

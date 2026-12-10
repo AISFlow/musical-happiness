@@ -11,6 +11,7 @@
   const wikiPageChunk = new LazyChunk(() => import('./WikiPage.svelte'));
   const coursePageChunk = new LazyChunk(() => import('./CoursePage.svelte'));
   const diaryPageChunk = new LazyChunk(() => import('./DiaryPage.svelte'));
+  const journalPageChunk = new LazyChunk(() => import('./JournalPage.svelte'));
   const myTimePageChunk = new LazyChunk(() => import('./MyTimePage.svelte'));
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
@@ -44,8 +45,10 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import ActionButtonHost from './embedded/ActionButtonHost.svelte';
   import BoardViewHost from './embedded/BoardViewHost.svelte';
   import ReferencePreviewHost from './embedded/ReferencePreviewHost.svelte';
+  import SyncedBlockHost from './embedded/SyncedBlockHost.svelte';
   import TransclusionHost from './embedded/TransclusionHost.svelte';
   import { lastPlace, rememberPlace, TODAY_PLACE } from './last-workspace.ts';
   import { recentOfRoute, rememberRecent } from './recent-places.ts';
@@ -164,10 +167,12 @@
   followDeviceTimeZone(() => workspace);
 </script>
 
-<!-- What draws and puts in the board views and the transclusions of the bodies shown here. -->
+<!-- What draws and puts in the board views, transclusions, synced blocks, and action buttons of the bodies shown here. -->
 {#if !processingSuspended}
   <BoardViewHost {workspace} {router} />
   <TransclusionHost {workspace} />
+  <SyncedBlockHost {workspace} {router} />
+  <ActionButtonHost {workspace} {router} />
   <ReferencePreviewHost {workspace} />
 {/if}
 
@@ -383,6 +388,14 @@
     <LazyView chunk={diaryPageChunk}>
       {#snippet children(DiaryPage)}
         <DiaryPage {workspace} {router} />
+      {/snippet}
+    </LazyView>
+  {/key}
+{:else if router.route.kind === 'journal'}
+  {#key router.route.journalId}
+    <LazyView chunk={journalPageChunk}>
+      {#snippet children(JournalPage)}
+        <JournalPage {workspace} {router} />
       {/snippet}
     </LazyView>
   {/key}

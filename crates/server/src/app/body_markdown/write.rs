@@ -1,18 +1,8 @@
-//! A body written in Markdown as [`super::markdown_nodes`] reads it back: what it holds
-//! as it is comes back the same, and each block it does not is named
-//! ([`ComplexBlock`]). An empty paragraph is not written, and the marks of the spaces
-//! at the edge of a bold, italic or struck text are not kept.
-//!
-//! A toggle is written as GitHub draws one, `<details>` with its summary's line in
-//! `<summary>…</summary>`, and a callout as a GitHub alert (`> [!NOTE]`, `[!TIP]`,
-//! `[!WARNING]` or `[!CAUTION]`, by its tone). Whether a toggle is open is not the
-//! body's, and is not written. The summary is in a block of HTML, which a renderer of
-//! Markdown passes on as it is: there each `<`, `>` and `&` of the line is written as a
-//! character reference, so that no letter of a body is ever a tag, and code, a formula
-//! or the target of a link that holds one is named, as its own letters cannot be kept
-//! there. A board view, which Markdown has none of, is a link to its view, and named.
+//! A body written in Markdown as [`super::markdown_nodes`] reads it back: toggles as
+//! `<details>`/`<summary>`, callouts as GitHub alerts (`> [!NOTE]`), multi-column rows as
+//! `:::columns` / `:::column` / `:::`, and bookmark cards as `[title](<url>)`.
 
-use fvoci_model::{ComplexBlock, ComplexBlockReason};
+use fvoci_model::{ComplexBlock, ComplexBlockReason, inline_comment::is_suggested_insertion};
 use serde_json::Value;
 
 use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};
@@ -61,23 +51,16 @@ fn attr_text<'v>(node: &'v Value, name: &str) -> &'v str {
     attr(node, name).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// What a run of inline nodes is written in, which marks it escapes besides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Within {
     Paragraph,
-    /// A heading: a `#` anywhere could close it.
     Heading,
-    /// A cell: a `|` in code ends it too.
     Cell,
-    /// The summary of a toggle, in a block of HTML: [`MARKUP`] is written as character
-    /// references.
     Summary,
 }
 
-/// What HTML reads as markup in the summary of a toggle.
 const MARKUP: [char; 3] = ['<', '>', '&'];
 
-/// The character reference a letter of [`MARKUP`] is written as.
 fn reference_of(letter: char) -> Option<&'static str> {
     match letter {
         '<' => Some("&lt;"),
@@ -87,12 +70,10 @@ fn reference_of(letter: char) -> Option<&'static str> {
     }
 }
 
-/// `text` with each letter of [`MARKUP`] written as its character reference.
 fn as_references(text: &str) -> String {
     quick_xml::escape::partial_escape(text).into_owned()
 }
 
-/// `text` with each letter `escape` gives a replacement for written as it.
 fn escaped(text: &str, escape: impl Fn(char) -> Option<&'static str>) -> String {
     let mut out = String::with_capacity(text.len());
     for letter in text.chars() {
@@ -205,40 +186,58 @@ impl Writer<'_> {
             "table" => self.table(node, path),
             "details" => self.details(node, path),
             "transclusion" => self.transclusion(node, path),
+            "syncedBlock" | "actionButton" => {
+                let is_synced = kind(node) == "syncedBlock";
+                self.complex(
+                    path,
+                    if is_synced {
+                        ComplexBlockReason::SyncedBlock
+                    } else {
+                        ComplexBlockReason::ActionButton
+                    },
+                );
+                let val = attr_text(node, if is_synced { "id" } else { "label" });
+                names::synced_or_button_markdown(self.names, kind(node), val, |s| {
+                    escape(s, Line::Inside, Within::Paragraph)
+                })
+            }
             "boardView" => {
                 self.complex(path, ComplexBlockReason::BoardView);
-                let id = attr_text(node, "viewId");
-                let name = self
-                    .names
-                    .views
-                    .get(id)
-                    .map_or("Board view", String::as_str);
-                if self.names.export.is_some() {
-                    // Out of the app a view is named alone: no link of the app leads
-                    // anywhere there.
-                    return escape(name, Line::Whole, Within::Paragraph);
-                }
-                format!(
-                    "[{}]({VIEW_SCHEME}{id})",
-                    escape(name, Line::Inside, Within::Paragraph)
-                )
+                let esc = |s: &str, w| {
+                    escape(
+                        s,
+                        if w { Line::Whole } else { Line::Inside },
+                        Within::Paragraph,
+                    )
+                };
+                names::board_view_markdown(self.names, attr_text(node, "viewId"), VIEW_SCHEME, esc)
             }
             "callout" => {
-                let marker = match attr_text(node, "tone") {
-                    "tip" => "TIP",
-                    "warn" => "WARNING",
-                    "danger" => "CAUTION",
-                    _ => "NOTE",
-                };
                 let inner = self.blocks(children(node), path);
-                if inner.is_empty() {
-                    format!("> [!{marker}]")
-                } else {
-                    format!("> [!{marker}]\n{}", prefixed(&inner, "> ", "> "))
-                }
+                names::callout_markdown(attr_text(node, "tone"), &inner, |s| {
+                    prefixed(s, "> ", "> ")
+                })
             }
+            "columnList" => self.columns(node, path),
+            "bookmarkCard" => self.bookmark_card(node, path),
             _ => String::new(),
         }
+    }
+
+    fn columns(&mut self, node: &Value, path: &str) -> String {
+        self.complex(path, ComplexBlockReason::ColumnLayout);
+        let cols: Vec<String> = children(node)
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| self.blocks(children(item), &format!("{path}/content/{idx}")))
+            .collect();
+        format!(":::columns\n\n{}\n\n:::", cols.join("\n\n:::column\n\n"))
+    }
+
+    fn bookmark_card(&mut self, node: &Value, path: &str) -> String {
+        self.complex(path, ComplexBlockReason::BookmarkCard);
+        let title = escape(attr_text(node, "title"), Line::Inside, Within::Paragraph);
+        format!("[{title}]({})", destination(attr_text(node, "url")))
     }
 
     /// A toggle: its summary in a block of HTML of its own, and what it hides between
@@ -720,7 +719,6 @@ impl Mark {
     }
 }
 
-/// A link's target as Markdown reads it back: in `<…>` where it has a space.
 fn destination(href: &str) -> String {
     if href.contains(' ') {
         let bracket = |letter| match letter {
@@ -741,12 +739,10 @@ fn destination(href: &str) -> String {
     }
 }
 
-/// What an inline piece is.
 #[derive(Debug)]
 enum What {
     Text(String),
     Code(String),
-    /// A mention, a reference or a formula.
     Node(Value),
     Break,
 }
@@ -759,8 +755,8 @@ struct Piece {
 
 /// The pieces of a run of inline nodes: the spaces at the edge of a bold, italic or
 /// struck text are a piece of their own, without those marks, as Markdown closes no
-/// such mark after a space nor opens one before. A line break at the end is dropped:
-/// Markdown writes none there.
+/// such mark after a space nor opens one before. A suggested insertion is not written
+/// until accepted, nor a line break at the end: Markdown writes none there.
 fn pieces_of(nodes: &[Value]) -> Vec<Piece> {
     let mut end = nodes.len();
     while end > 0 && kind(&nodes[end - 1]) == "hardBreak" {
@@ -777,6 +773,7 @@ fn pieces_of(nodes: &[Value]) -> Vec<Piece> {
         let coded = all_marks.iter().any(|mark| kind(mark) == "code");
         let words = node.get("text").and_then(Value::as_str).unwrap_or_default();
         let what = match kind(node) {
+            "text" if is_suggested_insertion(node) => continue,
             "text" if coded => What::Code(words.to_owned()),
             "text" => What::Text(words.to_owned()),
             "hardBreak" => What::Break,

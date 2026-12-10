@@ -602,3 +602,79 @@ async fn one_batch_writing_a_block_many_times_keeps_the_last_write() {
 
     test.teardown().await;
 }
+
+/// The blocks an import brings with times of their own keep them, held to what can be:
+/// a time after the import's is the import's, and a block changed before it was made was
+/// changed when it was made. A block without one is made now, and `made` is left with the
+/// times stored.
+#[tokio::test]
+async fn an_import_keeps_the_times_its_blocks_came_with() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let Fixture {
+        user_id,
+        workspace_id,
+        ..
+    } = fixture(store).await;
+    // What is imported is made by a member of the workspace.
+    store
+        .add_workspace_member(&workspace_id, &user_id, fvoci_model::WorkspaceRole::Member)
+        .await
+        .expect("the user joins the workspace");
+    let before = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("now is after 1970")
+            .as_millis(),
+    )
+    .expect("now fits in milliseconds");
+    let board = fvoci_model::Container {
+        id: new_id(),
+        workspace_id,
+        visibility: fvoci_model::ContainerVisibility::Open,
+        ..fvoci_model::Container::default()
+    };
+    let card = |created_at, updated_at| Block {
+        block_type: BlockType::Card,
+        created_at,
+        updated_at,
+        ..block(&new_id(), &board.id)
+    };
+    let mut made = fvoci_model::ContainersAndBlocks {
+        blocks: vec![
+            card(1_672_628_645_000, 1_675_000_000_000),
+            card(before + 86_400_000, before + 86_400_000),
+            card(1_672_628_645_000, 1_600_000_000_000),
+            card(0, 0),
+        ],
+        containers: vec![board],
+    };
+    store
+        .create_containers_keeping_times(&mut made, &[], &user_id)
+        .await
+        .expect("the board is imported");
+
+    let stored: Vec<(i64, i64)> = {
+        let mut stored = Vec::new();
+        for kept in &made.blocks {
+            let block = existing_block(store, &kept.id).await;
+            assert_eq!(
+                (block.created_at, block.updated_at),
+                (kept.created_at, kept.updated_at),
+                "what was made holds the times stored"
+            );
+            stored.push((block.created_at, block.updated_at));
+        }
+        stored
+    };
+    assert_eq!(stored[0], (1_672_628_645_000, 1_675_000_000_000));
+    let (created_at, updated_at) = stored[1];
+    assert!(
+        created_at >= before && created_at < before + 86_400_000 && updated_at == created_at,
+        "a time to come is the import's: {stored:?}"
+    );
+    assert_eq!(stored[2], (1_672_628_645_000, 1_672_628_645_000));
+    assert!(stored[3].0 >= before, "a block without a time is made now");
+
+    test.teardown().await;
+}

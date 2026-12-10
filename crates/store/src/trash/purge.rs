@@ -129,22 +129,48 @@ pub(crate) async fn remove_containers(
         sql.push([", ", column]);
     }
     let containers = scope.fetch_all(sql).await?;
+    let left = remove_what_they_left(scope).await?;
     let mut extra_deltas = Vec::new();
     let mut extra_freed = Vec::new();
-    // A workspace that goes takes its catalog covers and WebDAV drive along in the same
-    // pass as its boards' files, releasing blobs and bytes together.
-    if let Trashed::OfWorkspace(workspace_id) = which {
-        let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
-        for (blob, org_id, bytes) in covers {
-            extra_deltas.push((blob, org_id.clone(), -1));
-            extra_freed.push((org_id, bytes));
+    collect_sidecar_blobs(scope, which, &mut extra_deltas, &mut extra_freed).await?;
+    let mut purged =
+        release_deleted_container_rows(scope, &containers, org, extra_deltas, extra_freed).await?;
+    purged.records = purged.records.saturating_add(left);
+    Ok(purged)
+}
+
+/// Gives back the blobs that go with the containers besides their files, in the same
+/// pass: a workspace that goes takes its catalog covers, its WebDAV drive and the covers
+/// of its pages and boards along; a due purge, the covers whose page or board went.
+async fn collect_sidecar_blobs(
+    scope: &mut Scope<'_>,
+    which: Trashed<'_>,
+    deltas: &mut crate::dav::tree::BlobDeltas,
+    freed: &mut Vec<(Option<String>, i64)>,
+) -> Result<(), StoreError> {
+    match which {
+        Trashed::OfWorkspace(workspace_id) => {
+            let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
+            for (blob, org_id, bytes) in covers {
+                deltas.push((blob, org_id.clone(), -1));
+                freed.push((org_id, bytes));
+            }
+            let (of_drive, drive_bytes) =
+                crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
+            let (of_appearances, appearance_bytes) =
+                crate::appearances::take_workspace_appearances_in_tx(scope, workspace_id).await?;
+            deltas.extend(of_drive);
+            deltas.extend(of_appearances);
+            freed.push((None, drive_bytes.saturating_add(appearance_bytes)));
         }
-        let (of_drive, bytes) =
-            crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
-        extra_deltas.extend(of_drive);
-        extra_freed.push((None, bytes));
+        Trashed::Due(_) => {
+            let (of_appearances, appearance_bytes) =
+                crate::appearances::take_orphaned_in_tx(scope).await?;
+            deltas.extend(of_appearances);
+            freed.extend(appearance_bytes);
+        }
     }
-    release_deleted_container_rows(scope, &containers, org, extra_deltas, extra_freed).await
+    Ok(())
 }
 
 /// Runs `sql`, a statement that removes blocks from the trash for good and returns
@@ -258,7 +284,8 @@ impl Store {
 
     pub(super) async fn purge_trash_with(&self, cutoff: TrashCutoff) -> Result<Purged, StoreError> {
         self.transaction(async |scope| {
-            let mut purged = remove_containers(scope, Trashed::Due(cutoff)).await?;
+            // Blocks first, so the one pass that releases blobs below also finds the
+            // covers of blocks gone in this sweep.
             let mut sql = scope.sql(
                 "DELETE FROM deleted_blocks WHERE id IN (SELECT id FROM deleted_blocks WHERE ",
             );
@@ -269,8 +296,9 @@ impl Store {
             );
             sql.push_bind(" ORDER BY deleted_at ASC, id ASC LIMIT ", PURGE_BLOCK_BATCH)
                 .push(") RETURNING id");
-            purged.records += remove_blocks(scope, sql).await?;
-            purged.records += remove_what_they_left(scope).await?;
+            let block_records = remove_blocks(scope, sql).await?;
+            let mut purged = remove_containers(scope, Trashed::Due(cutoff)).await?;
+            purged.records = purged.records.saturating_add(block_records);
             Ok(purged)
         })
         .await

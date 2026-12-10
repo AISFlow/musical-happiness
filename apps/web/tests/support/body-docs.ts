@@ -86,11 +86,27 @@ export const transclusion = (id: string, heading?: string): DocNode => ({
   type: 'transclusion',
   attrs: heading === undefined ? { id } : { id, heading },
 });
+/** A bi-directional synced block referenced by its identifier. */
+export const syncedBlock = (id: string): DocNode => ({ type: 'syncedBlock', attrs: { id } });
+/** A 1-click declarative action button block. */
+export const actionButton = (label: string, actionsJson: string, icon?: string): DocNode => ({
+  type: 'actionButton',
+  attrs: icon === undefined ? { label, actionsJson } : { label, icon, actionsJson },
+});
 export const callout = (tone: string, ...content: DocNode[]): DocNode => ({
   type: 'callout',
   attrs: { tone },
   content,
 });
+export const column = (...content: DocNode[]): DocNode => ({ type: 'columnItem', content });
+export const columns = (...content: DocNode[]): DocNode => ({ type: 'columnList', content });
+export const bookmarkCard = (attrs: {
+  url: string;
+  domain: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+}): DocNode => ({ type: 'bookmarkCard', attrs });
 
 /** The people the documents mention. The third (gone) is deliberately not among them. */
 export const PEOPLE: Record<string, string> = {
@@ -101,7 +117,31 @@ export const PEOPLE: Record<string, string> = {
 /** Files whose identifier starts like this have no address. */
 export const UNRESOLVED_FILE_PREFIX = 'missing-';
 
+/** A thread of inline comments a text is anchored to. */
+export const COMMENT_THREAD = '01930000-0000-7000-8000-00000000d001';
+/** A reviewer's suggested edit: `<suggestionId>|<authorId>|<createdAt>`. */
+export const SUGGESTED = `01930000-0000-7000-8000-00000000d002|01930000-0000-7000-8000-00000000c001|2026-11-20T09:00:00.000Z`;
+/** The marks of review: an inline comment's anchor, and an edit suggested in place. */
+export const commented: DocMark = { type: 'inlineComment', attrs: { threadId: COMMENT_THREAD } };
+export const suggestedInsert: DocMark = { type: 'suggestionInsert', attrs: { meta: SUGGESTED } };
+export const suggestedDelete: DocMark = { type: 'suggestionDelete', attrs: { meta: SUGGESTED } };
+
 export const HAND_MADE: Record<string, DocNode> = {
+  'inline comments and suggested edits': doc(
+    paragraph(
+      text('A '),
+      text('commented phrase', commented),
+      text(' and a '),
+      text('bold commented', 'bold', commented),
+      text(' word, then '),
+      text('Friday', suggestedDelete),
+      text('Monday', suggestedInsert),
+      text(' and '),
+      text('struck', 'italic', suggestedDelete),
+      text('.'),
+    ),
+  ),
+
   'headings of every level': doc(
     heading(1, text('제목 하나')),
     heading(2, text('Heading two')),
@@ -401,6 +441,47 @@ export const HAND_MADE: Record<string, DocNode> = {
     transclusion('01930000-0000-7000-8000-0000000c0002', 'Steps'),
     toggle([text('Hidden part')], transclusion('01930000-0000-7000-8000-0000000c0003', 'Risks')),
     paragraph(text('After it')),
+  ),
+  'columns and bookmark cards': doc(
+    columns(
+      column(heading(3, text('Left')), paragraph(text('First column'))),
+      column(
+        callout('info', paragraph(text('Second column note'))),
+        bookmarkCard({
+          url: 'https://example.com/article',
+          domain: 'example.com',
+          title: 'Example Article',
+          description: 'Clean server-unfurled summary',
+          siteName: 'Example',
+        }),
+      ),
+      column(
+        bookmarkCard({
+          url: 'https://fvoci.dev',
+          domain: 'fvoci.dev',
+          title: 'fvoci.dev',
+        }),
+      ),
+    ),
+  ),
+  'synced blocks and action buttons': doc(
+    paragraph(text('Shared notes')),
+    syncedBlock('01930000-0000-7000-8000-0000000d0001'),
+    actionButton(
+      '+ 오늘 회의록 추가',
+      JSON.stringify([
+        { type: 'insert_blocks', placement: 'below', markdown: '## {{today}} 회의' },
+      ]),
+      'plus',
+    ),
+    toggle(
+      [text('Inside toggle')],
+      syncedBlock('01930000-0000-7000-8000-0000000d0002'),
+      actionButton(
+        'Open docs',
+        JSON.stringify([{ type: 'open_target', targetKind: 'url', href: 'https://example.com' }]),
+      ),
+    ),
   ),
 };
 

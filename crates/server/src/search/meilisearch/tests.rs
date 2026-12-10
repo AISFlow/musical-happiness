@@ -292,6 +292,7 @@ fn document(id: &str, title: &str) -> SearchDocument {
         body_end: "본문".len(),
         attachments: Vec::new(),
         number: Some(1),
+        card_id_prefix: None,
     }
 }
 
@@ -301,7 +302,7 @@ fn puts(titles: &[&str]) -> Vec<Operation> {
         .iter()
         .enumerate()
         .map(|(position, title)| Operation::Put {
-            document: document(&format!("c{position}"), title),
+            document: Box::new(document(&format!("c{position}"), title)),
             version,
         })
         .collect()
@@ -521,10 +522,10 @@ async fn an_index_that_is_not_there_is_no_document_refused_and_none_is_put_by_it
 /// A card whose body is about `bytes` bytes of short words.
 fn big(id: &str, bytes: usize) -> Operation {
     Operation::Put {
-        document: SearchDocument {
+        document: Box::new(SearchDocument {
             text: "word ".repeat(bytes / 5),
             ..document(id, "큰 카드")
-        },
+        }),
         version: Versions::default().next(),
     }
 }

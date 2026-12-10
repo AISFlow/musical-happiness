@@ -145,12 +145,16 @@ fn binding_vectors_exercise_every_allowlisted_node_and_mark() {
     assert_eq!(
         nodes,
         [
+            "actionButton",
             "blockMath",
             "blockquote",
             "boardView",
+            "bookmarkCard",
             "bulletList",
             "callout",
             "codeBlock",
+            "columnItem",
+            "columnList",
             "details",
             "detailsContent",
             "detailsSummary",
@@ -166,6 +170,7 @@ fn binding_vectors_exercise_every_allowlisted_node_and_mark() {
             "orderedList",
             "paragraph",
             "reference",
+            "syncedBlock",
             "table",
             "tableCell",
             "tableHeader",
@@ -176,7 +181,19 @@ fn binding_vectors_exercise_every_allowlisted_node_and_mark() {
             "transclusion",
         ]
     );
-    assert_eq!(marks, ["bold", "code", "italic", "link", "strike"]);
+    assert_eq!(
+        marks,
+        [
+            "bold",
+            "code",
+            "inlineComment",
+            "italic",
+            "link",
+            "strike",
+            "suggestionDelete",
+            "suggestionInsert",
+        ]
+    );
 }
 
 #[test]

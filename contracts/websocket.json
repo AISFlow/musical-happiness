@@ -106,6 +106,23 @@
         ]
       }
     },
+    "inlineThreadsChanged": {
+      "members": {
+        "type": "string",
+        "workspaceId": "string",
+        "containerId": "string",
+        "blockId": "string"
+      }
+    },
+    "syncedBlockChanged": {
+      "members": {
+        "type": "string",
+        "workspaceId": "string",
+        "syncedBlockId": "string",
+        "version": "integer",
+        "deleted": "boolean"
+      }
+    },
     "containerMemberChanged": {
       "members": {
         "type": "string",

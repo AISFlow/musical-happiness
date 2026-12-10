@@ -1,29 +1,9 @@
 <!--
-  The header of a view: which view is shown, and what is done to it (which
-  properties its cards show, grouping, filter, sort, search, a new card).
-
-  The views are always behind one button at its start, which names the view shown and opens
-  the list of them all, and of what is done to a view (add, rename, copy, delete:
-  ViewSwitcher.svelte). It looks at the width of the pane it is in, not of the window
-  (`pane.row`). With room for all of it, it is one row: that button, the tools as icons, "New".
-  In a narrower pane it folds into one row of a different make: that button, search and filter
-  as icons, the rest behind "…", and "New" as a round button at the bottom of the board. A tool
-  is an icon in both rows: its name is a tooltip and what a screen reader hears, and what it
-  has on (properties shown, conditions, sorts) a count.
-
-  The two are one component, and every tool is one element in both. A tool that has no button
-  of its own (in the folded row all but search and filter; "dependencies" in neither) keeps its
-  element, unseen, on "…": what it opened stays open while the pane changes its width, and
-  stays next to the button it was opened from. Whether a tool opens as a popover or as a sheet
-  is not decided here (lib/layout/presentation.ts); heavy tool panels (`PropertiesPanel`,
-  `FilterEditor`, `SortEditor`) and CSV/ICS exports load on demand.
-
-  A reader who may not edit the board can switch views, search, and open its insights (an
-  icon in the row, a line of "…" folded); the other tools change the view for everyone and are
-  not shown. "…" also saves the view as a CSV or iCalendar file (view-csv.ts, view-ics.ts)
-  after the tools, not on a public link, and opens the board's automations for its admins. The
-  view shown is said to a screen reader as it changes (a quiet status with its name): chosen
-  from the list, added, copied, or reached by back.
+  The header of a view: which view is shown, and what is done to it (properties shown, grouping,
+  filter, sort, search, a new card, or one of a template from the menu of "New"). It looks at the
+  width of its pane (`pane.row`): one row where all fits, else a folded row with the rest behind
+  "…"; every tool is one element in both, so what it opened stays open as the width changes. A
+  reader who may not edit switches views and searches; heavy panels and exports load on demand.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -56,11 +36,13 @@
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import CardTemplateMenu from './CardTemplateMenu.svelte';
   import ChoiceTool from './ChoiceTool.svelte';
   import { conditionCount } from './filter-edit.ts';
   import QuickFilters from './QuickFilters.svelte';
+  import RoundNewButton from './RoundNewButton.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
-  import { INSIGHTS_ICON, viewMenuActions } from './view-export.ts';
+  import { INSIGHTS_ICON, viewMenuActions, type BoardAppearanceMenu } from './view-export.ts';
   import {
     dependenciesChoices,
     dependenciesName,
@@ -100,6 +82,14 @@
     onOpenInsights?: (() => void) | undefined;
     /** Opens the board's automations, for its admins; without it, "…" offers none. */
     onOpenAutomations?: (() => void) | undefined;
+    /** The board's icon and cover in "…"; given to its editors where the page dresses it. */
+    appearance?: BoardAppearanceMenu | undefined;
+    /** Makes a card of one of the board's templates; without it, "New" has no menu. */
+    onInstantiateTemplate?: ((templateId: string) => void) | undefined;
+    /** Opens the board's card templates, for its editors; without it, there are none. */
+    onOpenCardTemplates?: (() => void) | undefined;
+    /** Goes up when the templates change, so that the menu of "New" reads them again. */
+    templatesVersion?: number | undefined;
   }
 
   let {
@@ -115,6 +105,10 @@
     onOpenRnrStudio,
     onOpenInsights,
     onOpenAutomations,
+    appearance,
+    onInstantiateTemplate,
+    onOpenCardTemplates,
+    templatesVersion = 0,
   }: Props = $props();
 
   const pickers = new PickerPresentation();
@@ -272,7 +266,9 @@
       onImportSpreadsheet,
       onOpenRnrStudio,
       onOpenInsights: row ? undefined : onOpenInsights,
+      onOpenCardTemplates: row ? undefined : onOpenCardTemplates,
       onOpenAutomations,
+      appearance,
     }),
   );
 
@@ -461,10 +457,20 @@
       </ActionMenu>
     {/if}
     {#if canEdit && row}
-      <Button class="ml-1 shrink-0 roomy:h-touch" data-testid="new-card" onclick={onAddCard}>
-        <PlusIcon data-icon="inline-start" />
-        {m['ViewHeader.new']()}
-      </Button>
+      {#if onInstantiateTemplate && onOpenCardTemplates}
+        <CardTemplateMenu
+          {board}
+          {onAddCard}
+          {onInstantiateTemplate}
+          onManageTemplates={onOpenCardTemplates}
+          version={templatesVersion}
+        />
+      {:else}
+        <Button class="ml-1 shrink-0 roomy:h-touch" data-testid="new-card" onclick={onAddCard}>
+          <PlusIcon data-icon="inline-start" />
+          {m['ViewHeader.new']()}
+        </Button>
+      {/if}
     {/if}
   </div>
 </div>
@@ -472,24 +478,7 @@
 <QuickFilters {board} />
 
 {#if canEdit && !row}
-  <!--
-    "New" in the folded layout: a round button at the bottom of the board,
-    where a thumb is. Placed against the box of the board page; it stays
-    clear of the home indicator and rides on top of the on-screen keyboard.
-    The lists of the views end `--fab-room` (the board page's) below their
-    last card, which then scrolls clear of it; a table's last rows scroll
-    above its summary row, which stays at the bottom.
-  -->
-  <Button
-    aria-label={m['ViewHeader.new']()}
-    title={m['ViewHeader.new']()}
-    data-testid="new-card"
-    data-round
-    class="absolute right-4 bottom-[calc(1rem+var(--safe-bottom)+var(--keyboard))] z-20 size-14 rounded-full shadow-lg"
-    onclick={onAddCard}
-  >
-    <PlusIcon class="size-6" />
-  </Button>
+  <RoundNewButton {onAddCard} />
 {/if}
 
 <!-- Outside the header: in the folded row an open search field leaves the rest of it out of reach. -->

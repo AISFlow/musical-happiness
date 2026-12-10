@@ -22,6 +22,7 @@ export function openContainerOf(
   const active = workspace.activeContainer;
   const store =
     (active?.kind === 'wiki' && active.wikiId === containerId) ||
+    (active?.kind === 'journal' && active.journalId === containerId) ||
     (active?.kind === 'course' && active.courseId === containerId) ||
     (active?.kind === 'trip' && active.tripId === containerId)
       ? active

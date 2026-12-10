@@ -66,10 +66,20 @@ pub enum BlockError {
     /// the body of one, and named in a comment by a reference.
     #[error("a comment's body shows no card, page or unit whole")]
     TransclusionInComment,
+    /// A comment's body has a synced block.
+    #[error("a comment's body cannot embed a synced block")]
+    SyncedBlockInComment,
+    /// A comment's body has an inline action button.
+    #[error("a comment's body cannot embed an action button")]
+    ActionButtonInComment,
     /// The body of a comment or a diary entry has a board view: a board view goes in the
     /// body of a card, a page or a unit ([`BlockType::shows_board_views`]).
     #[error("only the body of a card, a page or a unit shows a board view")]
     BoardViewNotAllowed,
+    /// The body of a diary entry has a synced block or an action button: those go in the
+    /// body of a card, a page or a unit, as a board view does.
+    #[error("only the body of a card, a page or a unit embeds a synced block or a button")]
+    EmbedNotAllowed,
     /// The serialized body exceeds [`crate::BODY_MAX_BYTES`].
     #[error("{}", crate::BodyError::TooLarge)]
     BodyTooLarge,
@@ -185,6 +195,33 @@ pub enum BlockError {
         /// The most entries the diary may have.
         limit: u32,
     },
+    /// A field of a journal entry is missing or has a value it may not have.
+    #[error("the field {field} of a journal entry must be {expected}")]
+    InvalidJournalEntryField {
+        /// The field, by its name in the JSON.
+        field: &'static str,
+        /// What its value must be.
+        expected: &'static str,
+    },
+    /// A write of blocks gives the type of a journal entry: see
+    /// [`BlockError::type_not_current`].
+    #[error("a journal entry is made and changed by the operations of journals")]
+    JournalEntryByBlocks,
+    /// A journal entry is stored on a container that is no journal.
+    #[error("a journal entry is a block of a journal")]
+    JournalEntryOffJournal,
+    /// A block that is no journal entry is stored on a journal.
+    #[error("the blocks of a journal are its entries")]
+    NotJournalEntryOnJournal,
+    /// A journal entry is stored below another block: a journal entry is directly on its journal.
+    #[error("a journal entry is below no block")]
+    JournalEntryBelowBlock,
+    /// The journal would have more entries than it may, those in the trash not counted.
+    #[error("the journal would have more than {limit} entries")]
+    TooManyJournalEntries {
+        /// The most entries the journal may have.
+        limit: u32,
+    },
     /// A field of a unit or chapter has a value of the wrong kind: `order` must be an
     /// order ([`crate::order_between`]) or `null`.
     #[error("the field {field} of a unit must be {expected}")]
@@ -284,6 +321,7 @@ impl BlockError {
             BlockType::Page => Self::PageByBlocks,
             BlockType::Entry => Self::EntryByBlocks,
             BlockType::Unit | BlockType::Chapter => Self::UnitByBlocks,
+            BlockType::JournalEntry => Self::JournalEntryByBlocks,
             _ => Self::TypeNotCurrent,
         }
     }

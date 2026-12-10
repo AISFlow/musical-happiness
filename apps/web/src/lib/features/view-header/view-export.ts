@@ -1,7 +1,8 @@
 /**
  * Lazy-loaded CSV and iCalendar menu actions for `ViewHeader.svelte`, the
  * lines that open the spreadsheet import, the R&R studio, the board's
- * insights and its automations beside them, and the whole of "…" put together (`viewMenuActions`):
+ * insights, its automations, its icon and its cover beside them, and the whole of "…" put
+ * together (`viewMenuActions`):
  * snapshots `board`, `view`, and `cards()` synchronously when clicked so
  * switching views or filters while the export module downloads never exports
  * another view's cards, and reports chunk load failures to the workspace.
@@ -10,13 +11,23 @@ import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
 import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
+import FileTextIcon from '@lucide/svelte/icons/file-text';
 import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
+import ShuffleIcon from '@lucide/svelte/icons/shuffle';
+import SmilePlusIcon from '@lucide/svelte/icons/smile-plus';
+import Trash2Icon from '@lucide/svelte/icons/trash-2';
 import ZapIcon from '@lucide/svelte/icons/zap';
 
 import { loadModule } from '$lib/chunk-reload.svelte.ts';
 import type { MenuAction } from '$lib/components/menu/actions.ts';
+import {
+  COVER_LOADING,
+  coverMenuActions,
+  type CoverMenu,
+} from '$lib/components/page-banner/cover-menu.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { displayProperty } from '$lib/logic/calendar.ts';
+import { randomEmoji } from '$lib/logic/random-emoji.ts';
 import { isRnrBoard } from '$lib/logic/rnr-schema.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -133,6 +144,23 @@ export function insightsActions(separated: boolean, open: (() => void) | undefin
   return [{ id: 'insights', label: m.insights_open(), icon: ChartPieIcon, separated, run: open }];
 }
 
+/** The line that opens the board's card templates, for editors; none where `open` is not given. */
+export function cardTemplatesActions(
+  separated: boolean,
+  open: (() => void) | undefined,
+): MenuAction[] {
+  if (!open) return [];
+  return [
+    {
+      id: 'card-templates',
+      label: m.card_template_title(),
+      icon: FileTextIcon,
+      separated,
+      run: open,
+    },
+  ];
+}
+
 /** The line that opens the board's automations, for its admins; none where `open` is not given. */
 export function automationsActions(
   separated: boolean,
@@ -140,6 +168,65 @@ export function automationsActions(
 ): MenuAction[] {
   if (!open) return [];
   return [{ id: 'automations', label: m.automation_open(), icon: ZapIcon, separated, run: open }];
+}
+
+/** The board's own icon and cover in "…", where the page dresses the board: for its editors. */
+export interface BoardAppearanceMenu {
+  cover: CoverMenu;
+  setIcon: (icon: string) => void;
+}
+
+/**
+ * The board's icon and cover for "…", for its editors alone: the icon its own field,
+ * the cover as its banner reports it (`cover`; none while the banner's chunk loads).
+ */
+export function boardAppearanceMenu(
+  board: BoardStore,
+  cover: CoverMenu | undefined,
+): BoardAppearanceMenu | undefined {
+  if (!board.canEdit) return undefined;
+  return {
+    cover: cover ?? COVER_LOADING,
+    setIcon: (icon) => {
+      void board.changeBoard((current) => ({ ...current, icon }), 'changeBoardIcon');
+    },
+  };
+}
+
+/**
+ * "Add icon", or "Random icon" and "Remove icon" for the board's own emoji, then
+ * the cover's lines (`coverMenuActions`).
+ */
+function appearanceActions(
+  board: BoardStore,
+  separated: boolean,
+  appearance: BoardAppearanceMenu | undefined,
+): MenuAction[] {
+  if (!appearance) return [];
+  const setIcon = appearance.setIcon;
+  const random = (): void => {
+    setIcon(randomEmoji());
+  };
+  const icon: MenuAction[] = board.board?.icon
+    ? [
+        {
+          id: 'random-icon',
+          label: m.banner_random_icon(),
+          icon: ShuffleIcon,
+          separated,
+          run: random,
+        },
+        {
+          id: 'remove-icon',
+          label: m.banner_remove_icon(),
+          icon: Trash2Icon,
+          run: () => {
+            setIcon('');
+          },
+        },
+      ]
+    : [{ id: 'add-icon', label: m.banner_add_icon(), icon: SmilePlusIcon, separated, run: random }];
+  return [...icon, ...coverMenuActions(appearance.cover, false)];
 }
 
 /** What "…" offers beside the tools it holds. */
@@ -150,14 +237,21 @@ export interface ViewMenuOptions {
   onOpenRnrStudio: (() => void) | undefined;
   /** Opens the insights from "…"; undefined where the row has a button for them. */
   onOpenInsights: (() => void) | undefined;
+  /**
+   * Opens the board's card templates manager from "…"; given to editors on non-template
+   * boards, and undefined where the row has the split button of "New" for them.
+   */
+  onOpenCardTemplates?: (() => void) | undefined;
   /** Opens the board's automations; given only to its admins. */
   onOpenAutomations?: (() => void) | undefined;
+  /** The board's icon and cover; given to its editors. */
+  appearance?: BoardAppearanceMenu | undefined;
 }
 
 /**
  * The lines of "…": the tools it holds (`tools`, an editor's), the imports,
- * the file of the view, then the board's insights and its automations, each
- * kind parted from the one before it.
+ * the file of the view, then the board's insights, card templates, its automations,
+ * and its icon and cover, each kind parted from the one before it.
  */
 export function viewMenuActions(
   board: BoardStore,
@@ -180,9 +274,14 @@ export function viewMenuActions(
   const exports = viewExportActions(board, view, options.exportCards, options.cardHref, separated);
   const before = [...tools, ...importing, ...exports];
   const insights = insightsActions(before.length > 0, options.onOpenInsights);
-  const automations = automationsActions(
+  const cardTemplates = cardTemplatesActions(
     before.length > 0 && insights.length === 0,
+    options.onOpenCardTemplates,
+  );
+  const automations = automationsActions(
+    before.length > 0 && insights.length === 0 && cardTemplates.length === 0,
     options.onOpenAutomations,
   );
-  return [...before, ...insights, ...automations];
+  const listed = [...before, ...insights, ...cardTemplates, ...automations];
+  return [...listed, ...appearanceActions(board, listed.length > 0, options.appearance)];
 }

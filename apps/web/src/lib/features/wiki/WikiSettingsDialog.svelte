@@ -23,9 +23,10 @@
     open: boolean;
     wiki: Pick<Container, 'title' | 'description' | 'icon'>;
     onSave: (looks: WikiLooks) => void;
+    dialogTitle?: string | undefined;
   }
 
-  let { open = $bindable(), wiki, onSave }: Props = $props();
+  let { open = $bindable(), wiki, onSave, dialogTitle }: Props = $props();
 
   const uid = $props.id();
   let title = $state('');
@@ -61,7 +62,7 @@
   >
     <form class="grid gap-4" onsubmit={submit}>
       <Dialog.Header>
-        <Dialog.Title>{m.wiki_settings_title()}</Dialog.Title>
+        <Dialog.Title>{dialogTitle ?? m.wiki_settings_title()}</Dialog.Title>
       </Dialog.Header>
       <div class="flex items-center gap-2">
         <span

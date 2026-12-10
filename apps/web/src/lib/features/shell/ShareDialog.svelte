@@ -51,6 +51,7 @@
   import { invitesPeople, peopleOpener } from './people-opener.svelte.ts';
   import { ROLE_ORDER, roleOfMember } from './share-logic.ts';
   import { shareWords } from './share-words.ts';
+  import PublicSiteSettingsSection from './PublicSiteSettingsSection.svelte';
   import SharePublicLink from './SharePublicLink.svelte';
   import { shownSpaceName } from './space-names.ts';
 
@@ -472,6 +473,9 @@
           {linkOnly}
           {openVersion}
         />
+      {/if}
+      {#if !membersOnly && !linkOnly && !readOnly && shareable.container}
+        <PublicSiteSettingsSection {workspace} container={shareable.container} {openVersion} />
       {/if}
       {#if formsSection && boardSection}
         {@render formsSection({ workspace, ...boardSection })}

@@ -18,8 +18,12 @@ use crate::app::App;
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
+/// The routes of a container's public link, and of its site (`public_sites`), the other
+/// way it is shared with whoever has its address.
 pub(super) fn routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_post_public_link, handle_get_public_link))
+    OpenApiRouter::new()
+        .routes(routes!(handle_post_public_link, handle_get_public_link))
+        .merge(super::public_sites::routes())
 }
 
 /// Checks that the user may manage the container's public link: its admins may. The

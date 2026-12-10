@@ -2,6 +2,7 @@
 //! while the person is at it, a sign-in that ended or comes back twice, a start that
 //! another site's page or a forged host would make.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -631,4 +632,65 @@ async fn a_provider_that_promises_iss_must_send_it() {
         "refused, and no code exchanged"
     );
     assert!(said.is_ok(), "{said:?}");
+}
+
+/// How many times a newcomer comes back in several browsers at once, and in how many.
+const ROUNDS_AT_ONCE: usize = 4;
+const BROWSERS_AT_ONCE: usize = 16;
+
+/// Somebody who comes back from the provider in several browsers at once, the first
+/// time, comes into one account in each of them. Each return goes on as the one before
+/// it reaches the provider's token endpoint, so that some read the identity while the
+/// account another one made is being stored: none takes it for a deleted account's.
+#[tokio::test]
+async fn a_newcomer_back_in_several_browsers_at_once_comes_into_one_account() {
+    let fake = FakeProvider::start().await;
+    let (ts, org_id) = server_for(&fake).await;
+    let mut rounds = Vec::with_capacity(ROUNDS_AT_ONCE);
+    for round in 0..ROUNDS_AT_ONCE {
+        fake.sign_in_as(fake_oidc::Person::new(
+            &format!("subject-at-once-{round}"),
+            &format!("at-once-{round}@example.com"),
+        ));
+        let mut callbacks = Vec::with_capacity(BROWSERS_AT_ONCE);
+        for _ in 0..BROWSERS_AT_ONCE {
+            callbacks.push(callback_for(&ts, &fake, &org_id).await);
+        }
+        let exchanged_before = fake.token_requests();
+        let returns = callbacks.iter().enumerate().map(|(at, callback)| {
+            let (ts, fake) = (&ts, &fake);
+            async move {
+                while fake.token_requests() < exchanged_before + at {
+                    tokio::task::yield_now().await;
+                }
+                ts.app
+                    .finish_oidc_login(callback, "one of the browsers")
+                    .await
+            }
+        });
+        let returned = tokio::time::timeout(
+            Duration::from_secs(60),
+            futures_util::future::join_all(returns),
+        )
+        .await
+        .expect("every return ends");
+        let mut accounts = BTreeSet::new();
+        let mut refused = Vec::new();
+        for Returned { result, .. } in returned {
+            match result {
+                Ok(FinishedLogin::SignedIn { token }) => {
+                    accounts.insert(ts.client_with_token(&token).me().await.id);
+                }
+                other => refused.push(format!("{other:?}")),
+            }
+        }
+        rounds.push((accounts.len(), refused));
+    }
+    ts.teardown().await;
+    fake.stop();
+    assert_eq!(
+        rounds,
+        vec![(1, Vec::<String>::new()); ROUNDS_AT_ONCE],
+        "each round: one account, and no return refused"
+    );
 }

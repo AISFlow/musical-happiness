@@ -12,7 +12,7 @@ import type { ContainerKind } from '../logic/wire.ts';
 export const MAX_FAVORITES = 100;
 
 /** What a star is on. */
-export type FavoriteKind = 'container' | 'card' | 'page' | 'unit';
+export type FavoriteKind = 'container' | 'card' | 'page' | 'unit' | 'journal_entry';
 
 export interface Favorite {
   /** What the star is on. */

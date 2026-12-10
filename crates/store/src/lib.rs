@@ -9,6 +9,7 @@ mod account_erasure;
 mod account_origin;
 mod accounts;
 mod api_tokens;
+pub mod appearances;
 mod audit;
 mod audit_export;
 mod blobs;
@@ -19,6 +20,7 @@ mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
+mod board_templates;
 mod body_digest;
 mod body_docs;
 mod body_links;
@@ -68,9 +70,11 @@ mod file_versions;
 mod files;
 pub mod goals;
 mod handles;
+pub mod inline_comments;
 mod invitations;
 mod invited_signups;
 mod joinings;
+pub mod journals;
 pub mod library_items;
 mod link_locks;
 mod linked_blocks;
@@ -95,7 +99,7 @@ mod open;
 mod operator_compliance;
 mod operator_records;
 mod org_admin;
-mod org_ai;
+pub mod org_ai;
 mod org_deletion;
 mod org_erasure;
 mod org_geo;
@@ -112,7 +116,9 @@ pub mod personal_export;
 mod privacy_notices;
 mod product_stats;
 mod public_links;
+pub mod public_sites;
 mod reactions;
+mod relation_sync;
 mod revisions;
 mod schema;
 mod search_docs;
@@ -126,6 +132,7 @@ mod snapshot;
 mod sql_writes;
 mod storage_quota;
 mod subscriptions;
+pub mod synced_blocks;
 mod teams;
 #[cfg(feature = "test-util")]
 pub mod testing;
@@ -148,7 +155,6 @@ mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
-
 use std::{sync::Arc, time::Duration};
 
 use sqlx::Connection as _;
@@ -160,8 +166,8 @@ pub use account_erasure::{
 };
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
+pub use appearances::{AppearanceMutation, CommitCover, ResolvedAppearanceTarget, StoredCoverBlob};
 pub use audit::{AuditEntry, AuditPlace};
-pub use audit_export::AuditExportCutoff;
 pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
@@ -170,7 +176,8 @@ pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{BookingTaken, FormCard, FormTaken, HostPage, OpenBooking, SlotClaim};
 pub use board_ops::{ExportedCardFile, MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
-pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
+pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend, personal_imports};
+pub use board_templates::{DueCardTemplate, DueRun, SweptCard, TEMPLATE_SWEEP_LIMIT};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{
@@ -182,9 +189,7 @@ pub use calendar_feed::{
     CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
-pub use clock::Clock;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use connect::PoolStatus;
 pub use container_membership::Standing;
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
@@ -195,7 +200,7 @@ pub use course_exams::{
 pub use course_meetings::{MeetingNotificationPlace, MeetingNotified};
 pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
-    Looking, Making, OpenForm, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
+    Looking, Making, OpenForm, OpenSite, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
     SharedContainer, Sight, WorkspaceAccess,
 };
 pub use edu::{
@@ -238,7 +243,7 @@ pub use oidc_domains::{DomainClaimResult, DomainVerifyResult};
 pub use oidc_flows::{FlowPurpose, LoginFlow};
 pub use oidc_former::{FormerEnd, FormerProvider};
 pub use oidc_held::{CarriedOver, CarryOver, CarryOverRefusal, HeldSignIn};
-pub use oidc_identities::{LinkRefusal, Linked, LinkingSession, TiedIdentity, Unlinked};
+pub use oidc_identities::{LinkRefusal, Linked, LinkingSession, TiedIdentity, TiedTo, Unlinked};
 pub use oidc_pending::{Applied, Binding, PendingProvider, PendingSettings, Trial, Tried};
 pub use operator_compliance::{
     AgeConfirmation, AuditListScope, ErasureAudit, NewAdminPrivilege, NewConsent, NewOperatorAudit,
@@ -294,19 +299,17 @@ pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
+pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
 
 use db::Scope;
 use observe::Watch;
 use sqlx::types::Uuid;
-
 /// Default maximum number of connections a store keeps to its PostgreSQL server.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 20;
-
 /// How long the read of [`Store::check_ready`] may run on PostgreSQL: less than the two
 /// seconds the server's readiness check waits, so that the read ends by itself soon
 /// after its caller gives it up, if not before, and does not keep its connection.
 const READY_STATEMENT_TIMEOUT: Duration = Duration::from_millis(1500);
-
 /// Whose rows the operations of a [`Store`] handle reach.
 ///
 /// The rows of an organization are kept apart from the others' twice. The server
@@ -403,17 +406,9 @@ impl Tenant {
 pub(crate) const ORG_SETTING: &str = "fvoci.org";
 const SYSTEM_SETTING: &str = "fvoci.system";
 
-/// How long a transaction of the store waits for a lock (a row, a table) before it
-/// fails, on PostgreSQL: for the transaction alone, set with its `BEGIN`. Past it, the
-/// transaction waits on something that is not coming (a writer that holds rows far
-/// longer than a request should, an operator's `ALTER TABLE` left open) and holds a
-/// connection of the pool and what it locked meanwhile. A minute, as an idle
-/// transaction and a streamed import get: a write held up by an operator's lock of a
-/// table may outlast the 15 seconds a shutdown waits for writes, and the server keeps
-/// its lock until it ends (`file_storage_review::lock_handover`). A turn the store's
-/// transactions take one after another is waited for whole
-/// ([`db::Scope::wait_for_turn`]). The migrator and the connection of the server's
-/// lock are no transaction of the store: they wait as long as their own work takes.
+/// How long a transaction of the store waits for a lock before failing, set per
+/// transaction with its `BEGIN`. Past it, the transaction aborts rather than holding a
+/// pool connection indefinitely; turns are waited whole ([`db::Scope::wait_for_turn`]).
 pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long a transaction of the store may stand open with no statement under way
@@ -548,8 +543,7 @@ impl Store {
     }
 
     /// A handle to the same database that reaches the rows of every organization
-    /// ([`Tenant::System`]). The files that may ask for one are listed in this crate's
-    /// tests.
+    /// ([`Tenant::System`]); the files that may ask for one are listed in this crate's tests.
     #[must_use]
     pub fn system(&self) -> Self {
         self.scoped(Tenant::System)

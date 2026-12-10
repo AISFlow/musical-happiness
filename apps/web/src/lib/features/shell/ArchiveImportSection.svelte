@@ -1,8 +1,11 @@
 <!--
-  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`) inside the
-  workspace settings dialog. Shows inline upload progress while an import runs,
-  then renders a structured result summary with created counts, skipped/warning
-  details, members left out, and direct links to newly created boards or wikis.
+  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `obsidian`,
+  `confluence`, `jira`, `linear`, `github`, `asana`, and the notes of Evernote, Google
+  Keep, Bear, Apple Notes, Logseq and Roam, which may be grouped by month:
+  `import-formats.ts`) inside the workspace settings dialog. Shows inline upload
+  progress while an import runs, then renders a structured result summary with created
+  counts, skipped/warning details, members left out, and direct links to newly created
+  boards or wikis.
 -->
 <script lang="ts">
   import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
@@ -16,14 +19,16 @@
   import { saveBlob } from '$lib/save.ts';
   import {
     IMPORT_FORMATS,
-    type ImportFormat,
+    NOTE_FORMATS,
     type ImportSummary,
+    type WorkspaceImportFormat,
   } from '$lib/state/import-types.ts';
   import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import type { PackFolderError } from './folder-zip.ts';
+  import { ACCEPT_BY_FORMAT, FOLDER_FORMATS, FORMAT_LABELS, importHint } from './import-formats.ts';
   import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
 
@@ -51,7 +56,8 @@
   const uid = $props.id();
   const migrate = migrationOpener();
   const migrateHref = $derived(migrate?.href());
-  let format = $state<ImportFormat>('fvoci');
+  let format = $state<WorkspaceImportFormat>('fvoci');
+  let groupByMonth = $state(false);
   let packingFolder = $state(false);
   let folderError = $state<string | undefined>(undefined);
   let importField: HTMLInputElement | null = null;
@@ -69,35 +75,7 @@
     };
   }
 
-  const ACCEPT_BY_FORMAT: Record<ImportFormat, string> = {
-    fvoci: '.fvoci,.zip,application/zip',
-    trello: '.json,application/json',
-    notion: '.zip,application/zip',
-    obsidian: '.zip,application/zip',
-  };
-
-  /** The formats whose export is a folder, which can be chosen as one and packed here. */
-  const FOLDER_FORMATS: readonly ImportFormat[] = ['notion', 'obsidian'];
-
-  const FORMAT_LABELS: Record<ImportFormat, () => string> = {
-    fvoci: m.shell_import_format_fvoci,
-    trello: m.shell_import_format_trello,
-    notion: m.shell_import_format_notion,
-    obsidian: m.shell_import_format_obsidian,
-  };
-
-  const hintText = $derived.by(() => {
-    switch (format) {
-      case 'trello':
-        return m.shell_import_hint_trello({ workspace: workspaceName });
-      case 'notion':
-        return m.shell_import_hint_notion({ workspace: workspaceName });
-      case 'obsidian':
-        return m.shell_import_hint_obsidian({ workspace: workspaceName });
-      default:
-        return m.shell_import_hint({ workspace: workspaceName });
-    }
-  });
+  const hintText = $derived(importHint(format, workspaceName));
 
   const activeImport = $derived(
     workspace.transfers
@@ -141,6 +119,12 @@
         label: m.shell_import_count_units({ count: counts.units ?? 0 }),
       });
     }
+    if ((counts.entries ?? 0) > 0) {
+      items.push({
+        key: 'entries',
+        label: m.shell_import_count_entries({ count: counts.entries ?? 0 }),
+      });
+    }
     if (counts.comments > 0) {
       items.push({
         key: 'comments',
@@ -176,8 +160,9 @@
     const workspaceId = workspace.info?.id;
     if (!file || workspaceId === undefined) return;
     const chosenFormat = format;
+    const grouping = NOTE_FORMATS.has(chosenFormat) && groupByMonth ? 'month' : undefined;
     const session = onStartImport();
-    void workspace.importArchive(file, chosenFormat).then((result) => {
+    void workspace.importArchive(file, chosenFormat, { grouping }).then((result) => {
       if (result) onImported(workspaceId, result, session);
     });
   }
@@ -247,10 +232,21 @@
       label={m.shell_import_format()}
       value={format}
       options={IMPORT_FORMATS.map((value) => ({ value, label: FORMAT_LABELS[value]() }))}
-      onChange={(next: ImportFormat) => {
+      onChange={(next: WorkspaceImportFormat) => {
         format = next;
       }}
     />
+    {#if NOTE_FORMATS.has(format)}
+      <label class="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          class="accent-primary"
+          bind:checked={groupByMonth}
+          data-testid="import-group-by-month"
+        />
+        {m.shell_import_group_by_month()}
+      </label>
+    {/if}
   {/if}
 
   <div class="flex flex-wrap gap-2">

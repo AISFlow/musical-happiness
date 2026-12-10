@@ -7,7 +7,9 @@ import type { FileDetails } from '../../editor/files.ts';
 import type { AccountPatch } from '../../logic/person-names.ts';
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
 import type { Assistant } from '../assistant.ts';
+import type { InlineCommentsApi } from '../inline-comments-types.ts';
 import type { WorkspaceGraphs } from '../graph-types.ts';
+import type { PublicSite } from '../public-site.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -34,6 +36,7 @@ import type {
   FeedbackSubmitted,
   ImportOptions,
   ImportSummary,
+  Journals,
   Paging,
   PublicLink,
   PublicLinkChange,
@@ -48,7 +51,7 @@ import type {
 
 import { changeName, keepSettings, settingsOf } from './account.ts';
 import { MemoryAssistant } from './assistant.ts';
-import { MemoryBoardBackend } from './backend-board.ts';
+import { MemoryBoardBackend, type MemoryMethodName } from './backend-board.ts';
 import * as boardAuth from './board-authority.ts';
 import { openMemoryRoom } from './bodies.ts';
 import { MemoryBodyVersions } from './body-versions.ts';
@@ -66,6 +69,7 @@ import { MemoryMarkdowns } from './markdowns.ts';
 import { MemoryNotifications } from './notifications.ts';
 import { MemoryPresence } from './presence.ts';
 import { MemoryPrivacy } from './privacy.ts';
+import { memoryPublicSite, setMemoryPublicSite } from './public-sites.ts';
 import { MemoryReactions } from './reactions.ts';
 import { MemoryReferences } from './references.ts';
 import { fail } from './refuse.ts';
@@ -120,10 +124,23 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
       ({ MemoryWikiRevisions }) => new MemoryWikiRevisions(this.world, this.userId),
     ));
+  #journals: Promise<Journals> | undefined;
+  readonly journals = (): Promise<Journals> =>
+    (this.#journals ??= import('./journals.ts').then(
+      ({ MemoryJournals }) =>
+        new MemoryJournals(this.world, this.userId, () => this.gate('journals')),
+    ));
+  readonly journalRevisions = (): Promise<WikiRevisions> => this.wikiRevisions();
   #starterTemplates: Promise<StarterTemplates> | undefined;
   readonly starterTemplates = (): Promise<StarterTemplates> =>
     (this.#starterTemplates ??= import('./wiki-revisions.ts').then(
       ({ MemoryStarterTemplates }) => new MemoryStarterTemplates(this.world, this.userId),
+    ));
+  #inlineComments: Promise<InlineCommentsApi> | undefined;
+  /** Built on demand (`inline-comments.ts`), with the inline review rail. */
+  readonly inlineComments = (): Promise<InlineCommentsApi> =>
+    (this.#inlineComments ??= import('./inline-comments.ts').then(
+      ({ MemoryInlineComments }) => new MemoryInlineComments(this.world, this.userId),
     ));
   #fsrs: Promise<FsrsApi> | undefined;
   /** Built on demand (`fsrs.ts`), with the personal FSRS flashcards UI. */
@@ -247,17 +264,21 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     storeScreenState(this.world, this.userId, updated, deleted);
   }
   async boards(workspaceId: string): Promise<Container[]> {
-    await this.gate('boards');
-    this.#checkNotSuspended();
-    spaces.checkWorkspace(this.world, this.userId, workspaceId);
-    return containerOps.boardsOfMemoryWorkspace(this, workspaceId);
+    return this.#listed('boards', workspaceId);
   }
   /** The trips the reader reads, with the boards: none of the code of a trip (`trips.ts`) for it. */
   async tripList(workspaceId: string): Promise<Container[]> {
-    await this.gate('tripList');
+    return this.#listed('tripList', workspaceId, 'trip');
+  }
+  async journalList(workspaceId: string): Promise<Container[]> {
+    return this.#listed('journalList', workspaceId, 'journal');
+  }
+  /** The containers of `kind` (boards unless said) of the workspace the reader reads. */
+  async #listed(method: MemoryMethodName, workspaceId: string, kind?: 'trip' | 'journal') {
+    await this.gate(method);
     this.#checkNotSuspended();
     spaces.checkWorkspace(this.world, this.userId, workspaceId);
-    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, 'trip');
+    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, kind);
   }
   async trashRetentionDays(): Promise<number> {
     await this.gate('trashRetentionDays');
@@ -418,6 +439,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   async setPublicLink(id: string, change: PublicLinkChange): Promise<PublicLink> {
     await this.gate('setPublicLink');
     return containerOps.setMemoryPublicLink(this, id, change);
+  }
+  async publicSite(id: string): Promise<PublicSite> {
+    await this.gate('publicSite');
+    return memoryPublicSite(this, id);
+  }
+  async setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
+    await this.gate('setPublicSite');
+    return setMemoryPublicSite(this, id, site);
   }
 
   categories(workspaceId: string): Promise<Category[]> {

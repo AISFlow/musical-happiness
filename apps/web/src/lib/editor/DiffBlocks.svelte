@@ -13,6 +13,7 @@
   import type { DiffNode } from '$lib/logic/body-nodes.ts';
 
   import './editor.css';
+  import './column-layout.css';
   import './diff.css';
   import { CODE_COPY_TEXTS } from './code-copy-texts.ts';
   import { drawCodeBlocksLater } from './code-later.ts';

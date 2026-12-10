@@ -24,6 +24,9 @@ pub enum LinkedKind {
     Page,
     /// A unit of a course.
     Unit,
+    /// An entry of a journal.
+    #[serde(rename = "journal_entry")]
+    JournalEntry,
     /// A view of a board, as a board view of a body shows it
     /// ([`LinkedBlock::view_of`]). A reference names none: [`LinkedKind::of`] is never
     /// this.
@@ -38,6 +41,7 @@ impl LinkedKind {
             BlockType::Card => Some(Self::Card),
             BlockType::Page => Some(Self::Page),
             BlockType::Unit => Some(Self::Unit),
+            BlockType::JournalEntry => Some(Self::JournalEntry),
             _ => None,
         }
     }
@@ -58,6 +62,10 @@ pub struct LinkedBlock {
     #[schema(minimum = 1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    /// Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_key: Option<String>,
     /// Its icon, at most one grapheme; empty for none.
     pub icon: String,
     /// The identifier of the board, wiki or course it belongs to.
@@ -89,18 +97,25 @@ impl LinkedBlock {
         let icon_field = match kind {
             LinkedKind::Card => Some(CARD_ICON_FIELD),
             LinkedKind::Page => Some(PAGE_ICON_FIELD),
-            LinkedKind::Unit | LinkedKind::View => None,
+            LinkedKind::Unit | LinkedKind::JournalEntry | LinkedKind::View => None,
         };
         let icon = icon_field
             .and_then(|field| block.fields.get(field))
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let number = block.shown_number();
+        let card_key = if kind == LinkedKind::Card {
+            crate::card_key::format_card_key(container.card_id_prefix.as_deref(), number)
+        } else {
+            None
+        };
         Some(Self {
             id: block.id.clone(),
             kind,
             title: block.title.clone(),
-            number: block.shown_number(),
+            number,
+            card_key,
             icon,
             container_id: container.id.clone(),
             container_kind: container.kind,
@@ -132,6 +147,7 @@ impl LinkedBlock {
             kind: LinkedKind::View,
             title: view.title.clone(),
             number: None,
+            card_key: None,
             icon: String::new(),
             container_id: board.id.clone(),
             container_kind: board.kind,

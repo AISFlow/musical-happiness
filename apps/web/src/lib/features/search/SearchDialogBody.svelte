@@ -9,9 +9,11 @@
   import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
   import type { Snippet } from 'svelte';
   import SearchIcon from '@lucide/svelte/icons/search';
+  import SparklesIcon from '@lucide/svelte/icons/sparkles';
   import XIcon from '@lucide/svelte/icons/x';
 
   import { arrowChoice } from '$lib/components/arrow-choice.ts';
+  import { opensWorkspaceAi } from '$lib/keys.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
@@ -45,6 +47,8 @@
     places?: readonly SearchPlace[];
     placesPending?: boolean;
     placeIcon?: Snippet<[SearchPlace]> | undefined;
+    onAskAi?: ((query: string) => void) | undefined;
+    aiKeys?: string | undefined;
   }
 
   let {
@@ -59,6 +63,8 @@
     places = [],
     placesPending = false,
     placeIcon,
+    onAskAi,
+    aiKeys = '',
   }: Props = $props();
 
   const uid = $props.id();
@@ -92,6 +98,7 @@
     { kind: undefined, label: () => m.search_kind_all() },
     { kind: 'card', label: () => m.search_kind_cards() },
     { kind: 'page', label: () => m.search_kind_pages() },
+    { kind: 'journal_entry', label: () => m.search_kind_journal_entries() },
     { kind: 'unit', label: () => m.search_kind_units() },
     ...(withEntries ? [{ kind: 'entry' as const, label: () => m.search_kind_entries() }] : []),
   ]);
@@ -169,6 +176,13 @@
    * ⌘/Ctrl+Enter opens none of them in a new tab.
    */
   function onkeydown(event: KeyboardEvent): void {
+    // The key shown beside "Ask workspace AI" asks it from here too, rather than doing
+    // the browser's own (Ctrl+J opens its downloads).
+    if (onAskAi && opensWorkspaceAi(event)) {
+      event.preventDefault();
+      if (!event.repeat) onAskAi(session.query.trim());
+      return;
+    }
     const move = listMove(event);
     const row = rows[activeIndex];
     const stale = session.status === 'searching' && !row?.place;
@@ -393,5 +407,30 @@
         <p class="px-2 py-3 text-muted-foreground" aria-hidden="true">{m.search_none()}</p>
       {/if}
     </div>
+
+    {#if onAskAi}
+      <div class="border-t pt-2">
+        <button
+          type="button"
+          data-testid="search-ask-ai"
+          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:min-h-touch"
+          onclick={() => {
+            onAskAi(session.query.trim());
+          }}
+        >
+          <span class="flex min-w-0 items-center gap-2">
+            <SparklesIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
+            <span class="truncate">
+              {session.query.trim()
+                ? m.ai_qa_palette_action_query({ query: session.query.trim() })
+                : m.ai_qa_palette_action()}
+            </span>
+          </span>
+          {#if aiKeys}
+            <kbd class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs">{aiKeys}</kbd>
+          {/if}
+        </button>
+      </div>
+    {/if}
   </Dialog.Content>
 </Dialog.Root>

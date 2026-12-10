@@ -85,6 +85,10 @@ function multiWorkspaceSetup(
   vi.spyOn(backend, 'tripList').mockImplementation((id) =>
     extras.has(id) ? Promise.resolve([]) : realTrips(id),
   );
+  const realJournals = backend.journalList.bind(backend);
+  vi.spyOn(backend, 'journalList').mockImplementation((id) =>
+    extras.has(id) ? Promise.resolve([]) : realJournals(id),
+  );
 
   const workspace = track(
     new Workspace({

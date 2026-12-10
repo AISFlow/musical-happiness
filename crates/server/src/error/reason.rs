@@ -91,6 +91,14 @@ reasons! {
     /// The reader could not read the page or the feed: it did not answer in time, sent
     /// too much, answered with an error, or sent what is no page or no feed.
     ReaderFetchFailed => "reader_fetch_failed", "Page or feed could not be read";
+    /// A bookmark preview URL is not one the server fetches (`http`/`https` without
+    /// credentials, <= 2048 chars, resolving only to public addresses across every hop).
+    BookmarkUrlRefused => "bookmark_url_refused", "Bookmark address refused";
+    /// The bookmark preview target timed out (> 5s), redirected > 3 times, exceeded 1 MiB,
+    /// answered with an error or compressed stream, or was not an HTML document.
+    BookmarkFetchFailed => "bookmark_fetch_failed", "Bookmark preview could not be read";
+    /// External bookmark unfurling is disabled in diaries and personal spaces (0% egress).
+    BookmarkEgressDisabled => "bookmark_egress_disabled", "External bookmark unfurl disabled";
     /// The organization has as many webhook deliveries asked for again, and not yet
     /// settled, as it may.
     WebhookRedeliveriesPending => "webhook_redeliveries_pending", "Too many webhook deliveries asked again";
@@ -302,6 +310,8 @@ reasons! {
     CannotRemoveSelf => "cannot_remove_self", "Cannot remove yourself";
     /// The organization has turned its public links off.
     PublicLinksOff => "public_links_off", "Public links turned off";
+    /// Another site, of any organization, has the address.
+    SlugTaken => "slug_taken", "Site address taken";
     /// The organization has turned off copying containers out to another organization.
     CopyOutDisabled => "copy_out_disabled", "Copying out of the organization turned off";
     /// An intake form's consent text changed since the form was read, or the form asks
@@ -411,6 +421,12 @@ reasons! {
     TooManyPasskeys => "too_many_passkeys", "Too many passkeys";
     /// The organization is not one its administrators delete themselves.
     OrgDeletionRefused => "org_deletion_refused", "Organization deletion refused";
+    /// The version a write expected is no longer the stored one: another write came first.
+    VersionConflict => "version_conflict", "Version conflict";
+    /// Workspace reached the maximum allowed number of synced blocks or usages.
+    SyncedBlockLimit => "synced_block_limit", "Synced block limit reached";
+    /// Synced block body attempted to embed another synced block recursively.
+    NestedSyncedBlock => "nested_synced_block", "Nested synced block refused";
 }
 
 impl Reason {

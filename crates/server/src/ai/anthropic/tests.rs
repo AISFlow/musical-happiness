@@ -114,7 +114,7 @@ async fn whole(url: String) -> Result<Finished, Failure> {
     ))
     .expect("a client");
     let mut answering = anthropic
-        .ask(&key(), "claude-opus-5-5", &question())
+        .ask(&key(), "claude-opus-5-5", &question(), 64)
         .await?;
     loop {
         match answering.next().await? {
@@ -171,7 +171,7 @@ async fn one_idle_time_bounds_the_headers_and_the_first_piece_together() {
     let anthropic = Anthropic::new(&service(url, idle, Duration::from_mins(10))).expect("a client");
     let asked = Instant::now();
     let mut answer = anthropic
-        .ask(&key(), "claude-opus-5-5", &question())
+        .ask(&key(), "claude-opus-5-5", &question(), 64)
         .await
         .expect("the answer begins");
     let failure = answer.next().await.expect_err("the answer never came");
@@ -196,7 +196,7 @@ async fn the_idle_deadline_spans_headers_and_renews_after_each_chunk() {
     let anthropic = Anthropic::new(&service(url, idle, Duration::from_mins(10))).expect("a client");
     let asked = Instant::now();
     let mut answer = anthropic
-        .ask(&key(), "claude-opus-5-5", &question())
+        .ask(&key(), "claude-opus-5-5", &question(), 64)
         .await
         .expect("the answer begins");
     let first = answer.deadline;
@@ -230,7 +230,7 @@ async fn a_stop_without_a_stop_reason_is_a_stream_cut_short() {
     ))
     .expect("a client");
     let mut answer = anthropic
-        .ask(&key(), "claude-opus-5-5", &question())
+        .ask(&key(), "claude-opus-5-5", &question(), 64)
         .await
         .expect("the answer begins");
     let failure = loop {

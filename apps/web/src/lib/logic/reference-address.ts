@@ -46,7 +46,7 @@ function segmentsOf(address: string, here: Here): string[] | undefined {
     .map(decoded);
 }
 
-/** The identifier of the card or the page that `address` names in the workspace entered. */
+/** The identifier of the card, page, unit, or journal entry that `address` names in the workspace entered. */
 export function referenceAt(address: string, here: Here): string | undefined {
   if (here.workspaceId === undefined) return undefined;
   const segments = segmentsOf(address, here);
@@ -54,7 +54,9 @@ export function referenceAt(address: string, here: Here): string | undefined {
   const [w, workspaceId, kind, , first, second, ...rest] = segments;
   if (w !== 'w' || workspaceId !== here.workspaceId || rest.length > 0) return undefined;
   if (kind === 'boards') return second;
-  if (kind === 'wikis' || kind === 'courses') return second === undefined ? first : undefined;
+  if (kind === 'wikis' || kind === 'courses' || kind === 'journals') {
+    return second === undefined ? first : undefined;
+  }
   return undefined;
 }
 

@@ -6,6 +6,8 @@
 mod catalog;
 #[path = "member_operations/goals.rs"]
 mod goals;
+#[path = "member_operations/inline_comments.rs"]
+mod inline_comments;
 #[path = "member_operations/library.rs"]
 mod library;
 #[path = "member_operations/lists.rs"]
@@ -14,10 +16,16 @@ mod lists;
 mod reader;
 #[path = "member_operations/routines.rs"]
 mod routines;
+#[path = "member_operations/sharing.rs"]
+mod sharing;
+#[path = "member_operations/wiki.rs"]
+mod wiki;
 
 use std::collections::BTreeMap;
 
-use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER};
+use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER, journal_with_entry};
+use sharing::share_and_join;
+use wiki::wiki_with_a_page;
 
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
@@ -48,6 +56,7 @@ struct Named {
     wiki: String,
     page: String,
     comment: String,
+    synced_block: String,
     /// A course for everybody in the workspace, which the member joined, a unit of it, and
     /// a comment of the founder's on the unit.
     course: String,
@@ -66,6 +75,8 @@ struct Named {
     catalog_entry: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
+    journal: String,
+    journal_entry: String,
     file: String,
     upload: String,
     category: String,
@@ -78,12 +89,15 @@ struct Named {
     course_token: String,
     /// The read token of the trip, which is shared too.
     trip_token: String,
+    journal_token: String,
     /// A team of the workspace with a role on the board, which the member is in.
     team: String,
     /// What the member was told: that the founder named them in a card of the board.
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    /// The member's inline thread on the card and its first message.
+    inline_thread: [String; 2],
     /// The founder's goal, its key result counting the board's cards, and its check-in.
     goal: [String; 3],
     reader: reader::ReaderFixtures,
@@ -145,6 +159,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "batchDeleteCards"
         | "deletePage"
         | "deleteUnit"
+        | "deleteJournalEntry"
         | "deleteCourseMeeting"
         | "deleteCourseExam"
         | "deleteUnitReview"
@@ -165,9 +180,12 @@ fn operations() -> Vec<(String, String, String)> {
         | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
+        | "deleteInlineCommentMessage"
         | "deleteCalendarFeed"
+        | "deleteSyncedBlock"
         | "deleteCardCitation"
         | "deleteBlockCitation"
+        | "deleteAppearance"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -177,18 +195,26 @@ fn operations() -> Vec<(String, String, String)> {
 }
 
 impl Named {
-    fn path(&self, template: &str) -> String {
-        // The pages of a link are read by the wiki's link, the units by the course's link,
-        // and its other routes by the board's.
-        let template = if template.starts_with("/api/v1/shared/{containerId}/pages") {
-            template.replacen("{containerId}", &self.wiki, 1)
+    /// `template` with the container a link reads in it: the pages of a link are read by
+    /// the wiki's link, the units by the course's, a trip's and a journal's routes by their
+    /// own links, and its other routes by the board's (named later, as every board is).
+    fn linked(&self, template: &str) -> String {
+        let container = if template.starts_with("/api/v1/shared/{containerId}/pages") {
+            &self.wiki
         } else if template.starts_with("/api/v1/shared/{containerId}/units") {
-            template.replacen("{containerId}", &self.course, 1)
+            &self.course
         } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
-            template.replacen("{containerId}", &self.trip.trip, 1)
+            &self.trip.trip
+        } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
+            &self.journal
         } else {
-            template.to_owned()
+            return template.to_owned();
         };
+        template.replacen("{containerId}", container, 1)
+    }
+
+    fn path(&self, template: &str) -> String {
+        let template = self.linked(template);
         let comment = if template.contains("/courses/") {
             &self.course_comment
         } else if template.contains("/trips/") {
@@ -200,6 +226,8 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/journals/") || template.contains("/journal/entries/") {
+            &self.journal_entry
         } else if template.contains("/catalogs/") {
             &self.catalog_entry
         } else {
@@ -216,6 +244,7 @@ impl Named {
             &self.note
         };
         let mut out = goals::fill(template.trim_start_matches("/api/v1"), &self.goal);
+        out = inline_comments::fill(&out, &self.inline_thread);
         out = routines::routine_path(&out, &self.routine);
         for (pat, val) in [
             ("{workspaceId}", self.workspace.as_str()),
@@ -227,12 +256,15 @@ impl Named {
             ("{automationId}", &self.automation),
             ("{cardId}", &self.card),
             ("{fsrsCardId}", &self.fsrs_card),
+            // A card template never made: the board's, as an editor's or not.
+            ("{templateId}", "a-template-never-made"),
             ("{catalogId}", &self.catalog),
             ("{readerFeedId}", &self.reader.feed),
             ("{readerItemId}", self.reader.item_of(&template)),
             ("{highlightId}", &self.reader.highlight),
             ("{attachmentId}", &self.attachment),
             ("{blockId}", &self.card),
+            ("{targetKind}", "block"),
             ("{targetId}", &self.card),
             ("{wikiId}", &self.wiki),
             ("{pageId}", &self.page),
@@ -249,6 +281,7 @@ impl Named {
             // No workspace of an organization has a diary: the board named as one is
             // none, in either organization.
             ("{diaryId}", &self.board),
+            ("{journalId}", &self.journal),
             ("{entryId}", entry_id),
             ("{fileId}", &self.file),
             ("{uploadId}", &self.upload),
@@ -260,6 +293,7 @@ impl Named {
             ("{itemKey}", &self.library.item_key),
             ("{davNodeId}", &self.library.dav_node_id),
             ("{citationId}", citation_id),
+            ("{syncedBlockId}", &self.synced_block),
         ] {
             out = out.replace(pat, val);
         }
@@ -317,7 +351,7 @@ impl Named {
                 "quote": "sweep citation"
             }),
             "ingestPaperIdentifier" => json!({ "identifier": "not-a-valid-doi" }),
-            _ => self.reader.body(operation),
+            _ => inline_comments::body(operation).unwrap_or_else(|| self.reader.body(operation)),
         }
     }
 
@@ -339,6 +373,8 @@ impl Named {
                 format!("{path}?readToken={}", self.course_token)
             } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
                 format!("{path}?readToken={}", self.trip_token)
+            } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
+                format!("{path}?readToken={}", self.journal_token)
             } else if template.starts_with("/api/v1/shared/") {
                 format!("{path}?readToken={}", self.read_token)
             } else {
@@ -367,18 +403,6 @@ async fn write_a_body(founder: &Client, at: &str, card: &Value) {
         )
         .await
         .check_ok();
-}
-
-/// Shares `container` under workspace path `at` and returns its read token.
-async fn share_token(founder: &Client, at: &str, container: &str) -> String {
-    let sharing = founder
-        .post(
-            &format!("{at}/containers/{container}/public-link"),
-            &json!({"enabled": true}),
-        )
-        .await
-        .value();
-    text(&sharing, "token")
 }
 
 /// A view of the board, an intake form of it that takes no cards, and a rule of it, by
@@ -426,14 +450,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let workspace = text(&workspaces[0], "id");
     let org = text(&workspaces[0], "orgId");
     let at = format!("/w/{workspace}");
-    let board = founder
-        .post(
-            &format!("{at}/boards"),
-            &json!({"title": format!("{name} board"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let board = text(&board, "id");
+    let board = open_board(&founder, &at, name).await;
     let (view, form, automation) = view_form_and_rule(&founder, &at, &board, name).await;
     let card = founder
         .post(
@@ -443,18 +460,19 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         .await
         .value();
     let card_comment = commented(&founder, &at, &board, &card).await;
-    let (wiki, page, comment) = wiki_with_a_page(&founder, &at, name).await;
+    let (wiki, page, comment, synced_block) = wiki_with_a_page(&founder, &at, name).await;
     let (course, unit, course_comment, meeting, exam) =
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
+    let (journal, journal_entry) = journal_with_entry(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
     let file = file_on(&founder, &at, &board).await;
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
     let member_id = member.me().await.id;
     let categories = member.get(&format!("{at}/categories")).await.value();
-    let [read_token, wiki_token, course_token, trip_token] =
-        share_and_join(&founder, &member, &at, [&board, &wiki, &course, &trip.trip]).await;
+    let shared: [&str; 5] = [&board, &wiki, &course, &trip.trip, &journal];
+    let [rt, wt, ct, tt, jt] = share_and_join(&founder, &member, &at, shared).await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
     let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
@@ -463,6 +481,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let card_id = text(&card, "id");
     let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
+    let inline_thread = inline_comments::member_thread(&member, &at, &card_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
     let library = library::seed(
         server,
@@ -483,11 +502,14 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         card: card_id,
         card_comment,
         attachment,
-        read_token,
-        wiki_token,
-        course_token,
-        trip_token,
+        read_token: rt,
+        wiki_token: wt,
+        course_token: ct,
+        trip_token: tt,
+        journal_token: jt,
         trip,
+        journal,
+        journal_entry,
         file: text(&file, "fileId"),
         upload,
         invitation: text(&invitation, "token"),
@@ -498,6 +520,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         wiki,
         page,
         comment,
+        synced_block,
         course,
         unit,
         course_comment,
@@ -512,26 +535,22 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         team,
         notification,
         time_entry,
+        inline_thread,
         reader,
         library,
     }
 }
 
-async fn share_and_join(
-    founder: &Client,
-    member: &Client,
-    at: &str,
-    ids: [&String; 4],
-) -> [String; 4] {
-    let mut tokens = Vec::with_capacity(4);
-    for id in ids {
-        tokens.push(share_token(founder, at, id).await);
-        member
-            .post(&format!("{at}/containers/{id}/join"), &json!({}))
-            .await
-            .check_ok();
-    }
-    tokens.try_into().expect("four share tokens")
+/// The identifier of an open board that `founder` makes in the workspace at `at`.
+async fn open_board(founder: &Client, at: &str, name: &str) -> String {
+    let board = founder
+        .post(
+            &format!("{at}/boards"),
+            &json!({"title": format!("{name} board"), "visibility": "open"}),
+        )
+        .await
+        .value();
+    text(&board, "id")
 }
 
 /// A file `founder` puts on the board: the answer that names it.
@@ -798,50 +817,6 @@ async fn invited_member(
         .await;
     assert!(accepted.status.is_success(), "{}", accepted.text());
     (invitation, log_in(server, &member_name).await)
-}
-
-/// A wiki of the workspace at `at` for everybody in it, with a page and a comment on it:
-/// the identifiers of the three.
-async fn wiki_with_a_page(founder: &Client, at: &str, name: &str) -> (String, String, String) {
-    let wiki = founder
-        .post(
-            &format!("{at}/wikis"),
-            &json!({"title": format!("{name} wiki"), "visibility": "open"}),
-        )
-        .await
-        .value();
-    let wiki = text(&wiki, "id");
-    let page = founder
-        .post(
-            &format!("{at}/wikis/{wiki}/pages"),
-            &json!({"title": format!("{name} page")}),
-        )
-        .await
-        .value();
-    let said = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": format!("{name} comment")}]}]});
-    // Two bodies written to the page are two versions of it: the member reads the first
-    // and goes back to it, which writes it to the page again.
-    let at_page = format!("{at}/wikis/{wiki}/pages/{}", text(&page, "id"));
-    let mut read_at = page["updatedAt"].clone();
-    let again = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
-        {"type": "text", "text": format!("{name} body again")}]}]});
-    for body in [said.clone(), again] {
-        let written = founder
-            .patch(&at_page, &json!({"readAt": read_at, "body": body}))
-            .await;
-        written.check_ok();
-        read_at = written.value()["updatedAt"].clone();
-    }
-    let page = text(&page, "id");
-    let comment = founder
-        .post(
-            &format!("{at}/wikis/{wiki}/pages/{page}/comments"),
-            &json!({ "body": said }),
-        )
-        .await
-        .value();
-    (wiki, page, text(&comment, "id"))
 }
 
 /// The member of the workspace `workspace` asks as a plain member: no administrator of

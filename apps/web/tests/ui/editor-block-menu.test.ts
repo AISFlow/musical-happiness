@@ -134,7 +134,7 @@ function placeNamed(name: string): [DocNode, string] {
 }
 
 describe('the kinds of block', () => {
-  it('are offered in their order, the table after them, the file last', () => {
+  it('are offered in their order, the columns and a bookmark and the table after them, the file last', () => {
     const editor = create(...placeNamed('a line with text'));
     expect(slashEntries(editor, true).map((entry) => entry.value)).toEqual([
       'heading-1',
@@ -149,6 +149,9 @@ describe('the kinds of block', () => {
       'code-block',
       'formula',
       'divider',
+      '2-columns',
+      '3-columns',
+      'bookmark',
       'table',
       'file',
       'tidy',

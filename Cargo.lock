@@ -1337,6 +1337,7 @@ dependencies = [
 name = "fvoci-model"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "idna",
  "jiff",
  "percent-encoding",
@@ -1401,6 +1402,7 @@ dependencies = [
  "libc",
  "mail-builder",
  "mail-parser",
+ "md-5",
  "object_store",
  "percent-encoding",
  "prometheus",

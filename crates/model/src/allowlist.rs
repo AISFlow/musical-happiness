@@ -6,14 +6,24 @@
 //! TypeScript; the shared vectors of `contracts/body-vectors.json` hold the two
 //! together. Every length is counted in UTF-16 code units, as the web app counts it.
 
+mod rules;
+mod suggestion;
+mod text;
+
 use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
+use self::rules::{Attribute, Rule, check_attributes, optional, required};
+pub(crate) use self::rules::{holds_nul, utf16_len};
+pub use self::rules::{is_allowed_href, is_bookmark_url, is_file_id};
+pub use self::suggestion::{is_suggested_insertion, is_suggestion_meta};
+pub(crate) use self::text::plain_text;
+use crate::action_button::{ACTION_BUTTON_ICONS, ACTION_BUTTON_LABEL_MAX};
 use crate::body::{
-    BODY_MAX_BOARD_VIEWS, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS, BodyError,
+    BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_DEPTH, BODY_MAX_NODES,
+    BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BodyError,
 };
-use crate::id::is_id;
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
 
 /// The members a node may have. Any other, and any member that is `null`, is refused.
@@ -23,8 +33,8 @@ const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
 
 /// The nodes that stand as blocks: in the document, a quote, a list entry, a cell of a
-/// table, a callout and what a toggle hides.
-const BLOCKS: [&str; 11] = [
+/// table, a callout, a column and what a toggle hides.
+const BLOCKS: [&str; 12] = [
     "paragraph",
     "heading",
     "bulletList",
@@ -36,13 +46,15 @@ const BLOCKS: [&str; 11] = [
     "image",
     "file",
     "blockMath",
+    "bookmarkCard",
 ];
 
 /// The nodes that stand in the document itself and in the content of a toggle: the
-/// blocks, a table, a toggle, a callout, a board view and a transclusion. None of these
-/// stands anywhere else, so that no table is in another: a cell holds blocks, and so does
-/// a list entry in a cell, a quote and a callout; and a board view or a transclusion, as
-/// wide as the page, is in none of them.
+/// blocks, a table, a toggle, a callout, a board view, a transclusion and a row of
+/// columns (`columnList`). None of these stands anywhere else but a callout and a board
+/// view in a column ([`COLUMN_BLOCKS`]), so that no table is in another: a cell holds
+/// blocks, and so does a list entry in a cell, a quote and a callout; a board view or a
+/// transclusion, as wide as the page, is in none of them; and no row is in another.
 const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
     let mut nodes = [""; BLOCKS.len() + DOCUMENT_ONLY.len()];
     let mut at = 0;
@@ -58,7 +70,37 @@ const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
 };
 
 /// The nodes that stand only where [`DOCUMENT_BLOCKS`] do.
-const DOCUMENT_ONLY: [&str; 5] = ["table", "details", "callout", "boardView", "transclusion"];
+const DOCUMENT_ONLY: [&str; 8] = [
+    "table",
+    "details",
+    "callout",
+    "boardView",
+    "transclusion",
+    "columnList",
+    "syncedBlock",
+    "actionButton",
+];
+
+/// The nodes that stand inside one column (`columnItem`) of a [`columnList`]: [`BLOCKS`],
+/// `callout`, and `boardView` (a nested `columnList`, a `table`, a `details` and a
+/// `transclusion` are refused).
+const COLUMN_EXTRA: [&str; 2] = ["callout", "boardView"];
+const COLUMN_BLOCKS: [&str; BLOCKS.len() + COLUMN_EXTRA.len()] = {
+    let mut nodes = [""; BLOCKS.len() + COLUMN_EXTRA.len()];
+    let mut at = 0;
+    while at < nodes.len() {
+        nodes[at] = if at < BLOCKS.len() {
+            BLOCKS[at]
+        } else {
+            COLUMN_EXTRA[at - BLOCKS.len()]
+        };
+        at += 1;
+    }
+    nodes
+};
+
+/// The children of a multi-column layout (`2` or `3` columns).
+const COLUMN_PARTS: [&str; 1] = ["columnItem"];
 
 /// The two parts of a toggle, in their order: the line it shows, and what it hides.
 const DETAILS_PARTS: [&str; 2] = ["detailsSummary", "detailsContent"];
@@ -75,13 +117,14 @@ const INLINE: &[&str] = &["text", "hardBreak", "mention", "reference", "inlineMa
 const TABLE_PARTS: &[&str] = &["tableRow", "tableHeader", "tableCell"];
 
 /// The types of node a body may hold besides the document itself and the items of its
-/// lists: those that stand in the document, the parts of a table and of a toggle, then
-/// those that stand inside a line.
+/// lists: those that stand in the document, the parts of a table, of a toggle and of a
+/// multi-column row, then those that stand inside a line.
 pub fn body_node_types() -> impl Iterator<Item = &'static str> {
     DOCUMENT_BLOCKS
         .iter()
         .chain(TABLE_PARTS)
         .chain(&DETAILS_PARTS)
+        .chain(&COLUMN_PARTS)
         .chain(INLINE)
         .copied()
 }
@@ -89,63 +132,8 @@ pub fn body_node_types() -> impl Iterator<Item = &'static str> {
 /// The longest source of a formula.
 const LATEX_MAX: usize = 4000;
 
-/// The longest link.
-const HREF_MAX: usize = 2048;
-
 /// The longest heading a transclusion shows the part of its page below.
 const TRANSCLUSION_HEADING_MAX: usize = 300;
-
-/// The schemes a link may have; a link without one is a path inside the app.
-const LINK_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
-
-/// What an attribute's value must be.
-#[derive(Debug, Clone, Copy)]
-enum Rule {
-    /// A string of at most this many UTF-16 code units.
-    Text(usize),
-    /// A string of one to this many UTF-16 code units.
-    NonEmptyText(usize),
-    /// A whole number in this range.
-    Integer(i32, i32),
-    /// `true` or `false`.
-    Boolean,
-    /// The language of a code block: `^[A-Za-z0-9+#._-]{1,40}$`.
-    Language,
-    /// A link that the rules of 5.7 allow.
-    Href,
-    /// A stored file name of an image or file block: `[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?`,
-    /// at most 100 ASCII characters.
-    FileId,
-    /// An identifier, of a user or of a block: one in form, whether or not it names
-    /// anything.
-    Id,
-    /// One of these strings.
-    OneOf(&'static [&'static str]),
-}
-
-/// An attribute of a node or a mark.
-#[derive(Debug, Clone, Copy)]
-struct Attribute {
-    name: &'static str,
-    rule: Rule,
-    required: bool,
-}
-
-const fn required(name: &'static str, rule: Rule) -> Attribute {
-    Attribute {
-        name,
-        rule,
-        required: true,
-    }
-}
-
-const fn optional(name: &'static str, rule: Rule) -> Attribute {
-    Attribute {
-        name,
-        rule,
-        required: false,
-    }
-}
 
 /// A kind of node.
 #[derive(Debug, Clone, Copy)]
@@ -155,6 +143,8 @@ struct NodeSpec {
     children: &'static [&'static str],
     /// The fewest children the node has.
     min_children: usize,
+    /// The most children the node has, if it has a most (a toggle's two parts).
+    max_children: Option<usize>,
 }
 
 const fn node(
@@ -166,6 +156,21 @@ const fn node(
         attrs,
         children,
         min_children,
+        max_children: None,
+    }
+}
+
+const fn bounded_node(
+    attrs: &'static [Attribute],
+    children: &'static [&'static str],
+    min_children: usize,
+    max_children: usize,
+) -> NodeSpec {
+    NodeSpec {
+        attrs,
+        children,
+        min_children,
+        max_children: Some(max_children),
     }
 }
 
@@ -194,6 +199,8 @@ const MENTION: &[Attribute] = &[required("userId", Rule::Id)];
 const REFERENCE: &[Attribute] = &[required("id", Rule::Id)];
 const MATH: &[Attribute] = &[required("latex", Rule::NonEmptyText(LATEX_MAX))];
 const LINK: &[Attribute] = &[required("href", Rule::Href)];
+const INLINE_COMMENT: &[Attribute] = &[required("threadId", Rule::Id)];
+const SUGGESTION: &[Attribute] = &[required("meta", Rule::SuggestionMeta)];
 const CALLOUT: &[Attribute] = &[required("tone", Rule::OneOf(CALLOUT_TONES))];
 /// A board view names the view of a board it shows, and nothing else: what the view
 /// shows, and how, is the view's, read where the body is shown.
@@ -204,6 +211,21 @@ const BOARD_VIEW: &[Attribute] = &[required("viewId", Rule::Id)];
 const TRANSCLUSION: &[Attribute] = &[
     required("id", Rule::Id),
     optional("heading", Rule::NonEmptyText(TRANSCLUSION_HEADING_MAX)),
+];
+const BOOKMARK_CARD: &[Attribute] = &[
+    required("url", Rule::WebUrl),
+    required("domain", Rule::NonEmptyText(253)),
+    required("title", Rule::NonEmptyText(240)),
+    optional("description", Rule::Text(400)),
+    optional("siteName", Rule::Text(120)),
+];
+/// A bi-directional synced block references a `synced_blocks` row by ID.
+const SYNCED_BLOCK: &[Attribute] = &[required("id", Rule::Id)];
+/// An inline 1-click `/button` block holding a label, optional icon, and 1..=5 actions.
+const ACTION_BUTTON: &[Attribute] = &[
+    required("label", Rule::NonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+    optional("icon", Rule::OneOf(ACTION_BUTTON_ICONS)),
+    required("actionsJson", Rule::ActionButtonActions),
 ];
 
 /// The kind of node of this name, if it is on the list.
@@ -216,7 +238,15 @@ fn node_spec(name: &str) -> Option<NodeSpec> {
         "orderedList" => node(ORDERED_LIST, &["listItem"], 1),
         "doc" | "detailsContent" => node(&[], &DOCUMENT_BLOCKS, 1),
         "listItem" | "blockquote" => node(&[], &BLOCKS, 1),
-        "details" => node(&[], &DETAILS_PARTS, DETAILS_PARTS.len()),
+        "details" => bounded_node(
+            &[],
+            &DETAILS_PARTS,
+            DETAILS_PARTS.len(),
+            DETAILS_PARTS.len(),
+        ),
+        // One column or more: two people who each add a column at once leave four.
+        "columnList" => node(&[], &COLUMN_PARTS, 1),
+        "columnItem" => node(&[], &COLUMN_BLOCKS, 1),
         "callout" => node(CALLOUT, &BLOCKS, 1),
         "table" => node(&[], &["tableRow"], 1),
         // A row may have no cell of its own where the cells above cover it.
@@ -233,6 +263,9 @@ fn node_spec(name: &str) -> Option<NodeSpec> {
         "inlineMath" | "blockMath" => node(MATH, LEAF, 0),
         "boardView" => node(BOARD_VIEW, LEAF, 0),
         "transclusion" => node(TRANSCLUSION, LEAF, 0),
+        "bookmarkCard" => node(BOOKMARK_CARD, LEAF, 0),
+        "syncedBlock" => node(SYNCED_BLOCK, LEAF, 0),
+        "actionButton" => node(ACTION_BUTTON, LEAF, 0),
         _ => return None,
     })
 }
@@ -242,105 +275,9 @@ fn mark_spec(name: &str) -> Option<&'static [Attribute]> {
     match name {
         "bold" | "italic" | "strike" | "code" => Some(&[]),
         "link" => Some(LINK),
+        "inlineComment" => Some(INLINE_COMMENT),
+        "suggestionInsert" | "suggestionDelete" => Some(SUGGESTION),
         _ => None,
-    }
-}
-
-/// The length of a text as the web app counts it: in UTF-16 code units.
-pub(crate) fn utf16_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-/// Whether a link may be stored: `http`, `https`, `mailto`, or a path inside the app.
-/// Whitespace and control characters do not hide a scheme: browsers drop them before
-/// they read one, so they are left out before deciding (but kept in what is stored).
-#[must_use]
-pub fn is_allowed_href(href: &str) -> bool {
-    let length = utf16_len(href);
-    if length == 0 || length > HREF_MAX {
-        return false;
-    }
-    let compact: String = href
-        .chars()
-        .filter(|c| !matches!(c, '\u{0}'..=' ' | '\u{7f}'))
-        .collect();
-    if compact.is_empty() {
-        return false;
-    }
-    match scheme(&compact) {
-        Some(scheme) => LINK_SCHEMES
-            .iter()
-            .any(|allowed| scheme.eq_ignore_ascii_case(allowed)),
-        None => !compact.starts_with("//") && !compact.contains('\\'),
-    }
-}
-
-/// The scheme of a link: `^[A-Za-z][A-Za-z0-9+.-]*` before a `:`.
-fn scheme(link: &str) -> Option<&str> {
-    let (scheme, _) = link.split_once(':')?;
-    let mut chars = scheme.chars();
-    let first = chars.next()?;
-    (first.is_ascii_alphabetic()
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
-    .then_some(scheme)
-}
-
-/// Whether a code block's language is `^[A-Za-z0-9+#._-]{1,40}$`.
-fn is_language(text: &str) -> bool {
-    (1..=40).contains(&text.len())
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '#' | '.' | '_' | '-'))
-}
-
-/// Whether a JSON number is a whole number in the range, however it is written (`1`,
-/// `1.0`, `1e0`), as the web app's `Number.isInteger` takes it.
-fn is_whole_number_in(value: &Value, low: i32, high: i32) -> bool {
-    value.as_f64().is_some_and(|number| {
-        number.fract() == 0.0 && (f64::from(low)..=f64::from(high)).contains(&number)
-    })
-}
-
-/// Whether a stored file name (`fileId`) of an image or file block is well-formed:
-/// 1 to 100 ASCII characters of dot-separated `[A-Za-z0-9_-]+` segments whose final
-/// extension (when a dot is present) is `[A-Za-z0-9]+`. Rejects path separators, `..`,
-/// leading or trailing `.`, control characters, whitespace, and non-ASCII text.
-#[must_use]
-pub fn is_file_id(name: &str) -> bool {
-    if !(1..=100).contains(&name.len()) {
-        return false;
-    }
-    let is_part = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    };
-    match name.rsplit_once('.') {
-        None => is_part(name),
-        Some((stem, ext)) => {
-            stem.split('.').all(is_part)
-                && !ext.is_empty()
-                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
-        }
-    }
-}
-
-impl Rule {
-    fn allows(self, value: &Value) -> bool {
-        match self {
-            Self::Text(max) => value.as_str().is_some_and(|text| utf16_len(text) <= max),
-            Self::NonEmptyText(max) => value
-                .as_str()
-                .is_some_and(|text| (1..=max).contains(&utf16_len(text))),
-            Self::Integer(low, high) => is_whole_number_in(value, low, high),
-            Self::Boolean => value.is_boolean(),
-            Self::Language => value.as_str().is_some_and(is_language),
-            Self::Href => value.as_str().is_some_and(is_allowed_href),
-            Self::FileId => value.as_str().is_some_and(is_file_id),
-            Self::Id => value.as_str().is_some_and(is_id),
-            Self::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
-        }
     }
 }
 
@@ -368,15 +305,23 @@ pub(crate) fn check(document: &Value) -> Result<(), BodyError> {
     if walk.transclusions > BODY_MAX_TRANSCLUSIONS {
         return Err(BodyError::TooManyTransclusions);
     }
+    if walk.synced_blocks > BODY_MAX_SYNCED_BLOCKS {
+        return Err(BodyError::TooManySyncedBlocks);
+    }
+    if walk.action_buttons > BODY_MAX_ACTION_BUTTONS {
+        return Err(BodyError::TooManyActionButtons);
+    }
     Ok(())
 }
 
-/// A walk over a document: how many nodes, board views and transclusions it has seen, and where it is.
+/// A walk over a document: counts of nodes and wide embeds, and current path.
 #[derive(Debug, Default)]
 struct Walk {
     nodes: usize,
     board_views: usize,
     transclusions: usize,
+    synced_blocks: usize,
+    action_buttons: usize,
     /// The index of each node on the way down from the document.
     path: Vec<usize>,
 }
@@ -413,6 +358,8 @@ impl Walk {
         match name {
             "boardView" => self.board_views += 1,
             "transclusion" => self.transclusions += 1,
+            "syncedBlock" => self.synced_blocks += 1,
+            "actionButton" => self.action_buttons += 1,
             _ => {}
         }
         check_children(name, spec, children).map_err(|problem| self.invalid(problem))?;
@@ -492,6 +439,9 @@ fn check_children(name: &str, spec: NodeSpec, children: &[Value]) -> Result<(), 
     if children.len() < spec.min_children {
         return Err("node has too few children");
     }
+    if spec.max_children.is_some_and(|max| children.len() > max) {
+        return Err("node has too many children");
+    }
     if !children.is_empty() && spec.children.is_empty() {
         return Err("node may have no content");
     }
@@ -510,7 +460,7 @@ fn check_children(name: &str, spec: NodeSpec, children: &[Value]) -> Result<(), 
 }
 
 /// The rule of a kind of node, for what judges a node once what is inside it is judged
-/// (the repair of a Y document): which kinds may stand directly in it, and how few.
+/// (the repair of a Y document): which kinds may stand directly in it, and how few/many.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NodeRule {
@@ -518,6 +468,8 @@ pub struct NodeRule {
     pub children: &'static [&'static str],
     /// The fewest children the node has.
     pub min_children: usize,
+    /// Optional upper bound on direct children.
+    pub max_children: Option<usize>,
     /// Whether the kind has attributes on the allowlist.
     pub has_attributes: bool,
 }
@@ -528,6 +480,7 @@ pub fn node_rule(name: &str) -> Option<NodeRule> {
     node_spec(name).map(|spec| NodeRule {
         children: spec.children,
         min_children: spec.min_children,
+        max_children: spec.max_children,
         has_attributes: !spec.attrs.is_empty(),
     })
 }
@@ -571,44 +524,6 @@ fn is_details_pair(children: &[Value]) -> bool {
             .all(|(child, part)| child.get("type").and_then(Value::as_str) == Some(part))
 }
 
-/// Whether a string or a member name in the value holds U+0000, which PostgreSQL cannot
-/// store in `jsonb`.
-pub(crate) fn holds_nul(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.contains('\0'),
-        Value::Array(items) => items.iter().any(holds_nul),
-        Value::Object(members) => members
-            .iter()
-            .any(|(name, member)| name.contains('\0') || holds_nul(member)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
-}
-
-/// Checks the attributes of a node or a mark against what its kind has.
-fn check_attributes(attrs: Option<&Value>, specs: &[Attribute]) -> Result<(), &'static str> {
-    let empty = Map::new();
-    let given = match attrs {
-        None => &empty,
-        Some(Value::Object(given)) => given,
-        Some(_) => return Err("attrs is not an object"),
-    };
-    for (name, value) in given {
-        let Some(spec) = specs.iter().find(|spec| spec.name == name) else {
-            return Err("attribute is not on the allowlist");
-        };
-        if !spec.rule.allows(value) {
-            return Err("attribute has a value that is not allowed");
-        }
-    }
-    if specs
-        .iter()
-        .any(|spec| spec.required && !given.contains_key(spec.name))
-    {
-        return Err("required attribute is missing");
-    }
-    Ok(())
-}
-
 /// Checks the text and the marks of a text node.
 fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
     if members
@@ -645,45 +560,6 @@ fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
         seen.push(name);
     }
     Ok(())
-}
-
-/// The words of a document without its structure, for searching: a line per paragraph,
-/// heading, code block, formula block and toggle summary; empty lines left out. Mentions,
-/// references, transclusions and file blocks give nothing.
-pub(crate) fn plain_text(document: &Value) -> String {
-    let mut lines = Vec::new();
-    collect_lines(document, &mut lines);
-    lines.retain(|line| !line.is_empty());
-    lines.join("\n")
-}
-
-/// The text a node gives to the line it is in, pushing the lines of the blocks below.
-fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
-    let latex = || node["attrs"]["latex"].as_str().unwrap_or("").to_owned();
-    match node["type"].as_str().unwrap_or("") {
-        "text" => node["text"].as_str().unwrap_or("").to_owned(),
-        "hardBreak" => "\n".to_owned(),
-        "inlineMath" => latex(),
-        "blockMath" => {
-            lines.push(latex());
-            String::new()
-        }
-        kind => {
-            let inner: String = node["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|child| collect_lines(child, lines))
-                .collect();
-            if matches!(
-                kind,
-                "paragraph" | "heading" | "codeBlock" | "detailsSummary"
-            ) {
-                lines.push(inner);
-            }
-            String::new()
-        }
-    }
 }
 
 #[cfg(test)]

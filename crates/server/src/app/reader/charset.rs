@@ -11,7 +11,7 @@ use encoding_rs::{Encoding, UTF_8};
 const PRESCAN: usize = 2048;
 
 /// The text of `body`, sent with `content_type`.
-pub(super) fn decode(body: &[u8], content_type: &str) -> String {
+pub(in crate::app) fn decode(body: &[u8], content_type: &str) -> String {
     let encoding = Encoding::for_bom(body)
         .map(|(encoding, _)| encoding)
         .or_else(|| {

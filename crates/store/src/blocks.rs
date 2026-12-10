@@ -58,7 +58,7 @@ const LISTED_BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type
 /// [`LISTED_LAST_COMMENT_AT`], and alone by [`Store::get_last_comment_at`] (and of many
 /// blocks by [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx`
 /// answers it.
-const LAST_COMMENT_AT_COLUMN: &str = "(SELECT MAX(c.created_at) FROM blocks c \
+pub(crate) const LAST_COMMENT_AT_COLUMN: &str = "(SELECT MAX(c.created_at) FROM blocks c \
                                       WHERE c.parent_id = blocks.id AND c.type = 'comment')";
 
 /// The column of [`LISTED_BLOCK_COLUMNS`] that says whether there is a body.
@@ -911,7 +911,7 @@ async fn insert_block_inner(
         actor.created_by.clone_into(&mut block.created_by);
         block.created_at = now;
         block.edited_at = 0;
-        crate::diaries::stamp_entry_body_time(block, None);
+        crate::journals::stamp_entry_body_time(block, None);
         crate::card_recurrence::settle_new(scope, block, how.telling).await?;
         insert_block_row(scope, block, how.new_files).await?;
         crate::card_events::note_created(scope, block, modifier).await?;

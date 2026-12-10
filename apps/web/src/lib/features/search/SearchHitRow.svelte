@@ -14,6 +14,7 @@
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
   import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
+  import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
   import StickyNoteIcon from '@lucide/svelte/icons/sticky-note';
 
   import CardNumber from '$lib/components/card-number/CardNumber.svelte';
@@ -44,9 +45,11 @@
       hit.title ||
       (hit.kind === 'page'
         ? m.search_untitled_page()
-        : hit.kind === 'unit'
-          ? m.search_untitled_unit()
-          : m['KanbanCard.untitled']()),
+        : hit.kind === 'journal_entry'
+          ? m.journal_entry_untitled()
+          : hit.kind === 'unit'
+            ? m.search_untitled_unit()
+            : m['KanbanCard.untitled']()),
   );
 
   function onclick(event: MouseEvent): void {
@@ -84,6 +87,8 @@
     <FileTextIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
   {:else if hit.kind === 'entry'}
     <NotebookPenIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+  {:else if hit.kind === 'journal_entry'}
+    <ScrollTextIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
   {:else if hit.kind === 'unit'}
     <GraduationCapIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
   {:else}
@@ -94,13 +99,15 @@
       <span class="sr-only">
         {hit.kind === 'page'
           ? m.search_hit_page()
-          : hit.kind === 'unit'
-            ? m.search_hit_unit()
-            : hit.kind === 'entry'
-              ? m.search_hit_entry()
-              : m.search_hit_card()}
+          : hit.kind === 'journal_entry'
+            ? m.search_hit_journal_entry()
+            : hit.kind === 'unit'
+              ? m.search_hit_unit()
+              : hit.kind === 'entry'
+                ? m.search_hit_entry()
+                : m.search_hit_card()}
       </span>
-      <CardNumber number={hit.number} class="self-center text-xs" />
+      <CardNumber number={hit.number} cardKey={hit.cardKey} class="self-center text-xs" />
       <span class="min-w-0 truncate font-medium" data-hit-title>{title}</span>
       {#if container}
         <span class="min-w-0 shrink-[2] truncate text-xs text-muted-foreground" data-hit-container>

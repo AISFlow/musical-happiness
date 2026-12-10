@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use fvoci_model::{
     Block, BlockError, BlockPatch, BlockType, Body, BodyChange, CardEventKind,
-    CardPropertyDefinition, Container, ContainerVisibility, DoneWhen, DuplicateAs, FileRecord,
-    PropertyColor, PropertyOption, PropertyType, UserSettingsPatch, new_id,
+    CardPropertyDefinition, Container, ContainerPatch, ContainerVisibility, DoneWhen, DuplicateAs,
+    FileRecord, PropertyColor, PropertyOption, PropertyType, UserSettingsPatch, new_id,
 };
 use fvoci_store::{BlockFilter, Paging, Previews, Store, StoreError};
 use serde_json::{Value, json};
@@ -168,6 +168,97 @@ fn due_and_repeat(day: &str, unit: &str) -> BlockPatch {
 async fn next_of(store: &Store, completed: &Block) -> Block {
     let id = completed.fields["recurredTo"].as_str().expect("named");
     block(store, id).await
+}
+
+/// The next card of a card that repeats keeps the completed card's two-way links, and
+/// the cards they name link back to it as to every card that links them.
+#[tokio::test]
+async fn the_next_card_is_linked_back_from_the_cards_its_two_way_links_name() {
+    let test = common::setup().await;
+    at_noon(&test);
+    let user = common::user(&test, "gardener").await;
+    let board_id = board(&test, &user).await;
+    let workspace_id = block_board(&test, &board_id).await;
+    let (to_plants, to_chores) = (new_id(), new_id());
+    let mut plants = Container {
+        id: new_id(),
+        workspace_id,
+        visibility: ContainerVisibility::Open,
+        title: "plants".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container(&mut plants, &user)
+        .await
+        .expect("the board is stored");
+    let mut paired = CardPropertyDefinition::new(&to_plants, "Plants", PropertyType::Relation);
+    paired.paired_board_id = Some(plants.id.clone());
+    paired.paired_property_id = Some(to_chores.clone());
+    let pairing = ContainerPatch {
+        updated_card_properties: vec![paired],
+        ..ContainerPatch::default()
+    };
+    test.patch_container_syncing_relations(&board_id, &pairing, &user, None)
+        .await
+        .expect("the boards are paired");
+    let mut fern = Block {
+        id: new_id(),
+        container_id: plants.id.clone(),
+        block_type: BlockType::Card,
+        title: "the fern".to_owned(),
+        ..Block::default()
+    };
+    test.insert_block(&mut fern, &user)
+        .await
+        .expect("the plant is stored");
+    let card = chore(&test, &board_id, &user).await;
+    let mut linking = BlockPatch::default();
+    linking
+        .property_changes
+        .updated
+        .insert(to_plants.clone(), json!([{"card": fern.id}]));
+    test.patch_block_renumbering(&card.id, &linking, &user, None)
+        .await
+        .expect("the chore links the fern");
+
+    let (completed, _) = test
+        .patch_block_renumbering(&card.id, &set_status(DONE), &user, None)
+        .await
+        .expect("the chore is done");
+    let next = next_of(&test, &completed).await;
+    let linked = |card: &Block, prop: &str| -> Vec<String> {
+        card.card_values()
+            .and_then(|values| values.get(prop))
+            .and_then(Value::as_array)
+            .map_or_default(|links| {
+                links
+                    .iter()
+                    .filter_map(|link| link["card"].as_str().map(str::to_owned))
+                    .collect()
+            })
+    };
+    assert_eq!(
+        linked(&next, &to_plants),
+        [fern.id.as_str()],
+        "the next card links the fern too"
+    );
+    let mut back = linked(&block(&test, &fern.id).await, &to_chores);
+    back.sort_unstable();
+    let mut both = [card.id.as_str(), next.id.as_str()];
+    both.sort_unstable();
+    assert_eq!(
+        back, both,
+        "the fern links back to the chore and to its next card"
+    );
+    test.teardown().await;
+}
+
+/// The workspace of the board `board_id`.
+async fn block_board(store: &Store, board_id: &str) -> String {
+    store
+        .get_container(board_id)
+        .await
+        .expect("the board is there")
+        .workspace_id
 }
 
 #[tokio::test]

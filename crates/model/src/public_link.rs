@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::serde_util::is_zero;
 
+mod site;
+
+pub use site::{PublicSite, PublicSiteHit, PublicSiteShell};
+
 /// What to do about the public link of a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PublicLinkChange {

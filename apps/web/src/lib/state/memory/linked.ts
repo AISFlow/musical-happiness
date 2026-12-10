@@ -7,6 +7,7 @@
  * whatever is asked. A view of a board, which a board view shows, is resolved
  * as a card is told, and is nothing else here.
  */
+import { actionButtonHasWorkspaceRefs } from '../../editor/action-button-schema.ts';
 import type { DocNode } from '../../editor/schema.ts';
 import type { ViewType } from '../../logic/wire.ts';
 import { REFERENCES_AT_ONCE, type LinkedBlock, type References } from '../references.ts';
@@ -42,6 +43,12 @@ export function renameNamed(
   rename: (id: string) => string | undefined,
   externalTransclusion?: (id: string) => DocNode,
 ): DocNode {
+  if (externalTransclusion) {
+    if (node.type === 'syncedBlock') return { type: 'paragraph' };
+    if (node.type === 'actionButton' && actionButtonHasWorkspaceRefs(node.attrs?.actionsJson)) {
+      return { type: 'paragraph' };
+    }
+  }
   if (names(node)) {
     const oldId = node.attrs?.id as string;
     const nextId = rename(oldId);
@@ -105,7 +112,12 @@ export class MemoryReferences implements References {
    */
   #shown(block: StoredBlock | undefined, workspaceId: string): LinkedBlock | undefined {
     const { world, userId } = this.#asker;
-    if (block?.type !== 'card' && block?.type !== 'page' && block?.type !== 'unit') {
+    if (
+      block?.type !== 'card' &&
+      block?.type !== 'page' &&
+      block?.type !== 'unit' &&
+      block?.type !== 'journal_entry'
+    ) {
       return undefined;
     }
     if (world.containers.get(block.containerId)?.workspaceId !== workspaceId) return undefined;
@@ -116,6 +128,8 @@ export class MemoryReferences implements References {
       return { id, kind: 'page', title, icon, containerId, containerKind: 'wiki' };
     if (block.type === 'unit')
       return { id, kind: 'unit', title, icon: '', containerId, containerKind: 'course' };
+    if (block.type === 'journal_entry')
+      return { id, kind: 'journal_entry', title, icon: '', containerId, containerKind: 'journal' };
     const numbered =
       block.fields.isTemplate === true || block.number === undefined
         ? {}

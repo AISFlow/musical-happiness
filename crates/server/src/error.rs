@@ -10,7 +10,7 @@
 //! status line and headers, is made in `error_response`: this module knows a status
 //! as a number and nothing else of HTTP.
 
-use fvoci_model::{BlockError, ContainerError, InvalidInput, Problem, json_pointer};
+use fvoci_model::{BlockError, InvalidInput, Problem, json_pointer};
 use fvoci_store::StoreError;
 
 /// Where the server describes its kinds of problem: `/problems/<name>` is the `type`
@@ -764,42 +764,6 @@ impl AppError {
             None => refused,
         }
     }
-
-    /// Maps a [`ContainerError`] refused by the store into an HTTP error.
-    fn from_container_error(refused: ContainerError) -> Self {
-        match refused {
-            ContainerError::InvalidCardProperty(_)
-            | ContainerError::PropertyNamedTwice { .. }
-            | ContainerError::PropertyUnknown { .. }
-            | ContainerError::PropertiesLeftOut { .. } => Self::refused_card_properties(refused),
-            ContainerError::InvalidDueDateProperty | ContainerError::InvalidDoneWhen => {
-                let mut error = Self::bad_request(StoreError::InvalidContainer(refused))
-                    .with_field("properties");
-                error.subject = Some(Subject::Board);
-                error
-            }
-            ContainerError::NulCharacter { member } => {
-                let mut error =
-                    Self::bad_request(StoreError::InvalidContainer(refused)).with_field(member);
-                error.subject = Some(Subject::Board);
-                error
-            }
-            ContainerError::KindChanges { .. }
-            | ContainerError::WikiIsTemplate
-            | ContainerError::WikiHasCardProperties
-            | ContainerError::DiaryIsTemplate
-            | ContainerError::DiaryHasCardProperties
-            | ContainerError::DiaryNotPrivate
-            | ContainerError::DiaryOffOwnSpace
-            | ContainerError::TooManyDiaries { .. }
-            | ContainerError::CourseHasCardProperties
-            | ContainerError::TripIsTemplate
-            | ContainerError::TripHasCardProperties => Self::not_of_its_kind(refused),
-            ContainerError::EmptyWorkspaceId => {
-                Self::from(anyhow::Error::from(StoreError::InvalidContainer(refused)))
-            }
-        }
-    }
 }
 
 impl From<StoreError> for AppError {
@@ -811,8 +775,6 @@ impl From<StoreError> for AppError {
             StoreError::GuestCannotJoinTeam => {
                 Self::conflict(error).with_reason(Reason::GuestCannotJoinTeam)
             }
-            // What was not found is in the store's message, which names identifiers; the
-            // answer does not repeat it. Routes say what kind of thing they miss.
             StoreError::CopyOutDisabled => {
                 Self::forbidden("copying containers outside this organization is disabled")
                     .with_reason(Reason::CopyOutDisabled)
@@ -824,15 +786,12 @@ impl From<StoreError> for AppError {
                 tracing::debug!(%error, "not found in the store");
                 Self::new(ErrorKind::NotFound, "not found")
             }
-            // More client state than one account keeps.
             StoreError::TooManyClientStateEntries { limit } => Self::bad_request(error)
                 .with_field("updatedFields")
                 .with_limit(u64::try_from(limit).unwrap_or(u64::MAX)),
-            // A registration that was not the first after all.
             StoreError::NotFirstUser => Self::invitation_required(),
             StoreError::NoFirstUser => fvoci_model::RegisterRequest::organization_required().into(),
             StoreError::TooManyOrganizations { limit } => Self::too_many_organizations(limit),
-            // The one lookup that names its kind: a password is set for a user.
             StoreError::UserNotFound(_) => {
                 tracing::debug!(%error, "not found in the store");
                 Self::not_found("user")
@@ -873,7 +832,7 @@ impl From<StoreError> for AppError {
                 tracing::debug!(%error, "a request gave a time no database holds");
                 Self::bad_request("a time in the request is out of range")
             }
-            StoreError::Conflict(_) => Self::conflict(error),
+            StoreError::Conflict(_) | StoreError::PairingsChanged => Self::conflict(error),
             StoreError::OverPlan(over) => Self::from(over),
             StoreError::NotRestorable {
                 source: source @ BlockError::DayTaken { .. },

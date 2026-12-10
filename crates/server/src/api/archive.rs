@@ -1,53 +1,39 @@
 //! Exporting and importing archives of boards and wikis.
 
+mod diary_import;
+mod import;
 mod obsidian;
 
+use import::import_uploaded;
+
 use axum::Extension;
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::IntoResponse;
-use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerKinds, Problem, UploadPurpose,
-};
-use serde::Deserialize;
-use utoipa::ToSchema;
+use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerKinds};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::body::decode_object;
 use super::contract::bodies::Binary;
-use super::contract::params::{ContainerId, MemberWorkspaceId, WorkspaceId};
+use super::contract::params::{ContainerId, MemberWorkspaceId};
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::workspace::{InContainer, InWorkspace};
-use super::{ApiResult, RequiredSession, json_response};
-use crate::app::{App, ExportedArchive, ImportFormat, ImportSummary, Slot, download, utc_day};
+use super::{ApiResult, RequiredSession};
+use crate::app::{App, ExportedArchive, Slot, download, utc_day};
 use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
-
-/// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ImportRequest {
-    /// The TUS upload identifier of the archive, once every byte has been uploaded. It is
-    /// removed by the import, whether the import succeeds or not.
-    upload_id: String,
-    /// Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
-    /// default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
-    /// Markdown & CSV `.zip`).
-    #[serde(default)]
-    format: ImportFormat,
-}
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_export_container))
         .routes(routes!(handle_export_container_markdown))
         .routes(routes!(handle_export_workspace))
-        .routes(routes!(handle_import))
+        .merge(import::routes())
+        .merge(diary_import::routes())
         .merge(obsidian::routes())
 }
 
@@ -278,124 +264,6 @@ async fn handle_export_workspace(
     let slot = app.start_export(user_id)?;
     let archive = app.export_archive(&ws.workspace_id, &ids).await?;
     archive_response(app, archive, slot, breaker_of(connection), Download::FVOCI)
-}
-
-/// Import an archive
-///
-/// Makes the boards and wikis of an archive in the workspace, with the user as their
-/// admin. The members the archive names for a board become members of it with the roles
-/// they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
-/// open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
-/// then name the upload here. Missing bytes return 400 and the upload stays open for them;
-/// otherwise the upload ends with the import, whether it succeeds or not. Another user's upload, one that has ended, and one for another workspace are
-/// 404; an upload of a file is 400. A workspace the user is not in is 404 before the
-/// body is read. For users of the workspace who are not guests, at the import as when
-/// the upload was opened: a user who may not import any more is refused, and the upload
-/// is thrown away.
-///
-/// The archive is of version 1, as the export routes write it. Any other version in
-/// `version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and
-/// nothing of them is stored. An archive of more than 10,000 entries, whose entries
-/// unpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB
-/// (or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with
-/// the `limit` passed, and nothing of it is stored; for the entry or line that is too
-/// large the reason is `archive_entry_too_large`. Two entries whose names are one once
-/// composed (NFC), as `café.png` written composed and decomposed, are 400 with the reason
-/// `archive_entries_collide`, which names both, in any format, and nothing is stored. The
-/// blocks that show files are pointed at the board's new copies of them, the images and
-/// file blocks of bodies included. A file the container's line lists under `missingFiles` is not stored, even when
-/// the archive has an entry of its name, and what shows it ends up showing no file. A card value that does not fit its property's kind is cleared, as a copy
-/// does. A wiki of the archive (`kind` `wiki`) is made as a wiki, its pages and the
-/// comments on them with it. What a write would refuse of an archive's boards, wikis
-/// and blocks is 400 before any of them is stored, with the message the write has: a
-/// block of a type of the other kind (a page on a board, a card on a wiki), a page
-/// below anything but a page of its wiki or below a page the archive does not have,
-/// pages that are each other's parents, a comment on anything but a card or page, a
-/// wiki that is a template, and a wiki deeper or with more pages than the
-/// organization's limits allow (400 with the reason `page_too_deep` or
-/// `too_many_pages`), and a container of the kind `trip`, which has no archive (a trip
-/// comes in by `importTripXlsx`).
-///
-/// The containers, blocks, memberships and files of the archive are committed all or
-/// none: if any container or file fails, all staged files are removed and nothing is
-/// stored. The members of a board who are not in the workspace are left out of it, a
-/// guest of the workspace keeps no role above editor; the answer says how many users
-/// were left out, not who.
-///
-/// A user runs one import at a time, and the server as many as its setting
-/// `max_concurrent_imports` (2 unless set). Over either it is 429 with the reason
-/// `import_running` or `server_imports_busy`; the upload stays open, to be named again.
-///
-/// Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-/// (`.json`), or `"notion"` (`.zip`). External formats commit all boards, wikis, blocks,
-/// and bundled local files atomically: any validation, limit, or storage failure leaves
-/// nothing stored. Returns a structured `ImportSummary` with counts, newly created
-/// container identifiers, native `membersLeftOut`, and bounded `skipped` / `warnings`.
-#[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/archive/import",
-    operation_id = "importArchive",
-    tag = tag::ARCHIVES,
-    params(WorkspaceId),
-    request_body = ImportRequest,
-    responses(
-        (
-            status = 200,
-            description = "Summary of the boards, wikis, blocks, and files created by the import.",
-            body = ImportSummary,
-        ),
-        (
-            status = 507,
-            description = "Organization storage quota is full (`reason` is `storage_full`).",
-            body = Problem,
-            content_type = "application/problem+json",
-        ),
-    ),
-)]
-async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
-    let ws = ws.require_no_guest()?;
-    // Membership is checked before reading the body; the upload belongs to this workspace.
-    let ImportRequest { upload_id, format } = decode_object(&body)?;
-    import_uploaded(ws, &upload_id, format).await
-}
-
-/// Imports the upload `upload_id` of the caller, of `format`, into the workspace of `ws`,
-/// as `importArchive` does, and answers with what it made.
-async fn import_uploaded(ws: InWorkspace, upload_id: &str, format: ImportFormat) -> ApiResult {
-    let user_id = ws.caller.user_id.clone();
-    // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
-    // so another user's upload is always 404 even when the server is busy, and a 429
-    // refusal never closes the caller's uploaded archive.
-    let preview = ws.app.workspace_upload(upload_id, &user_id).await?;
-    if preview.closed_at.is_some() {
-        return Err(AppError::not_found("upload"));
-    }
-    if preview.purpose != UploadPurpose::Import {
-        return Err(
-            AppError::bad_request("the upload is for a file, not an archive import")
-                .with_field("uploadId"),
-        );
-    }
-    // Refused, the upload stays: the import can be asked for again.
-    let slot = ws.app.start_import(&user_id)?;
-    let (upload, archive_path) = ws
-        .app
-        .claim_import_upload(upload_id, &user_id, &ws.workspace_id)
-        .await?;
-    let app = ws.app.clone();
-    // Run inside `spawn_tracked` so a client disconnect mid-import never drops an
-    // in-flight S3 multipart upload or leaves staged objects uncleaned.
-    let summary = ws
-        .app
-        .spawn_tracked(async move {
-            let _slot = slot;
-            app.import_upload_with_format(&upload, &archive_path, format)
-                .await
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?
-        .map_err(AppError::outside_the_request)?;
-    Ok(json_response(&summary))
 }
 
 /// Streams a prepared archive download as `offered`, with its `Content-Length` and

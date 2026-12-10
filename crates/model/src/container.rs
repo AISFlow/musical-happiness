@@ -1,9 +1,11 @@
 //! Boards and board membership.
 
+mod error;
 mod kind;
 mod member;
 mod patch;
 mod role;
+mod search;
 
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
@@ -11,10 +13,12 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use error::ContainerError;
 pub use kind::{ContainerKind, ContainerKinds, ParseContainerKindError};
 pub use member::{ContainerMember, ContainerMemberPatch, MemberRef};
 pub use patch::ContainerPatch;
 pub use role::{ContainerRole, MinimumRole};
+pub use search::{ContainerSearchField, ParseContainerSearchFieldError};
 
 use crate::JsonMap;
 use crate::allowlist::holds_nul;
@@ -71,92 +75,6 @@ impl FromStr for ContainerVisibility {
             .find(|visibility| visibility.as_str() == text)
             .ok_or_else(|| ParseContainerVisibilityError(text.to_owned()))
     }
-}
-
-/// Reasons a [`Container`], or a change of one, is rejected before it is stored.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum ContainerError {
-    /// The board names no workspace.
-    #[error("empty-workspace-id")]
-    EmptyWorkspaceId,
-    /// A card property definition of the board is malformed.
-    #[error(transparent)]
-    InvalidCardProperty(#[from] CardPropertyError),
-    /// A member of the board holds U+0000, which PostgreSQL cannot store in text or
-    /// `jsonb`.
-    #[error("the {member} of the board holds the character U+0000")]
-    NulCharacter {
-        /// The member, as the API names it.
-        member: &'static str,
-    },
-    /// A new order of the card properties names a property twice.
-    #[error("the order names each property of the board once: {id:?} is named twice")]
-    PropertyNamedTwice {
-        /// The property's identifier.
-        id: String,
-    },
-    /// A new order of the card properties names a property the board does not have.
-    #[error("the order names the properties of the board: it has no {id:?}")]
-    PropertyUnknown {
-        /// The identifier the order named.
-        id: String,
-    },
-    /// A new order of the card properties leaves some of the board's properties out.
-    #[error("the order names every property of the board: {named} of its {total} are named")]
-    PropertiesLeftOut {
-        /// How many the order names.
-        named: usize,
-        /// How many the board has.
-        total: usize,
-    },
-    /// The board is stored as of another kind than it was made as.
-    #[error("a {stored} does not become a {asked}: the kind of a board never changes")]
-    KindChanges {
-        /// The kind it is.
-        stored: ContainerKind,
-        /// The kind it was to become.
-        asked: ContainerKind,
-    },
-    /// A wiki is stored as a template.
-    #[error("a wiki is no template")]
-    WikiIsTemplate,
-    /// A wiki is stored with card properties.
-    #[error("a wiki has no card properties: it holds pages and no cards")]
-    WikiHasCardProperties,
-    /// A diary is stored as a template.
-    #[error("a diary is no template")]
-    DiaryIsTemplate,
-    /// A diary is stored with card properties.
-    #[error("a diary has no card properties: it holds entries and no cards")]
-    DiaryHasCardProperties,
-    /// A diary is stored as open: there is nobody to open it to.
-    #[error("a diary is private: its visibility is `private`")]
-    DiaryNotPrivate,
-    /// A diary is stored in a workspace that is not of a user's own space.
-    #[error("a diary is of a user's own space: no other workspace has one")]
-    DiaryOffOwnSpace,
-    /// The space would have more diaries than it may, those in the trash not counted.
-    #[error("the space would have more than {limit} diaries")]
-    TooManyDiaries {
-        /// The most diaries a space may have.
-        limit: u32,
-    },
-    /// A course is stored with card properties.
-    #[error("a course has no card properties: it holds units and no cards")]
-    CourseHasCardProperties,
-    /// A trip is stored as a template.
-    #[error("a trip is no template")]
-    TripIsTemplate,
-    /// A trip is stored with card properties.
-    #[error("a trip has no card properties: it holds travel plans and no cards")]
-    TripHasCardProperties,
-    /// `dueDatePropertyId` names no `date` card property of the board.
-    #[error("dueDatePropertyId must name a date property of the board")]
-    InvalidDueDateProperty,
-    /// `doneWhen` names no `select`, `multiSelect` or `checkbox` property, or names an
-    /// option not belonging to that property.
-    #[error("doneWhen must name a select, multiSelect or checkbox property and its options")]
-    InvalidDoneWhen,
 }
 
 /// A board: a set of blocks and the property definitions of its cards.
@@ -231,6 +149,10 @@ pub struct Container {
     /// Optional completion rule marking which cards on this board are finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_when: Option<DoneWhen>,
+    /// Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub card_id_prefix: Option<String>,
     /// Creation time in milliseconds since the Unix epoch.
     #[serde(default)]
     pub created_at: i64,
@@ -291,6 +213,7 @@ impl Container {
     pub fn hide_people(&mut self) {
         self.created_by.clear();
         self.modified_by.clear();
+        crate::card_property::hide_cross_board_pairings(&mut self.card_properties, &self.id);
     }
 
     /// The properties of the board's cards whose values name users.
@@ -350,6 +273,10 @@ impl Container {
                 Some(ContainerError::TripIsTemplate),
                 Some(ContainerError::TripHasCardProperties),
             ),
+            ContainerKind::Journal => (
+                Some(ContainerError::JournalIsTemplate),
+                Some(ContainerError::JournalHasCardProperties),
+            ),
         };
         if let Some(refused) = is_template.filter(|_| self.is_template) {
             return Err(refused);
@@ -387,6 +314,12 @@ impl Container {
                 "doneWhen",
                 self.done_when.as_ref().is_some_and(DoneWhen::holds_nul),
             ),
+            (
+                "cardIdPrefix",
+                self.card_id_prefix
+                    .as_deref()
+                    .is_some_and(|prefix| prefix.contains('\0')),
+            ),
         ];
         match texts.into_iter().find(|(_, holds)| *holds) {
             Some((member, _)) => Err(ContainerError::NulCharacter { member }),
@@ -402,7 +335,15 @@ impl Container {
             if self.done_when.is_some() {
                 return Err(ContainerError::InvalidDoneWhen);
             }
+            if self.card_id_prefix.is_some() {
+                return Err(ContainerError::InvalidCardIdPrefix);
+            }
             return Ok(());
+        }
+        if let Some(prefix) = &self.card_id_prefix
+            && !crate::card_key::is_valid_card_id_prefix(prefix)
+        {
+            return Err(ContainerError::InvalidCardIdPrefix);
         }
         if let Some(due_id) = &self.due_date_property_id
             && !self
@@ -450,32 +391,6 @@ impl Container {
     /// Returns the error of [`validate_card_property_definitions`].
     pub fn validate_card_properties(&self) -> Result<(), CardPropertyError> {
         validate_card_property_definitions(&self.card_properties)
-    }
-}
-
-/// The board member that a board search matches against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ContainerSearchField {
-    /// Match the search term against board titles.
-    Title,
-    /// Match the search term against the names of card properties.
-    PropertyName,
-}
-
-/// Error returned when a string names no board search field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("invalid board search field")]
-pub struct ParseContainerSearchFieldError;
-
-impl FromStr for ContainerSearchField {
-    type Err = ParseContainerSearchFieldError;
-
-    fn from_str(field: &str) -> Result<Self, Self::Err> {
-        match field {
-            "title" => Ok(Self::Title),
-            "property_name" => Ok(Self::PropertyName),
-            _ => Err(ParseContainerSearchFieldError),
-        }
     }
 }
 

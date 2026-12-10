@@ -331,12 +331,14 @@ impl Store {
                         BlockType::Card.as_str(),
                         BlockType::Page.as_str(),
                         BlockType::Unit.as_str(),
+                        BlockType::JournalEntry.as_str(),
                     ])
                     .push(") AND bo.kind IN (")
                     .bind_list([
                         ContainerKind::Board.as_str(),
                         ContainerKind::Wiki.as_str(),
                         ContainerKind::Course.as_str(),
+                        ContainerKind::Journal.as_str(),
                     ])
                     .push(") AND b.id IN (")
                     .bind_list(batch.iter().map(|id| Id(id)))

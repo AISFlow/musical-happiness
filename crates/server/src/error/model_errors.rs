@@ -6,7 +6,51 @@ use fvoci_model::{
     RELATION_LIMIT, Refusal, Refusals, RelationError, RelationProblem, SubscriptionError,
 };
 
+use fvoci_store::StoreError;
+
 use super::{AppError, MAX_ENTRIES, Place, Reason, Refused, Subject};
+
+impl AppError {
+    /// Maps a [`ContainerError`] refused by the store into an HTTP error.
+    pub(super) fn from_container_error(refused: ContainerError) -> Self {
+        match refused {
+            ContainerError::InvalidCardProperty(_)
+            | ContainerError::PropertyNamedTwice { .. }
+            | ContainerError::PropertyUnknown { .. }
+            | ContainerError::PropertiesLeftOut { .. } => Self::refused_card_properties(refused),
+            ContainerError::InvalidDueDateProperty
+            | ContainerError::InvalidDoneWhen
+            | ContainerError::InvalidCardIdPrefix
+            | ContainerError::NulCharacter { .. } => {
+                let field = match &refused {
+                    ContainerError::InvalidCardIdPrefix => "cardIdPrefix",
+                    ContainerError::NulCharacter { member } => member,
+                    _ => "properties",
+                };
+                let mut error =
+                    Self::bad_request(StoreError::InvalidContainer(refused)).with_field(field);
+                error.subject = Some(Subject::Board);
+                error
+            }
+            ContainerError::KindChanges { .. }
+            | ContainerError::WikiIsTemplate
+            | ContainerError::WikiHasCardProperties
+            | ContainerError::DiaryIsTemplate
+            | ContainerError::DiaryHasCardProperties
+            | ContainerError::DiaryNotPrivate
+            | ContainerError::DiaryOffOwnSpace
+            | ContainerError::TooManyDiaries { .. }
+            | ContainerError::JournalIsTemplate
+            | ContainerError::JournalHasCardProperties
+            | ContainerError::CourseHasCardProperties
+            | ContainerError::TripIsTemplate
+            | ContainerError::TripHasCardProperties => Self::not_of_its_kind(refused),
+            ContainerError::EmptyWorkspaceId => {
+                Self::from(anyhow::Error::from(StoreError::InvalidContainer(refused)))
+            }
+        }
+    }
+}
 
 impl From<BlockError> for AppError {
     fn from(error: BlockError) -> Self {
@@ -18,7 +62,10 @@ impl From<BlockError> for AppError {
             | BlockError::BodyFileNotOfContainer
             | BlockError::FileBlockInComment
             | BlockError::TransclusionInComment
+            | BlockError::SyncedBlockInComment
+            | BlockError::ActionButtonInComment
             | BlockError::BoardViewNotAllowed
+            | BlockError::EmbedNotAllowed
             | BlockError::BodyTooLarge => Self::bad_request(error).with_field("body"),
             BlockError::NulInTitle | BlockError::AttachmentTitleNotAName => {
                 Self::bad_request(error).with_field("title")
@@ -27,14 +74,17 @@ impl From<BlockError> for AppError {
             | BlockError::InvalidViewField { .. }
             | BlockError::InvalidPageField { .. }
             | BlockError::InvalidEntryField { .. }
+            | BlockError::InvalidJournalEntryField { .. }
             | BlockError::InvalidUnitField { .. }
             | BlockError::EntryDateChanges
             | BlockError::NulInFields
             | BlockError::TemplateCardHasChildren => Self::bad_request(error).with_field("fields"),
             BlockError::DayTaken { .. } => Self::conflict(error).with_reason(Reason::DayTaken),
-            BlockError::TooManyEntries { limit } => Self::bad_request(error)
-                .with_reason(Reason::TooManyEntries)
-                .with_limit(u64::from(limit)),
+            BlockError::TooManyEntries { limit } | BlockError::TooManyJournalEntries { limit } => {
+                Self::bad_request(error)
+                    .with_reason(Reason::TooManyEntries)
+                    .with_limit(u64::from(limit))
+            }
             BlockError::TooManyUnits { limit } => Self::bad_request(error)
                 .with_reason(Reason::TooManyUnits)
                 .with_limit(u64::from(limit)),
@@ -68,6 +118,9 @@ impl From<BlockError> for AppError {
             | BlockError::EntryByBlocks
             | BlockError::EntryOffDiary
             | BlockError::NotEntryOnDiary
+            | BlockError::JournalEntryByBlocks
+            | BlockError::JournalEntryOffJournal
+            | BlockError::NotJournalEntryOnJournal
             | BlockError::UnitByBlocks
             | BlockError::UnitOffCourse
             | BlockError::NotUnitOnCourse
@@ -85,6 +138,7 @@ impl From<BlockError> for AppError {
             | BlockError::ParentIsAttachment
             | BlockError::PageNotBelowPage
             | BlockError::EntryBelowBlock
+            | BlockError::JournalEntryBelowBlock
             | BlockError::NoteBelowBlock
             | BlockError::UnitParentNotChapter
             | BlockError::ChapterBelowBlock
@@ -147,11 +201,13 @@ impl AppError {
         let member = match refused {
             ContainerError::WikiIsTemplate
             | ContainerError::DiaryIsTemplate
-            | ContainerError::TripIsTemplate => "isTemplate",
+            | ContainerError::TripIsTemplate
+            | ContainerError::JournalIsTemplate => "isTemplate",
             ContainerError::WikiHasCardProperties
             | ContainerError::DiaryHasCardProperties
             | ContainerError::CourseHasCardProperties
-            | ContainerError::TripHasCardProperties => "cardProperties",
+            | ContainerError::TripHasCardProperties
+            | ContainerError::JournalHasCardProperties => "cardProperties",
             ContainerError::DiaryNotPrivate => "type",
             _ => "kind",
         };
