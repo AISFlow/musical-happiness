@@ -16,11 +16,15 @@ import { CITATION_ATTRIBUTE } from './citations.ts';
  */
 export const INTENT_MS = 250;
 
+/**
+ * A narrow screen without a pointer that hovers, where no preview opens: one query, which
+ * the shell draws the citations by too (app/CitationPreviews.svelte).
+ */
+export const NARROW_TOUCH = '(hover: none) and (max-width: 767px)';
+
 /** Whether previews open here: not on a narrow screen without a pointer that hovers. */
 export function previewsHere(view: Window): boolean {
-  const narrowTouch =
-    view.matchMedia('(hover: none)').matches && view.matchMedia('(max-width: 767px)').matches;
-  return !narrowTouch;
+  return !view.matchMedia(NARROW_TOUCH).matches;
 }
 
 /**

@@ -687,6 +687,26 @@ async fn the_mcp_tools_resolve_and_export_for_their_user() {
         ),
         "{shared}"
     );
+    // An untitled paper of his is named by its item key, as its line of the `.bib` is.
+    let graphs = "@article{lee2020graphs,\n  title = {Graphs},\n  year = {2020}\n}\n";
+    let shared_graphs = imported(&ts.client, graphs, "bibtex").await[0]["itemKey"].clone();
+    let untitled = "@article{lee2020graphs,\n  year = {2020}\n}\n";
+    let bobs = imported(&ts.client2, untitled, "bibtex").await[0]["itemKey"].clone();
+    ts.client
+        .post(
+            &format!("{TEST_WS}/library/visibility"),
+            &json!({"items": [{"libraryId": "users/1", "itemKey": shared_graphs}], "visibility": "workspace"}),
+        )
+        .await
+        .check_ok();
+    let keyed =
+        json!({"workspaceId": TEST_WORKSPACE_ID, "format": "bibtex", "keys": ["lee2020graphs"]});
+    let told = called(&theirs, "paper_export_bibliography", &keyed).await;
+    assert_eq!(
+        told["shadowed"],
+        json!([{"key": "lee2020graphs", "yours": bobs}]),
+        "{told}"
+    );
 
     // A library past 64 KiB of text is cut after its last whole entry, and says so.
     let long_title = "Attention ".repeat(190);
@@ -702,9 +722,10 @@ async fn the_mcp_tools_resolve_and_export_for_their_user() {
     let text = cut["text"].as_str().expect("text");
     assert!(text.len() <= 64 * 1024, "{}", text.len());
     assert_eq!(cut["truncated"], true);
-    assert_eq!(cut["total"], 41);
+    // The forty, the one imported first and the shadowed key's titled paper.
+    assert_eq!(cut["total"], 42);
     let count = cut["count"].as_u64().expect("count");
-    assert!((1..41).contains(&count), "{count}");
+    assert!((1..42).contains(&count), "{count}");
     assert_eq!(
         text.matches("\n}\n\n").count(),
         usize::try_from(count).expect("fits")

@@ -110,10 +110,14 @@ describe('the host of the previews', () => {
       await opened(citation, key);
     }
     expect(asked()).toBe(65);
-    // The newest is kept: shown again without asking.
+    // The newest is kept: shown again without asking, once its preview was closed.
     const [first] = drawn;
     const last = drawn.at(-1);
     if (!first || !last) throw new Error('no citations');
+    await fireEvent(window, new Event('resize'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('citation-preview')).toBeNull();
+    });
     await opened(last, 'key64');
     expect(asked()).toBe(65);
     // The oldest was dropped for it: read again.

@@ -3,14 +3,19 @@
 //! token), so that nothing of it is public until a person turns it on again; each
 //! turned on again works as before. A site whose address another site took while it was
 //! in the trash, of another organization too, comes back without one. Emptying the
-//! trash takes them with the board.
+//! trash takes them with the board, and a site taken down while its board goes there
+//! stays down. A form that comes back is again the form its cards were sent through.
+
+use std::time::Duration;
 
 use fvoci_model::{
-    BoardFormPatch, ContainerKinds, ContainerVisibility, PublicLinkChange, PublicSite, new_id,
+    BoardFormPatch, ContainerKinds, ContainerVisibility, FormSubmission, PublicLinkChange,
+    PublicSite, new_id,
 };
-use fvoci_store::{StoreError, Taken};
+use fvoci_store::{OpenForm, StoreError, Taken};
+use sqlx::Connection;
 
-use crate::board_forms::{board, form};
+use crate::board_forms::{board, form, send};
 use crate::boards::new_board;
 use crate::common::{self, TestStore};
 
@@ -199,6 +204,24 @@ async fn a_site_whose_address_was_taken_while_in_the_trash_comes_back_without_on
         matches!(taken, Err(StoreError::Conflict(Taken::SiteSlug))),
         "{taken:?}"
     );
+    // Nor does the database let a site without an address be turned on.
+    let refused = test
+        .execute_unchecked(&format!(
+            "UPDATE public_sites SET enabled = true WHERE container_id = '{board_id}'"
+        ))
+        .await;
+    let broken = match &refused {
+        Err(StoreError::Database(error)) => error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::constraint)
+            .map(str::to_owned),
+        _ => None,
+    };
+    assert_eq!(
+        broken.as_deref(),
+        Some("public_sites_enabled_slug_check"),
+        "{refused:?}"
+    );
     test.put_public_site(&site(&board_id, "our-handbook"), &ann)
         .await
         .expect("published at an address of its own");
@@ -240,5 +263,127 @@ async fn emptying_the_trash_takes_a_boards_form_site_and_link_with_it() {
     }
     let restored = test.undelete_container(&board_id, &ann).await;
     assert!(restored.is_err(), "nothing to bring back: {restored:?}");
+    test.teardown().await;
+}
+
+/// A form back from the trash with its board is the form again of the cards sent through
+/// it agreeing to its words, which the trash took off it with the form.
+#[tokio::test]
+async fn a_form_back_from_the_trash_is_again_the_form_its_cards_were_sent_through() {
+    let test = common::setup().await;
+    let ann = common::user(&test, "ann").await;
+    let board_id = board(&test, &ann).await;
+    let mut asking = form(&board_id, &ann, TOKEN);
+    asking.settings.fields.clear();
+    asking.settings.random_assignment = None;
+    asking.settings.consent_required = true;
+    "I agree".clone_into(&mut asking.settings.consent_text);
+    test.create_board_form(&asking)
+        .await
+        .expect("the form is stored");
+    let opened = OpenForm {
+        org_id: String::new(),
+        form_id: asking.id.clone(),
+        container_id: board_id.clone(),
+    };
+    let agreeing = FormSubmission {
+        title: "Sent agreeing".to_owned(),
+        consent_accepted: true,
+        consent_digest: Some(fvoci_model::consent_digest("I agree")),
+        ..FormSubmission::default()
+    };
+    let card = send(&test, &opened, TOKEN, &agreeing, 0)
+        .await
+        .expect("a card is sent agreeing");
+
+    test.delete_container(&board_id, &ann)
+        .await
+        .expect("to the trash");
+    test.undelete_container(&board_id, &ann)
+        .await
+        .expect("back");
+    let consent = test
+        .board_form_consent(&board_id, &card.id)
+        .await
+        .expect("read")
+        .expect("the card keeps what it was sent agreeing to");
+    assert_eq!(
+        (consent.form_id.as_deref(), consent.consent_text.as_str()),
+        (Some(asking.id.as_str()), "I agree"),
+        "sent through the form that came back"
+    );
+    test.teardown().await;
+}
+
+/// How many statements of the test's database wait for a lock another holds.
+async fn lock_waits(test: &TestStore) -> i64 {
+    let mut watcher = common::connect_past_the_store(&test.database_connection()).await;
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity \
+         WHERE datname = current_database() AND wait_event_type = 'Lock'",
+    )
+    .fetch_one(&mut watcher)
+    .await
+    .expect("the activity is read")
+}
+
+/// Waits until `count` statements wait for a lock, or `done` says that what might not
+/// wait is done.
+async fn until_waiting(test: &TestStore, count: i64, done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() || lock_waits(test).await >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no statement came to wait");
+}
+
+/// A site taken down while its board goes to the trash is not kept there to come back
+/// with the board: the take-down waits for the trash and then finds no site, or the
+/// trash finds none to keep.
+#[tokio::test]
+async fn a_site_taken_down_while_its_board_goes_to_the_trash_does_not_come_back() {
+    let test = common::setup().await;
+    let ann = common::user(&test, "ann").await;
+    let (_, board_id) = published_board(&test, &ann).await;
+    // The trash is held after it kept the site, where the board's row takes its public
+    // link along, which the take-down does not touch.
+    let mut holder = common::connect_past_the_store(&test.database_connection()).await;
+    let mut held = holder.begin().await.expect("a transaction");
+    sqlx::query("SELECT 1 FROM public_links WHERE container_id = $1::uuid FOR KEY SHARE")
+        .bind(&board_id)
+        .execute(&mut *held)
+        .await
+        .expect("the link is held");
+    let trashing = tokio::spawn({
+        let (store, board, user) = (test.store.clone(), board_id.clone(), ann.clone());
+        async move { store.delete_container(&board, &user).await }
+    });
+    until_waiting(&test, 1, || false).await;
+    let taking_down = tokio::spawn({
+        let (store, board) = (test.store.clone(), board_id.clone());
+        async move { store.delete_public_site(&board).await }
+    });
+    until_waiting(&test, 2, || taking_down.is_finished()).await;
+    held.commit().await.expect("the link is let go");
+    trashing
+        .await
+        .expect("the trash ends")
+        .expect("to the trash");
+    let took_down = taking_down
+        .await
+        .expect("the take-down ends")
+        .expect("answered");
+
+    test.undelete_container(&board_id, &ann)
+        .await
+        .expect("back");
+    let back = test.public_site(&board_id).await.expect("read");
+    assert_eq!(
+        back.is_some(),
+        !took_down,
+        "a site the take-down says is down stays down: {back:?}"
+    );
     test.teardown().await;
 }

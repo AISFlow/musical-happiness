@@ -6,7 +6,10 @@
 //! is at the address it had. The site's address is free while it is in the trash, so
 //! another site may take it, in any organization: then the site comes back without one
 //! (`slug` NULL), which its settings show. Those who kept them and whose accounts are
-//! gone since come back as nobody. A purge of the trash takes the rows kept with it.
+//! gone since come back as nobody. A form keeps which cards were sent through it agreeing
+//! to its words (`board_form_consents`, whose form goes when the form does): those
+//! cards that come back with the board are its again. A purge of the trash takes the
+//! rows kept with it.
 
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
@@ -36,9 +39,15 @@ pub(crate) async fn keep_with_trashed(
     scope: &mut Scope<'_>,
     container_id: &str,
 ) -> Result<(), StoreError> {
+    // Each form with the cards sent through it agreeing to its words: `consented_cards`,
+    // which no column of `board_forms` is, so a form made again from it ignores it. The
+    // link's token is not kept: the link comes back without one.
     let mut sql = scope.sql(
         "UPDATE deleted_containers SET board_forms = (SELECT \
-         COALESCE(jsonb_agg(to_jsonb(f) ORDER BY f.created_at, f.id), '[]') \
+         COALESCE(jsonb_agg(to_jsonb(f) || jsonb_build_object('consented_cards', \
+         (SELECT COALESCE(jsonb_agg(c.card_id ORDER BY c.card_id), '[]') \
+         FROM board_form_consents AS c WHERE c.org_id = f.org_id AND c.form_id = f.id)) \
+         ORDER BY f.created_at, f.id), '[]') \
          FROM board_forms AS f WHERE f.container_id = ",
     );
     sql.bind(Id(container_id))
@@ -48,7 +57,7 @@ pub(crate) async fn keep_with_trashed(
             Id(container_id),
         )
         .push_bind(
-            "), public_link = (SELECT to_jsonb(l) FROM public_links AS l \
+            "), public_link = (SELECT to_jsonb(l) - 'token' FROM public_links AS l \
              WHERE l.container_id = ",
             Id(container_id),
         )
@@ -96,6 +105,33 @@ pub(crate) async fn bring_back(
     if bring_back_site(scope, container_id, now, Address::Kept).await? == 0 {
         bring_back_site(scope, container_id, now, Address::None).await?;
     }
+    Ok(())
+}
+
+/// Makes the forms `container_id` came back with the forms again of the cards sent through
+/// them agreeing to their words, of those that came back with it: the cards in the
+/// trash by themselves stay without, as they were. After the board's blocks are back,
+/// as the trigger `board_form_consents_are_kept` takes a form only of the card's board.
+///
+/// # Errors
+///
+/// Returns the store's error.
+pub(crate) async fn link_consents_again(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "UPDATE board_form_consents AS c SET form_id = (f.kept ->> 'id')::uuid \
+         FROM deleted_containers AS d \
+         CROSS JOIN LATERAL jsonb_array_elements(d.board_forms) AS f (kept) \
+         CROSS JOIN LATERAL jsonb_array_elements_text(f.kept -> 'consented_cards') \
+         AS card (id) \
+         JOIN blocks AS b ON b.id = card.id::uuid \
+         WHERE c.org_id = d.org_id AND c.card_id = b.id AND c.form_id IS NULL \
+         AND b.org_id = d.org_id AND b.container_id = d.id AND d.id = ",
+    );
+    sql.bind(Id(container_id));
+    scope.execute(sql).await?;
     Ok(())
 }
 

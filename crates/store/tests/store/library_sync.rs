@@ -290,6 +290,31 @@ async fn a_paper_only_the_plugin_brought_is_found_by_its_metadata() {
     test.teardown().await;
 }
 
+/// A paper of the plugin's is found by the key it has once the batch settled it, not by
+/// what it brought: one that brought none is given one of its metadata, found by it.
+#[tokio::test]
+async fn a_synced_paper_is_found_by_the_key_the_batch_gave_it() {
+    let test = common::setup().await;
+    let user = common::user(&test, "zotero_keys").await;
+    let ws = test.workspace_id.clone();
+    test.apply_library_sync_batch(&user, &the_paper_at(1))
+        .await
+        .expect("synced");
+    let given = test
+        .system()
+        .texts_unchecked("SELECT citekey FROM library_items WHERE item_key = 'PAPR2345'")
+        .await
+        .expect("read")
+        .pop()
+        .expect("the paper is given a key");
+    assert_eq!(
+        found(&test, &user, &ws, &given).await,
+        ["PAPR2345"],
+        "found by the key {given}"
+    );
+    test.teardown().await;
+}
+
 /// A member who leaves takes the plugin's rows along: the cursors, and through their
 /// papers the items' sync state and the annotations.
 #[tokio::test]
@@ -325,8 +350,8 @@ async fn a_member_who_leaves_takes_the_plugins_rows_along() {
 }
 
 /// The plugin is offered at most [`LIBRARY_SYNC_MAX_WORKSPACES`] workspaces to sync
-/// into, the oldest of its owner's: one more is left out, and a token pinned to that one
-/// still finds it.
+/// into, the newest of its owner's, so that one just made is among them: the oldest past
+/// the bound are left out, and a token pinned to one of them still finds it.
 #[tokio::test]
 async fn the_plugin_is_offered_no_more_workspaces_than_the_bound() {
     let test = common::setup().await;
@@ -344,13 +369,14 @@ async fn the_plugin_is_offered_no_more_workspaces_than_the_bound() {
         .map(|workspace| workspace.id)
         .collect();
     assert_eq!(offered.len(), LIBRARY_SYNC_MAX_WORKSPACES);
-    let newest = made.last().expect("made");
+    let (oldest, newest) = (&made[0], made.last().expect("made"));
+    assert_eq!(offered.first(), Some(newest), "the newest first");
     assert!(
-        offered.contains(&made[0]) && !offered.contains(newest),
-        "the oldest are offered, the newest left out"
+        !offered.contains(oldest),
+        "the oldest past the bound left out"
     );
     let pinned = test
-        .list_library_sync_workspaces(&ann, Some(newest))
+        .list_library_sync_workspaces(&ann, Some(oldest))
         .await
         .expect("listed");
     assert_eq!(
@@ -358,8 +384,8 @@ async fn the_plugin_is_offered_no_more_workspaces_than_the_bound() {
             .iter()
             .map(|workspace| &workspace.id)
             .collect::<Vec<_>>(),
-        [newest],
-        "a token pinned to the one left out still finds it"
+        [oldest],
+        "a token pinned to one left out still finds it"
     );
     test.teardown().await;
 }

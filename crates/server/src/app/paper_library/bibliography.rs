@@ -165,7 +165,10 @@ impl App {
             .store()
             .shadowed_own_citekeys(reader.user_id, reader.workspace_id, &keys)
             .await?;
-        let mut cited = Cited::default();
+        let mut cited = Cited {
+            looked_up: keys.iter().map(Citekey::folded).collect(),
+            ..Cited::default()
+        };
         for key in keys {
             match found.iter().find(|row| has_key(row, &key)) {
                 Some(row) => {
@@ -203,6 +206,7 @@ impl App {
             rows,
             missing,
             shadowed,
+            looked_up,
         } = self.cited_with_keys(reader, body).await?;
         let mut groups: Vec<CitationGroup> = Vec::new();
         let mut nonce_bytes = [0_u8; 8];
@@ -232,7 +236,7 @@ impl App {
             let names: Vec<&str> = missing.iter().map(Citekey::as_str).collect();
             let _ = writeln!(bib, "% Cited with no entry here: {}\n", names.join(", "));
         }
-        let beyond = past_the_bound(body, &groups);
+        let beyond = past_the_bound(&looked_up, &groups);
         if !beyond.is_empty() {
             let _ = writeln!(
                 bib,
@@ -276,6 +280,8 @@ struct Cited {
     /// The keys that name a paper shared in the workspace where the reader's own private
     /// paper has the key too, each with the title of theirs.
     shadowed: Vec<(String, String)>,
+    /// The keys looked up, folded: the first [`MAX_BODY_CITEKEYS`] the body cites.
+    looked_up: HashSet<String>,
 }
 
 fn has_key(row: &VisibleLibraryItemRow, key: &Citekey) -> bool {
@@ -320,14 +326,9 @@ fn told_of_own(shadowed: &[(String, String)]) -> String {
     told
 }
 
-/// The keys `groups` cite past the [`MAX_BODY_CITEKEYS`] of `body` that are looked up,
-/// each once, in the order they come.
-fn past_the_bound<'g>(body: Option<&Body>, groups: &'g [CitationGroup]) -> Vec<&'g str> {
-    let looked_up: HashSet<String> = body
-        .map_or_default(cited_keys)
-        .iter()
-        .map(Citekey::folded)
-        .collect();
+/// The keys `groups` cite past those `looked_up` (folded), the [`MAX_BODY_CITEKEYS`] of the
+/// body, each once, in the order they come.
+fn past_the_bound<'g>(looked_up: &HashSet<String>, groups: &'g [CitationGroup]) -> Vec<&'g str> {
     let mut seen = HashSet::new();
     groups
         .iter()

@@ -77,7 +77,10 @@
       const site = await workspace.backend.publicSite(id);
       if (reading !== readings) return;
       kept = site;
-      shown = { ...site, slug: site.slug || slugFrom(container.title) };
+      // A site that lost its address in the trash is given none: the one of its title is
+      // most likely the address another site took.
+      const lost = Boolean(site.updatedAt) && !site.slug;
+      shown = { ...site, slug: site.slug || (lost ? '' : slugFrom(container.title)) };
       draft = { ...shown };
     } catch (error) {
       if (reading !== readings) return;

@@ -778,7 +778,7 @@ export interface paths {
          * List workspaces reachable by a library-sync device token
          * @description Returns the non-guest workspaces inside the token's organization that the token owner may
          *     target (filtered to the pinned workspace if the token is workspace-restricted): at most
-         *     200 of them, the oldest first.
+         *     200 of them, the newest first, so that one just made is among them.
          */
         get: operations["listLibrarySyncWorkspaces"];
         put?: never;

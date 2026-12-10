@@ -210,7 +210,7 @@ async fn handle_get_cursor(
 ///
 /// Returns the non-guest workspaces inside the token's organization that the token owner may
 /// target (filtered to the pinned workspace if the token is workspace-restricted): at most
-/// 200 of them, the oldest first.
+/// 200 of them, the newest first, so that one just made is among them.
 #[utoipa::path(
     get,
     path = "/library/sync/workspaces",

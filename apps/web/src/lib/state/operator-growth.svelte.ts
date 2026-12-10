@@ -42,9 +42,9 @@ export class OperatorGrowthStore {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only by the reads' answers, not rendered
   readonly #gone = new Set<string>();
   /**
-   * How many waitlist entries this store has erased. A read begun before an erasure
-   * answers a total that still counts the entry, wherever it is listed: the erasures
-   * made while a read was out are taken off its total.
+   * How many waitlist entries this store has erased. A read out while an entry was
+   * erased counted it or not, as the server read its total before or after the erasure:
+   * its total is not taken, and the erasure reads the total again (`#readTotal`).
    */
   #waitlistErased = 0;
 
@@ -70,7 +70,7 @@ export class OperatorGrowthStore {
       if (gen !== this.#growthGen) return false;
       if (wl) {
         this.waitlistEntries = this.#kept(wl.entries);
-        this.waitlistTotal = this.#totalSince(wl.total, erased);
+        if (erased === this.#waitlistErased) this.waitlistTotal = wl.total;
         this.waitlistNextBefore = wl.nextBefore ?? undefined;
       }
       if (fb) {
@@ -103,7 +103,7 @@ export class OperatorGrowthStore {
       const page = await this.#api.listWaitlist({ limit: PAGE_SIZE, before });
       if (gen !== this.#growthGen) return false;
       this.waitlistEntries = appendUnique(this.waitlistEntries, this.#kept(page.entries));
-      this.waitlistTotal = this.#totalSince(page.total, erased);
+      if (erased === this.#waitlistErased) this.waitlistTotal = page.total;
       this.waitlistNextBefore = page.nextBefore ?? undefined;
       return true;
     } catch (error) {
@@ -157,7 +157,9 @@ export class OperatorGrowthStore {
       this.#gone.add(entryId);
       this.#waitlistErased += 1;
       this.waitlistEntries = this.waitlistEntries.filter((e) => e.id !== entryId);
+      // Shown until the server's total, read after the erasure, comes.
       this.waitlistTotal = Math.max(0, this.waitlistTotal - 1);
+      void this.#readTotal();
       await this.#hooks.changed();
     } catch (error) {
       if (!this.#hooks.intercept(error)) throw error;
@@ -176,11 +178,18 @@ export class OperatorGrowthStore {
   }
 
   /**
-   * The total a read answered, begun when this store had erased `erased` entries: less
-   * the entries erased since, and never fewer than are listed.
+   * Reads the waitlist's total again, after an erasure: taken as the server counted it,
+   * unless another erasure was made while it was out, which reads it again itself.
    */
-  #totalSince(total: number, erased: number): number {
-    return Math.max(this.waitlistEntries.length, total - (this.#waitlistErased - erased));
+  async #readTotal(): Promise<void> {
+    if (!this.#api.listWaitlist) return;
+    const erased = this.#waitlistErased;
+    try {
+      const page = await this.#api.listWaitlist({ limit: 1 });
+      if (erased === this.#waitlistErased) this.waitlistTotal = page.total;
+    } catch (error) {
+      if (!this.#hooks.intercept(error)) this.error = error;
+    }
   }
 
   #kept<T extends { id: string }>(entries: readonly T[]): T[] {

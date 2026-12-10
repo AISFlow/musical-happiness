@@ -3,6 +3,7 @@ import { beforeEach, describe, it } from "node:test";
 
 import * as credentialsMod from "../modules/credentials.mjs";
 import * as syncMod from "../modules/sync.mjs";
+import { sendSyncPlan } from "../modules/syncPlan.mjs";
 import { SERVER, annotationItem, attachmentItem, createUpstreamEnv, recordingServer, regularItem } from "./upstream-fakes.mjs";
 
 // `POST /api/v1/library/sync` accepts at most 4 MiB (`crates/server/src/api/library_sync.rs:36`).
@@ -11,7 +12,7 @@ const utf8 = (text) => new TextEncoder().encode(text).length;
 
 // One paper with `count` highlights whose quote and comment are long Korean text: 3 bytes a
 // character in UTF-8, so a count-only batch of 500 is far over the limit.
-async function longHighlights(count, { limitBytes = SERVER_LIMIT, slowBytes = Infinity, extra = [] } = {}) {
+async function longHighlights(count, { limitBytes = SERVER_LIMIT, slowBytes = Infinity, extra = [], unsettled } = {}) {
   const items = [regularItem({ id: 1, key: "PARENT01", version: 9 }), attachmentItem({ id: 2, key: "ATTACH01", parentID: 1 })];
   for (let i = 0; i < count; i += 1) {
     items.push(annotationItem({
@@ -19,7 +20,7 @@ async function longHighlights(count, { limitBytes = SERVER_LIMIT, slowBytes = In
       text: "가".repeat(1700), comment: "나".repeat(1700),
     }));
   }
-  const server = recordingServer({ limitBytes, slowBytes });
+  const server = recordingServer({ limitBytes, slowBytes, unsettled });
   const z = createUpstreamEnv({ items: [...items, ...extra], fetchImpl: server.fetch });
   await credentialsMod.saveConnection(z.env, { serverUrl: SERVER, token: "fvoci_dav_size" });
   return { z, server };
@@ -93,5 +94,34 @@ describe("sync batches stay under the request body limit", () => {
     server.slowBytes = Infinity;
     await syncMod.syncLibrary(z.env);
     assert.deepEqual(sentAnnotations(server).sort(), ["ANN00000", "ANN00001", "ANN00002"], "a faster link takes them next time");
+  });
+
+  it("a 408 on a record with deletions sends the deletions on their own first, in halves down to what gets through", async () => {
+    // A link that brings 4 KB before the server stops waiting: the highlight (3 KB) and the
+    // 500 deleted keys (5.5 KB) get through apart, the keys in two halves.
+    const sent = [];
+    const client = {
+      syncBatch: async (payload) => {
+        if (utf8(JSON.stringify(payload)) > 4 * 1024) throw Object.assign(new Error("too slow"), { status: 408 });
+        sent.push(payload);
+        return {};
+      },
+    };
+    const gone = Array.from({ length: 500 }, (_, i) => `GONE${String(i).padStart(4, "0")}`);
+    const plan = [{ items: [], annotations: [{ annotationKey: "ANN00001", itemKey: "PARENT01", text: "가".repeat(1000) }], deletedItemKeys: [], deletedAnnotationKeys: gone }];
+    await sendSyncPlan(client, { libraryId: "users/42", plan, cursor: 0, finalCursor: 9, onSent: () => {}, skip: () => {} });
+    assert.deepEqual(sent.flatMap((p) => p.deletedAnnotationKeys ?? []), gone, "every deletion got through, in order");
+    assert.deepEqual(sent.map((p) => p.annotations.length), [0, 0, 1], "the deletions went ahead of the highlight, in halves");
+    assert.equal(sent.at(-1).cursorVersion, 9, "the last batch moves the cursor");
+  });
+
+  it("tells the papers whose key was not settled in a batch that got through, though a later batch fails", async () => {
+    const unsettled = (body) => body.items.map((item) => ({ libraryId: "users/42", itemKey: item.itemKey, wanted: "kim2026deep" }));
+    const { z, server } = await longHighlights(3, { slowBytes: 1024, unsettled });
+    await assert.rejects(syncMod.syncLibrary(z.env), (err) => err?.status === 408);
+    assert.deepEqual(server.batches.map((b) => b.items.map((i) => i.itemKey)), [["PARENT01"]], "the paper alone got through");
+    const told = z.alerts.filter((a) => a.title === "fvoci Citation Keys");
+    assert.equal(told.length, 1, `the paper with no key is told: ${JSON.stringify(z.alerts)}`);
+    assert.match(told[0].msg, /no key/);
   });
 });
