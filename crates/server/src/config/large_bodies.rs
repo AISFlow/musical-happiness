@@ -12,11 +12,12 @@ use serde::Deserialize;
 /// took it, however its requests are sent; a request that takes a permit again pays
 /// those 64 KiB for each second it holds it. The one exception is an account's grace,
 /// ten seconds more for one of its bodies at a time, and none for 60 seconds once a body
-/// needed it: 64 KiB keep a permit for 11 seconds once in 71. So one permit costs at
-/// least about 59.5 KiB a second kept by one account, and all eight at least about 476
-/// KiB a second (3.9 Mbit/s) kept by four. As no more than half the permits are lent a
-/// grace at once, more accounts do not make it much cheaper: at least about 279 KiB a
-/// second (2.3 Mbit/s), four permits at the floor and four on graces, however many.
+/// needed it: 64 KiB keep a permit for 11 seconds once in 71. So an account keeps one
+/// permit for at least about 55 KiB a second and its two for about 119 (59.5 each), and
+/// four keep all eight for at least about 476 KiB a second (3.9 Mbit/s). As no more than
+/// half the permits are lent a grace at once, more accounts do not make it much cheaper:
+/// at least about 279 KiB a second (2.3 Mbit/s), four permits at the floor and four on
+/// graces, however many.
 /// A body that has come whole keeps its permit while its handler answers, which no
 /// floor bounds: an AI route takes up to 25 seconds, for an AI call each.
 pub(crate) const DEFAULT_MAX_CONCURRENT_LARGE_BODIES: u32 = 8;
