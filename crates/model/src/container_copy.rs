@@ -82,6 +82,11 @@ impl Container {
         self.visibility = ContainerVisibility::Private;
         self.is_template = as_template;
         self.is_builtin = false;
+        self.card_id_prefix = None;
+        for prop in &mut self.card_properties {
+            prop.paired_board_id = None;
+            prop.paired_property_id = None;
+        }
         copy.by.clone_into(&mut self.created_by);
     }
 

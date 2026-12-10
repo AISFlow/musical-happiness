@@ -93,6 +93,7 @@ const BOARD_MEMBERS_WITH_OWN_PATCH = [
   'cardProperties',
   'dueDatePropertyId',
   'doneWhen',
+  'cardIdPrefix',
 ];
 
 const sameJson = (first: unknown, second: unknown): boolean =>
@@ -109,12 +110,14 @@ export function createPatchesFromContainers(
   );
   const dueChanged = (newBoard.dueDatePropertyId ?? null) !== (oldBoard.dueDatePropertyId ?? null);
   const doneChanged = !sameJson(newBoard.doneWhen, oldBoard.doneWhen);
+  const prefixChanged = (newBoard.cardIdPrefix ?? null) !== (oldBoard.cardIdPrefix ?? null);
   return [
     {
       ...changedMembers(newBoard, oldBoard, BOARD_MEMBERS_WITH_OWN_PATCH),
       ...cardPropertiesPatch,
       ...(dueChanged ? { dueDatePropertyId: newBoard.dueDatePropertyId ?? null } : {}),
       ...(doneChanged ? { doneWhen: newBoard.doneWhen ?? null } : {}),
+      ...(prefixChanged ? { cardIdPrefix: newBoard.cardIdPrefix ?? null } : {}),
       updatedProperties: changedMembers(newBoard.properties, oldBoard.properties, []),
       deletedProperties: keysOnlyIn(oldBoard.properties, newBoard.properties),
     },
@@ -123,6 +126,7 @@ export function createPatchesFromContainers(
       ...cardPropertiesUndoPatch,
       ...(dueChanged ? { dueDatePropertyId: oldBoard.dueDatePropertyId ?? null } : {}),
       ...(doneChanged ? { doneWhen: oldBoard.doneWhen ?? null } : {}),
+      ...(prefixChanged ? { cardIdPrefix: oldBoard.cardIdPrefix ?? null } : {}),
       updatedProperties: changedMembers(oldBoard.properties, newBoard.properties, []),
       deletedProperties: keysOnlyIn(newBoard.properties, oldBoard.properties),
     },

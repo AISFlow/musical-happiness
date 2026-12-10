@@ -140,7 +140,8 @@ impl App {
         Ok(Some(linked(&found, &read)))
     }
 
-    /// The cards and pages a reference of the user may name, by their titles: those on
+    /// The cards and pages a reference of the user may name: first the cards `term`
+    /// names by their key (`#OPS-12`) or their board's prefix (`#OPS`), then those on
     /// the boards and wikis of the workspace the user reads whose title has every word
     /// of `term`, at most 20, the one changed last first; for
     /// an empty term the ones changed last. After them, up to 20 in all, the pages of
@@ -166,11 +167,20 @@ impl App {
         let containers = self.containers_held(user_id, workspace_id).await?;
         let read = self.containers_read(user_id, containers).await?;
         let container_ids: Vec<&str> = read.keys().map(String::as_str).collect();
+        // A card is found by its key first, then what is found by its title.
+        let mut told = self.cards_keyed(term.trim(), &read).await?;
         let found = self
             .store()
             .titled_blocks(&container_ids, term, FOUND_AT_MOST)
             .await?;
-        let mut told = linked(&found, &read);
+        for item in linked(&found, &read) {
+            if told.len() == FOUND_AT_MOST {
+                break;
+            }
+            if told.iter().all(|linked| linked.id != item.id) {
+                told.push(item);
+            }
+        }
         let words: Vec<String> = term.split_whitespace().map(str::to_owned).collect();
         let room = FOUND_AT_MOST - told.len().min(FOUND_AT_MOST);
         if words.is_empty() || room == 0 {
@@ -203,6 +213,46 @@ impl App {
             }
         }
         Ok(told)
+    }
+
+    /// The cards a term names by their key (`#OPS-12`, `OPS-12`) or by the prefix of
+    /// their board alone (`#OPS`, `OPS-`): those on the boards of `read` with that
+    /// prefix, at most 20. A term of neither form names none.
+    async fn cards_keyed(
+        &self,
+        term: &str,
+        read: &BTreeMap<String, Container>,
+    ) -> Result<Vec<LinkedBlock>, AppError> {
+        let key_lookup = fvoci_model::card_key::parse_hash_card_key(term)
+            .or_else(|| fvoci_model::card_key::parse_card_key(term))
+            .map(|(prefix, number)| (prefix, Some(number)))
+            .or_else(|| {
+                let candidate = term
+                    .strip_prefix('#')
+                    .unwrap_or(term)
+                    .trim_end_matches('-')
+                    .to_ascii_uppercase();
+                (term.starts_with('#') || term.ends_with('-'))
+                    .then_some(candidate)
+                    .filter(|prefix| fvoci_model::card_key::is_valid_card_id_prefix(prefix))
+                    .map(|prefix| (prefix, None))
+            });
+        let Some((prefix, number)) = key_lookup else {
+            return Ok(Vec::new());
+        };
+        let boards: Vec<&str> = read
+            .values()
+            .filter(|board| board.card_id_prefix.as_deref() == Some(prefix.as_str()))
+            .map(|board| board.id.as_str())
+            .collect();
+        if boards.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keyed = self
+            .store()
+            .cards_by_number_on_containers(&boards, number, FOUND_AT_MOST)
+            .await?;
+        Ok(linked(&keyed, read))
     }
 
     /// The cards of the board among what the bodies name: all that whoever reads the

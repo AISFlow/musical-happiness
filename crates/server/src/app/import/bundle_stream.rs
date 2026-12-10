@@ -74,6 +74,16 @@ pub(crate) struct EntryStream {
 }
 
 impl EntryStream {
+    /// Runs `produce` off the async runtime, its writes the chunks of the stream; what it
+    /// returns is what [`Self::finish`] says.
+    pub(crate) fn spawn(
+        produce: impl FnOnce(&mut dyn io::Write) -> Result<u64, AppError> + Send + 'static,
+    ) -> Self {
+        let (tx, chunks) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        let task = tokio::task::spawn_blocking(move || produce(&mut ChannelWriter { tx }));
+        Self { chunks, task }
+    }
+
     /// The next chunk, or `None` once the decompressor stopped, at the end or not.
     pub(crate) async fn next(&mut self) -> Option<Vec<u8>> {
         self.chunks.recv().await
@@ -103,10 +113,8 @@ impl SafeBundle {
         let mut opened = self.opened_archive(entry);
         let entry_index = entry.entry_index();
         let limits = self.limits();
-        let (tx, chunks) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let task = tokio::task::spawn_blocking(move || {
+        EntryStream::spawn(move |mut writer| {
             let mut budget = BundleBudget::default();
-            let mut writer = ChannelWriter { tx };
             stream_decompress(
                 &mut opened,
                 entry_index,
@@ -116,7 +124,6 @@ impl SafeBundle {
                 &mut budget,
                 &mut writer,
             )
-        });
-        EntryStream { chunks, task }
+        })
     }
 }

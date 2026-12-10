@@ -173,8 +173,10 @@ export function checkRelations(
     }
     if (ids.includes(card.id)) refuse(property, 'relation_to_itself', member);
     if (new Set(ids).size !== ids.length) refuse(property, 'relation_repeated', member);
+    // A relation paired with another board names that board's cards, as on the server.
+    const named = board.cardProperties.find((each) => each.id === property)?.pairedBoardId;
     for (const id of ids.filter((each) => !had.has(each))) {
-      const type = typeOnBoard(world, card.containerId, id);
+      const type = typeOnBoard(world, named ?? card.containerId, id);
       if (type === undefined) refuse(property, 'relation_card_not_found', member);
       if (type !== 'card') refuse(property, 'relation_not_a_card', member);
     }

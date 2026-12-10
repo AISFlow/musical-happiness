@@ -39,7 +39,7 @@ use super::ImportOptions;
 use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::check_parse_deadline;
 use super::markdown_nodes::BodyBudget;
-use super::staged::{StagedArchive, StagedContainer};
+use super::staged::{FileOrigin, StagedArchive, StagedContainer};
 use super::staged_authors::StagedAuthors;
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
@@ -71,7 +71,7 @@ impl App {
         let temp_root = self.config().tmp_dir();
         let bundle = SafeBundle::open(path, &temp_root, limits).await?;
         let staged = convert_confluence_bundle(&bundle, &limits, options.page_limits).await?;
-        self.commit_staged_archive(staged, Some(&bundle), options, &limits)
+        self.commit_staged_archive(staged, FileOrigin::Bundle(&bundle), options, &limits)
             .await
     }
 }

@@ -2353,6 +2353,295 @@
         ],
         "type": "string"
       },
+      "BoardAiAutofillItem": {
+        "description": "Per-card result entry returned by board AI property autofill.",
+        "properties": {
+          "cardId": {
+            "description": "Target card identifier.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Machine-readable reason when `status` is `skipped` or `failed`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/BoardAiAutofillStatus",
+            "description": "Whether the card's property was updated, skipped, or failed."
+          },
+          "value": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BoardAiAutofillValue",
+                "description": "Written value when `status` is `updated`; `None` otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "cardId",
+          "status",
+          "value"
+        ],
+        "type": "object"
+      },
+      "BoardAiAutofillPreset": {
+        "description": "Preset instructions for board AI property autofill.",
+        "enum": [
+          "summary",
+          "keywords",
+          "action_items",
+          "custom"
+        ],
+        "type": "string"
+      },
+      "BoardAiAutofillRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for board AI property autofill (`POST /w/{workspaceId}/boards/{boardId}/ai-autofill`).",
+        "properties": {
+          "cardIds": {
+            "description": "Target card UUIDs on the board (`1..=20`, unique).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          "customInstruction": {
+            "description": "Custom instruction required when `preset` is `custom` (`<= 300` chars).",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "language": {
+            "description": "Optional BCP 47 language tag for generated text (`ko`, `en-US`).",
+            "maxLength": 35,
+            "type": "string"
+          },
+          "preset": {
+            "$ref": "#/components/schemas/BoardAiAutofillPreset",
+            "description": "Autofill instruction preset."
+          },
+          "propertyId": {
+            "description": "Writable `text` or `multiSelect` property ID defined on the board.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardIds",
+          "propertyId",
+          "preset"
+        ],
+        "type": "object"
+      },
+      "BoardAiAutofillResult": {
+        "description": "Result returned by board AI property autofill (`POST /w/{workspaceId}/boards/{boardId}/ai-autofill`).",
+        "properties": {
+          "items": {
+            "description": "Per-card autofill outcomes in the request's `cardIds` order.",
+            "items": {
+              "$ref": "#/components/schemas/BoardAiAutofillItem"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "Model name that generated the values.",
+            "type": "string"
+          },
+          "propertyId": {
+            "description": "Board property identifier that was filled.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider name (`anthropic`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "model",
+          "propertyId",
+          "provider"
+        ],
+        "type": "object"
+      },
+      "BoardAiAutofillStatus": {
+        "description": "Outcome for one card in a board AI property autofill response.",
+        "enum": [
+          "updated",
+          "skipped",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "BoardAiAutofillValue": {
+        "description": "Typed property value written by board AI autofill (`text` string or `multiSelect` option IDs).",
+        "oneOf": [
+          {
+            "description": "Generated plain-text value for a `text` property.",
+            "type": "string"
+          },
+          {
+            "description": "Matched option IDs for a `multiSelect` property.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
+      },
+      "BoardCardTemplate": {
+        "description": "A reusable database card template belonging to a board.",
+        "properties": {
+          "boardId": {
+            "description": "Board identifier.",
+            "type": "string"
+          },
+          "bodyMarkdown": {
+            "description": "Default Markdown body parsed when instantiating cards (`<= 64 KiB`).",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Creation time in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Identifier of the user who made the template or saved it last, in whose name its\nrecurring runs make their cards; empty if erased.",
+            "type": "string"
+          },
+          "defaultProperties": {
+            "additionalProperties": true,
+            "description": "Default property values copied to instantiated cards.",
+            "type": "object"
+          },
+          "icon": {
+            "description": "Optional icon string (`<= 32` chars).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Template identifier.",
+            "type": "string"
+          },
+          "isDefault": {
+            "description": "Whether this template is the board's default card template.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Template display name (`1..=120` chars).",
+            "type": "string"
+          },
+          "nextRunAt": {
+            "description": "Next scheduled UTC timestamp in Unix milliseconds, present while recurring.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/TemplateRecurrence",
+            "description": "Optional recurring schedule for automatic card creation."
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/TemplateSkip",
+            "description": "Its last due run, if it made no card: until a run makes one or the template is\nsaved again (which makes whoever saves it its author)."
+          },
+          "titlePattern": {
+            "description": "Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "Last update time in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "Workspace identifier.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "boardId",
+          "bodyMarkdown",
+          "createdAt",
+          "createdBy",
+          "defaultProperties",
+          "icon",
+          "id",
+          "isDefault",
+          "name",
+          "titlePattern",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "BoardCardTemplatePatch": {
+        "additionalProperties": false,
+        "description": "Partial update payload for a board card template.",
+        "properties": {
+          "bodyMarkdown": {
+            "description": "Replacement Markdown body (`<= 64 KiB`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaultProperties": {
+            "additionalProperties": true,
+            "description": "Replacement default property map.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "icon": {
+            "description": "Updated icon string (`<= 32` chars).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isDefault": {
+            "description": "Toggle whether this template is the board's default.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Updated template name (`1..=120` chars).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recurrence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TemplateRecurrence",
+                "description": "Change recurrence: omitted keeps it, `null` clears it, object sets it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "titlePattern": {
+            "description": "Updated title pattern (`<= 200` chars).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "BoardComputed": {
         "description": "The values a board's server computes for its cards: by card, by property, each card's\nformulas and rollups that come to something (a property that comes to nothing for a\ncard is left out of it, and a card without any is left out).",
         "properties": {
@@ -3436,6 +3725,10 @@
             "description": "The body in Markdown, as `getCard` with `format=markdown` gives it in place of\n`body`, left out otherwise: `bodyMarkdown` of `patchCard` writes it back, and\n`appendCardMarkdown` adds to it. Files of the board are named\n`fvoci-file://{fileId}` (an image `![alt](fvoci-file://…)`, a file\n`[name](fvoci-file://…)`), people `@[name](fvoci-user://{userId})`, cards and\npages `[[id]]`; a formula is `$…$`, one of its own block `$$…$$`. A ``, ``,\n`$` or any other mark Markdown would read is written after a backslash in text.\nAn empty paragraph is not written.",
             "type": "string"
           },
+          "cardKey": {
+            "description": "Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.",
+            "type": "string"
+          },
           "complexBlocks": {
             "description": "With `bodyMarkdown`: the blocks it does not hold as they are, in the order of\nthe body.",
             "items": {
@@ -3487,7 +3780,7 @@
             "type": "string"
           },
           "number": {
-            "description": "The card's number on its board, as `#12` names it: from 1, one more for each card\nmade on the board, never given again, also once the card is gone. A card keeps it\nwhile it is one; a copy and an import are new cards with new numbers, and a card\nthat comes back from the trash has its own. `null` for a template of the board's\ncards (`isTemplate`): a card made a template hides its number while keeping it\nstored, and regains its old number without consuming a new one if made a card\nagain; a template created without a number takes the next number when made a card.\nThe server gives it: what a request sends here is ignored, whatever it is.",
+            "description": "The card's number on its board (`#12`), assigned sequentially by the server.",
             "format": "int32",
             "minimum": 1,
             "type": [
@@ -3914,11 +4207,11 @@
         "description": "What a gallery shows of a card's body.",
         "properties": {
           "imageFileId": {
-            "description": "The file the body's first image shows (`getFile` gives it, and `getSharedFile` to\nthe holder of the board's link); empty if the body has no image.",
+            "description": "The file the body's first image shows; empty if the body has no image.",
             "type": "string"
           },
           "text": {
-            "description": "The beginning of the body's text: its plain text as it is searched (a line per\nparagraph, heading, code block and formula block, separated by `\\n`; a formula\ngives its source, an image and a mention nothing), at most 200 UTF-16 code units,\ncut between characters as they are seen (a flag or a letter with its accent stays\nwhole), without white space at its end. Nothing says it was cut. Empty for a card\nwithout text.",
+            "description": "The beginning of the body's plain text, at most 200 UTF-16 code units.",
             "type": "string"
           }
         },
@@ -3929,7 +4222,7 @@
         "type": "object"
       },
       "CardPreviewEntry": {
-        "description": "What a gallery shows of the body of one card of a board\n(`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an\nimage or text.",
+        "description": "What a gallery shows of the body of one card of a board.",
         "properties": {
           "id": {
             "description": "The card's identifier.",
@@ -3977,6 +4270,14 @@
               "$ref": "#/components/schemas/PropertyOption"
             },
             "type": "array"
+          },
+          "pairedBoardId": {
+            "description": "Target board identifier for a cross-board or two-way `relation` property.",
+            "type": "string"
+          },
+          "pairedPropertyId": {
+            "description": "Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active.",
+            "type": "string"
           },
           "rollup": {
             "$ref": "#/components/schemas/RollupSettings",
@@ -5146,6 +5447,10 @@
       "CompactCard": {
         "description": "A card in short, as a list gives it with `compact=true` (`getCards`): enough to tell\nthe cards apart and choose one to read.",
         "properties": {
+          "cardKey": {
+            "description": "Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.",
+            "type": "string"
+          },
           "hasBody": {
             "description": "Whether the card has a body.",
             "type": "boolean"
@@ -5519,6 +5824,10 @@
       "Container": {
         "description": "A board: a set of blocks and the property definitions of its cards.",
         "properties": {
+          "cardIdPrefix": {
+            "description": "Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`.",
+            "type": "string"
+          },
           "cardProperties": {
             "description": "The property definitions of the board's cards, in display order.",
             "items": {
@@ -5703,6 +6012,13 @@
       "ContainerPatch": {
         "description": "A partial update of a `Container`. Absent members leave the board unchanged.",
         "properties": {
+          "cardIdPrefix": {
+            "description": "Optional change to `cardIdPrefix`: omitted keeps it, `null` or `\"\"` clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "deletedCardProperties": {
             "description": "Identifiers of card property definitions to remove.",
             "items": {
@@ -5759,6 +6075,16 @@
                 "type": "null"
               }
             ]
+          },
+          "pairedPropertyNames": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional display names for newly created reciprocal two-way relation properties on\ntarget boards, keyed by the source property `id`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "showDescription": {
             "description": "Whether the description is shown.",
@@ -10511,7 +10837,13 @@
           "jira",
           "linear",
           "github",
-          "asana"
+          "asana",
+          "evernote",
+          "keep",
+          "bear",
+          "applenotes",
+          "logseq",
+          "roam"
         ],
         "type": "string"
       },
@@ -10550,7 +10882,11 @@
           },
           "format": {
             "$ref": "#/components/schemas/ImportFormat",
-            "description": "Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,\ndefault when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown\n& CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `confluence` (Confluence space\n`.zip`), `ics` (iCalendar `.ics`), `todoist`, `ticktick` or `mstodo` (task export\n`.csv` or `.json`), or an issue tracker's export: `jira`, `linear`, `asana`\n(`.csv`/`.json`), `github` (`.json`)."
+            "description": "Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,\ndefault when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown\n& CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `confluence` (Confluence space\n`.zip`), `ics` (iCalendar `.ics`), `todoist`, `ticktick` or `mstodo` (task export\n`.csv` or `.json`), an issue tracker's export: `jira`, `linear`, `asana`\n(`.csv`/`.json`), `github` (`.json`), or notes: `evernote` (`.enex`), `keep` (Google\nTakeout `.zip`), `bear` (`.bear2bk`/`.textpack`/`.zip`), `applenotes` (`.zip`),\n`logseq` (`.zip`) or `roam` (`.json`/`.zip`)."
+          },
+          "grouping": {
+            "$ref": "#/components/schemas/NoteGrouping",
+            "description": "How the pages of notes are grouped: `none` (default) or `month`, under the year\nand month each note was made in the importer's time zone (that of their settings,\nor where those say `auto` the device's, `X-Fvoci-Time-Zone`, else UTC). Ignored\nfor formats other than notes."
           },
           "uploadId": {
             "description": "The TUS upload identifier of the archive, once every byte has been uploaded. It is\nremoved by the import, whether the import succeeds or not.",
@@ -11016,6 +11352,42 @@
           "targetModules",
           "warnings"
         ],
+        "type": "object"
+      },
+      "InstantiateCardTemplateRequest": {
+        "additionalProperties": false,
+        "description": "Optional overrides when instantiating a card from a board card template.",
+        "properties": {
+          "parentId": {
+            "description": "Optional parent card identifier on the same board.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "properties": {
+            "additionalProperties": true,
+            "description": "Optional extra property overrides merged onto `defaultProperties`.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "description": "Optional IANA time zone for `{{date}}` / `{{week}}` expansion.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Optional explicit card title overriding the template's `titlePattern`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "InvalidInput": {
@@ -12176,6 +12548,10 @@
             "description": "The other name of a page a search for what a reference may name found it by\n(`searchReferences`), where its title has not every word: told of such a page\nalone.",
             "type": "string"
           },
+          "cardKey": {
+            "description": "Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.",
+            "type": "string"
+          },
           "containerId": {
             "description": "The identifier of the board, wiki or course it belongs to.",
             "type": "string"
@@ -13072,6 +13448,13 @@
       "NewBoard": {
         "description": "A board to make.",
         "properties": {
+          "cardIdPrefix": {
+            "description": "Optional project unique card ID prefix (`^[A-Z][A-Z0-9]{1,7}$`, e.g. `LAB`, `DEV`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cardProperties": {
             "description": "The property definitions of the board's cards, in display order. Each needs a\nnon-empty `id` that no other has.",
             "items": {
@@ -13146,6 +13529,52 @@
         },
         "required": [
           "visibility"
+        ],
+        "type": "object"
+      },
+      "NewBoardCardTemplate": {
+        "additionalProperties": false,
+        "description": "Request payload for creating a board card template.",
+        "properties": {
+          "bodyMarkdown": {
+            "description": "Default Markdown body (`<= 64 KiB`).",
+            "type": "string"
+          },
+          "defaultProperties": {
+            "additionalProperties": true,
+            "description": "Default property values keyed by board property ID.",
+            "type": "object"
+          },
+          "icon": {
+            "description": "Optional icon string (`<= 32` chars).",
+            "type": "string"
+          },
+          "isDefault": {
+            "description": "Whether this template becomes the board's default template.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Template display name (`1..=120` chars).",
+            "type": "string"
+          },
+          "recurrence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TemplateRecurrence",
+                "description": "Optional recurring auto-creation schedule."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "titlePattern": {
+            "description": "Optional title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -14234,6 +14663,14 @@
           "visibility"
         ],
         "type": "object"
+      },
+      "NoteGrouping": {
+        "description": "How the pages of an export of notes are grouped in the wiki they are imported into.",
+        "enum": [
+          "none",
+          "month"
+        ],
+        "type": "string"
       },
       "NotePlace": {
         "description": "A place a note's body names, without the note.",
@@ -21893,6 +22330,10 @@
       "SearchHit": {
         "description": "One thing a search found: the user reads it now.",
         "properties": {
+          "cardKey": {
+            "description": "Project unique card ID (`PREFIX-12`), present when the board configures `cardIdPrefix`.",
+            "type": "string"
+          },
           "containerId": {
             "description": "The identifier of the board, wiki, diary or course the match is in.",
             "type": "string"
@@ -23063,6 +23504,65 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "TemplateRecurrence": {
+        "additionalProperties": false,
+        "description": "Schedule controlling automatic recurring card creation from a template.",
+        "properties": {
+          "day": {
+            "description": "Day selector: absent for `daily`, ISO weekday `1..=7` (Mon..Sun) for `weekly`,\nor day of month `1..=31` for `monthly`.",
+            "format": "int32",
+            "maximum": 31,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TemplateRecurrenceKind",
+            "description": "Cadence: `daily`, `weekly`, or `monthly`."
+          },
+          "time": {
+            "description": "Local wall-clock time in 24-hour `HH:MM` format (`00:00`..`23:59`).",
+            "type": "string"
+          },
+          "tz": {
+            "description": "Validated IANA time zone name (for example `Asia/Seoul`, `UTC`, `America/New_York`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "time",
+          "tz"
+        ],
+        "type": "object"
+      },
+      "TemplateRecurrenceKind": {
+        "description": "Cadence of a recurring board card template.",
+        "enum": [
+          "daily",
+          "weekly",
+          "monthly"
+        ],
+        "type": "string"
+      },
+      "TemplateSkip": {
+        "description": "A due run of a recurring card template that made no card: its author may no longer\nmake cards on its board, say, or its card could not be made.",
+        "properties": {
+          "at": {
+            "description": "When, in Unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why, for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reason"
         ],
         "type": "object"
       },
@@ -27258,6 +27758,144 @@
         ],
         "type": "object"
       },
+      "WorkspaceAiAskRequest": {
+        "additionalProperties": false,
+        "description": "Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`).",
+        "properties": {
+          "includeKinds": {
+            "description": "Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all).",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAiKind"
+            },
+            "type": "array"
+          },
+          "language": {
+            "description": "Optional BCP 47 language tag for the answer (`ko`, `en-US`).",
+            "maxLength": 35,
+            "type": "string"
+          },
+          "question": {
+            "description": "Natural-language question asked across readable workspace documents (1..=1000 chars).",
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scopeContainerIds": {
+            "description": "Optional container UUIDs restricting retrieval to specific readable containers (`<= 10`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "WorkspaceAiAskResult": {
+        "description": "Grounded answer returned by workspace-wide AI Q&A (`POST /w/{workspaceId}/ai/ask`).",
+        "properties": {
+          "answerMarkdown": {
+            "description": "Grounded Markdown answer with inline `[1]`, `[2]` citations; empty, with no\ncitation, when nothing readable matched (the reader says so in its own words).",
+            "type": "string"
+          },
+          "citations": {
+            "description": "Numbered source documents provided as context, in citation order.",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAiCitation"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "Model name that answered (or configured model when no snippets matched).",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider name (`anthropic`).",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "True when the answer stopped at its output length ceiling.",
+            "type": "boolean"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiUsage",
+                "description": "Token usage when the provider was called; `None` when short-circuited on zero matches."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "answerMarkdown",
+          "citations",
+          "model",
+          "provider",
+          "truncated",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "WorkspaceAiCitation": {
+        "description": "One numbered source document cited by a workspace AI Q&A response.",
+        "properties": {
+          "blockId": {
+            "description": "Identifier of the source card, wiki page, or course unit.",
+            "type": "string"
+          },
+          "containerId": {
+            "description": "Identifier of the source board, wiki, or course container.",
+            "type": "string"
+          },
+          "containerKind": {
+            "$ref": "#/components/schemas/WorkspaceAiKind",
+            "description": "Kind of the source container (`board`, `wiki`, or `course`)."
+          },
+          "containerTitle": {
+            "description": "Display title of the source container (empty when untitled).",
+            "type": "string"
+          },
+          "excerpt": {
+            "description": "Short bounded excerpt from the source document around the matched context.",
+            "type": "string"
+          },
+          "index": {
+            "description": "One-based citation marker matching `[index]` in `answerMarkdown`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Display title of the source block.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blockId",
+          "containerId",
+          "containerKind",
+          "containerTitle",
+          "excerpt",
+          "index",
+          "title"
+        ],
+        "type": "object"
+      },
+      "WorkspaceAiKind": {
+        "description": "Container kinds eligible for workspace-wide AI Q&A (`diary`, `trip`, `journal` cannot be).",
+        "enum": [
+          "board",
+          "wiki",
+          "course"
+        ],
+        "type": "string"
+      },
       "WorkspaceEntry": {
         "description": "A workspace as its member enters it: what `getWorkspaceUsers` (without a search),\n`getCategories` and the list of each kind of container answer, read together.",
         "properties": {
@@ -27782,7 +28420,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -28352,7 +28990,7 @@
         "operationId": "completeEmailVerification",
         "parameters": [
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -28647,7 +29285,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -30912,7 +31550,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -33634,7 +34272,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -33933,7 +34571,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -36977,7 +37615,7 @@
         "operationId": "getAccountToday",
         "parameters": [
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -37429,6 +38067,59 @@
           }
         },
         "summary": "Whether the AI assistant is available",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/ai/ask": {
+      "post": {
+        "description": "Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)\nin SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,\nand returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and\nprivate containers the caller cannot read are excluded in SQL and rejected (404) if named\nin `scopeContainerIds`. Every ask counts against the caller's search allowance and the\nhourly AI limits before anything is read; the sources are read within the time of a\nsearch (503 `search_unavailable` otherwise). Returns an empty answer without citations,\nand without calling the external provider, when zero readable snippets match.",
+        "operationId": "aiAskWorkspace",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceAiAskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceAiAskResult"
+                }
+              }
+            },
+            "description": "Grounded Markdown answer with numbered source citations."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Ask the AI assistant across readable workspace documents",
         "tags": [
           "ai"
         ]
@@ -38007,7 +38698,7 @@
     },
     "/api/v1/w/{workspaceId}/archive/import": {
       "post": {
-        "description": "Makes the boards and wikis of an archive in the workspace, with the user as their\nadmin. The members the archive names for a board become members of it with the roles\nthey had, where they are in the workspace. The archive is sent before via TUS v1.0.0:\nopen an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,\nthen name the upload here. Missing bytes return 400 and the upload stays open for\nthem; otherwise the upload ends with the import, whether it succeeds or not. Another\nuser's upload, one that has ended, and one for another workspace are 404; an upload of\na file is 400. A workspace the user is not in is 404 before the body is read. For\nusers of the workspace who are not guests, at the import as when the upload was\nopened: a user who may not import any more is refused, and the upload is thrown away.\n\nThe archive is of version 1, as the export routes write it. Any other version in\n`version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and\nnothing of them is stored. An archive of more than 10,000 entries, whose entries\nunpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB\n(or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with\nthe `limit` passed, and nothing of it is stored; for the entry or line that is too\nlarge the reason is `archive_entry_too_large`. Two entries whose names are one once\ncomposed (NFC), as `café.png` written composed and decomposed, are 400 with the reason\n`archive_entries_collide`, which names both, in any format, and nothing is stored. The\nblocks that show files are pointed at the board's new copies of them, the images and\nfile blocks of bodies included. A file the container's line lists under\n`missingFiles` is not stored, even when the archive has an entry of its name, and\nwhat shows it ends up showing no file. A card value that does not fit its property's\nkind is cleared, as a copy does. A wiki of the archive (`kind` `wiki`) is made as a\nwiki, its pages and the comments on them with it. What a write would refuse of an\narchive's boards, wikis and blocks is 400 before any of them is stored, with the\nmessage the write has: a block of a type of the other kind (a page on a board, a card\non a wiki), a page below anything but a page of its wiki or below a page the archive\ndoes not have, pages that are each other's parents, a comment on anything but a card\nor page, a wiki that is a template, and a wiki deeper or with more pages than the\norganization's limits allow (400 with the reason `page_too_deep` or\n`too_many_pages`), and a container of the kind `trip`, which has no archive (a trip\ncomes in by `importTripXlsx`).\n\nThe containers, blocks, memberships and files of the archive are committed all or\nnone: if any container or file fails, all staged files are removed and nothing is\nstored. The members of a board who are not in the workspace are left out of it, a\nguest of the workspace keeps no role above editor; the answer says how many users\nwere left out, not who.\n\nA user runs one import at a time, and the server as many as its setting\n`max_concurrent_imports` (2 unless set). Over either it is 429 with the reason\n`import_running` or `server_imports_busy`; the upload stays open, to be named again.\n\nOptional `format` selects `\"fvoci\"` (default, `.fvoci`/`.zip`), `\"trello\"`\n(`.json`), `\"notion\"` or `\"confluence\"` (`.zip`), `\"ics\"` (`.ics`), `\"todoist\"`,\n`\"ticktick\"` and `\"mstodo\"` (`.csv`/`.json`), `\"jira\"`, `\"linear\"` or `\"asana\"`\n(`.csv`/`.json`), or `\"github\"` (`.json`); `\"dayone\"` is 403 here: a Day One export\ngoes into a diary of the user's own space by `importDiaryDayOne`. External formats\ncommit all boards, wikis, blocks, and bundled local files atomically: any validation,\nlimit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with\ncounts, newly created container identifiers, native `membersLeftOut`, and bounded\n`skipped` / `warnings`.\n\nOptional `boardId` adds the cards of an `ics`, `todoist`, `ticktick` or `mstodo` file\nto that board of the workspace instead of making a new one: 400 with any other\n`format`, refused as a write of cards is for a user who may not manage the board's\ncards, and 404 for a container that is no board of the workspace. The board gains the\nproperties and options its new cards need only from a user who may manage its\nproperties; for another, the values that have none are left out and said in\n`warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.",
+        "description": "Makes the boards and wikis of an archive in the workspace, with the user as their\nadmin. The members the archive names for a board become members of it with the roles\nthey had, where they are in the workspace. The archive is sent before via TUS v1.0.0:\nopen an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,\nthen name the upload here. Missing bytes return 400 and the upload stays open for\nthem; otherwise the upload ends with the import, whether it succeeds or not. Another\nuser's upload, one that has ended, and one for another workspace are 404; an upload of\na file is 400. A workspace the user is not in is 404 before the body is read. For\nusers of the workspace who are not guests, at the import as when the upload was\nopened: a user who may not import any more is refused, and the upload is thrown away.\n\nThe archive is of version 1, as the export routes write it. Any other version in\n`version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and\nnothing of them is stored. An archive of more than 10,000 entries, whose entries\nunpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB\n(or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with\nthe `limit` passed, and nothing of it is stored; for the entry or line that is too\nlarge the reason is `archive_entry_too_large`. Two entries whose names are one once\ncomposed (NFC), as `café.png` written composed and decomposed, are 400 with the reason\n`archive_entries_collide`, which names both, in any format, and nothing is stored. The\nblocks that show files are pointed at the board's new copies of them, the images and\nfile blocks of bodies included. A file the container's line lists under\n`missingFiles` is not stored, even when the archive has an entry of its name, and\nwhat shows it ends up showing no file. A card value that does not fit its property's\nkind is cleared, as a copy does. A wiki of the archive (`kind` `wiki`) is made as a\nwiki, its pages and the comments on them with it. What a write would refuse of an\narchive's boards, wikis and blocks is 400 before any of them is stored, with the\nmessage the write has: a block of a type of the other kind (a page on a board, a card\non a wiki), a page below anything but a page of its wiki or below a page the archive\ndoes not have, pages that are each other's parents, a comment on anything but a card\nor page, a wiki that is a template, and a wiki deeper or with more pages than the\norganization's limits allow (400 with the reason `page_too_deep` or\n`too_many_pages`), and a container of the kind `trip`, which has no archive (a trip\ncomes in by `importTripXlsx`).\n\nThe containers, blocks, memberships and files of the archive are committed all or\nnone: if any container or file fails, all staged files are removed and nothing is\nstored. The members of a board who are not in the workspace are left out of it, a\nguest of the workspace keeps no role above editor; the answer says how many users\nwere left out, not who.\n\nA user runs one import at a time, and the server as many as its setting\n`max_concurrent_imports` (2 unless set). Over either it is 429 with the reason\n`import_running` or `server_imports_busy`; the upload stays open, to be named again.\n\nOptional `format` selects `\"fvoci\"` (default, `.fvoci`/`.zip`), `\"trello\"`\n(`.json`), `\"notion\"` or `\"confluence\"` (`.zip`), `\"ics\"` (`.ics`), `\"todoist\"`,\n`\"ticktick\"` and `\"mstodo\"` (`.csv`/`.json`), `\"jira\"`, `\"linear\"` or `\"asana\"`\n(`.csv`/`.json`), `\"github\"` (`.json`), or one of notes (`\"evernote\"`, `\"keep\"`,\n`\"bear\"`, `\"applenotes\"`, `\"logseq\"`, `\"roam\"`), whose notes become the pages of one\nwiki, grouped as `grouping` says; `\"dayone\"` is 403 here: a Day One export\ngoes into a diary of the user's own space by `importDiaryDayOne`. External formats\ncommit all boards, wikis, blocks, and bundled local files atomically: any validation,\nlimit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with\ncounts, newly created container identifiers, native `membersLeftOut`, and bounded\n`skipped` / `warnings`.\n\nOptional `boardId` adds the cards of an `ics`, `todoist`, `ticktick` or `mstodo` file\nto that board of the workspace instead of making a new one: 400 with any other\n`format`, refused as a write of cards is for a user who may not manage the board's\ncards, and 404 for a container that is no board of the workspace. The board gains the\nproperties and options its new cards need only from a user who may manage its\nproperties; for another, the values that have none are left out and said in\n`warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.",
         "operationId": "importArchive",
         "parameters": [
           {
@@ -38015,6 +38706,15 @@
             "in": "path",
             "name": "workspaceId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -39038,6 +39738,68 @@
         "x-fvoci-api-token": "read"
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/ai-autofill": {
+      "post": {
+        "description": "Generates bounded values for one writable `text` or `multiSelect` property across 1..=20\ncards on `boardId` using each card's body and recent comments, then commits updated values\natomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,\ntemplates, and non-board containers (404), and reuses the organization's AI key and limits.\nA request given up (its connection closed) before the commit begins writes nothing and\nbegins no further card; a commit that has begun is completed.",
+        "operationId": "aiAutofillBoard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardAiAutofillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardAiAutofillResult"
+                }
+              }
+            },
+            "description": "Per-card autofill statuses and atomically written property values."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Autofill a writable text or multi-select board property with AI",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/automations": {
       "get": {
         "description": "The rules of the board, in the order they run (the oldest first), each with its\nowner (`ownerId`), whose rights it runs with, and why it does not run while it is\non (`paused`). For the board's admins (403 for anybody else who sees it); a board of\nthe user's own space has none, and is not there (404).",
@@ -39640,6 +40402,374 @@
           "cards"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates": {
+      "get": {
+        "description": "Returns every card template defined on `boardId`, default template first then oldest\nfirst. Available to board viewers and above. Non-board containers (wikis, diaries,\ncourses, trips) and board templates answer 404.",
+        "operationId": "listBoardCardTemplates",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BoardCardTemplate"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The board's card templates."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List database card templates of a board",
+        "tags": [
+          "cards"
+        ]
+      },
+      "post": {
+        "description": "Creates a reusable card template with pre-filled `titlePattern` (`{{date}}`, `{{week}}`),\n`defaultProperties`, Markdown body (`<= 64 KiB`), optional default flag, and optional\nrecurring schedule (`daily`, `weekly`, `monthly` with IANA time zone). At most 30\ntemplates per board. For board editors and admins (`ManageProperties`).",
+        "operationId": "createBoardCardTemplate",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBoardCardTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardCardTemplate"
+                }
+              }
+            },
+            "description": "The created card template."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Create a database card template on a board",
+        "tags": [
+          "cards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}": {
+      "delete": {
+        "description": "Permanently removes `templateId` from `boardId`. Existing cards previously created\nfrom the template are unaffected. For board editors and admins (`ManageProperties`).",
+        "operationId": "deleteBoardCardTemplate",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board card template. 404 for one of another board.",
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The card template is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a database card template from a board",
+        "tags": [
+          "cards"
+        ]
+      },
+      "get": {
+        "description": "Reads a single card template by identifier on `boardId`. Available to board viewers\nand above; returns 404 if the template belongs to another board or does not exist.",
+        "operationId": "getBoardCardTemplate",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board card template. 404 for one of another board.",
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardCardTemplate"
+                }
+              }
+            },
+            "description": "The card template."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Get one database card template of a board",
+        "tags": [
+          "cards"
+        ]
+      },
+      "patch": {
+        "description": "Applies a partial patch to `templateId` on `boardId`. Setting `isDefault: true` clears\nany previous default template on the board atomically. Setting `recurrence: null`\ndisables recurring auto-creation. For board editors and admins (`ManageProperties`).",
+        "operationId": "updateBoardCardTemplate",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board card template. 404 for one of another board.",
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardCardTemplatePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardCardTemplate"
+                }
+              }
+            },
+            "description": "The updated card template."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Update a database card template on a board",
+        "tags": [
+          "cards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}/instantiate": {
+      "post": {
+        "description": "Atomically creates a new card on `boardId` from `templateId`, substituting\n`{{date}}` / `{{week}}` in `titlePattern`, merging `defaultProperties` with any\nrequest overrides, parsing `bodyMarkdown`, allocating the board's next card number\n(`cardKey`), syncing two-way relations, and running board automations. For board\neditors and admins (`ManageCards`).",
+        "operationId": "instantiateBoardCardTemplate",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board card template. 404 for one of another board.",
+            "in": "path",
+            "name": "templateId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstantiateCardTemplateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Card"
+                }
+              }
+            },
+            "description": "The newly created card."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Instantiate a new card from a database card template",
+        "tags": [
+          "cards"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards": {
@@ -41160,7 +42290,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -41521,7 +42651,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -46126,7 +47256,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -46234,7 +47364,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -49129,7 +50259,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -49567,7 +50697,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -49681,7 +50811,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -49741,7 +50871,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -49812,7 +50942,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -51315,7 +52445,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -55616,7 +56746,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -55671,7 +56801,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -56719,7 +57849,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -57929,7 +59059,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -57979,7 +59109,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -58093,7 +59223,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -58173,7 +59303,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -58241,7 +59371,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -58312,7 +59442,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -59296,7 +60426,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -59349,7 +60479,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, and the months an import of notes groups its pages by, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,

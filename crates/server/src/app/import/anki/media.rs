@@ -9,7 +9,7 @@ use fvoci_model::CleanFilename;
 use super::AnkiDeck;
 use crate::app::files::stored_extension;
 use crate::app::import::bundle::{BundleEntry, SafeBundle};
-use crate::app::import::staged::StagedFile;
+use crate::app::import::staged::{FileSource, StagedFile};
 use crate::app::import::summary::ImportWarningCode;
 use crate::error::AppError;
 
@@ -86,7 +86,7 @@ pub(super) fn stage_media(
                         stored_extension(name)
                     ),
                     original_name: name.clone(),
-                    entry: (*entry).clone(),
+                    source: FileSource::Entry((*entry).clone()),
                 });
                 true
             })

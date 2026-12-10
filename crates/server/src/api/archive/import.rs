@@ -2,17 +2,18 @@
 //! `POST /w/{workspaceId}/archive/import`.
 
 use axum::body::Bytes;
+use axum::http::HeaderMap;
 use fvoci_model::{ContainerKind, Problem, UploadPurpose};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::api::contract::params::WorkspaceId;
+use crate::api::contract::params::{DeviceTimeZone, WorkspaceId};
 use crate::api::contract::tag;
 use crate::api::workspace::{InContainer, InWorkspace};
-use crate::api::{ApiResult, decode_object, json_response};
-use crate::app::{App, ImportFormat, ImportSummary};
+use crate::api::{ApiResult, decode_object, device, json_response};
+use crate::app::{App, ImportFormat, ImportSummary, NoteGrouping, NoteImport};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -27,14 +28,22 @@ struct ImportRequest {
     /// default when omitted), `trello` (Trello board `.json`), `notion` (Notion Markdown
     /// & CSV `.zip`), `obsidian` (Obsidian vault `.zip`), `confluence` (Confluence space
     /// `.zip`), `ics` (iCalendar `.ics`), `todoist`, `ticktick` or `mstodo` (task export
-    /// `.csv` or `.json`), or an issue tracker's export: `jira`, `linear`, `asana`
-    /// (`.csv`/`.json`), `github` (`.json`).
+    /// `.csv` or `.json`), an issue tracker's export: `jira`, `linear`, `asana`
+    /// (`.csv`/`.json`), `github` (`.json`), or notes: `evernote` (`.enex`), `keep` (Google
+    /// Takeout `.zip`), `bear` (`.bear2bk`/`.textpack`/`.zip`), `applenotes` (`.zip`),
+    /// `logseq` (`.zip`) or `roam` (`.json`/`.zip`).
     #[serde(default)]
     format: ImportFormat,
     /// A board of the workspace to add the cards of an `ics`, `todoist`, `ticktick` or
     /// `mstodo` file to, instead of making a new board.
     #[serde(default)]
     board_id: Option<String>,
+    /// How the pages of notes are grouped: `none` (default) or `month`, under the year
+    /// and month each note was made in the importer's time zone (that of their settings,
+    /// or where those say `auto` the device's, `X-Fvoci-Time-Zone`, else UTC). Ignored
+    /// for formats other than notes.
+    #[serde(default)]
+    grouping: NoteGrouping,
 }
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -91,7 +100,9 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
 /// (`.json`), `"notion"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
 /// `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
-/// (`.csv`/`.json`), or `"github"` (`.json`); `"dayone"` is 403 here: a Day One export
+/// (`.csv`/`.json`), `"github"` (`.json`), or one of notes (`"evernote"`, `"keep"`,
+/// `"bear"`, `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one
+/// wiki, grouped as `grouping` says; `"dayone"` is 403 here: a Day One export
 /// goes into a diary of the user's own space by `importDiaryDayOne`. External formats
 /// commit all boards, wikis, blocks, and bundled local files atomically: any validation,
 /// limit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with
@@ -110,7 +121,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     path = "/w/{workspaceId}/archive/import",
     operation_id = "importArchive",
     tag = tag::ARCHIVES,
-    params(WorkspaceId),
+    params(WorkspaceId, DeviceTimeZone),
     request_body = ImportRequest,
     responses(
         (
@@ -126,7 +137,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         ),
     ),
 )]
-async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
+async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
@@ -134,6 +145,7 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
         upload_id,
         format,
         board_id,
+        grouping,
     } = decode_object(&body)?;
     if format == ImportFormat::Dayone {
         return Err(AppError::forbidden(
@@ -161,17 +173,24 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
             return Err(AppError::not_found("board"));
         }
     }
-    import_onto(ws, &upload_id, format, target_board).await
+    let notes = NoteImport {
+        grouping,
+        file_name: None,
+        device: device(&headers),
+    };
+    import_onto(ws, &upload_id, format, target_board, notes).await
 }
 
-/// Imports the upload `upload_id` of the caller, of `format`, into the workspace of `ws`,
-/// as `importArchive` does, and answers with what it made.
+/// Imports the upload `upload_id` of the caller, of `format` (its notes laid out as
+/// `notes` asks), into the workspace of `ws`, as `importArchive` does, and answers with
+/// what it made.
 pub(super) async fn import_uploaded(
     ws: InWorkspace,
     upload_id: &str,
     format: ImportFormat,
+    notes: NoteImport,
 ) -> ApiResult {
-    import_onto(ws, upload_id, format, None).await
+    import_onto(ws, upload_id, format, None, notes).await
 }
 
 /// Imports the upload `upload_id` as [`import_uploaded`] does, its cards onto the board
@@ -181,6 +200,7 @@ async fn import_onto(
     upload_id: &str,
     format: ImportFormat,
     target_board: Option<String>,
+    notes: NoteImport,
 ) -> ApiResult {
     let user_id = ws.caller.user_id.clone();
     // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
@@ -209,8 +229,14 @@ async fn import_onto(
         .app
         .spawn_tracked(async move {
             let _slot = slot;
-            app.import_upload_with_target(&upload, &archive_path, format, target_board.as_deref())
-                .await
+            app.import_upload_grouped(
+                &upload,
+                &archive_path,
+                format,
+                notes,
+                target_board.as_deref(),
+            )
+            .await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?
