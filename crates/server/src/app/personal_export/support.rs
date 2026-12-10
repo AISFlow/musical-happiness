@@ -1,26 +1,61 @@
 //! Per-user sliding-window rate limiter and UTF-8 NFC archive filename helper for PIPA
-//! Article 35 self-service portable data exports.
+//! Article 35 self-service portable data exports, and what a test sets of a run.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+#[cfg(feature = "test-util")]
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "test-util")]
+use fvoci_model::BlockType;
 use fvoci_model::CleanFilename;
+#[cfg(feature = "test-util")]
+use tokio::sync::Notify;
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::pages::EXPORT_RUN_TIME;
+#[cfg(feature = "test-util")]
+use crate::app::App;
 use crate::error::{AppError, Reason};
 
 /// Maximum UTF-8 byte length of a cleaned path segment before `" (n)"` and `".md"`.
 const MAX_SEGMENT_BYTES: usize = 120;
 
-/// Maximum self-service portable exports per user within [`EXPORT_RATE_WINDOW`].
+/// Maximum self-service portable exports of the whole archive per user within
+/// [`EXPORT_RATE_WINDOW`].
 const MAX_EXPORTS_PER_WINDOW: u32 = 5;
+
+/// Maximum parts of the archive (one a workspace) per user within
+/// [`EXPORT_RATE_WINDOW`], counted apart from the whole archive: a member of more
+/// workspaces than [`MAX_EXPORTS_PER_WINDOW`] downloads every part within the window.
+const MAX_PARTS_PER_WINDOW: u32 = 30;
 
 /// Sliding window for per-user portable export rate limiting (1 hour).
 const EXPORT_RATE_WINDOW: Duration = Duration::from_hours(1);
 
-/// Maximum distinct user entries tracked in [`PersonalExportLimiter`].
+/// Maximum entries (a user's count of one [`ExportKind`]) tracked in
+/// [`PersonalExportLimiter`].
 const MAX_TRACKED_USERS: usize = 50_000;
+
+/// What a run of the member's own download writes, which the limiter counts apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::app) enum ExportKind {
+    /// The whole archive: [`MAX_EXPORTS_PER_WINDOW`] an hour.
+    Whole,
+    /// The part of one workspace: [`MAX_PARTS_PER_WINDOW`] an hour.
+    Part,
+}
+
+impl ExportKind {
+    /// How many of this kind a user may take within [`EXPORT_RATE_WINDOW`].
+    const fn allowed(self) -> u32 {
+        match self {
+            Self::Whole => MAX_EXPORTS_PER_WINDOW,
+            Self::Part => MAX_PARTS_PER_WINDOW,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct UserExportCount {
@@ -28,34 +63,119 @@ struct UserExportCount {
     count: u32,
 }
 
+/// A user's count of one kind of export.
+type CountKey = (String, ExportKind);
+
 #[derive(Debug, Default)]
 struct LimiterState {
-    by_user: HashMap<String, UserExportCount>,
-    order: VecDeque<String>,
+    by_user: HashMap<CountKey, UserExportCount>,
+    order: VecDeque<CountKey>,
+}
+
+/// An export the limiter counted for a user: given back if its run fails for another
+/// reason than its time ([`PersonalExportLimiter::give_back`]).
+#[derive(Debug, Clone, Copy)]
+pub(in crate::app) struct Taken {
+    /// When the window it was counted in began.
+    since: Instant,
+    /// What it was counted as.
+    kind: ExportKind,
 }
 
 /// Per-user rate limiter for self-service PIPA Article 35 portable ZIP exports.
 #[derive(Debug, Default)]
 pub(in crate::app) struct PersonalExportLimiter {
     state: Mutex<LimiterState>,
+    /// What a test sets in place of [`EXPORT_RUN_TIME`]
+    /// (`App::set_personal_export_run_time`).
+    #[cfg(feature = "test-util")]
+    run_time: Mutex<Option<Duration>>,
+    /// Where a test pauses the next run ([`App::pause_personal_export`]).
+    #[cfg(feature = "test-util")]
+    pause: Mutex<Option<ExportPause>>,
+}
+
+/// A run paused before a read: of the blocks of `kind` of the container
+/// `container_id`, the `at`-th (from 1) of them; told when it gets there, and waiting to
+/// go on.
+#[cfg(feature = "test-util")]
+#[derive(Debug)]
+struct ExportPause {
+    container_id: String,
+    kind: BlockType,
+    at: usize,
+    /// How many of those reads were come to.
+    seen: usize,
+    waiting: Arc<Notify>,
+    go: Arc<Notify>,
 }
 
 impl PersonalExportLimiter {
-    /// Admits one export for `user_id` or returns `429 personal_export_rate_limited`.
-    pub(in crate::app) fn take(&self, user_id: &str) -> Result<(), AppError> {
+    /// How long a run of the download may take: [`EXPORT_RUN_TIME`], or what a test set.
+    pub(in crate::app) fn run_time(&self) -> Duration {
+        #[cfg(feature = "test-util")]
+        if let Some(time) = *self
+            .run_time
+            .lock()
+            .expect("the export run time is not poisoned")
+        {
+            return time;
+        }
+        EXPORT_RUN_TIME
+    }
+
+    /// Before a read of the blocks of `kind` of the container `container_id`: waits there
+    /// if a test paused the run at it.
+    #[cfg(feature = "test-util")]
+    pub(in crate::app) async fn before_read(&self, container_id: &str, kind: BlockType) {
+        let paused = {
+            let mut pause = self.pause.lock().expect("the export pause is not poisoned");
+            let here = pause.as_mut().is_some_and(|pause| {
+                let read = pause.container_id == container_id && pause.kind == kind;
+                if read {
+                    pause.seen += 1;
+                }
+                read && pause.seen == pause.at
+            });
+            if here { pause.take() } else { None }
+        };
+        if let Some(pause) = paused {
+            pause.waiting.notify_one();
+            pause.go.notified().await;
+        }
+    }
+
+    /// Gives back the export `taken` for `user_id`, of a run that failed for another
+    /// reason than its time (its session ended, the workspace is not the caller's, the
+    /// server failed): it is not counted against them. A run given up at its time is
+    /// not given back, as it held one of the server's export slots all that time.
+    /// Nothing if the window it was counted in is over.
+    pub(in crate::app) fn give_back(&self, user_id: &str, taken: Taken) {
+        let mut guard = self.state.lock().expect("personal export limiter poisoned");
+        if let Some(entry) = guard.by_user.get_mut(&(user_id.to_owned(), taken.kind))
+            && entry.since == taken.since
+        {
+            entry.count = entry.count.saturating_sub(1);
+        }
+    }
+
+    /// Admits one export of `kind` for `user_id` or returns `429
+    /// personal_export_rate_limited`: the whole archive and its parts are counted apart.
+    pub(in crate::app) fn take(&self, user_id: &str, kind: ExportKind) -> Result<Taken, AppError> {
         let now = Instant::now();
         let mut guard = self.state.lock().expect("personal export limiter poisoned");
         let LimiterState { by_user, order } = &mut *guard;
-        if let Some(entry) = by_user.get_mut(user_id) {
+        let key = (user_id.to_owned(), kind);
+        if let Some(entry) = by_user.get_mut(&key) {
             let ends = entry.since + EXPORT_RATE_WINDOW;
             if ends <= now {
                 *entry = UserExportCount {
                     since: now,
                     count: 1,
                 };
-                return Ok(());
+                return Ok(Taken { since: now, kind });
             }
-            if entry.count >= MAX_EXPORTS_PER_WINDOW {
+            if entry.count >= kind.allowed() {
                 return Err(AppError::quota_reached(
                     "too many personal data export requests; try again later",
                     Reason::PersonalExportRateLimited,
@@ -63,7 +183,10 @@ impl PersonalExportLimiter {
                 ));
             }
             entry.count = entry.count.saturating_add(1);
-            return Ok(());
+            return Ok(Taken {
+                since: entry.since,
+                kind,
+            });
         }
         if by_user.len() >= MAX_TRACKED_USERS
             && let Some(oldest) = order.pop_front()
@@ -71,37 +194,96 @@ impl PersonalExportLimiter {
             by_user.remove(&oldest);
         }
         by_user.insert(
-            user_id.to_owned(),
+            key.clone(),
             UserExportCount {
                 since: now,
                 count: 1,
             },
         );
-        order.push_back(user_id.to_owned());
-        Ok(())
+        order.push_back(key);
+        Ok(Taken { since: now, kind })
+    }
+}
+
+#[cfg(feature = "test-util")]
+impl App {
+    /// Sets how long a run of the member's own download may take, in place of
+    /// [`EXPORT_RUN_TIME`]: for the tests of a run that is given up.
+    #[doc(hidden)]
+    pub fn set_personal_export_run_time(&self, time: Duration) {
+        *self
+            .personal_exports()
+            .run_time
+            .lock()
+            .expect("the export run time is not poisoned") = Some(time);
+    }
+
+    /// Pauses the next run of the member's own download before its `at`-th read (from
+    /// 1) of the blocks of `kind` of the container `container_id`, until the second is
+    /// notified; the first is notified when it gets there. For the tests of what changes
+    /// meanwhile.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pause_personal_export(
+        &self,
+        container_id: &str,
+        kind: BlockType,
+        at: usize,
+    ) -> (Arc<Notify>, Arc<Notify>) {
+        let (waiting, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *self
+            .personal_exports()
+            .pause
+            .lock()
+            .expect("the export pause is not poisoned") = Some(ExportPause {
+            container_id: container_id.to_owned(),
+            kind,
+            at,
+            seen: 0,
+            waiting: Arc::clone(&waiting),
+            go: Arc::clone(&go),
+        });
+        (waiting, go)
     }
 }
 
 /// Deduplicates cleaned UTF-8 NFC archive path segments within a directory.
 #[derive(Default)]
 pub(super) struct UniqueNames {
+    /// Every name given, in lower case: two names that differ in case alone are one.
     used: HashSet<String>,
+    /// For a name given more than once (in lower case), the number its next ` (n)` is
+    /// tried from: every number below it is given already, so a directory of many files
+    /// of one name looks at each number once, not at all of them for each file.
+    next: HashMap<String, u32>,
+    /// How many names were tried, for the test that counts them.
+    #[cfg(test)]
+    tried: u64,
 }
 
 impl UniqueNames {
     pub(super) fn claim(&mut self, raw: &str, fallback: &str) -> String {
         let base = clean_segment(raw, fallback);
         let key = base.to_lowercase();
-        if self.used.insert(key) {
+        #[cfg(test)]
+        {
+            self.tried += 1;
+        }
+        if self.used.insert(key.clone()) {
             return base;
         }
-        for n in 2_u32.. {
-            let candidate = format!("{base} ({n})");
+        let next = self.next.entry(key).or_insert(2);
+        loop {
+            let candidate = format!("{base} ({next})");
+            *next = next.saturating_add(1);
+            #[cfg(test)]
+            {
+                self.tried += 1;
+            }
             if self.used.insert(candidate.to_lowercase()) {
                 return candidate;
             }
         }
-        base
     }
 }
 
@@ -199,6 +381,35 @@ mod tests {
         assert!(
             is_portable_path(&format!("boards/{first}/{second}.md")),
             "deduplicated path portable"
+        );
+    }
+
+    #[test]
+    fn many_files_of_one_name_try_each_number_once() {
+        let mut names = UniqueNames::default();
+        let files = 4_000_u64;
+        for _ in 0..files {
+            names.claim("Daily", "untitled");
+        }
+        assert_eq!(
+            names.tried,
+            2 * files - 1,
+            "a name, then one number for each file after the first"
+        );
+        assert_eq!(names.claim("Daily", "untitled"), "Daily (4001)");
+    }
+
+    #[test]
+    fn a_title_that_reads_as_a_numbered_name_keeps_every_name_unique() {
+        let mut names = UniqueNames::default();
+        let given: Vec<String> = ["x", "x (2)", "X", "x", "x (2)", "x (3)"]
+            .into_iter()
+            .map(|title| names.claim(title, "untitled"))
+            .collect();
+        assert_eq!(
+            given,
+            ["x", "x (2)", "X (3)", "x (4)", "x (2) (2)", "x (3) (2)"],
+            "the names as the directory gives them, one by one"
         );
     }
 }

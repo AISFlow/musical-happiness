@@ -349,7 +349,12 @@ export class Workspace {
       into,
     );
   }
-  importDiaryDayOne(diaryId: string, file: File): Promise<ImportSummary | undefined> {
+  /** Imports a Day One export into a diary as a transfer; `signal` gives it up. */
+  importDiaryDayOne(
+    diaryId: string,
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<ImportSummary | undefined> {
     const workspace = this.info;
     if (!workspace || !this.backend.importDiaryDayOne) return Promise.resolve(undefined);
     return this.transfers.run(
@@ -360,6 +365,7 @@ export class Workspace {
         if (!this.backend.importDiaryDayOne) throw new Error('missing diary importer');
         return this.backend.importDiaryDayOne(workspace.id, diaryId, file, options);
       },
+      signal,
     );
   }
   deleteContainer(containerId: string): Promise<void> {

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import Problems from '../../../src/app/Problems.svelte';
 import KeptMark from '$lib/features/card/KeptMark.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/backend.ts';
 import { KeptSaves } from '$lib/state/kept-saves.svelte.ts';
 
@@ -42,6 +43,37 @@ describe('the problems told', () => {
     expect(told).toHaveTextContent(
       "Your organization's plan stores no file this large, or no more files.",
     );
+  });
+
+  it('tells an import refused for want of room as one to try again later, never why', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    render(Problems, { workspace });
+    const full = new BackendError(429, {
+      reason: 'server_imports_busy',
+      title: 'The server is busy importing',
+      detail: 'the server runs as many imports as it may; try again later',
+    });
+    workspace.report('import', full);
+    await tick();
+    const told = screen.getByTestId('problems');
+    expect(told).toHaveTextContent(m.import_problem_server_busy());
+    expect(told).not.toHaveTextContent(m.app_problem_upload_busy());
+    expect(told.textContent).not.toMatch(/server/i);
+  });
+
+  it('speaks of the reader’s own uploads on an import only when those are what it waits on', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    render(Problems, { workspace });
+    workspace.report('import', new BackendError(429, { reason: 'uploads_busy' }));
+    await tick();
+    const told = screen.getByTestId('problems');
+    expect(told).toHaveTextContent(m.problem_not_now());
+    expect(told).not.toHaveTextContent(m.app_problem_upload_busy());
+    workspace.report('import', new BackendError(429, { reason: 'too_many_uploads' }));
+    await tick();
+    expect(screen.getByTestId('problems')).toHaveTextContent(m.app_problem_upload_busy());
   });
 
   for (const [status, reason, said] of [

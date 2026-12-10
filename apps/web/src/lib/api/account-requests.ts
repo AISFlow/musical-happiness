@@ -281,9 +281,16 @@ export class AccountRequests {
     return this.#http.request<Schemas['PersonalDataPackage']>('/api/v1/users/me/personal-data');
   }
 
-  /** Streams the caller's PIPA Article 35 portable ZIP archive. */
-  async exportPersonalArchive(): Promise<Blob> {
-    const response = await this.#http.respond('/api/v1/users/me/personal-data/export');
+  /**
+   * Streams the caller's PIPA Article 35 portable ZIP archive, or its part of the
+   * workspace `workspaceId` alone.
+   */
+  async exportPersonalArchive(workspaceId?: string): Promise<Blob> {
+    const response = await this.#http.respond(
+      '/api/v1/users/me/personal-data/export',
+      {},
+      { query: { workspaceId } },
+    );
     return response.blob();
   }
 

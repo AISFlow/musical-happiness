@@ -9,6 +9,7 @@ use axum::response::IntoResponse as _;
 use fvoci_model::{
     AccountDeletion, AccountDeletionAsked, CleanFilename, DeleteAccountRequest, Problem,
 };
+use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -16,6 +17,7 @@ use super::auth::address_of;
 use super::contract::bodies::Binary;
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
+use super::query::QueryParams;
 use super::session::{AccountSession, RightsSession};
 use super::{ApiResult, decode_object, json_response, no_content};
 use crate::app::{App, download, utc_day};
@@ -170,19 +172,43 @@ async fn handle_cancel_account_deletion(
     Ok(no_content())
 }
 
+/// Which part of the personal data archive is asked for.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct PersonalExportPart {
+    /// The one workspace whose containers the archive holds, with the profile and the
+    /// caller's own study data of its organization: for an archive too large to write
+    /// whole. A workspace the session does not let the caller in is 404.
+    workspace_id: Option<String>,
+}
+
 /// Download own portable personal data archive (PIPA Article 35)
 ///
 /// Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
-/// bounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live
-/// wikis Markdown, personal time/study records JSON, and owner-only personal Diary
-/// Markdown entries). Requires recent password confirmation (`confirmPassword`) or a
-/// fresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with
-/// reason `personal_export_rate_limited`).
+/// bounded memory (`profile/personal-data.json`; of what the caller may read now, live:
+/// boards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule
+/// JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
+/// JSON; and owner-only personal Diary Markdown entries), of every workspace the
+/// session lets the caller in, or with `workspaceId` of that one alone: the parts, one
+/// a workspace, hold together what the whole archive holds. `manifest.json` lists under
+/// `partial` the folders of containers the caller stopped reading while they were
+/// written, which hold what was read of them. Requires recent password confirmation
+/// (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is
+/// rate-limited per user, the whole archive and its parts each by an hourly allowance of
+/// its own (429 with reason `personal_export_rate_limited`). A run that fails is not
+/// counted, but for one given up at its time. Whether the session still lets the
+/// caller in, and who may read each container, are asked again before each read: a
+/// session that ends, or that a workspace's organization no longer takes, stops the run
+/// (401). An archive that takes longer to write than an export may take is given up
+/// (503 with reason `personal_export_too_long`): its parts are to be asked for one at a
+/// time.
 #[utoipa::path(
     get,
     path = "/users/me/personal-data/export",
     operation_id = "exportMyPersonalData",
     tag = tag::USERS,
+    params(PersonalExportPart),
     responses(
         (
             status = 200,
@@ -201,14 +227,35 @@ async fn handle_cancel_account_deletion(
             content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds to wait before retrying.")),
         ),
+        (
+            status = 401,
+            description = "The session ended, or no longer opens a workspace, while the archive was written; nothing was sent.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 404,
+            description = "The workspace of the part asked for is not one the session lets the caller in.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 503,
+            description = "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time.",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
     ),
 )]
 async fn handle_export_my_personal_data(
     State(app): State<App>,
     RightsSession(session): RightsSession,
+    QueryParams(part): QueryParams<PersonalExportPart>,
     connection: Option<Extension<ConnectInfo<Connection>>>,
 ) -> ApiResult {
-    let (archive, slot) = app.export_my_personal_data(&session).await?;
+    let (archive, slot) = app
+        .export_my_personal_data(&session, part.workspace_id.as_deref())
+        .await?;
     let name = format!("fvoci-my-data-{}.zip", utc_day(crate::auth::now_millis()));
     let filename = CleanFilename::parse(&name)
         .map_err(|e| AppError::internal(format_args!("invalid export filename: {e}")))?;

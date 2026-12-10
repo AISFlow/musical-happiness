@@ -26,6 +26,18 @@ pub struct TripRead {
     pub expenses: Vec<TripExpense>,
 }
 
+/// A trip but its notes, as one statement reads it: its settings, travelers, and
+/// expenses with their splits, all of one moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TripRecords {
+    /// The settings; the defaults if the trip has no row of them.
+    pub settings: TripSettings,
+    /// Travelers ordered by `(sortOrder, id)`.
+    pub travelers: Vec<TripTraveler>,
+    /// Expenses ordered by `(expenseDate, createdAt, id)`, with their splits.
+    pub expenses: Vec<TripExpense>,
+}
+
 /// A time column in milliseconds since the Unix epoch, as `Row::time` reads one.
 macro_rules! millis {
     ($column:literal) => {
@@ -124,9 +136,8 @@ pub(crate) fn notes_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, StoreEr
     Ok(sql)
 }
 
-/// Reads the trip `trip_id` whole ([`TripRead`]) in `scope`, which is to be one
-/// snapshot: its two statements see the same moment.
-async fn read_trip(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRead, StoreError> {
+/// Reads the trip `trip_id` but its notes ([`TripRecords`]) in `scope`: one statement.
+async fn read_records(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRecords, StoreError> {
     let sql = read_trip_sql(scope, trip_id)?;
     let row = scope
         .fetch_optional(sql)
@@ -139,6 +150,17 @@ async fn read_trip(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRead, Sto
         },
         value => part(value, "trip_settings")?,
     };
+    Ok(TripRecords {
+        settings,
+        travelers: part(row.json(1, "trip_travelers")?, "trip_travelers")?,
+        expenses: part(row.json(2, "trip_expenses")?, "trip_expenses")?,
+    })
+}
+
+/// Reads the trip `trip_id` whole ([`TripRead`]) in `scope`, which is to be one
+/// snapshot: its two statements see the same moment.
+async fn read_trip(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRead, StoreError> {
+    let records = read_records(scope, trip_id).await?;
     let sql = notes_sql(scope, trip_id)?;
     let mut notes = scope
         .fetch_all(sql)
@@ -148,10 +170,10 @@ async fn read_trip(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRead, Sto
         .collect::<Result<Vec<TripNote>, StoreError>>()?;
     notes.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
     Ok(TripRead {
-        settings,
-        travelers: part(row.json(1, "trip_travelers")?, "trip_travelers")?,
+        settings: records.settings,
+        travelers: records.travelers,
         notes,
-        expenses: part(row.json(2, "trip_expenses")?, "trip_expenses")?,
+        expenses: records.expenses,
     })
 }
 
@@ -165,6 +187,19 @@ impl Store {
     /// [`StoreError::Corrupt`] if a part cannot be read.
     pub async fn read_trip(&self, trip_id: &str) -> Result<TripRead, StoreError> {
         self.read_snapshot(async |snapshot| read_trip(snapshot.scope(), trip_id).await)
+            .await
+    }
+
+    /// Reads a trip but its notes in one statement: its settings, travelers, and
+    /// expenses with their splits as of one moment, without the notes' bodies (up to
+    /// 8 MiB each) that [`Store::read_trip`] holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if `trip_id` is not a live `Trip`, and
+    /// [`StoreError::Corrupt`] if a part cannot be read.
+    pub async fn read_trip_records(&self, trip_id: &str) -> Result<TripRecords, StoreError> {
+        self.with_conn(async |scope| read_records(scope, trip_id).await)
             .await
     }
 }

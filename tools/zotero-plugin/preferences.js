@@ -13,7 +13,7 @@
 
   const showError = (rt, err) => {
     rt.env.Zotero.logError(err);
-    setStatus(err instanceof Error ? err.message : String(err), true);
+    setStatus(rt.syncMod.problemText(rt.env, err), true);
   };
 
   const formatMsg = (rt, id, args) =>

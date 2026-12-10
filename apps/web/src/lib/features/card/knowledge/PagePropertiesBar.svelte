@@ -18,11 +18,13 @@
     type PageProperty,
     type PropertyKind,
   } from '$lib/state/knowledge-types.ts';
-  import { isBackendError } from '$lib/state/problems.ts';
+  import { problemLine } from '$lib/state/problem-line.ts';
   import { largeSaveRefused } from '$lib/state/refusal-lines.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
+
+  import { frontMatterRefusal } from './front-matter-refusal.ts';
 
   interface Props {
     workspace: Workspace;
@@ -67,7 +69,7 @@
       })
       .catch((error: unknown) => {
         // Said, not shown empty: an empty bar saved would write the page's front matter away.
-        if (here) problem = m.knowledge_not_read({ detail: detailOf(error) });
+        if (here) problem = problemLine(error, m.knowledge_not_read);
       });
     return () => {
       here = false;
@@ -90,10 +92,6 @@
   const fieldLook =
     'max-w-full min-w-0 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm';
   const fieldClass = `h-8 ${fieldLook}`;
-
-  function detailOf(error: unknown): string {
-    return isBackendError(error) ? error.message : String(error);
-  }
 
   function shown(property: PageProperty): string {
     if (property.type === 'checkbox') {
@@ -164,18 +162,22 @@
     }
     saving = true;
     problem = '';
+    const sent: PageFrontmatter = {
+      aliases: front.aliases.filter((name) => name !== ''),
+      tags: front.tags.filter((tag) => tag !== ''),
+      properties: front.properties,
+    };
     try {
-      const run = (): Promise<PageFrontmatter> =>
-        knowledge.putProperties(wikiId, pageId, {
-          aliases: front.aliases.filter((name) => name !== ''),
-          tags: front.tags.filter((tag) => tag !== ''),
-          properties: front.properties,
-        });
+      const run = (): Promise<PageFrontmatter> => knowledge.putProperties(wikiId, pageId, sent);
       kept = await (container ? container.writeJoined(run) : run());
       editing = false;
     } catch (error) {
       // A large save the server did not read is told plainly; the form stays, as written.
-      problem = largeSaveRefused(error) ?? m.knowledge_not_saved({ detail: detailOf(error) });
+      // A rule the reader broke is named, for them to put right; anything else is said plainly.
+      problem =
+        largeSaveRefused(error) ??
+        frontMatterRefusal(error, sent) ??
+        problemLine(error, m.knowledge_not_saved);
     } finally {
       saving = false;
     }

@@ -411,6 +411,8 @@ reasons! {
     SystemOrganization => "system_organization", "The instance organization cannot be deleted";
     /// The user has requested too many self-service portable data exports recently.
     PersonalExportRateLimited => "personal_export_rate_limited", "Too many personal data exports";
+    /// The member's own download took longer to write than an export may take.
+    PersonalExportTooLong => "personal_export_too_long", "The personal data export took too long";
     /// The session has not shown its password or a passkey recently enough for what it
     /// asks.
     StepUpRequired => "step_up_required", "Step-up required";
