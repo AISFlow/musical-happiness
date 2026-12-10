@@ -1,6 +1,6 @@
-//! The budget: what a reservation that would pass it does, and where its memory is read.
+//! The budget: what a reservation that would pass it does. Where its memory is read is
+//! the kernel's files' (`kernel::tests`).
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -43,57 +43,4 @@ async fn a_child_that_would_pass_the_budget_waits_for_room_and_one_past_it_never
         .reserve(u64::MAX, Instant::now())
         .await
         .expect("no budget admits every child");
-}
-
-/// A directory of the test's own, removed when dropped.
-struct Tree(PathBuf);
-
-impl Tree {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "fvoci-confine-cgroup-{}-{:?}",
-            std::process::id(),
-            Instant::now()
-        ));
-        std::fs::create_dir_all(&path).expect("a directory");
-        Self(path)
-    }
-
-    fn limit(&self, cgroup: &str, value: &str) {
-        let dir = self.0.join(cgroup);
-        std::fs::create_dir_all(&dir).expect("a cgroup");
-        std::fs::write(dir.join("memory.max"), format!("{value}\n")).expect("its memory.max");
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        // A directory left behind is the temporary directory's to clear.
-        drop(std::fs::remove_dir_all(&self.0));
-    }
-}
-
-#[test]
-fn the_memory_of_a_cgroup_is_the_least_set_on_its_way_to_the_root() {
-    let tree = Tree::new();
-    tree.limit("system.slice", "max");
-    tree.limit("system.slice/fvoci.scope", "2147483648");
-    tree.limit("system.slice/fvoci.scope/server", "4294967296");
-    let read = |membership: &str| cgroup_memory_max(membership, &tree.0);
-    assert_eq!(
-        read("0::/system.slice/fvoci.scope/server\n"),
-        Some(2 * GIB),
-        "the scope above the server's sets less"
-    );
-    assert_eq!(read("0::/system.slice\n"), None, "max is no limit");
-    assert_eq!(read("0::/elsewhere\n"), None, "no file is no limit");
-    assert_eq!(read("4:memory:/docker/x\n"), None, "cgroup v1 is not read");
-    // A container with a namespace of its own sees its cgroup at the root.
-    tree.limit("", "805306368");
-    assert_eq!(read("0::/\n"), Some(768 * MIB));
-    assert_eq!(
-        read("0::/../../outside\n"),
-        Some(768 * MIB),
-        "a path above the namespace's root is read at the root"
-    );
 }

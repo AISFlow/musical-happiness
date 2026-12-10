@@ -45,7 +45,12 @@ use super::Layer;
 ///   and a filter of system calls, the thread the parents start their children on, and
 ///   the memory the parents' children take together. The readers of PDFs and of Anki
 ///   decks use it; it names no reader, and the server asks the readers for what it
-///   needs of it.
+///   needs of it. It names no file: those of the kernel it needs it asks of
+///   **`kernel_files`**.
+/// * **`kernel_files`** is the one module of confine that reads or writes a file
+///   (`fvoci_confine::kernel`): the child's `/proc/self/oom_score_adj`, the server's
+///   `/proc/self/cgroup` and the `memory.max` of its cgroups up to `/sys/fs/cgroup`,
+///   and `/proc/self/exe`. Only confine asks it.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
@@ -294,30 +299,23 @@ pub(crate) const LAYERS: &[Layer] = &[
     Layer {
         name: "confine",
         owns: &["fvoci_confine"],
-        may_use: &[],
+        may_use: &["kernel_files"],
         handles: &[],
         // A child sets its own limits (`libc`, `rustix`), its ids, its score for the
-        // out-of-memory killer, Landlock and a filter of system calls; the parents name
-        // the server's own executable, start their children on a thread of its own, on a
-        // runtime of one thread, and reserve each child's memory from a budget. No socket
-        // or database, and no file but the kernel's own: the child's
-        // `/proc/self/oom_score_adj`, and the server's cgroup and its `memory.max`.
+        // out-of-memory killer, Landlock and a filter of system calls; the parents start
+        // their children on a thread of its own, on a runtime of one thread, and reserve
+        // each child's memory from a budget. No socket, database or file: the kernel's
+        // files it needs are `kernel_files`'.
         unlayered: Some(&[
-            "std::env::current_exe",
             "std::error::Error",
             "std::fmt",
-            // The kernel's files alone: `/proc/self/oom_score_adj`, `/proc/self/cgroup`
-            // and the `memory.max` of the cgroups on its way to the root.
-            "std::fs::read_to_string",
-            "std::fs::write",
             "std::io",
             "std::num::NonZeroU32",
             "std::num::NonZeroU64",
             "std::os::unix::process::ExitStatusExt",
             "std::os::unix::process::parent_id",
             "std::panic::resume_unwind",
-            "std::path::Component",
-            "std::path::Path",
+            // What `this_executable` returns; the path is `kernel_files`'.
             "std::path::PathBuf",
             "std::process::ExitStatus",
             "std::process::id",
@@ -346,6 +344,24 @@ pub(crate) const LAYERS: &[Layer] = &[
             "tokio::task::JoinHandle",
             "tokio::time::timeout_at",
             "tracing",
+        ]),
+    },
+    Layer {
+        name: "kernel_files",
+        owns: &["fvoci_confine::kernel"],
+        may_use: &[],
+        handles: &[],
+        // The only code of confine that reads or writes a file, and only these two
+        // calls: no `File`, directory or other call of `std::fs`. Its places are the
+        // module's constants, and the cgroups' paths it builds from `/sys/fs/cgroup`
+        // and the plain names the kernel gave.
+        unlayered: Some(&[
+            "std::env::current_exe",
+            "std::fs::read_to_string",
+            "std::fs::write",
+            "std::io",
+            "std::path::Path",
+            "std::path::PathBuf",
         ]),
     },
     Layer {

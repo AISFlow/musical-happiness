@@ -37,6 +37,7 @@ compile_error!("fvoci-confine holds a child with the process limits of Unix");
 
 mod confinement;
 mod death;
+mod kernel;
 mod memory;
 mod rlimit;
 #[cfg(target_os = "linux")]
@@ -47,7 +48,7 @@ mod steps;
 use std::fmt;
 use std::io;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub use confinement::Confinement;
 pub use death::Death;
@@ -206,9 +207,5 @@ fn confining(error: io::Error) -> Failure {
 ///
 /// Returns why the path of the running executable is not known.
 pub fn this_executable() -> io::Result<PathBuf> {
-    let running = Path::new("/proc/self/exe");
-    if cfg!(target_os = "linux") && running.exists() {
-        return Ok(running.to_owned());
-    }
-    std::env::current_exe()
+    kernel::this_executable()
 }

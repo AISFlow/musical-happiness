@@ -71,12 +71,7 @@ pub const OOM_SCORE_ADJ: i32 = 1000;
 /// Fails if the file cannot be written or read, or holds another score after.
 #[cfg(target_os = "linux")]
 pub(crate) fn first_to_be_killed() -> io::Result<Option<i32>> {
-    let path = "/proc/self/oom_score_adj";
-    std::fs::write(path, OOM_SCORE_ADJ.to_string())?;
-    let held: i32 = std::fs::read_to_string(path)?
-        .trim()
-        .parse()
-        .map_err(io::Error::other)?;
+    let held = crate::kernel::set_oom_score_adj(OOM_SCORE_ADJ)?;
     if held != OOM_SCORE_ADJ {
         return Err(io::Error::other(format!(
             "the score is {held}, not {OOM_SCORE_ADJ}"
