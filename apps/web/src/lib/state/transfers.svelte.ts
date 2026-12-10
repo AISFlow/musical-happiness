@@ -25,7 +25,7 @@ import type { ProblemAction } from './workspace.svelte.ts';
 export type UploadFailure =
   /** Larger than the server takes (413; `limit` says how large it may be). */
   | 'too-large'
-  /** The server takes no file of this name (400). */
+  /** The server takes no file of this name (400 naming the `Upload-Metadata` header). */
   | 'refused'
   /** No answer: the connection dropped. */
   | 'network'
@@ -33,7 +33,7 @@ export type UploadFailure =
   | 'forbidden'
   /** The reader has as many uploads open as one may (429 `too_many_uploads`). */
   | 'busy'
-  /** The uploads open hold all the room the server keeps for them (429). */
+  /** Not now: the server had no room for it (429, but for the reader's own uploads). */
   | 'room'
   /** The organization's logical storage quota is full (507 `storage_full`). */
   | 'storage-full'
@@ -137,7 +137,13 @@ export function failureOf(error: unknown): { failure: UploadFailure; limit?: num
     case 0:
       return { failure: 'network' };
     case 400:
-      return { failure: 'refused' };
+      // Only the name is the reader's to change: a refusal of anything else, a stalled
+      // part, say, is a failure on the way.
+      return {
+        failure: error.errors.some((one) => one.header === 'Upload-Metadata')
+          ? 'refused'
+          : 'failed',
+      };
     case 403:
       return { failure: error.reason === 'plan_limit' ? 'plan' : 'forbidden' };
     case 404:
@@ -149,10 +155,7 @@ export function failureOf(error: unknown): { failure: UploadFailure; limit?: num
           ? { failure: 'too-large', limit: error.limit }
           : { failure: 'too-large' };
     case 429:
-      return {
-        failure:
-          error.reason === 'too_many_uploads' || error.reason === 'uploads_busy' ? 'busy' : 'room',
-      };
+      return { failure: error.reason === 'too_many_uploads' ? 'busy' : 'room' };
     case 507:
       return { failure: 'storage-full' };
     default:
@@ -197,22 +200,29 @@ export class Transfers {
    * Runs an export or an import that the reader can watch. A failed one is
    * told as a problem, and goes; one given up is told nothing. The same thing
    * (`key`) is not moved twice at once: asked again meanwhile, nothing more is done.
+   * `signal` gives it up as the shell's own stop does (a dialog the reader closed).
    */
   async run<T>(
     kind: 'export' | 'import',
     key: string,
     name: string,
     run: (options: TransferOptions) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T | undefined> {
-    if ([...this.#keys.values()].includes(key)) return undefined;
+    if (signal?.aborted || [...this.#keys.values()].includes(key)) return undefined;
     const id = this.#begin({ kind, name, total: 0 });
     this.#keys.set(id, key);
+    const giveUp = () => {
+      this.dismiss(id);
+    };
+    signal?.addEventListener('abort', giveUp, { once: true });
     try {
       return await this.#send(id, run, (error) => {
         this.dismiss(id);
         this.#shell.report(kind, error);
       });
     } finally {
+      signal?.removeEventListener('abort', giveUp);
       this.#keys.delete(id);
     }
   }
