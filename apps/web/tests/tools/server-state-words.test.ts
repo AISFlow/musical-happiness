@@ -24,7 +24,7 @@ const OPERATOR_PREFIX = 'operator_';
 /** What tells the server's state, and what it tells. */
 const SERVER_STATE: readonly (readonly [pattern: RegExp, tells: string])[] = [
   // The names of the server's settings: the operator's to set, in the operator's docs.
-  [/FVOCI_/, 'a setting of the server'],
+  [/FVOCI_|not configured|설정되어 있지 않/i, 'a setting of the server'],
   // The server's own keys and caps, as the reason content was refused or cut.
   [/서버의 키|server's key/i, "the server's key"],
   [/서버 ?상한|안전 한도|server size limit|safe(?:ty)? (?:import )?limits/i, "the server's cap"],
