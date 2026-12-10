@@ -145,7 +145,7 @@ describe('BoardAiAutofillDialog', () => {
     const many = Array.from({ length: AI_AUTOFILL_OFFERED_OPTIONS_MAX + 1 }, (_, n) => ({
       id: `many-${n}`,
       label: `옵션 ${n}`,
-      color: 'gray',
+      color: 'gray' as const,
     }));
     const current = board.board;
     if (!current) throw new Error('the board');
