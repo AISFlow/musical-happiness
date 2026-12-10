@@ -371,10 +371,14 @@ export class EntryStore {
     } catch (error) {
       if (this.entry?.id !== entry.id) return;
       this.unsaved = true;
-      // A large text the server did not read stays here, kept until "Save again" sends it.
-      const kept = this.host.workspace.keptSaves;
-      if (keepsWhatWasWritten(error)) kept.keep(`diary:${entry.id}`, () => this.#flush());
-      else kept.saved(`diary:${entry.id}`);
+      // A large text the server did not read stays here, kept until "Save again"
+      // sends it, while the day still has this entry and the text.
+      const [kept, key] = [this.host.workspace.keptSaves, `diary:${entry.id}`];
+      if (!keepsWhatWasWritten(error)) kept.saved(key);
+      else {
+        const there = (): boolean => this.entry?.id === entry.id && this.draft !== null;
+        kept.keep(key, () => this.#flush(), there);
+      }
       this.host.workspace.report('save', error);
       void this.#notes.send();
     } finally {

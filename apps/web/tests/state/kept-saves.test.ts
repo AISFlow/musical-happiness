@@ -33,6 +33,19 @@ describe('the saves kept unsaved', () => {
     expect(asks(page)).toBe(false);
   });
 
+  it('neither ask for nor send one whose card or day is gone', async () => {
+    const page = new EventTarget();
+    const kept = new KeptSaves(() => undefined, page);
+    let there = true;
+    const again = vi.fn(() => Promise.resolve());
+    kept.keep('a', again, () => there);
+    expect([asks(page), kept.asks]).toEqual([true, true]);
+    there = false;
+    expect([asks(page), kept.asks]).toEqual([false, false]);
+    await kept.saveAgain();
+    expect([again.mock.calls.length, kept.count]).toEqual([0, 0]);
+  });
+
   it('are each sent again, and one that fails is told', async () => {
     const report = vi.fn();
     const kept = new KeptSaves(report, new EventTarget());

@@ -8,10 +8,15 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { dateOfUtc } from '$lib/logic/dates.ts';
+import { monthDayOf } from '$lib/logic/diary-days.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import { setCardsProperty } from '$lib/state/board-bulk.ts';
+import { DiaryStore, firstDiary } from '$lib/state/diary.svelte.ts';
+// Loaded before a room is opened, as the page has it by then (`diary-notes.test.ts` too).
+import '$lib/state/memory/rooms.ts';
 
-import { boardOpened, settle, setup } from './support.ts';
+import { boardOpened, settle, setup, text } from './support.ts';
 
 const NOTE = 'note';
 const LONG = 'x'.repeat(70 * 1024);
@@ -148,5 +153,139 @@ describe('a large write kept unsaved', () => {
     await settle();
     expect([await stored(made, cardId), await stored(made, other.id)]).toEqual([LONG, LONG]);
     expect(workspace.keptSaves.count).toBe(0);
+  });
+});
+
+describe('a large write kept unsaved, and what came after it', () => {
+  it('is neither asked for nor sent once its card is gone', async () => {
+    const { board, backend, workspace, cardId } = await noted();
+    const patching = vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+    expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
+
+    await board.deleteCards([cardId]);
+    await settle();
+    expect(workspace.keptSaves.asks).toBe(false);
+    await workspace.keptSaves.saveAgain();
+    expect(workspace.keptSaves.count).toBe(0);
+    expect(patching).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives way to the same value set on several cards at once, stored', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+
+    await setCardsProperty(board, [cardId], NOTE, 'short');
+    await settle();
+    expect(board.card(cardId)?.fields.properties[NOTE]).toBe('short');
+    expect(workspace.keptSaves.count).toBe(0);
+    await workspace.keptSaves.saveAgain();
+    expect(await stored(made, cardId)).toBe('short');
+  });
+
+  it('is the later of two writes of a value, refused in either order', async () => {
+    const LATER = 'y'.repeat(70 * 1024);
+    for (const laterFirst of [false, true]) {
+      const made = await noted();
+      const { board, backend, workspace, cardId } = made;
+      const refusals: (() => void)[] = [];
+      const patching = vi.spyOn(backend, 'patchCard').mockImplementation(
+        () =>
+          new Promise((_, refuse) => {
+            refusals.push(() => {
+              refuse(BUSY());
+            });
+          }),
+      );
+      const earlier = board.setCardProperty(cardId, NOTE, LONG);
+      await settle();
+      const later = board.setCardProperty(cardId, NOTE, LATER);
+      await settle();
+      const [first, second] = laterFirst ? [refusals[1], refusals[0]] : refusals;
+      first?.();
+      await settle();
+      second?.();
+      await Promise.all([earlier, later]);
+      await settle();
+      expect(board.card(cardId)?.fields.properties[NOTE], `later first: ${laterFirst}`).toBe(LATER);
+
+      patching.mockRestore();
+      await workspace.keptSaves.saveAgain();
+      await settle();
+      expect(await stored(made, cardId), `later first: ${laterFirst}`).toBe(LATER);
+    }
+  });
+
+  it('goes with a later change of its card, which undoes as it was made', async () => {
+    const made = await noted();
+    const { board, backend, workspace, cardId } = made;
+    vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
+    await board.setCardProperty(cardId, NOTE, LONG);
+    await settle();
+    await board.setCardTitle(cardId, 'Named here');
+    await settle();
+
+    await workspace.undoLast();
+    await settle();
+    const card = (await backend.cards(board.boardId)).find((one) => one.id === cardId);
+    expect([card?.title, card?.fields.properties[NOTE]]).toEqual(['Long', LONG]);
+    expect(workspace.keptSaves.count).toBe(0);
+  });
+});
+
+/** The reader's own space open, its diary's page on today. */
+async function aDay() {
+  const made = setup();
+  const own = (await made.backend.workspaces()).find((space) => space.kind === 'personal');
+  if (!own) throw new Error('no own space');
+  await made.workspace.load(own.id);
+  const diary = await firstDiary(made.workspace);
+  if (!diary) throw new Error('no diary');
+  const store = new DiaryStore(made.workspace, diary.id);
+  const today = dateOfUtc(made.world.now());
+  await store.show(monthDayOf(today));
+  const entry = store.day(today);
+  entry.openBody();
+  entry.write(text('가'.repeat(40_000)));
+  await vi.waitFor(() => {
+    expect(entry.entry).toBeDefined();
+  });
+  return { ...made, diary, store, entry };
+}
+
+describe('a diary day’s large first text kept unsaved', () => {
+  it('is stored when saved again', async () => {
+    const { backend, workspace, store, entry } = await aDay();
+    const patching = vi.spyOn(backend.diary, 'patchEntry').mockRejectedValueOnce(BUSY());
+    entry.closeBody();
+    await vi.waitFor(() => {
+      expect(entry.unsaved).toBe(true);
+    });
+    expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
+
+    await workspace.keptSaves.saveAgain();
+    expect([entry.unsaved, entry.draft, workspace.keptSaves.count]).toEqual([false, null, 0]);
+    expect(patching).toHaveBeenCalledTimes(2);
+    store.close();
+  });
+
+  it('is neither asked for nor sent once the day has lost its entry', async () => {
+    const { backend, workspace, store, entry } = await aDay();
+    const patching = vi.spyOn(backend.diary, 'patchEntry').mockRejectedValueOnce(BUSY());
+    entry.closeBody();
+    await vi.waitFor(() => {
+      expect(entry.unsaved).toBe(true);
+    });
+    entry.lose();
+    expect(workspace.keptSaves.asks).toBe(false);
+    const sent = patching.mock.calls.length;
+    await workspace.keptSaves.saveAgain();
+    expect(workspace.keptSaves.count).toBe(0);
+    expect(patching.mock.calls.length).toBe(sent);
+    store.close();
   });
 });

@@ -250,11 +250,13 @@ async function sendAll(
   const refused = new Set<string>();
   let error: Error | undefined;
   answers.forEach((answer, at) => {
+    const batch = batches[at] ?? [];
     if (answer.status === 'fulfilled') {
+      // What it stored is the reader's later word over a value a card kept unsaved.
+      for (const write of batch) store.cardStored(write.cardId, write.patch);
       store.receiveCards(answer.value);
       return;
     }
-    const batch = batches[at] ?? [];
     // A large batch the server did not read for room or pace, after it was sent
     // again for a while: nothing was done, and it stays shown as written, each
     // card's write kept to save again as a card's own write is (`holdCard`). Its

@@ -262,6 +262,11 @@ export class BoardStore {
     return this.#runtime.cardWrites.hold(cardId, patch, reverse);
   }
 
+  /** A change of several cards stored `patch` on a card: what it names is no longer kept (`hold`). */
+  cardStored(cardId: string, patch: CardPropertiesPatch): void {
+    this.#runtime.cardWrites.stored(cardId, patch);
+  }
+
   /** Resolves once no write of one of `cardIds` alone is under way: what is read then is what it stored. */
   async settled(cardIds: Iterable<string>): Promise<void> {
     await Promise.all([...cardIds].map((cardId) => this.#runtime.cardWrites.settled(cardId)));
