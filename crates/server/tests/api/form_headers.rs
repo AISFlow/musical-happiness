@@ -1,12 +1,15 @@
 //! The bound on a form's header sections, on every operation that takes a multipart
 //! form: a part's header section that never ends, or a preamble, is refused with 400
-//! once it passes 16 KiB, rather than searched for its end for as long as it is sent.
+//! once it passes 16 KiB, rather than searched for its end for as long as it is sent,
+//! and a boundary longer than 70 bytes is refused with 400 before the body is read.
 
 use std::time::{Duration, Instant};
 
 use futures_util::stream;
 use reqwest::{Body, Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::trips::create_trip;
@@ -201,20 +204,116 @@ async fn a_file_passes_the_bound_byte_for_byte() {
     th.teardown().await;
 }
 
-/// `uploadFile` reads no more than eight fields, as the other forms.
+/// Sends `uploadFile` a form of `notes` text fields and the file, and answers with the
+/// answer.
+async fn upload_with_notes(th: &TestServer, board: &str, notes: usize) -> ApiResponse {
+    let mut form = reqwest::multipart::Form::new();
+    for at in 0..notes {
+        form = form.text(format!("note{at}"), "x");
+    }
+    form = form.part(
+        "file",
+        reqwest::multipart::Part::bytes(b"x".to_vec()).file_name("a.txt"),
+    );
+    Client::send(
+        th.client
+            .request(Method::POST, &format!("{TEST_WS}/containers/{board}/files"))
+            .multipart(form),
+    )
+    .await
+}
+
+/// `uploadFile` reads no more than eight fields, as the other forms: seven notes and the
+/// file are stored, eight notes and the file are refused.
 #[tokio::test]
 async fn an_upload_with_a_ninth_field_is_refused() {
     let th = Setup::native().start().await.init_basic().await;
     let board = th
         .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Open)
         .await;
-    let mut form = reqwest::multipart::Form::new();
-    for at in 0..9 {
-        form = form.text(format!("note{at}"), "x");
+    upload_with_notes(&th, &board.id, 7)
+        .await
+        .check_status(StatusCode::CREATED);
+    let response = upload_with_notes(&th, &board.id, 8).await;
+    response.check_status(StatusCode::BAD_REQUEST);
+    assert!(response.text().contains("too many"), "{}", response.text());
+    th.teardown().await;
+}
+
+/// The first line of what the server answers a request of `token`'s to `path` that sends
+/// only its head: a form of `length` bytes with `boundary`, whose body it sends once the
+/// server asks for it (`Expect: 100-continue`).
+async fn first_answer_to_a_waiting_form(
+    th: &TestServer,
+    method: &Method,
+    path: &str,
+    boundary: &str,
+    length: usize,
+) -> String {
+    let address = th.base_url.trim_start_matches("http://");
+    let (host, base) = match address.split_once('/') {
+        Some((host, base)) => (host, format!("/{base}")),
+        None => (address, String::new()),
+    };
+    let mut socket = TcpStream::connect(host).await.expect("the server is there");
+    let head = format!(
+        "{method} {base}/api/v1{path} HTTP/1.1\r\nHost: {host}\r\n\
+         Authorization: Bearer {}\r\n\
+         Content-Type: multipart/form-data; boundary={boundary}\r\n\
+         Content-Length: {length}\r\nExpect: 100-continue\r\n\r\n",
+        th.client.token
+    );
+    socket
+        .write_all(head.as_bytes())
+        .await
+        .expect("the head is sent");
+    let mut answer = Vec::new();
+    let mut buffer = [0u8; 1024];
+    while !answer.windows(2).any(|pair| pair == b"\r\n") {
+        let read = tokio::time::timeout(IN_TIME, socket.read(&mut buffer))
+            .await
+            .expect("the server answers in time")
+            .expect("the answer is read");
+        assert!(read > 0, "the server closed without an answer");
+        answer.extend_from_slice(&buffer[..read]);
     }
-    form = form.part(
-        "file",
-        reqwest::multipart::Part::bytes(b"x".to_vec()).file_name("a.txt"),
+    let text = String::from_utf8_lossy(&answer);
+    text.lines().next().unwrap_or_default().to_owned()
+}
+
+/// Every operation that takes a form refuses a boundary longer than 70 bytes with 400
+/// before it asks for the body, as a form behind the bound is: a route that reads a form
+/// without the bound asks for the body (`100 Continue`) and searches it with a boundary
+/// of any length.
+#[tokio::test]
+async fn every_form_operation_refuses_a_boundary_over_70_bytes_unread() {
+    let th = Setup::native().start().await.init_basic().await;
+    let scene = Scene::new(&th).await;
+    let operations = form_operations();
+    assert!(
+        operations.len() >= 8,
+        "the operations that take a form: {operations:?}"
+    );
+    let boundary = "b".repeat(71);
+    for (id, method, path) in operations {
+        let path = scene.fill(&path);
+        let first = first_answer_to_a_waiting_form(&th, &method, &path, &boundary, 512).await;
+        assert!(first.starts_with("HTTP/1.1 400"), "{id}: {first}");
+    }
+    th.teardown().await;
+}
+
+/// A boundary of 70 bytes is a boundary: a file sent with one is stored.
+#[tokio::test]
+async fn a_boundary_of_70_bytes_is_read() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Open)
+        .await;
+    let boundary = "b".repeat(70);
+    let form = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\
+         Content-Type: text/plain\r\n\r\nseventy\r\n--{boundary}--\r\n"
     );
     let response = Client::send(
         th.client
@@ -222,10 +321,13 @@ async fn an_upload_with_a_ninth_field_is_refused() {
                 Method::POST,
                 &format!("{TEST_WS}/containers/{}/files", board.id),
             )
-            .multipart(form),
+            .header(
+                "Content-Type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(form),
     )
     .await;
-    response.check_status(StatusCode::BAD_REQUEST);
-    assert!(response.text().contains("too many"), "{}", response.text());
+    response.check_status(StatusCode::CREATED);
     th.teardown().await;
 }

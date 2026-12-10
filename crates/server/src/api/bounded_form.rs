@@ -10,6 +10,12 @@
 //! parser finds the end in one search, and refuses a form whose preamble or header
 //! section is longer than [`MAX_PART_HEADER_BYTES`], or that multer could not read past
 //! a delimiter. What it passes on is the form, byte for byte.
+//!
+//! Its own cost follows the bytes and the frames, and not the boundary's length: the
+//! searchers for the boundary are built once for the form, and what a frame ends with of
+//! a delimiter is carried to the next as a count ([`Seeker`]), not searched again. A
+//! boundary is at most [`MAX_BOUNDARY_BYTES`] long, as RFC 2046 has it; a form with a
+//! longer one, or an empty one, is refused before any of its body is read.
 
 use std::collections::VecDeque;
 
@@ -20,6 +26,7 @@ use axum::http::header::CONTENT_TYPE;
 use axum::middleware::Next;
 use axum::response::Response;
 use bytes::BytesMut;
+use futures_util::future::Either;
 use futures_util::{Stream, StreamExt as _};
 use memchr::memmem;
 
@@ -31,6 +38,10 @@ use super::limits;
 /// `Content-Disposition` with a name and a file name and a `Content-Type`: well under
 /// 1 KiB, with room for a long file name.
 pub(crate) const MAX_PART_HEADER_BYTES: usize = 16 * 1024;
+
+/// The longest boundary a form may have, in bytes (RFC 2046 §5.1.1): nothing else bounds
+/// it before the parser, and a searcher costs as much as its pattern is long.
+pub(crate) const MAX_BOUNDARY_BYTES: usize = 70;
 
 /// What ends a header section.
 const HEADERS_END: &[u8] = b"\r\n\r\n";
@@ -44,6 +55,9 @@ enum Refusal {
     /// A delimiter is followed by neither `--` nor, after spaces and tabs, a line break.
     #[error("a boundary of the form is followed by neither its end nor a line break")]
     Broken,
+    /// The boundary is empty, or longer than [`MAX_BOUNDARY_BYTES`].
+    #[error("the form's boundary is empty or longer than {MAX_BOUNDARY_BYTES} bytes")]
+    Boundary,
 }
 
 /// Where in the form the next byte is, as multer reads it.
@@ -60,21 +74,123 @@ enum Stage {
     End,
 }
 
+/// A search for one pattern through the frames of a body, at a cost that follows the
+/// frames and not the pattern's length: the searcher is built once, and what the bytes
+/// so far end with of the pattern is carried from frame to frame as a count (the state
+/// of the search of Knuth, Morris and Pratt), not kept as bytes to search again.
+#[derive(Debug)]
+struct Seeker {
+    finder: memmem::Finder<'static>,
+    /// For each length of a start of the pattern, the length of the longest shorter
+    /// start of the pattern that also ends it.
+    fallback: Vec<usize>,
+    /// How much of the pattern the bytes so far end with.
+    matched: usize,
+}
+
+impl Seeker {
+    /// A search for `pattern`, which is not empty.
+    fn new(pattern: &[u8]) -> Self {
+        let mut fallback = vec![0; pattern.len()];
+        let mut matched = 0;
+        for at in 1..pattern.len() {
+            while matched > 0 && pattern[at] != pattern[matched] {
+                matched = fallback[matched - 1];
+            }
+            if pattern[at] == pattern[matched] {
+                matched += 1;
+            }
+            fallback[at] = matched;
+        }
+        Self {
+            finder: memmem::Finder::new(pattern).into_owned(),
+            fallback,
+            matched: 0,
+        }
+    }
+
+    fn pattern(&self) -> &[u8] {
+        self.finder.needle()
+    }
+
+    /// How much of the pattern the bytes so far end with: how far before their end the
+    /// pattern may still begin.
+    fn matched(&self) -> usize {
+        self.matched
+    }
+
+    /// Takes the next bytes, and returns where in them the pattern first ends, if it
+    /// does; the search then starts anew.
+    fn find(&mut self, bytes: &[u8]) -> Option<usize> {
+        let length = self.pattern().len();
+        // A start of the pattern that the earlier bytes end with is followed byte by
+        // byte, until it is the whole pattern or no longer reaches back before `bytes`.
+        let mut at = 0;
+        while self.matched > at && at < bytes.len() {
+            self.matched = self.step(self.matched, bytes[at]);
+            at += 1;
+            if self.matched == length {
+                self.matched = 0;
+                return Some(at);
+            }
+        }
+        if self.matched > at {
+            return None;
+        }
+        // Whatever of the pattern is matched now begins within `bytes`.
+        let from = at - self.matched;
+        if let Some(found) = self.finder.find(&bytes[from..]) {
+            self.matched = 0;
+            return Some(from + found + length);
+        }
+        // No pattern ends here, so only the last bytes can begin one.
+        let tail = bytes.len().saturating_sub(length - 1).max(from);
+        self.matched = bytes[tail..]
+            .iter()
+            .fold(0, |matched, &byte| self.step(matched, byte));
+        None
+    }
+
+    /// How much of the pattern the bytes end with once `byte` follows bytes that ended
+    /// with `matched` of it, short of the whole.
+    fn step(&self, mut matched: usize, byte: u8) -> usize {
+        let pattern = self.pattern();
+        while matched > 0 && pattern[matched] != byte {
+            matched = self.fallback[matched - 1];
+        }
+        if pattern[matched] == byte {
+            matched + 1
+        } else {
+            0
+        }
+    }
+
+    /// Starts the search anew, as at the start of a part's headers or data.
+    fn restart(&mut self) {
+        self.matched = 0;
+    }
+}
+
 /// The framing of a form, followed frame by frame: what to pass on, and when.
 #[derive(Debug)]
 struct Framing {
     /// `--` and the boundary: what begins the first delimiter.
-    first: Vec<u8>,
+    first: Seeker,
     /// A line break, `--` and the boundary: what ends the data of a part.
-    delimiter: Vec<u8>,
+    delimiter: Seeker,
+    /// The empty line that ends a header section.
+    headers_end: Seeker,
     stage: Stage,
     /// The bytes held back: of the preamble, or of a header section from right after its
     /// delimiter.
     held: BytesMut,
-    /// How much of `held` was searched without finding its end.
+    /// How many spaces and tabs follow the delimiter of the header section held.
+    padding: usize,
+    /// Where in `held` the header section begins, once the line break after the padding
+    /// has come.
+    section: Option<usize>,
+    /// How much of `held` was searched for the end of its header section.
     searched: usize,
-    /// The last bytes of a part's data passed on, in which a delimiter may begin.
-    tail: Vec<u8>,
 }
 
 impl Framing {
@@ -82,12 +198,14 @@ impl Framing {
         let first = [b"--", boundary.as_bytes()].concat();
         let delimiter = [b"\r\n", first.as_slice()].concat();
         Self {
-            first,
-            delimiter,
+            first: Seeker::new(&first),
+            delimiter: Seeker::new(&delimiter),
+            headers_end: Seeker::new(HEADERS_END),
             stage: Stage::Preamble,
             held: BytesMut::new(),
+            padding: 0,
+            section: None,
             searched: 0,
-            tail: Vec::new(),
         }
     }
 
@@ -114,22 +232,21 @@ impl Framing {
 
     /// Holds the preamble back until the first `--` and boundary; returns what follows.
     fn preamble(&mut self, frame: &[u8], out: &mut VecDeque<Bytes>) -> Result<Bytes, Refusal> {
+        let before = self.held.len();
         self.held.extend_from_slice(frame);
-        let from = self.searched.saturating_sub(self.first.len() - 1);
-        let Some(at) = memmem::find(&self.held[from..], &self.first).map(|at| from + at) else {
-            self.searched = self.held.len();
+        let Some(end) = self.first.find(frame).map(|end| before + end) else {
             // The earliest the boundary can still begin.
-            let preamble = self.held.len().saturating_sub(self.first.len() - 1);
+            let preamble = self.held.len() - self.first.matched();
             return if preamble > MAX_PART_HEADER_BYTES {
                 Err(Refusal::TooLong)
             } else {
                 Ok(Bytes::new())
             };
         };
-        if at > MAX_PART_HEADER_BYTES {
+        if end - self.first.pattern().len() > MAX_PART_HEADER_BYTES {
             return Err(Refusal::TooLong);
         }
-        Ok(self.release(at + self.first.len(), Stage::Headers, out))
+        Ok(self.release(end, Stage::Headers, out))
     }
 
     /// Holds a header section back, from right after its delimiter to the empty line
@@ -143,68 +260,62 @@ impl Framing {
             out.push_back(rest);
             return Ok(Bytes::new());
         }
-        // multer skips spaces and tabs, then takes a line break, and only then searches
-        // for the end of the headers: searching any earlier would take `--B\r\n\r\n` for
-        // a whole part while multer is still in its headers.
-        let padding = self
-            .held
-            .iter()
-            .position(|byte| !matches!(byte, b' ' | b'\t'));
-        let section = match padding {
-            Some(padding) if self.held.len() >= padding + 2 => {
-                if self.held[padding..padding + 2] != *b"\r\n" {
-                    return Err(Refusal::Broken);
-                }
-                Some(padding + 2)
-            }
-            _ => None,
+        let end = match self.section {
+            Some(section) => self.search_headers(section),
+            None => self
+                .after_padding()?
+                .and_then(|section| self.search_headers(section)),
         };
-        let end = section.and_then(|section| {
-            let from = section.max(self.searched.saturating_sub(HEADERS_END.len() - 1));
-            memmem::find(&self.held[from..], HEADERS_END).map(|at| from + at + HEADERS_END.len())
-        });
         match end {
             Some(end) if end <= MAX_PART_HEADER_BYTES => Ok(self.release(end, Stage::Data, out)),
             Some(_) => Err(Refusal::TooLong),
             None if self.held.len() >= MAX_PART_HEADER_BYTES => Err(Refusal::TooLong),
-            None => {
-                self.searched = self.held.len();
-                Ok(Bytes::new())
-            }
+            None => Ok(Bytes::new()),
         }
+    }
+
+    /// Where the header section held begins, once it is known: multer skips spaces and
+    /// tabs, then takes a line break, and only then searches for the end of the
+    /// headers. Searching any earlier would take `--B\r\n\r\n` for a whole part while
+    /// multer is still in its headers.
+    fn after_padding(&mut self) -> Result<Option<usize>, Refusal> {
+        let skipped = self.held[self.padding..]
+            .iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count();
+        self.padding += skipped;
+        match self.held.get(self.padding..self.padding + 2) {
+            Some(b"\r\n") => {
+                let section = self.padding + 2;
+                self.section = Some(section);
+                self.searched = section;
+                Ok(Some(section))
+            }
+            Some(_) => Err(Refusal::Broken),
+            None => Ok(None),
+        }
+    }
+
+    /// Searches what was held since the last search for the end of the header section
+    /// that begins at `section`; returns where it ends.
+    fn search_headers(&mut self, section: usize) -> Option<usize> {
+        let from = self.searched.max(section);
+        self.searched = self.held.len();
+        self.headers_end
+            .find(&self.held[from..])
+            .map(|end| from + end)
     }
 
     /// Passes a part's data on as it comes, up to and with the delimiter that ends it;
     /// returns what follows the delimiter.
     fn data(&mut self, mut frame: Bytes, out: &mut VecDeque<Bytes>) -> Bytes {
-        let across = {
-            let reach = frame.len().min(self.delimiter.len() - 1);
-            let seam = [self.tail.as_slice(), &frame[..reach]].concat();
-            memmem::find(&seam, &self.delimiter)
-                .filter(|at| *at < self.tail.len())
-                .map(|at| at + self.delimiter.len() - self.tail.len())
-        };
-        let end = across
-            .or_else(|| memmem::find(&frame, &self.delimiter).map(|at| at + self.delimiter.len()));
-        let Some(end) = end else {
-            // Only the last bytes can begin a delimiter that the next frame ends.
-            let kept = self.delimiter.len() - 1;
-            if frame.len() >= kept {
-                self.tail.clear();
-                self.tail.extend_from_slice(&frame[frame.len() - kept..]);
-            } else {
-                self.tail.extend_from_slice(&frame);
-                let excess = self.tail.len().saturating_sub(kept);
-                self.tail.drain(..excess);
-            }
+        let Some(end) = self.delimiter.find(&frame) else {
             out.push_back(frame);
             return Bytes::new();
         };
         let rest = frame.split_off(end);
         out.push_back(frame);
-        self.tail.clear();
-        self.searched = 0;
-        self.stage = Stage::Headers;
+        self.restart(Stage::Headers);
         rest
     }
 
@@ -212,9 +323,18 @@ impl Framing {
     fn release(&mut self, end: usize, stage: Stage, out: &mut VecDeque<Bytes>) -> Bytes {
         let rest = self.held.split_off(end).freeze();
         out.push_back(self.held.split().freeze());
-        self.searched = 0;
-        self.stage = stage;
+        self.restart(stage);
         rest
+    }
+
+    /// Moves to `stage`, as at its start.
+    fn restart(&mut self, stage: Stage) {
+        self.stage = stage;
+        self.padding = 0;
+        self.section = None;
+        self.searched = 0;
+        self.delimiter.restart();
+        self.headers_end.restart();
     }
 }
 
@@ -228,35 +348,62 @@ struct BoundedForm {
 }
 
 impl BoundedForm {
-    /// The frames to hand the parser of a form with this boundary.
+    /// The frames to hand the parser of a form with this boundary, sent with `headers`.
+    ///
+    /// A boundary that is empty or longer than [`MAX_BOUNDARY_BYTES`] is refused when
+    /// the parser first asks for a frame, before any of the body is read: the route has
+    /// asked for the form by then, so what it answers before it reads one (a missing
+    /// session, say) comes first.
     fn frames(
         body: BodyDataStream,
         boundary: &str,
+        headers: &HeaderMap,
     ) -> impl Stream<Item = Result<Bytes, axum::Error>> + Send + 'static {
+        if boundary.is_empty() || boundary.len() > MAX_BOUNDARY_BYTES {
+            // A client that waits to send the body (`Expect: 100-continue`) is not asked to.
+            let leftover = (!limits::waits_to_send(headers)).then_some(body);
+            let refused = Self::refuse(leftover, Refusal::Boundary);
+            return Either::Left(futures_util::stream::once(refused));
+        }
         let form = Self {
             body,
             framing: Framing::new(boundary),
             ready: VecDeque::new(),
         };
-        futures_util::stream::unfold(Some(form), |form| async move {
-            let mut form = form?;
-            loop {
-                if let Some(frame) = form.ready.pop_front() {
-                    return Some((Ok(frame), Some(form)));
-                }
-                match form.body.next().await {
-                    Some(Ok(frame)) => {
-                        if let Err(refusal) = form.framing.feed(frame, &mut form.ready) {
-                            tracing::debug!(%refusal, "a form was refused");
-                            limits::discard(form.body, 0).await;
-                            return Some((Err(axum::Error::new(refusal)), None));
-                        }
+        Either::Right(futures_util::stream::unfold(
+            Some(form),
+            |form| async move {
+                let mut form = form?;
+                loop {
+                    if let Some(frame) = form.ready.pop_front() {
+                        return Some((Ok(frame), Some(form)));
                     }
-                    Some(Err(error)) => return Some((Err(error), None)),
-                    None => return form.framing.finish().map(|held| (Ok(held), None)),
+                    match form.body.next().await {
+                        Some(Ok(frame)) => {
+                            if let Err(refusal) = form.framing.feed(frame, &mut form.ready) {
+                                let refused = Self::refuse(Some(form.body), refusal).await;
+                                return Some((refused, None));
+                            }
+                        }
+                        Some(Err(error)) => return Some((Err(error), None)),
+                        None => return form.framing.finish().map(|held| (Ok(held), None)),
+                    }
                 }
-            }
-        })
+            },
+        ))
+    }
+
+    /// Fails a form for `refusal`, once the `leftover` of its body, if its client sends
+    /// it, is read and thrown away.
+    async fn refuse(
+        leftover: Option<BodyDataStream>,
+        refusal: Refusal,
+    ) -> Result<Bytes, axum::Error> {
+        tracing::debug!(%refusal, "a form was refused");
+        if let Some(body) = leftover {
+            limits::discard(body, 0).await;
+        }
+        Err(axum::Error::new(refusal))
     }
 }
 
@@ -288,7 +435,8 @@ pub(crate) async fn bound_part_headers(request: Request, next: Next) -> Response
         return next.run(request).await;
     };
     let (parts, body) = request.into_parts();
-    let body = Body::from_stream(BoundedForm::frames(body.into_data_stream(), &boundary));
+    let body = BoundedForm::frames(body.into_data_stream(), &boundary, &parts.headers);
+    let body = Body::from_stream(body);
     next.run(Request::from_parts(parts, body)).await
 }
 
