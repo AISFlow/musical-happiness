@@ -391,7 +391,7 @@ impl Store {
             }));
         }
         let fetch_limit = i64::try_from(limit.saturating_mul(2)).unwrap_or(100);
-        let hits = self
+        let found = self
             .with_conn(async |scope| {
                 let mut combined = Vec::new();
                 if let Some(tsquery) = &prepared.tsquery {
@@ -423,9 +423,9 @@ impl Store {
                 Ok(Some((hits, ranked_some, by_letters)))
             })
             .await?;
-        Ok(hits.map(|(hits, ranked_some, by_letters)| PaperSearchResult {
-            query_cut: prepared.query_cut || ranked_some || (by_letters && prepared.nfc_cut),
-            hits,
+        Ok(found.map(|(hits, ranked_some, by_letters)| {
+            let query_cut = prepared.query_cut || ranked_some || (by_letters && prepared.nfc_cut);
+            PaperSearchResult { hits, query_cut }
         }))
     }
 }
