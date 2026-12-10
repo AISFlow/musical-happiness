@@ -171,7 +171,10 @@ pub fn renew_containers_and_blocks_ids_told(
 
 /// Gives every board and block a new identifier, as the two functions above say; a card
 /// relation value names the cards among the blocks by their new identifiers, and what
-/// else it names is kept or dropped as `unmatched` says.
+/// else it names is kept or dropped as `unmatched` says. An action button acts on the
+/// copies of the boards and blocks it acted on; one that acted on anything else is
+/// dropped from a copy ([`UnmatchedRelation::Dropped`]), so that a copied board never
+/// makes cards on its original.
 fn renew_ids(
     containers_and_blocks: ContainersAndBlocks,
     unmatched: UnmatchedRelation,
@@ -191,8 +194,12 @@ fn renew_ids(
     }
 
     let mut blocks = Vec::new();
+    let mut boards: HashMap<String, String> = HashMap::with_capacity(containers.len());
     for container in &mut containers {
         let new_container_id = new_id();
+        boards
+            .entry(container.id.clone())
+            .or_insert_with(|| new_container_id.clone());
         // Validation does not reject two boards sharing an identifier; the first one
         // takes the blocks so they are not emitted twice.
         for mut block in blocks_by_container
@@ -208,7 +215,7 @@ fn renew_ids(
     for container in &containers {
         relations.add_board(&container.id, &container.card_properties);
     }
-    let renamed = renew_block_ids_told(&mut blocks, &relations, unmatched, told);
+    let renamed = renew_block_ids_told(&mut blocks, &relations, unmatched, told, &boards);
 
     Renewed {
         containers_and_blocks: ContainersAndBlocks { containers, blocks },

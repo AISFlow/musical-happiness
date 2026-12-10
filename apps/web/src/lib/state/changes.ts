@@ -52,6 +52,14 @@ export type Change =
   | { kind: 'favorites'; workspaceId: string }
   /** Somebody's workspace role changed (`admin`, `member`, `guest`, or `''` on removal). */
   | { kind: 'workspaceRole'; workspaceId: string; userId: string; role: string }
+  /** A bi-directional synced block changed or was deleted (`syncedBlockChanged`). */
+  | {
+      kind: 'syncedBlock';
+      workspaceId: string;
+      syncedBlockId: string;
+      version: number;
+      deleted: boolean;
+    }
   /**
    * Changes may have been missed (the connection to the server dropped and
    * is back): read again what is shown. The memory backend never sends it.

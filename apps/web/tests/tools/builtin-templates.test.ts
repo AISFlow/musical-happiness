@@ -468,6 +468,13 @@ const NOT_SHOWN: Record<'views' | 'properties' | 'nodes' | 'marks', Record<strin
     boardView: 'shows a view by its identifier, and a template is written before any view is made',
     transclusion:
       'shows a card, a page or a unit by its identifier, and a template is copied where none of them is',
+    bookmarkCard: 'points to an external web address, and built-in templates link nowhere outside',
+    columnList: 'multi-column layout is optional document structure not required in starter boards',
+    columnItem: 'stands inside a columnList only',
+    syncedBlock:
+      'references a workspace-scoped synced block by its identifier, created on demand in a workspace',
+    actionButton:
+      'embeds a declarative workspace action button configured by the author for their workflow',
   },
   marks: {
     link: 'a link leads to an address, and the templates name none',

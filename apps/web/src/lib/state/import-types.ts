@@ -1,13 +1,26 @@
 /**
  * Types for importing archives and external exports (`fvoci`, `trello`, `notion`,
- * `obsidian`, `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`) through the backend
- * boundary; `obsidian` is a vault as a ZIP.
+ * `obsidian`, `ics`, `todoist`, `ticktick`, `mstodo`, `dayone`, `confluence`, and the
+ * issue trackers `jira`, `linear`, `github`, `asana`) through the backend boundary;
+ * `obsidian` is a vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
 
 /** Source format selectable in workspace-level archive import. */
 export type WorkspaceImportFormat =
-  'fvoci' | 'trello' | 'notion' | 'obsidian' | 'ics' | 'todoist' | 'ticktick' | 'mstodo';
+  | 'fvoci'
+  | 'trello'
+  | 'notion'
+  | 'obsidian'
+  | 'ics'
+  | 'todoist'
+  | 'ticktick'
+  | 'mstodo'
+  | 'confluence'
+  | 'jira'
+  | 'linear'
+  | 'github'
+  | 'asana';
 
 /** Source format selectable inside the board-level calendar & tasks import tab. */
 export type BoardExternalFormat = 'ics' | 'todoist' | 'ticktick' | 'mstodo';
@@ -25,6 +38,11 @@ export const IMPORT_FORMATS: readonly WorkspaceImportFormat[] = [
   'todoist',
   'ticktick',
   'mstodo',
+  'confluence',
+  'jira',
+  'linear',
+  'github',
+  'asana',
 ];
 
 /** Supported board-level calendar & task import formats in display order. */
