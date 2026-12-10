@@ -193,17 +193,7 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
         pages_resp.text()
     );
 
-    let similar_req = with_query(
-        case.request("listSimilarLibraryPapers", &[]),
-        "itemKey",
-        &item_key,
-    );
-    let similar_resp = case.send("listSimilarLibraryPapers", similar_req).await;
-    assert!(
-        similar_resp.text().contains("\"vectors\""),
-        "listSimilarLibraryPapers must say of its vectors: {}",
-        similar_resp.text()
-    );
+    exercise_similar(case, &item_key).await;
 
     case.run(
         "downloadLibraryFile",
@@ -212,6 +202,21 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
     )
     .await;
     exercise_citations(case, &item_key, &detail["item"]).await;
+}
+
+/// The papers like the item `item_key`, asked by it.
+async fn exercise_similar(case: &mut Case, item_key: &str) {
+    let similar_req = with_query(
+        case.request("listSimilarLibraryPapers", &[]),
+        "itemKey",
+        item_key,
+    );
+    let similar_resp = case.send("listSimilarLibraryPapers", similar_req).await;
+    assert!(
+        similar_resp.text().contains("\"vectors\""),
+        "listSimilarLibraryPapers must say of its vectors: {}",
+        similar_resp.text()
+    );
 }
 
 async fn exercise_citations(case: &mut Case, item_key: &str, item: &serde_json::Value) {
