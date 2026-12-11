@@ -593,6 +593,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("mail_outbox", "mail_outbox_outcome_is_kept"),
     // No key: statutory 2-year immutability + one-time inspection of operator audit rows.
     ("operator_audit_log", "operator_audit_log_is_kept"),
+    // No key says an organization is the instance org or holds an active OpenCode approval.
+    ("org_ai_settings", "org_ai_settings_opencode_guard"),
     ("organization_members", "organization_members_of_a_space"),
     // No key says a row stays what it was: an organization keeps its kind and
     // the account whose space it is.
@@ -605,6 +607,11 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     (
         "organizations",
         "organizations_secret_modules_set_by_operators",
+    ),
+    // No key says an OpenCode approval is written by the operator alone.
+    (
+        "org_opencode_approvals",
+        "org_opencode_approvals_operator_only",
     ),
     // No key says a domain claim belongs to a shared organization.
     (

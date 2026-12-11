@@ -78,9 +78,14 @@ describe('the AI assistant of a card or a page', () => {
     await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
     await screen.findByTestId('ai-assist-copy');
     expect(screen.queryByTestId('ai-assist-insert')).toBeNull();
-    expect(assistant.asks).toEqual([
-      { target: TARGET, action: 'summarize', prompt: '', includeAttachments: true },
-    ]);
+    expect(assistant.asks).toHaveLength(1);
+    expect(assistant.asks[0]).toMatchObject({
+      target: TARGET,
+      action: 'summarize',
+      prompt: '',
+      includeAttachments: true,
+    });
+    expect(assistant.asks[0]?.conversationId).toBeTruthy();
   });
 
   it('shows the answer as it comes and puts it at the end of the body for one who may edit', async () => {
@@ -103,12 +108,13 @@ describe('the AI assistant of a card or a page', () => {
       expect(insert).toHaveBeenCalledWith('- [ ] 배포 준비');
     });
     expect(await screen.findByRole('status')).toHaveTextContent(/end of the body/);
-    expect(assistant.asks[0]).toEqual({
+    expect(assistant.asks[0]).toMatchObject({
       target: TARGET,
       action: 'checklist',
       prompt: '배포 일정',
       includeAttachments: true,
     });
+    expect(assistant.asks[0]?.conversationId).toBeTruthy();
   });
 
   it('lets the reader toggle attached documents off before asking', async () => {
@@ -123,9 +129,14 @@ describe('the AI assistant of a card or a page', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
     await screen.findByTestId('ai-assist-result');
-    expect(assistant.asks).toEqual([
-      { target: TARGET, action: 'summarize', prompt: '', includeAttachments: false },
-    ]);
+    expect(assistant.asks).toHaveLength(1);
+    expect(assistant.asks[0]).toMatchObject({
+      target: TARGET,
+      action: 'summarize',
+      prompt: '',
+      includeAttachments: false,
+    });
+    expect(assistant.asks[0]?.conversationId).toBeTruthy();
   });
 
   it('offers nothing of an answer the model declined, and says so', async () => {
@@ -501,9 +512,14 @@ describe('the AI assistant of a card or a page', () => {
     });
     const insertedArg = (insert.mock.calls[0] as unknown as [string])[0];
     expect(insertedArg).toBe(copiedArg);
-    expect(editorAssistant.asks).toEqual([
-      { target: unitTarget, action: 'quiz', prompt: '', includeAttachments: true },
-    ]);
+    expect(editorAssistant.asks).toHaveLength(1);
+    expect(editorAssistant.asks[0]).toMatchObject({
+      target: unitTarget,
+      action: 'quiz',
+      prompt: '',
+      includeAttachments: true,
+    });
+    expect(editorAssistant.asks[0]?.conversationId).toBeTruthy();
     editorView.unmount();
 
     const viewerAssistant = assistantOf(true, ['핵심 요약']);
@@ -523,9 +539,14 @@ describe('the AI assistant of a card or a page', () => {
     await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
     await screen.findByTestId('ai-assist-copy');
     expect(screen.queryByTestId('ai-assist-insert')).toBeNull();
-    expect(viewerAssistant.asks).toEqual([
-      { target: unitTarget, action: 'summarize', prompt: '', includeAttachments: true },
-    ]);
+    expect(viewerAssistant.asks).toHaveLength(1);
+    expect(viewerAssistant.asks[0]).toMatchObject({
+      target: unitTarget,
+      action: 'summarize',
+      prompt: '',
+      includeAttachments: true,
+    });
+    expect(viewerAssistant.asks[0]?.conversationId).toBeTruthy();
   });
 });
 

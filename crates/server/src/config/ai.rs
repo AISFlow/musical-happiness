@@ -349,9 +349,6 @@ impl AiSettings {
     ///
     /// Returns an error naming the offending key, never repeating a secret's value.
     pub fn service(&self) -> anyhow::Result<AiService> {
-        let anthropic_key = parse_optional_key("anthropic_api_key", &self.anthropic_api_key)?;
-        let openai_key = parse_optional_key("ai_api_key", &self.ai_api_key)?;
-
         let anthropic_default_model = match self.anthropic_default_model.trim() {
             "" => DEFAULT_AI_MODEL.to_owned(),
             model if is_ai_model_name(model) => model.to_owned(),
@@ -373,51 +370,7 @@ impl AiSettings {
             );
         }
 
-        let ai_url = if self.ai_api_url.trim().is_empty() {
-            String::new()
-        } else {
-            checked_operator_openai_url("ai_api_url", self.ai_api_url.trim())?
-        };
-        let ai_default_model = match self.ai_default_model.trim() {
-            "" => String::new(),
-            model if is_openai_model_name(model) => model.to_owned(),
-            _ => bail!(
-                "ai_default_model must be a short model ID of ASCII letters, digits, '-', '.', \
-                 '_', '/' or ':', and not an API key"
-            ),
-        };
-
-        let operator = match self.ai_provider.trim() {
-            "" | "anthropic" => OperatorProvider::Anthropic {
-                key: anthropic_key,
-                default_model: anthropic_default_model.clone(),
-            },
-            "openai_compatible" => {
-                if openai_key.is_some() {
-                    if ai_url.is_empty() {
-                        bail!(
-                            "ai_api_url is required when ai_provider is \"openai_compatible\" \
-                             and ai_api_key is set"
-                        );
-                    }
-                    if ai_default_model.is_empty() {
-                        bail!(
-                            "ai_default_model is required when ai_provider is \
-                             \"openai_compatible\" and ai_api_key is set"
-                        );
-                    }
-                }
-                OperatorProvider::OpenAiCompatible {
-                    url: ai_url,
-                    key: openai_key,
-                    default_model: ai_default_model,
-                }
-            }
-            other => bail!(
-                "ai_provider {other:?} is not supported; use \"anthropic\" or \"openai_compatible\""
-            ),
-        };
-
+        let operator = self.operator_provider(&anthropic_default_model)?;
         let (opencode_url, opencode_loopback) =
             outbound::checked_address("opencode_api_url", self.opencode_api_url.trim())?;
         let idle_timeout = self.idle_timeout.min(self.timeout);
@@ -450,5 +403,53 @@ impl AiSettings {
             },
             preset_origin: self.preset_origin.clone(),
         })
+    }
+
+    fn operator_provider(&self, anthropic_default_model: &str) -> anyhow::Result<OperatorProvider> {
+        let anthropic_key = parse_optional_key("anthropic_api_key", &self.anthropic_api_key)?;
+        let openai_key = parse_optional_key("ai_api_key", &self.ai_api_key)?;
+        let ai_url = if self.ai_api_url.trim().is_empty() {
+            String::new()
+        } else {
+            checked_operator_openai_url("ai_api_url", self.ai_api_url.trim())?
+        };
+        let ai_default_model = match self.ai_default_model.trim() {
+            "" => String::new(),
+            model if is_openai_model_name(model) => model.to_owned(),
+            _ => bail!(
+                "ai_default_model must be a short model ID of ASCII letters, digits, '-', '.', \
+                 '_', '/' or ':', and not an API key"
+            ),
+        };
+        match self.ai_provider.trim() {
+            "" | "anthropic" => Ok(OperatorProvider::Anthropic {
+                key: anthropic_key,
+                default_model: anthropic_default_model.to_owned(),
+            }),
+            "openai_compatible" => {
+                if openai_key.is_some() {
+                    if ai_url.is_empty() {
+                        bail!(
+                            "ai_api_url is required when ai_provider is \"openai_compatible\" \
+                             and ai_api_key is set"
+                        );
+                    }
+                    if ai_default_model.is_empty() {
+                        bail!(
+                            "ai_default_model is required when ai_provider is \
+                             \"openai_compatible\" and ai_api_key is set"
+                        );
+                    }
+                }
+                Ok(OperatorProvider::OpenAiCompatible {
+                    url: ai_url,
+                    key: openai_key,
+                    default_model: ai_default_model,
+                })
+            }
+            other => bail!(
+                "ai_provider {other:?} is not supported; use \"anthropic\" or \"openai_compatible\""
+            ),
+        }
     }
 }

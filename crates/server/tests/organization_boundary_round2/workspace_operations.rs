@@ -337,7 +337,7 @@ impl Case {
 
 /// What each operation of the instance's operator answers the first founder, its
 /// operator; the later founder is refused every one (403).
-const OPERATOR_STATUSES: [(&str, u16); 28] = [
+const OPERATOR_STATUSES: [(&str, u16); 31] = [
     ("operatorOverview", 200),
     ("operatorUpdatePolicies", 200),
     ("operatorSearchUsers", 200),
@@ -347,6 +347,9 @@ const OPERATOR_STATUSES: [(&str, u16); 28] = [
     ("operatorEraseUser", 204),
     ("operatorGetOrgEntitlements", 200),
     ("operatorSetOrgEntitlements", 200),
+    ("operatorGetOrgOpencodeApproval", 200),
+    ("operatorSetOrgOpencodeApproval", 200),
+    ("operatorWithdrawOrgOpencodeApproval", 200),
     ("operatorGetOrgSecretModules", 200),
     ("operatorSetOrgSecretModules", 200),
     ("operatorProductStats", 200),
@@ -781,10 +784,14 @@ fn is_ceremony_bytes(text: &str) -> bool {
 }
 
 /// Keep response semantics while replacing generated identifiers, times and the
-/// fixture's founder label. Instance administrator status deliberately differs.
+/// fixture's founder label. Instance administrator status and instance-org `OpenCode`
+/// eligibility deliberately differ between the first and later founders.
 fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
     if field == "isAdmin" {
         return json!("<instance-role>");
+    }
+    if field == "opencodeAllowed" {
+        return json!("<instance-org-opencode>");
     }
     match value {
         // The times of a booking page's slots count from the moment it is read.
