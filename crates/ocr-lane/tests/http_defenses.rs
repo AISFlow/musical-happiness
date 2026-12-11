@@ -174,6 +174,14 @@ fn bearer_key_validates_format_redacts_debug_and_strips_single_newline() {
         "case-insensitive Bearer scheme matches"
     );
     assert!(
+        key.matches_header(Some(&format!("Bearer   {TEST_KEY}"))),
+        "several spaces after the scheme (RFC 6750: 1*SP)"
+    );
+    assert!(
+        !key.matches_header(Some("Bearer    ")),
+        "spaces alone are no token"
+    );
+    assert!(
         !key.matches_header(Some("Bearer wrong-length")),
         "different-length token rejected"
     );
@@ -280,6 +288,45 @@ async fn refuses_missing_or_wrong_bearer_key_with_401() {
             "{label} must include WWW-Authenticate: Bearer"
         );
     }
+}
+
+#[tokio::test]
+async fn a_jpeg_past_the_side_limit_is_refused_like_a_png_and_a_broken_one_as_corrupt() {
+    let limits = ServiceLimits {
+        image: ImageLimits {
+            max_side: 1,
+            ..ImageLimits::default()
+        },
+        ..ServiceLimits::default()
+    };
+    let app = default_router(limits);
+    for (format, code) in [
+        (ImageFormat::Jpeg, "pixel_cap_exceeded"),
+        (ImageFormat::Png, "pixel_cap_exceeded"),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(page_request(Body::from(encode_test_image(format, 2, 1))))
+            .await
+            .expect("call");
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a valid 2 x 1 {format:?} past a side limit of 1"
+        );
+        let err: ErrorBody = read_json(resp).await;
+        assert_eq!(err.error.code, code, "{format:?}");
+    }
+
+    // A JPEG whose header breaks off after its magic bytes is corrupt.
+    let broken = encode_test_image(ImageFormat::Jpeg, 2, 1)[..6].to_vec();
+    let resp = default_router(ServiceLimits::default())
+        .oneshot(page_request(Body::from(broken)))
+        .await
+        .expect("call");
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "a broken JPEG");
+    let err: ErrorBody = read_json(resp).await;
+    assert_eq!(err.error.code, "corrupt_image", "a broken JPEG's code");
 }
 
 #[tokio::test]

@@ -158,8 +158,10 @@ pub fn inspect_header(
         // The IHDR alone: no decoder, so no metadata chunk is read or inflated here.
         AcceptedFormat::Png => png_ihdr_dimensions(bytes)?,
         AcceptedFormat::Jpeg => {
+            // Without the side limits, which the decoder would report as a corrupt image:
+            // the sides are checked below, like a PNG's, and refused as over the cap.
             let mut reader = ImageReader::with_format(Cursor::new(bytes), format.to_image_format());
-            reader.limits(decoder_limits(limits));
+            reader.limits(header_limits());
             reader
                 .into_dimensions()
                 .map_err(|error| ImageError::Corrupt(error.to_string()))?
@@ -219,6 +221,13 @@ fn without_inflated_metadata(png: &[u8]) -> Cow<'_, [u8]> {
 }
 
 /// The decoder's limits: the side cap and an allocation budget.
+/// The decoder's limits for reading a header: its allocation cap alone.
+fn header_limits() -> Limits {
+    let mut header_limits = Limits::default();
+    header_limits.max_alloc = Some(MAX_DECODER_ALLOC_BYTES);
+    header_limits
+}
+
 fn decoder_limits(limits: ImageLimits) -> Limits {
     let mut decoder_limits = Limits::default();
     decoder_limits.max_image_width = Some(limits.max_side);

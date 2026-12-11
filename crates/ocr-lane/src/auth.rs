@@ -76,7 +76,8 @@ impl BearerKey {
 
     /// Checks an `Authorization` header value in constant time.
     ///
-    /// Expects `Bearer <token>` (case-insensitive scheme per RFC 9110).
+    /// Expects `Bearer <token>`: the scheme in any case (RFC 9110), then one or more
+    /// spaces (RFC 6750 §2.1).
     pub fn matches_header(&self, authorization: Option<&str>) -> bool {
         let Some(header) = authorization else {
             return false;
@@ -84,6 +85,7 @@ impl BearerKey {
         let Some((scheme, token)) = header.split_once(' ') else {
             return false;
         };
+        let token = token.trim_start_matches(' ');
         if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
             return false;
         }

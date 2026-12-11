@@ -12,15 +12,15 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// The most of the answer the probe reads while it looks for the end of the status line.
 const MAX_STATUS_LINE: usize = 512;
 
-/// Where to probe a lane bound to `bind`: that address, or the loopback of its family when
-/// the lane listens on every address of it.
+/// Where to probe a lane bound to `bind`: that address as it is (a link-local one with its
+/// interface), or the loopback of its family when the lane listens on every address of it.
 pub fn probe_address(bind: SocketAddr) -> SocketAddr {
-    let ip = match bind.ip() {
+    let loopback = match bind.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
         IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        ip => ip,
+        _ => return bind,
     };
-    SocketAddr::new(ip, bind.port())
+    SocketAddr::new(loopback, bind.port())
 }
 
 /// Sends `GET /health` to the lane bound to `bind` and succeeds when it answers 200.
@@ -60,8 +60,11 @@ fn read_status_line(stream: &mut TcpStream, deadline: Instant) -> Result<String>
             bail!("timed out before the status line ended");
         }
         stream.set_read_timeout(Some(left))?;
+        // Never past the limit: a CRLF after byte MAX_STATUS_LINE is not seen, however the
+        // answer is split.
+        let room = (MAX_STATUS_LINE - head.len()).min(buffer.len());
         let read = stream
-            .read(&mut buffer)
+            .read(&mut buffer[..room])
             .context("reading the status line")?;
         if read == 0 {
             bail!("connection closed before the status line ended");
