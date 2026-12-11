@@ -162,6 +162,16 @@ mod tests {
         )
     }
 
+    /// The child reads at most 1,000 note types of `col.models`, and hands over no more.
+    #[test]
+    fn note_types_past_the_most_a_collection_may_have_are_not_read() {
+        let types: Vec<String> = (1..=1_001)
+            .map(|id| format!(r#""{id}": {{"type": 0}}"#))
+            .collect();
+        let read = note_types(&format!("{{{}}}", types.join(","))).expect("note types");
+        assert_eq!(read.len(), 1_000);
+    }
+
     #[test]
     fn the_nesting_of_what_the_reader_skips_is_bounded_as_well() {
         // R3: a value no type names is skipped with a stack of serde_json's own, as deep

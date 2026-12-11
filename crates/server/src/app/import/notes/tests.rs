@@ -26,6 +26,7 @@ use super::outline::{
 use super::outliners::{OutlinePage, add_pages};
 use super::roam::{add_roam_json, daily_date, day_names, read_roam_file};
 use super::roam_json::Unread;
+use crate::error::{AppError, Reason};
 
 /// Room enough for every block reference.
 const fn unbounded() -> usize {
@@ -278,6 +279,40 @@ async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
         }),
         "{:?}",
         exported.summary.warnings
+    );
+}
+
+/// An `.enex` of one note whose content is `bytes` long, read.
+async fn enex_of_content(bytes: usize) -> Result<Exported, AppError> {
+    let content = "a".repeat(bytes);
+    let enex = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Long</title>\
+         <content><![CDATA[<en-note>{content}</en-note>]]></content></note></en-export>"
+    );
+    let path = std::env::temp_dir().join(format!("fvoci-enex-part-{}.enex", new_id()));
+    std::fs::write(&path, enex).expect("write the .enex");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let read = read_enex(&path, &BundleLimits::default(), deadline).await;
+    std::fs::remove_file(&path).expect("remove the .enex");
+    read
+}
+
+/// A part of an `.enex` held whole, here a note's content, may not pass 32 MiB: past
+/// that the import is refused with 413 `archive_entry_too_large`, though the part ends
+/// within the read that passed it.
+#[tokio::test]
+async fn an_enex_part_past_what_is_held_at_once_refuses_the_import() {
+    let most = 32 * 1024 * 1024;
+    let within = enex_of_content(most - 1024).await;
+    assert!(within.is_ok(), "a part within 32 MiB is read");
+    let error = enex_of_content(most + 1)
+        .await
+        .expect_err("a part past 32 MiB is refused");
+    assert_eq!(error.status(), 413, "{error}");
+    assert_eq!(
+        error.reason(),
+        Some(Reason::ArchiveEntryTooLarge),
+        "{error}"
     );
 }
 

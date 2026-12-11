@@ -50,7 +50,8 @@ pub(super) async fn read_enex(
 }
 
 /// The input, refusing to give more once [`MOST_HELD_BYTES`] were taken since `held` was
-/// last set to 0: the reader holds an event's bytes until the event ends. `taken` counts
+/// last set to 0: the reader holds an event's bytes until the event ends, so one that
+/// ends within the last read is refused as it ends. `taken` counts
 /// every byte taken from the file, a byte order mark too, which the reader's own position
 /// leaves out: where an attachment's base64 is in the file is told by it.
 struct Metered<R> {
@@ -168,6 +169,9 @@ impl EnexReader {
                 .reader
                 .read_event_into(&mut buf)
                 .map_err(|error| malformed(self.reader.get_ref().held, &error.to_string()))?;
+            if self.reader.get_ref().held > MOST_HELD_BYTES {
+                return Err(part_too_large());
+            }
             match event {
                 Event::DocType(doctype) => refuse_internal_subset(&doctype)?,
                 Event::Start(start) => {
@@ -467,13 +471,17 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 
 fn malformed(held: usize, why: &str) -> AppError {
     if held > MOST_HELD_BYTES {
-        return AppError::too_large(
-            format_args!("a part of the .enex is larger than {MOST_HELD_BYTES} bytes"),
-            u64::try_from(MOST_HELD_BYTES).unwrap_or(u64::MAX),
-        )
-        .with_reason(Reason::ArchiveEntryTooLarge);
+        return part_too_large();
     }
     AppError::bad_request(format_args!("the .enex is not well-formed XML: {why}"))
+}
+
+fn part_too_large() -> AppError {
+    AppError::too_large(
+        format_args!("a part of the .enex is larger than {MOST_HELD_BYTES} bytes"),
+        u64::try_from(MOST_HELD_BYTES).unwrap_or(u64::MAX),
+    )
+    .with_reason(Reason::ArchiveEntryTooLarge)
 }
 
 fn unreadable(error: &io::Error) -> AppError {

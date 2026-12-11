@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use super::assemble::{Assembler, Step};
-use super::{Body, REQUEST_BYTES, Refusal, Request, note_body, refusal_body, tag};
+use super::{Body, REQUEST_BYTES, Refusal, Request, note_body, note_type_body, refusal_body, tag};
 use crate::Limits;
-use crate::collection::{Note, Side};
+use crate::collection::{Note, NoteType, Side};
 use crate::error::ProtocolError;
 
 fn small() -> Limits {
@@ -106,6 +106,25 @@ fn frames_out_of_order_past_their_kind_or_past_their_counts_are_refused() {
     assert_eq!(
         garbled(Assembler::new(&limits).frame(tag::CREATED, &longer[..9])),
         "a frame holds more than its fields"
+    );
+}
+
+/// A collection says at most 1,000 note types: the parent refuses the 1,001st frame.
+#[test]
+fn more_note_types_than_a_collection_may_have_are_refused() {
+    let limits = Limits::default();
+    let mut assembler = Assembler::new(&limits);
+    created(&mut assembler);
+    let kind = note_type_body(1, &NoteType::default());
+    for _ in 0..1_000 {
+        assert!(matches!(
+            assembler.frame(tag::NOTE_TYPE, &kind.0),
+            Ok(Step::More)
+        ));
+    }
+    assert_eq!(
+        garbled(assembler.frame(tag::NOTE_TYPE, &kind.0)),
+        "it has more note types than a collection may"
     );
 }
 

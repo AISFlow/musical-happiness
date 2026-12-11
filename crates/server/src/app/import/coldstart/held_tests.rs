@@ -206,6 +206,34 @@ fn bookmarks_past_what_their_drafts_may_hold_are_counted_not_read() {
     assert_eq!(codes, [super::ColdStartWarningCode::LeftOut]);
 }
 
+/// The drafts of a CSV of bookmarks hold at most 32 MiB of text: the rows past that are
+/// left out and said so, though the file has fewer rows than an import keeps.
+#[test]
+fn rows_of_bookmarks_past_what_their_drafts_may_hold_are_left_out() {
+    let text = "t".repeat(10_000);
+    let mut file =
+        String::from("id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite\n");
+    for index in 0..1_500 {
+        writeln!(
+            file,
+            "{index},{text},{text},,https://e.com/{index},,,,,{text},"
+        )
+        .expect("a row");
+    }
+    let read = bookmark_rows::read(file.as_bytes(), PUBLIC).expect("Raindrop's CSV");
+    let kept = read.bookmarks.len();
+    assert!((1_100..1_500).contains(&kept), "{kept} kept of 1,500");
+    assert_eq!(
+        usize::try_from(read.report.skipped).ok(),
+        Some(1_500 - kept)
+    );
+    let codes: Vec<_> = read.report.warnings.iter().map(|one| one.code).collect();
+    assert!(
+        codes.contains(&super::ColdStartWarningCode::LeftOut),
+        "{codes:?}"
+    );
+}
+
 /// What reading the CSV `file` of bookmarks held at most, asserted under four times its
 /// size, and what was read.
 fn bookmark_rows_held(file: &str) -> bookmarks::Bookmarks {
