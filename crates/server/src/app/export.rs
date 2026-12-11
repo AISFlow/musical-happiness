@@ -11,27 +11,30 @@
 //! those names, and stores none of the missing ones.
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufWriter, Write as _};
-use std::path::Path;
+use std::path::PathBuf;
 
 use futures_util::StreamExt as _;
-use fvoci_model::{ArchiveHeader, Block, Container, ContainerKind, is_portable_path};
+use fvoci_model::{ArchiveHeader, Block, Container, ContainerKind};
 use serde::Serialize;
 use tokio::fs;
 use unicode_normalization::UnicodeNormalization as _;
-use zip::write::{SimpleFileOptions, ZipWriter};
 
 use super::App;
 use super::container_copies::counted_as;
 use super::doomed::Doomed;
 use crate::auth::now_millis;
-use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing};
 use crate::metrics::ContainerWork;
 
 mod entries;
+mod writer;
+
 use entries::Entries;
 pub(super) use entries::is_stored_name;
+#[cfg(feature = "test-util")]
+pub(crate) use writer::ArchivePause;
+pub(crate) use writer::ArchiveWriter;
+pub use writer::{ArchiveStep, Release};
 
 /// The archive format version this server writes. An archive's lines carry when each
 /// container and block was made, and an import does not read it back: what it brings is
@@ -66,9 +69,6 @@ struct ArchivedCourseSchedule<'a> {
 /// The directory of the temporary directory exports are written in.
 pub(crate) const EXPORTS_DIR: &str = "exports";
 
-/// How much of an entry is gathered before it is handed to the archive writer.
-const WRITE_CHUNK_BYTES: usize = 1024 * 1024;
-
 /// An archive written to a temporary file, ready to be sent. The file is removed when
 /// this is dropped.
 #[derive(Debug)]
@@ -90,19 +90,6 @@ impl ExportedArchive {
             size,
             _path: path,
         }
-    }
-
-    /// The archive written to the file at `path`, opened from its start.
-    pub(super) async fn open(path: Doomed) -> Result<Self, AppError> {
-        let file = fs::File::open(path.path())
-            .await
-            .map_err(|error| io_error(&error))?;
-        let size = file
-            .metadata()
-            .await
-            .map_err(|error| io_error(&error))?
-            .len();
-        Ok(Self::new(file, size, path))
     }
 
     /// Closes the file and removes it, and waits for that.
@@ -142,10 +129,10 @@ impl App {
             })?);
         }
 
-        let path = self.new_export_file("fvoci").await?;
-        self.write_archive(path.path(), workspace_id, &containers)
+        let mut writer = self.new_archive("fvoci").await?;
+        self.write_archive(&mut writer, workspace_id, &containers)
             .await?;
-        let archive = ExportedArchive::open(path).await?;
+        let archive = writer.open().await?;
         // Counted once the archive is there to be sent, whatever becomes of its download.
         for container in &containers {
             self.metrics()
@@ -154,27 +141,27 @@ impl App {
         Ok(archive)
     }
 
-    /// A new file of an export, with `extension`, in the temporary directory of exports.
-    /// It is removed however the export ends, also when its request is dropped
-    /// meanwhile: it stays while it is sent, and goes with the archive.
-    pub(super) async fn new_export_file(&self, extension: &str) -> Result<Doomed, AppError> {
-        let directory = self.config().tmp_dir().join(EXPORTS_DIR);
-        fs::create_dir_all(&directory)
-            .await
-            .map_err(|error| io_error(&error))?;
-        Ok(Doomed::file(
-            directory.join(format!("{}.{extension}", new_secret())),
-        ))
+    /// The temporary directory exports are written in.
+    pub(super) fn exports_dir(&self) -> PathBuf {
+        self.config().tmp_dir().join(EXPORTS_DIR)
     }
 
-    /// Writes the archive of `containers` to a new file at `path`.
+    /// A writer of a new archive file of an export, with `extension`, in the temporary
+    /// directory of exports. The file is removed however the export ends, also when its
+    /// request is dropped meanwhile: it stays while it is sent, and goes with the archive.
+    pub(super) async fn new_archive(&self, extension: &str) -> Result<ArchiveWriter, AppError> {
+        let mut writer = ArchiveWriter::new();
+        writer.create(self.exports_dir(), extension).await?;
+        Ok(writer)
+    }
+
+    /// Writes the archive of `containers` with `writer`, and ends it.
     async fn write_archive(
         &self,
-        path: &Path,
+        writer: &mut ArchiveWriter,
         workspace_id: &str,
         containers: &[Container],
     ) -> Result<(), AppError> {
-        let mut writer = ArchiveWriter::create(path).await?;
         writer.start_entry("version.json").await?;
         let header = ArchiveHeader {
             version: ARCHIVE_VERSION,
@@ -185,7 +172,7 @@ impl App {
         })?;
         writer.write(&bytes).await?;
         for container in containers {
-            self.write_container(&mut writer, container, workspace_id)
+            self.write_container(writer, container, workspace_id)
                 .await?;
         }
         writer.finish().await
@@ -303,153 +290,6 @@ impl App {
         }
         Ok(true)
     }
-}
-
-/// The ZIP writer of an archive.
-type Zip = ZipWriter<BufWriter<std::fs::File>>;
-
-/// Writes an archive to a file. The writing and the compression are done off the
-/// runtime's workers, a chunk at a time.
-pub(super) struct ArchiveWriter {
-    /// The writer, away while a chunk is written; none after a failure. Boxed: it is
-    /// large, and held across every wait of the export.
-    zip: Option<Box<Zip>>,
-    /// What is gathered for the current entry and not yet written.
-    pending: Vec<u8>,
-}
-
-impl ArchiveWriter {
-    /// A writer of an archive in a new file at `path`.
-    pub(super) async fn create(path: &Path) -> Result<Self, AppError> {
-        let file = fs::File::create(path)
-            .await
-            .map_err(|error| io_error(&error))?
-            .into_std()
-            .await;
-        Ok(Self {
-            zip: Some(Box::new(ZipWriter::new(BufWriter::new(file)))),
-            pending: Vec::new(),
-        })
-    }
-
-    /// Starts a new entry, compressed with DEFLATE, at `name`, which must be of names every
-    /// system takes, in NFC ([`is_portable_path`]): an internal error otherwise. The writer
-    /// marks a name outside ASCII as UTF-8 (bit 11).
-    pub(super) async fn start_entry(&mut self, name: &str) -> Result<(), AppError> {
-        if !is_portable_path(name) {
-            return Err(AppError::internal(format_args!(
-                "the archive entry {name:?} is no name every system takes"
-            )));
-        }
-        self.flush().await?;
-        let name = name.to_owned();
-        self.blocking(move |zip| {
-            let options =
-                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-            zip.start_file(name, options).map_err(|error| {
-                AppError::internal(format_args!("cannot create archive entry: {error}"))
-            })
-        })
-        .await
-    }
-
-    /// Writes bytes to the current entry.
-    pub(super) async fn write(&mut self, bytes: &[u8]) -> Result<(), AppError> {
-        self.pending.extend_from_slice(bytes);
-        if self.pending.len() >= WRITE_CHUNK_BYTES {
-            self.flush().await?;
-        }
-        Ok(())
-    }
-
-    /// Writes one JSONL line wrapping `value` under `line_type`, serialized in a single
-    /// pass without materializing an intermediate `serde_json::Value`.
-    async fn write_line(
-        &mut self,
-        line_type: &str,
-        value: &impl Serialize,
-    ) -> Result<(), AppError> {
-        #[derive(Serialize)]
-        struct BorrowedArchiveLine<'a, T: Serialize + ?Sized> {
-            #[serde(rename = "type")]
-            line_type: &'a str,
-            data: &'a T,
-        }
-        let line = BorrowedArchiveLine {
-            line_type,
-            data: value,
-        };
-        let mut bytes = serde_json::to_vec(&line).map_err(|error| {
-            AppError::internal(format_args!("cannot encode archive line: {error}"))
-        })?;
-        bytes.push(b'\n');
-        self.write(&bytes).await
-    }
-
-    /// Writes what is gathered.
-    async fn flush(&mut self) -> Result<(), AppError> {
-        if self.pending.is_empty() {
-            return Ok(());
-        }
-        let bytes = std::mem::take(&mut self.pending);
-        self.blocking(move |zip| {
-            zip.write_all(&bytes).map_err(|error| {
-                AppError::internal(format_args!("cannot write archive entry: {error}"))
-            })
-        })
-        .await
-    }
-
-    /// Ends the archive: its directory, and what is buffered.
-    pub(super) async fn finish(mut self) -> Result<(), AppError> {
-        self.flush().await?;
-        let zip = self
-            .zip
-            .take()
-            .ok_or_else(|| AppError::internal("the archive writer failed before"))?;
-        tokio::task::spawn_blocking(move || -> zip::result::ZipResult<()> {
-            (*zip).finish()?.flush()?;
-            Ok(())
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("archive task failed: {error}")))?
-        .map_err(|error| AppError::internal(format_args!("cannot finish archive: {error}")))
-    }
-
-    /// Runs `work` on the writer off the runtime's workers.
-    async fn blocking(
-        &mut self,
-        work: impl FnOnce(&mut Zip) -> Result<(), AppError> + Send + 'static,
-    ) -> Result<(), AppError> {
-        let mut zip = self
-            .zip
-            .take()
-            .ok_or_else(|| AppError::internal("the archive writer failed before"))?;
-        let zip = tokio::task::spawn_blocking(move || {
-            // A writer that failed is dropped here, off the runtime's workers: dropping
-            // one ends the archive, which writes.
-            work(&mut zip).map(|()| zip)
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("archive task failed: {error}")))??;
-        self.zip = Some(zip);
-        Ok(())
-    }
-}
-
-impl Drop for ArchiveWriter {
-    /// A writer left unfinished, as when reading a file failed, ends its archive when it
-    /// is dropped, which writes: that is done off the runtime's workers.
-    fn drop(&mut self) {
-        if let Some(zip) = self.zip.take() {
-            drop(tokio::task::spawn_blocking(move || drop(zip)));
-        }
-    }
-}
-
-/// A temporary file that cannot be written or read: the server's failure.
-fn io_error(error: &std::io::Error) -> AppError {
-    AppError::internal(format_args!("cannot write the archive: {error}"))
 }
 
 /// The day (UTC) of `millis`, milliseconds since the Unix epoch: `YYYY-MM-DD`.

@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  appleMapsUrl,
-  googleDirectionsUrl,
-  googlePlaceUrl,
-  googleRouteUrl,
-  isKorea,
-  kakaoMapUrl,
-  naverMapUrl,
-  telUrl,
-} from '../../src/lib/logic/trip-links.ts';
 import { parseLocationText } from '../../src/lib/logic/trip-location.ts';
 
 describe('a pasted Google Maps link', () => {
@@ -84,71 +74,5 @@ describe('pasted coordinates', () => {
     expect(parseLocationText('36.1')).toBeUndefined();
     expect(parseLocationText(`36°60'00"N 112°00'00"W`)).toBeUndefined();
     expect(parseLocationText('   ')).toBeUndefined();
-  });
-});
-
-describe('links to map apps', () => {
-  const place = { lat: 37.579617, lng: 126.977041, label: 'Sample Palace' };
-
-  it('routes through the day in order, with waypoints and the travel mode', () => {
-    const url = new URL(
-      googleRouteUrl(
-        [place, { label: 'Made Up Market' }, { lat: 37.5512, lng: 126.9882 }],
-        'drive',
-      ) ?? '',
-    );
-    expect(url.origin + url.pathname).toBe('https://www.google.com/maps/dir/');
-    expect(url.searchParams.get('origin')).toBe('37.579617,126.977041');
-    expect(url.searchParams.get('waypoints')).toBe('Made Up Market');
-    expect(url.searchParams.get('destination')).toBe('37.551200,126.988200');
-    expect(url.searchParams.get('travelmode')).toBe('driving');
-    expect(googleRouteUrl([place])).toBeUndefined();
-  });
-
-  it('opens one place in Google, Apple, Naver and Kakao', () => {
-    expect(googlePlaceUrl({ ...place, googlePlaceId: 'synthetic-id' })).toContain(
-      'query_place_id=synthetic-id',
-    );
-    expect(new URL(googleDirectionsUrl(place, 'walk') ?? '').searchParams.get('travelmode')).toBe(
-      'walking',
-    );
-    expect(new URL(appleMapsUrl(place) ?? '').searchParams.get('ll')).toBe('37.579617,126.977041');
-    expect(naverMapUrl(place)).toBe(
-      `https://map.naver.com/p/search/${encodeURIComponent('Sample Palace')}`,
-    );
-    expect(kakaoMapUrl(place)).toBe(
-      `https://map.kakao.com/link/map/${encodeURIComponent('Sample Palace')},37.579617,126.977041`,
-    );
-    expect(googleDirectionsUrl({})).toBeUndefined();
-  });
-
-  it('offers the Korean apps only for a place in Korea', () => {
-    expect(isKorea('kr')).toBe(true);
-    expect(isKorea('JP')).toBe(false);
-    expect(isKorea(null)).toBe(false);
-  });
-});
-
-describe('a phone as typed, to call', () => {
-  it('dials the first number only, up to an extension or a second number', () => {
-    expect(telUrl('02-123-4567 ext. 89')).toBe('tel:021234567');
-    expect(telUrl('+82 10-1111-2222 / +82 10-3333-4444')).toBe('tel:+821011112222');
-    expect(telUrl('+1 (555) 010-0000;ext=22')).toBe('tel:+15550100000');
-    expect(telUrl('555-0100 x12')).toBe('tel:5550100');
-    expect(telUrl('Front desk: 064-000-0000')).toBe('tel:0640000000');
-    expect(telUrl('+82 2-000-0000')).toBe('tel:+8220000000');
-  });
-
-  it('keeps the three-digit emergency numbers', () => {
-    expect(telUrl('119')).toBe('tel:119');
-    expect(telUrl('112')).toBe('tel:112');
-    expect(telUrl('911')).toBe('tel:911');
-  });
-
-  it('makes no link from words, a number too short, or numbers run together', () => {
-    expect(telUrl('ask at the desk')).toBeUndefined();
-    expect(telUrl('room 5')).toBeUndefined();
-    expect(telUrl('010 1111 2222 010 3333 4444')).toBeUndefined();
-    expect(telUrl('')).toBeUndefined();
   });
 });

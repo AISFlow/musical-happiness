@@ -7,6 +7,7 @@ mod citations;
 mod cite;
 pub(crate) mod fixtures;
 mod office;
+mod remote_items;
 mod review_fixes;
 mod similar;
 mod workspace_search;

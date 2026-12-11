@@ -1,4 +1,9 @@
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
+
 import { defineConfig, devices, type Project } from '@playwright/test';
+
+import { parseShard, partOf } from './tools/live-shards.ts';
 
 /**
  * End-to-end tests against the real server: `pnpm --filter web run e2e:live`.
@@ -21,6 +26,12 @@ import { defineConfig, devices, type Project } from '@playwright/test';
  * and the one that confirms registrations by mail eight up, and the tests of
  * `organizations` and `verifying`. Unset or empty (what CI runs), a run has both; any
  * other value stops it.
+ *
+ * `FVOCI_LIVE_SHARD=2/3` runs one part of the run, as CI does on a runner each
+ * (tools/live-shards.ts): the files of `desktop` are dealt among the parts, every
+ * part starts with `first-use` on a server nobody has used, the first has the
+ * second group too, and the last ends with `sso`. Parts run at once on one
+ * machine take a `FVOCI_LIVE_PORT` each, twelve apart.
  */
 const PORT = Number(process.env.FVOCI_LIVE_PORT ?? 18510);
 /** The tests of the first use of a server (e2e-live/first-use.spec.ts). */
@@ -32,6 +43,18 @@ const VERIFYING = /verify-email\.spec\.ts$/;
 
 /** The tests that close the server's one organization to passwords. */
 const SSO = /(^|\/)sso(-operator|-pending|-provider-move)?\.spec\.ts$/;
+
+const SHARD = parseShard(process.env.FVOCI_LIVE_SHARD);
+const NOT_DESKTOP = [FIRST_USE, ORGANIZATIONS, SSO, VERIFYING];
+
+/** What `desktop` runs: all that no other project has, or this part's share of it. */
+function desktopTests(): Pick<Project, 'testMatch' | 'testIgnore'> {
+  if (!SHARD) return { testIgnore: NOT_DESKTOP };
+  const files = readdirSync(path.join(import.meta.dirname, 'e2e-live'), { recursive: true })
+    .map((file) => String(file).replaceAll(path.sep, '/'))
+    .filter((file) => file.endsWith('.spec.ts') && !NOT_DESKTOP.some((other) => other.test(file)));
+  return { testMatch: partOf(files, SHARD).map((file) => `**/e2e-live/${file}`) };
+}
 
 /** Tests, and the arguments of tools/live-server.ts for each server they run against. */
 interface Suite {
@@ -49,16 +72,21 @@ const ONE_ORGANIZATION: Suite = {
     { name: 'first-use', testMatch: FIRST_USE, use: { ...devices['Desktop Chrome'] } },
     {
       name: 'desktop',
-      testIgnore: [FIRST_USE, ORGANIZATIONS, SSO, VERIFYING],
+      ...desktopTests(),
       dependencies: ['first-use'],
       use: { ...devices['Desktop Chrome'] },
     },
-    {
-      name: 'sso',
-      testMatch: SSO,
-      dependencies: ['desktop'],
-      use: { ...devices['Desktop Chrome'] },
-    },
+    // After the last part's share: the other parts have servers of their own.
+    ...(!SHARD || SHARD.index === SHARD.total
+      ? [
+          {
+            name: 'sso',
+            testMatch: SSO,
+            dependencies: ['desktop'],
+            use: { ...devices['Desktop Chrome'] },
+          },
+        ]
+      : []),
   ],
   servers: [`${PORT}`],
 };
@@ -85,7 +113,7 @@ const SUITE = process.env.FVOCI_LIVE_SUITE ?? '';
 function suites(): Suite[] {
   switch (SUITE) {
     case '':
-      return [ONE_ORGANIZATION, ORGS];
+      return !SHARD || SHARD.index === 1 ? [ONE_ORGANIZATION, ORGS] : [ONE_ORGANIZATION];
     case 'first-use':
       return [ONE_ORGANIZATION];
     case 'orgs':
@@ -101,7 +129,7 @@ const chosen = suites();
 
 export default defineConfig({
   testDir: 'e2e-live',
-  outputDir: 'test-results/live',
+  outputDir: SHARD ? `test-results/live-${SHARD.index}` : 'test-results/live',
   forbidOnly: Boolean(process.env.CI),
   reporter: [['list']],
   // One server, one database: the tests run one after another.

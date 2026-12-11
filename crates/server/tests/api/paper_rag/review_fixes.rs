@@ -1,6 +1,7 @@
 //! Regressions of the line review of the papers' api:
 //! - a PDF given a property right after its `PUT` (the Windows WebDAV client) is read;
-//! - a paper shared in one workspace is not taken by ingesting it in another.
+//! - a paper shared in one workspace is not taken by ingesting it in another, whether it
+//!   is known by its DOI or by its arXiv identifier.
 
 use fvoci_model::paper::IngestStatus;
 use fvoci_server::app::PaperRemoteOverride;
@@ -67,7 +68,8 @@ async fn a_pdf_given_a_property_right_after_its_put_is_read() {
 
 /// An item is in one workspace at most. Ingested again in another, a paper shared in the
 /// first is refused (409) and stays shared there, where it went to the second workspace
-/// (or, with a file, failed with 500).
+/// (or, with a file, failed with 500). The paper is known again by its DOI, or by its
+/// arXiv identifier when it has none: never by the citekey made for it.
 #[tokio::test]
 async fn a_paper_shared_in_one_workspace_is_not_taken_by_ingesting_it_in_another() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -79,29 +81,35 @@ async fn a_paper_shared_in_one_workspace_is_not_taken_by_ingesting_it_in_another
         allowed_hosts: vec!["127.0.0.1".to_owned()],
         addresses: Addresses::Any,
     }));
-    let body = json!({"identifier": "10.1000/reingest-vis", "visibility": "workspace"});
-    let ingest = format!("{TEST_WS}/library/ingest/identifier");
-    let shared: Value = ts.client.post(&ingest, &body).await.created_json();
-    let key = shared["item"]["itemKey"]
-        .as_str()
-        .expect("a key")
-        .to_owned();
-    let elsewhere = ts
-        .client
-        .post(&format!("{ROOT_WS}/library/ingest/identifier"), &body)
-        .await;
-    assert_eq!(
-        elsewhere.status,
-        StatusCode::CONFLICT,
-        "{}",
-        elsewhere.text()
-    );
-    let seen: Value = ts
-        .client
-        .get(&format!("{TEST_WS}/library/items/{key}"))
-        .await
-        .ok_json();
-    assert_eq!(seen["item"]["visibility"], "workspace", "{seen}");
+    // The arXiv paper of the mock has no DOI.
+    for identifier in ["10.1000/reingest-vis", "arXiv:2401.12345"] {
+        let body = json!({"identifier": identifier, "visibility": "workspace"});
+        let ingest = format!("{TEST_WS}/library/ingest/identifier");
+        let shared: Value = ts.client.post(&ingest, &body).await.created_json();
+        let key = shared["item"]["itemKey"]
+            .as_str()
+            .expect("a key")
+            .to_owned();
+        let elsewhere = ts
+            .client
+            .post(&format!("{ROOT_WS}/library/ingest/identifier"), &body)
+            .await;
+        assert_eq!(
+            elsewhere.status,
+            StatusCode::CONFLICT,
+            "{identifier}: {}",
+            elsewhere.text()
+        );
+        let seen: Value = ts
+            .client
+            .get(&format!("{TEST_WS}/library/items/{key}"))
+            .await
+            .ok_json();
+        assert_eq!(
+            seen["item"]["visibility"], "workspace",
+            "{identifier}: {seen}"
+        );
+    }
     mock.abort();
     ts.teardown().await;
 }

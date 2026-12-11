@@ -175,15 +175,18 @@ test.describe('a gallery of more cards than it draws', () => {
   test('Tab goes from card to card past the window', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'desktop', 'Tab is a keyboard’s');
     await openLong(page);
-    await page.getByTestId('gallery-grid').locator('[data-card]').first().focus();
+    // From the last card the window holds: each press and each look is a trip to the browser,
+    // and from the first card they were 354, which WebKit on a runner does not make in time.
+    await page.getByTestId('gallery-grid').locator('[data-card]').last().focus();
     const place = (): Promise<number> =>
       page.evaluate(() =>
         Number(document.activeElement?.closest('li')?.getAttribute('aria-posinset') ?? 0),
       );
-    for (let presses = 0; presses < 400 && (await place()) < 60; presses += 1) {
-      await page.keyboard.press('Tab');
+    const from = await place();
+    for (let cards = 0; cards < 60 && (await place()) < from + 30; cards += 1) {
+      for (let stop = 0; stop < 3; stop += 1) await page.keyboard.press('Tab');
     }
-    expect(await place()).toBeGreaterThanOrEqual(60);
+    expect(await place()).toBeGreaterThanOrEqual(from + 30);
     await expect(page.locator(':focus')).toBeInViewport();
   });
 

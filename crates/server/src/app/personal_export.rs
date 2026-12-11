@@ -171,9 +171,7 @@ impl App {
         };
         let taken = self.personal_exports().take(&session.user_id, kind)?;
         let run = Run::start(self, session);
-        let written = run
-            .bounded(Box::pin(self.write_personal_archive(&run, part)))
-            .await;
+        let written = self.run_personal_export(&run, part, slot).await;
         // A run given up at its time held one of the server's export slots all that
         // time: it stays counted, or one member could hold a slot without end.
         if let Err(error) = &written
@@ -181,16 +179,55 @@ impl App {
         {
             self.personal_exports().give_back(&session.user_id, taken);
         }
-        Ok((written?, slot))
+        written
     }
 
-    /// Writes the archive of [`App::export_my_personal_data`] for the run `run`: whole,
-    /// or the part of the workspace `part`.
+    /// The archive of the run `run` in a new file, with the run's export slot `slot`.
+    /// The run's time bounds all of it: the file's making, its writing and its opening
+    /// again. A run that fails or is given up at its time has waited for the step under
+    /// way and removed what it wrote before it answers, and one dropped meanwhile does
+    /// so on its own; the slot is held until then.
+    async fn run_personal_export(
+        &self,
+        run: &Run<'_>,
+        part: Option<&str>,
+        slot: Slot,
+    ) -> Result<(ExportedArchive, Slot), AppError> {
+        let mut writer = ArchiveWriter::new();
+        writer.hold_slot(slot);
+        #[cfg(feature = "test-util")]
+        writer.pause(self.personal_exports().take_archive_pause());
+        let directory = self.exports_dir();
+        let written = run
+            .bounded(Box::pin(async {
+                writer.create(directory, "zip").await?;
+                self.write_personal_archive(run, part, &mut writer).await?;
+                writer.finish().await?;
+                writer.open().await
+            }))
+            .await;
+        match written {
+            Ok(archive) => {
+                let slot = writer
+                    .take_slot()
+                    .ok_or_else(|| AppError::internal("the run's export slot was let go"))?;
+                Ok((archive, slot))
+            }
+            Err(error) => {
+                writer.discard().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Writes the archive of [`App::export_my_personal_data`] for the run `run` with
+    /// `writer`: whole, or the part of the workspace `part`.
     async fn write_personal_archive(
         &self,
         run: &Run<'_>,
         part: Option<&str>,
-    ) -> Result<ExportedArchive, AppError> {
+        writer: &mut ArchiveWriter,
+    ) -> Result<(), AppError> {
         let exported_at = now_millis();
         let mut workspaces = self.workspaces_let_in(Asker::from(run.session())).await?;
         if let Some(workspace_id) = part {
@@ -200,9 +237,6 @@ impl App {
             }
         }
         let package = self.my_personal_data(run.user_id()).await?;
-        let path = self.new_export_file("zip").await?;
-        let mut writer = ArchiveWriter::create(path.path()).await?;
-
         writer.start_entry("profile/personal-data.json").await?;
         writer.write(&to_pretty_json(&package, "profile")?).await?;
 
@@ -213,28 +247,20 @@ impl App {
         let mut orgs = BTreeMap::new();
         for ws in &workspaces {
             orgs.entry(ws.org_id.as_str()).or_insert(ws.id.as_str());
-            self.export_workspace_for_user(&mut writer, run, ws, &mut ws_names, &mut counts)
+            self.export_workspace_for_user(writer, run, ws, &mut ws_names, &mut counts)
                 .await?;
         }
         for (org_id, workspace_id) in orgs {
             let org_app = self.in_organization(org_id)?;
-            self.export_org_study_data(
-                &mut writer,
-                &org_app,
-                (org_id, workspace_id),
-                run,
-                &mut counts,
-            )
-            .await?;
+            self.export_org_study_data(writer, &org_app, (org_id, workspace_id), run, &mut counts)
+                .await?;
         }
         run.in_time()?;
 
         writer.start_entry("manifest.json").await?;
         writer
             .write(&counts.manifest(exported_at, run.user_id(), part)?)
-            .await?;
-        writer.finish().await?;
-        ExportedArchive::open(path).await
+            .await
     }
 
     async fn export_workspace_for_user(

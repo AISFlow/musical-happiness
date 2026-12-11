@@ -31,7 +31,7 @@
 
   import BookedSlots from './BookedSlots.svelte';
   import BookingPageEditor from './BookingPageEditor.svelte';
-  import { hostProblem, newPageSettings } from './booking-slots.ts';
+  import { hostProblem, newPageSettings } from './booking-host.ts';
 
   interface Props {
     workspace: Workspace;

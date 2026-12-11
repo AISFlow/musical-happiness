@@ -4,14 +4,16 @@
 //! in their JSON tell of the very units and notes their Markdown holds, what was typed
 //! is in it, a session that ends or that the organization no longer takes stops it, and
 //! a run that takes longer than an export may is given up and gives its export slots
-//! back. A run given up at its time is counted; one that failed otherwise is not.
+//! back. A run given up at its time is counted; one that failed otherwise is not. A run
+//! cut off or dropped while its archive is made, written or opened again leaves no file,
+//! and holds its slots until the step under way has ended and the file is removed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use fvoci_model::{Block, BlockType, Body, JsonMap, UserWorkspace, new_id};
-use fvoci_server::app::App;
+use fvoci_server::app::{App, ArchiveStep, Release};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -617,5 +619,231 @@ async fn a_note_made_while_the_trip_is_written_is_in_its_json_and_its_markdown()
         held.keys().collect::<Vec<_>>()
     );
     assert!(lines.contains(&id_of(&late)), "the late note: {lines:?}");
+    ts.teardown().await;
+}
+
+/// The stored session of `client`, as a route of the server would find it.
+async fn stored_session(ts: &TestServer, client: &Client) -> fvoci_model::Session {
+    ts.app
+        .store()
+        .get_session(
+            &fvoci_server::auth::secret::token_digest(&client.token),
+            0,
+            i64::MIN,
+        )
+        .await
+        .expect("the session is stored")
+}
+
+/// Waits until no export of `app` has a file being written: what removes a file runs
+/// off the runtime's workers.
+async fn no_exports_left(app: &App) {
+    for _ in 0..1000 {
+        if exports_being_written(app).is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "a file of an export is left: {:?}",
+        exports_being_written(app)
+    );
+}
+
+/// Waits until the slots of a dropped run are free: its writer lets them go once its
+/// file is gone, on a task of its own.
+async fn slots_come_back(ts: &TestServer, user_id: &str, other_id: &str) {
+    for _ in 0..500 {
+        if ts.app.start_export(user_id).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    check_slots_free(ts, user_id, other_id);
+}
+
+/// A run dropped while its archive's file is being made, as when its client goes away,
+/// leaves no file: the step that makes it removes it when it ends. Before, the file was
+/// made after what was to remove it had gone, and stayed until the server started again.
+#[tokio::test]
+async fn a_run_dropped_while_its_archive_is_made_leaves_no_file() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+    let session = stored_session(&ts, &first).await;
+
+    let (reached, go) = ts.app.pause_personal_archive(ArchiveStep::Create);
+    let app = ts.app.clone();
+    let run =
+        tokio::spawn(async move { app.export_my_personal_data(&session, None).await.map(drop) });
+    reached
+        .await
+        .expect("the archive's file is about to be made");
+    run.abort();
+    assert!(
+        run.await.expect_err("the run is dropped").is_cancelled(),
+        "the run was dropped where it waited"
+    );
+    go.send(Release::Go).expect("the file is made");
+    no_exports_left(&ts.app).await;
+    slots_come_back(&ts, &me, &other).await;
+    ts.teardown().await;
+}
+
+/// A run dropped while a write to its archive is blocked, as when its client goes away,
+/// leaves its file and its export slots to the write until it ends, and then lets both
+/// go. Before, the file was removed under the write and the slots were free at once.
+#[tokio::test]
+async fn a_run_dropped_during_a_blocked_write_holds_its_file_and_slots_until_it_ended() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+    let session = stored_session(&ts, &first).await;
+
+    let (reached, go) = ts.app.pause_personal_archive(ArchiveStep::Write);
+    let app = ts.app.clone();
+    let run =
+        tokio::spawn(async move { app.export_my_personal_data(&session, None).await.map(drop) });
+    reached.await.expect("the first write is reached");
+    run.abort();
+    assert!(
+        run.await.expect_err("the run is dropped").is_cancelled(),
+        "the run was dropped where it waited"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        exports_being_written(&ts.app).len(),
+        1,
+        "the file stays while the write is blocked"
+    );
+    assert!(
+        ts.app.start_export(&me).is_err(),
+        "the member's export slot is held while the write is blocked"
+    );
+    go.send(Release::Go).expect("the write goes on");
+    no_exports_left(&ts.app).await;
+    slots_come_back(&ts, &me, &other).await;
+    ts.teardown().await;
+}
+
+/// A run given up at its time while a write to its archive is blocked answers only once
+/// the write has ended and the file is removed, holding its export slots until then.
+/// Before, it answered at once, and the write went on into a file already let go of.
+#[tokio::test]
+async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+
+    ts.app.set_personal_export_run_time(Duration::from_secs(3));
+    let (mut reached, go) = ts.app.pause_personal_archive(ArchiveStep::Write);
+    let mut download = answered(&first);
+    tokio::select! {
+        here = &mut reached => here.expect("the first write is reached"),
+        done = &mut download => panic!(
+            "the run ended before its first write: {:?}",
+            done.map(|answer| answer.status)
+        ),
+    }
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        !download.is_finished(),
+        "the run answered while its write was blocked"
+    );
+    assert!(
+        ts.app.start_export(&me).is_err(),
+        "the member's export slot is held while the write is blocked"
+    );
+    go.send(Release::Go).expect("the write goes on");
+    let given_up = tokio::time::timeout(Duration::from_mins(1), download)
+        .await
+        .expect("the run answers once the write ended")
+        .expect("the download ends");
+    assert_eq!(
+        given_up.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        given_up.text()
+    );
+    assert_eq!(given_up.error_reason(), "personal_export_too_long");
+    assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
+    check_slots_free(&ts, &me, &other);
+    ts.teardown().await;
+}
+
+/// The run's time bounds the archive's opening again once it is written: a run whose
+/// opening outlasts it is given up (503), and its file is removed. Before, the opening
+/// was past the bound, and the run answered 200 however late.
+#[tokio::test]
+async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+
+    ts.app.set_personal_export_run_time(Duration::from_secs(3));
+    let (mut reached, go) = ts.app.pause_personal_archive(ArchiveStep::Open);
+    let mut download = answered(&first);
+    tokio::select! {
+        here = &mut reached => here.expect("the opening is reached"),
+        done = &mut download => panic!(
+            "the run ended before the archive was opened again: {:?}",
+            done.map(|answer| answer.status)
+        ),
+    }
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    go.send(Release::Go).expect("the opening goes on");
+    let given_up = tokio::time::timeout(Duration::from_mins(1), download)
+        .await
+        .expect("the run answers")
+        .expect("the download ends");
+    assert_eq!(
+        given_up.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        given_up.text()
+    );
+    assert_eq!(given_up.error_reason(), "personal_export_too_long");
+    assert_eq!(exports_being_written(&ts.app), Vec::<String>::new());
+    check_slots_free(&ts, &me, &other);
+    ts.teardown().await;
+}
+
+/// An archive written whole that cannot be opened again is removed before the run
+/// answers (500), as one that fails to be written is. Before, its removal was only
+/// started when the run answered.
+#[tokio::test]
+async fn a_run_whose_archive_cannot_be_opened_again_removes_it_before_it_answers() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+
+    let (mut reached, go) = ts.app.pause_personal_archive(ArchiveStep::Open);
+    let mut download = answered(&first);
+    tokio::select! {
+        here = &mut reached => here.expect("the opening is reached"),
+        done = &mut download => panic!(
+            "the run ended before the archive was opened again: {:?}",
+            done.map(|answer| answer.status)
+        ),
+    }
+    go.send(Release::Fail).expect("the opening fails");
+    let failed = download.await.expect("the download ends");
+    assert_eq!(
+        failed.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        failed.text()
+    );
+    assert_eq!(
+        exports_being_written(&ts.app),
+        Vec::<String>::new(),
+        "the archive is removed before the answer"
+    );
+    check_slots_free(&ts, &me, &other);
     ts.teardown().await;
 }
