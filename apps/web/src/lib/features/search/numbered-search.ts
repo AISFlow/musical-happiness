@@ -32,6 +32,7 @@ export async function findNumbered(search: NumberedSearch, ask: SearchAsk): Prom
   }
   const [hits, card] = await Promise.all([
     search.find(ask),
+    // dropped: a numbered card unread leaves the hits as found, those of the board first
     search.numbered(boardId, number).catch(() => undefined),
   ]);
   if (!card) {

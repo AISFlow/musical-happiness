@@ -67,6 +67,7 @@
     // workspace entered) does not read it again, which would make the notice anew.
     return untrack(() => {
       const gone = workspace.backend.screenState().then((state) => state[kept] === '1');
+      // dropped: a state unread is not dismissed: the notice shows, as said above
       if (kept === DISMISSED) return gone.catch(() => false);
       const mails = account.loginOptions(undefined).then((options) => options.mailEnabled === true);
       return Promise.all([gone, mails])
@@ -80,6 +81,7 @@
 
   function dismiss(kept: string): void {
     closed = true;
+    // dropped: closed here at once; a dismissal not kept shows the notice again on the next visit
     void workspace.backend.patchScreenState({ [kept]: '1' }).catch(() => undefined);
   }
 

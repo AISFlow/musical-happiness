@@ -267,6 +267,7 @@ export class StudioDocument {
     try {
       const limit = this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES;
       if (version.size > limit) return 'too-large';
+      // dropped: bytes unread are 'unreadable', on the next line
       const blob = await this.source?.bytes(version.version).catch(() => undefined);
       if (!blob) return 'unreadable';
       const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -352,7 +353,7 @@ export class StudioDocument {
       this.kind === 'text'
         ? encoder.encode(this.text)
         : // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the edits as they are at the save, read once
-          document && (await savePackage(document, new Map(this.edits)).catch(() => undefined));
+          document && (await savePackage(document, new Map(this.edits)).catch(() => undefined)); // dropped: a package that cannot be written is the 'export' failure on the next line
     if (!bytes) return 'export';
     return bytes.byteLength > (this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES)
       ? 'too-large'
@@ -391,6 +392,7 @@ export class StudioDocument {
     }
     const extension = /\.([^.]+)$/.exec(this.name)?.[1]?.toLowerCase() ?? '';
     const file = new File([bytes], this.name, { type: MIME[extension] ?? 'text/plain' });
+    // dropped: an upload that fails is the 'upload' failure on the next lines
     const upload = await source.upload(file).catch(() => undefined);
     if (!upload || upload === 'stopped') {
       this.saving = { name: 'failed', reason: 'upload' };
@@ -427,6 +429,7 @@ export class StudioDocument {
   ): Promise<void> {
     if (this.#place) dropDraft(this.#place, base, this.#writer);
     const document =
+      // dropped: a package that cannot be opened is said on the next lines
       this.kind === 'text' ? undefined : await openPackage(bytes).catch(() => undefined);
     if (this.kind !== 'text' && !document) {
       // Saved, but not to be read back here: the newest version is opened from the server.

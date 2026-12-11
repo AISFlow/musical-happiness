@@ -23,6 +23,7 @@
     onSent?: (() => void) | undefined;
   } = $props();
   const uid = $props.id();
+  // dropped: mail unknown is taken as none: the invitation is offered without it
   const available = $derived(mail.available().catch(() => false));
   let addresses = $state('');
   let working = $state(false);

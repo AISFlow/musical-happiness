@@ -274,6 +274,7 @@
       return;
     }
     const { format, blob, version } = edited;
+    // dropped: bytes unread give the lease back below; the viewer stays as it was
     const bytes = await blob.arrayBuffer().catch(() => undefined);
     if (bytes && !closed) onEdit?.({ name: file.name, format, bytes, version }, started.lease);
     else void started.lease.release();

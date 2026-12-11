@@ -44,6 +44,7 @@ async function afterSignIn(ctx: SignInFlowContext, email: string | undefined): P
   const { workspace, router } = ctx;
   const before = workspace?.me;
   if (workspace && before) {
+    // dropped: an account unread now is taken as another one: the page leaves it below
     const now = await workspace.backend.me().catch(() => undefined);
     if (now?.id === before.id) location.reload();
     else {

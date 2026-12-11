@@ -153,6 +153,7 @@ export async function confirmPassword(workspace: Workspace, password: string): P
  * leaves them as they were.
  */
 export async function rereadEmail(workspace: Workspace): Promise<void> {
+  // dropped: unread, the address shown stays as it was, as said above
   const read = await workspace.backend.me().catch(() => undefined);
   const me = workspace.me;
   if (read && me?.id === read.id) {

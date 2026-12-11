@@ -47,10 +47,12 @@
   };
 
   async function refresh(): Promise<void> {
+    // dropped: the store keeps the error in `destructionError`, which the tab shows
     await store.loadDestructions({ reset: true }).catch(() => undefined);
   }
 
   async function loadMore(): Promise<void> {
+    // dropped: the store keeps the error in `destructionError`, which the tab shows
     await store.loadDestructions({ reset: false }).catch(() => undefined);
   }
 </script>

@@ -336,6 +336,7 @@ export class EntryStore {
     else if (emptied && !persisted) {
       void diaries
         .deleteEntry(this.host.diaryId, emptied.id, { keepalive: true })
+        // dropped: an empty entry not deleted on leaving stays an empty entry; nothing written is lost
         .catch(() => undefined);
     } else void this.#notes.leave();
   }

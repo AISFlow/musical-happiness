@@ -33,6 +33,7 @@ export class PropertyMoves {
   /** Moves the property a place up (`-1`) or down (`1`): whether it moved; rejects when refused. */
   move(propertyId: string, step: -1 | 1, among?: readonly string[]): Promise<boolean> {
     const turn = this.#queue.then(() => this.#move(propertyId, step, among));
+    // dropped: the queue goes on; `turn`, returned, carries the error to the caller
     this.#queue = turn.catch(() => undefined);
     return turn;
   }
@@ -47,6 +48,7 @@ export class PropertyMoves {
     try {
       await this.#host.send(order);
     } catch (error) {
+      // dropped: the send's own error is thrown on the next line
       await this.#host.reread().catch(() => undefined);
       throw error;
     }

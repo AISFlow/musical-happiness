@@ -348,6 +348,7 @@ export async function tidyDocument(
 export function runEditorTidy(editor: Editor): boolean {
   if (!editor.isEditable) return false;
   if (editor.storage.bodyTidy) return editor.storage.bodyTidy.tidy();
+  // dropped: a tidy that fails leaves the document as it was
   void tidyDocument(editor.view).catch(() => undefined);
   return true;
 }

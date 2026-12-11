@@ -23,10 +23,10 @@ pub(crate) const GUARD: Guard = Guard {
 
 /// The guard of a `.catch(` whose function answers a value in place of the error, as
 /// `.catch(() => undefined)` or `.catch(() => [])` do: the caller cannot tell the failure
-/// from an empty answer. Off until the web app's own cleanup (29-1B) is on master.
+/// from an empty answer.
 pub(crate) const VALUES: Guard = Guard {
     name: "errors caught and answered as a value",
-    switch: Switch::Off,
+    switch: Switch::On,
     fix: "handle the error or let it propagate; a value that stands for the failure on \
           purpose says why on its line or the line before: `// dropped: <why>`",
 };

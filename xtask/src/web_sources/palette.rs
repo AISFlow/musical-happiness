@@ -15,7 +15,7 @@ use crate::web_sources::{self, WebSource};
 
 pub(crate) const GUARD: Guard = Guard {
     name: "colours outside the design tokens",
-    switch: Switch::Off,
+    switch: Switch::On,
     fix: "use a colour token of the stylesheets (`var(--…)`), or add one there",
 };
 

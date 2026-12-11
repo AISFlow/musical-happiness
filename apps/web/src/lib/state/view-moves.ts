@@ -105,6 +105,7 @@ async function runQueuedMove(board: BoardStore, viewId: string, after: string): 
       if (queue.inFlight === 1) takeViewWrite(board, written);
     } catch (error) {
       if (queue.inFlight === 1) {
+        // dropped: the move's own error is thrown on the next lines
         await board.rereadViews().catch(() => undefined);
       }
       throw error;
@@ -113,6 +114,7 @@ async function runQueuedMove(board: BoardStore, viewId: string, after: string): 
       release(board, queue);
     }
   });
+  // dropped: the queue goes on; `turn` is awaited next, error and all
   queue.tail = turn.catch(() => undefined);
   await turn;
 }

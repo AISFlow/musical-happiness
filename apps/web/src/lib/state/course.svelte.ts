@@ -229,6 +229,7 @@ export class CourseStore
         this.#watchingIds = set;
         return set;
       })
+      // dropped: unread, whether one watches is unknown: undefined, as the method says
       .catch(() => undefined)
       .finally(() => {
         this.#watchingLoad = undefined;

@@ -380,6 +380,7 @@ export class TripStore implements ActiveTrip {
    */
   setRate(currency: string, rate: number): Promise<void> {
     const saving = this.#rates
+      // dropped: a rate save that failed was told to its own caller; this one goes on
       .catch(() => undefined)
       .then(async () => {
         const rates = this.snapshot?.settings.exchangeRates ?? {};

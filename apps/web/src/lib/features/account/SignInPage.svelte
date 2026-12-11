@@ -132,7 +132,7 @@
   const askedOrg = address.get('org') || undefined;
 
   /** What the server says of itself, once read; undefined if it could not be. */
-  const options = $derived(optionsOf?.(askedOrg).catch(() => undefined));
+  const options = $derived(optionsOf?.(askedOrg).catch(() => undefined)); // dropped: unread, the page offers what needs no server's word
   /** The organization with a provider, once read; undefined while there is none. */
   const organization = $derived(
     options?.then((read) => (read?.organization?.oidc ? read.organization : undefined)),

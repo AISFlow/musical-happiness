@@ -270,7 +270,7 @@ export class NotificationInbox {
       if (subject?.actorId === userId && subject.workspaceId) workspaces.add(subject.workspaceId);
     }
     for (const workspaceId of workspaces) {
-      // A workspace that cannot say now is passed over; the list asks again when it is read.
+      // dropped: a workspace that cannot say now is passed over; the list asks again when it is read.
       const found = await this.#backend.usersById(workspaceId, [userId]).catch(() => []);
       const updated = found.find((one) => one.id === userId);
       if (updated) {

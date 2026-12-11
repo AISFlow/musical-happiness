@@ -58,6 +58,7 @@ export function tripFiles(source: TripFileSource, tripId: string, fallbackName: 
           {
             name,
             size,
+            // dropped: bytes unread are the viewer's to say: it shows the file as unreadable
             read: (signal) => source.fileBytes(tripId, fileId, signal).catch(() => undefined),
           },
           () => back() ?? null,

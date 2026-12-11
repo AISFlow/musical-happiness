@@ -110,6 +110,7 @@ export function jumpToFsrsSource(
         name: jump.targetTitle || 'file',
         size: jump.fileSize ?? 0,
         read: (signal) =>
+          // dropped: bytes unread are the viewer's to say: it shows the file as unreadable
           workspace.backend.fileBytes(containerId, fileId, signal).catch(() => undefined),
         place: { containerId, fileId },
         initialPage: jump.pageNumber ?? undefined,

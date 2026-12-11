@@ -110,6 +110,7 @@ export class CanvasState {
   flush(description = 'moveCanvasCards'): Promise<void> {
     clearTimeout(this.#flushTimer);
     const next = this.#writing.then(() => this.#write(description));
+    // dropped: the queue goes on past a failed write; `next`, returned, carries the error to the caller
     this.#writing = next.catch(() => undefined);
     return next;
   }
@@ -168,6 +169,7 @@ export class CanvasState {
           ? { updatedFields: { canvasViewport: stored } }
           : { deletedFields: ['canvasViewport'] },
       )
+      // dropped: a viewport refused stays on this screen, as said above
       .catch(() => undefined);
   }
 

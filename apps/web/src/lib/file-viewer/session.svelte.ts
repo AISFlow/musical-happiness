@@ -207,7 +207,7 @@ export class ViewerSession {
       return;
     }
     // Asked by what the bytes are, not by the name: a Hangul document by another name is one.
-    // An answer that could not be read is no.
+    // dropped: an answer that could not be read is no.
     if (needsEngine(examined.format) && !(await this.#hangul().catch(() => false))) {
       if (!this.#gone()) this.status = { name: 'hangul-off' };
       return;

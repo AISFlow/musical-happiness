@@ -26,6 +26,7 @@
       .then((options) => {
         mails = options.mailEnabled === true;
       })
+      // dropped: options unread leave `mails` as it was: the form shows, and the change answers for the server
       .catch(() => undefined);
   });
 

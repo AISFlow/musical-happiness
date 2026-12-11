@@ -37,18 +37,22 @@
   );
 
   async function refreshAudit(uninspectedOnly?: boolean): Promise<void> {
+    // dropped: the store keeps the error in `auditError`, which the tab shows
     await store.loadAudit({ reset: true, uninspectedOnly }).catch(() => undefined);
   }
 
   async function moreAudit(): Promise<void> {
+    // dropped: the store keeps the error in `auditError`, which the tab shows
     await store.loadAudit({ reset: false }).catch(() => undefined);
   }
 
   async function refreshPrivileges(): Promise<void> {
+    // dropped: the store keeps the error in `privilegeError`, which the tab shows
     await store.loadPrivileges({ reset: true }).catch(() => undefined);
   }
 
   async function morePrivileges(): Promise<void> {
+    // dropped: the store keeps the error in `privilegeError`, which the tab shows
     await store.loadPrivileges({ reset: false }).catch(() => undefined);
   }
 </script>

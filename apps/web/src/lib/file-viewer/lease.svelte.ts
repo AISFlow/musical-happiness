@@ -246,6 +246,7 @@ export class EditLease {
   #answeredLate(late: HeldFileLease | 'editing', asked: string): void {
     if (late === 'editing') return;
     if (this.#ended || this.resting) {
+      // dropped: a lease not let go of runs out on the server, as one not held on to does
       void this.#source.releaseLease(late.leaseId, false).catch(() => undefined);
     } else if (this.#leaseId === asked) {
       // Held on to by that name at the next turn, which tells whether it is lost.
@@ -261,6 +262,7 @@ export class EditLease {
    */
   async #perhapsMine(): Promise<boolean> {
     if (Date.now() >= this.#unknownUntil) return false;
+    // dropped: a lease unread is taken as perhaps this one's, until `unknownUntil`
     const lease = await within(this.#source.lease(), this.#times.holdEvery).catch(() => undefined);
     return !(lease?.editing === true && lease.editorId !== this.#source.me);
   }
@@ -281,6 +283,7 @@ export class EditLease {
     const letGo = within(this.#source.releaseLease(leaseId, false), this.#times.holdEvery);
     this.#resting = letGo.catch(async () => {
       // Closed meanwhile: let go of once more, as nothing will hold on to it.
+      // dropped: a lease not let go of runs out on the server, as one not held on to does
       if (this.#ended) await this.#source.releaseLease(leaseId, false).catch(() => undefined);
       else if (!this.#leaseId) this.#leaseId = leaseId;
     });
@@ -310,6 +313,7 @@ export class EditLease {
     const leaseId = this.#leaseId;
     if (!leaseId) return Promise.resolve();
     this.#leaseId = '';
+    // dropped: a lease not let go of runs out on the server, as one not held on to does
     return this.#source.releaseLease(leaseId, keepalive).catch(() => undefined);
   }
 
@@ -349,6 +353,7 @@ export async function startEditing(
   const lease = new EditLease(source);
   const taken = await lease.take();
   if (taken !== 'held') return { as: taken };
+  // dropped: a newest version unread is taken as the one shown: the edit goes on from it
   const current = await newest().catch(() => undefined);
   if (current === undefined || current === version) return { as: 'held', lease };
   void lease.release();
@@ -403,6 +408,7 @@ export class LeaseWatch {
       const lease = await this.#source.lease();
       const { editorId } = lease;
       if (editorId !== '' && editorId !== this.#source.me) {
+        // dropped: an editor whose name is unread is shown without it
         await this.#source.learnUsers([editorId]).catch(() => undefined);
       }
       if (epoch !== this.#epoch) return;

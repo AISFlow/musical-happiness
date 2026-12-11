@@ -290,6 +290,7 @@ export class CardStore {
         this.#takeDetail(detail);
         this.#commentThread.takeReactions(detail.reactions, mark);
       })
+      // dropped: a card unread stays as read; the next change to it reads it again
       .catch(() => undefined);
   }
 
