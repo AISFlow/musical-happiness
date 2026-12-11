@@ -126,7 +126,8 @@ struct CorpusStats {
     hanja_false_alarms: usize,
     hanja_true_negatives: usize,
     max_non_hanja_probe_han: usize,
-    min_hanja_probe_han: usize,
+    /// The fewest confident Han a Hanja page's probe found, once one was seen.
+    min_hanja_probe_han: Option<usize>,
     total_s: f64,
 }
 
@@ -160,13 +161,25 @@ fn selected_modes() -> Vec<HintMode> {
         HintMode::Hinted,
         HintMode::WrongHint,
     ];
-    match std::env::var("OCR_EVAL_MODES") {
-        Ok(list) => all
+    let list = match std::env::var("OCR_EVAL_MODES") {
+        Err(std::env::VarError::NotPresent) => return all.to_vec(),
+        Err(error) => panic!("OCR_EVAL_MODES: {error}"),
+        Ok(list) => list,
+    };
+    // Every name must be a mode: a typo is refused, not run as no mode at all.
+    let mut modes = Vec::new();
+    for name in list.split(',').map(str::trim) {
+        let mode = all
             .into_iter()
-            .filter(|mode| list.split(',').any(|name| name.trim() == mode.name()))
-            .collect(),
-        Err(_) => all.to_vec(),
+            .find(|mode| mode.name() == name)
+            .unwrap_or_else(|| {
+                panic!("OCR_EVAL_MODES: {name:?} is no mode (withheld, oracle, hinted, wrong_hint)")
+            });
+        if !modes.contains(&mode) {
+            modes.push(mode);
+        }
     }
+    modes
 }
 
 fn lane_root() -> PathBuf {
@@ -246,9 +259,10 @@ fn extract_korean_prose(resp: &PageResponse) -> String {
         .join("\n\n")
 }
 
+/// Writes a line of the evaluation's log; a log that cannot be written fails the run.
 fn log_line(message: &str) {
     let mut err = std::io::stderr().lock();
-    let _ = writeln!(err, "{message}");
+    writeln!(err, "{message}").expect("writing the evaluation log to stderr");
 }
 
 fn usize_to_f64(value: usize) -> f64 {
@@ -375,11 +389,13 @@ fn record_hanja_audit(
     }
     if let Some(sig) = signals {
         if is_hanja {
-            stats.min_hanja_probe_han = if stats.min_hanja_probe_han == 0 {
-                sig.probe_confident_han
-            } else {
-                stats.min_hanja_probe_han.min(sig.probe_confident_han)
-            };
+            stats.min_hanja_probe_han = Some(
+                stats
+                    .min_hanja_probe_han
+                    .map_or(sig.probe_confident_han, |min| {
+                        min.min(sig.probe_confident_han)
+                    }),
+            );
         } else {
             stats.max_non_hanja_probe_han =
                 stats.max_non_hanja_probe_han.max(sig.probe_confident_han);
@@ -449,7 +465,7 @@ fn print_summary(mode: HintMode, stats: &CorpusStats) {
         ));
     }
     log_line(&format!(
-        "  hanja (KO): hits={} misses={} false_alarms={} true_neg={} (min_hanja_probe_han={} max_non_hanja_probe_han={})",
+        "  hanja (KO): hits={} misses={} false_alarms={} true_neg={} (min_hanja_probe_han={:?} max_non_hanja_probe_han={})",
         stats.hanja_hits,
         stats.hanja_misses,
         stats.hanja_false_alarms,
@@ -462,16 +478,23 @@ fn print_summary(mode: HintMode, stats: &CorpusStats) {
 #[test]
 #[ignore = "requires ONNX models and corpus in target/ocr-lane/"]
 fn evaluate_full_corpus_in_every_hint_mode() {
+    // The settings first, so a wrong one stops the run before a model loads or a result
+    // file is truncated.
+    let modes = selected_modes();
     let root = lane_root();
     let mut manifest = read_manifest(&root.join("data/corpus/manifest.jsonl"));
     if let Ok(filter) = std::env::var("OCR_EVAL_FILTER") {
         manifest.retain(|entry| entry.id.contains(&filter));
+        assert!(
+            !manifest.is_empty(),
+            "OCR_EVAL_FILTER {filter:?} matches no page"
+        );
     }
     let engine = load_engine();
     let results = root.join("results");
     fs::create_dir_all(&results).expect("create results dir");
 
-    for mode in selected_modes() {
+    for mode in modes {
         run_corpus_mode(&engine, &manifest, mode, &results);
     }
 }
@@ -486,8 +509,11 @@ fn benchmark_speed10_local() {
 
     let mut pages: Vec<PathBuf> = fs::read_dir(&speed_dir)
         .expect("read speed10 dir")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| panic!("reading {}: {error}", speed_dir.display()))
+                .path()
+        })
         .filter(|path| {
             path.extension()
                 .and_then(|ext| ext.to_str())
