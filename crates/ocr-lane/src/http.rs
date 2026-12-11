@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Query, State};
+use axum::extract::{DefaultBodyLimit, Extension, Query, Request, State};
 use axum::http::header::{AUTHORIZATION, RETRY_AFTER, WWW_AUTHENTICATE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::BearerKey;
 use crate::engine::{PageRecognizer, RecognizeError};
@@ -95,17 +96,46 @@ impl AppState {
 }
 
 /// Builds the Axum router for the OCR lane HTTP API.
+///
+/// A page request is admitted (bearer key, then a place in the queue) before its body is
+/// read, so neither a caller without the key nor one the full queue turns away makes the
+/// lane buffer an image.
 pub fn build_router(state: AppState) -> Router {
     // Allow 1 extra byte past the cap into the extractor so we can return our structured
     // JSON 413 payload even when Axum's transport limit does not trigger first.
     let hard_limit = state.limits.image.max_body_bytes.saturating_add(1);
+    let page = post(ocr_page)
+        .layer(DefaultBodyLimit::max(hard_limit))
+        .layer(middleware::from_fn_with_state(state.clone(), admit));
     Router::new()
         .route("/health", get(health))
-        .route(
-            "/v1/ocr/page",
-            post(ocr_page).layer(DefaultBodyLimit::max(hard_limit)),
-        )
+        .route("/v1/ocr/page", page)
         .with_state(state)
+}
+
+/// A place among the executing and waiting pages, held until the page is answered: the
+/// permit frees the place when the last clone drops.
+#[derive(Clone)]
+struct QueuePlace {
+    _permit: Arc<OwnedSemaphorePermit>,
+}
+
+/// Checks the bearer key in constant time and takes a queue place, before the body is read.
+async fn admit(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    let authorization = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    if !state.api_key.matches_header(authorization) {
+        return unauthorized_response();
+    }
+    let Ok(permit) = Arc::clone(&state.queue_slots).try_acquire_owned() else {
+        return queue_full_response(state.limits.retry_after_secs);
+    };
+    request.extensions_mut().insert(QueuePlace {
+        _permit: Arc::new(permit),
+    });
+    next.run(request).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,19 +171,13 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
 
 async fn ocr_page(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(place): Extension<QueuePlace>,
     Query(query): Query<PageQuery>,
     body: Bytes,
 ) -> Response {
-    // 1. Constant-time bearer authentication.
-    let auth_header = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok());
-    if !state.api_key.matches_header(auth_header) {
-        return unauthorized_response();
-    }
+    let _place = place;
 
-    // 2. Parse optional language hint.
+    // 1. Parse optional language hint.
     let hint = match query.lang_hint.as_deref() {
         Some(raw) if !raw.trim().is_empty() => match raw.parse::<Language>() {
             Ok(lang) => Some(lang),
@@ -168,16 +192,12 @@ async fn ocr_page(
         _ => None,
     };
 
-    // 3. Fast pre-queue validation: body cap, magic bytes, header-only pixel cap.
+    // 2. Body cap, magic bytes and the header-only pixel cap, before any pixel is decoded.
     if let Err(error) = inspect_header(&body, state.limits.image) {
         return image_error_response(&error);
     }
 
-    // 4. Acquire bounded queue slot; reject immediately with 429 + Retry-After when full.
-    let Ok(_queue_permit) = Arc::clone(&state.queue_slots).try_acquire_owned() else {
-        return queue_full_response(state.limits.retry_after_secs);
-    };
-
+    // 3. Wait for the single execution slot within the page's time limit.
     let deadline = tokio::time::Instant::now() + state.limits.page_timeout;
     let exec_permit = {
         let _queued_guard = GaugeGuard::enter(&state.queued);

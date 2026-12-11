@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{Request, StatusCode};
 use image::{ImageFormat, Rgb, RgbImage};
@@ -514,5 +514,107 @@ async fn enforces_per_page_time_limit_with_504_and_cancels_worker() {
     assert!(
         saw_cancel.load(Ordering::SeqCst),
         "timeout must signal cancellation to the blocking worker"
+    );
+}
+
+/// A body that records whether anything ever polled it.
+fn tripwire_body() -> (Body, Arc<AtomicBool>) {
+    let polled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&polled);
+    let stream = futures_util::stream::once(async move {
+        flag.store(true, Ordering::SeqCst);
+        Ok::<Bytes, std::io::Error>(Bytes::from_static(b"\x89PNG\r\n\x1a\n"))
+    });
+    (Body::from_stream(stream), polled)
+}
+
+#[tokio::test]
+async fn refused_requests_are_answered_before_their_body_is_read() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let engine = Arc::new(BlockingFakeEngine {
+        started: Arc::clone(&started),
+        release: Arc::clone(&release),
+        active: Arc::new(AtomicUsize::new(0)),
+        max_active: Arc::new(AtomicUsize::new(0)),
+        saw_cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let limits = ServiceLimits {
+        max_queue: 0,
+        page_timeout: Duration::from_secs(5),
+        ..ServiceLimits::default()
+    };
+    let app = build_router(AppState::new(engine, key, limits));
+
+    let (body, polled) = tripwire_body();
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/ocr/page")
+                .header(AUTHORIZATION, "Bearer wrong-token-0123456789abcdef")
+                .body(body)
+                .expect("build req"),
+        )
+        .await
+        .expect("call");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "wrong key is refused"
+    );
+    assert!(
+        !polled.load(Ordering::SeqCst),
+        "a wrong key never reads the body"
+    );
+
+    // One page executes; with no waiting places the next is refused before its upload.
+    let png = encode_test_image(ImageFormat::Png, 16, 16);
+    let first = app.clone().oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/v1/ocr/page")
+            .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
+            .body(Body::from(png))
+            .expect("build req"),
+    );
+    let first = tokio::spawn(first);
+    started.notified().await;
+
+    let (body, polled) = tripwire_body();
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/ocr/page")
+                .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
+                .body(body)
+                .expect("build req"),
+        )
+        .await
+        .expect("call");
+    assert_eq!(
+        resp.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "full queue is refused"
+    );
+    assert!(
+        resp.headers().get(RETRY_AFTER).is_some(),
+        "429 carries Retry-After"
+    );
+    assert!(
+        !polled.load(Ordering::SeqCst),
+        "a full queue never reads the body"
+    );
+
+    release.notify_one();
+    let first = first.await.expect("join").expect("call");
+    assert_eq!(
+        first.status(),
+        StatusCode::OK,
+        "the executing page still completes"
     );
 }
