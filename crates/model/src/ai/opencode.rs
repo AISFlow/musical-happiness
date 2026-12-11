@@ -148,12 +148,14 @@ pub struct ValidatedOpencodeApproval {
     pub reason: String,
 }
 
+/// A `YYYY-MM-DD` date PostgreSQL stores as it is: year 1 or later, since year 0 of
+/// ISO 8601 is no year of a `date` column (22008).
 fn parse_iso_date(raw: &str) -> Option<Date> {
     let trimmed = raw.trim();
     if trimmed.len() != 10 {
         return None;
     }
-    trimmed.parse::<Date>().ok()
+    trimmed.parse::<Date>().ok().filter(|date| date.year() >= 1)
 }
 
 impl OperatorOpencodeApprovalRequest {

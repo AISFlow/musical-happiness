@@ -273,6 +273,22 @@ fn opencode_provider_plans_approvals_and_conversation_ids_validate() {
     .expect_err("reference too long");
     assert!(format!("{long_ref:?}").contains("reference"));
 
+    // Year 0 parses as ISO 8601 and is no year of a PostgreSQL date.
+    for (approved_on, expires_on, member) in [
+        ("0000-01-01", None, "approvedOn"),
+        ("2026-01-01", Some("0000-12-31"), "expiresOn"),
+    ] {
+        let year_zero = OperatorOpencodeApprovalRequest {
+            reference: "Ref".to_owned(),
+            approved_on: approved_on.to_owned(),
+            expires_on: expires_on.map(str::to_owned),
+            reason: "Testing".to_owned(),
+        }
+        .validate()
+        .expect_err("year 0 is refused");
+        assert!(format!("{year_zero:?}").contains(member), "{year_zero:?}");
+    }
+
     // Conversation IDs for x-opencode-session.
     assert!(is_ai_conversation_id("abc_123-XYZ"));
     for bad in ["", "bad space", "bad/slash", "bad\nline"] {
