@@ -19,13 +19,7 @@ import LazySampleDialog from './LazySampleDialog.svelte';
 import type LazySampleView from './LazySampleView.svelte';
 import LazyViewHarness from './LazyViewHarness.svelte';
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
+function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
   let reject: (reason?: unknown) => void = () => undefined;
   const promise = new Promise<T>((res, rej) => {
