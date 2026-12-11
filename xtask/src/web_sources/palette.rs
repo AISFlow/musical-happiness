@@ -23,7 +23,14 @@ pub(crate) const GUARD: Guard = Guard {
 const FUNCTIONS: [&str; 7] = ["rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "oklch("];
 
 /// The attributes of the markup whose values are styles or colours.
-const ATTRIBUTES: [&str; 6] = ["style=", "style:", "fill=", "stroke=", "color=", "background="];
+const ATTRIBUTES: [&str; 6] = [
+    "style=",
+    "style:",
+    "fill=",
+    "stroke=",
+    "color=",
+    "background=",
+];
 
 /// The guard's places in the workspace.
 ///
@@ -42,7 +49,11 @@ pub(crate) fn source_places(source: &WebSource) -> Vec<Place> {
     let mut places = Vec::new();
     let mut found = |at: usize, colour: &str| {
         let line = web_sources::line_of(&source.text, at);
-        places.push(Place::new(&source.file, line, format!("the colour {colour}")));
+        places.push(Place::new(
+            &source.file,
+            line,
+            format!("the colour {colour}"),
+        ));
     };
     for range in source.styles() {
         let css = without_css_comments(&source.text[range.clone()]);
@@ -67,10 +78,16 @@ fn without_css_comments(css: &str) -> String {
     let mut text = css.to_owned();
     let mut from = 0;
     while let Some(open) = text[from..].find("/*").map(|at| from + at) {
-        let close = text[open + 2..].find("*/").map_or(text.len(), |at| open + 2 + at + 2);
+        let close = text[open + 2..]
+            .find("*/")
+            .map_or(text.len(), |at| open + 2 + at + 2);
+        // A space for each byte, so that every byte after keeps its offset.
         let blank: String = text[open..close]
             .chars()
-            .map(|c| if c == '\n' { '\n' } else { ' ' })
+            .flat_map(|c| {
+                let fill = if c == '\n' { '\n' } else { ' ' };
+                std::iter::repeat_n(fill, c.len_utf8())
+            })
             .collect();
         text.replace_range(open..close, &blank);
         from = close;
@@ -89,7 +106,11 @@ fn attribute_values(markup: &str) -> Vec<(usize, &str)> {
             }
             let rest = &markup[at + attribute.len()..];
             let rest = rest.split_once('=').map_or(rest, |(_, value)| {
-                if attribute.ends_with(':') { value } else { rest }
+                if attribute.ends_with(':') {
+                    value
+                } else {
+                    rest
+                }
             });
             let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
                 continue;
@@ -127,7 +148,10 @@ fn colours(text: &str) -> Vec<(usize, String)> {
                 continue;
             }
             let arguments = text[at + function.len()..].split(')').next().unwrap_or("");
-            if arguments.trim_start().starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+            if arguments
+                .trim_start()
+                .starts_with(|c: char| c.is_ascii_digit() || c == '.')
+            {
                 found.push((at, format!("{function}{arguments})")));
             }
         }
@@ -159,7 +183,10 @@ mod tests {
                     <p style:background=\"rgb(10, 20, 30)\">x</p>\n\
                     <style>\n  .a { color: #12345678; }\n  .b { border: 1px solid hsl(200 50% 40%); }\n</style>\n";
         let places = found(text);
-        let at: Vec<&str> = places.iter().map(|p| p.split(": ").next().unwrap_or("")).collect();
+        let at: Vec<&str> = places
+            .iter()
+            .map(|p| p.split(": ").next().unwrap_or(""))
+            .collect();
         assert_eq!(
             at,
             [
@@ -172,7 +199,17 @@ mod tests {
             "{places:#?}"
         );
         assert!(places[0].ends_with("the colour #1a2b3c"), "{places:?}");
-        assert!(places[2].ends_with("the colour rgb(10, 20, 30)"), "{places:?}");
+        assert!(
+            places[2].ends_with("the colour rgb(10, 20, 30)"),
+            "{places:?}"
+        );
+        let after_korean =
+            "<p>가나다</p>\n<style>\n  /* 색 → 토큰 … */\n  .a { color: #abcdef; }\n</style>\n";
+        assert_eq!(
+            found(after_korean),
+            ["apps/web/src/A.svelte:4: the colour #abcdef"],
+            "a comment of characters wider than a byte keeps the lines after it"
+        );
     }
 
     #[test]
@@ -181,6 +218,7 @@ mod tests {
             "<div style=\"color: var(--text-muted)\"></div>\n",
             "<a href=\"#top\">up</a><a href=\"#add\">add</a>\n",
             "<style>\n  /* was #fff */\n  .a { color: var(--fg); }\n  #main { color: rgb(var(--rgb)); }\n</style>\n",
+            "<style>\n  /* 색 → 토큰 … #fff */\n  .a { color: var(--fg); }\n</style>\n",
             "<style>\n  .a { background: color-mix(in srgb, var(--a) 50%, transparent); }\n</style>\n",
             "<div class=\"bg-surface\" data-id=\"#123abc-x\"></div>\n",
         ] {

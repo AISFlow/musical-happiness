@@ -36,7 +36,16 @@ const DROPPED_ON_PURPOSE: &str = "// dropped:";
 
 /// The values a function passed to `.catch(` may answer that say nothing of the error.
 const EMPTY_VALUES: [&str; 11] = [
-    "undefined", "null", "[]", "({})", "false", "0", "''", "\"\"", "void 0", "new Map()",
+    "undefined",
+    "null",
+    "[]",
+    "({})",
+    "false",
+    "0",
+    "''",
+    "\"\"",
+    "void 0",
+    "new Map()",
     "new Set()",
 ];
 
@@ -57,7 +66,7 @@ pub(crate) fn value_source_places(source: &WebSource) -> Vec<Place> {
     let mut places = Vec::new();
     for (first_line, script) in source.scripts() {
         let masked = web_sources::lex(script).masked;
-        let lines: Vec<&str> = script.lines().collect();
+        let script_lines: Vec<&str> = script.lines().collect();
         for (at, _) in masked.match_indices(".catch(") {
             let open = at + ".catch".len();
             let Some(close) = closing(&masked, open, b'(', b')') else {
@@ -71,11 +80,15 @@ pub(crate) fn value_source_places(source: &WebSource) -> Vec<Place> {
                 continue;
             }
             let line = web_sources::line_of(script, at);
-            let marked = [line.checked_sub(2), Some(line - 1)]
+            let on_purpose = [line.checked_sub(2), Some(line - 1)]
                 .into_iter()
                 .flatten()
-                .any(|index| lines.get(index).is_some_and(|l| l.contains(DROPPED_ON_PURPOSE)));
-            if !marked {
+                .any(|index| {
+                    script_lines
+                        .get(index)
+                        .is_some_and(|l| l.contains(DROPPED_ON_PURPOSE))
+                });
+            if !on_purpose {
                 places.push(Place::new(
                     &source.file,
                     first_line + line - 1,

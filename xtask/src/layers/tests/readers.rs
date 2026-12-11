@@ -194,7 +194,7 @@ fn of_the_child_only_its_tests_name_the_writer_of_collections() {
     );
     assert_eq!(
         broken("fvoci_anki_collection::child::read", uses),
-        ["anki_child>anki_fixtures crate::fixtures::base"]
+        ["anki_child>anki_fixtures fvoci_anki_collection::fixtures::base"]
     );
 }
 

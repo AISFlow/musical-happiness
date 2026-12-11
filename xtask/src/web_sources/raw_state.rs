@@ -1,11 +1,15 @@
-//! `cargo xtask check`, in the step "layers": a heavy handle held in a deep `$state`.
+//! `cargo xtask check`, in the step "layers": an engine, a handle or a collection held
+//! in a `$state` that is not raw.
 //!
-//! Svelte's `$state(…)` proxies what it holds, deeply: every read of a field of a
-//! `Map`, a worker, a PDF's document or the HWP engine goes through a proxy, and a class
-//! instance's own methods see the proxy for `this`. Such a handle is held with
-//! `$state.raw(…)`, which tracks only its assignment. The guard refuses a `$state` (with
-//! or without a type argument) that holds one: a `new` of a heavy class as its argument,
-//! or a declaration or type argument that names one.
+//! Svelte's `$state(…)` proxies a plain object or array deeply, but leaves a class
+//! instance as it is: a `Map`, a worker, a PDF's document or the HWP engine held in a
+//! `$state` is not proxied, and what changes in it in place is not seen. Held in a plain
+//! object of a `$state` (`$state({ engine, pages })`), the object around it is proxied at
+//! every read. Such a handle is held with `$state.raw(…)`, which says it changes only by
+//! assignment; a `Map` or `Set` the page reads as it changes is `svelte/reactivity`'s
+//! `SvelteMap` or `SvelteSet`. The guard refuses a `$state` (with or without a type
+//! argument) that holds one: a `new` of such a class as its argument, or a declaration
+//! or type argument that names one.
 
 use anyhow::Result;
 
@@ -14,14 +18,15 @@ use crate::guards::{Found, Workspace};
 use crate::web_sources::{self, WebSource};
 
 pub(crate) const GUARD: Guard = Guard {
-    name: "heavy handles in a deep $state",
+    name: "handles in a $state that is not raw",
     switch: Switch::Off,
-    fix: "hold an engine, a handle or a collection the code changes in place with \
-          `$state.raw(…)` and assign it anew to tell Svelte it changed",
+    fix: "hold an engine or a handle with `$state.raw(…)` and assign it anew when it \
+          changes; a Map or Set the page reads as it changes is a SvelteMap or SvelteSet",
 };
 
-/// The classes whose instances are engines or handles, or collections a deep proxy
-/// would wrap at every read: by the name the code writes, or the start of it.
+/// The classes whose instances are engines, handles or collections that change in place:
+/// by the name the code writes, or the start of it (`Rhwp…`). A name that ends in
+/// `Engine` or `Handle` is one as well.
 const HEAVY: [&str; 17] = [
     "Map",
     "Set",
@@ -53,33 +58,33 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
     Ok((format!("{} web sources", web.len()), places))
 }
 
-/// The deep `$state`s of a web source that hold a heavy handle.
+/// The `$state`s of a web source, not raw, that hold a handle.
 pub(crate) fn source_places(source: &WebSource) -> Vec<Place> {
     let mut places = Vec::new();
     for (first_line, script) in source.scripts() {
         let masked = web_sources::lex(script).masked;
-        for (at, heavy) in deep_states(&masked) {
+        for (at, heavy) in unraw_states(&masked) {
             let line = first_line + web_sources::line_of(script, at) - 1;
             places.push(Place::new(
                 &source.file,
                 line,
-                format!("a {heavy} in a deep $state"),
+                format!("a {heavy} in a $state that is not raw"),
             ));
         }
     }
     places
 }
 
-/// The byte of each `$state` that holds a heavy handle, with the handle's class.
-fn deep_states(masked: &str) -> Vec<(usize, &'static str)> {
+/// The byte of each `$state`, not raw, that holds a handle, with the handle's class.
+fn unraw_states(masked: &str) -> Vec<(usize, &str)> {
     let mut found = Vec::new();
     for (at, _) in masked.match_indices("$state") {
         let rest = &masked[at + "$state".len()..];
-        // `$state.raw`, `$state.snapshot`, `$stateful`: not a deep state.
+        // `$state.raw`, `$state.snapshot`, `$stateful`: not a `$state` of its own.
         if !rest.starts_with(['(', '<']) {
             continue;
         }
-        let call_end = rest.find(';').map_or(rest.len(), |end| end);
+        let call_end = rest.find(';').unwrap_or(rest.len());
         let declared = declaration_type(&masked[..at]);
         let called = &rest[..call_end];
         // The argument's `new`, the type argument, and the declaration's type.
@@ -107,18 +112,16 @@ fn declaration_type(before: &str) -> Option<&str> {
     head.split_once(':').map(|(_, declared)| declared)
 }
 
-/// The first heavy class `text` names as a word.
-fn heavy_in(text: &str) -> Option<&'static str> {
-    let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'));
-    for word in words {
-        if let Some(heavy) = HEAVY
-            .iter()
-            .find(|heavy| word == **heavy || (heavy.starts_with("Rhwp") && word.starts_with(**heavy)))
-        {
-            return Some(heavy);
-        }
-    }
-    None
+/// The first class `text` names as a word that is a handle: one of [`HEAVY`], or a name
+/// that ends in `Engine` or `Handle`.
+fn heavy_in(text: &str) -> Option<&str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .find(|word| {
+            HEAVY.iter().any(|heavy| {
+                *word == *heavy || (heavy.starts_with("Rhwp") && word.starts_with(heavy))
+            }) || word.ends_with("Engine")
+                || word.ends_with("Handle")
+        })
 }
 
 #[cfg(test)]
@@ -137,12 +140,26 @@ mod tests {
     }
 
     #[test]
-    fn a_heavy_handle_in_a_deep_state_is_refused() {
+    fn a_handle_in_a_state_that_is_not_raw_is_refused() {
         for (text, heavy) in [
             ("let seen = $state(new Map());\n", "Map"),
             ("let ids = $state(new Set<string>());\n", "Set"),
-            ("let doc: PDFDocumentProxy | null = $state(null);\n", "PDFDocumentProxy"),
-            ("let engine = $state<RhwpDocument | undefined>();\n", "Rhwp"),
+            (
+                "let doc: PDFDocumentProxy | null = $state(null);\n",
+                "PDFDocumentProxy",
+            ),
+            (
+                "let engine = $state<RhwpDocument | undefined>();\n",
+                "RhwpDocument",
+            ),
+            (
+                "let map = $state<LoadedMapEngine | undefined>();\n",
+                "LoadedMapEngine",
+            ),
+            (
+                "let h: RhwpHostHandle | undefined = $state();\n",
+                "RhwpHostHandle",
+            ),
             ("const w: Worker | null = $state(null);\n", "Worker"),
             ("let map = $state<Map<string, number>>(new Map());\n", "Map"),
         ] {
@@ -150,7 +167,7 @@ mod tests {
             assert_eq!(places.len(), 1, "{text}: {places:?}");
             assert!(
                 places[0].starts_with("apps/web/src/a.svelte.ts:1: ")
-                    && places[0].ends_with(&format!("a {heavy} in a deep $state")),
+                    && places[0].ends_with(&format!("a {heavy} in a $state that is not raw")),
                 "{places:?}"
             );
         }
