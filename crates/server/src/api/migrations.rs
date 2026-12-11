@@ -145,7 +145,8 @@ async fn handle_inspect_migration(InContainer(ws): InContainer, request: Request
             return Err(AppError::payload_too_large(MAX_INSPECT_MULTIPART_BYTES)
                 .with_reason(Reason::FileTooLarge));
         }
-        let slot = ws.app.start_import(&ws.caller.user_id)?;
+        // The user's place now; one of the server's once the file is here.
+        let claim = ws.app.claim_import(&ws.caller.user_id)?;
         let (file_name, byte_len, scratch) = stream_inspect_multipart(request, &ws.app).await?;
         let inspected = ws
             .app
@@ -156,7 +157,7 @@ async fn handle_inspect_migration(InContainer(ws): InContainer, request: Request
                 &ws.caller.user_id,
                 &ws.workspace_id,
                 org_role,
-                slot,
+                claim,
             )
             .await?;
         return Ok(json_response(&inspected));

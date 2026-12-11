@@ -130,12 +130,13 @@ async fn handle_import_trip_xlsx(
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    // Who may not import, or not now, is told so before the workbook is read.
-    let slot = match ws
+    // Who may not import, or not now, is told so before the workbook is read; the
+    // user's place is claimed now, and one of the server's once the workbook is here.
+    let claim = match ws
         .require_container_maker("access denied to import trip")
-        .and_then(|()| ws.app.start_import(&ws.caller.user_id))
+        .and_then(|()| ws.app.claim_import(&ws.caller.user_id))
     {
-        Ok(slot) => slot,
+        Ok(claim) => claim,
         Err(err) => return Err(refuse_unread(&headers, multipart, err).await),
     };
     let (filename, bytes, title) = read_upload(&headers, multipart).await?;
@@ -150,7 +151,7 @@ async fn handle_import_trip_xlsx(
             bytes,
             fallback_title,
             accept_language(&headers),
-            slot,
+            claim,
         )
         .await?;
     Ok(created(&result))
@@ -188,15 +189,15 @@ async fn handle_replace_trip_from_xlsx(
     // Who may not write over the trip, or not now, is told so before the workbook is read.
     let user_id = &ws.caller.user_id;
     let ready = match ws.app.trip_to_write_over(&trip_id, user_id).await {
-        Ok(on) => ws.app.start_import(user_id).map(|slot| (on, slot)),
+        Ok(on) => ws.app.claim_import(user_id).map(|claim| (on, claim)),
         Err(err) => Err(err),
     };
-    let (on, slot) = match ready {
+    let (on, claim) = match ready {
         Ok(ready) => ready,
         Err(err) => return Err(refuse_unread(&headers, multipart, err).await),
     };
     let (_, bytes, _) = read_upload(&headers, multipart).await?;
-    let result = ws.app.replace_trip_from_xlsx(&on, bytes, slot).await?;
+    let result = ws.app.replace_trip_from_xlsx(&on, bytes, claim).await?;
     Ok(json_response(&result))
 }
 

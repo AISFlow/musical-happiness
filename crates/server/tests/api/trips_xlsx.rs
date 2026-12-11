@@ -43,7 +43,7 @@ fn sheet_xml(rows: &[&[Option<&str>]]) -> String {
 
 /// A workbook as a person fills in the template: a day of one place, a traveler and an
 /// expense.
-fn build_synthetic_xlsx() -> Vec<u8> {
+pub(crate) fn build_synthetic_xlsx() -> Vec<u8> {
     let workbook = r#"<workbook xmlns:r="r"><sheets>
 <sheet name="00_안내" sheetId="1" r:id="rId1"/><sheet name="1_일정_노트" sheetId="2" r:id="rId2"/>
 <sheet name="2_경비_정산" sheetId="3" r:id="rId3"/></sheets></workbook>"#;
@@ -521,7 +521,7 @@ async fn a_workbook_is_written_only_by_who_may_edit_the_trip_when_it_is_written(
             .trip_to_write_over(&trip.id, &editor.id)
             .await
             .expect("an editor may write over the trip");
-        let slot = ts.app.start_import(&editor.id).expect("a place");
+        let claim = ts.app.claim_import(&editor.id).expect("a place");
         if removed {
             ts.app
                 .delete_container_member(&trip.id, &editor.id)
@@ -533,7 +533,7 @@ async fn a_workbook_is_written_only_by_who_may_edit_the_trip_when_it_is_written(
                 .await
                 .expect("demoted");
         }
-        let refused = ts.app.replace_trip_from_xlsx(&on, workbook(), slot).await;
+        let refused = ts.app.replace_trip_from_xlsx(&on, workbook(), claim).await;
         assert_eq!(refused.err().map(|err| err.status()), Some(404));
         let after: TripSnapshot = ts.client.get(&base).await.ok_json();
         assert_eq!(after.settings, before.settings, "removed {removed}");

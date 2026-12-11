@@ -155,6 +155,7 @@ mod import_confluence;
 mod import_external;
 mod import_external_http;
 mod import_notes;
+mod import_slots;
 mod import_trackers;
 mod imports;
 mod inline_comments;

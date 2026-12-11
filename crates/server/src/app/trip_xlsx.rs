@@ -40,7 +40,8 @@ pub use self::writer::trip_template_xlsx;
 use self::writer::workbook_of;
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
 use super::trip_exports::file_stem_of;
-use super::{App, Changes, ContainerAccess, Reached, Slot};
+use super::background::start_claimed;
+use super::{App, Changes, Claim, ContainerAccess, Reached};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -79,7 +80,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 422 if the `.xlsx` file
+    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 429 when the server runs
+    /// as many imports as it may (the user's place is `claim`), 422 if the `.xlsx` file
     /// is corrupt, empty, missing a workbook, or exceeds ZIP-bomb decompression bounds,
     /// or store errors.
     pub async fn import_trip_xlsx(
@@ -89,10 +91,10 @@ impl App {
         bytes: Vec<u8>,
         fallback_title: String,
         accept_language: Option<&str>,
-        slot: Slot,
+        claim: Claim,
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
-        let slot = Arc::new(slot);
+        let slot = Arc::new(start_claimed(claim)?);
         let defaults = TripSettings {
             allow_external_geo: self.external_geo_default().await?
                 == fvoci_store::ExternalGeoDefault::Allowed,
@@ -169,7 +171,7 @@ impl App {
         &self,
         on: &Reached,
         bytes: Vec<u8>,
-        slot: Slot,
+        claim: Claim,
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
         let (trip, access) = editable_trip(on)?;
@@ -180,7 +182,7 @@ impl App {
             member: access.member.as_ref(),
             team_role: access.team_role,
         };
-        let slot = Arc::new(slot);
+        let slot = Arc::new(start_claimed(claim)?);
         let read = self.store().read_trip(trip_id).await?;
         let language = self.trip_seed_language(user_id, None).await?;
         let parsed = parse_off_thread(

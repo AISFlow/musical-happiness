@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use fvoci_model::{CleanFilename, OrgRole, UploadPurpose, WorkspaceRole};
 
 use crate::app::doomed::Doomed;
-use crate::app::{App, Slot};
+use crate::app::background::start_claimed;
+use crate::app::{App, Claim};
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
 
@@ -137,18 +138,19 @@ impl App {
         .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
     }
 
-    /// Inspects a streamed multipart scratch file (`<= 64 MiB`) read-only while holding
-    /// the caller's pre-acquired import [`Slot`] (zero database mutations). The
-    /// inspection runs as tracked work that owns the slot and the scratch file until it
-    /// ends, also when the request that asked for it is gone.
+    /// Inspects a streamed multipart scratch file (`<= 64 MiB`) read-only (zero database
+    /// mutations), taking a server's import slot for the user's `claim` now that the
+    /// file is here. The inspection runs as tracked work that owns the slot and the
+    /// scratch file until it ends, also when the request that asked for it is gone.
     ///
     /// # Errors
     ///
     /// Returns 404 if `user_id` is not a non-guest member of `workspace_id`, 400/413/422
-    /// on filename, byte limit, or format validation failures, or 500 on I/O failure.
+    /// on filename, byte limit, or format validation failures, 429 when the server runs
+    /// as many imports as it may, or 500 on I/O failure.
     #[expect(
         clippy::too_many_arguments,
-        reason = "internal handler entry threads streamed scratch file, bounds, and held slot"
+        reason = "internal handler entry threads streamed scratch file, bounds, and the claim"
     )]
     pub(crate) async fn inspect_migration_scratch(
         &self,
@@ -158,7 +160,7 @@ impl App {
         user_id: &str,
         workspace_id: &str,
         org_role: Option<OrgRole>,
-        slot: Slot,
+        claim: Claim,
     ) -> Result<InspectMigrationResponse, AppError> {
         self.require_import_workspace(workspace_id, user_id).await?;
         let clean_name = CleanFilename::parse(file_name).map_err(|unfit| {
@@ -172,6 +174,7 @@ impl App {
                 .with_reason(Reason::FileTooLarge));
         }
 
+        let slot = start_claimed(claim)?;
         let (app, user_id, workspace_id) =
             (self.clone(), user_id.to_owned(), workspace_id.to_owned());
         self.spawn_tracked(async move {
