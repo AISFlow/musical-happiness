@@ -3,20 +3,17 @@
 //! beside `/operator/orgs/{orgId}/entitlements`.
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, State};
 use fvoci_model::OperatorReasonRequest;
 use fvoci_model::ai::{OperatorOpencodeApproval, OperatorOpencodeApprovalRequest};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::user_agent;
 use super::contract::params::OperatorOrgId;
 use super::contract::tag;
-use super::operator::client_ip_text;
-use super::{ApiResult, RequiredSession, decode_object, json_response};
-use crate::app::{App, OperatorContext};
-use crate::client_address::ClientAddress;
+use super::operator::Operator;
+use super::{ApiResult, decode_object, json_response};
+use crate::app::App;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(
@@ -43,10 +40,9 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 )]
 async fn handle_get_operator_opencode_approval(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    _: Operator,
     Path(org_id): Path<String>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     Ok(json_response(
         &app.operator_opencode_approval(&org_id).await?,
     ))
@@ -69,19 +65,11 @@ async fn handle_get_operator_opencode_approval(
 )]
 async fn handle_put_operator_opencode_approval(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(org_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     let request: OperatorOpencodeApprovalRequest = match decode_object(&body) {
         Ok(request) => request,
         Err(error) => {
@@ -112,19 +100,11 @@ async fn handle_put_operator_opencode_approval(
 )]
 async fn handle_delete_operator_opencode_approval(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(org_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     let request: OperatorReasonRequest = match decode_object(&body) {
         Ok(request) => request,
         Err(error) => {

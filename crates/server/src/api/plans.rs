@@ -5,23 +5,20 @@
 //! every operator endpoint is.
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, State};
 use fvoci_model::product_stats::{OperatorProductStats, PRODUCT_STATS_DEFAULT_DAYS};
 use fvoci_model::{EntitlementGrantRequest, OperatorOrgEntitlements, OrgUsage};
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::user_agent;
 use super::contract::params::{OperatorOrgId, OrgId};
 use super::contract::tag;
-use super::operator::client_ip_text;
+use super::operator::Operator;
 use super::org::OrgAdmin;
 use super::query::QueryParams;
-use super::{ApiResult, RequiredSession, decode_object, json_response};
-use crate::app::{App, OperatorContext};
-use crate::client_address::ClientAddress;
+use super::{ApiResult, decode_object, json_response};
+use crate::app::App;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -71,10 +68,9 @@ async fn handle_get_org_usage(org: OrgAdmin) -> ApiResult {
 )]
 async fn handle_get_operator_org_entitlements(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    _: Operator,
     Path(org_id): Path<String>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     Ok(json_response(
         &app.operator_org_entitlements(&org_id).await?,
     ))
@@ -101,20 +97,12 @@ async fn handle_get_operator_org_entitlements(
 )]
 async fn handle_put_operator_org_entitlements(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(org_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: EntitlementGrantRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_grant_plan(&ctx, &org_id, request).await?,
     ))
@@ -154,10 +142,9 @@ fn parse_stats_days(raw: &str) -> Result<u32, crate::error::AppError> {
 )]
 async fn handle_get_operator_product_stats(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    _: Operator,
     QueryParams(query): QueryParams<ProductStatsQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let days = parse_stats_days(&query.days)?;
     Ok(json_response(&app.operator_product_stats(days).await?))
 }

@@ -3,19 +3,18 @@
 
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
-use axum::http::HeaderMap;
 use fvoci_model::feedback::{FeedbackPage, FeedbackSubmissionRequest, FeedbackSubmitted};
 use fvoci_model::{OperatorReasonRequest, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::{address_of, user_agent};
+use super::auth::address_of;
 use super::contract::params::{FeedbackId, OperatorRegisterBefore, OperatorRegisterLimit};
 use super::contract::tag;
-use super::operator::{RegisterListQuery, client_ip_text, parse_before, parse_limit};
+use super::operator::{Operator, RegisterListQuery, parse_before, parse_limit};
 use super::query::QueryParams;
 use super::{ApiResult, RequiredSession, created, decode_object, json_response, no_content};
-use crate::app::{App, OperatorContext, OperatorRegisterQuery};
+use crate::app::{App, OperatorRegisterQuery};
 use crate::client_address::ClientAddress;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -23,14 +22,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_submit_feedback))
         .routes(routes!(handle_list_feedback))
         .routes(routes!(handle_delete_feedback))
-}
-
-fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a> {
-    OperatorContext {
-        actor_user_id: user_id,
-        client_ip: ip,
-        user_agent: ua,
-    }
 }
 
 /// Submit native in-app feedback
@@ -78,16 +69,12 @@ async fn handle_submit_feedback(
 )]
 async fn handle_list_feedback(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
     let before = parse_before(&query.before);
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     let page = app
         .operator_list_feedback(&ctx, OperatorRegisterQuery { limit, before })
         .await?;
@@ -106,16 +93,12 @@ async fn handle_list_feedback(
 )]
 async fn handle_delete_feedback(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(feedback_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     app.operator_delete_feedback(&ctx, &feedback_id, &request)
         .await?;
     Ok(no_content())

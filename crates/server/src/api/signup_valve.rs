@@ -3,7 +3,7 @@
 
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse as _;
 use fvoci_model::signup_valve::{
     JoinWaitlistRequest, SignupValveState, UpdateSignupValveRequest, WaitlistJoined, WaitlistPage,
@@ -12,13 +12,13 @@ use fvoci_model::{OperatorReasonRequest, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::{address_of, user_agent};
+use super::auth::address_of;
 use super::contract::params::{OperatorRegisterBefore, OperatorRegisterLimit, WaitlistEntryId};
 use super::contract::tag;
-use super::operator::{RegisterListQuery, client_ip_text, parse_before, parse_limit};
+use super::operator::{Operator, RegisterListQuery, parse_before, parse_limit};
 use super::query::QueryParams;
-use super::{ApiResult, RequiredSession, decode_object, json_response, no_content};
-use crate::app::{App, OperatorContext, OperatorRegisterQuery};
+use super::{ApiResult, decode_object, json_response, no_content};
+use crate::app::{App, OperatorRegisterQuery};
 use crate::client_address::ClientAddress;
 
 pub(super) fn operator_routes() -> OpenApiRouter<App> {
@@ -30,14 +30,6 @@ pub(super) fn operator_routes() -> OpenApiRouter<App> {
 
 pub(super) fn unauthenticated_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(handle_join_waitlist))
-}
-
-fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a> {
-    OperatorContext {
-        actor_user_id: user_id,
-        client_ip: ip,
-        user_agent: ua,
-    }
 }
 
 /// Join the signup waitlist
@@ -82,11 +74,7 @@ async fn handle_join_waitlist(
     tag = tag::OPERATOR,
     responses((status = 200, description = "Current signup valve mode.", body = SignupValveState)),
 )]
-async fn handle_get_signup_valve(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
+async fn handle_get_signup_valve(State(app): State<App>, _: Operator) -> ApiResult {
     Ok(json_response(&app.operator_signup_valve().await?))
 }
 
@@ -104,15 +92,11 @@ async fn handle_get_signup_valve(
 )]
 async fn handle_set_signup_valve(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: UpdateSignupValveRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     let updated = app.operator_set_signup_valve(&ctx, &request).await?;
     Ok(json_response(&updated))
 }
@@ -128,16 +112,12 @@ async fn handle_set_signup_valve(
 )]
 async fn handle_list_waitlist(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
     let before = parse_before(&query.before);
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     let page = app
         .operator_list_waitlist(&ctx, OperatorRegisterQuery { limit, before })
         .await?;
@@ -156,16 +136,12 @@ async fn handle_list_waitlist(
 )]
 async fn handle_erase_waitlist_entry(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(entry_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     app.operator_erase_waitlist_entry(&ctx, &entry_id, &request)
         .await?;
     Ok(no_content())
