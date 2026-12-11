@@ -17,6 +17,7 @@ use crate::error::AppError;
 const ACTION_SET: &str = "set_opencode_approval";
 const ACTION_WITHDRAW: &str = "withdraw_opencode_approval";
 const REFUSED_REASON: &str = "(invalid or empty reason refused)";
+const BODY_REFUSED_REASON: &str = "(request body refused)";
 
 impl App {
     /// Reads an organization's `OpenCode` approval state as the operator sees it.
@@ -164,6 +165,31 @@ impl App {
                     .await?;
                 Err(error)
             }
+        }
+    }
+
+    /// Records a write (`withdrawal` or not) whose body was refused before it could be
+    /// read, as a refused attempt like any other, and gives back `error` (or the
+    /// failure to record it).
+    pub async fn operator_opencode_body_refused(
+        &self,
+        ctx: &OperatorContext<'_>,
+        withdrawal: bool,
+        org_id: &str,
+        error: AppError,
+    ) -> AppError {
+        let action = if withdrawal {
+            ACTION_WITHDRAW
+        } else {
+            ACTION_SET
+        };
+        let target = is_id(org_id).then_some(org_id);
+        match self
+            .record_opencode_audit(ctx, action, target, BODY_REFUSED_REASON, &error)
+            .await
+        {
+            Ok(()) => error,
+            Err(unrecorded) => unrecorded,
         }
     }
 

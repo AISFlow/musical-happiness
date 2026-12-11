@@ -489,3 +489,46 @@ async fn guests_public_link_readers_and_outsiders_never_trigger_opencode() {
     ts.stop().await.expect("stop");
     fake.stop();
 }
+
+/// How many entries of the operator's audit `page` refused `action`.
+fn refused(page: &Value, action: &str) -> usize {
+    page["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter(|entry| entry["action"] == action && entry["outcome"] == "refused")
+        .count()
+}
+
+#[tokio::test]
+async fn malformed_operator_writes_are_audited_as_refused() {
+    let fake = FakeOpenAi::start().await;
+    let (ts, _) = start_opencode_server(&fake).await;
+    let (_cust, cust_org_id, _) = create_second_org(&ts, "malformed", "Malformed Co").await;
+    let op = operator(&ts, &ts.client).await;
+    let path = format!("/operator/orgs/{cust_org_id}/opencode-approval");
+
+    let before: Value = op.get("/operator/registers/audit").await.ok_json();
+    op.put(
+        &path,
+        &json!({"reference": 7, "approvedOn": "2026-01-01", "reason": "typed wrong"}),
+    )
+    .await
+    .check_status(StatusCode::BAD_REQUEST);
+    op.delete_json(&path, &json!({"reason": ["not", "text"]}))
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    let after: Value = op.get("/operator/registers/audit").await.ok_json();
+    for action in ["set_opencode_approval", "withdraw_opencode_approval"] {
+        assert_eq!(
+            refused(&after, action),
+            refused(&before, action) + 1,
+            "{action}: {after}"
+        );
+    }
+    let state: OperatorOpencodeApproval = op.get(&path).await.ok_json();
+    assert!(!state.allowed && state.approval.is_none(), "{state:?}");
+
+    ts.stop().await.expect("stop");
+    fake.stop();
+}

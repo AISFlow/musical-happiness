@@ -76,12 +76,19 @@ async fn handle_put_operator_opencode_approval(
     body: Bytes,
 ) -> ApiResult {
     app.require_operator_step_up(&session).await?;
-    let request: OperatorOpencodeApprovalRequest = decode_object(&body)?;
     let (ip, ua) = (client_ip_text(client), user_agent(&headers));
     let ctx = OperatorContext {
         actor_user_id: &session.user_id,
         client_ip: &ip,
         user_agent: &ua,
+    };
+    let request: OperatorOpencodeApprovalRequest = match decode_object(&body) {
+        Ok(request) => request,
+        Err(error) => {
+            return Err(app
+                .operator_opencode_body_refused(&ctx, false, &org_id, error)
+                .await);
+        }
     };
     Ok(json_response(
         &app.operator_set_opencode_approval(&ctx, &org_id, &request)
@@ -112,12 +119,19 @@ async fn handle_delete_operator_opencode_approval(
     body: Bytes,
 ) -> ApiResult {
     app.require_operator_step_up(&session).await?;
-    let request: OperatorReasonRequest = decode_object(&body)?;
     let (ip, ua) = (client_ip_text(client), user_agent(&headers));
     let ctx = OperatorContext {
         actor_user_id: &session.user_id,
         client_ip: &ip,
         user_agent: &ua,
+    };
+    let request: OperatorReasonRequest = match decode_object(&body) {
+        Ok(request) => request,
+        Err(error) => {
+            return Err(app
+                .operator_opencode_body_refused(&ctx, true, &org_id, error)
+                .await);
+        }
     };
     Ok(json_response(
         &app.operator_withdraw_opencode_approval(&ctx, &org_id, &request.reason)
