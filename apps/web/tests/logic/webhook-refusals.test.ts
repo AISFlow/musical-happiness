@@ -11,9 +11,12 @@ describe('a refused change to the webhooks', () => {
   it('names the ten of every organization only where that is the limit reached', () => {
     expect(refused('webhook_limit')).toContain('(10)');
     // A plan allows fewer (one, or two): its refusal names no number that is not its own.
-    expect(refused('plan_limit')).toBe(
-      "The organization's plan allows no more endpoints than it has.",
-    );
     expect(refused('plan_limit')).not.toMatch(/\d/);
+  });
+
+  it('by the plan says so of both its refusals: no webhooks, or no more endpoints', () => {
+    // A test of an endpoint after the organization moved down is refused too, and makes nothing.
+    expect(refused('plan_limit')).toMatch(/\bwebhooks\b/);
+    expect(refused('plan_limit')).toMatch(/\bendpoints\b/);
   });
 });
