@@ -64,10 +64,9 @@ function selectedFamilies(): Family[] {
   });
 }
 
-/** A digest of everything the output depends on. */
-function inputDigest(families: Family[]): string {
+/** A digest of everything the output depends on: the files of `here` (this tool's), and what cuts. */
+export function inputDigest(families: Family[], here = import.meta.dirname): string {
   const hash = createHash('sha256');
-  const here = import.meta.dirname;
   for (const file of readdirSync(here, { recursive: true, withFileTypes: true })) {
     // The lock says what the output is, and is no part of what makes it.
     if (file.isFile() && file.name !== LOCK_NAME) {
@@ -280,4 +279,4 @@ async function main(): Promise<void> {
   console.log(`${'total'.padEnd(34)} ${' '.repeat(17)} ${String(total).padStart(9)} bytes`);
 }
 
-await main();
+if (import.meta.main) await main();

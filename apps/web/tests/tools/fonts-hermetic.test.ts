@@ -3,12 +3,13 @@
  * tried again when the network fails, and an output held to output.lock.json.
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { inputDigest } from '../../tools/fonts/build.ts';
 import { FAMILIES } from '../../tools/fonts/families.ts';
 import { fetchPinned, WAITS_MS } from '../../tools/fonts/fetch.ts';
 import lock from '../../tools/fonts/output.lock.json' with { type: 'json' };
@@ -105,10 +106,20 @@ describe('the lock of the fonts built by default', () => {
   });
 
   it('is no input of the build: writing it leaves what was built up to date', () => {
-    const build = readFileSync(
-      path.resolve(import.meta.dirname, '../../tools/fonts/build.ts'),
-      'utf8',
-    );
-    expect(build).toContain('file.name !== LOCK_NAME');
+    const tool = mkdtempSync(path.join(tmpdir(), 'fonts-tool-'));
+    try {
+      mkdirSync(path.join(tool, 'charsets'));
+      writeFileSync(path.join(tool, 'sources.json'), '{}');
+      writeFileSync(path.join(tool, 'charsets', 'common.txt'), 'abc');
+      writeFileSync(path.join(tool, 'output.lock.json'), '{"files":{}}');
+      const built = inputDigest(FAMILIES, tool);
+      writeFileSync(path.join(tool, 'output.lock.json'), '{"files":{"a.woff2":"00"}}');
+      expect(inputDigest(FAMILIES, tool)).toBe(built);
+      // What does make the output is seen, in a folder of the tool too.
+      writeFileSync(path.join(tool, 'charsets', 'common.txt'), 'abcd');
+      expect(inputDigest(FAMILIES, tool)).not.toBe(built);
+    } finally {
+      rmSync(tool, { recursive: true, force: true });
+    }
   });
 });
