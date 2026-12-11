@@ -145,7 +145,7 @@ pub struct ContainerNotificationPlace {
 
 pub(crate) const NOTIFICATION_COLUMNS: &str = "id, org_id, kind, source_id, block_id, \
      container_id, actor_id, created_at, updated_at, times, \
-     CASE WHEN jsonb_typeof(doers) = 'array' THEN jsonb_array_length(doers) ELSE 0 END::bigint, \
+     jsonb_array_length(doers)::bigint, \
      read_at, actor_token_name, archived_at, automation_name";
 
 impl Store {

@@ -886,6 +886,8 @@ CREATE TABLE blocks (
 );
 CREATE UNIQUE INDEX blocks_container_id_number_idx ON blocks (container_id, number);
 CREATE INDEX blocks_container_id_parent_id_idx ON blocks (container_id, parent_id);
+-- The titled blocks of a board, the latest first: the list is the store's
+-- `blocks::TITLED_BLOCK_TYPES_SQL`, which its statements name for this index to serve them.
 CREATE INDEX blocks_container_titled_updated_at_idx
     ON blocks (container_id, updated_at DESC, id)
     WHERE type IN ('card', 'page', 'unit', 'journal_entry');
@@ -2139,7 +2141,13 @@ CREATE TABLE notifications (
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled'))
+        'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled')),
+    -- Who did it, each once, and the [source, doer] pairs counted: lists of at most
+    -- `MOST_DOERS` (`fvoci_store::notification_outbox`).
+    CONSTRAINT notifications_doers_check
+        CHECK (jsonb_typeof(doers) = 'array' AND jsonb_array_length(doers) <= 100),
+    CONSTRAINT notifications_counted_check
+        CHECK (jsonb_typeof(counted) = 'array' AND jsonb_array_length(counted) <= 100)
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
