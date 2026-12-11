@@ -55,6 +55,22 @@ impl StagedBlobs {
         self.settled = true;
     }
 
+    /// Releases every staged blob reference when `written` is [`Written::Settled`]; when
+    /// [`Written::Unsettled`], keeps them untouched because the database may have committed
+    /// the rows that refer to them.
+    pub(crate) async fn give_up_with(self, written: crate::app::loose_objects::Written) {
+        match written {
+            crate::app::loose_objects::Written::Unsettled => {
+                tracing::warn!(
+                    count = self.committed.len(),
+                    "keeping staged import blobs after an unknown commit outcome"
+                );
+                self.settle();
+            }
+            crate::app::loose_objects::Written::Settled => self.give_up().await,
+        }
+    }
+
     /// Releases every staged blob reference, restores `org_storage.used_bytes`, and removes
     /// any newly-zeroed objects from storage.
     pub(crate) async fn give_up(mut self) {

@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
 use crate::app::files::StoredTextExtraction;
-use crate::app::loose_objects::WrittenPlace;
+use crate::app::loose_objects::{Written, WrittenPlace, finish_failed_places};
 use crate::app::plans::StorageReservationGuard;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
@@ -152,12 +152,12 @@ impl StagedFiles {
 
     /// Takes back every file written: the import is given up.
     pub(super) async fn give_up(self) {
-        if let Some(res) = self.reservation {
-            res.release().await;
-        }
-        for place in self.written {
-            place.give_up().await;
-        }
+        self.give_up_with(Written::Settled).await;
+    }
+
+    /// Gives up every file written as `written` (`Unsettled` when `COMMIT` may have kept them).
+    pub(super) async fn give_up_with(self, written: Written) {
+        finish_failed_places(self.written, self.reservation, written).await;
         if let Some(dir) = self.dir {
             dir.remove().await;
         }

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::App;
 use super::files::{FilePlace, file_record};
 use super::language::Language;
-use super::loose_objects::WrittenPlace;
+use super::loose_objects::{Written, WrittenPlace, finish_failed_places};
 use crate::error::AppError;
 
 /// The current version of the built-in templates. Raising it stores them again.
@@ -625,7 +625,7 @@ impl App {
                 Ok(false)
             }
             Err(error) => {
-                give_up_written_places(written_places).await;
+                finish_failed_places(written_places, None, Written::of_store_error(&error)).await;
                 Err(other(
                     AppError::from(error).context("cannot store the built-in templates"),
                 ))

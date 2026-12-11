@@ -209,7 +209,9 @@ impl App {
                 members
             }
             Err(error) => {
-                staged_blobs.give_up().await;
+                staged_blobs
+                    .give_up_with(crate::app::loose_objects::Written::of_store_error(&error))
+                    .await;
                 return Err(AppError::from(error).context("error committing staged import"));
             }
         };
