@@ -200,14 +200,15 @@ pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> Pr
     };
     let score_delta = (ko_mean - cjk_mean) * 0.5 + pair_margin * 0.5 + hint_delta;
 
-    // Confident native script on one side and none on the other decides outright; otherwise
-    // the confidence margin, with the hint's prior, does.
-    let pick_ko = if ko_evidence >= MIN_NATIVE_CHARS_FOR_DECISION && cjk_evidence == 0 {
-        true
-    } else if cjk_evidence >= MIN_NATIVE_CHARS_FOR_DECISION && ko_evidence == 0 {
-        false
-    } else {
-        score_delta >= 0.0
+    // A script with enough confident evidence decides outright when the other has too
+    // little to be one; only when both do, the confidence margin, with the hint's prior,
+    // decides.
+    let ko_is_script = ko_evidence >= MIN_NATIVE_CHARS_FOR_DECISION;
+    let cjk_is_script = cjk_evidence >= MIN_NATIVE_CHARS_FOR_DECISION;
+    let pick_ko = match (ko_is_script, cjk_is_script) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => score_delta >= 0.0,
     };
 
     if pick_ko {

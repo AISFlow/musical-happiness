@@ -455,3 +455,26 @@ fn crop_rotates_tall_vertical_strip_and_batch_pads_to_48px_height() {
         "probe selection skips vertical_text regions"
     );
 }
+
+#[test]
+fn one_stray_glyph_of_the_other_script_leaves_no_room_for_a_wrong_hint() {
+    // Six Kana read at 0.98 by the CJK recognizer; the Korean recognizer reads the same
+    // line with one Hangul at 0.96. The Korean side has too little evidence to be a script.
+    let samples = [ProbeSample {
+        ko: make_rec("가", 0.96),
+        cjk: make_rec("あいうえおか", 0.98),
+    }];
+    for hint in [None, Some(Language::Ko)] {
+        let decision = decide_from_probes(&samples, hint);
+        assert_eq!(
+            decision.family,
+            RecognizerFamily::CjkLatin,
+            "the Kana decide, hint {hint:?}"
+        );
+        assert_eq!(
+            decision.guess.code,
+            Language::Ja,
+            "Kana are Japanese, hint {hint:?}"
+        );
+    }
+}
