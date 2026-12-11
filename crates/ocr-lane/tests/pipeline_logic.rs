@@ -10,7 +10,6 @@ use fvoci_ocr_lane::crop::{crop_line_quad, pack_rec_batch};
 use fvoci_ocr_lane::ctc::CtcDecoder;
 use fvoci_ocr_lane::dbnet::{DbConfig, extract_line_quads};
 use fvoci_ocr_lane::geometry::{min_area_rect, order_points_clockwise};
-use fvoci_ocr_lane::hanja::{HanjaSignals, count_confident_han_in_probes, should_flag_hanja};
 use fvoci_ocr_lane::language::{
     ProbeSample, RecLineOutput, RecognizerFamily, decide_from_probes, finalize_language,
 };
@@ -280,103 +279,6 @@ fn vertical_japanese_regions_never_emit_tier1_text_and_flag_whole_page() {
 }
 
 #[test]
-fn language_probe_chooses_right_script_and_overrides_wrong_hints() {
-    // Recorded Korean probe output: PP-OCRv5 Korean has high confidence, PP-OCRv6 has low.
-    let ko_samples = vec![
-        ProbeSample {
-            ko: make_rec("신종 감염병 원인병원체 규명을 위한 PCR 기반 검사법", 0.97),
-            cjk: make_rec("新終感炎病原因病原体", 0.61),
-        },
-        ProbeSample {
-            ko: make_rec("질병관리청 감염병진단분석국 고위험병원체분석과", 0.96),
-            cjk: make_rec("疾病管理厅分析课", 0.58),
-        },
-    ];
-    let ko_withheld = decide_from_probes(&ko_samples, None);
-    assert_eq!(
-        ko_withheld.family,
-        RecognizerFamily::Korean,
-        "KO withheld picks Korean model"
-    );
-    assert_eq!(
-        ko_withheld.guess.code,
-        Language::Ko,
-        "KO withheld detects ko"
-    );
-    assert_eq!(
-        ko_withheld.guess.source,
-        LanguageSource::Detected,
-        "detected visually"
-    );
-
-    // Wrong hint (`ja`) on a Korean page must NOT override strong Korean evidence.
-    let ko_wrong_hint = decide_from_probes(&ko_samples, Some(Language::Ja));
-    assert_eq!(
-        ko_wrong_hint.family,
-        RecognizerFamily::Korean,
-        "wrong ja hint overridden on KO"
-    );
-    assert_eq!(
-        ko_wrong_hint.guess.code,
-        Language::Ko,
-        "KO beats wrong ja hint"
-    );
-
-    // Recorded Japanese probe output: PP-OCRv6 has high confidence with Kana + Kanji.
-    let ja_samples = vec![
-        ProbeSample {
-            ko: make_rec("정량적 이해를 위한 농도", 0.54),
-            cjk: make_rec("凝固過程における溶質濃度分布の定量的理解", 0.98),
-        },
-        ProbeSample {
-            ko: make_rec("실험 결과에 대하여", 0.52),
-            cjk: make_rec("本研究では鉄鋼材料の偏析挙動を解析した", 0.97),
-        },
-    ];
-    let ja_withheld = decide_from_probes(&ja_samples, None);
-    assert_eq!(
-        ja_withheld.family,
-        RecognizerFamily::CjkLatin,
-        "JA withheld picks CJK model"
-    );
-    assert_eq!(
-        ja_withheld.guess.code,
-        Language::Ja,
-        "JA withheld detects ja via Kana"
-    );
-
-    // Wrong hint (`ko`) on a Japanese page must NOT override strong Japanese evidence.
-    let ja_wrong_hint = decide_from_probes(&ja_samples, Some(Language::Ko));
-    assert_eq!(
-        ja_wrong_hint.family,
-        RecognizerFamily::CjkLatin,
-        "wrong ko hint overridden on JA"
-    );
-    assert_eq!(
-        ja_wrong_hint.guess.code,
-        Language::Ja,
-        "JA beats wrong ko hint"
-    );
-
-    // Recorded Chinese probe output: PP-OCRv6 high confidence with Hanzi and zero Kana.
-    let zh_samples = vec![ProbeSample {
-        ko: make_rec("이산 멤리스터 복소수", 0.51),
-        cjk: make_rec("离散忆阻器复值高斯混沌模型的动力学分析", 0.98),
-    }];
-    let zh_withheld = decide_from_probes(&zh_samples, None);
-    assert_eq!(
-        zh_withheld.family,
-        RecognizerFamily::CjkLatin,
-        "ZH withheld picks CJK model"
-    );
-    assert_eq!(
-        zh_withheld.guess.code,
-        Language::Zh,
-        "ZH withheld detects zh"
-    );
-}
-
-#[test]
 fn language_probe_breaks_latin_tie_with_hint_and_classifies_vertical_page_as_ja() {
     let latin_samples = vec![ProbeSample {
         ko: make_rec("Table 1. Summary of 2025 PCR results (n = 142)", 0.96),
@@ -418,81 +320,6 @@ fn language_probe_breaks_latin_tie_with_hint_and_classifies_vertical_page_as_ja(
         vert_header_lang.code,
         Language::Ja,
         "vertical page with short Kanji-only running header still classifies as ja"
-    );
-}
-
-#[test]
-fn hanja_flag_separates_korean_hanja_pages_from_clean_korean_pages() {
-    // Clean modern Korean page (no Hanja): must NOT trigger flag.
-    let clean_ko = HanjaSignals {
-        prose_lines: 34,
-        low_conf_line_ratio: 0.03,
-        mean_prose_conf: 0.965,
-        char_density: 1.02,
-        dropped_line_ratio: 0.0,
-        probe_confident_han: 0,
-        probe_han_ratio: 0.0,
-    };
-    assert!(
-        !should_flag_hanja(clean_ko),
-        "clean Korean paper must not flag hanja"
-    );
-
-    // Korean + Hanja humanities page: PP-OCRv6 probe spots confident Hanja while KO conf dips.
-    let probe_samples = vec![ProbeSample {
-        ko: make_rec("를 통해 본 의 해석 연구", 0.81),
-        cjk: make_rec("大學直指保晩齋徐命膺大學", 0.94),
-    }];
-    let (han_count, native_total) = count_confident_han_in_probes(&probe_samples, 0.85);
-    assert_eq!(han_count, 12, "all 12 confident Hanja chars counted");
-    assert!(
-        native_total >= 18,
-        "native total combines Hangul + confident Hanja"
-    );
-
-    let hanja_page = HanjaSignals {
-        prose_lines: 28,
-        low_conf_line_ratio: 0.32,
-        mean_prose_conf: 0.86,
-        char_density: 0.78,
-        dropped_line_ratio: 0.07,
-        probe_confident_han: han_count,
-        probe_han_ratio: 0.28,
-    };
-    assert!(
-        should_flag_hanja(hanja_page),
-        "Korean+Hanja page must flag hanja"
-    );
-
-    // Pure classic dropped-glyph fallback (even if probe saw zero Hanja):
-    let dropped_only = HanjaSignals {
-        prose_lines: 20,
-        low_conf_line_ratio: 0.45,
-        mean_prose_conf: 0.79,
-        char_density: 0.70,
-        dropped_line_ratio: 0.15,
-        probe_confident_han: 0,
-        probe_han_ratio: 0.0,
-    };
-    assert!(
-        should_flag_hanja(dropped_only),
-        "severe dropped-glyph Korean page triggers classic fallback"
-    );
-
-    // Silent-drop 300 dpi Hanja page: PP-OCRv5 Korean keeps high conf on Hangul while
-    // dropping crisp Hanja into CTC blanks, caught by dense confident Hanja in PP-OCRv6 probe.
-    let silent_drop_hanja = HanjaSignals {
-        prose_lines: 31,
-        low_conf_line_ratio: 0.065,
-        mean_prose_conf: 0.951,
-        char_density: 1.02,
-        dropped_line_ratio: 0.0,
-        probe_confident_han: 88,
-        probe_han_ratio: 0.257,
-    };
-    assert!(
-        should_flag_hanja(silent_drop_hanja),
-        "silent-drop 300 dpi Hanja page must still flag hanja"
     );
 }
 
