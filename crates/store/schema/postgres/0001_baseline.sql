@@ -7200,17 +7200,25 @@ BEGIN
     -- bounded by `v_exact_cap`, and merge both results.
     IF COALESCE(cardinality(v_ids), 0) < v_lim THEN
         WITH exact_own AS MATERIALIZED (
-            SELECT v.block_id AS id, (v.embedding <=> p_embedding)::double precision AS d
+            SELECT b.id, (v.embedding <=> p_embedding)::double precision AS d
             FROM containers AS c
             JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id
-            JOIN block_vectors AS v ON v.org_id = b.org_id AND v.block_id = b.id
+            -- Each block's vectors through its key: as a plain join, the planner read
+            -- every vector of the organization for a small workspace of a large one.
+            CROSS JOIN LATERAL (
+                SELECT bv.embedding
+                FROM block_vectors AS bv
+                WHERE bv.org_id = b.org_id AND bv.block_id = b.id
+                  AND bv.provider = p_provider AND bv.model = p_model
+                  AND bv.dimensions = 1024
+                OFFSET 0
+            ) AS v
             WHERE p_own
               AND c.org_id = v_org AND c.workspace_id = p_workspace_id
               AND (p_containers IS NULL OR c.id = ANY (p_containers))
               AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
               AND b.type = ANY (p_types)
               AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
-              AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
             LIMIT v_exact_cap
         ),
         exact_shown AS MATERIALIZED (
