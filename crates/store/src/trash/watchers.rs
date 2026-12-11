@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use fvoci_model::BlockType;
 use serde_json::Value;
 
-use crate::db::{Id, Param, Scope, Sql, Time};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// Where a block of the trash keeps its subscriptions: no member of a block's own JSON.
@@ -39,8 +39,11 @@ pub(super) async fn watchers_of(
             "SELECT block_id, block_type, user_id, notified_at, \
              created_at FROM subscriptions WHERE block_id IN (",
         );
-        sql.bind_list(batch.iter().map(|id| Id(id)))
-            .push(") ORDER BY block_id, created_at, user_id");
+        sql.bind_list(batch.iter().map(|id| Id(id))).push(")");
+        if let Some(org) = scope.named_org() {
+            sql.push_bind(" AND org_id = ", org);
+        }
+        sql.push(" ORDER BY block_id, created_at, user_id");
         for row in scope.fetch_all(sql).await? {
             watchers.entry(row.id(0)?).or_default().push(StoredWatcher {
                 block_type: crate::blocks::block_type_column(&row, 1, "block_type")?,
@@ -84,45 +87,54 @@ pub(super) fn take_kept(block: &mut Value) -> Result<Vec<StoredWatcher>, StoreEr
     }
 }
 
-/// Removes `user_id` from the entries kept under `key` (each an object with its
-/// `userId`) of the trashed blocks selected by `sql` (`SELECT id, block FROM
-/// deleted_blocks WHERE ...`), pre-filtering in SQL with `strpos` so trashed
-/// blocks without `key` or `user_id` never deserialize their full JSON payloads, and
-/// writing back only rows that actually named `user_id`.
+/// Removes `user_id` from the JSON array kept under `key` (each element an object with
+/// `userId`) on `deleted_blocks` rows selected by `push_where`, in a single set-based
+/// PostgreSQL JSONB `UPDATE` without transferring or parsing full `block` payloads.
 pub(super) async fn forget_kept(
     scope: &mut Scope<'_>,
-    mut sql: Sql,
     key: &'static str,
     user_id: &str,
+    push_where: impl FnOnce(&mut Sql) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     if !fvoci_model::is_id(user_id) {
         return Ok(());
     }
-    sql.push_bind(" AND strpos(block::text, ", key)
-        .push(") > 0 AND strpos(block::text, ")
+    let mut sql = scope.sql(
+        "UPDATE deleted_blocks AS db SET block = CASE \
+           WHEN filtered.items IS NULL THEN db.block - ",
+    );
+    sql.bind(key)
+        .push(" ELSE jsonb_set(db.block, ARRAY[")
+        .bind(key)
+        .push(
+            "::text], filtered.items) END \
+             FROM (SELECT d.org_id, d.id, \
+               (SELECT jsonb_agg(t.elem ORDER BY t.ord) \
+                FROM jsonb_array_elements(\
+                  CASE WHEN jsonb_typeof(d.block -> ",
+        )
+        .bind(key)
+        .push(") = 'array' THEN d.block -> ")
+        .bind(key)
+        .push(
+            " ELSE '[]'::jsonb END\
+                ) WITH ORDINALITY AS t(elem, ord) \
+                WHERE t.elem ->> 'userId' IS DISTINCT FROM ",
+        )
         .bind(user_id)
-        .push(") > 0");
-    for row in scope.fetch_all(sql).await? {
-        let mut block = row.json(1, "block")?;
-        let Some(kept) = block.get_mut(key).and_then(Value::as_array_mut) else {
-            continue;
-        };
-        let before = kept.len();
-        kept.retain(|entry| entry.get("userId").and_then(Value::as_str) != Some(user_id));
-        if kept.len() == before {
-            continue;
-        }
-        if kept.is_empty()
-            && let Some(members) = block.as_object_mut()
-        {
-            members.remove(key);
-        }
-        let mut update = scope.sql("UPDATE deleted_blocks SET block = ");
-        update
-            .bind(Param::jsonb(&block)?)
-            .push_bind(" WHERE id = ", Id(&row.id(0)?));
-        scope.execute(update).await?;
-    }
+        .push(") AS items FROM deleted_blocks AS d WHERE ");
+    push_where(&mut sql)?;
+    sql.push(" AND (CASE WHEN jsonb_typeof(d.block -> ")
+        .bind(key)
+        .push(") = 'array' THEN d.block -> ")
+        .bind(key)
+        .push(" ELSE '[]'::jsonb END) @> jsonb_build_array(jsonb_build_object('userId'::text, ")
+        .bind(user_id)
+        .push(
+            "::text))) AS filtered \
+             WHERE db.org_id = filtered.org_id AND db.id = filtered.id",
+        );
+    scope.execute(sql).await?;
     Ok(())
 }
 
@@ -134,9 +146,15 @@ pub(crate) async fn forget_watcher_of_container(
     container_id: &str,
     user_id: &str,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql("SELECT id, block FROM deleted_blocks WHERE container_id = ");
-    sql.bind(Id(container_id));
-    forget_kept(scope, sql, KEY, user_id).await
+    let org = scope.named_org();
+    forget_kept(scope, KEY, user_id, |sql| {
+        sql.push_bind("d.container_id = ", Id(container_id));
+        if let Some(org) = org {
+            sql.push_bind(" AND d.org_id = ", org);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Forgets `user_id` among the saved watchers of blocks in the trash of `workspace_id`,
@@ -146,17 +164,35 @@ pub(crate) async fn forget_watcher_of_workspace(
     workspace_id: &str,
     user_id: &str,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql(
-        "SELECT id, block FROM deleted_blocks WHERE container_id IN (\
-         SELECT id FROM containers WHERE workspace_id = ",
-    );
-    sql.bind(Id(workspace_id))
-        .push_bind(
-            " UNION SELECT id FROM deleted_containers WHERE workspace_id = ",
-            Id(workspace_id),
-        )
-        .push(")");
-    forget_kept(scope, sql, KEY, user_id).await
+    let org = scope.named_org();
+    forget_kept(scope, KEY, user_id, |sql| {
+        if let Some(org) = org {
+            sql.push_bind("d.org_id = ", org.clone())
+                .push_bind(
+                    " AND d.container_id IN (SELECT id FROM containers WHERE org_id = ",
+                    org.clone(),
+                )
+                .push_bind(" AND workspace_id = ", Id(workspace_id))
+                .push_bind(
+                    " UNION SELECT id FROM deleted_containers WHERE org_id = ",
+                    org,
+                )
+                .push_bind(" AND workspace_id = ", Id(workspace_id))
+                .push(")");
+        } else {
+            sql.push_bind(
+                "d.container_id IN (SELECT id FROM containers WHERE workspace_id = ",
+                Id(workspace_id),
+            )
+            .push_bind(
+                " UNION SELECT id FROM deleted_containers WHERE workspace_id = ",
+                Id(workspace_id),
+            )
+            .push(")");
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Forgets `user_id` among the saved watchers of every trashed block of the scope's
@@ -165,27 +201,12 @@ pub(crate) async fn forget_watcher_of_organization(
     scope: &mut Scope<'_>,
     user_id: &str,
 ) -> Result<(), StoreError> {
-    let sql = trash_of_organization(scope)?;
-    forget_kept(scope, sql, KEY, user_id).await
-}
-
-/// `SELECT id, block FROM deleted_blocks` of every trashed block of the scope's
-/// organization (of its live and its trashed containers alike), for
-/// [`forget_kept`].
-pub(super) fn trash_of_organization(scope: &Scope<'_>) -> Result<Sql, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT id, block FROM deleted_blocks WHERE container_id IN (\
-         SELECT c.id FROM containers AS c JOIN workspaces AS w ON w.id = c.workspace_id \
-         WHERE w.org_id = ",
-    );
-    sql.bind(scope.org()?)
-        .push_bind(
-            " UNION SELECT d.id FROM deleted_containers AS d \
-             JOIN workspaces AS w ON w.id = d.workspace_id WHERE w.org_id = ",
-            scope.org()?,
-        )
-        .push(")");
-    Ok(sql)
+    let org = scope.org()?;
+    forget_kept(scope, KEY, user_id, |sql| {
+        sql.push_bind("d.org_id = ", org);
+        Ok(())
+    })
+    .await
 }
 
 /// Makes again the subscriptions `block_id` kept in the trash, of the subscribers that

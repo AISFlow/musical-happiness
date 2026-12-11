@@ -8,10 +8,12 @@ use fvoci_model::appearance::{
 use crate::blobs;
 use crate::containers;
 use crate::dav::tree::BlobDeltas;
-use crate::db::{Id, LockRank, OptId, Param, Row, RowLock, Scope, SqlFragment, Time};
+use crate::db::{Id, Ids, LockRank, OptId, Param, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::loose_objects;
 use crate::storage_quota;
+
+const PURGE_APPEARANCE_BATCH: usize = 500;
 
 pub(super) struct StoredRow {
     pub(super) appearance: PageAppearance,
@@ -20,8 +22,7 @@ pub(super) struct StoredRow {
 }
 
 const APPEARANCE_COLUMNS: &str = "workspace_id, target_kind, target_id, icon, cover_kind, \
-    cover_preset, cover_blob_id, cover_size, cover_mime, CAST(cover_position AS BIGINT), \
-    updated_at";
+    cover_preset, cover_blob_id, cover_size, cover_mime, cover_position, updated_at";
 
 fn decode_stored_row(row: &Row) -> Result<StoredRow, StoreError> {
     let workspace_id = row.id(0)?;
@@ -67,7 +68,7 @@ fn decode_stored_row(row: &Row) -> Result<StoredRow, StoreError> {
             )
         })
         .transpose()?;
-    let pos_raw = row.int(9)?;
+    let pos_raw = row.smallint(9)?;
     let cover_position = u8::try_from(pos_raw).map_err(|_| StoreError::Corrupt {
         column: "cover_position",
         reason: format!("out-of-range cover_position {pos_raw}"),
@@ -99,9 +100,10 @@ pub(super) async fn read_stored_in_tx(
     let mut sql = scope.sql([
         "SELECT ",
         APPEARANCE_COLUMNS,
-        " FROM page_appearances WHERE target_kind = ",
+        " FROM page_appearances WHERE org_id = ",
     ]);
-    sql.bind(target_kind.as_str())
+    sql.bind(scope.org()?)
+        .push_bind(" AND target_kind = ", target_kind.as_str())
         .push_bind(" AND target_id = ", Id(target_id))
         .push_bind(" AND workspace_id = ", Id(workspace_id));
     scope
@@ -170,9 +172,10 @@ pub(super) async fn upsert_resolved_in_tx(
         && resolved.cover_kind == CoverKind::None
         && resolved.cover_position == DEFAULT_COVER_POSITION
     {
-        let mut del = scope.sql("DELETE FROM page_appearances WHERE target_kind = ");
+        let mut del = scope.sql("DELETE FROM page_appearances WHERE org_id = ");
         del.changing_no_access()
-            .bind(target_kind.as_str())
+            .bind(scope.org()?)
+            .push_bind(" AND target_kind = ", target_kind.as_str())
             .push_bind(" AND target_id = ", Id(target_id))
             .push_bind(" AND workspace_id = ", Id(workspace_id));
         scope.execute(del).await?;
@@ -205,8 +208,8 @@ pub(super) async fn upsert_resolved_in_tx(
             ", ",
             Param::OptText(blob_mime.map(|m| m.as_str().to_owned())),
         )
-        .push_bind(", CAST(", i64::from(resolved.cover_position))
-        .push_bind(" AS SMALLINT), ", Time(now))
+        .push_bind(", ", i16::from(resolved.cover_position))
+        .push_bind(", ", Time(now))
         .push(
             ") ON CONFLICT (org_id, target_kind, target_id) DO UPDATE SET \
              icon = EXCLUDED.icon, \
@@ -239,9 +242,11 @@ pub(crate) async fn delete_appearance_in_tx(
     target_kind: AppearanceTargetKind,
     target_id: &str,
 ) -> Result<Vec<String>, StoreError> {
+    let org = scope.org()?;
     let mut sel =
-        scope.sql("SELECT cover_blob_id, cover_size FROM page_appearances WHERE target_kind = ");
-    sel.bind(target_kind.as_str())
+        scope.sql("SELECT cover_blob_id, cover_size FROM page_appearances WHERE org_id = ");
+    sel.bind(org.clone())
+        .push_bind(" AND target_kind = ", target_kind.as_str())
         .push_bind(" AND target_id = ", Id(target_id));
     let Some(row) = scope.fetch_optional(sel).await? else {
         return Ok(Vec::new());
@@ -252,9 +257,10 @@ pub(crate) async fn delete_appearance_in_tx(
         Some(blob_id) => blobs::lock_blobs_in_tx(scope, &[blob_id.as_str()]).await?,
         None => Vec::new(),
     };
-    let mut del = scope.sql("DELETE FROM page_appearances WHERE target_kind = ");
+    let mut del = scope.sql("DELETE FROM page_appearances WHERE org_id = ");
     del.changing_no_access()
-        .bind(target_kind.as_str())
+        .bind(org)
+        .push_bind(" AND target_kind = ", target_kind.as_str())
         .push_bind(" AND target_id = ", Id(target_id));
     scope.execute(del).await?;
     if let Some(blob_id) = old_blob {
@@ -284,9 +290,10 @@ pub(crate) async fn take_workspace_appearances_in_tx(
     scope: &mut Scope<'_>,
     workspace_id: &str,
 ) -> Result<(BlobDeltas, i64), StoreError> {
-    let mut del = scope.sql("DELETE FROM page_appearances WHERE workspace_id = ");
+    let mut del = scope.sql("DELETE FROM page_appearances WHERE org_id = ");
     del.changing_no_access()
-        .bind(Id(workspace_id))
+        .bind(scope.org()?)
+        .push_bind(" AND workspace_id = ", Id(workspace_id))
         .push(" RETURNING cover_blob_id, cover_size");
     let mut deltas = Vec::new();
     let mut freed_bytes: i64 = 0;
@@ -299,48 +306,84 @@ pub(crate) async fn take_workspace_appearances_in_tx(
     Ok((deltas, freed_bytes))
 }
 
-/// Deletes `page_appearances` rows whose target container or block has been permanently
-/// purged from both live tables and trash, returning blob deltas and per-org freed bytes.
-pub(crate) async fn take_orphaned_in_tx(
+/// Deletes `page_appearances` rows for the exact `(org_id, target_id)` containers and blocks
+/// permanently removed by a Trash purge, probing `page_appearances_pkey` directly instead of
+/// scanning the table, and returning blob deltas plus per-org freed bytes.
+pub(crate) async fn take_purged_in_tx(
     scope: &mut Scope<'_>,
+    containers: &[(Option<String>, String)],
+    blocks: &[(Option<String>, String)],
 ) -> Result<(BlobDeltas, Vec<(Option<String>, i64)>), StoreError> {
-    let org = loose_objects::org_column(scope);
-    let mut frag = SqlFragment::of(&["DELETE FROM page_appearances WHERE \
-         (target_kind = 'container' \
-          AND NOT EXISTS (SELECT 1 FROM containers AS c WHERE c.id = page_appearances.target_id"]);
-    frag.push_fragment(&scope.same_organization(&[("c", "page_appearances")]))
-        .push(
-            ") AND NOT EXISTS (SELECT 1 FROM deleted_containers AS dc \
-             WHERE dc.id = page_appearances.target_id",
-        )
-        .push_fragment(&scope.same_organization(&[("dc", "page_appearances")]))
-        .push(
-            ")) OR (target_kind = 'block' \
-             AND NOT EXISTS (SELECT 1 FROM blocks AS b WHERE b.id = page_appearances.target_id",
-        )
-        .push_fragment(&scope.same_organization(&[("b", "page_appearances")]))
-        .push(
-            ") AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS db \
-             WHERE db.id = page_appearances.target_id",
-        )
-        .push_fragment(&scope.same_organization(&[("db", "page_appearances")]))
-        .push(")) RETURNING cover_blob_id, cover_size");
-    if let Some(col) = org {
-        frag.push(", ").push(col);
-    }
-    let mut sql = scope.sql(&frag);
-    sql.changing_no_access();
     let mut deltas = Vec::new();
     let mut freed = Vec::new();
-    for row in scope.fetch_all(sql).await? {
-        if let Some(blob_id) = row.opt_id(0)? {
-            let size = row.int(1)?;
-            let org_id = org.map(|_| row.id(2)).transpose()?;
-            deltas.push((blob_id, org_id.clone(), -1));
-            if size > 0 {
-                freed.push((org_id, size));
+    take_kind_in_tx(
+        scope,
+        AppearanceTargetKind::Container,
+        ("containers", "deleted_containers"),
+        containers,
+        &mut deltas,
+        &mut freed,
+    )
+    .await?;
+    take_kind_in_tx(
+        scope,
+        AppearanceTargetKind::Block,
+        ("blocks", "deleted_blocks"),
+        blocks,
+        &mut deltas,
+        &mut freed,
+    )
+    .await?;
+    Ok((deltas, freed))
+}
+
+async fn take_kind_in_tx(
+    scope: &mut Scope<'_>,
+    kind: AppearanceTargetKind,
+    (live_table, trash_table): (&'static str, &'static str),
+    targets: &[(Option<String>, String)],
+    deltas: &mut BlobDeltas,
+    freed: &mut Vec<(Option<String>, i64)>,
+) -> Result<(), StoreError> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let org_col = loose_objects::org_column(scope);
+    for batch in targets.chunks(PURGE_APPEARANCE_BATCH) {
+        let mut sql = scope.sql("DELETE FROM page_appearances WHERE ");
+        sql.changing_no_access();
+        if org_col.is_some() {
+            sql.push_bind("target_kind = ", kind.as_str())
+                .push(" AND (org_id, target_id) IN (");
+            for (idx, (org_id, target_id)) in batch.iter().enumerate() {
+                sql.push(if idx == 0 { "(" } else { ", (" })
+                    .bind(Id(org_id.as_deref().unwrap_or_default()))
+                    .push_bind(", ", Id(target_id))
+                    .push(")");
+            }
+            sql.push(")");
+        } else {
+            let ids: Vec<&str> = batch.iter().map(|(_, id)| id.as_str()).collect();
+            sql.push_bind("org_id = ", scope.org()?)
+                .push_bind(" AND target_kind = ", kind.as_str())
+                .push_bind(" AND target_id = ANY(", Ids(&ids))
+                .push(")");
+        }
+        sql.push([" AND NOT EXISTS (SELECT 1 FROM ", live_table, " AS l WHERE l.org_id = page_appearances.org_id AND l.id = page_appearances.target_id)"])
+            .push([" AND NOT EXISTS (SELECT 1 FROM ", trash_table, " AS t WHERE t.org_id = page_appearances.org_id AND t.id = page_appearances.target_id) RETURNING cover_blob_id, cover_size"]);
+        if let Some(col) = org_col {
+            sql.push([", ", col]);
+        }
+        for row in scope.fetch_all(sql).await? {
+            if let Some(blob_id) = row.opt_id(0)? {
+                let size = row.int(1)?;
+                let org_id = org_col.map(|_| row.id(2)).transpose()?;
+                deltas.push((blob_id, org_id.clone(), -1));
+                if size > 0 {
+                    freed.push((org_id, size));
+                }
             }
         }
     }
-    Ok((deltas, freed))
+    Ok(())
 }
