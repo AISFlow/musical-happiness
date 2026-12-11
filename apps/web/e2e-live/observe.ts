@@ -4,9 +4,14 @@
  * to another organization.
  */
 
+/** The parts of Playwright's `Frame` the observer reads. */
+export type ObservedFrame = object;
+
 /** The parts of Playwright's `Request` the observer reads. */
 export interface ObservedRequest {
   url(): string;
+  isNavigationRequest(): boolean;
+  frame(): ObservedFrame;
 }
 
 /** The parts of Playwright's `Response` the observer reads. */
@@ -25,39 +30,57 @@ export interface ObservedSocket {
 
 /** The parts of Playwright's `Page` the observer reads. */
 export interface ObservedPage {
-  on(event: 'request', listener: (request: ObservedRequest) => void): unknown;
+  on(event: 'request' | 'requestfailed', listener: (request: ObservedRequest) => void): unknown;
   on(event: 'response', listener: (response: ObservedResponse) => void): unknown;
-  on(event: 'domcontentloaded', listener: () => void): unknown;
+  on(event: 'framenavigated', listener: (frame: ObservedFrame) => void): unknown;
   on(event: 'websocket', listener: (socket: ObservedSocket) => void): unknown;
+  mainFrame(): ObservedFrame;
   locator(selector: 'body'): { innerText(): Promise<string> };
 }
 
-/** A body of the API as the observer read it, or why it could not. */
+/** A body of the API as the observer read it, or why it could not, and when. */
 type Read =
-  { text: string } | { error: unknown; response: ObservedResponse; documentsAtRequest: number };
+  | { text: string }
+  | { error: unknown; response: ObservedResponse; atRequest: number; atFailure: number };
 
 /**
- * Whether the read failed because the browser no longer had the body: Chromium and
- * WebKit answer `Network.getResponseBody` so for the bodies of a document the page
- * has navigated away from.
+ * Whether the read failed as Chromium fails it for the body of a document the page has
+ * left: the browser no longer has the resource, or no longer its data. Playwright adds
+ * its hint of a navigation to every protocol error of the read, so the hint says nothing.
  */
 function bodyGone(error: unknown): boolean {
-  return String(error).includes('Network.getResponseBody');
+  const text = String(error);
+  return (
+    text.includes('Protocol error (Network.getResponseBody)') &&
+    (text.includes('No resource with given identifier found') ||
+      text.includes('No data found for resource with given identifier'))
+  );
 }
 
 export function observe(page: ObservedPage) {
-  // Documents loaded in the page so far; a navigation to a new one drops what the
-  // browser kept of the bodies of the last.
+  // Documents the main frame has committed to so far: a navigation of the main frame
+  // that loads a new document, as the browser asks for it (a navigation request) and
+  // then commits to it. A navigation within the document (`pushState`, a fragment)
+  // makes no request and keeps what the browser holds of its bodies.
   let documents = 0;
-  const documentAt = new WeakMap<ObservedRequest, number>();
+  const loading = new Set<ObservedRequest>();
+  const documentOf = new WeakMap<ObservedRequest, number>();
   const reads: Promise<Read>[] = [];
   const frames: string[] = [];
   const screens: string[] = [];
-  page.on('domcontentloaded', () => {
-    documents += 1;
-  });
   page.on('request', (request) => {
-    documentAt.set(request, documents);
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      loading.add(request);
+    }
+    documentOf.set(request, documents);
+  });
+  page.on('requestfailed', (request) => {
+    loading.delete(request);
+  });
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame() || loading.size === 0) return;
+    loading.clear();
+    documents += 1;
   });
   page.on('response', (response) => {
     if (
@@ -66,11 +89,13 @@ export function observe(page: ObservedPage) {
     ) {
       return;
     }
-    const documentsAtRequest = documentAt.get(response.request()) ?? documents;
+    const atRequest = documentOf.get(response.request()) ?? documents;
     reads.push(
       response.text().then(
         (text): Read => ({ text }),
-        (error: unknown): Read => ({ error, response, documentsAtRequest }),
+        // When it failed: a body is taken by a navigation only once the page has left
+        // the document that asked for it.
+        (error: unknown): Read => ({ error, response, atRequest, atFailure: documents }),
       ),
     );
   });
@@ -86,9 +111,9 @@ export function observe(page: ObservedPage) {
     },
     /**
      * Fails on a forbidden value in any body read, frame or screen; on a body that
-     * could not be read but for a navigation to a new document after its request
-     * (the browser drops those, and the app is not at fault); and when no body was
-     * read at all, which would make the rest true of nothing.
+     * could not be read but for the browser dropping it as the page had gone to a new
+     * document between its request and the failed read (the app is not at fault); and
+     * when no body was read at all, which would make the rest true of nothing.
      */
     async assertIsolated(forbidden: string[]) {
       const bodies: string[] = [];
@@ -97,9 +122,7 @@ export function observe(page: ObservedPage) {
           bodies.push(read.text);
           continue;
         }
-        // Classified only now: by the end of the test every navigation it made has
-        // loaded its document, whatever order the browser told of the two in.
-        if (bodyGone(read.error) && documents > read.documentsAtRequest) continue;
+        if (bodyGone(read.error) && read.atFailure > read.atRequest) continue;
         throw new Error(
           `unreadable response ${read.response.status()} ${read.response.url()}: ${String(read.error)}`,
         );
