@@ -3,6 +3,8 @@
 //! and DNS hostnames resolving to private addresses.
 
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use fvoci_model::AiTestOutcome;
@@ -91,15 +93,29 @@ async fn public_address_guard_refuses_non_https_credentials_opencode_and_private
 async fn public_address_guard_refuses_dns_names_resolving_to_private_addresses() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let guarded = public_client_with(CheckedResolver::answering(Addresses::PublicOnly, |_| {
-        vec!["127.0.0.1".parse::<IpAddr>().expect("ip")]
-    }));
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let accepted_ref = Arc::clone(&accepted);
+    let accept_task = tokio::spawn(async move {
+        while listener.accept().await.is_ok() {
+            accepted_ref.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let lookups_ref = Arc::clone(&lookups);
+    let guarded = public_client_with(CheckedResolver::answering(
+        Addresses::PublicOnly,
+        move |_| {
+            lookups_ref.fetch_add(1, Ordering::SeqCst);
+            vec!["127.0.0.1".parse::<IpAddr>().expect("ip")]
+        },
+    ));
 
     let url = format!("https://sneaky.example.test:{port}/v1");
     assert_eq!(
         guarded.check_org_base_url(&url).await,
         Err(UrlRefusal::NotPublic)
     );
+    let before_requests = lookups.load(Ordering::SeqCst);
     assert_eq!(
         guarded
             .ask(&url, &test_key(), "gpt-4o", &test_prompt(), 64)
@@ -111,6 +127,16 @@ async fn public_address_guard_refuses_dns_names_resolving_to_private_addresses()
         guarded.check(&url, &test_key(), "gpt-4o").await,
         AiTestOutcome::Unreachable
     );
+    assert!(
+        lookups.load(Ordering::SeqCst) >= before_requests + 2,
+        "connect-time DNS resolver must be invoked for both ask and check"
+    );
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        0,
+        "no TCP connection may reach the loopback listener"
+    );
+    accept_task.abort();
 
     let mixed = public_client_with(CheckedResolver::answering(Addresses::PublicOnly, |_| {
         vec![
