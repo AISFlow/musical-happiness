@@ -357,14 +357,16 @@ impl StoreError {
         }
     }
 
-    /// Maps a failure of `COMMIT`: an error response from PostgreSQL rolled the
-    /// transaction back; any other failure (a lost connection, a protocol or I/O error)
-    /// leaves whether it committed unknown.
+    /// Maps a failure of `COMMIT`: an error response from PostgreSQL that says the
+    /// transaction rolled back is [`Self::Database`]; any other failure leaves whether it
+    /// committed unknown: a lost connection, a protocol or I/O error, or a response that
+    /// does not say ([`says_rolled_back`]).
     #[must_use]
     pub(crate) fn from_commit(error: sqlx::Error) -> Self {
-        match error {
-            sqlx::Error::Database(_) => Self::Database(error),
-            other => Self::CommitOutcomeUnknown(other),
+        if error.as_database_error().is_some_and(says_rolled_back) {
+            Self::Database(error)
+        } else {
+            Self::CommitOutcomeUnknown(error)
         }
     }
 
@@ -399,5 +401,93 @@ impl StoreError {
 
     pub(crate) fn not_found(what: impl std::fmt::Display) -> Self {
         Self::NotFound(what.to_string())
+    }
+}
+
+/// Whether PostgreSQL's error response to a `COMMIT` says that the transaction rolled
+/// back. One of the statement does; these do not: one of the connection (class `08`,
+/// with `08007`, the transaction's resolution unknown), `40003` (the statement's
+/// completion unknown), and one that ends the session (`FATAL` or `PANIC`), which can
+/// come once the commit was written, as while it waits for a synchronous standby.
+fn says_rolled_back(error: &dyn sqlx::error::DatabaseError) -> bool {
+    let unknown = error
+        .code()
+        .is_some_and(|code| code.starts_with("08") || code == "40003");
+    let ends_session = error
+        .try_downcast_ref::<sqlx::postgres::PgDatabaseError>()
+        .is_some_and(|error| {
+            matches!(
+                error.severity(),
+                sqlx::postgres::PgSeverity::Fatal | sqlx::postgres::PgSeverity::Panic
+            )
+        });
+    !unknown && !ends_session
+}
+
+#[cfg(test)]
+mod commit_tests {
+    use std::borrow::Cow;
+    use std::error::Error as StdError;
+
+    use sqlx::error::{DatabaseError, ErrorKind};
+
+    use super::StoreError;
+
+    /// An error response with the SQLSTATE `code`.
+    #[derive(Debug)]
+    struct Answer(&'static str);
+
+    impl std::fmt::Display for Answer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "an error response {}", self.0)
+        }
+    }
+
+    impl StdError for Answer {}
+
+    impl DatabaseError for Answer {
+        fn message(&self) -> &str {
+            self.0
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::Other
+        }
+    }
+
+    fn of_commit(code: &'static str) -> StoreError {
+        StoreError::from_commit(sqlx::Error::Database(Box::new(Answer(code))))
+    }
+
+    #[test]
+    fn a_commit_answered_with_an_error_of_its_own_rolled_back_and_one_that_does_not_say_is_unknown()
+    {
+        for rolled_back in ["40001", "23505", "40P01", "57014"] {
+            assert!(
+                !of_commit(rolled_back).is_commit_outcome_unknown(),
+                "{rolled_back}"
+            );
+        }
+        for unknown in ["08007", "08006", "08003", "40003"] {
+            assert!(of_commit(unknown).is_commit_outcome_unknown(), "{unknown}");
+        }
+        let lost = StoreError::from_commit(sqlx::Error::Io(std::io::ErrorKind::BrokenPipe.into()));
+        assert!(lost.is_commit_outcome_unknown());
     }
 }
