@@ -271,8 +271,8 @@ pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use upload_limits::LargeUploadSlot;
 pub use uploads::{
     CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, CompletedTusFile, MAX_OPEN_UPLOADS,
-    TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest, TusPatchOutcome,
-    UPLOAD_LIFETIME_MILLIS,
+    MAX_SIGNED_PARTS_PER_REQUEST, OpenedSignedUpload, SignedUrls, TUS_CHECKSUM_ALGORITHM,
+    TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest, TusPatchOutcome, UPLOAD_LIFETIME_MILLIS,
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover};
