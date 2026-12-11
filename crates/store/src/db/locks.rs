@@ -300,6 +300,10 @@ pub(crate) enum LockRank {
     CourseItem,
     DeletedContainers,
     Block,
+    /// The turn of a synced block (`synced_blocks::trash::take_turns`): a restore of the
+    /// board that kept it takes it alone, under the board's trash, and a write of a body
+    /// that embeds it takes it shared, after its block.
+    SyncedBlock,
     WorkspaceMembers,
     /// The turn of account handles and email addresses (`signups::claim_account_names`),
     /// taken after provider or invitation checks and before holding `users` rows.

@@ -8,7 +8,7 @@ use fvoci_model::Container;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 /// How many embedding blocks one statement brings back.
@@ -156,11 +156,12 @@ pub(crate) async fn take_turns(
     let mut ids = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
-    let function = match turn {
-        Turn::Shared => "pg_advisory_xact_lock_shared",
-        Turn::Alone => "pg_advisory_xact_lock",
+    let (function, lock) = match turn {
+        Turn::Shared => ("pg_advisory_xact_lock_shared", RowLock::Share),
+        Turn::Alone => ("pg_advisory_xact_lock", RowLock::Update),
     };
     for id in ids {
+        scope.record_lock(LockRank::SyncedBlock, id, lock);
         let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
         sql.bind(id).push("))");
         scope.fetch_optional(sql).await?;
