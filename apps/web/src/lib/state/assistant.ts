@@ -43,6 +43,16 @@ export interface AiAsk {
   conversationId?: string;
 }
 
+/**
+ * A new conversation id (the server's `is_ai_conversation_id`: 1–64 of `[A-Za-z0-9_-]`),
+ * made with `getRandomValues` alone: a page served over plain HTTP is no secure context
+ * and has no `crypto.randomUUID`.
+ */
+export function newConversationId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** The most characters of the reader's own words a request takes. */
 export const AI_MAX_PROMPT_CHARS = 2000;
 

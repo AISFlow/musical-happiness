@@ -5,13 +5,13 @@
  * comes back, once another workspace's session replaces it.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { createId } from '$lib/logic/wire-blocks.ts';
 import {
   AI_WORKSPACE_QUESTION_MAX_CHARS,
   AI_WORKSPACE_SCOPE_CONTAINERS_MAX,
   type Assistant,
   type WorkspaceAiAskResult,
   type WorkspaceAiKind,
+  newConversationId,
 } from '$lib/state/assistant.ts';
 
 import { assistProblem } from './ai-problem.ts';
@@ -27,8 +27,7 @@ export class WorkspaceQaSession {
   activeCitation = $state<number | undefined>(undefined);
   expandedSources = $state<Record<number, boolean>>({});
   readonly #workspaceId: string | undefined;
-  /** From `getRandomValues` alone: plain HTTP has no `crypto.randomUUID`. */
-  #conversationId = createId('none');
+  #conversationId = newConversationId();
   #askSeq = 0;
   #disposed = false;
 
@@ -83,7 +82,7 @@ export class WorkspaceQaSession {
 
   clear(): void {
     this.stop();
-    this.#conversationId = createId('none');
+    this.#conversationId = newConversationId();
     this.question = '';
     this.result = undefined;
     this.problem = '';

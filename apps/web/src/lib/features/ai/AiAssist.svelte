@@ -21,7 +21,6 @@
   import { onDestroy } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { createId } from '$lib/logic/wire-blocks.ts';
   import {
     AI_MAX_PROMPT_CHARS,
     type AiAction,
@@ -29,6 +28,7 @@
     type AiSuggestion,
     type AiTarget,
     type Assistant,
+    newConversationId,
   } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Popover from '$lib/ui/popover/index.js';
@@ -141,8 +141,7 @@
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
   let asking = $state.raw<AbortController>();
   let askGeneration = 0;
-  // `createId` needs only `getRandomValues`: plain HTTP has no `crypto.randomUUID`.
-  const conversationId = createId('none');
+  const conversationId = newConversationId();
 
   function stop(): void {
     asking?.abort();
