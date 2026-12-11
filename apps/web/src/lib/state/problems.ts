@@ -202,20 +202,14 @@ export function isAdminRequired(error: unknown): error is BackendError {
   return isBackendError(error) && error.status === 403 && error.reason === 'admin_required';
 }
 
-/** The reason of the refusal of a large body for room. */
-const LARGE_BODIES_BUSY = 'large_bodies_busy';
-
 /** The reason of the refusal of a large body for pace. */
 export const REQUEST_TOO_SLOW = 'request_too_slow';
 
-/** The reason of the refusal of a request sent again under another account than its own. */
-const ANOTHER_ACCOUNT = 'another_account';
-
-/** Whether `error` refused a request sent again, as another account signed in meanwhile. */
+/** Whether `error` refused a request sent again, as another account signed in meanwhile (412). */
 export function anotherAccount(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const { status, reason } = error as { status?: unknown; reason?: unknown };
-  return status === 412 && reason === ANOTHER_ACCOUNT;
+  return status === 412 && reason === 'another_account';
 }
 
 /**
@@ -227,7 +221,7 @@ export function keepsWhatWasWritten(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const { status, reason } = error as { status?: unknown; reason?: unknown };
   return (
-    (status === 429 && reason === LARGE_BODIES_BUSY) ||
+    (status === 429 && reason === 'large_bodies_busy') ||
     (status === 408 && reason === REQUEST_TOO_SLOW) ||
     anotherAccount(error)
   );

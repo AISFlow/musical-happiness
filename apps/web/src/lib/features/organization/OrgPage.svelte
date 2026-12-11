@@ -371,9 +371,18 @@
           />
         {/key}
       {:else if webhooksOpen && webhooksChunk.failed}
-        {@render notRead(() => {
-          webhooksChunk.retry();
-        })}
+        <div class="flex items-center gap-3">
+          <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+          <Button
+            variant="outline"
+            class="roomy:min-h-touch"
+            onclick={() => {
+              webhooksChunk.retry();
+            }}
+          >
+            {m.app_retry()}
+          </Button>
+        </div>
       {:else}
         <Button
           variant="outline"
@@ -400,7 +409,16 @@
     <section class="flex flex-col gap-3" aria-labelledby="org-records">
       <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>
       {#if admin.recordsStale}
-        {@render notRead(() => void admin.reloadRecords())}
+        <div class="flex items-center gap-3">
+          <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+          <Button
+            variant="outline"
+            class="roomy:min-h-touch"
+            onclick={() => void admin.reloadRecords()}
+          >
+            {m.app_retry()}
+          </Button>
+        </div>
       {/if}
       <AuditList
         records={admin.records}
@@ -418,14 +436,6 @@
     {/if}
   {/if}
 </main>
-
-<!-- What was not read: said, with a way to read it again. -->
-{#snippet notRead(retry: () => void)}
-  <div class="flex items-center gap-3">
-    <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
-    <Button variant="outline" class="roomy:min-h-touch" onclick={retry}>{m.app_retry()}</Button>
-  </div>
-{/snippet}
 
 {#if security && confirmPassword}
   {@const calls = security}

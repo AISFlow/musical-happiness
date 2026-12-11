@@ -144,46 +144,47 @@
   {/if}
   {#if keptLine !== undefined}
     <!-- It stays until dismissed: what is kept keeps its mark, with "Save again", where it was written. -->
-    {@render line(
-      keptLine,
-      'kept',
-      () => {
-        workspace.keptSaves.dismiss();
-      },
-      () => void workspace.keptSaves.saveAgain(),
-    )}
-  {/if}
-  {#each workspace.problems as problem (problem.id)}
-    {@render line(text(problem), problem.action, () => {
-      workspace.dismissProblem(problem.id);
-    })}
-  {/each}
-</div>
-
-<!-- One problem's line: what went wrong, the way to try again where there is one, and dismissing it. -->
-{#snippet line(said: string, kind: string, dismiss: () => void, again?: () => void)}
-  <div
-    class="pointer-events-auto flex max-w-md items-center gap-2 rounded-lg border bg-popover py-2 pr-2 pl-3 text-popover-foreground shadow-md"
-    data-problem={kind}
-  >
-    <p class="min-w-0 flex-1">{said}</p>
-    {#if again}
+    <div
+      class="pointer-events-auto flex max-w-md items-center gap-2 rounded-lg border bg-popover py-2 pr-2 pl-3 text-popover-foreground shadow-md"
+      data-problem="kept"
+    >
+      <p class="min-w-0 flex-1">{keptLine}</p>
       <button
         type="button"
         class="shrink-0 rounded-md px-2 py-1 text-sm font-medium hover:bg-muted roomy:min-h-touch"
         data-testid="save-again"
-        onclick={again}
+        onclick={() => void workspace.keptSaves.saveAgain()}
       >
         {m.app_problem_save_again()}
       </button>
-    {/if}
-    <button
-      type="button"
-      class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted roomy:size-touch"
-      aria-label={m.app_problem_dismiss()}
-      onclick={dismiss}
+      <button
+        type="button"
+        class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted roomy:size-touch"
+        aria-label={m.app_problem_dismiss()}
+        onclick={() => {
+          workspace.keptSaves.dismiss();
+        }}
+      >
+        <XIcon class="size-4" aria-hidden="true" />
+      </button>
+    </div>
+  {/if}
+  {#each workspace.problems as problem (problem.id)}
+    <div
+      class="pointer-events-auto flex max-w-md items-center gap-2 rounded-lg border bg-popover py-2 pr-2 pl-3 text-popover-foreground shadow-md"
+      data-problem={problem.action}
     >
-      <XIcon class="size-4" aria-hidden="true" />
-    </button>
-  </div>
-{/snippet}
+      <p class="min-w-0 flex-1">{text(problem)}</p>
+      <button
+        type="button"
+        class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted roomy:size-touch"
+        aria-label={m.app_problem_dismiss()}
+        onclick={() => {
+          workspace.dismissProblem(problem.id);
+        }}
+      >
+        <XIcon class="size-4" aria-hidden="true" />
+      </button>
+    </div>
+  {/each}
+</div>
