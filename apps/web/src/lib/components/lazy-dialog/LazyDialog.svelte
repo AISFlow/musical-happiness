@@ -42,7 +42,7 @@
 <script lang="ts" generics="T">
   import { untrack, type Snippet } from 'svelte';
 
-  import { reloadForNewVersion, staleBuild, type LazyChunk } from '$lib/chunk-reload.svelte.ts';
+  import { reloadForNewVersion, updated, type LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
   import { overlayOpen, provideLazyCloseOnBack } from '$lib/layout/back.svelte.ts';
@@ -134,7 +134,7 @@
     <Dialog.Content class="max-w-sm" showCloseButton={false} data-testid="lazy-dialog-fallback">
       <Dialog.Header>
         <Dialog.Title>
-          {staleBuild.detected ? m.app_new_version() : m.app_problem_load()}
+          {updated.current ? m.app_new_version() : m.app_problem_load()}
         </Dialog.Title>
       </Dialog.Header>
       <Dialog.Footer>
@@ -148,15 +148,15 @@
           {m.ui_close()}
         </Button>
         <Button
-          class={['roomy:min-h-touch', !staleBuild.detected && chunk.loading && 'opacity-60']}
-          aria-busy={!staleBuild.detected && chunk.loading ? true : undefined}
-          aria-disabled={!staleBuild.detected && chunk.loading ? true : undefined}
+          class={['roomy:min-h-touch', !updated.current && chunk.loading && 'opacity-60']}
+          aria-busy={!updated.current && chunk.loading ? true : undefined}
+          aria-disabled={!updated.current && chunk.loading ? true : undefined}
           onclick={() => {
-            if (staleBuild.detected) void reloadForNewVersion();
+            if (updated.current) void reloadForNewVersion();
             else chunk.retry();
           }}
         >
-          {staleBuild.detected ? m.app_reload() : m.app_retry()}
+          {updated.current ? m.app_reload() : m.app_retry()}
         </Button>
       </Dialog.Footer>
     </Dialog.Content>

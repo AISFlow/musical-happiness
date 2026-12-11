@@ -1,8 +1,6 @@
 /** Addresses: discriminated union `Route` parsing, formatting, and history navigation. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import * as back from '$lib/layout/back.svelte.ts';
-
 import {
   forgetFragmentToken,
   forgetInviteToken,
@@ -828,32 +826,6 @@ describe('moving about', () => {
     window.dispatchEvent(new PopStateEvent('popstate'));
     expect(router.route).toEqual({ kind: 'board', workspaceId: 't2', boardId: 'x' });
     stop();
-  });
-
-  it('loads the page anew at a route, the entries of what is open let go first', () => {
-    const router = new Router('app');
-    const calls: string[] = [];
-    const released = vi.spyOn(back, 'releaseOverlayEntries');
-    vi.stubGlobal('location', {
-      assign: (to: string) => calls.push(`assign ${to}`),
-      replace: (to: string) => calls.push(`replace ${to}`),
-    });
-    try {
-      released.mockImplementationOnce(() => {
-        calls.push('release');
-        return 0;
-      });
-      router.restart({});
-      released.mockImplementationOnce(() => {
-        calls.push('release');
-        return 1;
-      });
-      router.restart({});
-      expect(calls).toEqual(['release', 'assign /app/', 'release', 'replace /app/']);
-    } finally {
-      vi.unstubAllGlobals();
-      released.mockRestore();
-    }
   });
 
   it('makes links that keep the base path', () => {

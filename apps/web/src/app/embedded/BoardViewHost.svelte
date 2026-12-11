@@ -25,7 +25,7 @@
 <script lang="ts">
   import { getAllContexts, mount, onDestroy, unmount, untrack } from 'svelte';
 
-  import { noteChunkFailure, reloadForNewVersion, staleBuild } from '$lib/chunk-reload.svelte.ts';
+  import { noteChunkFailure, reloadForNewVersion, updated } from '$lib/chunk-reload.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -113,20 +113,20 @@
     row.className = 'doc-board-view-unseen flex flex-wrap items-center gap-2';
     row.setAttribute('role', 'alert');
     const said = doc.createElement('span');
-    said.textContent = staleBuild.detected ? m.app_new_version() : m.board_view_failed();
+    said.textContent = updated.current ? m.app_new_version() : m.board_view_failed();
     const retry = doc.createElement('button');
     retry.type = 'button';
     retry.className =
       'rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted roomy:min-h-touch';
-    retry.textContent = staleBuild.detected ? m.app_reload() : m.app_retry();
+    retry.textContent = updated.current ? m.app_reload() : m.app_retry();
     retry.addEventListener('click', () => {
-      if (staleBuild.detected) void reloadForNewVersion();
+      if (updated.current) void reloadForNewVersion();
       else onRetry();
     });
     row.append(said, retry);
     place.replaceChildren(row);
-    void noteChunkFailure().then((stale) => {
-      if (!stale || isStopped()) return;
+    void noteChunkFailure().then(() => {
+      if (!updated.current || isStopped()) return;
       said.textContent = m.app_new_version();
       retry.textContent = m.app_reload();
     });

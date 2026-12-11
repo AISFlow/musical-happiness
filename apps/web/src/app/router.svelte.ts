@@ -5,9 +5,11 @@
  * `history.state` encoding lives in `route-history-state.ts`; this module holds
  * the reactive `Router` synced with `history` and `popstate`.
  */
+import { reloadOnce, updated } from '$lib/chunk-reload.svelte.ts';
 import { takeFragmentToken, takeInviteToken } from '$lib/fragment-token.ts';
 import {
   afterOwnSteps,
+  loadAnew,
   onBeforeOverlayPush,
   overlayDepth,
   releaseOverlayEntries,
@@ -324,17 +326,7 @@ export class Router {
   restart(route: RouteTarget, options: { replace?: boolean; query?: string } = {}): void {
     this.#cancelBoardSearchStamp();
     this.#deferredSearch.clear();
-    const released = releaseOverlayEntries();
-    const address = this.href(route) + (options.query ? `?${options.query}` : '');
-    if (released > 1) {
-      stepBack(released - 1);
-      afterOwnSteps(() => {
-        window.location.replace(address);
-      });
-      return;
-    }
-    if (released > 0 || options.replace) window.location.replace(address);
-    else window.location.assign(address);
+    loadAnew(this.href(route) + (options.query ? `?${options.query}` : ''), options.replace);
   }
 
   /** Goes to a route. `replace` puts it in place of the current entry instead of after it. */
@@ -347,11 +339,18 @@ export class Router {
       window.location.assign(path);
       return;
     }
+    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
+    // A newer build is there: a step to another address goes through the server and
+    // comes back on it, where one in this page would go on asking for chunks that are gone.
+    const fresh = path !== shown && !options.replace && updated.current;
+    const viaServer = (): void => {
+      loadAnew(path);
+    };
+    if (fresh && reloadOnce(viaServer)) return;
     const before = this.#snapshot();
     this.#applySnapshot(
       transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
     );
-    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
     if (path !== shown) {
       const replace = options.replace === true;
       const entryKey = replace ? (this.#currentEntryKey ?? nextEntryKey()) : nextEntryKey();

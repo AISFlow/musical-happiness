@@ -374,3 +374,20 @@ export function releaseOverlayEntries(): number {
   }
   return entered + cancelled;
 }
+
+/**
+ * Asks the server for the page at `address`. What is open goes with the page:
+ * the address takes the place of its entries, as a step in the page has it.
+ */
+export function loadAnew(address: string, replace = false): void {
+  const released = releaseOverlayEntries();
+  if (released > 1) {
+    stepBack(released - 1);
+    afterOwnSteps(() => {
+      window.location.replace(address);
+    });
+    return;
+  }
+  if (released > 0 || replace) window.location.replace(address);
+  else window.location.assign(address);
+}

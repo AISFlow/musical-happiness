@@ -1,0 +1,144 @@
+/**
+ * A build newer than the tab's, as the reader meets it (`chunk-reload.svelte.ts`):
+ * the server reports another version in `static/version.json`, and the chunks
+ * the tab would ask for are gone. The page is loaded anew once for a version,
+ * and never again for the same one, whatever goes on failing.
+ */
+import { expect, test, type Page } from '@playwright/test';
+
+import { ON_A_CARD } from './address.ts';
+import { card, dialog } from './kanban.support.ts';
+import {
+  FIRST_BOARD,
+  openApp,
+  READ_ONLY_BOARD,
+  searchFromSidebar,
+  searchPlace,
+  showSidebar,
+  sidebar,
+} from './shell.support.ts';
+
+const NEWER = 'fedcba9876543210';
+/** A chunk the tab asks for when the reader opens the search, and not before. */
+const SEARCH_CHUNK = /\/static\/SearchDialogBody-\w+\.js$/;
+const banner = (page: Page) => page.getByTestId('new-version-banner');
+const fallback = (page: Page) => page.getByTestId('lazy-dialog-fallback');
+
+/** The addresses the tab asked the server a page for, in order. */
+function pagesAsked(page: Page): string[] {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      asked.push(new URL(request.url()).pathname);
+    }
+  });
+  return asked;
+}
+
+async function serverReports(page: Page, version: string): Promise<void> {
+  await page.route(/\/static\/version\.json$/, (route) => route.fulfill({ json: { version } }));
+}
+
+test('the build writes the version of the page it serves', async ({ page, request }) => {
+  await page.goto('/');
+  const entry = await page.locator('script[type="module"][src]').getAttribute('src');
+  const response = await request.get('/static/version.json');
+  expect(response.headers()['cache-control']).toBe('no-cache');
+  const { version } = (await response.json()) as { version: string };
+  expect(entry).toBe(`/static/index-${version}.js`);
+});
+
+async function openSearch(page: Page): Promise<void> {
+  await showSidebar(page);
+  await sidebar(page).getByTestId('sidebar-open-search').click();
+}
+
+test('a chunk that is gone under a newer build: the page is loaded anew once, and has it', async ({
+  page,
+}) => {
+  const asked = pagesAsked(page);
+  await serverReports(page, NEWER);
+  await page.route(SEARCH_CHUNK, (route) =>
+    asked.length < 2 ? route.fulfill({ status: 404, body: 'not found' }) : route.continue(),
+  );
+  await openApp(page);
+  await openSearch(page);
+  await expect.poll(() => asked).toHaveLength(2);
+  await expect(page.getByTestId('board-page')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('fvoci:reloaded-for'))).toBe(NEWER);
+
+  await openSearch(page);
+  await expect(page.getByTestId('search-field')).toBeVisible();
+  expect(asked).toHaveLength(2);
+});
+
+test('a chunk still gone after that: the reader is told, and nothing is loaded anew again', async ({
+  page,
+}) => {
+  const asked = pagesAsked(page);
+  await serverReports(page, NEWER);
+  await page.route(SEARCH_CHUNK, (route) => route.fulfill({ status: 404, body: 'not found' }));
+  await openApp(page);
+  await openSearch(page);
+  await expect.poll(() => asked).toHaveLength(2);
+
+  // The page came back on the build it had, and the chunk fails as before.
+  for (const attempt of [1, 2]) {
+    await openSearch(page);
+    await expect(fallback(page), `attempt ${attempt}`).toContainText(
+      'A new version of fvoci is available.',
+    );
+    await expect(banner(page)).toBeVisible();
+    await fallback(page).getByRole('button', { name: 'Close' }).click();
+    await expect(fallback(page)).toBeHidden();
+  }
+  expect(asked).toHaveLength(2);
+});
+
+test('a newer build seen while the tab is open: the next step goes through the server, once', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const asked = pagesAsked(page);
+  await serverReports(page, NEWER);
+  await openApp(page);
+  await expect(banner(page)).toBeHidden();
+
+  // The tab asks every minute while it is visible.
+  await page.clock.fastForward(60_000);
+  await expect(banner(page)).toBeVisible();
+  await card(page, 'Design the screens').click();
+  await expect(dialog(page)).toBeVisible();
+  expect(asked).toHaveLength(2);
+  expect(asked[1]).toMatch(ON_A_CARD);
+
+  // The server gave the build the tab had: told again, the step after stays in the page.
+  await page.clock.fastForward(60_000);
+  await expect(banner(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeHidden();
+  await card(page, 'Write the help pages').click();
+  await expect(dialog(page)).toBeVisible();
+  expect(asked).toHaveLength(2);
+});
+
+test('under a newer build a step from the open search takes the place of its entry: back leaves by it', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const asked = pagesAsked(page);
+  await serverReports(page, NEWER);
+  await openApp(page);
+  const first = page.url();
+  await page.clock.fastForward(60_000);
+  await expect(banner(page)).toBeVisible();
+
+  await searchFromSidebar(page, 'Study');
+  await searchPlace(page, 'jumps', READ_ONLY_BOARD).click();
+  await expect(page).toHaveTitle(`${READ_ONLY_BOARD} — fvoci`);
+  expect(asked).toHaveLength(2);
+
+  await page.goBack();
+  await expect(page).toHaveURL(first);
+  await expect(page).toHaveTitle(`${FIRST_BOARD} — fvoci`);
+});

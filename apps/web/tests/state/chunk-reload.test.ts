@@ -1,256 +1,358 @@
 /**
- * Stale-deployment detection (`chunk-reload.svelte.ts`): compares the live
- * `index.html` module entry script against the current document's and settles
- * active Yjs bodies before raising `staleBuild.detected`.
+ * A build newer than the tab's (`chunk-reload.svelte.ts`): found by the version
+ * the server reports (`static/version.json`), asked for when a lazy chunk fails
+ * and every minute while the tab is visible; bodies settled before it is said;
+ * the page loaded anew once for a version, and never while it is leaving.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   LazyChunk,
   noteChunkFailure,
   registerActiveBodySettler,
+  reloadOnce,
   staleBuild,
+  updated,
 } from '$lib/chunk-reload.svelte.ts';
 
-afterEach(() => {
-  staleBuild.resetForTests();
+import { versionOfScript } from '../../tools/build/version.ts';
+import { resetStaleBuild } from '../support/stale-build.ts';
+
+const OWN = '0123456789abcdef';
+const NEWER = 'fedcba9876543210';
+
+/** The page names the entry script of the build `version`. */
+function runBuild(version: string, base = ''): void {
+  const script = document.createElement('script');
+  script.type = 'module';
+  script.setAttribute('src', `${base}/static/index-${version}.js`);
+  document.head.append(script);
+}
+
+/** The server reports `version`; the addresses asked and how are kept. */
+function serverHas(version: unknown): { asked: [string, RequestInit | undefined][] } {
+  const asked: [string, RequestInit | undefined][] = [];
+  vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+    asked.push([input, init]);
+    return Promise.resolve(Response.json({ version }));
+  });
+  return { asked };
+}
+
+/** `location`, with what loads the page anew kept instead of done. */
+function watchedLocation(): { reload: ReturnType<typeof vi.fn> } {
+  const place = { origin: window.location.origin, reload: vi.fn() };
+  vi.stubGlobal('location', place);
+  return place;
+}
+
+const failing = (): LazyChunk<string> =>
+  new LazyChunk<string>(() => Promise.reject(new TypeError('Failed to fetch module')));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(async () => {
+  resetStaleBuild();
+  await vi.advanceTimersByTimeAsync(0);
+  vi.useRealTimers();
   document.head.replaceChildren();
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-function setCurrentScript(src: string): void {
-  const script = document.createElement('script');
-  script.type = 'module';
-  script.setAttribute('src', src);
-  document.head.appendChild(script);
-}
-
-describe('stale deployment detection on chunk load failure', () => {
-  it('stays quiet when index.html still points to the same entry script', async () => {
-    setCurrentScript('/index-abc123.js');
-    vi.stubGlobal('fetch', () =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-abc123.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-    expect(await noteChunkFailure()).toBe(false);
-    expect(staleBuild.detected).toBe(false);
+describe('the version the server reports', () => {
+  it('is the page’s own: nothing is said', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(OWN);
+    expect(await staleBuild.check()).toBe(false);
+    expect(updated.current).toBe(false);
+    expect(asked).toEqual([['/static/version.json', { cache: 'no-store' }]]);
   });
 
-  it('settles active collaborative bodies first and raises detected when a new build is deployed', async () => {
-    setCurrentScript('/index-old111.js');
+  it('is read by the page as the build writes it', async () => {
+    runBuild(OWN);
+    serverHas(versionOfScript(`static/index-${OWN}.js`));
+    expect(await staleBuild.check()).toBe(false);
+  });
+
+  it('is another: bodies are settled first, then it is said', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
     const order: string[] = [];
     const unregister = registerActiveBodySettler(async () => {
       await Promise.resolve();
-      order.push('settled');
-      expect(staleBuild.detected).toBe(false);
+      order.push(`settled while ${updated.current ? 'said' : 'unsaid'}`);
     });
-    vi.stubGlobal('fetch', () =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-
-    expect(await noteChunkFailure()).toBe(true);
-    order.push('detected');
-    expect(order).toEqual(['settled', 'detected']);
-    expect(staleBuild.detected).toBe(true);
+    expect(await staleBuild.check()).toBe(true);
+    expect(order).toEqual(['settled while unsaid']);
+    expect(updated.current).toBe(true);
+    expect(staleBuild.live).toBe(NEWER);
     unregister();
   });
 
-  it('probes under meta[name="fvoci:base"] when deployed on a subpath', async () => {
+  it('is asked for under the path the app is served at', async () => {
     const meta = document.createElement('meta');
     meta.setAttribute('name', 'fvoci:base');
     meta.setAttribute('content', '/boards/');
-    document.head.appendChild(meta);
-    setCurrentScript('/boards/index-old111.js');
-
-    const requested: string[] = [];
-    vi.stubGlobal('fetch', (input: string) => {
-      requested.push(input);
-      return Promise.resolve(
-        new Response(
-          '<!doctype html><script type="module" src="/boards/index-new222.js"></script>',
-          { headers: { 'Content-Type': 'text/html' } },
-        ),
-      );
-    });
-
-    expect(await noteChunkFailure()).toBe(true);
-    expect(requested).toEqual(['/boards/']);
-    expect(staleBuild.detected).toBe(true);
+    document.head.append(meta);
+    runBuild(OWN, '/boards');
+    const { asked } = serverHas(NEWER);
+    expect(await staleBuild.check()).toBe(true);
+    expect(asked.map(([address]) => address)).toEqual(['/boards/static/version.json']);
   });
 
-  it('skips probing index.html during page navigation unload (both LazyChunk catch and direct staleBuild.check)', async () => {
-    setCurrentScript('/index-old111.js');
-    const fetchSpy = vi.fn(() =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-    vi.stubGlobal('fetch', fetchSpy);
+  it('says nothing when it cannot be read, or is none', async () => {
+    runBuild(OWN);
+    const answers: (() => Promise<Response>)[] = [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.resolve(new Response('not found\n', { status: 404 })),
+      () => Promise.resolve(new Response('<!doctype html>', { status: 200 })),
+      () => Promise.resolve(Response.json({ version: 7 })),
+      () => Promise.resolve(Response.json({})),
+    ];
+    for (const answer of answers) {
+      vi.stubGlobal('fetch', answer);
+      expect(await staleBuild.check()).toBe(false);
+    }
+    expect(updated.current).toBe(false);
+  });
 
-    let rejectImport: ((reason?: unknown) => void) | undefined;
-    const chunk = new LazyChunk(
+  it.each([
+    ['the development server', '/src/app/main.ts'],
+    ['the frame of the file viewer', `/static/viewer-frame-${OWN}.js`],
+  ])('is not asked for by a document that is not a built page: %s', async (_what, src) => {
+    const script = document.createElement('script');
+    script.type = 'module';
+    script.setAttribute('src', src);
+    document.head.append(script);
+    const { asked } = serverHas(NEWER);
+    expect(await staleBuild.check()).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it('is asked for every minute while the tab is visible, and not while it is hidden', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(OWN);
+    let visibility: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    staleBuild.watch();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(asked).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(asked).toHaveLength(1);
+    visibility = 'hidden';
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(asked).toHaveLength(1);
+    visibility = 'visible';
+    serverHas(NEWER);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(updated.current).toBe(true);
+  });
+});
+
+describe('a lazy chunk that fails to load', () => {
+  it('under a newer build loads the page anew, once, with bodies settled first', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    const order: string[] = [];
+    place.reload.mockImplementation(() => order.push('reloaded'));
+    const unregister = registerActiveBodySettler(() => {
+      order.push('settled');
+      return Promise.resolve();
+    });
+
+    const first = failing();
+    first.ensure();
+    await vi.waitFor(() => {
+      expect(place.reload).toHaveBeenCalledTimes(1);
+    });
+    expect(first.failed).toBe(true);
+    // Settled before the build is said, and again before the page goes.
+    expect(order).toEqual(['settled', 'settled', 'reloaded']);
+
+    // The page came back on the old build (a server that still gives it): the same
+    // version reported again loads nothing anew, and the reader keeps the banner.
+    resetStaleBuild({ keepReloaded: true });
+    const second = failing();
+    second.ensure();
+    await vi.waitFor(() => {
+      expect(second.failed).toBe(true);
+      expect(updated.current).toBe(true);
+    });
+    expect(await noteChunkFailure()).toBe(false);
+    expect(place.reload).toHaveBeenCalledTimes(1);
+    unregister();
+  });
+
+  it('under a build newer again loads the page anew for that one too', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    expect(await noteChunkFailure()).toBe(true);
+    await vi.waitFor(() => {
+      expect(place.reload).toHaveBeenCalledTimes(1);
+    });
+    resetStaleBuild({ keepReloaded: true });
+    serverHas('00000000000000aa');
+    expect(await noteChunkFailure()).toBe(true);
+    await vi.waitFor(() => {
+      expect(place.reload).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('under the page’s own build loads nothing anew: the chunk is only failed', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(OWN);
+    const place = watchedLocation();
+    const chunk = failing();
+    chunk.ensure();
+    await vi.waitFor(() => {
+      expect(chunk.failed).toBe(true);
+    });
+    expect(asked).toHaveLength(1);
+    expect(place.reload).not.toHaveBeenCalled();
+  });
+
+  it('loads nothing anew in a tab that cannot keep that it did', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    });
+    expect(await noteChunkFailure()).toBe(false);
+    expect(updated.current).toBe(true);
+    expect(place.reload).not.toHaveBeenCalled();
+  });
+
+  it('warmed in advance and failed is no reason to ask or to load anew', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(NEWER);
+    const place = watchedLocation();
+    const chunk = failing();
+    chunk.prefetch();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chunk.failed).toBe(false);
+    expect(asked).toEqual([]);
+    expect(place.reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('a step to another address under a newer build', () => {
+  it('is handed the page once, with bodies settled first, and stays in the page after that', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    expect(await staleBuild.check()).toBe(true);
+    const order: string[] = [];
+    const unregister = registerActiveBodySettler(() => {
+      order.push('settled');
+      return Promise.resolve();
+    });
+    expect(reloadOnce(() => order.push('loaded'))).toBe(true);
+    expect(order).toEqual(['settled']);
+    await vi.waitFor(() => {
+      expect(order).toEqual(['settled', 'loaded']);
+    });
+    expect(reloadOnce(() => order.push('loaded again'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['settled', 'loaded']);
+    expect(place.reload).not.toHaveBeenCalled();
+    unregister();
+  });
+});
+
+describe('a page on its way to another', () => {
+  it('asks for no version and loads nothing anew, though its chunks fail', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(NEWER);
+    const place = watchedLocation();
+    let reject: (reason: unknown) => void = () => undefined;
+    const chunk = new LazyChunk<string>(
       () =>
-        new Promise<{ default: string }>((_resolve, reject) => {
-          rejectImport = reject;
+        new Promise((_resolve, rejected) => {
+          reject = rejected;
         }),
     );
     chunk.ensure();
     window.dispatchEvent(new Event('beforeunload'));
     expect(await staleBuild.check()).toBe(false);
-    rejectImport?.(new TypeError('Fetch API cannot load module'));
-    await Promise.resolve();
-    await Promise.resolve();
-
+    reject(new TypeError('Fetch API cannot load module'));
+    await vi.advanceTimersByTimeAsync(0);
     expect(chunk.failed).toBe(true);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    expect(staleBuild.detected).toBe(false);
-
-    // Genuine `pagehide` also suppresses `staleBuild.check()` until `pageshow`.
-    staleBuild.resetForTests();
-    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
-    expect(await staleBuild.check()).toBe(false);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+    expect(place.reload).not.toHaveBeenCalled();
+    expect(updated.current).toBe(false);
   });
 
-  it('recovers synchronously when a later beforeunload listener cancels navigation (P4) or focus returns', async () => {
-    setCurrentScript('/index-old111.js');
-    const fetchSpy = vi.fn(() =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-    vi.stubGlobal('fetch', fetchSpy);
-
-    const guard = (event: Event): void => {
+  it('is leaving still when a handler held it back, until the reader is seen to stay', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(NEWER);
+    watchedLocation();
+    const holdBack = (event: Event): void => {
       event.preventDefault();
     };
-    window.addEventListener('beforeunload', guard);
-    try {
-      window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-    } finally {
-      window.removeEventListener('beforeunload', guard);
-    }
-
-    // Even before any microtask, cancelled `beforeunload` does not silence failed chunks or `staleBuild.check()`.
-    const chunk = new LazyChunk<string>(() => Promise.reject(new TypeError('chunk load error')));
-    chunk.ensure();
-    await vi.waitFor(() => {
-      expect(chunk.failed).toBe(true);
-      expect(staleBuild.detected).toBe(true);
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-
-    staleBuild.resetForTests();
+    window.addEventListener('beforeunload', holdBack, { once: true });
     window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    // The browser asks the reader, who may still go.
+    expect(await staleBuild.check()).toBe(false);
+    expect(asked).toEqual([]);
     window.dispatchEvent(new Event('focus'));
-    expect(await noteChunkFailure()).toBe(true);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(await staleBuild.check()).toBe(true);
   });
 
-  it('preserves chunk.failed across bfcache pagehide/pageshow so retry recovers instead of spinning forever', async () => {
-    setCurrentScript('/index-abc123.js');
-    const fetchSpy = vi.fn(() =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-abc123.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-    vi.stubGlobal('fetch', fetchSpy);
+  it('is taken to stay 1,500 ms after a `beforeunload` that nothing followed', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(NEWER);
+    watchedLocation();
+    // A navigation answered with a download, or with nothing.
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(await staleBuild.check()).toBe(false);
+    expect(asked).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await staleBuild.check()).toBe(true);
+  });
 
+  it('hidden, is leaving until it is shown again, however long that takes', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(NEWER);
+    watchedLocation();
+    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await staleBuild.check()).toBe(false);
+    expect(asked).toEqual([]);
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    expect(await staleBuild.check()).toBe(true);
+  });
+
+  it('keeps a chunk failed across the back-forward cache, so that a retry loads it', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(OWN);
     let attempts = 0;
     const chunk = new LazyChunk<string>(() => {
       attempts += 1;
-      if (attempts === 1) return Promise.reject(new TypeError('aborted during pagehide'));
-      return Promise.resolve({ default: 'LoadedView' });
+      return attempts === 1
+        ? Promise.reject(new TypeError('aborted during pagehide'))
+        : Promise.resolve({ default: 'LoadedView' });
     });
-
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
     chunk.ensure();
     await vi.waitFor(() => {
       expect(chunk.loading).toBe(false);
     });
-
-    // Unload suppressed `index.html` probe, while keeping `failed === true` so `LazyView` shows Retry.
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
     expect(chunk.failed).toBe(true);
-
-    // Restored from bfcache: `retry()` loads the module cleanly.
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     chunk.retry();
     await vi.waitFor(() => {
       expect(chunk.value).toBe('LoadedView');
     });
     expect(chunk.failed).toBe(false);
-  });
-
-  it('resumes stale-build probing on chunk failure after pagehide -> pageshow restoration (N4a)', async () => {
-    setCurrentScript('/index-old111.js');
-    const fetchSpy = vi.fn(() =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-    vi.stubGlobal('fetch', fetchSpy);
-
-    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
-    expect(await noteChunkFailure()).toBe(false);
-    expect(fetchSpy).not.toHaveBeenCalled();
-
-    // `pageshow` clears `pageHidden`, allowing subsequent chunk failures to probe `index.html`.
-    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
-    const chunk = new LazyChunk<string>(() => Promise.reject(new TypeError('stale chunk 404')));
-    chunk.ensure();
-    await vi.waitFor(() => {
-      expect(chunk.failed).toBe(true);
-      expect(staleBuild.detected).toBe(true);
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it('recovers stale-build probing automatically once uncanceled beforeunload passes the 1,500ms grace window (N4b)', async () => {
-    setCurrentScript('/index-old111.js');
-    const fetchSpy = vi.fn(() =>
-      Promise.resolve(
-        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      ),
-    );
-    vi.stubGlobal('fetch', fetchSpy);
-
-    let now = 1_000;
-    vi.spyOn(performance, 'now').mockImplementation(() => now);
-
-    // Uncanceled `beforeunload` (e.g. HTTP 204 / attachment download that leaves the document open).
-    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-    now = 2_499;
-    expect(await noteChunkFailure()).toBe(false);
-    expect(fetchSpy).not.toHaveBeenCalled();
-
-    // Past the 1,500ms grace window (`now >= 1_000 + 1_500`), probing recovers without any user event.
-    now = 2_500;
-    const chunk = new LazyChunk<string>(() => Promise.reject(new TypeError('stale chunk 404')));
-    chunk.ensure();
-    await vi.waitFor(() => {
-      expect(chunk.failed).toBe(true);
-      expect(staleBuild.detected).toBe(true);
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

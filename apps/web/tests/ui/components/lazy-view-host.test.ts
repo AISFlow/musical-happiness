@@ -4,7 +4,7 @@
  *   kept mounted without flicker, duplicate clicks ignored, focus kept across
  *   Retry -> Reload).
  * - `BoardViewHost` chunk rejection + Retry vs synchronous `mount()` errors.
- * - `BoardViewHost` `staleBuild.detected` Reload action without re-fetching.
+ * - `BoardViewHost` Reload action under a newer build without re-fetching.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
@@ -16,6 +16,7 @@ import * as chunkReload from '$lib/chunk-reload.svelte.ts';
 import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
 
 import { openFirstBoard } from '../../state/support.ts';
+import { resetStaleBuild } from '../../support/stale-build.ts';
 import LazySampleView from './LazySampleView.svelte';
 import LazyViewHarness from './LazyViewHarness.svelte';
 
@@ -38,12 +39,12 @@ function deferred<T>(): Deferred<T> {
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
 beforeEach(() => {
-  chunkReload.staleBuild.resetForTests();
+  resetStaleBuild();
 });
 
 afterEach(async () => {
   cleanup();
-  chunkReload.staleBuild.resetForTests();
+  resetStaleBuild();
   vi.restoreAllMocks();
   await settle();
 });
@@ -170,7 +171,7 @@ describe('BoardViewHost chunk vs mount errors and stale-build reload', () => {
     }
   });
 
-  it('switches the embedded view failure button to Reload and reloads instead of retrying when staleBuild is detected', async () => {
+  it('switches the embedded view failure button to Reload and reloads instead of retrying when the page was already loaded anew for the newer build', async () => {
     const { workspace } = await openFirstBoard();
     const router = new Router('');
     const originalLocation = window.location;
@@ -181,8 +182,11 @@ describe('BoardViewHost chunk vs mount errors and stale-build reload', () => {
     });
 
     const loadEmbeddedView = vi.fn(() => Promise.reject(new Error('404 after deploy')));
+    // The tab came back from loading anew for this build and still runs the old one.
+    sessionStorage.setItem('fvoci:reloaded-for', 'newer');
     vi.spyOn(chunkReload.staleBuild, 'check').mockImplementation(async () => {
       await Promise.resolve();
+      chunkReload.staleBuild.live = 'newer';
       chunkReload.staleBuild.detected = true;
       return true;
     });

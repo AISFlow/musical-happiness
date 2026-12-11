@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chunkReload from '$lib/chunk-reload.svelte.ts';
 import { isOverlayEntry } from '$lib/layout/back.svelte.ts';
 
+import { resetStaleBuild } from '../../support/stale-build.ts';
 import { makeDialogControl } from './dialog-control.svelte.ts';
 import LazyDialogHarness from './LazyDialogHarness.svelte';
 import LazySampleDialog from './LazySampleDialog.svelte';
@@ -37,13 +38,13 @@ function deferred<T>(): Deferred<T> {
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
 beforeEach(() => {
-  chunkReload.staleBuild.resetForTests();
+  resetStaleBuild();
   history.replaceState(null, '', '/w/t/boards/b/v');
 });
 
 afterEach(async () => {
   cleanup();
-  chunkReload.staleBuild.resetForTests();
+  resetStaleBuild();
   vi.restoreAllMocks();
   await settle();
 });
