@@ -3,6 +3,8 @@
  * (`crates/server/src/web/csp.rs`), the tools that serve a build to the browser tests send
  * it (`tools/build/inline-scripts.ts`), and each frame carries its own in its document.
  * The server's source is read as text here, so that one cannot change without the other.
+ *
+ * @vitest-environment jsdom
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -26,8 +28,12 @@ function directivesIn(source: string): string[] {
   return [...found].sort();
 }
 
+/** The policy a document carries in its own `<meta http-equiv>`. */
 const metaPolicy = (html: string): string =>
-  /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1] ?? '';
+  new DOMParser()
+    .parseFromString(html, 'text/html')
+    .querySelector('meta[http-equiv="Content-Security-Policy" i]')
+    ?.getAttribute('content') ?? '';
 
 describe('the content security policy, wherever it is written', () => {
   it('is the same from the server and from the tools that serve a build', () => {
@@ -37,8 +43,8 @@ describe('the content security policy, wherever it is written', () => {
       server.indexOf('#[cfg(test)]'),
     );
     expect(directivesIn(strict)).toEqual(contentSecurityPolicy([]).split('; ').sort());
-    // The hashes of `csp.json` go where the build's tools put them: after 'self', in script-src.
-    expect(strict).toContain(`String::from("script-src 'self'")`);
+    // The hashes of `csp.json` go after 'self', in script-src: the server's header is held to it in
+    // its own tests (`crates/server/tests/web.rs`), the tools' here.
     expect(contentSecurityPolicy(["'sha256-abc='"])).toContain("script-src 'self' 'sha256-abc='");
   });
 
