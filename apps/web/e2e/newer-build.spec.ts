@@ -45,8 +45,9 @@ test('the build writes the version of the page it serves', async ({ page, reques
   const entry = await page.locator('script[type="module"][src]').getAttribute('src');
   const response = await request.get('/static/version.json');
   expect(response.headers()['cache-control']).toBe('no-cache');
-  const { version } = (await response.json()) as { version: string };
-  expect(entry).toBe(`/static/index-${version}.js`);
+  const version = /^\/static\/index-(\w+)\.js$/.exec(entry ?? '')?.[1];
+  expect(version, `the entry script ${entry ?? 'none'}`).toMatch(/^\w+$/);
+  expect(await response.json()).toStrictEqual({ version });
 });
 
 async function openSearch(page: Page): Promise<void> {

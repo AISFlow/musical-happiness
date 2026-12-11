@@ -19,7 +19,6 @@ import {
   Finger,
   FIRST_BOARD,
   hideSidebar,
-  holdsFocus,
   nextFrame,
   openApp,
   pointOn,
@@ -207,7 +206,13 @@ test.describe('boards in the sidebar', () => {
     await expect
       .poll(() => boardsIn(page, 'Projects'))
       .toEqual(['Issue tracker', 'Project schedule', 'Meeting notes']);
-    await expect.poll(() => holdsFocus(boardLink(page, 'Project schedule'))).toBe(true);
+    // The element the document has the focus on: `toBeFocused` asks that the window has the
+    // focus too, which a WebKit beside others does not always have.
+    await expect
+      .poll(() =>
+        boardLink(page, 'Project schedule').evaluate((node) => node === document.activeElement),
+      )
+      .toBe(true);
 
     // Into the next category.
     await page.keyboard.press('Space');

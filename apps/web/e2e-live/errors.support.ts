@@ -1,5 +1,5 @@
 /** What no page of the tests against the real server may do, whatever its test is about. */
-import type { Frame, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 /** What a browser writes on the console when a content security policy refuses something. */
 const REFUSED = 'Content Security Policy';
@@ -36,15 +36,13 @@ export async function watchRefusals(page: Page): Promise<void> {
   });
 }
 
-const keptIn = (frame: Frame): Promise<string[]> =>
-  frame.evaluate(() => (globalThis as Watched).fvociRefused ?? []);
-
 /** What `watchRefusals` kept, by the address of the frame it happened in. */
 export async function refusals(page: Page): Promise<string[]> {
   const found = await Promise.all(
     page.frames().map(async (frame) => {
       const where = new URL(frame.url()).pathname;
-      return (await keptIn(frame)).map((refused) => `${where}: ${refused}`);
+      const kept = await frame.evaluate(() => (globalThis as Watched).fvociRefused ?? []);
+      return kept.map((refused) => `${where}: ${refused}`);
     }),
   );
   return found.flat();

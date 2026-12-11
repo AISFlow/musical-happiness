@@ -19,7 +19,6 @@ import {
   signedIn,
   signInOnPage,
   watchErrors,
-  type Schemas,
 } from './support.ts';
 
 test.use({ locale: 'en-US' });
@@ -54,10 +53,11 @@ test('the engines run under the policy of the server, and it refuses nothing of 
   });
   const cardId = board.cards['All of them'] ?? '';
   const cardAt = `/api/v1/w/${board.workspaceId}/cards/${cardId}`;
-  const card = (await (await api.get(cardAt)).json()) as Schemas['Card'];
-  expect((await api.patch(cardAt, { data: { readAt: card.updatedAt, body: BODY } })).ok()).toBe(
-    true,
-  );
+  const card: unknown = await (await api.get(cardAt)).json();
+  const readAt =
+    typeof card === 'object' && card !== null && 'updatedAt' in card ? card.updatedAt : undefined;
+  expect(typeof readAt, 'the card says when it was written').toBe('number');
+  expect((await api.patch(cardAt, { data: { readAt, body: BODY } })).ok()).toBe(true);
 
   const errors = watchErrors(page);
   await watchRefusals(page);
