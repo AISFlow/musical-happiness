@@ -599,6 +599,11 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key says a row stays what it was: an organization keeps its kind and
     // the account whose space it is.
     ("organizations", "organizations_keep_their_kind"),
+    // No key says which organization the instance pinned as its own: the first shared one.
+    (
+        "organizations",
+        "organizations_pin_the_instance_organization",
+    ),
     // No key says a secret module is the operator's alone to turn on or off.
     (
         "organizations",
