@@ -2,9 +2,9 @@
 //! 403 handling, membership-only enforcement (guests/public-link/open-wiki/diary blocked),
 //! and atomic withdrawal tests.
 
+use fvoci_model::ai::{OpencodePlan, OperatorOpencodeApproval};
 use fvoci_model::{
-    AiAssistResult, AiProvider, AiTestOutcome, OpencodePlan, OperatorOpencodeApproval,
-    OrgAiSettingsView, OrgAiTestResult, UserWorkspace,
+    AiAssistResult, AiProvider, AiTestOutcome, OrgAiSettingsView, OrgAiTestResult, UserWorkspace,
 };
 use fvoci_server::config::Configuration;
 use fvoci_server::config::ai::AiSettings;

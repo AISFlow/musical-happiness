@@ -1,8 +1,9 @@
 //! Organization AI assistant settings (`org_ai_settings`, `put_org_ai_settings`, and
 //! `test_org_ai`) for organization administrators.
 
+use fvoci_model::ai::OpencodePlan;
 use fvoci_model::{
-    AiKeySource, AiProvider, AiTestOutcome, OpencodePlan, OrgAiSettingsChange, OrgAiSettingsView,
+    AiKeySource, AiProvider, AiTestOutcome, OrgAiSettingsChange, OrgAiSettingsView,
     OrgAiTestRequest, OrgAiTestResult, RefusalReason, Refusals, ai_key_hint, is_model_name_for,
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};

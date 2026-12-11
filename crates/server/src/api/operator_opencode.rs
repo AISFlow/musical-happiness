@@ -5,9 +5,8 @@
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
-use fvoci_model::{
-    OperatorOpencodeApproval, OperatorOpencodeApprovalRequest, OperatorReasonRequest,
-};
+use fvoci_model::OperatorReasonRequest;
+use fvoci_model::ai::{OperatorOpencodeApproval, OperatorOpencodeApprovalRequest};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

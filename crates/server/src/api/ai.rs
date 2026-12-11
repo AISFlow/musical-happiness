@@ -80,8 +80,12 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 /// another container, a block that is no card, page, or course unit, and anything of a
 /// diary (including its attachments) are not found (404), and nothing is sent; who may
 /// see a container but not read it is refused (403). Then the organization's settings are
-/// asked: the assistant turned off is 403 (`ai_disabled`), no key to use 503
-/// (`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a
+/// asked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired
+/// `opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member
+/// of the organization is 403 (`ai_member_required`), a model rejected by the provider as
+/// disallowed from this client (such as `OpenCode` free-tier models) is 403
+/// (`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not
+/// open 503 (`ai_key_unreadable`). Then a
 /// block to be rewritten whole (`improve`) whose title and body together run past the
 /// 60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):
 /// the title takes its share first, so a long title leaves the body less, and a body that

@@ -235,7 +235,8 @@ fn opencode_audit<'a>(
 
 #[tokio::test]
 async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
-    use fvoci_model::{AiProvider, OpencodePlan};
+    use fvoci_model::AiProvider;
+    use fvoci_model::ai::OpencodePlan;
     use fvoci_store::SYSTEM_ORG_ID;
 
     let test = common::setup().await;
@@ -328,7 +329,7 @@ async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
 }
 
 fn opencode_change(
-    plan: fvoci_model::OpencodePlan,
+    plan: fvoci_model::ai::OpencodePlan,
     model: &str,
     sealed: Option<&str>,
 ) -> OrgAiChange {
@@ -350,7 +351,8 @@ fn opencode_change(
 
 #[tokio::test]
 async fn opencode_approvals_enforce_expiry_and_atomic_withdrawal() {
-    use fvoci_model::{AiProvider, OpencodePlan, ValidatedOpencodeApproval};
+    use fvoci_model::AiProvider;
+    use fvoci_model::ai::{OpencodePlan, ValidatedOpencodeApproval};
     use fvoci_store::OpencodeApprovalOutcome;
 
     let test = common::setup().await;

@@ -489,15 +489,6 @@ impl AppError {
         self
     }
 
-    /// Sets `Retry-After` (rounded up to whole seconds, at least 1) on the response
-    /// header and problem body.
-    #[must_use]
-    pub fn with_retry_after(mut self, wait: std::time::Duration) -> Self {
-        let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-        self.more().retry_after = Some(seconds.max(1));
-        self
-    }
-
     /// Says where the error came up, for the log. A server error carries it in its
     /// cause. What a client is told does not change: the words of the app layer about
     /// its own steps are not for clients.

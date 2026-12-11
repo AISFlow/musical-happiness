@@ -4,15 +4,13 @@
 //! whether it succeeds or fails. System and personal organizations return 404. The
 //! instance's own organization needs no approval (`isInstanceOrg: true`).
 
-use fvoci_model::{
-    OperatorAuditChannel, OperatorAuditOutcome, OperatorOpencodeApproval,
-    OperatorOpencodeApprovalRequest, is_id, operator_reason,
-};
+use fvoci_model::ai::{OperatorOpencodeApproval, OperatorOpencodeApprovalRequest};
+use fvoci_model::{OperatorAuditChannel, OperatorAuditOutcome, is_id, operator_reason};
 use fvoci_store::{NewOperatorAudit, OpencodeApprovalOutcome};
 use serde_json::{Value, json};
 
-use super::operator_compliance::audit_outcome;
-use super::{App, OperatorContext};
+use super::super::operator_compliance::audit_outcome;
+use super::super::{App, OperatorContext};
 use crate::auth::now_millis;
 use crate::error::AppError;
 

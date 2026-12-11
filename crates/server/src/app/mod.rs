@@ -90,7 +90,6 @@ mod oidc_settings;
 mod onboarding;
 mod operator_compliance;
 mod operator_mail;
-mod operator_opencode;
 mod operator_plans;
 mod operator_secret_modules;
 mod org_admin;

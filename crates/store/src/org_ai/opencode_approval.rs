@@ -5,10 +5,10 @@
 //! - Withdrawing an approval disables `OpenCode` and removes its sealed API key in the
 //!   same transaction, and records `operator_audit_log`.
 
-use fvoci_model::{
-    AiProvider, OpencodeApprovalRecord, OperatorOpencodeApproval, OrgKind,
-    ValidatedOpencodeApproval,
+use fvoci_model::ai::{
+    OpencodeApprovalRecord, OperatorOpencodeApproval, ValidatedOpencodeApproval,
 };
+use fvoci_model::{AiProvider, OrgKind};
 use serde_json::json;
 
 use crate::Store;

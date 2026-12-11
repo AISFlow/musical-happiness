@@ -12,7 +12,8 @@ mod workspace_qa;
 pub use opencode_approval::OpencodeApprovalOutcome;
 pub use workspace_qa::{WorkspaceAiQuery, WorkspaceAiSnippet};
 
-use fvoci_model::{AiProvider, AuditAction, OpencodePlan};
+use fvoci_model::ai::OpencodePlan;
+use fvoci_model::{AiProvider, AuditAction};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};

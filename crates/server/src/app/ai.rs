@@ -12,15 +12,17 @@
 mod ask;
 mod assisting;
 mod autofill;
+mod operator_opencode;
 mod org_settings;
 mod terms;
 
 pub use assisting::{Assisting, Suggesting};
 
+use fvoci_model::ai::OpencodeApprovalRecord;
 use fvoci_model::{
     AI_MAX_ATTACHMENTS_BYTES, AI_MAX_OUTPUT_TOKENS, AiAction, AiAssistRequest, AiAssistResult,
-    AiKeySource, AiProvider, AiStatus, Block, BlockType, OpencodeApprovalRecord, OrgKind,
-    RefusalReason, Refusals, is_model_name_for,
+    AiKeySource, AiProvider, AiStatus, Block, BlockType, OrgKind, RefusalReason, Refusals,
+    is_model_name_for,
 };
 use fvoci_store::OrgAiSettings;
 

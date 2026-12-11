@@ -1892,11 +1892,15 @@ export interface paths {
          * Set the AI assistant of an organization
          * @description `enabled` turns the assistant on or off for every member; while it is off nothing of
          *     the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
-         *     `gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`).
-         *     `model` empty asks for the server's default (Anthropic only). `apiKey` stores a key of
-         *     the organization's own, sealed with the server's key (409 `secret_key_required` without
-         *     one) and never answered; left out, the stored key stays; `clearApiKey` true removes it,
-         *     and the operator's default is used if there is one. What changed is written to the
+         *     `gemini`, `openrouter`, `openai_compatible` (which requires a public HTTPS `baseUrl`;
+         *     non-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused
+         *     with 400 `ai_url_refused`), or `opencode` (with `opencodePlan`: `pay_as_you_go` or
+         *     `go`, allowed only for the instance organization or organizations with an active
+         *     written approval; refused with 403 `ai_provider_not_allowed` otherwise). `model` empty
+         *     asks for the server's default (Anthropic only). `apiKey` stores a key of the
+         *     organization's own, sealed with the server's key (409 `secret_key_required` without
+         *     one) and never answered; left out, the stored key stays; `clearApiKey` true removes
+         *     it, and the operator's default is used if there is one. What changed is written to the
          *     organization's audit log (`org_ai_updated`), by name, never the key.
          */
         put: operations["putOrgAiSettings"];
@@ -1918,11 +1922,14 @@ export interface paths {
         put?: never;
         /**
          * Try a key of the AI assistant
-         * @description Asks the provider for the model with a key, which costs no tokens: `apiKey` to try
-         *     one before it is stored, or, left out, the one a request would use now. `model`
-         *     left out tries the organization's. `outcome` says how it went; the key is not in the
-         *     answer. A try counts against the hourly limits of the assistant, as a request of the
-         *     administrator in the organization (429 `ai_rate_limited`).
+         * @description Asks the provider for the model with a key, which costs no tokens for Anthropic:
+         *     `provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if
+         *     not a public HTTPS address), `opencodePlan` (for `opencode`; refused with 403
+         *     `ai_provider_not_allowed` when the organization is not allowed to use OpenCode),
+         *     `apiKey` to try one before it is stored, or, left out, the one a request would use
+         *     now. `model` left out tries the organization's. `outcome` says how it went; the key is
+         *     not in the answer. A try counts against the hourly limits of the assistant, as a
+         *     request of the administrator in the organization (429 `ai_rate_limited`).
          */
         post: operations["testOrgAi"];
         delete?: never;
@@ -4816,8 +4823,12 @@ export interface paths {
          *     another container, a block that is no card, page, or course unit, and anything of a
          *     diary (including its attachments) are not found (404), and nothing is sent; who may
          *     see a container but not read it is refused (403). Then the organization's settings are
-         *     asked: the assistant turned off is 403 (`ai_disabled`), no key to use 503
-         *     (`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a
+         *     asked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired
+         *     `opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member
+         *     of the organization is 403 (`ai_member_required`), a model rejected by the provider as
+         *     disallowed from this client (such as OpenCode free-tier models) is 403
+         *     (`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not
+         *     open 503 (`ai_key_unreadable`). Then a
          *     block to be rewritten whole (`improve`) whose title and body together run past the
          *     60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):
          *     the title takes its share first, so a long title leaves the body less, and a body that

@@ -8,6 +8,8 @@ mod autofill_prompt;
 #[cfg(test)]
 mod client_tests;
 mod events;
+#[cfg(test)]
+mod guard_tests;
 mod limits;
 mod openai;
 mod prompt;
@@ -24,7 +26,8 @@ pub(crate) use prompt::{Ask, Attachment, Prompt, check_context_length};
 pub(crate) use stream::{CUT_SHORT, Failure, Finished, Piece, Target};
 pub(crate) use workspace_prompt::{WORKSPACE_ANSWER_MAX_TOKENS, WorkspaceAsk, WorkspaceSource};
 
-use fvoci_model::{AiProvider, AiTestOutcome, OpencodePlan, new_id};
+use fvoci_model::ai::OpencodePlan;
+use fvoci_model::{AiProvider, AiTestOutcome, new_id};
 
 use crate::config::ai::{AiService, ApiKey, OperatorProvider};
 use crate::egress::Addresses;

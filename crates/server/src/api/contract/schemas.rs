@@ -224,10 +224,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("IssuedCalendarFeed", Members::All),
     ("OrgMember", Members::All),
     ("OrgWorkspace", Members::AllBut(&["deletedAt"])),
-    (
-        "OrgAiSettingsView",
-        Members::AllBut(&["baseUrl", "opencodePlan", "opencodeApproval"]),
-    ),
     ("WebhookEndpoint", Members::All),
     ("IssuedWebhookEndpoint", Members::All),
     ("WebhookDelivery", Members::All),
@@ -240,18 +236,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("WebhookTest", Members::AsWritten),
     ("OrgAiTestResult", Members::All),
     ("AiKeySource", Members::AsWritten),
-    ("AiProvider", Members::AsWritten),
     ("AiTestOutcome", Members::AsWritten),
-    ("OpencodePlan", Members::AsWritten),
-    (
-        "OpencodeApprovalRecord",
-        Members::AllBut(&["expiresOn", "recordedBy"]),
-    ),
-    ("OperatorOpencodeApproval", Members::AllBut(&["approval"])),
-    (
-        "OperatorOpencodeApprovalRequest",
-        Members::Only(&["reference", "approvedOn", "reason"]),
-    ),
     // Trip module & Google Maps proxy responses and requests.
     ("GeoKeySource", Members::AsWritten),
     ("OrgGeoSettingsView", Members::All),
