@@ -46,6 +46,10 @@ description = "An object-storage access key ID set by name: AWS's 20 characters 
 regex = '''(?i)access_key_id["']?[ \t]*[:=][ \t]*["']?([0-9a-f]{32}|[A-Z0-9]{20})(?:[^A-Za-z0-9]|$)'''
 secretGroup = 1
 keywords = ["access_key_id"]
+[[rules.allowlists]]
+description = "AWS's documented example keys"
+regexTarget = "secret"
+regexes = ['''EXAMPLE$''']
 
 [[rules]]
 id = "r2-account-endpoint"
@@ -87,11 +91,9 @@ regex = '''(?:^|[^0-9.])(100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,
 secretGroup = 1
 keywords = ["100."]
 [[rules.allowlists]]
-description = "The boundaries the egress rules are tried with"
-paths = [
-  '''(?:^|/)crates/server/src/egress\.rs$''',
-  '''(?:^|/)crates/server/src/app/reader/target\.rs$''',
-]
+description = "The first two addresses of the range, which the egress rules are tried at"
+regexTarget = "secret"
+regexes = ['''^100\.64\.0\.[01]$''']
 
 [[rules]]
 id = "tailscale-ipv6"
@@ -170,7 +172,7 @@ targetRules = ["generic-api-key", "secret-set-by-name", "secret-set-by-name-in-e
 stopwords = [
   "example", "test", "sample", "synthetic", "placeholder", "changeme", "replace", "dummy",
   "fake", "secret", "password", "confidential", "redacted", "xyzzy", "xxxx", "abcdef",
-  "123456", "organization_boundary",
+  "123456", "fedcba", "organization_boundary",
 ]
 regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''', '''^fvoci_(?:pat|dav)_''']
 

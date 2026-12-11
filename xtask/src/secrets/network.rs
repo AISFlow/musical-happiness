@@ -44,9 +44,12 @@ const ACCOUNT_DIGITS: usize = 32;
 /// The longest IPv6 address written out, with an IPv4 tail.
 const MAX_IPV6_CHARS: usize = 45;
 
-/// Public addresses that are everyone's, which code and tests name: resolvers, the old
+/// Addresses that are everyone's, which code and tests name: the first two of the
+/// shared range (100.64.0.0/10) the egress rules are tried at, resolvers, the old
 /// address of `example.com`, and `1.2.3.4`.
-const SHARED_IPV4: [[u8; 4]; 7] = [
+const SHARED_IPV4: [[u8; 4]; 9] = [
+    [100, 64, 0, 0],
+    [100, 64, 0, 1],
     [1, 1, 1, 1],
     [1, 0, 0, 1],
     [1, 2, 3, 4],
@@ -202,7 +205,7 @@ fn is_ours_to_hide_v4(address: Ipv4Addr) -> bool {
         || (a == 192 && b == 0 && c == 0)
         || (a == 192 && b == 88 && c == 99)
         || (a == 198 && (b == 18 || b == 19));
-    tailscale || !(set_aside || SHARED_IPV4.contains(&address.octets()))
+    (tailscale || !set_aside) && !SHARED_IPV4.contains(&address.octets())
 }
 
 /// Groups of hex digits joined by two colons or more that parse as an IPv6 address.

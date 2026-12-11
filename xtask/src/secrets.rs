@@ -38,7 +38,7 @@ pub(crate) const GUARD: Guard = Guard {
 /// request-signing example, keys made for the tests, Amazon SNS's sample messages, the
 /// Standard Webhooks test vector, and the addresses the egress and proxy rules are tried
 /// with.
-const FIXTURES: [(&str, &str); 11] = [
+const FIXTURES: [(&str, &str); 9] = [
     (
         "crates/server/src/app/mail/provider/testdata/",
         rules::PRIVATE_KEY,
@@ -61,9 +61,7 @@ const FIXTURES: [(&str, &str); 11] = [
         rules::NAMED_SECRET,
     ),
     ("crates/server/src/webhook.rs", rules::WEBHOOK_SECRET),
-    ("crates/server/src/egress.rs", network::IPV4),
     ("crates/server/src/egress.rs", network::IPV6),
-    ("crates/server/src/app/reader/target.rs", network::IPV4),
     ("crates/server/src/config/trusted_proxies.rs", network::IPV4),
 ];
 
