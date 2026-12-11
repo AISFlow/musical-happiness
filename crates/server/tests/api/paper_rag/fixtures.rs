@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
+use axum::extract::RawQuery;
 use axum::http::StatusCode as AxumStatus;
 use axum::http::header::{CONTENT_TYPE, LOCATION};
 use axum::routing::get;
@@ -254,6 +255,9 @@ struct MockRemotePayloads {
     same_b: String,
     reingest_no_pdf: String,
     atom: String,
+    /// The Atom entry of `2402.00002`, a preprint with no DOI but arXiv's, whose PDF the
+    /// mock does not serve.
+    atom_draft: String,
 }
 
 fn mock_remote_payloads(base: &str) -> MockRemotePayloads {
@@ -323,6 +327,16 @@ fn mock_remote_payloads(base: &str) -> MockRemotePayloads {
   </entry>
 </feed>"#
         ),
+        atom_draft: r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>http://arxiv.org/abs/2402.00002v1</id>
+    <published>2026-02-02T00:00:00Z</published>
+    <title>A Draft Without a DOI</title>
+    <author><name>Mina Park</name></author>
+  </entry>
+</feed>"#
+            .to_owned(),
     }
 }
 
@@ -395,9 +409,13 @@ pub(super) async fn start_mock_paper_remote(
         )
         .route(
             "/api/query",
-            get(move || {
+            get(move |RawQuery(query): RawQuery| {
                 c6();
-                let body = p.atom.clone();
+                let body = if query.is_some_and(|q| q.contains("2402.00002")) {
+                    p.atom_draft.clone()
+                } else {
+                    p.atom.clone()
+                };
                 async move { ([(CONTENT_TYPE, "application/atom+xml")], body) }
             }),
         )

@@ -125,7 +125,7 @@ impl App {
                 settings,
                 paper_upkeep: super::paper_ingest::Upkeep::default(),
                 #[cfg(feature = "test-util")]
-                paper_remote_override: std::sync::Mutex::default(),
+                paper_remote_tests: super::paper_remote::RemoteTests::default(),
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
