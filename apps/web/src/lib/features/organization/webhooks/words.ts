@@ -74,8 +74,10 @@ export function refusalOf(error: unknown): string {
     case 'webhook_url_refused':
       return m.org_webhooks_refused_url();
     case 'webhook_limit':
-    case 'plan_limit':
       return m.org_webhooks_refused_limit();
+    // The plan's own number of endpoints, which is lower: the ten of every organization is not it.
+    case 'plan_limit':
+      return m.org_webhooks_refused_plan_limit();
     case 'secret_key_required':
       return m.org_webhooks_refused_secret_key();
     case 'webhook_redeliveries_pending':

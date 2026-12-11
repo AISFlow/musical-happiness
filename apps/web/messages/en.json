@@ -3776,6 +3776,7 @@
   "org_webhooks_event_test": "Test",
   "org_webhooks_refused_url": "That address is not taken: use https at a public address, without a user or password.",
   "org_webhooks_refused_limit": "The organization has as many endpoints as it may (10).",
+  "org_webhooks_refused_plan_limit": "The organization's plan allows no more endpoints than it has.",
   "org_webhooks_refused_off": "The endpoint is off. Turn it on first.",
   "org_webhooks_refused_secret_key": "The endpoint's secret cannot be kept safely here, so nothing was changed. Ask the server operator.",
   "org_webhooks_refused_missing": "The endpoint is gone, or the organization is no longer yours to administer.",
