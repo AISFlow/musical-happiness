@@ -134,12 +134,16 @@ test('multi-column /2단·/3단 blocks, cover banner reposition, and /북마크 
 
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileItems = page.getByTestId('page-body').locator('[data-column-item]');
-  const m0 = await mobileItems.nth(0).boundingBox();
-  const m1 = await mobileItems.nth(1).boundingBox();
-  const m2 = await mobileItems.nth(2).boundingBox();
-  if (!m0 || !m1 || !m2) throw new Error('missing mobile column bounding boxes');
-  expect(m1.y).toBeGreaterThanOrEqual(m0.y + m0.height - 4);
-  expect(m2.y).toBeGreaterThanOrEqual(m1.y + m1.height - 4);
+  // The three are read one after another, the first maybe before the narrow layout is
+  // the one drawn: asked again until all three are read in it.
+  await expect(async () => {
+    const m0 = await mobileItems.nth(0).boundingBox();
+    const m1 = await mobileItems.nth(1).boundingBox();
+    const m2 = await mobileItems.nth(2).boundingBox();
+    if (!m0 || !m1 || !m2) throw new Error('missing mobile column bounding boxes');
+    expect(m1.y).toBeGreaterThanOrEqual(m0.y + m0.height - 4);
+    expect(m2.y).toBeGreaterThanOrEqual(m1.y + m1.height - 4);
+  }).toPass();
   const mobileFits = await page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth,
   );
