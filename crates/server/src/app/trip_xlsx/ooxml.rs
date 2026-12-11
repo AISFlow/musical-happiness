@@ -21,6 +21,9 @@ use zip::ZipArchive;
 
 use crate::error::AppError;
 
+mod links;
+use links::parse_sheet_hyperlinks;
+
 /// Maximum total decompressed bytes read across all XML parts of one `.xlsx` archive, and
 /// held by its parsed cells (32 MiB).
 const MAX_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
@@ -339,7 +342,7 @@ fn parse_worksheet_rows(
     shared: &Shared<'_>,
     budget: &mut usize,
 ) -> Result<Vec<Vec<XlsxCell>>, AppError> {
-    let cell_links = parse_sheet_hyperlinks(xml, shared.rels);
+    let cell_links = parse_sheet_hyperlinks(xml, shared.rels, budget)?;
     let mut rows = Vec::new();
     let mut rest = xml;
     while let Some(pos) = find_tag_start(rest, "row") {
@@ -375,25 +378,6 @@ fn parse_worksheet_rows(
         rest = &rest[body_start + close + 6..];
     }
     Ok(rows)
-}
-
-fn parse_sheet_hyperlinks(xml: &str, rels: &HashMap<String, String>) -> HashMap<String, Arc<str>> {
-    let mut links = HashMap::new();
-    let mut rest = xml;
-    while let Some(pos) = find_tag_start(rest, "hyperlink") {
-        rest = &rest[pos..];
-        let Some(end) = rest.find('>') else {
-            break;
-        };
-        let tag = &rest[..=end];
-        if let (Some(cell_ref), Some(rid)) = (xml_attr(tag, "ref"), xml_attr(tag, "r:id"))
-            && let Some(target) = rels.get(&rid).filter(|target| is_web_url(target.trim()))
-        {
-            links.insert(cell_ref.to_ascii_uppercase(), Arc::from(target.trim()));
-        }
-        rest = &rest[end + 1..];
-    }
-    links
 }
 
 fn parse_row_cells(

@@ -79,9 +79,9 @@ async fn handle_export_obsidian_vault(
 ) -> ApiResult {
     let wiki = exported_container(&ws, &wiki_id).await?;
     let slot = ws.app.start_export(&ws.caller.user_id)?;
-    let archive = ws
+    let (archive, slot) = ws
         .app
-        .export_obsidian_vault(ws.markdown_reader(), &wiki)
+        .export_obsidian_vault(ws.markdown_reader(), &wiki, Some(slot))
         .await?;
     archive_response(
         &ws.app,

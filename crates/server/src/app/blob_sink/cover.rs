@@ -108,7 +108,7 @@ impl StreamingBlobSink {
             }
             Err(error) => {
                 self.app
-                    .give_up_writing(&self.blob_path, Written::Settled)
+                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
                     .await;
                 Err(error.into())
             }
