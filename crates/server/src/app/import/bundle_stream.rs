@@ -44,6 +44,32 @@ pub(crate) fn remaining_timeout(
         .ok_or_else(|| parse_timeout_error(timeout))
 }
 
+/// Runs `work` off the runtime within what is left of an import's parse `deadline`, whose
+/// whole is `timeout`. Past the deadline the import is refused, once `work` has ended:
+/// whoever holds the import's slot holds it until this returns, so no work of an import
+/// goes on after its slot is given back. `work` is bounded itself.
+///
+/// # Errors
+///
+/// 400 past the deadline ([`parse_timeout_error`]); 500 where `work` panicked, named by
+/// `task`.
+pub(crate) async fn blocking_before<T: Send + 'static>(
+    deadline: Instant,
+    timeout: Duration,
+    task: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let remain = remaining_timeout(deadline, timeout)?;
+    let mut running = tokio::task::spawn_blocking(work);
+    let Ok(ended) = tokio::time::timeout(remain, &mut running).await else {
+        if let Err(error) = running.await {
+            tracing::warn!(%error, task, "the work of an import past its deadline failed");
+        }
+        return Err(parse_timeout_error(timeout));
+    };
+    ended.map_err(|error| AppError::internal(format_args!("{task} task failed: {error}")))
+}
+
 /// [`io::Write`] adapter that forwards decompressed chunks over a bounded Tokio channel.
 struct ChannelWriter {
     tx: mpsc::Sender<Vec<u8>>,

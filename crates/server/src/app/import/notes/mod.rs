@@ -41,7 +41,7 @@ pub(crate) use enex_data::Base64Span;
 
 use super::ImportOptions;
 use super::bundle::{BundleEntry, SafeBundle};
-use super::bundle_stream::{parse_timeout_error, remaining_timeout};
+use super::bundle_stream::{blocking_before, parse_timeout_error};
 use super::exports::{ExportFiles, StagedExport};
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, NoteGrouping};
 use crate::app::{App, Device};
@@ -137,19 +137,14 @@ impl Exported {
     }
 }
 
-/// Runs `work` off the runtime within what is left of the import's `deadline`. Past it the
-/// import fails; `work` is not stopped, so it is bounded itself.
+/// Runs `work` off the runtime within what is left of the import's `deadline`
+/// ([`blocking_before`]).
 async fn off_runtime<T: Send + 'static>(
     limits: &BundleLimits,
     deadline: Instant,
     work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
-    let remain = remaining_timeout(deadline, limits.parse_timeout)?;
-    let task = tokio::task::spawn_blocking(work);
-    tokio::time::timeout(remain, task)
-        .await
-        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
-        .map_err(|error| AppError::internal(format_args!("note import task failed: {error}")))?
+    blocking_before(deadline, limits.parse_timeout, "note import", work).await?
 }
 
 /// The text of `entry`, a file of the export that may be a note, read within the import's
