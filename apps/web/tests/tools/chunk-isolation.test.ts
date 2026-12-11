@@ -30,29 +30,29 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     const singleOutput = Array.isArray(output) ? output[0] : output;
     const splitting = singleOutput?.codeSplitting;
     const groups = typeof splitting === 'object' ? (splitting.groups ?? []) : [];
+    // The pre-auth strings a page without a session names, and those of the pages a
+    // signed-out reader opens, are named by the pages that name them
+    // (`signed-out-pages.test.ts`); those only lazy code names, by its family
+    // (`lazy-strings.test.ts`); the rest go by the entries that use them, by hash.
     expect(groups.map((group) => group.name)).toEqual([
       'svelte',
       'leaf-constants',
       'i18n-boot',
-      'i18n-auth',
-      'i18n-shell',
-      'i18n-org',
-      'i18n-file-versions',
-      'i18n-docs',
-      'i18n-public-link',
-      'i18n-trip',
-      'i18n-rnr',
+      expect.any(Function),
       'i18n-forms',
-      'i18n-site',
-      'i18n-fsrs',
-      'i18n-routines',
-      'i18n-accounting',
-      'i18n-goals',
-      'i18n-catalog',
-      'i18n-reader',
-      'i18n-library',
-      'i18n-board',
+      expect.any(Function),
+      'i18n-rnr',
+      expect.any(Function),
+      'i18n',
     ]);
+    expect(groups.at(-1)).toMatchObject({ entriesAware: true });
+    const names = singleOutput?.chunkFileNames;
+    if (typeof names !== 'function') throw new Error('chunkFileNames is a function');
+    const named = (name: string): unknown => names({ name } as Parameters<typeof names>[0]);
+    expect(named('i18n~BoardPage~WikiPage')).toBe('static/i18n-[hash:16].js');
+    expect(named('i18n')).toBe('static/i18n-[hash:16].js');
+    expect(named('i18n-auth')).toBe('static/[name]-[hash:16].js');
+    expect(named('BoardPage')).toBe('static/[name]-[hash:16].js');
     for (const group of groups) {
       const groupLabel = typeof group.name === 'string' ? group.name : 'dynamic-group';
       expect(group.includeDependenciesRecursively, groupLabel).toBe(false);
@@ -144,11 +144,11 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       },
       {
         fileName: 'static/WorkspaceShellHost-0000000000000005.js',
-        imports: ['static/i18n-shell-0000000000000006.js'],
+        imports: ['static/i18n-0000000000000006.js'],
         moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
       },
       {
-        fileName: 'static/i18n-shell-0000000000000006.js',
+        fileName: 'static/i18n-0000000000000006.js',
         imports: [],
         moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/shell_search.js'],
       },
@@ -205,17 +205,17 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'unexpected modulepreload',
     );
 
-    // (c) Pre-auth static closure (`index` or `App`) reaching i18n-shell or WorkspaceShellHost
+    // (c) Pre-auth static closure (`index` or `App`) reaching the strings after sign-in
     const indexLeak = cleanGraph.map((node) =>
       node.fileName.startsWith('static/index-')
-        ? { ...node, imports: [...node.imports, 'static/i18n-shell-0000000000000006.js'] }
+        ? { ...node, imports: [...node.imports, 'static/i18n-0000000000000006.js'] }
         : node,
     );
     expect(verifyChunkIsolation(indexLeak)[0]).toContain('pre-auth chunk "index"');
 
     const preAuthLeak = cleanGraph.map((node) =>
       node.fileName.startsWith('static/App-')
-        ? { ...node, imports: [...node.imports, 'static/i18n-shell-0000000000000006.js'] }
+        ? { ...node, imports: [...node.imports, 'static/i18n-0000000000000006.js'] }
         : node,
     );
     expect(verifyChunkIsolation(preAuthLeak)[0]).toContain('pre-auth chunk "App"');
@@ -231,20 +231,6 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       { fileName: rnrWords, imports: [], moduleIds: [] },
     ];
     expect(verifyChunkIsolation(rnrLeak)).toContainEqual(
-      expect.stringContaining('pre-auth chunk "SignInPage" statically imports forbidden chunk'),
-    );
-
-    // Accounting workbench strings (`i18n-accounting`) stay out of pre-auth entries too (P2-7).
-    const accountingWords = 'static/i18n-accounting-0000000000000032.js';
-    const accountingWordsLeak = [
-      ...cleanGraph.map((node) =>
-        node.fileName.startsWith('static/SignInPage-')
-          ? { ...node, imports: [...node.imports, accountingWords] }
-          : node,
-      ),
-      { fileName: accountingWords, imports: [], moduleIds: [] },
-    ];
-    expect(verifyChunkIsolation(accountingWordsLeak)).toContainEqual(
       expect.stringContaining('pre-auth chunk "SignInPage" statically imports forbidden chunk'),
     );
 

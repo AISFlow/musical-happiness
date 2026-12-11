@@ -39,25 +39,79 @@ export const PREAUTH_ENTRIES = [
   'PublicSitePage',
 ] as const;
 
-/** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
+/** A page a signed-out reader opens, by its name and its source module (from `apps/web`). */
+export interface SignedOutPage {
+  readonly name: string;
+  readonly source: string;
+}
+
+/**
+ * The pages a signed-out reader opens past the entry: a booking page, a public link and
+ * the readers it picks once its token resolves, a published site and its article, and what
+ * draws their maps and code. A public link's board is `BoardPage`, the signed-in board,
+ * and its files `FileViewer`: those it loads on demand as they are. The strings these
+ * pages' own modules name are pinned by the pages that name them (`signed-out-strings.ts`),
+ * and each page's static closure reaches nothing `forbiddenWithoutSession` forbids.
+ */
+export const SIGNED_OUT_PAGES: readonly SignedOutPage[] = [
+  { name: 'BookEntry', source: 'src/app/BookEntry.svelte' },
+  { name: 'SharedApp', source: 'src/app/SharedApp.svelte' },
+  { name: 'SharedTreeReader', source: 'src/app/SharedTreeReader.svelte' },
+  { name: 'SharedTripPage', source: 'src/app/SharedTripPage.svelte' },
+  { name: 'SharedJournalPage', source: 'src/app/SharedJournalPage.svelte' },
+  { name: 'PublicSitePage', source: 'src/app/PublicSitePage.svelte' },
+  { name: 'SiteArticle', source: 'src/lib/features/public-site/SiteArticle.svelte' },
+  { name: 'VectorMap', source: 'src/lib/components/vector-map/VectorMap.svelte' },
+  { name: 'code-view', source: 'src/lib/editor/code-view.ts' },
+];
+
+/** The source module of each pre-authentication entry (from `apps/web`), where its strings are read. */
+export const PREAUTH_SOURCES: Readonly<Record<(typeof PREAUTH_ENTRIES)[number], string>> = {
+  index: 'src/app/main.ts',
+  App: 'src/app/App.svelte',
+  SignInPage: 'src/lib/features/account/SignInPage.svelte',
+  InvitePage: 'src/lib/features/account/InvitePage.svelte',
+  AccountLeaving: 'src/lib/features/account/AccountLeaving.svelte',
+  ResetPasswordApp: 'src/app/ResetPasswordApp.svelte',
+  VerifyEmailApp: 'src/app/VerifyEmailApp.svelte',
+  RevertEmailApp: 'src/app/RevertEmailApp.svelte',
+  ConfirmEmailApp: 'src/app/ConfirmEmailApp.svelte',
+  FormEntry: 'src/app/FormEntry.svelte',
+  PublicSitePage: 'src/app/PublicSitePage.svelte',
+};
+
+/** Every page read without a session: the pre-authentication entries, then the signed-out readers', each once. */
+export const SESSIONLESS_PAGES: readonly SignedOutPage[] = [
+  ...PREAUTH_ENTRIES.map((name) => ({ name, source: PREAUTH_SOURCES[name] })),
+  ...SIGNED_OUT_PAGES.filter((page) => !(PREAUTH_ENTRIES as readonly string[]).includes(page.name)),
+];
+
+/**
+ * Chunk stems forbidden inside any pre-authentication entry's static import closure, and
+ * a signed-out reader's page's, with the strings only lazy code names
+ * (`forbiddenWithoutSession`).
+ */
 export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'WorkspaceShellHost',
   'BoardPage',
   'OperatorAdminHost',
-  'i18n-shell',
-  'i18n-board',
-  'i18n-org',
-  'i18n-docs',
-  'i18n-file-versions',
+  // The strings after sign-in: chunks named by their hash alone (`vite.config.ts`).
+  'i18n',
   'i18n-rnr',
-  'i18n-fsrs',
-  'i18n-routines',
-  'i18n-accounting',
-  'i18n-goals',
-  'i18n-catalog',
-  'i18n-reader',
-  'i18n-library',
 ]);
+
+/** How the stem of a chunk of strings only lazy code names begins (`lazy-strings.ts`). */
+export const LAZY_STRINGS_STEM = 'i18n-lazy-';
+
+/**
+ * Whether a closure read without a session, a pre-auth entry's or a signed-out reader's
+ * page's, may not reach a chunk of `stem`: one `FORBIDDEN_IN_PREAUTH` names, or a chunk of
+ * the strings only lazy code names. Such a page's own modules name none of those: the
+ * strings they name are pinned to them first.
+ */
+export function forbiddenWithoutSession(stem: string): boolean {
+  return FORBIDDEN_IN_PREAUTH.has(stem) || stem.startsWith(LAZY_STRINGS_STEM);
+}
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
 export const FORBIDDEN_PREAUTH_MODULES = [

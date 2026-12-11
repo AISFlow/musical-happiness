@@ -3699,6 +3699,7 @@
   "trip_note_day": "Day of the note",
   "trip_note_delete": "Delete this note",
   "trip_note_delete_info": "“{title}” and its comments are deleted for everyone on the trip.",
+  "trip_note_delete_confirm": "Delete",
   "trip_tab_notes": "Notes",
   "trip_tab_map": "Map",
   "trip_tab_money": "Money",
