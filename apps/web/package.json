@@ -13,7 +13,7 @@
     "lint:zotero": "cd ../../tools/zotero-plugin && ../../apps/web/node_modules/.bin/eslint .",
     "test:zotero": "node --test ../../tools/zotero-plugin/tests/*.test.mjs",
     "format": "prettier --write .",
-    "check": "pnpm run i18n && openapi-typescript ../../contracts/openapi.json -o src/lib/api/contract.ts --check && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && eslint . && pnpm run lint:zotero && prettier --check . && node tools/licenses/check.ts && node tools/i18n/check-keys.ts && node tools/lint/check-lengths.ts && node tools/lint/check-autofixer.ts && node tools/lint/check-viewport.ts && node tools/lint/check-colors.ts && node tools/lint/check-dialogs.ts",
+    "check": "pnpm run i18n && openapi-typescript ../../contracts/openapi.json -o src/lib/api/contract.ts --check && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && eslint . && pnpm run lint:zotero && prettier --check . && node tools/licenses/check.ts && node tools/i18n/check-keys.ts && node tools/lint/check-lengths.ts && node tools/lint/check-autofixer.ts && node tools/lint/check-viewport.ts && node tools/lint/check-colors.ts && node tools/lint/check-dialogs.ts && node tools/lint/check-engines.ts",
     "test": "pnpm run i18n && node tools/test-zones.ts && pnpm run test:zotero",
     "build": "pnpm run i18n && node tools/fonts/build.ts && vite build",
     "preview": "node tools/preview.ts",

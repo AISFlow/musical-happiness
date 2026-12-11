@@ -50,8 +50,6 @@ export interface RhwpHostOptions {
   title: string;
   /** Current resolved host theme (`light` or `dark`). */
   theme: () => Theme;
-  /** Optional abort signal cancelling the host cleanly on unmount. */
-  signal?: AbortSignal | undefined;
 }
 
 export interface RhwpHostHandle {
@@ -131,7 +129,6 @@ export function mountRhwpHost(
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
-    options.signal?.removeEventListener('abort', destroy);
     observer?.disconnect();
     observer = undefined;
     themeObserver?.disconnect();
@@ -140,12 +137,6 @@ export function mountRhwpHost(
     frame.src = 'about:blank';
     frame.remove();
   };
-
-  if (options.signal?.aborted) {
-    destroy();
-  } else {
-    options.signal?.addEventListener('abort', destroy, { once: true });
-  }
 
   return { frame, syncTheme, setVisible, destroy };
 }

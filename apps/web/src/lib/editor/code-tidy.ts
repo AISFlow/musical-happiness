@@ -7,6 +7,8 @@
  * terminated and freshly re-spawned on the next request so extreme input never
  * freezes the page.
  */
+import { createAsyncEngineLifecycle } from '$lib/logic/async-engine.ts';
+
 import { tidyLanguageOf, type TidyLanguage } from './code-languages.ts';
 import type { TidyResult, TidyWorkerMessage } from './code-tidy-types.ts';
 
@@ -89,10 +91,12 @@ const defaultLoadWorker = (): Promise<new () => Worker> =>
 class WorkerTidyFormatter implements TidyFormatter {
   readonly #loadWorker: () => Promise<new () => Worker>;
   readonly #initTimeoutMs: number;
+  /** The boot of the worker: a load that was given up never makes one. */
+  readonly #boot = createAsyncEngineLifecycle();
   #workerPromise: Promise<Worker | undefined> | undefined;
   #activeWorker: Worker | undefined;
-  #cancelBoot: (() => void) | undefined;
-  #bootToken = 0;
+  /** Ends the boot in flight, and the worker it made. */
+  #endBoot: (() => void) | undefined;
   readonly #waiting = new Map<number, PendingResolve>();
   #lastId = 0;
 
@@ -130,62 +134,51 @@ class WorkerTidyFormatter implements TidyFormatter {
 
   #start(): Promise<Worker | undefined> {
     if (this.#workerPromise) return this.#workerPromise;
-    const token = (this.#bootToken += 1);
     const starting = new Promise<Worker | undefined>((resolveReady) => {
       let settled = false;
-      let bootedWorker: Worker | undefined;
+      let dispose = (): void => undefined;
 
       const finish = (started: Worker | undefined): void => {
         if (settled) return;
         settled = true;
         clearTimeout(initTimer);
-        if (this.#cancelBoot === cancel) this.#cancelBoot = undefined;
         if (!started) {
-          if (bootedWorker) {
-            bootedWorker.terminate();
-            if (this.#activeWorker === bootedWorker) this.#activeWorker = undefined;
-          }
+          // Ends the load in flight, or the worker it made.
+          dispose();
+          if (this.#endBoot === end) this.#endBoot = undefined;
           if (this.#workerPromise === starting) this.#workerPromise = undefined;
         }
         resolveReady(started);
       };
 
-      const cancel = (): void => {
+      const end = (): void => {
         finish(undefined);
+        dispose();
       };
-      this.#cancelBoot = cancel;
+      this.#endBoot = end;
 
       // Deadline starts before dynamic `import()` so a stalled chunk download unblocks cleanly.
       const initTimer = setTimeout(() => {
-        if (this.#bootToken !== token) return;
-        if (bootedWorker && this.#activeWorker !== bootedWorker) return;
         finish(undefined);
         this.#failPending('Formatter initialization timed out');
       }, this.#initTimeoutMs);
 
-      void this.#loadWorker().then(
-        (TidyWorker) => {
-          if (settled || this.#bootToken !== token) return;
-          let worker: Worker;
-          try {
-            worker = new TidyWorker();
-          } catch {
-            finish(undefined);
-            return;
-          }
-          if (this.#bootToken !== token) {
-            worker.terminate();
-            return;
-          }
-          bootedWorker = worker;
+      dispose = this.#boot.mount({
+        load: () => this.#loadWorker(),
+        create: (TidyWorker) => {
+          const worker = new TidyWorker();
           this.#activeWorker = worker;
           this.#attachWorker(worker, finish);
+          return worker;
         },
-        () => {
-          if (this.#bootToken !== token) return;
+        destroy: (worker) => {
+          worker.terminate();
+          if (this.#activeWorker === worker) this.#activeWorker = undefined;
+        },
+        onError: () => {
           finish(undefined);
         },
-      );
+      });
     });
     this.#workerPromise = starting;
     return starting;
@@ -221,18 +214,10 @@ class WorkerTidyFormatter implements TidyFormatter {
   }
 
   stop(): void {
-    this.#bootToken += 1;
-    const cancelBoot = this.#cancelBoot;
-    const promise = this.#workerPromise;
-    const worker = this.#activeWorker;
-    this.#cancelBoot = undefined;
+    const end = this.#endBoot;
+    this.#endBoot = undefined;
     this.#workerPromise = undefined;
-    this.#activeWorker = undefined;
-    cancelBoot?.();
-    worker?.terminate();
-    void promise?.then((started) => {
-      if (started && started !== worker) started.terminate();
-    });
+    end?.();
     this.#failPending('Formatter stopped');
   }
 }

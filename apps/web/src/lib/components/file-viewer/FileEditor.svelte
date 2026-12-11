@@ -107,21 +107,19 @@
 
   /**
    * Mounts the sandboxed editor iframe directly inside `FileEditor`'s lazy chunk via
-   * `{@attach}` + local `AbortController`, starting `session.attach` and its `ready`
-   * timeout immediately while keeping boot, pre-auth, and board closures at `+0 B`.
+   * `{@attach}`, starting `session.attach` and its `ready` timeout immediately while
+   * keeping boot, pre-auth, and board closures at `+0 B`. The mount is made at once,
+   * with nothing to wait for: its one way out is the handle's `destroy`.
    */
   function mountHost(container: HTMLDivElement): () => void {
-    const controller = new AbortController();
     const title = untrack(() => m.file_editor_frame_title({ name: file.name }));
     const handle = mountRhwpHost(container, session, {
       address,
       title,
       theme: () => display.resolved.theme,
-      signal: controller.signal,
     });
     editorHandle = handle;
     return () => {
-      controller.abort();
       handle.destroy();
       if (editorHandle === handle) editorHandle = undefined;
     };
