@@ -7,7 +7,7 @@ import type { FeedbackEntry, OperatorAdminApi, SignupValve, WaitlistEntry } from
 
 const PAGE_SIZE = 50;
 
-export interface OperatorGrowthHooks {
+interface OperatorGrowthHooks {
   intercept(error: unknown): boolean;
   changed(): Promise<void>;
 }

@@ -483,7 +483,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(refused).toHaveBeenCalledTimes(1);
     });
     await vi.waitFor(() => {
-      expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
+      expect([workspace.keptSaves.keys.size, workspace.keptSaves.asks]).toEqual([1, true]);
     });
 
     await workspace.keptSaves.saveAgain();
@@ -491,7 +491,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
       expect(store.entry(id).view?.version).toBe(2);
     });
     expect(JSON.stringify(store.entry(id).view?.bodyJson)).toContain('v1 typed here');
-    expect(workspace.keptSaves.count).toBe(0);
+    expect(workspace.keptSaves.keys.size).toBe(0);
   });
 
   it('keeps a large save the server did not read only while it is shown', async () => {
@@ -501,11 +501,11 @@ describe('Synced Blocks saves, cache and bodies', () => {
       .mockRejectedValueOnce(new BackendError(429, { reason: 'large_bodies_busy' }));
     await typeInSyncedBlock(' typed here');
     await vi.waitFor(() => {
-      expect(workspace.keptSaves.count).toBe(1);
+      expect(workspace.keptSaves.keys.size).toBe(1);
     });
     expect(refused).toHaveBeenCalledTimes(1);
     cleanup();
-    expect(workspace.keptSaves.count).toBe(0);
+    expect(workspace.keptSaves.keys.size).toBe(0);
   });
 
   it('does not keep a large save still on its way once its view is closed, the block shown elsewhere', async () => {
@@ -528,7 +528,7 @@ describe('Synced Blocks saves, cache and bodies', () => {
     cleanup();
     refuse();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(workspace.keptSaves.count).toBe(0);
+    expect(workspace.keptSaves.keys.size).toBe(0);
     elsewhere();
   });
 

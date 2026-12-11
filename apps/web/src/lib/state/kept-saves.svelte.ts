@@ -44,7 +44,7 @@ interface Kept extends Keeper {
   keptAgain: boolean;
 }
 
-export interface KeptSavesOptions {
+interface KeptSavesOptions {
   /** What asks before the page is left. */
   page?: EventTarget;
   /** The account the page is signed in as now. */
@@ -75,11 +75,6 @@ export class KeptSaves {
   /** The saves kept, by key: what their marks are drawn by. */
   get keys(): ReadonlySet<string> {
     return this.#keys;
-  }
-
-  /** How many saves are kept. */
-  get count(): number {
-    return this.#keys.size;
   }
 
   /**

@@ -15,7 +15,7 @@ import type {
 } from './plan-types.ts';
 
 /** What the owning store does for this one. */
-export interface OperatorPlansHooks {
+interface OperatorPlansHooks {
   /** True when `error` asked for step-up, sign-in or the admin role and was handled. */
   intercept(error: unknown): boolean;
   /** Called after a plan was set: the overview's counts of the records moved. */

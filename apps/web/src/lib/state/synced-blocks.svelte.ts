@@ -18,9 +18,9 @@ import { isBackendError, type Change } from './backend.ts';
 import type { SyncedBlocks, SyncedBlockView } from './synced-block-types.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
-export type SyncedBlockStatus = 'loading' | 'ready' | 'unseen' | 'deleted' | 'failed';
+type SyncedBlockStatus = 'loading' | 'ready' | 'unseen' | 'deleted' | 'failed';
 
-export interface SyncedBlockEntry {
+interface SyncedBlockEntry {
   readonly status: SyncedBlockStatus;
   readonly view?: SyncedBlockView | undefined;
   readonly revision: number;

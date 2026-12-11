@@ -163,7 +163,7 @@ export function isSignedOut(error: unknown): error is BackendError {
  * The session is of an account that waits to be deleted (401,
  * `account_deletion_pending`): it opens nothing but taking that back.
  */
-export function isLeaving(error: unknown): error is BackendError {
+function isLeaving(error: unknown): error is BackendError {
   return (
     isBackendError(error) && error.status === 401 && error.reason === 'account_deletion_pending'
   );
@@ -203,13 +203,13 @@ export function isAdminRequired(error: unknown): error is BackendError {
 }
 
 /** The reason of the refusal of a large body for room. */
-export const LARGE_BODIES_BUSY = 'large_bodies_busy';
+const LARGE_BODIES_BUSY = 'large_bodies_busy';
 
 /** The reason of the refusal of a large body for pace. */
 export const REQUEST_TOO_SLOW = 'request_too_slow';
 
 /** The reason of the refusal of a request sent again under another account than its own. */
-export const ANOTHER_ACCOUNT = 'another_account';
+const ANOTHER_ACCOUNT = 'another_account';
 
 /** Whether `error` refused a request sent again, as another account signed in meanwhile. */
 export function anotherAccount(error: unknown): boolean {

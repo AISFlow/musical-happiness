@@ -68,7 +68,7 @@ let boardStore: typeof BoardStore | undefined;
 export type { ActiveJournal, ActiveTrip, LoadStatus, Problem, ProblemAction };
 export type ActiveContainer =
   BoardStore | WikiStore | CourseStore | DiaryStore | ActiveTrip | ActiveJournal;
-export interface WorkspaceOptions {
+interface WorkspaceOptions {
   backend: Backend;
   locale: () => string;
   lastWorkspace?: (userId: string) => string | undefined;
