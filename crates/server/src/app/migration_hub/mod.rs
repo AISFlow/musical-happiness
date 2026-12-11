@@ -128,10 +128,16 @@ impl App {
         let (app, user_id, workspace_id) =
             (self.clone(), user_id.to_owned(), workspace_id.to_owned());
         self.spawn_tracked(async move {
-            let _slot = slot;
             let caller = (user_id.as_str(), workspace_id.as_str());
-            inspect::sniff_and_inspect(&app, &archive_path, &upload.name, format, caller, org_role)
-                .await
+            let inspection = inspect::sniff_and_inspect(
+                &app,
+                &archive_path,
+                &upload.name,
+                format,
+                caller,
+                org_role,
+            );
+            slot.hold(inspection).await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
@@ -229,9 +235,9 @@ impl App {
             user_id: user_id.to_owned(),
             role,
             accept_language: accept_language.map(str::to_owned),
-            slot: Some(slot),
+            slot: Some(slot.share()),
         };
-        self.spawn_tracked(async move { commit::execute_commit_job(&app, job).await })
+        self.spawn_tracked(slot.hold(async move { commit::execute_commit_job(&app, job).await }))
             .await
             .map_err(|error| AppError::internal(format_args!("migration commit failed: {error}")))?
             .map_err(AppError::outside_the_request)

@@ -25,7 +25,7 @@ use serde_json::Value;
 use self::front_matter::Yaml;
 use self::links::VaultIndex;
 use super::bundle::SafeBundle;
-use super::bundle_stream::{parse_timeout_error, remaining_timeout};
+use super::bundle_stream::{blocking_within, parse_timeout_error, remaining_timeout};
 use super::markdown_nodes::BodyBudget;
 use super::notion::{
     AssetLookup, LogicalEntry, PlannedPage, build_asset_lookup, build_wiki_plan,
@@ -51,20 +51,6 @@ pub(crate) async fn convert_bundle(
     } else {
         super::notion::convert_notion_bundle(bundle, limits, page_limits).await
     }
-}
-
-/// Runs CPU-bound parsing off the async runtime within the bundle's parse deadline.
-async fn run_blocking_before<T: Send + 'static>(
-    deadline: Instant,
-    limits: &BundleLimits,
-    task: &'static str,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, AppError> {
-    let timeout = remaining_timeout(deadline, limits.parse_timeout)?;
-    tokio::time::timeout(timeout, tokio::task::spawn_blocking(work))
-        .await
-        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
-        .map_err(|error| AppError::internal(format_args!("{task} task failed: {error}")))
 }
 
 /// What a note's front matter gives its page.
@@ -196,11 +182,13 @@ async fn notes_named(
             .read_text_before(note.entry, limits.max_text_entry_bytes, deadline)
             .await?;
         let path = note.logical_path.clone();
-        let (meta, warnings) =
-            run_blocking_before(deadline, limits, "front matter parsing", move || {
-                note_meta(&text, &path)
-            })
-            .await?;
+        let (meta, warnings) = blocking_within(
+            deadline,
+            limits.parse_timeout,
+            "front matter parsing",
+            move || note_meta(&text, &path),
+        )
+        .await?;
         for (target, reason) in warnings {
             summary.push_warning(ImportWarningCode::ContentTruncated, target, reason);
         }
@@ -249,13 +237,17 @@ impl Converted {
         let title = title.to_owned();
         let rewrite_base = base_dir.clone();
         let index = Arc::clone(index);
-        let markdown =
-            run_blocking_before(self.deadline, limits, "vault link rewrite", move || {
+        let markdown = blocking_within(
+            self.deadline,
+            limits.parse_timeout,
+            "vault link rewrite",
+            move || {
                 let (_, rest) = front_matter::split(&text);
                 let rest = without_title_heading(rest, &title);
                 links::rewrite(rest, &rewrite_base, &index)
-            })
-            .await?;
+            },
+        )
+        .await?;
         let timeout = remaining_timeout(self.deadline, limits.parse_timeout)?;
         let (body, notices, placeholders, files) = tokio::time::timeout(
             timeout,

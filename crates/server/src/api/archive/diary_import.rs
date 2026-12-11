@@ -100,9 +100,8 @@ async fn handle_import_diary_day_one(InDiary(ws): InDiary, body: Bytes) -> ApiRe
     let summary = ws
         .app
         .spawn_tracked(async move {
-            let _slot = slot;
-            app.import_dayone_upload(&upload, &archive_path, &diary_id)
-                .await
+            let import = app.import_dayone_upload(&upload, &archive_path, &diary_id);
+            slot.hold(Box::pin(import)).await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("diary import task failed: {error}")))?

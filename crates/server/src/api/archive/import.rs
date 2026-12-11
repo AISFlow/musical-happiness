@@ -230,15 +230,14 @@ async fn import_onto(
     let summary = ws
         .app
         .spawn_tracked(async move {
-            let _slot = slot;
-            app.import_upload_grouped(
+            let import = app.import_upload_grouped(
                 &upload,
                 &archive_path,
                 format,
                 notes,
                 target_board.as_deref(),
-            )
-            .await
+            );
+            slot.hold(Box::pin(import)).await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?

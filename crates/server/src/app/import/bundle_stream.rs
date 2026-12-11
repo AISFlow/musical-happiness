@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::bundle::{BundleBudget, BundleEntry, SafeBundle, stream_decompress};
+use crate::app::slots::spawn_blocking_holding;
 use crate::error::AppError;
 
 #[cfg(test)]
@@ -42,6 +43,22 @@ pub(crate) fn remaining_timeout(
         .checked_duration_since(Instant::now())
         .filter(|d| !d.is_zero())
         .ok_or_else(|| parse_timeout_error(timeout))
+}
+
+/// Runs `work` off the runtime within what is left of the import's `deadline`, and fails
+/// the import past it. `work` is not stopped, so it is bounded itself; it holds the
+/// import's place until it ends ([`spawn_blocking_holding`]).
+pub(super) async fn blocking_within<T: Send + 'static>(
+    deadline: Instant,
+    parse_timeout: Duration,
+    what: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let remain = remaining_timeout(deadline, parse_timeout)?;
+    tokio::time::timeout(remain, spawn_blocking_holding(work))
+        .await
+        .map_err(|_| parse_timeout_error(parse_timeout))?
+        .map_err(|error| AppError::internal(format_args!("{what} task failed: {error}")))
 }
 
 /// [`io::Write`] adapter that forwards decompressed chunks over a bounded Tokio channel.
