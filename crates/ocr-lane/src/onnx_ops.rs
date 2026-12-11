@@ -12,7 +12,8 @@ use ort::value::Tensor;
 
 use crate::assign::LineQuad;
 use crate::crop::{
-    LAYOUT_INPUT_SIZE, REC_INPUT_HEIGHT, pack_rec_batch, prepare_det_tensor, prepare_layout_tensor,
+    LAYOUT_INPUT_SIZE, REC_INPUT_HEIGHT, crop_line_quad, crop_size, pack_rec_batch,
+    prepare_det_tensor, prepare_layout_tensor,
 };
 use crate::ctc::{CtcDecoder, REC_BATCH_SIZE};
 use crate::dbnet::{DbConfig, extract_line_quads};
@@ -28,22 +29,18 @@ pub(crate) struct DualProbeBatch {
     pub(crate) samples: Vec<ProbeSample>,
 }
 
-/// Runs both recognizers on the indexed line crops and pairs their outputs.
+/// Runs both recognizers on the lines `quads` of `image` and pairs their outputs.
 pub(crate) fn run_dual_probe(
     rec_ko: &mut Session,
     dec_ko: &CtcDecoder,
     rec_cjk: &mut Session,
     dec_cjk: &CtcDecoder,
-    crops: &[Option<RgbImage>],
-    indices: &[usize],
+    image: &RgbImage,
+    quads: &[LineQuad],
     cancelled: &AtomicBool,
 ) -> Result<DualProbeBatch, RecognizeError> {
-    let imgs: Vec<&RgbImage> = indices
-        .iter()
-        .filter_map(|&idx| crops[idx].as_ref())
-        .collect();
-    let ko = run_rec_batch(rec_ko, dec_ko, &imgs, cancelled)?;
-    let cjk = run_rec_batch(rec_cjk, dec_cjk, &imgs, cancelled)?;
+    let ko = run_rec_lines(rec_ko, dec_ko, image, quads, cancelled)?;
+    let cjk = run_rec_lines(rec_cjk, dec_cjk, image, quads, cancelled)?;
     let samples = ko
         .iter()
         .cloned()
@@ -276,31 +273,40 @@ pub(crate) fn run_det(
     ))
 }
 
-/// Recognizes a slice of cropped text-line images in aspect-ratio-sorted batches.
-pub(crate) fn run_rec_batch(
+/// Recognizes the lines `quads` of `image` in batches of similar aspect, cropping each
+/// batch only when it is read, so no more than one batch of crops is alive at a time.
+pub(crate) fn run_rec_lines(
     session: &mut Session,
     ctc: &CtcDecoder,
-    crops: &[&RgbImage],
+    image: &RgbImage,
+    quads: &[LineQuad],
     cancelled: &AtomicBool,
 ) -> Result<Vec<RecLineOutput>, RecognizeError> {
-    if crops.is_empty() {
+    if quads.is_empty() {
         return Ok(Vec::new());
     }
-    let mut order: Vec<usize> = (0..crops.len()).collect();
-    order.sort_by(|&a, &b| {
-        let ra = u32_to_f32(crops[a].width()) / u32_to_f32(crops[a].height().max(1));
-        let rb = u32_to_f32(crops[b].width()) / u32_to_f32(crops[b].height().max(1));
-        ra.total_cmp(&rb)
-    });
+    let aspects: Vec<f32> = quads
+        .iter()
+        .map(|&quad| {
+            let (width, height) = crop_size(quad);
+            u32_to_f32(width) / u32_to_f32(height.max(1))
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..quads.len()).collect();
+    order.sort_by(|&a, &b| aspects[a].total_cmp(&aspects[b]));
 
     let rec_h = usize::try_from(REC_INPUT_HEIGHT).expect("48 fits in usize");
-    let mut results: Vec<Option<RecLineOutput>> = vec![None; crops.len()];
+    let mut results: Vec<Option<RecLineOutput>> = vec![None; quads.len()];
 
     for chunk in order.chunks(REC_BATCH_SIZE) {
         if cancelled.load(Ordering::Relaxed) {
             return Err(RecognizeError::Cancelled);
         }
-        let batch_imgs: Vec<&RgbImage> = chunk.iter().map(|&idx| crops[idx]).collect();
+        let crops: Vec<RgbImage> = chunk
+            .iter()
+            .map(|&idx| crop_line_quad(image, quads[idx]))
+            .collect();
+        let batch_imgs: Vec<&RgbImage> = crops.iter().collect();
         let (data, batch_w) = pack_rec_batch(&batch_imgs);
         let input = Tensor::from_array(([chunk.len(), 3, rec_h, batch_w], data))
             .map_err(|error| RecognizeError::Inference(format!("rec tensor: {error}")))?;

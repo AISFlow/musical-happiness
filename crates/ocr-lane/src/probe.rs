@@ -12,7 +12,7 @@ use crate::language::{
     forced_decision, has_native_script_evidence,
 };
 use crate::layout::LayoutRegion;
-use crate::onnx_ops::{DualProbeBatch, run_dual_probe, run_rec_batch};
+use crate::onnx_ops::{DualProbeBatch, run_dual_probe, run_rec_lines};
 
 /// Number of lines probed in pass 1 with both recognizers (1 single ONNX batch of 6).
 pub const MAX_PROBE_LINES: usize = 6;
@@ -125,6 +125,21 @@ pub(crate) fn is_readable_line(
         .is_some_and(|reg| !reg.is_vertical() && !reg.is_skipped_image())
 }
 
+/// The page and its detected lines, as the probe and the recognizers read them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PageLines<'page> {
+    pub(crate) image: &'page RgbImage,
+    pub(crate) lines: &'page [LineQuad],
+    pub(crate) assignments: &'page [Option<usize>],
+    pub(crate) regions: &'page [LayoutRegion],
+}
+
+impl PageLines<'_> {
+    fn quads(&self, indices: &[usize]) -> Vec<LineQuad> {
+        indices.iter().map(|&idx| self.lines[idx]).collect()
+    }
+}
+
 pub(crate) struct ProbeRun {
     pub(crate) decision: ProbeDecision,
     pub(crate) samples: Vec<ProbeSample>,
@@ -133,46 +148,37 @@ pub(crate) struct ProbeRun {
 
 pub(crate) fn probe_and_seed(
     sessions: &mut ModelSessions,
-    lines: &[LineQuad],
-    assignments: &[Option<usize>],
-    layout_regions: &[LayoutRegion],
-    crops: &[Option<RgbImage>],
+    page: PageLines<'_>,
     choice: LanguageChoice,
     cancelled: &AtomicBool,
 ) -> Result<ProbeRun, RecognizeError> {
     let mut probe_indices: Vec<usize> =
-        select_probe_indices(lines, assignments, layout_regions, MAX_PROBE_LINES)
-            .into_iter()
-            .filter(|&idx| crops[idx].is_some())
-            .collect();
+        select_probe_indices(page.lines, page.assignments, page.regions, MAX_PROBE_LINES);
     let mut batch: DualProbeBatch = run_dual_probe(
         &mut sessions.rec_ko,
         &sessions.dec_ko,
         &mut sessions.rec_cjk,
         &sessions.dec_cjk,
-        crops,
-        &probe_indices,
+        page.image,
+        &page.quads(&probe_indices),
         cancelled,
     )?;
     if !has_native_script_evidence(&batch.samples) {
         let extra: Vec<usize> = select_fallback_probe_indices(
-            lines,
-            assignments,
-            layout_regions,
+            page.lines,
+            page.assignments,
+            page.regions,
             &probe_indices,
             FALLBACK_PROBE_LINES,
-        )
-        .into_iter()
-        .filter(|&idx| crops[idx].is_some())
-        .collect();
+        );
         if !extra.is_empty() {
             let more = run_dual_probe(
                 &mut sessions.rec_ko,
                 &sessions.dec_ko,
                 &mut sessions.rec_cjk,
                 &sessions.dec_cjk,
-                crops,
-                &extra,
+                page.image,
+                &page.quads(&extra),
                 cancelled,
             )?;
             probe_indices.extend(extra);
@@ -185,7 +191,7 @@ pub(crate) fn probe_and_seed(
         LanguageChoice::Detect(hint) => decide_from_probes(&batch.samples, hint),
         LanguageChoice::Forced(code) => forced_decision(code),
     };
-    let mut line_outputs: Vec<Option<RecLineOutput>> = vec![None; lines.len()];
+    let mut line_outputs: Vec<Option<RecLineOutput>> = vec![None; page.lines.len()];
     let chosen = match decision.family {
         RecognizerFamily::Korean => batch.ko,
         RecognizerFamily::CjkLatin => batch.cjk,
@@ -200,29 +206,35 @@ pub(crate) fn probe_and_seed(
     })
 }
 
+/// Reads every readable line the probe did not, with the recognizer it chose.
 pub(crate) fn recognize_remaining(
     sessions: &mut ModelSessions,
     family: RecognizerFamily,
-    crops: &[Option<RgbImage>],
+    page: PageLines<'_>,
     line_outputs: &mut [Option<RecLineOutput>],
     cancelled: &AtomicBool,
 ) -> Result<(), RecognizeError> {
-    let indices: Vec<usize> = crops
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, crop)| (crop.is_some() && line_outputs[idx].is_none()).then_some(idx))
+    let indices: Vec<usize> = (0..page.lines.len())
+        .filter(|&idx| {
+            line_outputs[idx].is_none() && is_readable_line(idx, page.assignments, page.regions)
+        })
         .collect();
-    let imgs: Vec<&RgbImage> = indices
-        .iter()
-        .filter_map(|&idx| crops[idx].as_ref())
-        .collect();
+    let quads = page.quads(&indices);
     let out = match family {
-        RecognizerFamily::Korean => {
-            run_rec_batch(&mut sessions.rec_ko, &sessions.dec_ko, &imgs, cancelled)?
-        }
-        RecognizerFamily::CjkLatin => {
-            run_rec_batch(&mut sessions.rec_cjk, &sessions.dec_cjk, &imgs, cancelled)?
-        }
+        RecognizerFamily::Korean => run_rec_lines(
+            &mut sessions.rec_ko,
+            &sessions.dec_ko,
+            page.image,
+            &quads,
+            cancelled,
+        )?,
+        RecognizerFamily::CjkLatin => run_rec_lines(
+            &mut sessions.rec_cjk,
+            &sessions.dec_cjk,
+            page.image,
+            &quads,
+            cancelled,
+        )?,
     };
     for (idx, output) in indices.into_iter().zip(out) {
         line_outputs[idx] = Some(output);

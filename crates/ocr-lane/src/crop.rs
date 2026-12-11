@@ -22,6 +22,11 @@ pub const REC_BASE_WIDTH: u32 = 320;
 /// Aspect ratio threshold above which a cropped line image is rotated 90° CCW.
 const VERTICAL_CROP_ROTATE_RATIO: f32 = 1.5;
 
+/// The most pixels a line crop keeps across its text, its short side: the recognizer reads
+/// that side at [`REC_INPUT_HEIGHT`], so a taller line is sampled down to it, and one crop
+/// holds at most this many rows of 8,192 columns.
+pub const MAX_CROP_SHORT_SIDE: u32 = 256;
+
 /// Resizes an RGB image to `800x800` and packs it into NCHW RGB float32 in `[0.0, 1.0]`
 /// for `PP-DocLayoutV3_onnx`.
 pub fn prepare_layout_tensor(image: &RgbImage) -> Vec<f32> {
@@ -107,17 +112,50 @@ pub fn prepare_det_tensor(image: &RgbImage, max_side: u32) -> (Vec<f32>, u32, u3
     (tensor, target_w, target_h)
 }
 
-/// Crops a 4-corner text-line quadrilateral `[tl, tr, br, bl]` from `image` into an RGB
-/// buffer, rotating 90° counter-clockwise if `height / width >= 1.5` (matching `RapidOCR`).
-pub fn crop_line_quad(image: &RgbImage, quad: LineQuad) -> RgbImage {
+/// A line crop's size before rotation: the quad's longer top or bottom edge by its longer
+/// left or right edge, scaled down so that its short side is at most
+/// [`MAX_CROP_SHORT_SIDE`].
+fn crop_extent(quad: LineQuad) -> (u32, u32) {
     let [tl, tr, br, bl] = quad.points;
     let top_w = hypot(tr[0] - tl[0], tr[1] - tl[1]);
     let bot_w = hypot(br[0] - bl[0], br[1] - bl[1]);
     let left_h = hypot(bl[0] - tl[0], bl[1] - tl[1]);
     let right_h = hypot(br[0] - tr[0], br[1] - tr[1]);
-
     let crop_w = f32_to_u32_clamped(top_w.max(bot_w).round(), 1, 8192);
     let crop_h = f32_to_u32_clamped(left_h.max(right_h).round(), 1, 8192);
+    let short = crop_w.min(crop_h);
+    if short <= MAX_CROP_SHORT_SIDE {
+        return (crop_w, crop_h);
+    }
+    let scale = u32_to_f32(MAX_CROP_SHORT_SIDE) / u32_to_f32(short);
+    (
+        f32_to_u32_clamped((u32_to_f32(crop_w) * scale).round(), 1, 8192),
+        f32_to_u32_clamped((u32_to_f32(crop_h) * scale).round(), 1, 8192),
+    )
+}
+
+/// Whether a crop of this size is a vertical line, turned to be read across.
+fn is_vertical_crop(crop_w: u32, crop_h: u32) -> bool {
+    u32_to_f32(crop_h) / u32_to_f32(crop_w) >= VERTICAL_CROP_ROTATE_RATIO
+}
+
+/// The size of the image [`crop_line_quad`] makes of `quad`, its rotation included, known
+/// without cropping.
+pub fn crop_size(quad: LineQuad) -> (u32, u32) {
+    let (crop_w, crop_h) = crop_extent(quad);
+    if is_vertical_crop(crop_w, crop_h) {
+        (crop_h, crop_w)
+    } else {
+        (crop_w, crop_h)
+    }
+}
+
+/// Crops a 4-corner text-line quadrilateral `[tl, tr, br, bl]` from `image` into an RGB
+/// buffer of [`crop_size`], rotating 90° counter-clockwise if `height / width >= 1.5`
+/// (matching `RapidOCR`).
+pub fn crop_line_quad(image: &RgbImage, quad: LineQuad) -> RgbImage {
+    let [tl, tr, br, bl] = quad.points;
+    let (crop_w, crop_h) = crop_extent(quad);
     let (src_w, src_h) = image.dimensions();
     let src_buf = image.as_raw();
 
@@ -156,7 +194,7 @@ pub fn crop_line_quad(image: &RgbImage, quad: LineQuad) -> RgbImage {
         }
     }
 
-    if u32_to_f32(crop_h) / u32_to_f32(crop_w) >= VERTICAL_CROP_ROTATE_RATIO {
+    if is_vertical_crop(crop_w, crop_h) {
         rotate_90_ccw(&cropped)
     } else {
         cropped

@@ -6,7 +6,9 @@ use fvoci_ocr_lane::assign::{
     HanjaFlag, LineQuad, RecognizedLine, assemble_regions, assign_lines_to_regions,
     sort_region_lines, split_cross_column_lines,
 };
-use fvoci_ocr_lane::crop::{crop_line_quad, det_target_size, pack_rec_batch};
+use fvoci_ocr_lane::crop::{
+    MAX_CROP_SHORT_SIDE, crop_line_quad, crop_size, det_target_size, pack_rec_batch,
+};
 use fvoci_ocr_lane::ctc::CtcDecoder;
 use fvoci_ocr_lane::dbnet::{DbConfig, extract_line_quads};
 use fvoci_ocr_lane::geometry::{min_area_rect, order_points_clockwise};
@@ -557,5 +559,38 @@ fn the_probe_takes_only_lines_that_are_read() {
     assert!(
         picked.iter().all(|&idx| assignments[idx] == Some(0)),
         "only lines inside a readable region: {picked:?}"
+    );
+}
+
+#[test]
+fn a_line_crop_is_the_size_known_from_its_quad_and_at_most_256_across() {
+    let page = RgbImage::from_pixel(3000, 3000, Rgb([255, 255, 255]));
+    let quads = [
+        ("a line of text", make_quad(100.0, 100.0, 900.0, 140.0)),
+        (
+            "a vertical line, turned",
+            make_quad(100.0, 100.0, 140.0, 900.0),
+        ),
+        ("a page-sized box", make_quad(0.0, 0.0, 2900.0, 2900.0)),
+        ("a tall wide box", make_quad(0.0, 0.0, 2900.0, 800.0)),
+    ];
+    for (what, quad) in quads {
+        let crop = crop_line_quad(&page, quad);
+        assert_eq!(
+            crop.dimensions(),
+            crop_size(quad),
+            "{what}: the size the batches sort by"
+        );
+        assert!(
+            crop.width().min(crop.height()) <= MAX_CROP_SHORT_SIDE,
+            "{what}: {}x{} across at most {MAX_CROP_SHORT_SIDE}",
+            crop.width(),
+            crop.height()
+        );
+    }
+    assert_eq!(
+        crop_size(make_quad(100.0, 100.0, 900.0, 140.0)),
+        (800, 40),
+        "an ordinary line keeps its resolution"
     );
 }

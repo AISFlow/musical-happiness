@@ -13,7 +13,7 @@ use crate::assign::{
     HanjaFlag, LineQuad, RecognizedLine, assemble_regions, assign_lines_to_regions,
     split_cross_column_lines,
 };
-use crate::crop::{DET_MAX_SIDE_LEN, crop_line_quad};
+use crate::crop::DET_MAX_SIDE_LEN;
 use crate::ctc::{CtcDecoder, DEFAULT_TEXT_SCORE};
 use crate::hanja::{HanjaSignals, compute_hanja_signals, should_flag_hanja};
 use crate::language::{ProbeSample, RecognizerFamily, finalize_language};
@@ -22,7 +22,7 @@ use crate::layout::{
     page_orientation, postprocess_layout,
 };
 use crate::onnx_ops::{build_session, check_declared_output, read_decoder, run_det, run_layout};
-use crate::probe::{ProbeRun, is_readable_line, probe_and_seed, recognize_remaining};
+use crate::probe::{PageLines, ProbeRun, probe_and_seed, recognize_remaining};
 use crate::types::{ImageSize, Language, Need, PageResponse, TimingsMs};
 
 /// Failure returned by a [`PageRecognizer`].
@@ -233,27 +233,16 @@ impl OnnxEngine {
         let det_ms = elapsed_ms(t_det);
         check_cancelled(cancelled)?;
 
-        // 3. Crop active (non-vertical, non-skipped-image) lines once.
-        let crops: Vec<Option<RgbImage>> = lines
-            .iter()
-            .enumerate()
-            .map(|(idx, &quad)| {
-                is_readable_line(idx, &assignments, &layout_regions)
-                    .then(|| crop_line_quad(image, quad))
-            })
-            .collect();
-
-        // 4. Dual-model probe + full recognition of remaining lines.
+        // 3. Dual-model probe, then the remaining readable lines (non-vertical, outside
+        //    skipped graphics), each batch cropped only when it is read.
+        let page = PageLines {
+            image,
+            lines: &lines,
+            assignments: &assignments,
+            regions: &layout_regions,
+        };
         let t_probe = Instant::now();
-        let mut probe_run = probe_and_seed(
-            sessions,
-            &lines,
-            &assignments,
-            &layout_regions,
-            &crops,
-            choice,
-            cancelled,
-        )?;
+        let mut probe_run = probe_and_seed(sessions, page, choice, cancelled)?;
         let probe_ms = elapsed_ms(t_probe);
         check_cancelled(cancelled)?;
 
@@ -261,7 +250,7 @@ impl OnnxEngine {
         recognize_remaining(
             sessions,
             probe_run.decision.family,
-            &crops,
+            page,
             &mut probe_run.line_outputs,
             cancelled,
         )?;
