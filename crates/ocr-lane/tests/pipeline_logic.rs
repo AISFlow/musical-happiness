@@ -51,10 +51,11 @@ fn make_rec(text: &str, conf: f32) -> RecLineOutput {
 #[test]
 fn layout_nms_and_reading_order_restores_two_column_order() {
     let raw = vec![
-        // Right column appears earlier in raw output but has reading_order = 2.0.
+        // Right column appears earlier in raw output and scores above the left column (so
+        // NMS keeps it first), but has reading_order = 2.0.
         RawLayoutBox {
             class_id: 22, // text
-            score: 0.90,
+            score: 0.94,
             x1: 520.0,
             y1: 200.0,
             x2: 960.0,

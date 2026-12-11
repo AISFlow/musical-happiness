@@ -63,7 +63,7 @@ pub fn min_area_rect(points: &[[f32; 2]]) -> Option<OrientedRect> {
         return None;
     }
     if hull.len() < 3 {
-        return axis_aligned_fallback(&hull);
+        return Some(segment_rect(&hull));
     }
 
     let mut best: Option<(f32, OrientedRect)> = None;
@@ -144,22 +144,31 @@ pub(crate) fn hypot(dx: f32, dy: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn axis_aligned_fallback(pts: &[[f32; 2]]) -> Option<OrientedRect> {
-    let first = *pts.first()?;
-    let (mut x1, mut y1, mut x2, mut y2) = (first[0], first[1], first[0], first[1]);
-    for pt in &pts[1..] {
-        x1 = x1.min(pt[0]);
-        y1 = y1.min(pt[1]);
-        x2 = x2.max(pt[0]);
-        y2 = y2.max(pt[1]);
+/// The rectangle of a hull of one or two points (collinear input): along the segment
+/// between them, with no width across it; a point has no length either.
+fn segment_rect(hull: &[[f32; 2]]) -> OrientedRect {
+    let (start, end) = match hull {
+        [only] => (*only, *only),
+        [start, end, ..] => (*start, *end),
+        [] => ([0.0, 0.0], [0.0, 0.0]),
+    };
+    let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+    let length = hypot(dx, dy);
+    let axis_u = if length > 0.0 {
+        [dx / length, dy / length]
+    } else {
+        [1.0, 0.0]
+    };
+    OrientedRect {
+        center: [
+            f32::midpoint(start[0], end[0]),
+            f32::midpoint(start[1], end[1]),
+        ],
+        axis_u,
+        axis_v: [-axis_u[1], axis_u[0]],
+        half_u: length * 0.5,
+        half_v: 0.0,
     }
-    Some(OrientedRect {
-        center: [f32::midpoint(x1, x2), f32::midpoint(y1, y2)],
-        axis_u: [1.0, 0.0],
-        axis_v: [0.0, 1.0],
-        half_u: (x2 - x1) * 0.5,
-        half_v: (y2 - y1) * 0.5,
-    })
 }
 
 /// Andrew's monotone chain 2D convex hull.

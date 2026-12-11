@@ -143,18 +143,12 @@ pub fn postprocess_layout(
     score_threshold: f32,
     iou_threshold: f32,
 ) -> Vec<LayoutRegion> {
+    // Each box is clamped to the page before NMS, so one that holds nothing of the page
+    // never suppresses one that does.
     let mut candidates: Vec<RawLayoutBox> = raw
         .iter()
-        .copied()
-        .filter(|item| {
-            item.score >= score_threshold
-                && item.x1.is_finite()
-                && item.y1.is_finite()
-                && item.x2.is_finite()
-                && item.y2.is_finite()
-                && item.x2 > item.x1
-                && item.y2 > item.y1
-        })
+        .filter(|item| item.score >= score_threshold)
+        .filter_map(|&item| clamp_to_page(item, image))
         .collect();
 
     candidates.sort_by(|left, right| {
@@ -303,14 +297,42 @@ fn merge_two_tables(target: &mut LayoutRegion, other: &LayoutRegion) {
     target.reading_order = target.reading_order.min(other.reading_order);
 }
 
+/// Sorts by the model's reading order, regions without a finite one last; ties, and the
+/// regions without one, go top to bottom, then left to right.
 fn sort_by_reading_order(regions: &mut [LayoutRegion]) {
     regions.sort_by(|left, right| {
-        left.reading_order
-            .partial_cmp(&right.reading_order)
-            .unwrap_or(Ordering::Equal)
+        let unordered = |region: &LayoutRegion| !region.reading_order.is_finite();
+        unordered(left)
+            .cmp(&unordered(right))
+            .then_with(|| {
+                if unordered(left) {
+                    Ordering::Equal
+                } else {
+                    left.reading_order.total_cmp(&right.reading_order)
+                }
+            })
             .then_with(|| left.bbox.y1().cmp(&right.bbox.y1()))
             .then_with(|| left.bbox.x1().cmp(&right.bbox.x1()))
     });
+}
+
+/// `item` with its corners clamped to the page, or `None` when no area of it is on the
+/// page (or a corner is not a number).
+fn clamp_to_page(item: RawLayoutBox, image: ImageSize) -> Option<RawLayoutBox> {
+    let corners = [item.x1, item.y1, item.x2, item.y2];
+    if !corners.iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let width = u32_to_f32(image.width);
+    let height = u32_to_f32(image.height);
+    let clamped = RawLayoutBox {
+        x1: item.x1.clamp(0.0, width),
+        y1: item.y1.clamp(0.0, height),
+        x2: item.x2.clamp(0.0, width),
+        y2: item.y2.clamp(0.0, height),
+        ..item
+    };
+    (clamped.x2 > clamped.x1 && clamped.y2 > clamped.y1).then_some(clamped)
 }
 
 fn to_layout_region(item: RawLayoutBox, image: ImageSize) -> Option<LayoutRegion> {

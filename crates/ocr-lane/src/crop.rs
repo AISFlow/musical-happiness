@@ -27,6 +27,9 @@ const VERTICAL_CROP_ROTATE_RATIO: f32 = 1.5;
 /// holds at most this many rows of 8,192 columns.
 pub const MAX_CROP_SHORT_SIDE: u32 = 256;
 
+/// The longest a line crop may be, along the line.
+pub const MAX_CROP_LONG_SIDE: u32 = 8192;
+
 /// Resizes an RGB image to `800x800` and packs it into NCHW RGB float32 in `[0.0, 1.0]`
 /// for `PP-DocLayoutV3_onnx`.
 pub fn prepare_layout_tensor(image: &RgbImage) -> Vec<f32> {
@@ -54,8 +57,10 @@ pub fn prepare_layout_tensor(image: &RgbImage) -> Vec<f32> {
 }
 
 /// Computes the multiple-of-32 dimensions used by `DBNet` detection preprocessing: the
-/// long side at most `max_side`, the short side at least [`DET_MIN_SIDE_LEN`] where the
-/// maximum allows it, and the page's aspect kept (each side rounded to 32).
+/// long side scaled to at most `max_side`, the short side to at least [`DET_MIN_SIDE_LEN`]
+/// where the maximum allows it, and the page's aspect kept. Each side is then rounded to
+/// the nearest multiple of 32, as `RapidOCR` does, so a side may pass `max_side` by up to
+/// 16 pixels (2000 gives 2016).
 pub fn det_target_size(src_w: u32, src_h: u32, max_side: u32) -> (u32, u32) {
     let mut w = u32_to_f32(src_w);
     let mut h = u32_to_f32(src_h);
@@ -113,25 +118,22 @@ pub fn prepare_det_tensor(image: &RgbImage, max_side: u32) -> (Vec<f32>, u32, u3
 }
 
 /// A line crop's size before rotation: the quad's longer top or bottom edge by its longer
-/// left or right edge, scaled down so that its short side is at most
-/// [`MAX_CROP_SHORT_SIDE`].
+/// left or right edge, scaled down by one factor, so that it keeps its aspect, until its
+/// short side is at most [`MAX_CROP_SHORT_SIDE`] and its long side at most
+/// [`MAX_CROP_LONG_SIDE`].
 fn crop_extent(quad: LineQuad) -> (u32, u32) {
     let [tl, tr, br, bl] = quad.points;
     let top_w = hypot(tr[0] - tl[0], tr[1] - tl[1]);
     let bot_w = hypot(br[0] - bl[0], br[1] - bl[1]);
     let left_h = hypot(bl[0] - tl[0], bl[1] - tl[1]);
     let right_h = hypot(br[0] - tr[0], br[1] - tr[1]);
-    let crop_w = f32_to_u32_clamped(top_w.max(bot_w).round(), 1, 8192);
-    let crop_h = f32_to_u32_clamped(left_h.max(right_h).round(), 1, 8192);
-    let short = crop_w.min(crop_h);
-    if short <= MAX_CROP_SHORT_SIDE {
-        return (crop_w, crop_h);
-    }
-    let scale = u32_to_f32(MAX_CROP_SHORT_SIDE) / u32_to_f32(short);
-    (
-        f32_to_u32_clamped((u32_to_f32(crop_w) * scale).round(), 1, 8192),
-        f32_to_u32_clamped((u32_to_f32(crop_h) * scale).round(), 1, 8192),
-    )
+    let crop_w = top_w.max(bot_w).round().max(1.0);
+    let crop_h = left_h.max(right_h).round().max(1.0);
+    let scale = (u32_to_f32(MAX_CROP_SHORT_SIDE) / crop_w.min(crop_h))
+        .min(u32_to_f32(MAX_CROP_LONG_SIDE) / crop_w.max(crop_h))
+        .min(1.0);
+    let side = |length: f32| f32_to_u32_clamped((length * scale).round(), 1, MAX_CROP_LONG_SIDE);
+    (side(crop_w), side(crop_h))
 }
 
 /// Whether a crop of this size is a vertical line, turned to be read across.

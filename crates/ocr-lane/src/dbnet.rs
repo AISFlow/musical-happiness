@@ -67,11 +67,14 @@ pub fn extract_line_quads(
     original: ImageSize,
     config: DbConfig,
 ) -> Vec<LineQuad> {
-    if map_w == 0 || map_h == 0 || prob_map.len() < map_w * map_h {
+    let Some(pixels) = map_w.checked_mul(map_h) else {
+        return Vec::new();
+    };
+    if pixels == 0 || prob_map.len() < pixels || config.max_candidates == 0 {
         return Vec::new();
     }
 
-    let mut mask = vec![0_u8; map_w * map_h];
+    let mut mask = vec![0_u8; pixels];
     for (dst, &prob) in mask.iter_mut().zip(prob_map.iter()) {
         *dst = u8::from(prob > config.thresh);
     }
@@ -97,7 +100,8 @@ pub fn extract_line_quads(
         }
         let corners = rect.corners_clockwise();
         let score = box_score_fast(prob_map, map_w, map_h, corners);
-        if score < config.box_thresh {
+        // A box whose mean is not a number (a NaN in the map) meets no threshold.
+        if !score.is_finite() || score < config.box_thresh {
             continue;
         }
         let expanded = rect.unclip(config.unclip_ratio);

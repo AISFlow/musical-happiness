@@ -88,8 +88,8 @@ pub struct RecognizedLine {
     pub region_index: Option<usize>,
 }
 
-/// Splits any detected line box that spans across two horizontally separated layout regions
-/// (such as a two-column gutter bridged by whole-page `DBNet`).
+/// Splits any detected line box that spans horizontally separated layout regions (such as
+/// a column gutter bridged by whole-page `DBNet`) at every gutter it crosses.
 pub fn split_cross_column_lines(lines: &[LineQuad], regions: &[LayoutRegion]) -> Vec<LineQuad> {
     let readable: Vec<&LayoutRegion> = regions
         .iter()
@@ -98,17 +98,18 @@ pub fn split_cross_column_lines(lines: &[LineQuad], regions: &[LayoutRegion]) ->
 
     let mut out = Vec::with_capacity(lines.len());
     for &line in lines {
-        if let Some((left_half, right_half)) = try_split_line(line, &readable) {
-            out.push(left_half);
-            out.push(right_half);
-        } else {
-            out.push(line);
+        match split_at_gutters(line, &readable) {
+            Some(pieces) => out.extend(pieces),
+            None => out.push(line),
         }
     }
     out
 }
 
-fn try_split_line(line: LineQuad, regions: &[&LayoutRegion]) -> Option<(LineQuad, LineQuad)> {
+/// The pieces of `line` between the gutters of the regions it crosses, left to right, or
+/// `None` when it crosses no gutter. A cut leaves both of its sides at least
+/// [`MIN_SPLIT_HALF_WIDTH_PX`] wide.
+fn split_at_gutters(line: LineQuad, regions: &[&LayoutRegion]) -> Option<Vec<LineQuad>> {
     let [lx1, ly1, lx2, ly2] = line.aabb();
     let cy = f32::midpoint(ly1, ly2);
     let line_h = (ly2 - ly1).max(1.0);
@@ -132,27 +133,38 @@ fn try_split_line(line: LineQuad, regions: &[&LayoutRegion]) -> Option<(LineQuad
     }
     overlapping.sort_by_key(|bbox| bbox.x1());
 
+    let mut edges = vec![lx1];
     for pair in overlapping.windows(2) {
         let left = pair[0];
         let right = pair[1];
         // Require the two regions to be horizontally disjoint (a genuine column gutter).
         if left.x2() <= right.x1() + 4 {
             let split_x = f32::midpoint(u32_to_f32(left.x2()), u32_to_f32(right.x1()));
-            if split_x - lx1 >= MIN_SPLIT_HALF_WIDTH_PX && lx2 - split_x >= MIN_SPLIT_HALF_WIDTH_PX
+            let piece_start = edges[edges.len() - 1];
+            if split_x - piece_start >= MIN_SPLIT_HALF_WIDTH_PX
+                && lx2 - split_x >= MIN_SPLIT_HALF_WIDTH_PX
             {
-                let left_quad = LineQuad {
-                    points: [[lx1, ly1], [split_x, ly1], [split_x, ly2], [lx1, ly2]],
-                    det_score: line.det_score,
-                };
-                let right_quad = LineQuad {
-                    points: [[split_x, ly1], [lx2, ly1], [lx2, ly2], [split_x, ly2]],
-                    det_score: line.det_score,
-                };
-                return Some((left_quad, right_quad));
+                edges.push(split_x);
             }
         }
     }
-    None
+    if edges.len() < 2 {
+        return None;
+    }
+    edges.push(lx2);
+    let pieces = edges
+        .windows(2)
+        .map(|span| LineQuad {
+            points: [
+                [span[0], ly1],
+                [span[1], ly1],
+                [span[1], ly2],
+                [span[0], ly2],
+            ],
+            det_score: line.det_score,
+        })
+        .collect();
+    Some(pieces)
 }
 
 /// Assigns each detected line to the best matching non-skipped layout region index.
