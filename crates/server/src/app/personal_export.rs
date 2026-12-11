@@ -171,9 +171,7 @@ impl App {
         };
         let taken = self.personal_exports().take(&session.user_id, kind)?;
         let run = Run::start(self, session);
-        let written = run
-            .bounded(Box::pin(self.write_personal_archive(&run, part)))
-            .await;
+        let written = self.run_personal_export(&run, part).await;
         // A run given up at its time held one of the server's export slots all that
         // time: it stays counted, or one member could hold a slot without end.
         if let Err(error) = &written
@@ -184,13 +182,40 @@ impl App {
         Ok((written?, slot))
     }
 
-    /// Writes the archive of [`App::export_my_personal_data`] for the run `run`: whole,
-    /// or the part of the workspace `part`.
-    async fn write_personal_archive(
+    /// The archive of the run `run` in a new file. A run that fails or is given up at its
+    /// time has removed what it wrote before it answers.
+    async fn run_personal_export(
         &self,
         run: &Run<'_>,
         part: Option<&str>,
     ) -> Result<ExportedArchive, AppError> {
+        let path = self.new_export_file("zip").await?;
+        // Made before the bound: a creation it cut off would make the file after it was
+        // removed.
+        let written = match ArchiveWriter::create(path.path()).await {
+            Ok(writer) => {
+                let work = self.write_personal_archive(run, part, writer);
+                run.bounded(Box::pin(work)).await
+            }
+            Err(error) => Err(error),
+        };
+        match written {
+            Ok(()) => ExportedArchive::open(path).await,
+            Err(error) => {
+                path.remove().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Writes the archive of [`App::export_my_personal_data`] for the run `run` with
+    /// `writer`: whole, or the part of the workspace `part`.
+    async fn write_personal_archive(
+        &self,
+        run: &Run<'_>,
+        part: Option<&str>,
+        mut writer: ArchiveWriter,
+    ) -> Result<(), AppError> {
         let exported_at = now_millis();
         let mut workspaces = self.workspaces_let_in(Asker::from(run.session())).await?;
         if let Some(workspace_id) = part {
@@ -200,9 +225,6 @@ impl App {
             }
         }
         let package = self.my_personal_data(run.user_id()).await?;
-        let path = self.new_export_file("zip").await?;
-        let mut writer = ArchiveWriter::create(path.path()).await?;
-
         writer.start_entry("profile/personal-data.json").await?;
         writer.write(&to_pretty_json(&package, "profile")?).await?;
 
@@ -233,8 +255,7 @@ impl App {
         writer
             .write(&counts.manifest(exported_at, run.user_id(), part)?)
             .await?;
-        writer.finish().await?;
-        ExportedArchive::open(path).await
+        writer.finish().await
     }
 
     async fn export_workspace_for_user(
