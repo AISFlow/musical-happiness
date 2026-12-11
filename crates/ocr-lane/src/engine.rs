@@ -16,7 +16,7 @@ use crate::assign::{
 use crate::crop::{DET_MAX_SIDE_LEN, crop_line_quad};
 use crate::ctc::{CtcDecoder, DEFAULT_TEXT_SCORE};
 use crate::hanja::{HanjaSignals, compute_hanja_signals, should_flag_hanja};
-use crate::language::{RecognizerFamily, finalize_language};
+use crate::language::{ProbeSample, RecognizerFamily, finalize_language};
 use crate::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation,
     page_orientation, postprocess_layout,
@@ -96,6 +96,16 @@ impl Default for EngineConfig {
     }
 }
 
+/// How [`OnnxEngine`] chooses a page's language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LanguageChoice {
+    /// The lane decides from the page; a hint, when given, is only a prior.
+    Detect(Option<Language>),
+    /// The given language is used as is: the oracle that offline evaluation measures
+    /// detection against. The HTTP API never forces a language.
+    Forced(Language),
+}
+
 /// Detailed diagnostics returned alongside [`PageResponse`] for offline corpus auditing.
 #[derive(Debug, Clone)]
 pub struct DetailedPageResult {
@@ -103,6 +113,8 @@ pub struct DetailedPageResult {
     pub response: PageResponse,
     /// Korean+Hanja signals computed when the page was recognized as Korean.
     pub hanja_signals: Option<HanjaSignals>,
+    /// Both recognizers' outputs on the probe lines, as the language choice read them.
+    pub probe_samples: Vec<ProbeSample>,
 }
 
 /// The four ONNX Runtime sessions and the two recognizers' dictionaries, used one page at a time.
@@ -181,7 +193,7 @@ impl OnnxEngine {
     pub fn recognize_page_detailed(
         &self,
         image: &RgbImage,
-        hint: Option<Language>,
+        choice: LanguageChoice,
         cancelled: &AtomicBool,
     ) -> Result<DetailedPageResult, RecognizeError> {
         let total_start = Instant::now();
@@ -235,7 +247,7 @@ impl OnnxEngine {
             &assignments,
             &layout_regions,
             &crops,
-            hint,
+            choice,
             cancelled,
         )?;
         let probe_ms = elapsed_ms(t_probe);
@@ -267,8 +279,8 @@ impl OnnxEngine {
             orientation,
             &lines,
             &assignments,
-            &probe_run,
-            hint,
+            probe_run,
+            choice,
             timings,
         ))
     }
@@ -281,7 +293,7 @@ impl PageRecognizer for OnnxEngine {
         hint: Option<Language>,
         cancelled: &AtomicBool,
     ) -> Result<PageResponse, RecognizeError> {
-        self.recognize_page_detailed(image, hint, cancelled)
+        self.recognize_page_detailed(image, LanguageChoice::Detect(hint), cancelled)
             .map(|detailed| detailed.response)
     }
 }
@@ -296,8 +308,8 @@ fn build_detailed_result(
     orientation: PageOrientation,
     lines: &[LineQuad],
     assignments: &[Option<usize>],
-    probe_run: &ProbeRun,
-    hint: Option<Language>,
+    probe_run: ProbeRun,
+    choice: LanguageChoice,
     timings: TimingsMs,
 ) -> DetailedPageResult {
     let hanja_signals = (probe_run.decision.family == RecognizerFamily::Korean).then(|| {
@@ -333,20 +345,34 @@ fn build_detailed_result(
         })
         .collect();
 
-    let (regions, page_text) = assemble_regions(
+    let (mut regions, page_text) = assemble_regions(
         layout_regions,
         &recognized,
         (size.width, size.height),
         hanja_flag,
     );
-    let language = finalize_language(&probe_run.decision, &page_text, orientation, hint);
+    let language = match choice {
+        LanguageChoice::Detect(hint) => {
+            finalize_language(&probe_run.decision, &page_text, orientation, hint)
+        }
+        LanguageChoice::Forced(_) => probe_run.decision.guess.clone(),
+    };
 
     let mut page_needs = Vec::new();
     if orientation == PageOrientation::MostlyVertical {
         page_needs.push(Need::Vertical);
     }
-    if hanja_flag == HanjaFlag::Flagged && language.code == Language::Ko {
-        page_needs.push(Need::Hanja);
+    if hanja_flag == HanjaFlag::Flagged {
+        if language.code == Language::Ko {
+            page_needs.push(Need::Hanja);
+        } else {
+            // A page whose text turned out not to be Korean is no Korean-with-Hanja page.
+            for region in &mut regions {
+                if region.needs == Some(Need::Hanja) {
+                    region.needs = None;
+                }
+            }
+        }
     }
 
     DetailedPageResult {
@@ -359,6 +385,7 @@ fn build_detailed_result(
             timings_ms: timings,
         },
         hanja_signals,
+        probe_samples: probe_run.samples,
     }
 }
 

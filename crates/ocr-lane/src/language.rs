@@ -1,5 +1,6 @@
 //! Per-page language selection (with hint as a soft prior) and Korean+Hanja flagging.
 
+use crate::ctc::DEFAULT_TEXT_SCORE;
 use crate::layout::PageOrientation;
 use crate::types::{Language, LanguageGuess, LanguageSource};
 
@@ -8,6 +9,11 @@ const HINT_CONFIDENCE_PRIOR: f32 = 0.03;
 
 /// Minimum weighted native-script characters required for a confident visual decision.
 const MIN_NATIVE_CHARS_FOR_DECISION: usize = 3;
+
+/// Least confidence at which a recognized character is evidence of its script: the score
+/// under which a whole line is dropped as unread. Glyphs a recognizer guessed below it (a
+/// rotated or garbled line read as a few Hanzi) leave the page to the hint.
+const MIN_EVIDENCE_CHAR_CONF: f32 = DEFAULT_TEXT_SCORE;
 
 /// Minimum Kana count or Kana fraction of CJK+Kana text to classify a CJK page as Japanese.
 const MIN_KANA_COUNT: usize = 3;
@@ -91,23 +97,45 @@ impl ScriptCounts {
     }
 }
 
-/// Returns true if the probe samples contain enough native-script (Hangul/Kana/Han)
-/// characters to decide script visually without a fallback pass.
+/// Returns true if the probe samples contain enough confidently read native-script
+/// (Hangul/Kana/Han) characters to decide script visually without a fallback pass.
 pub fn has_native_script_evidence(samples: &[ProbeSample]) -> bool {
-    let mut ko_native = 0_usize;
-    let mut cjk_native = 0_usize;
-    for sample in samples {
-        ko_native += ScriptCounts::from_text(&sample.ko.text).hangul;
-        cjk_native += ScriptCounts::from_text(&sample.cjk.text).cjk_total();
+    let (ko_evidence, cjk_evidence) = native_evidence(samples);
+    ko_evidence.max(cjk_evidence) >= MIN_NATIVE_CHARS_FOR_DECISION
+}
+
+/// Confidently read Hangul from `PP-OCRv5` Korean and Kana/Han from `PP-OCRv6` small.
+fn native_evidence(samples: &[ProbeSample]) -> (usize, usize) {
+    samples.iter().fold((0, 0), |(ko, cjk), sample| {
+        (
+            ko + confident_count(&sample.ko, is_hangul),
+            cjk + confident_count(&sample.cjk, |ch| is_kana(ch) || is_han(ch)),
+        )
+    })
+}
+
+/// Counts the characters of `line` that `pred` accepts and that were read with at least
+/// [`MIN_EVIDENCE_CHAR_CONF`].
+fn confident_count(line: &RecLineOutput, pred: impl Fn(char) -> bool) -> usize {
+    if line.char_confs.is_empty() {
+        if line.mean_conf < MIN_EVIDENCE_CHAR_CONF {
+            return 0;
+        }
+        return line.text.chars().filter(|&ch| pred(ch)).count();
     }
-    ko_native.max(cjk_native) >= MIN_NATIVE_CHARS_FOR_DECISION
+    line.text
+        .chars()
+        .zip(&line.char_confs)
+        .filter(|&(ch, &conf)| conf >= MIN_EVIDENCE_CHAR_CONF && pred(ch))
+        .count()
 }
 
 /// Decides whether to recognize the page with `PP-OCRv5` Korean or `PP-OCRv6` small from
 /// paired probe samples and an optional soft hint.
 ///
-/// The hint is NEVER trusted blindly: it contributes only a tiny confidence tie-break
-/// (`HINT_CONFIDENCE_PRIOR`) or breaks ties when probe lines contain only Latin/digits.
+/// The hint is never trusted blindly: it adds only a small confidence prior
+/// (`HINT_CONFIDENCE_PRIOR`), and decides alone only when the probe lines hold fewer than
+/// three confidently read native-script characters (Latin, digits, or an unreadable page).
 pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> ProbeDecision {
     let mut ko_weighted_conf = 0.0_f32;
     let mut ko_native_chars = 0_usize;
@@ -153,7 +181,8 @@ pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> Pr
         0.0
     };
 
-    if ko_native_chars.max(cjk_native_chars) < MIN_NATIVE_CHARS_FOR_DECISION {
+    let (ko_evidence, cjk_evidence) = native_evidence(samples);
+    if ko_evidence.max(cjk_evidence) < MIN_NATIVE_CHARS_FOR_DECISION {
         return decide_when_script_ambiguous(hint, total_kana, total_han);
     }
 
@@ -171,11 +200,11 @@ pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> Pr
     };
     let score_delta = (ko_mean - cjk_mean) * 0.5 + pair_margin * 0.5 + hint_delta;
 
-    // Also guard against a single noisy hallucination when one side has 3x more native chars
-    // at high confidence.
-    let pick_ko = if ko_native_chars >= MIN_NATIVE_CHARS_FOR_DECISION && cjk_native_chars == 0 {
+    // Confident native script on one side and none on the other decides outright; otherwise
+    // the confidence margin, with the hint's prior, does.
+    let pick_ko = if ko_evidence >= MIN_NATIVE_CHARS_FOR_DECISION && cjk_evidence == 0 {
         true
-    } else if cjk_native_chars >= MIN_NATIVE_CHARS_FOR_DECISION && ko_native_chars == 0 {
+    } else if cjk_evidence >= MIN_NATIVE_CHARS_FOR_DECISION && ko_evidence == 0 {
         false
     } else {
         score_delta >= 0.0
@@ -202,6 +231,23 @@ pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> Pr
                 source: LanguageSource::Detected,
             },
         }
+    }
+}
+
+/// The decision for a language given by the caller and used as is (offline evaluation's
+/// oracle).
+pub const fn forced_decision(code: Language) -> ProbeDecision {
+    let family = match code {
+        Language::Ko => RecognizerFamily::Korean,
+        Language::Ja | Language::Zh | Language::Latin => RecognizerFamily::CjkLatin,
+    };
+    ProbeDecision {
+        family,
+        guess: LanguageGuess {
+            code,
+            confidence: 1.0,
+            source: LanguageSource::Forced,
+        },
     }
 }
 

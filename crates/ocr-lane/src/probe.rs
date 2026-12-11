@@ -6,14 +6,13 @@ use std::sync::atomic::AtomicBool;
 use image::RgbImage;
 
 use crate::assign::LineQuad;
-use crate::engine::{ModelSessions, RecognizeError};
+use crate::engine::{LanguageChoice, ModelSessions, RecognizeError};
 use crate::language::{
     ProbeDecision, ProbeSample, RecLineOutput, RecognizerFamily, decide_from_probes,
-    has_native_script_evidence,
+    forced_decision, has_native_script_evidence,
 };
 use crate::layout::LayoutRegion;
 use crate::onnx_ops::{DualProbeBatch, run_dual_probe, run_rec_batch};
-use crate::types::Language;
 
 /// Number of lines probed in pass 1 with both recognizers (1 single ONNX batch of 6).
 pub const MAX_PROBE_LINES: usize = 6;
@@ -128,7 +127,7 @@ pub(crate) fn probe_and_seed(
     assignments: &[Option<usize>],
     layout_regions: &[LayoutRegion],
     crops: &[Option<RgbImage>],
-    hint: Option<Language>,
+    choice: LanguageChoice,
     cancelled: &AtomicBool,
 ) -> Result<ProbeRun, RecognizeError> {
     let mut probe_indices: Vec<usize> =
@@ -172,7 +171,10 @@ pub(crate) fn probe_and_seed(
             batch.samples.extend(more.samples);
         }
     }
-    let decision = decide_from_probes(&batch.samples, hint);
+    let decision = match choice {
+        LanguageChoice::Detect(hint) => decide_from_probes(&batch.samples, hint),
+        LanguageChoice::Forced(code) => forced_decision(code),
+    };
     let mut line_outputs: Vec<Option<RecLineOutput>> = vec![None; lines.len()];
     let chosen = match decision.family {
         RecognizerFamily::Korean => batch.ko,

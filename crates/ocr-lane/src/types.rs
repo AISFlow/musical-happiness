@@ -66,6 +66,9 @@ pub enum LanguageSource {
     HintTiebreak,
     /// No text or script evidence was found and no hint was provided.
     Default,
+    /// Given by the caller and used as is: offline evaluation's oracle. The HTTP API never
+    /// forces a language, so a lane's answer never carries it.
+    Forced,
 }
 
 /// Page-level language classification returned by the lane.

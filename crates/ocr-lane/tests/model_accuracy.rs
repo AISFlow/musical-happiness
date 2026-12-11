@@ -4,6 +4,10 @@
 //! ```sh
 //! CARGO_BUILD_JOBS=3 cargo test --release -p fvoci-ocr-lane --test model_accuracy -- --ignored --nocapture --test-threads=1
 //! ```
+//!
+//! `OCR_EVAL_MODES` (comma-separated `withheld`, `oracle`, `hinted`, `wrong_hint`; all by default)
+//! picks the corpus modes, so each can run in its own process; `OCR_EVAL_FILTER` keeps only
+//! the pages whose id contains it.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -14,8 +18,12 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use fvoci_ocr_lane::engine::{EngineConfig, ModelPaths, OnnxEngine, PageRecognizer as _};
+use fvoci_ocr_lane::engine::{
+    EngineConfig, LanguageChoice, ModelPaths, OnnxEngine, PageRecognizer as _,
+};
+use fvoci_ocr_lane::hanja::HanjaSignals;
 use fvoci_ocr_lane::image_guard::{ImageLimits, decode_rgb};
+use fvoci_ocr_lane::language::{ProbeSample, RecLineOutput};
 use fvoci_ocr_lane::types::{Language, Need, PageResponse};
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +48,68 @@ struct PredictionRow {
     regions: usize,
 }
 
+/// One recognizer's output on a probe line, as recorded for the CI tests.
+#[derive(Debug, Serialize)]
+struct RecordedLine {
+    text: String,
+    mean_conf: f32,
+    char_confs: Vec<f32>,
+}
+
+impl From<&RecLineOutput> for RecordedLine {
+    fn from(line: &RecLineOutput) -> Self {
+        Self {
+            text: line.text.clone(),
+            mean_conf: line.mean_conf,
+            char_confs: line.char_confs.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct RecordedSample {
+    ko: RecordedLine,
+    cjk: RecordedLine,
+}
+
+#[derive(Debug, Serialize)]
+struct RecordedSignals {
+    prose_lines: usize,
+    low_conf_line_ratio: f32,
+    mean_prose_conf: f32,
+    char_density: f32,
+    dropped_line_ratio: f32,
+    probe_confident_han: usize,
+    probe_han_ratio: f32,
+}
+
+impl From<HanjaSignals> for RecordedSignals {
+    fn from(sig: HanjaSignals) -> Self {
+        Self {
+            prose_lines: sig.prose_lines,
+            low_conf_line_ratio: sig.low_conf_line_ratio,
+            mean_prose_conf: sig.mean_prose_conf,
+            char_density: sig.char_density,
+            dropped_line_ratio: sig.dropped_line_ratio,
+            probe_confident_han: sig.probe_confident_han,
+            probe_han_ratio: sig.probe_han_ratio,
+        }
+    }
+}
+
+/// What the language choice and the Hanja flag read on one page, for the CI tests.
+#[derive(Debug, Serialize)]
+struct ProbeRecord {
+    id: String,
+    lang: String,
+    kinds: Vec<String>,
+    detected_lang: String,
+    page_needs: Vec<Need>,
+    page_text_chars: usize,
+    samples: Vec<RecordedSample>,
+    hanja_signals: Option<RecordedSignals>,
+}
+
 #[derive(Debug, Serialize)]
 struct ProseRow {
     id: String,
@@ -60,11 +130,43 @@ struct CorpusStats {
     total_s: f64,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HintMode {
+    /// No hint: the lane decides alone.
     Withheld,
+    /// The manifest's language, forced: the bake-off's setting.
     Oracle,
+    /// The manifest's language as a hint: what the server sends when it knows the language.
+    Hinted,
+    /// A wrong hint, which strong evidence must overrule.
     WrongHint,
+}
+
+impl HintMode {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Withheld => "withheld",
+            Self::Oracle => "oracle",
+            Self::Hinted => "hinted",
+            Self::WrongHint => "wrong_hint",
+        }
+    }
+}
+
+fn selected_modes() -> Vec<HintMode> {
+    let all = [
+        HintMode::Withheld,
+        HintMode::Oracle,
+        HintMode::Hinted,
+        HintMode::WrongHint,
+    ];
+    match std::env::var("OCR_EVAL_MODES") {
+        Ok(list) => all
+            .into_iter()
+            .filter(|mode| list.split(',').any(|name| name.trim() == mode.name()))
+            .collect(),
+        Err(_) => all.to_vec(),
+    }
 }
 
 fn lane_root() -> PathBuf {
@@ -73,27 +175,19 @@ fn lane_root() -> PathBuf {
         .join("target/ocr-lane")
 }
 
+/// Loads the models the image pins (`models/canonical/` holds them under the image's names).
 fn load_engine() -> OnnxEngine {
     let root = lane_root();
-    let ort_lib = root.join("ort/libonnxruntime.so");
-    let models_dir = root.join("models/canonical");
-    let det_choice = std::env::var("OCR_EVAL_DET").unwrap_or_else(|_| "v5".to_owned());
-    let det_file = if det_choice == "v6" {
-        "det-v6.onnx"
-    } else {
-        "det-v5.onnx"
-    };
-    let models = ModelPaths {
-        layout: models_dir.join("pp-doclayoutv3.onnx"),
-        det: models_dir.join(det_file),
-        rec_ko: models_dir.join("rec-ko.onnx"),
-        rec_cjk: models_dir.join("rec-cjk.onnx"),
-    };
     let config = EngineConfig {
         intra_threads: 3,
         ..EngineConfig::default()
     };
-    OnnxEngine::load(&ort_lib, &models, config).expect("ONNX models load cleanly")
+    OnnxEngine::load(
+        root.join("ort/libonnxruntime.so"),
+        &ModelPaths::in_dir(root.join("models/canonical")),
+        config,
+    )
+    .expect("ONNX models load cleanly")
 }
 
 fn read_manifest(path: &Path) -> Vec<ManifestEntry> {
@@ -107,14 +201,15 @@ fn read_manifest(path: &Path) -> Vec<ManifestEntry> {
         .collect()
 }
 
-fn hint_for_mode(true_lang: Language, mode: HintMode) -> Option<Language> {
+fn choice_for_mode(true_lang: Language, mode: HintMode) -> LanguageChoice {
     match mode {
-        HintMode::Withheld => None,
-        HintMode::Oracle => Some(true_lang),
-        HintMode::WrongHint => Some(match true_lang {
+        HintMode::Withheld => LanguageChoice::Detect(None),
+        HintMode::Oracle => LanguageChoice::Forced(true_lang),
+        HintMode::Hinted => LanguageChoice::Detect(Some(true_lang)),
+        HintMode::WrongHint => LanguageChoice::Detect(Some(match true_lang {
             Language::Ko => Language::Ja,
             Language::Ja | Language::Zh | Language::Latin => Language::Ko,
-        }),
+        })),
     }
 }
 
@@ -164,27 +259,40 @@ fn run_corpus_mode(
     engine: &OnnxEngine,
     manifest: &[ManifestEntry],
     mode: HintMode,
-    out_path: &Path,
-    prose_ko_path: Option<&Path>,
+    results: &Path,
 ) {
     let cancel = AtomicBool::new(false);
-    let mut writer = BufWriter::new(File::create(out_path).expect("create output jsonl"));
+    let name = mode.name();
+    let create =
+        |file: String| BufWriter::new(File::create(results.join(file)).expect("create jsonl"));
+    let mut writer = create(format!("lane_{name}.jsonl"));
     let mut prose_writer =
-        prose_ko_path.map(|path| BufWriter::new(File::create(path).expect("create prose jsonl")));
+        (mode == HintMode::Withheld).then(|| create(format!("lane_{name}_prose_ko.jsonl")));
+    let mut probe_writer =
+        (mode == HintMode::Withheld).then(|| create(format!("lane_{name}_probes.jsonl")));
     let mut stats = CorpusStats::default();
 
     for (idx, entry) in manifest.iter().enumerate() {
         let bytes = fs::read(&entry.image).expect("corpus image reads");
         let rgb = decode_rgb(&bytes, ImageLimits::default()).expect("corpus image decodes");
         let true_lang: Language = entry.lang.parse().expect("valid manifest language");
-        let hint = hint_for_mode(true_lang, mode);
+        let choice = choice_for_mode(true_lang, mode);
 
         let start = Instant::now();
         let detailed = engine
-            .recognize_page_detailed(&rgb, hint, &cancel)
+            .recognize_page_detailed(&rgb, choice, &cancel)
             .expect("page recognition succeeds");
         let elapsed = start.elapsed().as_secs_f64();
         stats.total_s += elapsed;
+        if let Some(pw) = probe_writer.as_mut() {
+            write_probe_record(
+                pw,
+                entry,
+                &detailed.response,
+                &detailed.probe_samples,
+                detailed.hanja_signals,
+            );
+        }
         let resp = detailed.response;
         verify_vertical_suppression(&entry.id, &resp);
 
@@ -214,10 +322,37 @@ fn run_corpus_mode(
     }
 
     writer.flush().expect("flush output");
-    if let Some(mut pw) = prose_writer {
-        pw.flush().expect("flush prose output");
+    for mut extra in [prose_writer, probe_writer].into_iter().flatten() {
+        extra.flush().expect("flush output");
     }
     print_summary(mode, &stats);
+}
+
+fn write_probe_record(
+    writer: &mut BufWriter<File>,
+    entry: &ManifestEntry,
+    resp: &PageResponse,
+    samples: &[ProbeSample],
+    signals: Option<HanjaSignals>,
+) {
+    let record = ProbeRecord {
+        id: entry.id.clone(),
+        lang: entry.lang.clone(),
+        kinds: entry.kinds.clone(),
+        detected_lang: resp.language.code.as_code().to_owned(),
+        page_needs: resp.page_needs.clone(),
+        page_text_chars: resp.text.chars().count(),
+        samples: samples
+            .iter()
+            .map(|sample| RecordedSample {
+                ko: RecordedLine::from(&sample.ko),
+                cjk: RecordedLine::from(&sample.cjk),
+            })
+            .collect(),
+        hanja_signals: signals.map(RecordedSignals::from),
+    };
+    serde_json::to_writer(&mut *writer, &record).expect("write probe record");
+    writeln!(writer).expect("write newline");
 }
 
 fn record_hanja_audit(
@@ -326,35 +461,19 @@ fn print_summary(mode: HintMode, stats: &CorpusStats) {
 
 #[test]
 #[ignore = "requires ONNX models and corpus in target/ocr-lane/"]
-fn evaluate_full_corpus_withheld_and_oracle() {
+fn evaluate_full_corpus_withheld_oracle_and_wrong_hint() {
     let root = lane_root();
-    let manifest = read_manifest(&root.join("data/corpus/manifest.jsonl"));
+    let mut manifest = read_manifest(&root.join("data/corpus/manifest.jsonl"));
+    if let Ok(filter) = std::env::var("OCR_EVAL_FILTER") {
+        manifest.retain(|entry| entry.id.contains(&filter));
+    }
     let engine = load_engine();
     let results = root.join("results");
     fs::create_dir_all(&results).expect("create results dir");
 
-    let det_tag = std::env::var("OCR_EVAL_DET").unwrap_or_else(|_| "v5".to_owned());
-    run_corpus_mode(
-        &engine,
-        &manifest,
-        HintMode::Withheld,
-        &results.join(format!("rust_{det_tag}_withheld.jsonl")),
-        Some(&results.join(format!("rust_{det_tag}_withheld_prose_ko.jsonl"))),
-    );
-    run_corpus_mode(
-        &engine,
-        &manifest,
-        HintMode::Oracle,
-        &results.join(format!("rust_{det_tag}_oracle.jsonl")),
-        None,
-    );
-    run_corpus_mode(
-        &engine,
-        &manifest,
-        HintMode::WrongHint,
-        &results.join(format!("rust_{det_tag}_wrong_hint.jsonl")),
-        None,
-    );
+    for mode in selected_modes() {
+        run_corpus_mode(&engine, &manifest, mode, &results);
+    }
 }
 
 #[test]
