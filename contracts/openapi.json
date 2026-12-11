@@ -5298,6 +5298,10 @@
             "description": "Whether what cards and pages say can be searched (`searchWorkspaceContent`):\nalways, on this server, which searches its database; a search the database does\nnot finish in its time is answered 503 (`search_unavailable`).",
             "type": "boolean"
           },
+          "signedUploads": {
+            "description": "Whether the app sends a file's bytes to the bucket itself, on URLs the server\nsigns (an S3 store with `file_storage_s3.public_url`); when false, through the\nserver (tus).",
+            "type": "boolean"
+          },
           "termsUrl": {
             "description": "Where the server's terms of service are read (`terms_url`): an `https://` URL, or a\npath of the server's own origin that starts with a single `/`; `null` for none.\nWith it or `privacyUrl`, a registration agrees to them, and says its person is 14\nor older.",
             "type": [
@@ -5329,6 +5333,7 @@
           "privacyUrl",
           "privacyVersion",
           "searchEnabled",
+          "signedUploads",
           "termsUrl",
           "termsVersion",
           "trashRetentionDays"
@@ -5678,6 +5683,19 @@
           "sourceProduct",
           "summary"
         ],
+        "type": "object"
+      },
+      "CommitSignedUpload": {
+        "description": "The commit of a signed upload.",
+        "properties": {
+          "etags": {
+            "description": "The `ETag` the bucket answered each part's `PUT` with, in part order; none for a\nfile sent whole.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "CompactCard": {
@@ -15003,6 +15021,35 @@
         ],
         "type": "object"
       },
+      "NewSignedUpload": {
+        "description": "A file the browser means to send to the bucket itself.",
+        "properties": {
+          "containerId": {
+            "description": "The board the file goes to.",
+            "type": "string"
+          },
+          "contentType": {
+            "description": "The file's type, at most 255 bytes. One no header can carry is signed as\n`application/octet-stream`; the `PUT` sends the type the answer names.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file's name.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The file's exact length in bytes; at least 1.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "containerId",
+          "name",
+          "size"
+        ],
+        "type": "object"
+      },
       "NewSubscription": {
         "description": "A subscription to make.",
         "properties": {
@@ -15989,6 +16036,55 @@
         "required": [
           "end",
           "start"
+        ],
+        "type": "object"
+      },
+      "OpenedSignedUpload": {
+        "description": "A signed upload as the server opened it.",
+        "properties": {
+          "contentType": {
+            "description": "The type the `PUT` of the whole file sends.",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "When URLs stop being signed for it, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "The upload's identifier, which its URLs and its commit name.",
+            "type": "string"
+          },
+          "partCount": {
+            "description": "How many parts the file is sent in: 1 is the `PUT` of the whole file in `put`;\nmore are signed with `signSignedUpload`.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "partSize": {
+            "description": "The length of every part but the last.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "put": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedPut",
+                "description": "The `PUT` of the whole file, for a file of one part."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "contentType",
+          "expiresAt",
+          "id",
+          "partCount",
+          "partSize",
+          "put"
         ],
         "type": "object"
       },
@@ -23558,6 +23654,90 @@
           "notes",
           "settings",
           "travelers"
+        ],
+        "type": "object"
+      },
+      "SignParts": {
+        "description": "The parts to sign.",
+        "properties": {
+          "parts": {
+            "description": "Part numbers from 1, at most 32; none for the `PUT` of a file of one part.",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "SignedFile": {
+        "description": "The file a signed upload was made.",
+        "properties": {
+          "fileId": {
+            "description": "The file's stored identifier, as `Fvoci-File-Id` gives it for a TUS upload.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file's name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SignedPut": {
+        "description": "A request the browser sends to the bucket: a `PUT` of the file's bytes, or of a part.",
+        "properties": {
+          "expiresAt": {
+            "description": "When the URL stops being good, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The headers to send with exactly these values. `Content-Length` is the file's or\nthe part's length, and the store refuses any other.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "partNumber": {
+            "description": "The part it sends, from 1; 0 for the whole file.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The signed URL. It is a secret for its life: it is not logged or reported.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expiresAt",
+          "headers",
+          "partNumber",
+          "url"
+        ],
+        "type": "object"
+      },
+      "SignedPuts": {
+        "description": "URLs signed for an upload.",
+        "properties": {
+          "requests": {
+            "description": "One request for each part asked for, in the order asked.",
+            "items": {
+              "$ref": "#/components/schemas/SignedPut"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests"
         ],
         "type": "object"
       },
@@ -61805,6 +61985,302 @@
           "workspaces"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/signed-uploads": {
+      "post": {
+        "description": "Opens an upload the browser sends to the bucket itself, through the checks of\n`tusCreate`: the member must be able to change the board's cards, the file must be\nwithin the largest file and the organization's storage, and the user's open uploads\nwithin their limits. A file of one part comes with the signed `PUT` of the whole file;\nit sends `If-None-Match: *`, so the store takes it once. 404 when the server signs no\nuploads (`signedUploads` is false): then files go through `tusCreate`.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "openSignedUpload",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSignedUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenedSignedUpload"
+                }
+              }
+            },
+            "description": "The upload, and the `PUT` of a file of one part."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file exceeds the largest file (`file_too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Upload limit reached (`too_many_uploads`, `uploads_pending` or `server_uploads_pending`)."
+          },
+          "507": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Organization storage quota is full (`reason` is `storage_full`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Open a signed upload",
+        "tags": [
+          "files"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}": {
+      "delete": {
+        "description": "Gives up an upload that was not committed: it no longer counts against the user's\nopen uploads or the organization's storage, and what was sent to the bucket is\nremoved once its URLs have ended. An upload committed or closed already is left as it\nis. It is given up under the workspace it was opened in, whatever became of its board\nsince: 404 under another, or by a token that does not reach it. 429 (`uploads_busy`)\nwhile a commit holds it. 204 says it is closed: a cancel that failed is sent again.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "cancelSignedUpload",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the signed upload. Only the user who asked for it may sign for it or commit it.",
+            "in": "path",
+            "name": "uploadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload is given up."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A commit holds the upload (`uploads_busy`; retry after `Retry-After`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Cancel a signed upload",
+        "tags": [
+          "files"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/commit": {
+      "post": {
+        "description": "Makes the object the browser sent a file of the board. The server completes a file\nsent in parts with their `ETag`s, then reads the object once: its length must be the\none asked for, and its text is read as for `tusPatch`. The file is recorded with its\ncontent, which the organization stores once. Any other object is refused with 409 and\nremoved, and the upload is closed. The parts the first commit names are the upload's:\na commit that names others is refused with 409, and the upload stays open. A commit\nsent again after one that made the file answers with the same file; one that met no\nanswer, or 429 or a fault of the server's, is sent again as it was.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "commitSignedUpload",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the signed upload. Only the user who asked for it may sign for it or commit it.",
+            "in": "path",
+            "name": "uploadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitSignedUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedFile"
+                }
+              }
+            },
+            "description": "The file the upload was made."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The parts are not as many as the file has; the upload is closed."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The object is not the file asked for and the upload is closed, or the parts are not those the first commit named."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Another commit holds the upload, or as many commits are at work as the server lets in (`uploads_busy`; retry after `Retry-After`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Commit a signed upload",
+        "tags": [
+          "files"
+        ],
+        "x-fvoci-api-token": "write"
+      }
+    },
+    "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/urls": {
+      "post": {
+        "description": "Signs the `PUT` of each part named, at most 32 at once, or with none the `PUT` of a\nfile of one part again. Each URL is good for five minutes. 404 when the upload is not\nthe user's, is closed or under a commit, or URLs are no longer signed for it.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "operationId": "signSignedUpload",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the signed upload. Only the user who asked for it may sign for it or commit it.",
+            "in": "path",
+            "name": "uploadId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignParts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedPuts"
+                }
+              }
+            },
+            "description": "The signed requests."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Sign URLs of a signed upload",
+        "tags": [
+          "files"
+        ],
+        "x-fvoci-api-token": "write"
       }
     },
     "/api/v1/w/{workspaceId}/starter-templates": {

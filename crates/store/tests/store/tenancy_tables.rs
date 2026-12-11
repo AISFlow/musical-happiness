@@ -8,7 +8,7 @@ use fvoci_model::{
     AttendanceStatus, AuditAction, BlockType, Category, CompletionChange, Container, ContainerKind,
     ContainerMember, ContainerVisibility, CourseLimits, LastPositionChange, NewCourseMeeting,
     NewUnit, NewUnitNote, NewUnitReview, STUDY_DAYS_WEEKDAYS, StudyDays, Subscription,
-    UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule, WorkspaceRole, new_id,
+    UnitNoteKind, UnitProgressChange, ValidatedCourseSchedule, WorkspaceRole, new_id,
 };
 use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES, time_sql};
 use fvoci_store::{
@@ -253,45 +253,6 @@ async fn every_table_is_no_organizations_or_behind_the_wall() {
     test.teardown().await;
 }
 
-/// Stores an upload (with reservation), a blob, an object being written and a file's version.
-async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &str) {
-    let upload = Upload {
-        id: new_id(),
-        user_id: user_id.to_owned(),
-        container_id: board_id.to_owned(),
-        name: "upload.bin".to_owned(),
-        size: 1,
-        created_at: 1,
-        expires_at: i64::MAX,
-        ..Upload::default()
-    };
-    store
-        .create_tus_upload(&upload, Some(1024))
-        .await
-        .expect("tus upload");
-    let res = store
-        .reserve_storage(16, 1024, i64::MAX)
-        .await
-        .expect("reserve");
-    let (id_b, blob_id) = (new_id(), new_id());
-    let d = fvoci_model::Sha256Digest::from(*id_b.as_bytes().first_chunk::<32>().expect("uuid"));
-    let p = fvoci_model::BlobKey::for_id(&blob_id);
-    store.mark_writing(&p, i64::MAX).await.expect("mark");
-    let settle = Some(fvoci_store::SettleReservation::new(&res.id, 1024));
-    store
-        .commit_uploaded_blob(&blob_id, d, 16, settle, None)
-        .await
-        .expect("blob");
-    store
-        .mark_writing(&format!("boards/{username}/being-written"), i64::MAX)
-        .await
-        .expect("mark");
-    store
-        .add_file_version(board_id, "7first.png", 1, "7second.png", user_id)
-        .await
-        .expect("version");
-}
-
 /// Makes the user an administrator of the workspace: a role is recorded as given by a
 /// board's manager only while they administer its workspace.
 async fn administer(store: &Store, workspace_id: &str, user_id: &str) {
@@ -436,7 +397,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::board_templates::seed_for_tenancy(store, &board.workspace_id, &board_id, &user_id).await;
     watched_and_reacted(store, &comment, &user_id).await;
     filed_and_starred(store, &board.workspace_id, &user_id, &board_id).await;
-    in_the_files(store, &user_id, &board_id, username).await;
+    crate::tenancy::in_the_files(store, &user_id, &board_id, username).await;
     a_body_edited_together(store, &board_id, &user_id).await;
     a_team_on_board(store, &board, &user_id).await;
     a_course_with_progress(store, &board.workspace_id, &user_id).await;

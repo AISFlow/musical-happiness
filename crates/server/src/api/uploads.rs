@@ -2,6 +2,7 @@
 //! `checksum`, `expiration`, `termination`).
 
 pub(crate) mod headers;
+mod signed;
 
 use std::collections::HashMap;
 
@@ -37,6 +38,8 @@ use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 const DENIAL: &str = "access denied to make board changes";
+
+pub(super) use signed::routes as signed_routes;
 
 /// All TUS v1.0.0 upload routes (mounted outside the JSON body-size cap).
 pub(super) fn routes() -> OpenApiRouter<App> {

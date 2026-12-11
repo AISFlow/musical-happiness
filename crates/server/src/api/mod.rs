@@ -237,7 +237,7 @@ fn routes() -> Routes {
         .merge(feedback::routes())
         .merge(signup_valve::operator_routes())
         .merge(config::routes())
-        .merge(files::routes())
+        .merge(files::routes().merge(uploads::signed_routes()))
         .merge(file_versions::routes())
         .merge(file_leases::routes())
         .merge(invitations::routes())
