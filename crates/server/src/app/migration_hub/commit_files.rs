@@ -12,8 +12,9 @@ use fvoci_store::{NewContainers, StoreError};
 use serde_json::Value;
 
 use super::commit::CommitJob;
-use super::inspect::read_bounded_file_with_413;
-use super::registry::{MigrationFormat, MigrationSummary};
+use super::registry::MigrationFormat;
+use super::sniff::read_bounded_file_with_413;
+use super::wire::MigrationSummary;
 use crate::app::import::document::{derive_import_title, document_to_body, map_extract_error};
 use crate::app::import::spreadsheet::SpreadsheetBoardOutcome;
 use crate::app::import::staged_authors::normalize_dup_title;

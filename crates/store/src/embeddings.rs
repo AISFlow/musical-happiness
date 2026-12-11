@@ -39,7 +39,7 @@ use crate::org_ai::ApiKeyChange;
 /// The columns of the settings, in the order [`OrgEmbeddings::from_row`] reads them.
 pub(crate) const COLUMNS: &str = "provider, model, endpoint, api_key_sealed, key_hint, \
      private_only, active_provider, active_model, active_dimensions::bigint, purge_pending, \
-     backfill_stage IS NOT NULL, paused_until, pause_reason, updated_at, updated_by";
+     backfill_stage IS NOT NULL, paused_until, pause_reason, revision, updated_at, updated_by";
 
 /// An organization's embeddings, as they are stored.
 #[derive(Clone, PartialEq, Eq)]
@@ -66,6 +66,8 @@ pub struct OrgEmbeddings {
     pub paused_until: Option<i64>,
     /// Why the job leaves it alone, if it does.
     pub pause_reason: Option<String>,
+    /// Monotonic revision bumped on every settings or plan change; guards stale worker writes.
+    pub revision: i64,
     /// When its administrators last changed it; 0 for never.
     pub updated_at: i64,
     /// Who changed it last; `None` if nobody did, or their account is gone.
@@ -88,6 +90,7 @@ impl Default for OrgEmbeddings {
             backfilling: false,
             paused_until: None,
             pause_reason: None,
+            revision: 0,
             updated_at: 0,
             updated_by: None,
         }
@@ -158,8 +161,9 @@ impl OrgEmbeddings {
             backfilling: row.bool(at + 10)?,
             paused_until: row.opt_time(at + 11)?,
             pause_reason: row.opt_text(at + 12)?,
-            updated_at: row.time(at + 13)?,
-            updated_by: row.opt_id(at + 14)?,
+            revision: row.int(at + 13)?,
+            updated_at: row.opt_time(at + 14)?.unwrap_or(0),
+            updated_by: row.opt_id(at + 15)?,
         })
     }
 }
@@ -243,6 +247,13 @@ impl Store {
     ) -> Result<OrgEmbeddings, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
+            let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            // Serialize concurrent settings writes per org even before a row exists so
+            // `ApiKeyChange::Keep` never reads a stale pre-commit snapshot.
+            let mut turn =
+                scope.sql("SELECT pg_advisory_xact_lock(hashtext('org_embeddings_put'), hashtext(");
+            turn.bind(&org_id).push("))");
+            scope.fetch_optional(turn).await?;
             let before = read(scope).await?.unwrap_or_default();
             let (sealed, hint) = kept_key(&before, change);
             let changed = changed_names(&before, change, sealed.as_deref());
@@ -252,7 +263,7 @@ impl Store {
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO org_embeddings (org_id, provider, model, endpoint, api_key_sealed, \
-                 key_hint, private_only, updated_at, updated_by) VALUES (",
+                 key_hint, private_only, revision, updated_at, updated_by) VALUES (",
             );
             sql.bind(scope.org()?)
                 .push_bind(", ", change.provider.as_str())
@@ -261,13 +272,15 @@ impl Store {
                 .push_bind(", ", Param::OptText(sealed))
                 .push_bind(", ", hint)
                 .push_bind(", ", change.private_only)
+                .push(", 1")
                 .push_bind(", ", Time(now))
                 .push_bind(", ", OptId(actor_id))
                 .push(
                     ") ON CONFLICT (org_id) DO UPDATE SET provider = excluded.provider, \
                      model = excluded.model, endpoint = excluded.endpoint, \
                      api_key_sealed = excluded.api_key_sealed, key_hint = excluded.key_hint, \
-                     private_only = excluded.private_only, updated_at = excluded.updated_at, \
+                     private_only = excluded.private_only, revision = org_embeddings.revision + 1, \
+                     resolved_at = NULL, updated_at = excluded.updated_at, \
                      updated_by = excluded.updated_by, paused_until = NULL, pause_reason = NULL, ",
                 )
                 .push(ENDPOINT_CHANGED_DEACTIVATES)
@@ -283,67 +296,10 @@ impl Store {
             );
             revive.bind(scope.org()?).push(" AND dead_at IS NOT NULL");
             scope.execute(revive).await?;
-            let org_id = scope.org_id().unwrap_or_default();
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgEmbeddingsUpdated, &org_id)
                 .with_detail(&changed.join(","));
             audit::record_entry(scope, &entry).await?;
             Ok(stored)
-        })
-        .await
-    }
-
-    /// Makes `active` the model of the handle's organization's vectors, as the server
-    /// resolved it of its settings, its plan and its own lanes; `None` for none. A
-    /// change leaves the former model's vectors to the job to delete, and, to a model,
-    /// the text to be queued again from the start. The first resolution of an
-    /// organization is stored whatever it is, so that it is not one of those never
-    /// resolved (`Store::embedding_orgs_to_resolve`) any more. Whether it changed
-    /// anything.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
-    /// [`StoreError::Database`] if a statement fails.
-    pub async fn activate_embeddings(&self, active: Option<&ModelId>) -> Result<bool, StoreError> {
-        self.transaction(async |scope| {
-            let before = read(scope).await?;
-            if before.is_some_and(|stored| stored.active.as_ref() == active) {
-                return Ok(false);
-            }
-            let now = scope.now_millis();
-            let (provider, model, dimensions) = match active {
-                Some(model) => (
-                    Some(model.provider.as_str().to_owned()),
-                    Some(model.model.as_str().to_owned()),
-                    Some(i64::from(model.dimensions())),
-                ),
-                None => (None, None, None),
-            };
-            let stage = active.map(|_| "blocks".to_owned());
-            let mut sql = scope.sql(
-                "INSERT INTO org_embeddings (org_id, active_provider, active_model, \
-                 active_dimensions, activated_at, purge_pending, backfill_stage, updated_at) \
-                 VALUES (",
-            );
-            sql.bind(scope.org()?)
-                .push_bind(", ", Param::OptText(provider))
-                .push_bind(", ", Param::OptText(model))
-                .push_bind(", ", Param::OptInt(dimensions))
-                .push_bind(", ", Time(now))
-                .push(", true")
-                .push_bind(", ", Param::OptText(stage))
-                .push_bind(", ", Time(now))
-                .push(
-                    ") ON CONFLICT (org_id) DO UPDATE SET \
-                     active_provider = excluded.active_provider, \
-                     active_model = excluded.active_model, \
-                     active_dimensions = excluded.active_dimensions, \
-                     activated_at = excluded.activated_at, purge_pending = true, \
-                     backfill_stage = excluded.backfill_stage, backfill_after = NULL, \
-                     backfill_page = NULL",
-                );
-            scope.execute(sql).await?;
-            Ok(true)
         })
         .await
     }

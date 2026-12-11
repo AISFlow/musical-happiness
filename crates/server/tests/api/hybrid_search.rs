@@ -280,3 +280,244 @@ async fn over_two_languages_the_vectors_find_what_the_words_cannot() {
         assert!((both - 1.0).abs() < f64::EPSILON, "both languages: {both}");
     }
 }
+
+#[tokio::test]
+async fn exact_card_number_and_key_searches_never_call_the_embedder() {
+    let fake = FakeEmbedder::start().await;
+    let th = started(&fake).await;
+    let board = a_board(&th.client, TEST_WS, TEST_WORKSPACE_ID).await;
+    new_card(&th.client, &board, "Refund card", "refund policy").await;
+    until_quiet(&th).await;
+
+    let before = fake.heard().len();
+    for query in ["#1", "#LAB-1", "LAB-1"] {
+        let (_, said) = found(&th.client, TEST_WS, query).await;
+        assert_eq!(
+            said, None,
+            "exact card query {query:?} must not set search-vectors"
+        );
+    }
+    assert_eq!(
+        fake.heard().len(),
+        before,
+        "exact card queries must never invoke the embedding provider"
+    );
+}
+
+#[tokio::test]
+async fn two_pdf_less_items_with_same_key_under_different_owners_survive_fusion() {
+    use fvoci_model::dav::library_item::{
+        LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+    };
+
+    let fake = FakeEmbedder::start().await;
+    let th = started(&fake).await;
+    let u1 = th.client.me().await.id;
+    let u2 = th.client2.me().await.id;
+    let org_id = th
+        .app
+        .store()
+        .resolve_workspace(&u1, TEST_WORKSPACE_ID)
+        .await
+        .expect("ws")
+        .expect("ws")
+        .org_id;
+    let store = th.app.store().for_org(&org_id).expect("org");
+    for (owner, title) in [(&u1, "Alpha fusiontest"), (&u2, "Beta fusiontest")] {
+        store
+            .upsert_library_item(&UpsertLibraryItem {
+                owner_id: owner.clone(),
+                library_id: ZoteroLibraryId::User(1),
+                item_key: ZoteroItemKey::parse("SAME0001").expect("key"),
+                visibility: LibraryVisibility::Workspace(TEST_WORKSPACE_ID.to_owned()),
+                title: Some(title.to_owned()),
+                authors: None,
+                year: Some(2026),
+                doi: None,
+                venue: None,
+                citekey: None,
+                dav_node_id: None,
+            })
+            .await
+            .expect("upsert");
+    }
+    let body: Value = th
+        .client
+        .get(&format!("{TEST_WS}/library/search?q=fusiontest&scope=all"))
+        .await
+        .ok_json();
+    let hits = body["hits"].as_array().expect("hits array");
+    assert_eq!(
+        hits.len(),
+        2,
+        "both owners' PDF-less items must survive fusion: {hits:?}"
+    );
+}
+
+#[tokio::test]
+async fn punctuation_library_search_skips_embedder_and_429_falls_back_with_rate_limited() {
+    use serde_json::json;
+
+    let fake = FakeEmbedder::start().await;
+    let th = started(&fake).await;
+    let board = a_board(&th.client, TEST_WS, TEST_WORKSPACE_ID).await;
+    let card = new_card(&th.client, &board, "Refund desk", "refund policy").await;
+    // Upload a PDF paper in English so Korean hybrid library/MCP paper_search can find it.
+    let u1 = th.client.me().await.id;
+    let org_id = th
+        .app
+        .store()
+        .resolve_workspace(&u1, TEST_WORKSPACE_ID)
+        .await
+        .expect("ws")
+        .expect("ws")
+        .org_id;
+    let token = crate::dav_client::issue_dav_token(
+        &th.client,
+        json!({"name": "zotero", "scopes": ["dav"], "orgId": org_id}),
+    )
+    .await
+    .token;
+    let pdf = crate::paper_rag::fixtures::build_unicode_pdf(&["refund policy for lab purchases"]);
+    crate::paper_rag::dav_put_ok(
+        &th,
+        &token,
+        &format!("/dav/w/{TEST_WORKSPACE_ID}/refund-paper.pdf"),
+        pdf,
+        "application/pdf",
+    )
+    .await;
+    // Run paper extraction + embedding jobs.
+    fvoci_server::app::tend_paper_ingest(&th.app, &tokio_util::sync::CancellationToken::new())
+        .await
+        .expect("paper ingest");
+    until_quiet(&th).await;
+
+    // 1. Punctuation-only library search must NOT call embedder.
+    let heard_before = fake.heard().len();
+    let punct: Value = th
+        .client
+        .get(&format!("{TEST_WS}/library/search?q=!!!"))
+        .await
+        .ok_json();
+    assert_eq!(
+        fake.heard().len(),
+        heard_before,
+        "punctuation-only library search must not invoke embedder"
+    );
+    assert!(
+        punct["vectors"].is_null(),
+        "punctuation-only library search must omit vectors: {punct}"
+    );
+
+    // 2. Hybrid library search and MCP `paper_search` find English paper from Korean query.
+    let lib_on: Value = th
+        .client
+        .get(&format!("{TEST_WS}/library/search?q=환불"))
+        .await
+        .ok_json();
+    assert_eq!(lib_on["vectors"], "on", "{lib_on}");
+    assert!(
+        !lib_on["hits"].as_array().expect("hits").is_empty(),
+        "hybrid library search must find English paper via Korean query: {lib_on}"
+    );
+    let agent = crate::mcp::agent_of(&th, &th.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let mcp_res = crate::mcp::call(
+        &agent,
+        "paper_search",
+        &json!({"workspaceId": TEST_WORKSPACE_ID, "query": "환불"}),
+    )
+    .await;
+    let mcp_json: Value =
+        serde_json::from_str(mcp_res["content"][0]["text"].as_str().expect("text")).expect("json");
+    assert_eq!(mcp_json["vectors"], "on", "{mcp_json}");
+    assert!(
+        !mcp_json["hits"].as_array().expect("hits").is_empty(),
+        "MCP paper_search must return hits: {mcp_json}"
+    );
+
+    // 3. 429 rate_limited live fallback on both workspace search and library search.
+    fake.fail_with(Some(429));
+    let (ids, said) = found(&th.client, TEST_WS, "refund").await;
+    assert_eq!(said.as_deref(), Some("rate_limited"));
+    assert!(
+        ids.contains(&card.id),
+        "lexical card hit survives 429: {ids:?}"
+    );
+    let lib_429: Value = th
+        .client
+        .get(&format!("{TEST_WS}/library/search?q=refund"))
+        .await
+        .ok_json();
+    assert_eq!(lib_429["vectors"], "rate_limited", "{lib_429}");
+    assert!(
+        !lib_429["hits"].as_array().expect("hits").is_empty(),
+        "lexical library hits survive 429: {lib_429}"
+    );
+}
+
+#[tokio::test]
+async fn overfetch_keeps_readable_vector_hits_past_unreadable_containers() {
+    let fake = FakeEmbedder::start().await;
+    let th = Setup::local_mode()
+        .search(SearchSettings {
+            search_requests_per_second: 0,
+            most_listed_containers: 1,
+            ..fake.settings()
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // User1 creates two private boards (user1 reads both, user2 reads neither).
+    let secret = a_board(&th.client, TEST_WS, TEST_WORKSPACE_ID).await;
+    new_card(&th.client, &secret, "refund", "refund").await;
+    new_card(&th.client, &secret, "refund", "refund").await;
+    // User2 creates two boards so user2 reads 2 > most_listed_containers (1) -> containers = None.
+    let u2_a = a_board(&th.client2, TEST_WS, TEST_WORKSPACE_ID).await;
+    let _u2_b = a_board(&th.client2, TEST_WS, TEST_WORKSPACE_ID).await;
+    let visible = new_card(&th.client2, &u2_a, "Visible", "refund contract climate").await;
+    until_quiet(&th).await;
+
+    let answer = search_with(&th.client2, TEST_WS, &[("q", "환불"), ("limit", "1")]).await;
+    assert_eq!(
+        answer
+            .headers
+            .get("search-vectors")
+            .and_then(|v| v.to_str().ok()),
+        Some("on")
+    );
+    let hits: Vec<Value> = answer.ok_json();
+    let ids: Vec<&str> = hits.iter().filter_map(|h| h["id"].as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![visible.id.as_str()],
+        "over-fetching must surface user2's readable card past user1's unreadable ones: {hits:?}"
+    );
+}
+
+#[tokio::test]
+async fn two_concurrent_workspace_searches_both_use_vectors() {
+    let fake = FakeEmbedder::start().await;
+    let th = started(&fake).await;
+    let board = a_board(&th.client, TEST_WS, TEST_WORKSPACE_ID).await;
+    let card = new_card(&th.client, &board, "Terms", "refund within seven days").await;
+    until_quiet(&th).await;
+
+    // Hold page_vectors while running a single default workspace search: because blocks and
+    // papers share one vector slot and blocks returns hits, the search must report "on"
+    // rather than overwriting it with "timeout" while fusing block vector hits.
+    let hold_pages = crate::search_bounds::hold(&th, "page_vectors").await;
+    let (ids, said) = found(&th.client, TEST_WS, "환불").await;
+    hold_pages.await.expect("hold ended");
+    assert_eq!(
+        ids,
+        vec![card.id],
+        "block vector hit must be returned even when page_vectors is held"
+    );
+    assert_eq!(
+        said.as_deref(),
+        Some("on"),
+        "must report on when vector hits are fused, not overwrite with timeout"
+    );
+}

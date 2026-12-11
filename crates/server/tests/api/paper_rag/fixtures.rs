@@ -18,7 +18,7 @@ use zip::write::SimpleFileOptions;
 
 /// Builds a valid multi-page `%PDF-1.7` document containing arbitrary Unicode (Korean +
 /// English) text using a Type0 `CIDFontType2` font with an exact UTF-16BE `/ToUnicode` `CMap`.
-pub(super) fn build_unicode_pdf(pages: &[&str]) -> Vec<u8> {
+pub(crate) fn build_unicode_pdf(pages: &[&str]) -> Vec<u8> {
     let mut char_to_gid: BTreeMap<char, u16> = BTreeMap::new();
     let mut gid_to_char: Vec<(u16, char)> = Vec::new();
     for page in pages {

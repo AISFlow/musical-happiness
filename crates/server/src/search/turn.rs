@@ -99,6 +99,30 @@ impl Search {
 }
 
 impl Search {
+    /// Tries to acquire one of [`super::VECTOR_SEARCHES_AT_ONCE`] permits without waiting.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VectorsUsed::Busy`] when every vector search slot is already held.
+    pub(super) fn try_vector_slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit, VectorsUsed> {
+        Arc::clone(&self.vector_searches)
+            .try_acquire_owned()
+            .map_err(|_| VectorsUsed::Busy)
+    }
+
+    /// Runs `ask` under a database search turn by `by`, mapping timeout or store error to
+    /// [`VectorsUsed::Timeout`]. Callers must hold a permit from [`Self::try_vector_slot`].
+    pub(super) async fn in_vector_turn<T: Send + 'static>(
+        &self,
+        by: Instant,
+        ask: impl Future<Output = Result<Option<T>, StoreError>> + Send + 'static,
+    ) -> Result<T, VectorsUsed> {
+        self.in_turn(by, ask).await.map_err(|error| {
+            tracing::warn!(%error, "the vectors of a search were not answered");
+            VectorsUsed::Timeout
+        })
+    }
+
     /// What `ask`, an ask of vectors, answers, asked as [`Search::in_turn`] asks: but
     /// only in one of the few turns the vectors may hold at once
     /// ([`super::VECTOR_SEARCHES_AT_ONCE`]), kept until its statement ends, so that a
@@ -113,18 +137,13 @@ impl Search {
         by: Instant,
         ask: impl Future<Output = Result<Option<T>, StoreError>> + Send + 'static,
     ) -> Result<T, VectorsUsed> {
-        let Ok(slot) = Arc::clone(&self.vector_searches).try_acquire_owned() else {
-            return Err(VectorsUsed::Busy);
-        };
+        let slot = self.try_vector_slot()?;
         // Boxed: the ask is moved into its task, and would make every caller's future large.
         let ask = Box::pin(async move {
             let _slot = slot;
             ask.await
         });
-        self.in_turn(by, ask).await.map_err(|error| {
-            tracing::warn!(%error, "the vectors of a search were not answered");
-            VectorsUsed::Timeout
-        })
+        self.in_vector_turn(by, ask).await
     }
 }
 

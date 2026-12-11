@@ -5,7 +5,7 @@
 mod bounds;
 mod citations;
 mod cite;
-mod fixtures;
+pub(crate) mod fixtures;
 mod office;
 mod review_fixes;
 mod similar;
@@ -26,7 +26,7 @@ use fixtures::{
     build_unicode_pdf, build_zip, build_zip_bomb, zotero_zb64_name,
 };
 
-pub(super) async fn dav_put_ok(ts: &TestServer, token: &str, path: &str, body: Vec<u8>, ct: &str) {
+pub(crate) async fn dav_put_ok(ts: &TestServer, token: &str, path: &str, body: Vec<u8>, ct: &str) {
     let resp = dav_send(
         &ts.base_url,
         "PUT",

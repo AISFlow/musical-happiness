@@ -172,7 +172,9 @@ pub(crate) async fn share_in_tx(
         if key == kept {
             continue;
         }
-        let mut sql = scope.sql("UPDATE library_items SET citekey = ");
+        // Another candidate of its key is one no source gave.
+        let mut sql =
+            scope.sql("UPDATE library_items SET citekey_origin = 'generated', citekey = ");
         sql.bind(key.as_str())
             .push_bind(" WHERE owner_id = ", Id(owner_id))
             .push_bind(" AND library_id = ", holder.library_id.as_str())

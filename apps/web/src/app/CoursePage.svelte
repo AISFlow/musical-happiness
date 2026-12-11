@@ -53,6 +53,7 @@
   import CourseUnitTree from './CourseUnitTree.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
+  import QuickImportLink from './QuickImportLink.svelte';
   import { referencePlaces } from './reference-places.ts';
   import { isSharedRoute, workspaceIdOf, type CourseTab, type Router } from './router.svelte.ts';
   import TimeTargetControl from './TimeTargetControl.svelte';
@@ -347,6 +348,7 @@
         {#snippet examsTab()}
           <CourseExamsTab course={store} />
         {/snippet}
+        {#snippet quickImport()}<QuickImportLink format="common_cartridge" />{/snippet}
         {#snippet tree({ closeDrawer }: { closeDrawer: (restoreFocus?: boolean) => void })}
           <CourseUnitTree
             course={store}

@@ -3,13 +3,13 @@
 use crate::dav::library_item::{LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS};
 
 use super::{
-    BibliographyParseError, MAX_BIBLIOGRAPHY_ENTRIES, ParsedBibEntry, RawEntry, extract_year,
+    BibRecord, BibliographyParseError, MAX_BIBLIOGRAPHY_ENTRIES, ParsedBibEntry, extract_year,
     parse_single_author,
 };
 
 pub(super) fn parse_ris(text: &str) -> Result<Vec<ParsedBibEntry>, BibliographyParseError> {
     let mut out = Vec::new();
-    let mut current: Option<RawEntry> = None;
+    let mut current: Option<BibRecord> = None;
     let mut last_tag: Option<String> = None;
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
@@ -24,7 +24,7 @@ pub(super) fn parse_ris(text: &str) -> Result<Vec<ParsedBibEntry>, BibliographyP
                     if out.len() >= MAX_BIBLIOGRAPHY_ENTRIES {
                         return Err(BibliographyParseError::TooManyEntries);
                     }
-                    current = Some(RawEntry::default());
+                    current = Some(BibRecord::default());
                     last_tag = None;
                 }
                 "ER" => {
@@ -79,7 +79,7 @@ fn parse_ris_line(line: &str) -> Option<(&str, &str)> {
     Some((&line[..2], after_dash.trim()))
 }
 
-fn apply_ris_field(entry: &mut RawEntry, tag: &str, val: &str) {
+fn apply_ris_field(entry: &mut BibRecord, tag: &str, val: &str) {
     if val.is_empty() {
         return;
     }
