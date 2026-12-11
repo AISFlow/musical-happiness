@@ -134,7 +134,9 @@ export class TableWindow {
   }
 
   #follow(scrollTop: number): void {
-    this.#band = bandFor(this.#band, scrollTop, this.#scroller?.clientHeight ?? 0);
+    const band = bandFor(this.#band, scrollTop, this.#scroller?.clientHeight ?? 0);
+    this.#heights.hold(band === this.#band ? undefined : scrollTop);
+    this.#band = band;
   }
 
   /**

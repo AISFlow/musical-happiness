@@ -35,6 +35,8 @@ export class WindowHeights {
   #owed = 0;
   #observer: ResizeObserver | undefined;
   #box: HTMLElement | undefined;
+  /** Where the reader was when the window last took other rows to draw (`hold`). */
+  #held: number | undefined;
 
   /**
    * `guess`: how high a row not measured yet is taken to be, none to take it as high as it is
@@ -89,6 +91,25 @@ export class WindowHeights {
     }
   }
 
+  /**
+   * The window is about to draw other rows for a reader at `top`; none when it draws the
+   * same. The blanks keep the whole as high as it was, so the reader stays where they
+   * are. But WebKit lays the new rows out for the first time once those they replace are
+   * gone, takes them to have no height in that pass, and cuts the scroll down to a whole
+   * that much lower. The first of the new rows to be measured puts the reader back, in
+   * the same turn, before anything is painted.
+   */
+  hold(top: number | undefined): void {
+    this.#held = top;
+  }
+
+  #release(): void {
+    const held = this.#held;
+    this.#held = undefined;
+    if (held === undefined || !this.#box) return;
+    if (Math.abs(this.#box.scrollTop - held) >= 1) this.#box.scrollTop = held;
+  }
+
   /** Follows the box the rows scroll in. */
   readonly watch = (box: HTMLElement): (() => void) => {
     this.#box = box;
@@ -108,6 +129,7 @@ export class WindowHeights {
     this.#keys.set(element, key);
     this.#observer ??= new ResizeObserver(this.#onResized);
     this.#observer.observe(element);
+    this.#release();
     return () => {
       this.#keys.delete(element);
       this.#observer?.unobserve(element);
@@ -115,6 +137,8 @@ export class WindowHeights {
   };
 
   readonly #onResized = (entries: readonly ResizeObserverEntry[]): void => {
+    // Laid out and painted since: wherever the reader is now, they went there.
+    this.#held = undefined;
     const top = this.#box?.scrollTop ?? 0;
     let shift = 0;
     let changed = false;
