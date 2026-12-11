@@ -211,11 +211,11 @@ export class SyncedBlocksStore {
     bodyJson: DocNode | null,
     editorToken: string,
     base: SyncedBlockBase,
-    { title, account }: { title?: string; account?: string } = {},
+    options: { title?: string; account?: string } = {},
   ): Promise<SyncedBlockView | undefined> {
     const before = this.#saves.get(syncedBlockId) ?? Promise.resolve();
     const send = (): Promise<SyncedBlockView | undefined> =>
-      this.#send(syncedBlockId, bodyJson, editorToken, base, { title, account });
+      this.#send(syncedBlockId, bodyJson, editorToken, base, options);
     // Sent once the one before is over, however that one ended.
     const sent = before.then(send, send);
     this.#saves.set(syncedBlockId, sent);

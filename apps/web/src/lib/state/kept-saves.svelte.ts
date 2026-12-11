@@ -77,6 +77,11 @@ export class KeptSaves {
     return this.#keys;
   }
 
+  /** How many saves are kept. */
+  get count(): number {
+    return this.#keys.size;
+  }
+
   /**
    * Keeps the save of `key`, refused with `error`, until it is `saved`, and sends it
    * again by itself for a while. One kept again while it is sent keeps its first

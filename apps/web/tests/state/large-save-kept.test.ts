@@ -110,7 +110,7 @@ describe('a large write kept unsaved', () => {
     vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
     await board.setCardProperty(cardId, NOTE, LONG);
     await settle();
-    expect([await stored(made, cardId), workspace.keptSaves.keys.size]).toEqual([undefined, 1]);
+    expect([await stored(made, cardId), workspace.keptSaves.count]).toEqual([undefined, 1]);
     const storage = JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]);
     expect(storage).not.toContain(LONG.slice(0, 64));
 
@@ -118,7 +118,7 @@ describe('a large write kept unsaved', () => {
     await settle();
     expect(await stored(made, cardId)).toBe(LONG);
     expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
   });
 
   it('stays shown, and only it, over a newer version of its card, received or read again', async () => {
@@ -168,12 +168,12 @@ describe('a large write kept unsaved', () => {
     const card = (await backend.cards(board.boardId)).find((one) => one.id === cardId);
     expect([card?.title, card?.fields.properties[NOTE]]).toEqual(['Named here', undefined]);
     expect(board.card(cardId)?.fields.properties[NOTE]).toBe(LONG);
-    expect(workspace.keptSaves.keys.size).toBe(1);
+    expect(workspace.keptSaves.count).toBe(1);
 
     await workspace.keptSaves.saveAgain();
     await settle();
     expect(await stored(made, cardId)).toBe(LONG);
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
   });
 
   it('is stored on every card of a change of several when saved again', async () => {
@@ -185,12 +185,12 @@ describe('a large write kept unsaved', () => {
     vi.spyOn(backend, 'batchPatchCards').mockRejectedValueOnce(BUSY());
     await setCardsProperty(board, [cardId, other.id], NOTE, LONG).catch(() => undefined);
     await settle();
-    expect(workspace.keptSaves.keys.size).toBe(2);
+    expect(workspace.keptSaves.count).toBe(2);
 
     await workspace.keptSaves.saveAgain();
     await settle();
     expect([await stored(made, cardId), await stored(made, other.id)]).toEqual([LONG, LONG]);
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
   });
 });
 
@@ -200,13 +200,13 @@ describe('a large write kept unsaved, and what came after it', () => {
     const patching = vi.spyOn(backend, 'patchCard').mockRejectedValueOnce(BUSY());
     await board.setCardProperty(cardId, NOTE, LONG);
     await settle();
-    expect([workspace.keptSaves.keys.size, workspace.keptSaves.asks]).toEqual([1, true]);
+    expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
 
     await board.deleteCards([cardId]);
     await settle();
     expect(workspace.keptSaves.asks).toBe(false);
     await workspace.keptSaves.saveAgain();
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
     expect(patching).toHaveBeenCalledTimes(1);
   });
 
@@ -220,7 +220,7 @@ describe('a large write kept unsaved, and what came after it', () => {
     await setCardsProperty(board, [cardId], NOTE, 'short');
     await settle();
     expect(board.card(cardId)?.fields.properties[NOTE]).toBe('short');
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
     await workspace.keptSaves.saveAgain();
     expect(await stored(made, cardId)).toBe('short');
   });
@@ -271,7 +271,7 @@ describe('a large write kept unsaved, and what came after it', () => {
     await settle();
     const card = (await backend.cards(board.boardId)).find((one) => one.id === cardId);
     expect([card?.title, card?.fields.properties[NOTE]]).toEqual(['Long', undefined]);
-    expect([board.card(cardId)?.fields.properties[NOTE], workspace.keptSaves.keys.size]).toEqual([
+    expect([board.card(cardId)?.fields.properties[NOTE], workspace.keptSaves.count]).toEqual([
       LONG,
       1,
     ]);
@@ -338,7 +338,7 @@ describe('a large write kept unsaved, and what came after it', () => {
     await workspace.keptSaves.saveAgain();
     await settle();
     expect(await stored(made, cardId)).toBe('short');
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
   });
 
   it('is kept per card and per field when a change of several was refused', async () => {
@@ -356,7 +356,7 @@ describe('a large write kept unsaved, and what came after it', () => {
     await workspace.keptSaves.saveAgain();
     await settle();
     expect([await stored(made, cardId), await stored(made, other.id)]).toEqual(['short', LONG]);
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
   });
 
   it('stays kept and shown when a later write of its card is refused for another reason', async () => {
@@ -372,7 +372,7 @@ describe('a large write kept unsaved, and what came after it', () => {
       'Long',
       LONG,
     ]);
-    expect(workspace.keptSaves.keys.size).toBe(1);
+    expect(workspace.keptSaves.count).toBe(1);
   });
 });
 
@@ -404,10 +404,10 @@ describe('a diary day’s large first text kept unsaved', () => {
     await vi.waitFor(() => {
       expect(entry.unsaved).toBe(true);
     });
-    expect([workspace.keptSaves.keys.size, workspace.keptSaves.asks]).toEqual([1, true]);
+    expect([workspace.keptSaves.count, workspace.keptSaves.asks]).toEqual([1, true]);
 
     await workspace.keptSaves.saveAgain();
-    expect([entry.unsaved, entry.draft, workspace.keptSaves.keys.size]).toEqual([false, null, 0]);
+    expect([entry.unsaved, entry.draft, workspace.keptSaves.count]).toEqual([false, null, 0]);
     expect(patching).toHaveBeenCalledTimes(2);
     store.close();
   });
@@ -421,11 +421,11 @@ describe('a diary day’s large first text kept unsaved', () => {
       .mockRejectedValueOnce(invalid);
     entry.closeBody();
     await vi.waitFor(() => {
-      expect(workspace.keptSaves.keys.size).toBe(1);
+      expect(workspace.keptSaves.count).toBe(1);
     });
     await workspace.keptSaves.saveAgain();
     expect(workspace.problems.map((problem) => problem.error)).toEqual([invalid]);
-    expect([workspace.keptSaves.keys.size, workspace.keptSaves.told]).toEqual([1, BUSY()]);
+    expect([workspace.keptSaves.count, workspace.keptSaves.told]).toEqual([1, BUSY()]);
     expect([patching.mock.calls.length, entry.unsaved]).toEqual([2, true]);
     store.close();
   });
@@ -441,7 +441,7 @@ describe('a diary day’s large first text kept unsaved', () => {
     expect(workspace.keptSaves.asks).toBe(false);
     const sent = patching.mock.calls.length;
     await workspace.keptSaves.saveAgain();
-    expect(workspace.keptSaves.keys.size).toBe(0);
+    expect(workspace.keptSaves.count).toBe(0);
     expect(patching.mock.calls.length).toBe(sent);
     store.close();
   });

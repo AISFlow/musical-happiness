@@ -52,11 +52,11 @@ describe('the saves kept unsaved', () => {
     expect(asks(page)).toBe(false);
     kept.keep('a', keeper(), BUSY);
     kept.keep('b', keeper(), BUSY);
-    expect([asks(page), kept.keys.size]).toEqual([true, 2]);
+    expect([asks(page), kept.count]).toEqual([true, 2]);
     kept.saved('a');
-    expect([asks(page), kept.keys.size]).toEqual([true, 1]);
+    expect([asks(page), kept.count]).toEqual([true, 1]);
     kept.saved('b');
-    expect([asks(page), kept.keys.size]).toEqual([false, 0]);
+    expect([asks(page), kept.count]).toEqual([false, 0]);
     kept.saved('b');
     kept.keep('c', keeper(), BUSY);
     expect(asks(page)).toBe(true);
@@ -74,7 +74,7 @@ describe('the saves kept unsaved', () => {
     there = false;
     expect([asks(page), kept.asks]).toEqual([false, false]);
     await kept.saveAgain();
-    expect([again.mock.calls.length, kept.keys.size]).toEqual([0, 0]);
+    expect([again.mock.calls.length, kept.count]).toEqual([0, 0]);
   });
 });
 
@@ -97,7 +97,7 @@ describe('a save kept unsaved, sent again by itself', () => {
     expect(kept.told).toBe(BUSY);
     const told = sent.length;
     await pass(10 * 60 * 1000);
-    expect([sent.length, kept.keys.size]).toEqual([told, 1]);
+    expect([sent.length, kept.count]).toEqual([told, 1]);
   });
 
   it('is no longer told once it is refused anew and sent by itself again', async () => {
@@ -106,7 +106,7 @@ describe('a save kept unsaved, sent again by itself', () => {
     kept.keep('a', keeper(), other);
     expect(kept.told).toBe(other);
     kept.keep('a', keeper(), BUSY);
-    expect([kept.told, kept.keys.size]).toEqual([undefined, 1]);
+    expect([kept.told, kept.count]).toEqual([undefined, 1]);
   });
 
   it('is sent as the account it was refused under', async () => {
@@ -126,7 +126,7 @@ describe('a save kept unsaved, sent again by itself', () => {
     await pass(60_000);
     await kept.saveAgain();
     expect(again).not.toHaveBeenCalled();
-    expect([kept.keys.size, kept.told]).toEqual([1, BUSY]);
+    expect([kept.count, kept.told]).toEqual([1, BUSY]);
   });
 
   it('stops at once when the server refuses it as another account’s', async () => {
@@ -139,7 +139,7 @@ describe('a save kept unsaved, sent again by itself', () => {
     kept.keep('a', keeper(again), BUSY);
     await pass(3 * 60 * 1000);
     expect(again).toHaveBeenCalledTimes(1);
-    expect([kept.keys.size, kept.told]).toEqual([1, other]);
+    expect([kept.count, kept.told]).toEqual([1, other]);
   });
 });
 
@@ -181,6 +181,6 @@ describe('"Save again"', () => {
     await kept.saveAgain();
     await pass(5 * 60 * 1000);
     expect(report).toHaveBeenCalledWith(tooLarge);
-    expect([again.mock.calls.length, kept.keys.size, kept.told]).toEqual([1, 1, BUSY]);
+    expect([again.mock.calls.length, kept.count, kept.told]).toEqual([1, 1, BUSY]);
   });
 });
