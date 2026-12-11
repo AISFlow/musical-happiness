@@ -375,7 +375,7 @@ struct Inner {
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     dav_token_limits: crate::auth::api_token::TokenLimits,
-    pdf_extractor: fvoci_pdf_text::Extractor,
+    readers: assembly::ChildReaders,
     paper_http: reqwest::Client,
     paper_upkeep: paper_ingest::Upkeep,
     #[cfg(feature = "test-util")]

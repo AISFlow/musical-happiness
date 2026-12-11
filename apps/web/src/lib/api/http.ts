@@ -20,6 +20,7 @@ import {
 } from '../state/backend.ts';
 
 import type { paths } from './contract.ts';
+import { ImportRoom } from './import-room.ts';
 import { largeBodyWait, waitToResend } from './large-bodies.ts';
 import { untilStaying } from './leaving.ts';
 import type { FileForm } from './upload-name.ts';
@@ -101,7 +102,23 @@ async function problemOf(response: Response): Promise<Partial<Problem> | undefin
  * request (a download read as it arrives, `download.ts`).
  */
 export async function errorOf(response: Response): Promise<BackendError> {
-  return new BackendError(errorStatus(response.status), await problemOf(response));
+  const problem = await problemOf(response);
+  const retryAfter = problem?.retryAfter ?? retryAfterOf(response.headers.get('Retry-After'));
+  return new BackendError(
+    errorStatus(response.status),
+    retryAfter === undefined ? problem : { ...problem, retryAfter },
+  );
+}
+
+/**
+ * The seconds a `Retry-After` header asks to wait, where the body names none: a count of
+ * seconds, or the HTTP date to wait until.
+ */
+function retryAfterOf(header: string | null): number | undefined {
+  const value = header?.trim() ?? '';
+  if (/^\d{1,9}$/.test(value)) return Number(value);
+  const at = value === '' ? Number.NaN : Date.parse(value);
+  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
 export interface RequestOptions {
@@ -288,8 +305,9 @@ export class Http {
    * Sends one request, retrying when a concurrent session-cookie rotation
    * (`rotates`) succeeded while this request was sent under the previous cookie,
    * and once after the wait the server asks for when it had no room for a large
-   * body (`large-bodies.ts`). Genuine session loss (no rotation, or still 401
-   * after rotation) throws as is.
+   * body (`large-bodies.ts`), or for a while when it had none for an import
+   * (`import-room.ts`). Genuine session loss (no rotation, or still 401 after
+   * rotation) throws as is.
    */
   async #send(
     send: () => Promise<Response>,
@@ -299,6 +317,8 @@ export class Http {
       signal?: AbortSignal;
       rethrowAbort: boolean;
       conditional?: boolean;
+      /** Carries a file's bytes: not sent again for the server's room (`import-room.ts`). */
+      bytes?: boolean;
     },
   ): Promise<Response> {
     const answered = (response: Response) =>
@@ -311,19 +331,24 @@ export class Http {
       });
     }
     let resent = false;
-    for (let attempt = 0; ; attempt += 1) {
+    // Counted apart from the waits for room, which do not use up a rotation's resends.
+    let rotationRetries = 0;
+    const importRoom = new ImportRoom(options.bytes !== true);
+    for (;;) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
       const response = await this.#fetch(send, noAnswer, options.signal, options.rethrowAbort);
       if (answered(response)) return response;
       const error = await errorOf(response);
       if (
-        attempt < MAX_ROTATION_RETRIES &&
+        rotationRetries < MAX_ROTATION_RETRIES &&
         sessionOver(error) === 'signedOut' &&
         (await this.#rotatedSince(epoch, pending, noAnswer, options.signal, options.rethrowAbort))
       ) {
+        rotationRetries += 1;
         continue;
       }
+      if (await importRoom.resendAfter(error, options.signal)) continue;
       const wait = resent ? undefined : largeBodyWait(error);
       if (wait === undefined) throw error;
       resent = true;
@@ -395,6 +420,7 @@ export class Http {
         signal: options.signal,
         rethrowAbort: true,
         conditional: asksIfChanged(headers),
+        bytes: options.form !== undefined || options.bytes !== undefined,
       },
     );
   }

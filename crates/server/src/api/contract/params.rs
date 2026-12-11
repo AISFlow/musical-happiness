@@ -319,7 +319,7 @@ parameter!(LibraryOffsetParam: Query "offset", u32, False, "Zero-based paginatio
 parameter!(LibraryQueryParam: Query "q", String, True, "Search query in Korean, English, or mixed scripts (1..=400 characters).");
 parameter!(LibraryFromPage: Query "fromPage", u32, False, "Inclusive 1-based starting page number (default 1).");
 parameter!(LibraryToPage: Query "toPage", u32, False, "Inclusive 1-based ending page number (at most 10 pages per request).");
-parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).");
+parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex`, `ris`, `enw` or `endnote` (EndNote XML); auto-detected if omitted.");
 parameter!(CitekeysParam: Query "keys", String, True, "Citation keys, separated by commas (at most 50).");
 parameter!(ExportFormatParam: Query "format", String, False, "Bibliography format: `bibtex` (the default) or `ris`.");
 parameter!(LibraryVisibilityParam: Query "visibility", String, False, "Initial visibility: `owner` (private by default) or `workspace`.");

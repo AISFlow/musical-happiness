@@ -4,10 +4,45 @@
 use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 
+pub use crate::trips::TripRecords;
+
 use crate::Store;
 use crate::blocks;
-use crate::db::{Id, Time};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
+
+/// The column of a row of [`Store::blocks_for_container_page`] past the block's own
+/// ([`blocks::BLOCK_COLUMNS`], counted): how many blocks its page looked at before it
+/// weighed their bodies.
+const PAGE_SEEN: usize = columns_in(blocks::BLOCK_COLUMNS);
+
+/// How many columns the list `list` names: one more than its commas outside brackets.
+const fn columns_in(list: &str) -> usize {
+    let bytes = list.as_bytes();
+    let (mut columns, mut depth, mut at) = (1, 0_usize, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => columns += 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    columns
+}
+
+/// A page of a container's blocks of one type ([`Store::blocks_for_container_page`]).
+#[derive(Debug, Default)]
+pub struct BlockPage {
+    /// The blocks, in the order they were made.
+    pub blocks: Vec<Block>,
+    /// Whether there may be blocks after the last of them.
+    pub more: bool,
+    /// Whether the page stopped short of the blocks it looked at, for what their bodies
+    /// weigh.
+    pub cut: bool,
+}
 
 /// Portable JSON row for one user-owned time entry in a PIPA Art. 35 export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -283,8 +318,41 @@ impl Store {
         .await
     }
 
-    /// Reads one keyset-paginated page of live blocks of `block_type` in `container_id`
-    /// ordered by `(created_at ASC, id ASC)` via `blocks_container_type_created_at_idx`.
+    /// Whether the session `session_id` is live at `now` as [`Store::get_session`] finds
+    /// one: not past its `expires_at`, used after `idle_since`, and of a user who is not
+    /// deactivated. Asked by its identifier, which stays as its token changes: for a
+    /// download that runs for minutes, before each of its reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
+    pub async fn session_is_live(
+        &self,
+        session_id: &str,
+        now: i64,
+        idle_since: i64,
+    ) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT 1 FROM sessions WHERE id = ");
+            sql.bind(Id(session_id))
+                .push_bind(" AND expires_at > ", Time(now))
+                .push_bind(" AND last_used_at > ", Time(idle_since))
+                .push(
+                    " AND EXISTS (SELECT 1 FROM users WHERE users.id = sessions.user_id \
+                     AND users.deleted_at IS NULL)",
+                );
+            Ok(scope.fetch_optional(sql).await?.is_some())
+        })
+        .await
+    }
+
+    /// Reads one page of the live blocks of `block_type` in `container_id`, those after
+    /// `after` (`created_at`, `id`) in the order they were made: at most `limit`
+    /// (`1..=500`), and past the first only as many as keep their bodies, as JSON text,
+    /// within `budget` bytes together. A body may be up to 8 MiB, so a page of them is
+    /// bounded by what they weigh and not by how many they are; the first is read
+    /// whatever it weighs, so that every page moves on. One statement, so that what is
+    /// weighed is what is read.
     ///
     /// # Errors
     ///
@@ -295,23 +363,61 @@ impl Store {
         block_type: BlockType,
         after: Option<(i64, &str)>,
         limit: i64,
-    ) -> Result<Vec<Block>, StoreError> {
+        budget: i64,
+    ) -> Result<BlockPage, StoreError> {
+        let limit = limit.clamp(1, 500);
         self.with_conn(async |scope| {
-            let mut sql = blocks::select_blocks(scope);
-            sql.push_bind(" WHERE container_id = ", Id(container_id))
-                .push_bind(" AND type = ", block_type.as_str());
-            if let Some((created_at, block_id)) = after {
-                sql.push_bind(" AND (created_at > ", Time(created_at))
-                    .push_bind(" OR (created_at = ", Time(created_at))
-                    .push_bind(" AND id > ", Id(block_id))
-                    .push("))");
-            }
-            sql.push_bind(
-                " ORDER BY created_at ASC, id ASC LIMIT ",
-                limit.clamp(1, 500),
-            );
-            blocks::fetch_blocks(scope, sql).await
+            let sql = page_sql(scope, container_id, block_type, after, limit, budget);
+            let rows = scope.fetch_all(sql).await?;
+            let seen = rows.first().map(|row| row.int(PAGE_SEEN)).transpose()?;
+            let blocks = rows
+                .iter()
+                .map(blocks::block_from_row)
+                .collect::<Result<Vec<Block>, StoreError>>()?;
+            let cut = seen
+                .is_some_and(|seen| usize::try_from(seen).is_ok_and(|seen| blocks.len() < seen));
+            let more = cut || seen == Some(limit);
+            Ok(BlockPage { blocks, more, cut })
         })
         .await
     }
+}
+
+/// The statement of [`Store::blocks_for_container_page`]: a page of `limit` (`1..=500`)
+/// of the blocks of `block_type` in `container_id` after `after`, weighed in it, and of
+/// those the ones within `budget` together past the first; each row with how many the
+/// page looked at ([`PAGE_SEEN`]).
+pub(crate) fn page_sql(
+    scope: &Scope<'_>,
+    container_id: &str,
+    block_type: BlockType,
+    after: Option<(i64, &str)>,
+    limit: i64,
+    budget: i64,
+) -> Sql {
+    let mut sql = scope.sql(
+        "WITH page AS (SELECT id AS page_id, created_at AS page_at, \
+         COALESCE(octet_length(body::text), 0)::bigint AS page_size \
+         FROM blocks WHERE container_id = ",
+    );
+    sql.bind(Id(container_id))
+        .push_bind(" AND type = ", block_type.as_str());
+    // One row comparison, which the index on (container_id, type, created_at, id) starts
+    // its scan at: the page reads no row of the pages before it.
+    if let Some((created_at, block_id)) = after {
+        sql.push_bind(" AND (created_at, id) > (", Time(created_at))
+            .push_bind(", ", Id(block_id))
+            .push(")");
+    }
+    sql.push_bind(" ORDER BY created_at ASC, id ASC LIMIT ", limit)
+        .push(
+            "), weighed AS (SELECT page_id, page_size, count(*) OVER () AS page_seen, \
+             sum(page_size) OVER (ORDER BY page_at, page_id) AS page_running \
+             FROM page) SELECT ",
+        )
+        .push(blocks::BLOCK_COLUMNS)
+        .push(", page_seen FROM blocks JOIN weighed ON blocks.id = weighed.page_id")
+        .push_bind(" WHERE page_running <= ", budget)
+        .push(" OR page_running = page_size ORDER BY blocks.created_at, blocks.id");
+    sql
 }

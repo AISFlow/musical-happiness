@@ -31,6 +31,9 @@ mod fake_sns;
 #[path = "api/fake_s3.rs"]
 mod fake_s3;
 
+#[path = "organization_boundary_round2/academic.rs"]
+mod academic;
+
 #[path = "organization_boundary_round2/accounting_data.rs"]
 mod accounting_data;
 

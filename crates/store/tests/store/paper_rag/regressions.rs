@@ -14,7 +14,7 @@
 use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::paper::{PaperVisibilityKind, ParsedBibEntry};
+use fvoci_model::paper::{CitekeyOrigin, PaperVisibilityKind, ParsedBibEntry};
 use fvoci_model::{Block, BlockType, WorkspaceRole, new_id};
 use fvoci_store::StoreError;
 use fvoci_store::dav::{DavRestoreOutcome, DavTrashTarget};
@@ -121,13 +121,28 @@ async fn the_items_of_users_1_and_users_12_are_held_in_one_order() {
             doi: upsert.doi.clone(),
             venue: None,
             citekey: None,
+            citekey_origin: CitekeyOrigin::Source,
         })
         .into();
-    let imported = test
+    let private = test
         .batch_import_bibliography_items(
             &alice,
             &test.workspace_id,
             PaperVisibilityKind::Owner,
+            &entries,
+        )
+        .await
+        .expect("a private import");
+    assert_eq!(
+        (private.updated, private.left_shared),
+        (0, 2),
+        "a private import leaves the shared items as they are: {private:?}"
+    );
+    let imported = test
+        .batch_import_bibliography_items(
+            &alice,
+            &test.workspace_id,
+            PaperVisibilityKind::Workspace,
             &entries,
         )
         .await

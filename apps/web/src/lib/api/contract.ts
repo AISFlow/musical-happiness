@@ -4215,11 +4215,23 @@ export interface paths {
         /**
          * Download own portable personal data archive (PIPA Article 35)
          * @description Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
-         *     bounded memory (`profile/personal-data.json`, readable live boards/cards JSON, live
-         *     wikis Markdown, personal time/study records JSON, and owner-only personal Diary
-         *     Markdown entries). Requires recent password confirmation (`confirmPassword`) or a
-         *     fresh SSO sign-in for passwordless accounts, and is rate-limited per user (429 with
-         *     reason `personal_export_rate_limited`).
+         *     bounded memory (`profile/personal-data.json`; of what the caller may read now, live:
+         *     boards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule
+         *     JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
+         *     JSON; and owner-only personal Diary Markdown entries), of every workspace the
+         *     session lets the caller in, or with `workspaceId` of that one alone: the parts, one
+         *     a workspace, hold together what the whole archive holds. `manifest.json` lists under
+         *     `partial` the folders of containers the caller stopped reading while they were
+         *     written, which hold what was read of them. Requires recent password confirmation
+         *     (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is
+         *     rate-limited per user, the whole archive and its parts each by an hourly allowance of
+         *     its own (429 with reason `personal_export_rate_limited`). A run that fails is not
+         *     counted, but for one given up at its time. Whether the session still lets the
+         *     caller in, and who may read each container, are asked again before each read: a
+         *     session that ends, or that a workspace's organization no longer takes, stops the run
+         *     (401). An archive that takes longer to write than an export may take is given up
+         *     (503 with reason `personal_export_too_long`): its parts are to be asked for one at a
+         *     time.
          */
         get: operations["exportMyPersonalData"];
         put?: never;
@@ -4871,7 +4883,9 @@ export interface paths {
          *     they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
          *     open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
          *     then name the upload here. Missing bytes return 400 and the upload stays open for
-         *     them; otherwise the upload ends with the import, whether it succeeds or not. Another
+         *     them; a 429 (`import_running`, or `server_imports_busy` with `Retry-After`) refuses
+         *     before the upload is taken, and it stays to be named again; otherwise the upload ends
+         *     with the import, whether it succeeds or not. Another
          *     user's upload, one that has ended, and one for another workspace are 404; an upload of
          *     a file is 400. A workspace the user is not in is 404 before the body is read. For
          *     users of the workspace who are not guests, at the import as when the upload was
@@ -10769,9 +10783,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Import a batch `.bib` (BibTeX) or `.ris` bibliography
-         * @description Parses up to 2 MiB and 1,000 entries locally in pure Rust with zero outbound network
-         *     calls, deduplicating per owner by DOI or citekey.
+         * Import a batch `.bib` (BibTeX), `.ris` or EndNote (`.enw`, XML) bibliography
+         * @description Parses up to 2 MiB (16 MiB of EndNote XML, without a document type) and 1,000 entries
+         *     locally in pure Rust with zero outbound network calls, deduplicating per owner by DOI
+         *     or citekey.
          */
         post: operations["importBibliography"];
         delete?: never;
@@ -16502,6 +16517,12 @@ export interface components {
             /** @description Explicit format to commit as; when omitted, auto-detected via the format sniffer. */
             format?: components["schemas"]["MigrationFormat"];
             /**
+             * @description For an Anki deck: whether each card keeps where Anki's reviews left it (its
+             *     interval, reviews, lapses and ease become its FSRS stability, difficulty and due
+             *     date), or starts new. Kept unless `false`.
+             */
+            keepScheduling?: boolean;
+            /**
              * @description When `true`, skips creating containers whose `(kind, title)` already exist in the
              *     workspace instead of creating a duplicate copy.
              */
@@ -16662,7 +16683,7 @@ export interface components {
          * @description Mental-model concept bridge group highlighted in the Soft-Landing Wizard UI.
          * @enum {string}
          */
-        ConceptBridgeKey: "fvoci" | "notion" | "obsidian" | "trello_jira_linear" | "confluence_office" | "evernote_keep_day_one" | "spreadsheet_csv";
+        ConceptBridgeKey: "fvoci" | "notion" | "obsidian" | "trello_jira_linear" | "confluence_office" | "evernote_keep_day_one" | "spreadsheet_csv" | "academic_lms";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -19028,12 +19049,16 @@ export interface components {
             entries: number;
             /** @description Number of files stored. */
             files: number;
+            /** @description Number of the importer's own FSRS flashcards made (an Anki deck). */
+            flashcards: number;
             /** @description Number of journal entries created (`BlockType::JournalEntry`). */
             journalEntries: number;
             /** @description Number of journals created (`ContainerKind::Journal`). */
             journals: number;
             /** @description Number of wiki pages created (`BlockType::Page`). */
             pages: number;
+            /** @description Number of the importer's library items added or brought up to date (a bibliography). */
+            references: number;
             /** @description Number of course units created (`BlockType::Unit`). */
             units: number;
             /** @description Number of wikis created (`ContainerKind::Wiki`). */
@@ -19282,6 +19307,12 @@ export interface components {
          *     already-uploaded TUS `purpose=import` archive session.
          */
         InspectMigrationRequest: {
+            /**
+             * @description The format to read the upload as: needed for another app's export whose file
+             *     looks like another's (a tracker's CSV, Apple Notes, Roam). When omitted the
+             *     format is sniffed; when it names a format the hub sniffs, the file must be one.
+             */
+            format?: components["schemas"]["MigrationFormat"];
             /**
              * @description Completed TUS upload identifier (`purpose=import`). Left open so `/migrations/commit`
              *     can commit it without re-uploading.
@@ -20384,7 +20415,7 @@ export interface components {
          * @description Registered migration formats supported by the soft-landing migration hub.
          * @enum {string}
          */
-        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet";
+        MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet" | "anki" | "bibliography" | "common_cartridge" | "ics" | "todoist" | "ticktick" | "ms_todo" | "dayone" | "confluence" | "jira" | "linear" | "github" | "asana" | "evernote" | "keep" | "bear" | "apple_notes" | "logseq" | "roam";
         /**
          * @description Result summary returned inside `CommitMigrationResponse` with the accurate
          *     `MigrationFormat` that was committed.
@@ -20409,7 +20440,7 @@ export interface components {
          * @description Destination fvoci module family created or populated by a migration format.
          * @enum {string}
          */
-        MigrationTargetModule: "board" | "wiki" | "diary" | "journal" | "reader" | "catalog" | "course";
+        MigrationTargetModule: "board" | "wiki" | "diary" | "journal" | "reader" | "library" | "flashcards" | "course";
         /** @description Active non-guest member of the target workspace eligible as an `authorMap` target. */
         MigrationWorkspaceMember: {
             /** @description Member display name (empty when unset). */
@@ -33828,7 +33859,14 @@ export interface operations {
     };
     exportMyPersonalData: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The one workspace whose containers the archive holds, with the profile and the
+                 *     caller's own study data of its organization: for an archive too large to write
+                 *     whole. A workspace the session does not let the caller in is 404.
+                 */
+                workspaceId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -33848,11 +33886,38 @@ export interface operations {
                     "application/zip": string;
                 };
             };
+            /** @description The session ended, or no longer opens a workspace, while the archive was written; nothing was sent. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The workspace of the part asked for is not one the session lets the caller in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Export slot busy or per-user personal export rate limit reached. */
             429: {
                 headers: {
                     /** @description Seconds to wait before retrying. */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time. */
+            503: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -46091,7 +46156,7 @@ export interface operations {
     importBibliography: {
         parameters: {
             query?: {
-                /** @description Bibliography format: `bibtex` or `ris` (auto-detected if omitted). */
+                /** @description Bibliography format: `bibtex`, `ris`, `enw` or `endnote` (EndNote XML); auto-detected if omitted. */
                 format?: string;
                 /** @description Initial visibility: `owner` (private by default) or `workspace`. */
                 visibility?: string;
