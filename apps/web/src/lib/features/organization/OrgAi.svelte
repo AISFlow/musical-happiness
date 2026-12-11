@@ -149,16 +149,39 @@
   }
 
   function tryKey(): void {
+    if (!settings) return;
     const key = apiKey.trim();
     const trimmedUrl = baseUrl.trim();
     const trimmedModel = model.trim();
+    const sameRouting =
+      provider === settings.provider &&
+      (provider !== 'openai_compatible' || trimmedUrl === (settings.baseUrl ?? '')) &&
+      trimmedModel === settings.model &&
+      key === '' &&
+      !clearKey;
+    if (!sameRouting) {
+      if (provider === 'openai_compatible' && !trimmedUrl) {
+        notice = '';
+        problem = m.org_ai_refused_url();
+        return;
+      }
+      if (provider !== 'anthropic' && !trimmedModel) {
+        notice = '';
+        problem = m.org_ai_refused_model();
+        return;
+      }
+    }
     void run(async () => {
-      const result = await test({
-        provider,
-        ...(provider === 'openai_compatible' && trimmedUrl ? { baseUrl: trimmedUrl } : {}),
-        ...(key ? { apiKey: key } : {}),
-        ...(trimmedModel ? { model: trimmedModel } : {}),
-      });
+      const result = await test(
+        sameRouting
+          ? {}
+          : {
+              provider,
+              ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
+              ...(key ? { apiKey: key } : {}),
+              ...(trimmedModel ? { model: trimmedModel } : {}),
+            },
+      );
       if (result.outcome === 'ok') notice = tested(result);
       else problem = tested(result);
     });
@@ -166,9 +189,19 @@
 
   const needsBaseUrl = $derived(provider === 'openai_compatible');
 
+  const anthropicDefaultModel = $derived(
+    settings &&
+      (settings.operatorProvider === 'anthropic' ||
+        (settings.provider === 'anthropic' && settings.effectiveSource !== 'operator'))
+      ? settings.defaultModel
+      : '',
+  );
+
   const modelPlaceholder = $derived(
-    settings && provider === 'anthropic'
-      ? m.org_ai_model_placeholder({ model: settings.defaultModel })
+    provider === 'anthropic'
+      ? anthropicDefaultModel
+        ? m.org_ai_model_placeholder({ model: anthropicDefaultModel })
+        : m.org_ai_model_default_placeholder()
       : m.org_ai_model_required_placeholder({ example: MODEL_EXAMPLE[provider] }),
   );
 

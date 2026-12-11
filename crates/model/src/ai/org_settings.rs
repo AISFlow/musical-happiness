@@ -37,7 +37,9 @@ pub struct OrgAiSettingsView {
     pub base_url: Option<String>,
     /// The model the organization asks for; empty for `defaultModel` (Anthropic).
     pub model: String,
-    /// The server's default model when the organization names none.
+    /// The model a request uses when the organization names none: the operator's default
+    /// with the operator's key, Anthropic's default with the organization's own Anthropic
+    /// key, and empty where a model must be named.
     pub default_model: String,
     /// Whether the organization stored an API key of its own.
     pub has_org_api_key: bool,

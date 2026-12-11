@@ -2832,6 +2832,7 @@
   "org_ai_base_url_hint": "공개 HTTPS API 기본 주소를 입력하십시오(대부분의 제공자는 /v1로 끝납니다).",
   "org_ai_model": "모델",
   "org_ai_model_placeholder": "서버 기본값: {model}",
+  "org_ai_model_default_placeholder": "서버 기본 모델",
   "org_ai_model_required_placeholder": "모델 ID를 입력하십시오(예: {example})",
   "org_ai_key": "조직의 API 키",
   "org_ai_key_stored": "저장된 키가 있습니다(끝: {hint}). 키는 다시 표시되지 않습니다.",

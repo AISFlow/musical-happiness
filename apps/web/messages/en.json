@@ -2832,6 +2832,7 @@
   "org_ai_base_url_hint": "Enter a public HTTPS API root address (ending in /v1 for most providers).",
   "org_ai_model": "Model",
   "org_ai_model_placeholder": "The server's default: {model}",
+  "org_ai_model_default_placeholder": "The server's default model",
   "org_ai_model_required_placeholder": "Enter a model ID (for example {example})",
   "org_ai_key": "API key of the organization",
   "org_ai_key_stored": "A key is stored, ending in {hint}. It is never shown again.",

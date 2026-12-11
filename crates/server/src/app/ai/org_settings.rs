@@ -26,17 +26,28 @@ struct TestPlan {
 impl App {
     pub(super) fn view_of(&self, org_id: &str, stored: &OrgAiSettings) -> OrgAiSettingsView {
         let service = self.inner.assistant.service();
+        let effective_source = self.effective_key(org_id, stored).source();
+        let default_model = match effective_source {
+            AiKeySource::Operator => service.default_model().to_owned(),
+            AiKeySource::Org | AiKeySource::None => {
+                if stored.provider.is_anthropic() {
+                    service.anthropic_default_model.clone()
+                } else {
+                    String::new()
+                }
+            }
+        };
         OrgAiSettingsView {
             enabled: stored.enabled,
             provider: stored.provider,
             base_url: stored.base_url.clone(),
             model: stored.model.clone(),
-            default_model: service.default_model().to_owned(),
+            default_model,
             has_org_api_key: stored.sealed_api_key.is_some(),
             key_hint: stored.key_hint.clone(),
             operator_key_available: service.operator_key().is_some(),
             operator_provider: service.operator_provider(),
-            effective_source: self.effective_key(org_id, stored).source(),
+            effective_source,
             updated_at: stored.updated_at,
         }
     }

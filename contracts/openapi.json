@@ -16706,7 +16706,7 @@
             "type": "string"
           },
           "defaultModel": {
-            "description": "The server's default model when the organization names none.",
+            "description": "The model a request uses when the organization names none: the operator's default\nwith the operator's key, Anthropic's default with the organization's own Anthropic\nkey, and empty where a model must be named.",
             "type": "string"
           },
           "effectiveSource": {

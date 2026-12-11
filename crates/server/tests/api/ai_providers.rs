@@ -481,3 +481,55 @@ async fn a_base_url_longer_than_the_cap_once_encoded_is_refused_at_save() {
     ts.stop().await.expect("stop");
     fake.stop();
 }
+
+#[tokio::test]
+async fn the_view_and_the_test_use_the_model_a_live_request_uses() {
+    let fake = FakeOpenAi::start().await;
+    let (ts, org_id) = org_with_stored_compatible_key(&fake).await;
+    let admin = &ts.client;
+
+    // Without a key of its own the organization uses the operator's endpoint and model,
+    // whatever provider it names; a test of an OpenAI-format model is taken either way.
+    let operator = put_ai(
+        admin,
+        &org_id,
+        &json!({
+            "enabled": true,
+            "provider": "anthropic",
+            "model": "",
+            "clearApiKey": true,
+        }),
+    )
+    .await;
+    assert_eq!(operator.effective_source, AiKeySource::Operator);
+    assert_eq!(operator.default_model, "llama-3.3-70b");
+    for body in [
+        json!({"model": "Qwen/Qwen2.5-72B"}),
+        json!({"provider": "anthropic", "model": "Qwen/Qwen2.5-72B"}),
+    ] {
+        let tried: OrgAiTestResult = admin
+            .post(&format!("/org/{org_id}/ai/test"), &body)
+            .await
+            .ok_json();
+        assert_eq!(tried.outcome, AiTestOutcome::Ok, "{body}");
+        assert_eq!(tried.source, AiKeySource::Operator, "{body}");
+    }
+
+    // With its own Anthropic key, the default shown is Anthropic's, not the operator's.
+    let own = put_ai(
+        admin,
+        &org_id,
+        &json!({
+            "enabled": true,
+            "provider": "anthropic",
+            "model": "",
+            "apiKey": "sk-ant-org-0123456789abcdef",
+        }),
+    )
+    .await;
+    assert_eq!(own.effective_source, AiKeySource::Org);
+    assert_eq!(own.default_model, fvoci_model::DEFAULT_AI_MODEL);
+
+    ts.stop().await.expect("stop");
+    fake.stop();
+}
