@@ -95,6 +95,19 @@ async fn main() -> Result<()> {
 
     init_tracing();
 
+    // The limits first: one the service cannot hold stops it before the models load.
+    let limits = ServiceLimits {
+        image: ImageLimits {
+            max_body_bytes: cli.max_body_bytes,
+            max_pixels: cli.max_pixels,
+            max_side: cli.max_side,
+        },
+        max_queue: cli.max_queue,
+        page_timeout: Duration::from_secs(cli.page_timeout_secs.max(1)),
+        retry_after_secs: cli.retry_after_secs.max(1),
+    };
+    limits.check()?;
+
     let key_path = cli
         .api_key_file
         .as_deref()
@@ -116,17 +129,6 @@ async fn main() -> Result<()> {
     );
     let engine = OnnxEngine::load(&cli.ort_lib_path, &models, engine_cfg)?;
 
-    let limits = ServiceLimits {
-        image: ImageLimits {
-            max_body_bytes: cli.max_body_bytes,
-            max_pixels: cli.max_pixels,
-            max_side: cli.max_side,
-        },
-        max_queue: cli.max_queue,
-        page_timeout: Duration::from_secs(cli.page_timeout_secs.max(1)),
-        retry_after_secs: cli.retry_after_secs.max(1),
-    };
-
     let state = AppState::new(Arc::new(engine), api_key, limits);
     let router = build_router(state);
     let listener = TcpListener::bind(cli.bind)
@@ -140,12 +142,29 @@ async fn main() -> Result<()> {
         .context("HTTP server exited with error")
 }
 
+/// Logs as JSON at `RUST_LOG`'s levels, or at `info` when it is not set. A `RUST_LOG` that
+/// does not parse is not silently dropped: the lane logs at `info` and says why.
 fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let (filter, rejected) = match std::env::var(EnvFilter::DEFAULT_ENV) {
+        Err(std::env::VarError::NotPresent) => (EnvFilter::new("info"), None),
+        Err(error @ std::env::VarError::NotUnicode(_)) => {
+            (EnvFilter::new("info"), Some(error.to_string()))
+        }
+        Ok(directives) => match EnvFilter::try_new(&directives) {
+            Ok(filter) => (filter, None),
+            Err(error) => (
+                EnvFilter::new("info"),
+                Some(format!("{directives:?}: {error}")),
+            ),
+        },
+    };
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(filter)
         .init();
+    if let Some(reason) = rejected {
+        tracing::warn!(reason = %reason, "RUST_LOG does not parse; logging at info");
+    }
 }
 
 async fn shutdown_signal() {

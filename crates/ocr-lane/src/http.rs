@@ -3,7 +3,6 @@
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::Router;
@@ -20,43 +19,13 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant as Deadline;
 
 use crate::auth::BearerKey;
-use crate::engine::{PageRecognizer, RecognizeError};
-use crate::image_guard::{ImageError, ImageLimits, decode_rgb, inspect_header};
+use crate::engine::PageRecognizer;
+use crate::image_guard::{ImageError, inspect_header};
+pub use crate::limits::{
+    DEFAULT_MAX_QUEUE, DEFAULT_PAGE_TIMEOUT, DEFAULT_RETRY_AFTER_SECS, ServiceLimits,
+};
+use crate::page_worker::{ReadyPage, Worker, await_worker, spawn_ocr_worker};
 use crate::types::{ErrorBody, HealthResponse, Language};
-
-/// Default queue depth beyond the single active page.
-pub const DEFAULT_MAX_QUEUE: usize = 4;
-
-/// Default per-page wall-clock time limit, from admission: the body's upload, the wait for
-/// the worker and recognition.
-pub const DEFAULT_PAGE_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Default `Retry-After` header value in seconds when the queue is full.
-pub const DEFAULT_RETRY_AFTER_SECS: u64 = 10;
-
-/// HTTP-layer defensive configuration.
-#[derive(Debug, Clone, Copy)]
-pub struct ServiceLimits {
-    /// Body size, pixel count, and side length limits.
-    pub image: ImageLimits,
-    /// Maximum number of requests allowed to wait behind the active page.
-    pub max_queue: usize,
-    /// End-to-end per-page time limit from admission (upload, queue wait and recognition).
-    pub page_timeout: Duration,
-    /// Value sent in `Retry-After` on `429 Too Many Requests`.
-    pub retry_after_secs: u64,
-}
-
-impl Default for ServiceLimits {
-    fn default() -> Self {
-        Self {
-            image: ImageLimits::default(),
-            max_queue: DEFAULT_MAX_QUEUE,
-            page_timeout: DEFAULT_PAGE_TIMEOUT,
-            retry_after_secs: DEFAULT_RETRY_AFTER_SECS,
-        }
-    }
-}
 
 /// Shared state mounted on the Axum router.
 #[derive(Clone)]
@@ -84,9 +53,11 @@ impl std::fmt::Debug for AppState {
 }
 
 impl AppState {
-    /// Creates router state wrapping `engine`, `api_key`, and `limits`.
+    /// Creates router state wrapping `engine`, `api_key`, and `limits`, each limit held to
+    /// its bound ([`ServiceLimits::bounded`]).
     pub fn new(engine: Arc<dyn PageRecognizer>, api_key: BearerKey, limits: ServiceLimits) -> Self {
-        let total_slots = limits.max_queue.saturating_add(1);
+        let limits = limits.bounded();
+        let total_slots = limits.max_queue + 1;
         Self {
             engine,
             api_key,
@@ -118,7 +89,7 @@ pub fn build_router(state: AppState) -> Router {
 /// permit frees the place when the last clone drops), and when the page's time runs out,
 /// counted from its admission.
 #[derive(Clone)]
-struct QueuePlace {
+pub(crate) struct QueuePlace {
     _permit: Arc<OwnedSemaphorePermit>,
     deadline: Deadline,
 }
@@ -226,10 +197,10 @@ async fn read_body(mut body: Body, limit: usize) -> Result<Bytes, Refusal> {
 }
 
 /// RAII counter guard ensuring atomic gauge decrements on every exit path.
-struct GaugeGuard(Arc<AtomicUsize>);
+pub(crate) struct GaugeGuard(Arc<AtomicUsize>);
 
 impl GaugeGuard {
-    fn enter(counter: &Arc<AtomicUsize>) -> Self {
+    pub(crate) fn enter(counter: &Arc<AtomicUsize>) -> Self {
         counter.fetch_add(1, Ordering::Relaxed);
         Self(Arc::clone(counter))
     }
@@ -258,21 +229,19 @@ async fn ocr_page(
     body: Body,
 ) -> Response {
     let deadline = place.deadline;
-    let _place = place;
     let page = match prepare_page(&state, deadline, query.lang_hint.as_deref(), body).await {
         Ok(page) => page,
         Err(refusal) => return refusal.into_response(),
     };
     let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
-    let worker = spawn_ocr_worker(&state, page, Arc::clone(&cancel.0));
-    await_worker(deadline, worker, &cancel.0).await
-}
-
-/// A page whose body was read and whose header passed, holding the execution slot.
-struct ReadyPage {
-    exec_permit: OwnedSemaphorePermit,
-    body: Bytes,
-    hint: Option<Language>,
+    let worker = Worker {
+        engine: Arc::clone(&state.engine),
+        in_flight: Arc::clone(&state.in_flight),
+        limits: state.limits.image,
+    };
+    // The run holds the page's place from here, until it ends.
+    let run = spawn_ocr_worker(worker, page, place, Arc::clone(&cancel.0));
+    await_worker(deadline, run, &cancel.0).await
 }
 
 /// Parses the hint, reads the body within the page's time and under the cap, checks its
@@ -311,82 +280,6 @@ async fn prepare_page(
     })
 }
 
-fn spawn_ocr_worker(
-    state: &AppState,
-    page: ReadyPage,
-    cancelled: Arc<AtomicBool>,
-) -> tokio::task::JoinHandle<Result<crate::types::PageResponse, WorkerError>> {
-    let engine = Arc::clone(&state.engine);
-    let in_flight = Arc::clone(&state.in_flight);
-    let limits = state.limits.image;
-    tokio::task::spawn_blocking(move || {
-        // Hold the execution permit until the blocking task actually finishes, even on timeout,
-        // so ONNX sessions never execute two pages concurrently.
-        let ReadyPage {
-            exec_permit: _exec_permit,
-            body,
-            hint,
-        } = page;
-        let _flight_guard = GaugeGuard::enter(&in_flight);
-
-        let decode_start = Instant::now();
-        let rgb = decode_rgb(&body, limits).map_err(WorkerError::Image)?;
-        let decode_ms = u64::try_from(decode_start.elapsed().as_millis()).unwrap_or(u64::MAX);
-
-        let mut response = engine
-            .recognize_page(&rgb, hint, &cancelled)
-            .map_err(WorkerError::Engine)?;
-        response.timings_ms.decode = decode_ms;
-        response.timings_ms.total = response.timings_ms.total.saturating_add(decode_ms);
-        Ok(response)
-    })
-}
-
-async fn await_worker(
-    deadline: Deadline,
-    worker: tokio::task::JoinHandle<Result<crate::types::PageResponse, WorkerError>>,
-    cancelled: &AtomicBool,
-) -> Response {
-    match tokio::time::timeout_at(deadline, worker).await {
-        Ok(Ok(Ok(response))) => (StatusCode::OK, Json(response)).into_response(),
-        Ok(Ok(Err(WorkerError::Image(error)))) => image_error_response(&error),
-        Ok(Ok(Err(WorkerError::Engine(RecognizeError::Cancelled)))) => json_error(
-            StatusCode::GATEWAY_TIMEOUT,
-            "page_timeout",
-            "page exceeded per-page time limit",
-        ),
-        Ok(Ok(Err(WorkerError::Engine(RecognizeError::Inference(message))))) => {
-            tracing::error!(error = %message, "OCR inference failed");
-            json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "inference_failed",
-                "OCR inference failed",
-            )
-        }
-        Ok(Err(join_error)) => {
-            tracing::error!(error = %join_error, "OCR worker task panicked");
-            json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "worker_failed",
-                "OCR worker task terminated unexpectedly",
-            )
-        }
-        Err(_elapsed) => {
-            cancelled.store(true, Ordering::Relaxed);
-            json_error(
-                StatusCode::GATEWAY_TIMEOUT,
-                "page_timeout",
-                "page exceeded per-page time limit",
-            )
-        }
-    }
-}
-
-enum WorkerError {
-    Image(ImageError),
-    Engine(RecognizeError),
-}
-
 fn unauthorized_response() -> Response {
     let mut response = json_error(
         StatusCode::UNAUTHORIZED,
@@ -411,7 +304,7 @@ fn queue_full_response(retry_after_secs: u64) -> Response {
     response
 }
 
-fn image_error_response(error: &ImageError) -> Response {
+pub(crate) fn image_error_response(error: &ImageError) -> Response {
     let (status, code) = match error {
         ImageError::EmptyBody => (StatusCode::BAD_REQUEST, "empty_body"),
         ImageError::BodyTooLarge { .. } => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
@@ -425,6 +318,10 @@ fn image_error_response(error: &ImageError) -> Response {
     json_error(status, code, error.to_string())
 }
 
-fn json_error(status: StatusCode, code: &'static str, message: impl Into<String>) -> Response {
+pub(crate) fn json_error(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> Response {
     (status, Json(ErrorBody::new(code, message))).into_response()
 }

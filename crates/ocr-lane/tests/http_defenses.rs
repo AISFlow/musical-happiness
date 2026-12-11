@@ -104,6 +104,35 @@ impl PageRecognizer for BlockingFakeEngine {
     }
 }
 
+/// A fake engine that, like a long ONNX run, never looks at its cancellation flag: it
+/// finishes only once released, and from then on at once.
+struct UncancellableFakeEngine {
+    released: Arc<AtomicBool>,
+}
+
+impl PageRecognizer for UncancellableFakeEngine {
+    fn recognize_page(
+        &self,
+        image: &RgbImage,
+        _hint: Option<Language>,
+        cancelled: &AtomicBool,
+    ) -> Result<PageResponse, RecognizeError> {
+        while !self.released.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        InstantFakeEngine.recognize_page(image, None, cancelled)
+    }
+}
+
+/// Raises a flag when the test ends, passed or failed, so no worker is left waiting on it.
+struct RaiseOnDrop(Arc<AtomicBool>);
+
+impl Drop for RaiseOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 fn encode_test_image(format: ImageFormat, width: u32, height: u32) -> Vec<u8> {
     let img = RgbImage::from_pixel(width, height, Rgb([250, 250, 250]));
     let mut buf = Cursor::new(Vec::new());
@@ -837,4 +866,76 @@ async fn every_oversized_body_gets_the_same_json_413() {
         let error: ErrorBody = read_json(resp).await;
         assert_eq!(error.error.code, "body_too_large", "{name}");
     }
+}
+
+#[tokio::test]
+async fn a_page_past_its_time_keeps_its_place_until_its_worker_ends() {
+    let released = Arc::new(AtomicBool::new(false));
+    let _release_at_end = RaiseOnDrop(Arc::clone(&released));
+    let engine = Arc::new(UncancellableFakeEngine {
+        released: Arc::clone(&released),
+    });
+    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let limits = ServiceLimits {
+        max_queue: 0,
+        page_timeout: Duration::from_millis(200),
+        ..ServiceLimits::default()
+    };
+    let app = build_router(AppState::new(engine, key, limits));
+    let png = encode_test_image(ImageFormat::Png, 16, 16);
+
+    let first = app
+        .clone()
+        .oneshot(page_request(Body::from(png.clone())))
+        .await
+        .expect("call");
+    assert_eq!(first.status(), StatusCode::GATEWAY_TIMEOUT, "out of time");
+
+    // Its worker still runs: with no waiting places, the next page is refused before its
+    // upload, not admitted to wait for a worker that is not free.
+    let (body, polled) = tripwire_body();
+    let second = app.clone().oneshot(page_request(body)).await.expect("call");
+    assert_eq!(
+        second.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "the place is still held"
+    );
+    assert!(!polled.load(Ordering::SeqCst), "its body is never read");
+
+    // Once the worker ends, its place is free.
+    released.store(true, Ordering::SeqCst);
+    let freed = tokio::time::timeout(WAIT_LIMIT, async {
+        loop {
+            let resp = app
+                .clone()
+                .oneshot(page_request(Body::from(png.clone())))
+                .await
+                .expect("call");
+            if resp.status() == StatusCode::OK {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(freed.is_ok(), "a page is read once the worker has ended");
+}
+
+#[tokio::test]
+async fn limits_past_what_the_service_can_hold_are_held_to_its_bounds() {
+    // A queue past the semaphore's permits, and a page time no deadline can hold: the
+    // library holds both to its bounds instead of panicking.
+    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let limits = ServiceLimits {
+        max_queue: usize::MAX,
+        page_timeout: Duration::MAX,
+        ..ServiceLimits::default()
+    };
+    let app = build_router(AppState::new(Arc::new(InstantFakeEngine), key, limits));
+    let png = encode_test_image(ImageFormat::Png, 16, 16);
+    let resp = app
+        .oneshot(page_request(Body::from(png)))
+        .await
+        .expect("call");
+    assert_eq!(resp.status(), StatusCode::OK, "the page is read");
 }

@@ -8,7 +8,10 @@
 # Runtime contract:
 #   - Non-root user (`fvoci`, uid/gid 10001).
 #   - Read-only root filesystem (`--read-only`), no capabilities (`--cap-drop=ALL`),
-#     no new privileges (`--security-opt=no-new-privileges:true`), no network egress.
+#     no new privileges (`--security-opt=no-new-privileges:true`).
+#   - No network egress: none of the flags above blocks it, so run the container on a
+#     network without an outside route (`docker network create --internal`) that only
+#     the calling server joins. No deployment file in this repository starts it yet.
 #   - Bearer API key mounted as a read-only file (`--api-key-file` / `OCR_LANE_API_KEY_FILE`).
 #   - Works natively on both linux/amd64 and linux/arm64 (Ampere A1).
 
