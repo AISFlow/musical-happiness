@@ -113,8 +113,10 @@ pub(crate) async fn undelete_container(
     let deletion_id = row.id(3)?;
     let places: Vec<StoredPlace> = from_json(&row, 4, "places")?;
     let mut trip_snapshot = decode_trip_snapshot(&row, 5)?;
-    // With their turns, before anything of the board is written: see `taken`.
-    let synced_blocks = KeptSyncedBlocks::taken(scope, row.json(6, "synced_blocks")?).await?;
+    // With the turn of its workspace's synced blocks, before anything of the board is
+    // written: see `taken`.
+    let kept = row.json(6, "synced_blocks")?;
+    let synced_blocks = KeptSyncedBlocks::taken(scope, kept, &container.workspace_id).await?;
 
     let now = scope.now_millis();
     let trashed_at = container.deleted_at.take();
@@ -174,8 +176,22 @@ pub(crate) async fn undelete_container(
     published::link_consents_again(scope, container_id).await?;
     // After its blocks: those of them that embedded its synced blocks embed them again.
     crate::synced_blocks::bring_back(scope, &container, synced_blocks, trashed_at).await?;
-    // The trash kept no marks: a file that no block of the board shows is counted from
-    // now, as at a file's upload, and one that a block shows has none.
+    mark_unshown_files(scope, container_id, now).await?;
+
+    let mut sql = scope.sql("DELETE FROM deleted_containers WHERE id = ");
+    sql.bind(Id(container_id));
+    scope.execute(sql).await?;
+    Ok(container)
+}
+
+/// Marks the files of a board just brought back, as the trash kept no marks: a file that
+/// no block of the board shows is counted from `now`, as at a file's upload, and one
+/// that a block shows has none.
+async fn mark_unshown_files(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    now: i64,
+) -> Result<(), StoreError> {
     let mut sql = scope.sql("UPDATE files SET unreferenced_at = NULL WHERE container_id = ");
     sql.bind(Id(container_id));
     scope.execute(sql).await?;
@@ -184,11 +200,7 @@ pub(crate) async fn undelete_container(
         .push(" WHERE NOT EXISTS (SELECT 1 FROM file_refs r WHERE r.container_id = files.container_id AND r.name = files.name) AND container_id = ")
         .bind(Id(container_id));
     scope.execute(sql).await?;
-
-    let mut sql = scope.sql("DELETE FROM deleted_containers WHERE id = ");
-    sql.bind(Id(container_id));
-    scope.execute(sql).await?;
-    Ok(container)
+    Ok(())
 }
 
 fn decode_trip_snapshot(

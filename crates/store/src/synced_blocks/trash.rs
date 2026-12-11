@@ -51,19 +51,29 @@ impl KeptSyncedBlocks {
         (!self.0.is_empty()).then_some(self)
     }
 
-    /// Reads what the column holds, as [`Self::from_stored`] does, and takes the turns
-    /// of these synced blocks `Alone` ([`take_turns`]): a restore does before it writes
-    /// anything, so that a body written meanwhile that embeds one is committed before the
-    /// restore reads the bodies, or reads the synced block back after.
+    /// Reads what the column holds, as [`Self::from_stored`] does, and takes the turn of
+    /// the synced blocks of `workspace_id` ([`take_turn`]), as a restore of a board of it
+    /// does before it writes anything: `Alone` if the board kept some, so that a body
+    /// written meanwhile that embeds one is committed before the restore reads the
+    /// bodies, or reads the synced block back after; and otherwise `Shared`, for the
+    /// bodies it brings back that embed those of other boards.
     ///
     /// # Errors
     ///
     /// Returns the errors of [`Self::from_stored`], and [`StoreError::Database`] if a
     /// statement fails.
-    pub(crate) async fn taken(scope: &mut Scope<'_>, value: Value) -> Result<Self, StoreError> {
+    pub(crate) async fn taken(
+        scope: &mut Scope<'_>,
+        value: Value,
+        workspace_id: &str,
+    ) -> Result<Self, StoreError> {
         let kept = Self::from_stored(value)?;
-        let ids: Vec<&str> = kept.0.iter().map(|synced| synced.id.as_str()).collect();
-        take_turns(scope, &ids, Turn::Alone).await?;
+        let turn = if kept.0.is_empty() {
+            Turn::Shared
+        } else {
+            Turn::Alone
+        };
+        take_turn(scope, workspace_id, turn).await?;
         Ok(kept)
     }
 
@@ -126,46 +136,45 @@ pub(crate) async fn keep_for_trash(
     Ok(KeptSyncedBlocks(kept))
 }
 
-/// How a transaction takes the turns of synced blocks ([`take_turns`]).
+/// How a transaction takes the turn of a workspace's synced blocks ([`take_turn`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Turn {
-    /// A write of a body that embeds them: it waits only for a restore of them.
+    /// A write of a body that embeds some: it waits only for a restore of a board that
+    /// kept some.
     Shared,
-    /// A restore that brings them back: it waits for the writes under way.
+    /// A restore that brings some back: it waits for the writes under way.
     Alone,
 }
 
-/// Takes the turns of the synced blocks of `ids` until the transaction ends, one by one
-/// in the order of their identifiers: an advisory lock keyed by each. A restore of a
-/// container takes those of its synced blocks `Alone` before it writes anything, and a
-/// write of a body that embeds some takes theirs `Shared` before it puts down that it
-/// embeds them. So of the two, the one that comes second reads what the first
-/// committed: the body that came to embed a synced block, or the synced block that came
-/// back, and the usage is put down either way. Writes never wait for each other, and a
-/// restore holds nothing an edit waits for when it takes them (the row of its trash).
+/// Takes the turn of the synced blocks of the workspace `workspace_id` until the
+/// transaction ends: an advisory lock keyed by the workspace, as a body embeds only
+/// those of its own. A restore of a container takes it before it writes anything,
+/// `Alone` if the container kept synced blocks, and a write of a body that embeds some
+/// takes it `Shared` before it puts down that it embeds them. So of the two, the one
+/// that comes second reads what the first committed: the body that came to embed a
+/// synced block, or the synced block that came back, and the usage is put down either
+/// way. Writes never wait for each other, and a restore holds nothing an edit waits for
+/// when it takes it (the row of its trash). One key a workspace: a transaction that
+/// writes many bodies, or brings back a board and its bodies, takes it once, whatever
+/// synced blocks they embed and in whatever order.
 ///
 /// # Errors
 ///
 /// Returns [`StoreError::Database`] if a statement fails, past the transaction's
 /// `lock_timeout` among them.
-pub(crate) async fn take_turns(
+pub(crate) async fn take_turn(
     scope: &mut Scope<'_>,
-    ids: &[&str],
+    workspace_id: &str,
     turn: Turn,
 ) -> Result<(), StoreError> {
-    let mut ids = ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
     let (function, lock) = match turn {
         Turn::Shared => ("pg_advisory_xact_lock_shared", RowLock::Share),
         Turn::Alone => ("pg_advisory_xact_lock", RowLock::Update),
     };
-    for id in ids {
-        scope.record_lock(LockRank::SyncedBlock, id, lock);
-        let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
-        sql.bind(id).push("))");
-        scope.fetch_optional(sql).await?;
-    }
+    scope.record_lock(LockRank::SyncedBlocks, workspace_id, lock);
+    let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
+    sql.bind(workspace_id).push("))");
+    scope.fetch_optional(sql).await?;
     Ok(())
 }
 
