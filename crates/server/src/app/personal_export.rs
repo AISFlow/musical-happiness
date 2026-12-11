@@ -182,30 +182,31 @@ impl App {
         Ok((written?, slot))
     }
 
-    /// The archive of the run `run` in a new file. A run that fails or is given up at its
-    /// time has removed what it wrote before it answers.
+    /// The archive of the run `run` in a new file. The run's time bounds all of it: the
+    /// file's making, its writing and its opening again. A run that fails or is given
+    /// up at its time has waited for the step under way and removed what it wrote
+    /// before it answers, so that the export slot it holds is held until then.
     async fn run_personal_export(
         &self,
         run: &Run<'_>,
         part: Option<&str>,
     ) -> Result<ExportedArchive, AppError> {
-        let path = self.new_export_file("zip").await?;
-        // Made before the bound: a creation it cut off would make the file after it was
-        // removed.
-        let written = match ArchiveWriter::create(path.path()).await {
-            Ok(writer) => {
-                let work = self.write_personal_archive(run, part, writer);
-                run.bounded(Box::pin(work)).await
-            }
-            Err(error) => Err(error),
-        };
-        match written {
-            Ok(()) => ExportedArchive::open(path).await,
-            Err(error) => {
-                path.remove().await;
-                Err(error)
-            }
+        let mut writer = ArchiveWriter::new();
+        #[cfg(feature = "test-util")]
+        writer.pause(self.personal_exports().take_archive_pause());
+        let directory = self.exports_dir();
+        let written = run
+            .bounded(Box::pin(async {
+                writer.create(directory, "zip").await?;
+                self.write_personal_archive(run, part, &mut writer).await?;
+                writer.finish().await?;
+                writer.open().await
+            }))
+            .await;
+        if written.is_err() {
+            writer.discard().await;
         }
+        written
     }
 
     /// Writes the archive of [`App::export_my_personal_data`] for the run `run` with
@@ -214,7 +215,7 @@ impl App {
         &self,
         run: &Run<'_>,
         part: Option<&str>,
-        mut writer: ArchiveWriter,
+        writer: &mut ArchiveWriter,
     ) -> Result<(), AppError> {
         let exported_at = now_millis();
         let mut workspaces = self.workspaces_let_in(Asker::from(run.session())).await?;
@@ -235,27 +236,20 @@ impl App {
         let mut orgs = BTreeMap::new();
         for ws in &workspaces {
             orgs.entry(ws.org_id.as_str()).or_insert(ws.id.as_str());
-            self.export_workspace_for_user(&mut writer, run, ws, &mut ws_names, &mut counts)
+            self.export_workspace_for_user(writer, run, ws, &mut ws_names, &mut counts)
                 .await?;
         }
         for (org_id, workspace_id) in orgs {
             let org_app = self.in_organization(org_id)?;
-            self.export_org_study_data(
-                &mut writer,
-                &org_app,
-                (org_id, workspace_id),
-                run,
-                &mut counts,
-            )
-            .await?;
+            self.export_org_study_data(writer, &org_app, (org_id, workspace_id), run, &mut counts)
+                .await?;
         }
         run.in_time()?;
 
         writer.start_entry("manifest.json").await?;
         writer
             .write(&counts.manifest(exported_at, run.user_id(), part)?)
-            .await?;
-        writer.finish().await
+            .await
     }
 
     async fn export_workspace_for_user(
