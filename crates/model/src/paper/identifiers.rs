@@ -307,7 +307,9 @@ impl fmt::Display for ArxivId {
 
 impl PaperIdentifier {
     /// Parses a DOI or arXiv identifier (or canonical `doi.org` / `arxiv.org` URL).
-    /// Refuses arbitrary URLs on any other host.
+    /// Refuses arbitrary URLs on any other host. A DOI arXiv gave
+    /// ([`ArxivId::canonical_doi`]) is the arXiv identifier it names: one paper,
+    /// whichever of the two it is given by, fetched from arXiv.
     ///
     /// # Errors
     ///
@@ -321,7 +323,7 @@ impl PaperIdentifier {
                 || lower.starts_with("https://dx.doi.org/")
                 || lower.starts_with("http://dx.doi.org/")
             {
-                return Doi::parse(trimmed).map(Self::Doi);
+                return Doi::parse(trimmed).map(Self::from_doi);
             }
             if lower.starts_with("https://arxiv.org/abs/")
                 || lower.starts_with("http://arxiv.org/abs/")
@@ -340,12 +342,21 @@ impl PaperIdentifier {
             return ArxivId::parse(trimmed).map(Self::Arxiv);
         }
         if lower.starts_with("doi:") || trimmed.starts_with("10.") {
-            return Doi::parse(trimmed).map(Self::Doi);
+            return Doi::parse(trimmed).map(Self::from_doi);
         }
         if let Ok(arxiv) = ArxivId::parse(trimmed) {
             return Ok(Self::Arxiv(arxiv));
         }
-        Doi::parse(trimmed).map(Self::Doi)
+        Doi::parse(trimmed).map(Self::from_doi)
+    }
+
+    /// `doi`, or the arXiv identifier it names if arXiv gave it (`10.48550/arXiv.<id>`).
+    fn from_doi(doi: Doi) -> Self {
+        let named = doi
+            .dedup_key()
+            .strip_prefix("10.48550/arxiv.")
+            .and_then(|id| ArxivId::parse(id).ok());
+        named.map_or(Self::Doi(doi), Self::Arxiv)
     }
 
     /// Canonical display string (`doi:...` or `arxiv:...`) for deterministic keying.
@@ -379,10 +390,8 @@ mod tests {
                 "https://doi.org/10.1038/s41586-021-03819-2",
                 "10.1038/s41586-021-03819-2",
             ),
-            (
-                "https://dx.doi.org/10.48550/arXiv.1706.03762.",
-                "10.48550/arXiv.1706.03762",
-            ),
+            ("10.1145/3292500.3330701.", "10.1145/3292500.3330701"),
+            ("10.48550/arXiv.notes-2024", "10.48550/arXiv.notes-2024"),
         ] {
             let parsed = PaperIdentifier::parse(raw).expect(raw);
             assert_eq!(
@@ -411,6 +420,12 @@ mod tests {
             ("https://arxiv.org/pdf/2301.00001.pdf", "2301.00001"),
             ("hep-th/9901001", "hep-th/9901001"),
             ("hep-th/9901001v1", "hep-th/9901001v1"),
+            (
+                "https://dx.doi.org/10.48550/arXiv.1706.03762.",
+                "1706.03762",
+            ),
+            ("doi:10.48550/ARXIV.2301.00001", "2301.00001"),
+            ("10.48550/arXiv.hep-th/9901001", "hep-th/9901001"),
         ] {
             let parsed = PaperIdentifier::parse(raw).expect(raw);
             assert_eq!(

@@ -7,17 +7,16 @@
 //! [`StreamingBlobSink`] -> WebDAV -> `library_ingest_jobs`.
 
 mod hooks;
+mod ingest;
 mod parse;
 
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
-use fvoci_model::dav::library_item::{
-    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
-};
+use fvoci_model::CleanFilename;
+use fvoci_model::dav::library_item::ZoteroItemKey;
 use fvoci_model::dav::{DavWriteGuard, is_finder_metadata_chatter};
-use fvoci_model::paper::{PaperIdentifier, PaperVisibilityKind, deterministic_item_key};
-use fvoci_model::{Capability, CleanFilename, OrgKind};
+use fvoci_model::paper::{PaperIdentifier, PaperVisibilityKind};
 use reqwest::Url;
 
 #[cfg(feature = "test-util")]
@@ -160,9 +159,10 @@ async fn resolve_identifier_metadata(
     }
 }
 
-enum RemotePdfOutcome {
-    Queued(String),
-    Kept(Option<String>),
+/// A file an ingest published: its node, and whether it was new there or replaced one.
+pub(super) struct PublishedPdf {
+    pub(super) node_id: String,
+    pub(super) created: bool,
 }
 
 impl App {
@@ -171,178 +171,6 @@ impl App {
             return Ok(self.inner.paper_http.clone());
         }
         build_paper_http_client(cfg.addresses).map_err(|e| AppError::internal(format_args!("{e}")))
-    }
-
-    /// 1-click SSRF-allowlisted DOI / arXiv ingestion gated by `can_ingest_doi_arxiv`.
-    /// Never makes outbound requests from a Personal Space (`OrgKind::Personal`).
-    pub(crate) async fn ingest_remote_paper(
-        &self,
-        caller_id: &str,
-        workspace_id: &str,
-        org_kind: OrgKind,
-        raw_identifier: &str,
-        visibility: PaperVisibilityKind,
-    ) -> Result<(fvoci_model::dav::library_item::LibraryItem, bool), AppError> {
-        if org_kind == OrgKind::Personal {
-            return Err(AppError::not_found("workspace"));
-        }
-        let entitlements = self.entitlements().await?;
-        if !entitlements.can_ingest_doi_arxiv {
-            return Err(AppError::plan_limit(Capability::CanIngestDoiArxiv));
-        }
-        let ident = PaperIdentifier::parse(raw_identifier)
-            .map_err(|e| AppError::bad_request(e.to_string()))?;
-        let cfg = self.paper_remote_config();
-        let client = self.paper_http_client(&cfg)?;
-        let meta = resolve_identifier_metadata(&client, &cfg, &ident).await?;
-        // Known again by its DOI, else by the key of its identifier: never by its citekey,
-        // which is generated here, and so names no work.
-        let key = deterministic_item_key(&ident.canonical_seed());
-        let store = self.store();
-        let mut existing = store
-            .find_owner_library_item_by_doi_or_citekey(caller_id, meta.doi.as_deref(), None)
-            .await?;
-        if existing.is_none() {
-            existing = store
-                .find_owner_library_item_by_key(caller_id, &key)
-                .await?;
-        }
-        // An item is in one workspace at most: one shared in another stays there.
-        if let Some(LibraryVisibility::Workspace(ws)) = existing.as_ref().map(|e| &e.visibility)
-            && ws != workspace_id
-        {
-            return Err(AppError::conflict("the paper is in another workspace"));
-        }
-        #[cfg(feature = "test-util")]
-        self.paper_ingest_paused(workspace_id).await;
-        let item_key = existing.as_ref().map_or(key, |e| e.item_key.clone());
-        let pdf_fetch = match meta.oa_pdf_url.as_deref() {
-            Some(pdf_url) => match self
-                .stream_oa_pdf_into_dav(
-                    &client,
-                    &cfg,
-                    pdf_url,
-                    caller_id,
-                    workspace_id,
-                    visibility,
-                    &item_key,
-                    &meta.citekey,
-                )
-                .await
-            {
-                Ok(Some(node_id)) => RemotePdfOutcome::Queued(node_id),
-                Ok(None) => {
-                    RemotePdfOutcome::Kept(existing.as_ref().and_then(|e| e.dav_node_id.clone()))
-                }
-                Err(err) => {
-                    tracing::warn!(%err, pdf_url, "OA PDF download skipped; keeping metadata");
-                    RemotePdfOutcome::Kept(existing.as_ref().and_then(|e| e.dav_node_id.clone()))
-                }
-            },
-            None => RemotePdfOutcome::Kept(existing.as_ref().and_then(|e| e.dav_node_id.clone())),
-        };
-        let pdf_queued = matches!(pdf_fetch, RemotePdfOutcome::Queued(_));
-        let (item, needs_vis_transition) = self
-            .persist_remote_paper_item(
-                caller_id,
-                workspace_id,
-                visibility,
-                item_key,
-                pdf_fetch,
-                existing.as_ref(),
-                meta,
-            )
-            .await?;
-        let item = if needs_vis_transition {
-            self.transition_reingested_visibility(caller_id, workspace_id, visibility, item)
-                .await?
-        } else {
-            item
-        };
-        Ok((item, pdf_queued))
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "the parts of a resolved paper")]
-    async fn persist_remote_paper_item(
-        &self,
-        caller_id: &str,
-        workspace_id: &str,
-        visibility: PaperVisibilityKind,
-        item_key: ZoteroItemKey,
-        pdf_fetch: RemotePdfOutcome,
-        existing: Option<&fvoci_model::dav::library_item::LibraryItem>,
-        meta: ResolvedRemotePaper,
-    ) -> Result<(fvoci_model::dav::library_item::LibraryItem, bool), AppError> {
-        let (dav_node_id, pdf_queued) = match pdf_fetch {
-            RemotePdfOutcome::Queued(id) => (Some(id), true),
-            RemotePdfOutcome::Kept(id) => (id, false),
-        };
-        let target_vis = match visibility {
-            PaperVisibilityKind::Owner => LibraryVisibility::Owner,
-            PaperVisibilityKind::Workspace => LibraryVisibility::Workspace(workspace_id.to_owned()),
-        };
-        let needs_vis_transition = !pdf_queued
-            && existing.is_some_and(|e| e.dav_node_id.is_some() && e.visibility != target_vis);
-        let upsert_vis = if needs_vis_transition {
-            existing.map_or_else(|| target_vis.clone(), |e| e.visibility.clone())
-        } else {
-            target_vis
-        };
-        let (title, authors, year, doi, venue) = match existing {
-            Some(prev) => (
-                meta.title.or_else(|| prev.title.clone()),
-                meta.authors.or_else(|| prev.authors.clone()),
-                meta.year.or(prev.year),
-                meta.doi.or_else(|| prev.doi.clone()),
-                meta.venue.or_else(|| prev.venue.clone()),
-            ),
-            None => (meta.title, meta.authors, meta.year, meta.doi, meta.venue),
-        };
-        let item = self
-            .store()
-            .upsert_library_item(&UpsertLibraryItem {
-                owner_id: caller_id.to_owned(),
-                library_id: existing.map_or(ZoteroLibraryId::User(1), |e| e.library_id),
-                item_key,
-                visibility: upsert_vis,
-                title,
-                authors,
-                year,
-                doi,
-                venue,
-                citekey: Some(meta.citekey),
-                dav_node_id,
-            })
-            .await?;
-        Ok((item, needs_vis_transition))
-    }
-
-    async fn transition_reingested_visibility(
-        &self,
-        caller_id: &str,
-        workspace_id: &str,
-        visibility: PaperVisibilityKind,
-        item: fvoci_model::dav::library_item::LibraryItem,
-    ) -> Result<fvoci_model::dav::library_item::LibraryItem, AppError> {
-        let limits = self.file_limits().await?;
-        let moved = self
-            .store()
-            .batch_set_library_visibility(
-                caller_id,
-                workspace_id,
-                &[(item.library_id, item.item_key.clone())],
-                visibility,
-                limits.max_storage_bytes,
-            )
-            .await?;
-        for path in &moved.zeroed_blob_paths {
-            let _ = self.remove_doomed_now(path).await;
-        }
-        Ok(moved
-            .updated
-            .into_iter()
-            .next()
-            .map_or(item, |updated| updated.item))
     }
 
     #[expect(clippy::too_many_arguments, reason = "the parts of a remote fetch")]
@@ -356,7 +184,7 @@ impl App {
         visibility: PaperVisibilityKind,
         item_key: &ZoteroItemKey,
         citekey: &str,
-    ) -> Result<Option<String>, AppError> {
+    ) -> Result<Option<PublishedPdf>, AppError> {
         let resp = fetch_allowlisted(client, cfg, pdf_url, PDF_TIMEOUT).await?;
         let parent_id = self
             .ensure_ingest_dav_folder(caller_id, workspace_id, visibility)
@@ -422,7 +250,10 @@ impl App {
                     AppError::bad_request("DAV target is locked")
                 }
             })?;
-        Ok(Some(put.node.id))
+        Ok(Some(PublishedPdf {
+            node_id: put.node.id,
+            created: put.created,
+        }))
     }
 
     async fn ensure_ingest_dav_folder(

@@ -7,6 +7,7 @@ mod citations;
 mod cite;
 mod fixtures;
 mod office;
+mod remote_items;
 mod review_fixes;
 mod workspace_search;
 
