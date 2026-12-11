@@ -70,9 +70,6 @@ export interface NoteQuery {
   readonly limit?: number;
 }
 
-export const NOTE_QUERY_FILTERS_MAX = 8;
-export const NOTE_QUERY_LIMIT_MAX = 200;
-
 export interface NoteRow {
   readonly id: string;
   readonly title: string;

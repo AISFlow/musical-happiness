@@ -129,8 +129,6 @@
   [data-testid='new-version-banner'],
   [data-next-card-toast],
   [data-testid='next-card-toast'],
-  .toaster,
-  [data-sonner-toaster],
   [data-testid='wiki-join'],
   [data-testid='board-join'],
   [data-testid='course-join'],

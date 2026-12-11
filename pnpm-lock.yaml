@@ -401,9 +401,6 @@ importers:
       svelte-check:
         specifier: 4.7.8
         version: 4.7.8(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.74.0))(typescript@6.0.3)
-      svelte-sonner:
-        specifier: 1.2.3
-        version: 1.2.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))
       tailwind-variants:
         specifier: 4.0.2
         version: 4.0.2
@@ -3557,11 +3554,6 @@ packages:
     peerDependenciesMeta:
       svelte:
         optional: true
-
-  svelte-sonner@1.2.3:
-    resolution: {integrity: sha512-SjQaDI/k6L/ordD2w84XOkGv3kaZwyGRsJzR+lHW097/aJCaydvp63VblMTFsrakm58BxRjUSySK/BWH9jdY1Q==}
-    peerDependencies:
-      svelte: ^5.0.0
 
   svelte-toolbelt@0.10.7:
     resolution: {integrity: sha512-gjuUVEEpo38UJCeI1ssE3NxG31tYENczPTcTGTXf4338qAQNdR9I1oAEbQY0KQFmbdUojNIhHuRNix7ThwFNxQ==}
@@ -6905,10 +6897,6 @@ snapshots:
       postcss-selector-parser: 7.2.1
       semver: 7.8.6
     optionalDependencies:
-      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
-
-  svelte-sonner@1.2.3(svelte@5.60.2(@typescript-eslint/types@8.74.0)):
-    dependencies:
       svelte: 5.60.2(@typescript-eslint/types@8.74.0)
 
   svelte-toolbelt@0.10.7(svelte@5.60.2(@typescript-eslint/types@8.74.0)):

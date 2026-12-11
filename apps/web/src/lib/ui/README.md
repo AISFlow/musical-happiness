@@ -10,13 +10,13 @@ pnpm dlx shadcn-svelte@1.8.0 init --preset nova --no-deps-install --base-color n
   --css src/styles/app.css --components-alias '$lib' --lib-alias '$lib' \
   --utils-alias '$lib/utils' --hooks-alias '$lib/hooks' --ui-alias '$lib/ui'
 
-# 컴포넌트 23종
-pnpm dlx shadcn-svelte@1.8.0 add button input textarea checkbox switch label select dialog \
-  alert-dialog dropdown-menu popover tooltip sheet sidebar tabs collapsible separator badge \
-  skeleton sonner calendar range-calendar command --yes --no-deps-install
+# 컴포넌트 20종
+pnpm dlx shadcn-svelte@1.8.0 add button input textarea checkbox switch label dialog \
+  alert-dialog dropdown-menu popover tooltip sheet sidebar tabs separator badge \
+  skeleton calendar range-calendar command --yes --no-deps-install
 ```
 
-`command`의 레지스트리 의존성으로 `input-group`이 함께 들어와 폴더는 24개다.
+`command`의 레지스트리 의존성으로 `input-group`이 함께 들어와 폴더는 21개다. `select`·`collapsible`·`sonner`는 앱이 쓰지 않아 지웠다.
 
 - `init`은 `--preset`이 없으면 대화형 질문에서 멈춘다(프리셋: `nova`, `vega`, `maia`, `lyra`, `mira`). `init`과 `add`의 확인 질문은 표준 입력이 닫혀 있으면 아무것도 쓰지 않고 끝나니, 자동화할 때는 Enter를 몇 초 간격으로 넣는다.
 - `init`이 넣는 `@fontsource-variable/geist`와 `--font-sans: 'Geist Variable'`은 지운다(글꼴은 Noto Sans와 D2Coding).

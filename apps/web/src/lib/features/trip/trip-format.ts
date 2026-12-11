@@ -72,15 +72,6 @@ export function modeName(mode: TripTransitMode): string {
   }
 }
 
-export const TRANSIT_MODES: readonly TripTransitMode[] = [
-  'drive',
-  'walk',
-  'transit',
-  'flight',
-  'ferry',
-  'none',
-];
-
 /** ①…⑳ for 1…20, the number itself past them. */
 export function circled(number: number): string {
   return number >= 1 && number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : String(number);
