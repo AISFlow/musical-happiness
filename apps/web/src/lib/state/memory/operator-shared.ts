@@ -116,7 +116,7 @@ function pageOf<T>(
  * One page of `items`, the latest first by `timeOf` and then by id, after the item
  * `query.before` names, as the server pages its registers.
  */
-export function pageByCursor<T extends { id: string }>(
+function pageByCursor<T extends { id: string }>(
   items: readonly T[],
   query: OperatorRegisterQuery,
   timeOf: (item: T) => number,

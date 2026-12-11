@@ -27,6 +27,7 @@ import type {
   PaperCitationView,
   PaperPagesResponse,
   PaperPageView,
+  PaperRef,
   PaperSearchHit,
   PaperSearchResponse,
   ReadLibraryPagesQuery,
@@ -211,24 +212,14 @@ export class ServerLibrary implements LibraryApi {
 
   listBacklinks(
     workspaceId: string,
-    query: {
-      ownerId?: string | undefined;
-      libraryId?: string | undefined;
-      itemKey?: string | undefined;
-      davNodeId?: string | undefined;
-    },
+    query: PaperRef,
     signal?: AbortSignal,
   ): Promise<PaperBacklinksResponse> {
     return this.#ask<Schemas['PaperBacklinksResponse']>(
       '/library/backlinks',
       { workspaceId },
       {
-        query: {
-          ownerId: query.ownerId,
-          libraryId: query.libraryId,
-          itemKey: query.itemKey,
-          davNodeId: query.davNodeId,
-        },
+        query: { ...query },
         ...(signal ? { signal } : {}),
       },
     );
@@ -236,24 +227,14 @@ export class ServerLibrary implements LibraryApi {
 
   similarPapers(
     workspaceId: string,
-    query: {
-      ownerId?: string | undefined;
-      libraryId?: string | undefined;
-      itemKey?: string | undefined;
-      davNodeId?: string | undefined;
-    },
+    query: PaperRef,
     signal?: AbortSignal,
   ): Promise<SimilarPapers> {
     return this.#ask<Schemas['SimilarPapers']>(
       '/library/similar',
       { workspaceId },
       {
-        query: {
-          ownerId: query.ownerId,
-          libraryId: query.libraryId,
-          itemKey: query.itemKey,
-          davNodeId: query.davNodeId,
-        },
+        query: { ...query },
         ...(signal ? { signal } : {}),
       },
     );

@@ -44,7 +44,7 @@ interface Kept extends Keeper {
   keptAgain: boolean;
 }
 
-export interface KeptSavesOptions {
+interface KeptSavesOptions {
   /** What asks before the page is left. */
   page?: EventTarget;
   /** The account the page is signed in as now. */

@@ -38,7 +38,7 @@ const EVENT_STREAM = 'text/event-stream';
 const AVAILABLE_FOR = 60_000;
 
 /** One event of a stream: its name, and its data read as JSON (`undefined` for data that is none). */
-export interface StreamEvent {
+interface StreamEvent {
   name: string;
   data: unknown;
 }

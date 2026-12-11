@@ -82,15 +82,6 @@ export class KeptFields {
     return [...(this.#blocks.get(id)?.values() ?? [])].some((field) => field.kept);
   }
 
-  /** The kept values of `id`, by field. */
-  kept(id: string): Map<string, KeptValue> {
-    const kept = new Map<string, KeptValue>();
-    for (const [name, field] of this.#blocks.get(id) ?? []) {
-      if (field.kept) kept.set(name, field.kept);
-    }
-    return kept;
-  }
-
   /**
    * The kept values of `id` that no write begun after them is writing: those shown
    * over what the server says, and those to send again now.

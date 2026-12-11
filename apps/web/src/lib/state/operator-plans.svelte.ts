@@ -15,7 +15,7 @@ import type {
 } from './plan-types.ts';
 
 /** What the owning store does for this one. */
-export interface OperatorPlansHooks {
+interface OperatorPlansHooks {
   /** True when `error` asked for step-up, sign-in or the admin role and was handled. */
   intercept(error: unknown): boolean;
   /** Called after a plan was set: the overview's counts of the records moved. */
@@ -73,11 +73,7 @@ export class OperatorPlansStore {
           ? this.#api.orgOpencodeApproval(orgId)
           : Promise.resolve(undefined),
       ]);
-      if (gen === this.#gen) {
-        this.plan = plan;
-        this.secret = secret;
-        this.opencode = opencode;
-      }
+      if (gen === this.#gen) [this.plan, this.secret, this.opencode] = [plan, secret, opencode];
     } catch (error) {
       if (gen === this.#gen && !this.#hooks.intercept(error)) this.error = error;
     } finally {
@@ -95,99 +91,75 @@ export class OperatorPlansStore {
     this.error = undefined;
   }
 
+  /**
+   * Shows what a change of the organization shown set (`take`) once `sending` is answered,
+   * and tells the owning store. Rejects with what the server refused, for the form to say;
+   * undefined when the owning store handled it, or the organization shown changed meanwhile.
+   */
+  async #set<T>(sending: Promise<T>, take: (set: T) => void): Promise<T | undefined> {
+    const gen = this.#gen;
+    let set: T;
+    try {
+      set = await sending;
+    } catch (error) {
+      if (this.#hooks.intercept(error)) return undefined;
+      throw error;
+    }
+    if (gen !== this.#gen) return undefined;
+    take(set);
+    await this.#hooks.changed();
+    return set;
+  }
+
   /** Records or updates the organization's written OpenCode approval. */
   async setOpencodeApproval(
     request: OperatorOpencodeApprovalRequest,
   ): Promise<OperatorOpencodeApproval | undefined> {
     const shown = this.opencode;
     if (!shown || !this.#api.setOrgOpencodeApproval) return undefined;
-    const gen = this.#gen;
-    let set: OperatorOpencodeApproval;
-    try {
-      set = await this.#api.setOrgOpencodeApproval(shown.orgId, request);
-    } catch (error) {
-      if (this.#hooks.intercept(error)) return undefined;
-      throw error;
-    }
-    if (gen !== this.#gen) return undefined;
-    this.opencode = set;
-    await this.#hooks.changed();
-    return set;
+    return this.#set(this.#api.setOrgOpencodeApproval(shown.orgId, request), (set) => {
+      this.opencode = set;
+    });
   }
 
   /** Withdraws the organization's written OpenCode approval and disables OpenCode. */
   async withdrawOpencodeApproval(reason: string): Promise<OperatorOpencodeApproval | undefined> {
     const shown = this.opencode;
     if (!shown || !this.#api.withdrawOrgOpencodeApproval) return undefined;
-    const gen = this.#gen;
-    let set: OperatorOpencodeApproval;
-    try {
-      set = await this.#api.withdrawOrgOpencodeApproval(shown.orgId, reason);
-    } catch (error) {
-      if (this.#hooks.intercept(error)) return undefined;
-      throw error;
-    }
-    if (gen !== this.#gen) return undefined;
-    this.opencode = set;
-    await this.#hooks.changed();
-    return set;
+    return this.#set(this.#api.withdrawOrgOpencodeApproval(shown.orgId, reason), (set) => {
+      this.opencode = set;
+    });
   }
 
-  /**
-   * Sets the plan of the organization shown as `request` says, and shows it as set.
-   * Rejects with what the server refused, for the form to say; undefined when the
-   * owning store handled it, or the organization shown changed meanwhile.
-   */
+  /** Sets the plan of the organization shown as `request` says, and shows it as set. */
   async grant(request: EntitlementGrantRequest): Promise<OperatorOrgEntitlements | undefined> {
     const shown = this.plan;
     if (!shown) return undefined;
-    const gen = this.#gen;
-    let set: OperatorOrgEntitlements;
-    try {
-      set = await this.#api.grantOrgEntitlements(shown.orgId, request);
-    } catch (error) {
-      if (this.#hooks.intercept(error)) return undefined;
-      throw error;
-    }
-    if (gen !== this.#gen) return undefined;
-    this.plan = set;
-    await this.#hooks.changed();
-    return set;
+    return this.#set(this.#api.grantOrgEntitlements(shown.orgId, request), (set) => {
+      this.plan = set;
+    });
   }
 
-  /**
-   * Turns the secret modules of the organization shown on or off as `request` says,
-   * and shows them as set. Rejects with what the server refused, for the form to say;
-   * undefined when the owning store handled it, or the organization shown changed.
-   */
+  /** Turns the secret modules of the organization shown on or off, and shows them as set. */
   async switchSecret(
     request: OperatorSecretModulesRequest,
   ): Promise<OperatorSecretModules | undefined> {
     const shown = this.secret;
     if (!shown) return undefined;
-    const gen = this.#gen;
-    let set: OperatorSecretModules;
-    try {
-      set = await this.#api.setOrgSecretModules(shown.orgId, request);
-    } catch (error) {
-      if (this.#hooks.intercept(error)) return undefined;
-      throw error;
-    }
-    if (gen !== this.#gen) return undefined;
-    this.secret = set;
-    this.#hooks.secretSwitched?.();
-    await this.#hooks.changed();
-    return set;
+    return this.#set(this.#api.setOrgSecretModules(shown.orgId, request), (set) => {
+      this.secret = set;
+      this.#hooks.secretSwitched?.();
+    });
   }
 
-  /** Loads de-identified product daily statistics for `days` UTC calendar days. */
+  /**
+   * Loads de-identified product daily statistics for `days` UTC calendar days. They are
+   * loaded once a read is answered: one refused for a step-up is read again after it.
+   */
   async loadStats(days = this.statsDays): Promise<void> {
     const gen = ++this.#statsGen;
-    if (days !== this.statsDays) {
-      this.statsDays = days;
-      this.statsLoaded = false;
-      this.stats = undefined;
-    }
+    this.statsLoaded = false;
+    if (days !== this.statsDays) [this.statsDays, this.stats] = [days, undefined];
     this.statsLoading = true;
     this.statsError = undefined;
     try {

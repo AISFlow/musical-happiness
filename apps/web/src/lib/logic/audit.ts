@@ -64,7 +64,7 @@ export interface AuditPerson {
  * Who did it: a person by their account, the server's operator, who has none, or the
  * server itself, for what ends when its time runs out.
  */
-export type AuditActor =
+type AuditActor =
   (AuditPerson & { kind: 'person' }) | { kind: 'server_operator' } | { kind: 'server' };
 
 /** One record: who did what, to what and whom, and when. */

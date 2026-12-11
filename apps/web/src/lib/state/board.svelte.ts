@@ -351,9 +351,6 @@ export class BoardStore {
   writeView(viewId: string, forward: BlockPatch, backward: BlockPatch): Promise<void> {
     return this.#runtime.viewWrites.write(viewId, forward, backward);
   }
-  keepViewInverse(viewId: string, backward: BlockPatch): () => Promise<void> | undefined {
-    return this.#runtime.viewWrites.keep(viewId, backward);
-  }
   rereadViews(waitForId?: string): Promise<void> {
     return rereadBoardViews(this, this.#runtime.viewWrites, this.#runtime.isInactive, waitForId);
   }
