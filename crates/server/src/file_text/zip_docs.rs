@@ -179,6 +179,13 @@ pub(crate) fn numbered_xml_parts(names: &[String], prefix: &str, suffix: &str) -
         .collect()
 }
 
+/// Maximum namespace declarations read from one start tag, bounding per-tag scratch state.
+const MAX_TAG_DECLS: usize = 128;
+/// Maximum open elements that hold namespace declarations at once, bounding the undo stack.
+const MAX_DECLARING_DEPTH: usize = 128;
+/// Maximum prefixes bound at once in a Word XML part, bounding the active namespace map.
+const MAX_BOUND_PREFIXES: usize = 256;
+
 /// The namespaces of `WordprocessingML`: the transitional one Word writes, and the strict
 /// one of ISO/IEC 29500.
 const WORDPROCESSING_ML: [&str; 2] = [
@@ -190,6 +197,13 @@ const WORDPROCESSING_ML: [&str; 2] = [
 /// before them, to name again when the element ends.
 type Shadowed = Vec<(String, Option<String>)>;
 
+/// What one open element bound, with its nesting depth so non-declaring elements pop nothing.
+#[derive(Debug)]
+struct OpenScope {
+    depth: usize,
+    shadowed: Shadowed,
+}
+
 /// Streaming XML handler for OOXML `WordprocessingML` parts (`word/*.xml`). An element is
 /// Word's by the namespace its prefix names where it stands, whatever the writer called
 /// it: `w` for Word, `ns0` for Python's `ElementTree`, none for the default namespace,
@@ -197,6 +211,7 @@ type Shadowed = Vec<(String, Option<String>)>;
 /// declares none for its root's prefix is read by that prefix, as Word's.
 #[derive(Debug, Default)]
 struct DocxHandler {
+    depth: usize,
     text_depth: usize,
     /// The prefix of the part's root.
     root: Option<String>,
@@ -204,21 +219,31 @@ struct DocxHandler {
     bound: HashMap<String, String>,
     /// What the start tag being read declares.
     declared: Vec<(String, String)>,
-    /// For each element open, what its declarations bound.
-    open: Vec<Shadowed>,
+    /// Open elements that bound at least one prefix, paired with their nesting depth.
+    open: Vec<OpenScope>,
 }
 
 impl DocxHandler {
-    /// Binds what the start tag declared, and says what that shadowed.
-    fn declare(&mut self) -> Shadowed {
+    /// Binds what the start tag declared within the caps, and says what that shadowed.
+    fn declare(&mut self, kind: TagKind) -> Shadowed {
         let declared = std::mem::take(&mut self.declared);
-        declared
-            .into_iter()
-            .map(|(prefix, namespace)| {
-                let before = self.bound.insert(prefix.clone(), namespace);
-                (prefix, before)
-            })
-            .collect()
+        if declared.is_empty() {
+            return Vec::new();
+        }
+        if kind == TagKind::Open
+            && (self.open.len() >= MAX_DECLARING_DEPTH || self.depth == usize::MAX)
+        {
+            return Vec::new();
+        }
+        let mut shadowed = Vec::new();
+        for (prefix, namespace) in declared {
+            if !self.bound.contains_key(&prefix) && self.bound.len() >= MAX_BOUND_PREFIXES {
+                continue;
+            }
+            let before = self.bound.insert(prefix.clone(), namespace);
+            shadowed.push((prefix, before));
+        }
+        shadowed
     }
 
     /// Names again what `shadowed` bound before an element that ends.
@@ -240,6 +265,11 @@ impl DocxHandler {
         };
         word.then_some(local)
     }
+
+    #[cfg(test)]
+    fn namespace_state_lens(&self) -> (usize, usize, usize) {
+        (self.open.len(), self.bound.len(), self.declared.len())
+    }
 }
 
 impl XmlHandler for DocxHandler {
@@ -248,7 +278,7 @@ impl XmlHandler for DocxHandler {
             let prefix = name.split_once(':').map_or("", |(prefix, _)| prefix);
             self.root = Some(prefix.to_owned());
         }
-        let shadowed = self.declare();
+        let shadowed = self.declare(kind);
         match self.word_local(name) {
             Some("t") if kind == TagKind::Open => {
                 self.text_depth = self.text_depth.saturating_add(1);
@@ -258,7 +288,13 @@ impl XmlHandler for DocxHandler {
             _ => {}
         }
         if kind == TagKind::Open {
-            self.open.push(shadowed);
+            self.depth = self.depth.saturating_add(1);
+            if !shadowed.is_empty() {
+                self.open.push(OpenScope {
+                    depth: self.depth,
+                    shadowed,
+                });
+            }
         } else {
             self.undeclare(shadowed);
         }
@@ -271,9 +307,10 @@ impl XmlHandler for DocxHandler {
             Some("tc") => out.push_space(),
             _ => {}
         }
-        if let Some(shadowed) = self.open.pop() {
-            self.undeclare(shadowed);
+        if let Some(scope) = self.open.pop_if(|scope| scope.depth == self.depth) {
+            self.undeclare(scope.shadowed);
         }
+        self.depth = self.depth.saturating_sub(1);
     }
 
     fn text_mode(&self) -> TextMode {
@@ -289,8 +326,10 @@ impl XmlHandler for DocxHandler {
     }
 
     fn on_namespace(&mut self, prefix: &str, namespace: &str) {
-        self.declared
-            .push((prefix.to_owned(), namespace.to_owned()));
+        if self.declared.len() < MAX_TAG_DECLS {
+            self.declared
+                .push((prefix.to_owned(), namespace.to_owned()));
+        }
     }
 }
 
@@ -329,3 +368,6 @@ impl XmlHandler for HwpxHandler {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
