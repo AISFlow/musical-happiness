@@ -57,7 +57,12 @@ use super::Layer;
 /// The layers whose tests alone may name another, `(layer, named)`: the tests are the
 /// modules named `tests` in the layer's code. The child's tests read the collections the
 /// fixtures write; the child itself names none.
-pub(crate) const TESTS_MAY_USE: &[(&str, &str)] = &[("anki_child", "anki_fixtures")];
+const TESTS_MAY_USE: &[(&str, &str)] = &[("anki_child", "anki_fixtures")];
+
+/// Whether the tests of `from` may name `to` ([`TESTS_MAY_USE`]).
+pub(crate) fn tests_may_name(from: &Layer, to: &Layer) -> bool {
+    TESTS_MAY_USE.contains(&(from.name, to.name))
+}
 
 pub(crate) const LAYERS: &[Layer] = &[
     Layer {

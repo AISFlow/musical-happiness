@@ -12,7 +12,7 @@ mod table;
 mod unlayered;
 pub(crate) mod walk;
 
-pub(crate) use table::{CRATES, LAYERS, TESTS_MAY_USE};
+pub(crate) use table::{CRATES, LAYERS, tests_may_name};
 pub(crate) use unlayered::NO_LAYER;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,24 +43,6 @@ impl Layer {
     /// Whether code of this layer may name `other`.
     fn may_name(&self, other: &Layer) -> bool {
         self.name == other.name || self.may_use.contains(&other.name)
-    }
-}
-
-/// Whether a reference is in a module of tests (one named `tests`), which is not run by
-/// what the lists are for and may name what [`TESTS_MAY_USE`] lists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Code,
-    Tests,
-}
-
-impl Part {
-    fn of(module: &str) -> Self {
-        if module.split("::").any(|name| name == "tests") {
-            Self::Tests
-        } else {
-            Self::Code
-        }
     }
 }
 
@@ -267,11 +249,10 @@ impl Sources {
     }
 
     /// The layer `from` may not name and `path` leads to, with the path as it is there.
-    fn broken_by(&self, from: &Layer, path: &str, part: Part) -> Option<(&'static Layer, String)> {
+    fn broken_by(&self, from: &Layer, path: &str) -> Option<(&'static Layer, String)> {
         self.reached(path).into_iter().find_map(|form| {
             let to = layer_of(&form)?;
-            let tests_may = part == Part::Tests && TESTS_MAY_USE.contains(&(from.name, to.name));
-            (!from.may_name(to) && !tests_may).then_some((to, form))
+            (!from.may_name(to)).then_some((to, form))
         })
     }
 
@@ -302,17 +283,18 @@ impl Sources {
                 let broken = match &reference.target {
                     Target::Path { path, .. } => {
                         let readings = self.readings(reference);
-                        let part = Part::of(&reference.module);
+                        // A module of tests is not run by what the lists are for.
+                        let in_tests = reference.module.split("::").any(|name| name == "tests");
                         readings
                             .iter()
-                            .find_map(|reading| self.broken_by(from, reading, part))
+                            .find_map(|reading| self.broken_by(from, reading))
+                            .filter(|(to, _)| !(in_tests && tests_may_name(from, to)))
                             .or_else(|| handle_by_path(from, path))
                             .map(|(to, named)| (to.name, named))
                             .or_else(|| {
-                                // A module of tests is not run by what the list is for.
                                 readings
                                     .iter()
-                                    .filter(|_| part == Part::Code)
+                                    .filter(|_| !in_tests)
                                     .find_map(|reading| self.unlisted_by(from, reading))
                             })
                     }
