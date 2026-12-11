@@ -248,11 +248,13 @@ impl Sources {
         readings
     }
 
-    /// The layer `from` may not name and `path` leads to, with the path as it is there.
-    fn broken_by(&self, from: &Layer, path: &str) -> Option<(&'static Layer, String)> {
+    /// The layer `from` may not name and `path` leads to, with the path as it is there. In
+    /// a module of tests (`at`), which the lists are not for, none its tests may name.
+    fn broken_by(&self, from: &Layer, path: &str, at: &str) -> Option<(&'static Layer, String)> {
+        let in_tests = at.split("::").any(|name| name == "tests");
         self.reached(path).into_iter().find_map(|form| {
             let to = layer_of(&form)?;
-            (!from.may_name(to)).then_some((to, form))
+            (!(from.may_name(to) || in_tests && tests_may_name(from, to))).then_some((to, form))
         })
     }
 
@@ -283,12 +285,10 @@ impl Sources {
                 let broken = match &reference.target {
                     Target::Path { path, .. } => {
                         let readings = self.readings(reference);
-                        // A module of tests is not run by what the lists are for.
                         let in_tests = reference.module.split("::").any(|name| name == "tests");
                         readings
                             .iter()
-                            .find_map(|reading| self.broken_by(from, reading))
-                            .filter(|(to, _)| !(in_tests && tests_may_name(from, to)))
+                            .find_map(|reading| self.broken_by(from, reading, &reference.module))
                             .or_else(|| handle_by_path(from, path))
                             .map(|(to, named)| (to.name, named))
                             .or_else(|| {

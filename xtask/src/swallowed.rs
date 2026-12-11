@@ -65,8 +65,8 @@ pub(crate) fn value_places(workspace: &Workspace) -> Result<Found> {
 pub(crate) fn value_source_places(source: &WebSource) -> Vec<Place> {
     let mut places = Vec::new();
     for (first_line, script) in source.scripts() {
-        let masked = web_sources::lex(script).masked;
-        let script_lines: Vec<&str> = script.lines().collect();
+        let lexed = web_sources::lex(script);
+        let masked = lexed.masked;
         for (at, _) in masked.match_indices(".catch(") {
             let open = at + ".catch".len();
             let Some(close) = closing(&masked, open, b'(', b')') else {
@@ -80,14 +80,12 @@ pub(crate) fn value_source_places(source: &WebSource) -> Vec<Place> {
                 continue;
             }
             let line = web_sources::line_of(script, at);
-            let on_purpose = [line.checked_sub(2), Some(line - 1)]
-                .into_iter()
-                .flatten()
-                .any(|index| {
-                    script_lines
-                        .get(index)
-                        .is_some_and(|l| l.contains(DROPPED_ON_PURPOSE))
-                });
+            // A comment that says so, on the line or the line before: not a string.
+            let marker = DROPPED_ON_PURPOSE.trim_start_matches("//");
+            let on_purpose = lexed.comments.iter().any(|comment| {
+                (comment.line == line || comment.line + 1 == line)
+                    && comment.text.trim_start().starts_with(marker.trim_start())
+            });
             if !on_purpose {
                 places.push(Place::new(
                     &source.file,
@@ -257,6 +255,15 @@ mod tests {
                 ("apps/web/src/a.ts:2", "answered as `[]`"),
                 ("apps/web/src/a.ts:3", "answered as `null`"),
             ],
+        );
+        // The marker in a string on the line before is no comment.
+        assert_places(
+            &found_values(
+                "const label = \"// dropped: optional\";
+const a = load().catch(() => undefined);
+",
+            ),
+            &[("apps/web/src/a.ts:2", "answered as `undefined`")],
         );
         for text in [
             "// dropped: the preview is optional

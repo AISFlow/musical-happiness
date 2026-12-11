@@ -56,14 +56,22 @@ pub(crate) fn source_places(source: &WebSource) -> Vec<Place> {
         ));
     };
     for range in source.styles() {
-        let css = without_css_comments(&source.text[range.clone()]);
+        let css = blanked(&source.text[range.clone()], "/*", "*/");
+        // A colour of a declaration: one a `{` follows first is in a selector (`#abc`).
+        let declared = |at: &usize| {
+            css[*at..]
+                .find(['{', ';', '}'])
+                .map(|end| &css[*at + end..])
+        };
         for (at, colour) in colours(&css) {
-            found(range.start + at, &colour);
+            if !declared(&at).is_some_and(|rest| rest.starts_with('{')) {
+                found(range.start + at, &colour);
+            }
         }
     }
     for range in source.markup() {
-        let markup = &source.text[range.clone()];
-        for (start, value) in attribute_values(markup) {
+        let markup = blanked(&source.text[range.clone()], "<!--", "-->");
+        for (start, value) in attribute_values(&markup) {
             for (at, colour) in colours(value) {
                 found(range.start + start + at, &colour);
             }
@@ -73,14 +81,15 @@ pub(crate) fn source_places(source: &WebSource) -> Vec<Place> {
     places
 }
 
-/// `css` with its comments blanked, every byte kept in its place.
-fn without_css_comments(css: &str) -> String {
-    let mut text = css.to_owned();
+/// `text` with what is between `open` and `close` (comments) blanked, every byte kept in
+/// its place.
+fn blanked(text: &str, opening: &str, closing: &str) -> String {
+    let mut text = text.to_owned();
     let mut from = 0;
-    while let Some(open) = text[from..].find("/*").map(|at| from + at) {
-        let close = text[open + 2..]
-            .find("*/")
-            .map_or(text.len(), |at| open + 2 + at + 2);
+    while let Some(open) = text[from..].find(opening).map(|at| from + at) {
+        let close = text[open + opening.len()..]
+            .find(closing)
+            .map_or(text.len(), |at| open + opening.len() + at + closing.len());
         // A space for each byte, so that every byte after keeps its offset.
         let blank: String = text[open..close]
             .chars()
@@ -104,14 +113,17 @@ fn attribute_values(markup: &str) -> Vec<(usize, &str)> {
             if !before.is_some_and(char::is_whitespace) {
                 continue;
             }
-            let rest = &markup[at + attribute.len()..];
-            let rest = rest.split_once('=').map_or(rest, |(_, value)| {
-                if attribute.ends_with(':') {
-                    value
-                } else {
-                    rest
-                }
-            });
+            let mut rest = &markup[at + attribute.len()..];
+            if attribute.ends_with(':') {
+                // `style:name="…"`: a value of its own after its name, not the next one's.
+                let after_name = rest.trim_start_matches(|c: char| {
+                    c.is_ascii_alphanumeric() || c == '-' || c == '|'
+                });
+                let Some(value) = after_name.trim_start().strip_prefix('=') else {
+                    continue;
+                };
+                rest = value.trim_start();
+            }
             let Some(quote) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
                 continue;
             };
@@ -210,6 +222,16 @@ mod tests {
             ["apps/web/src/A.svelte:4: the colour #abcdef"],
             "a comment of characters wider than a byte keeps the lines after it"
         );
+        let beside = "<!-- a note -->\n<div style:color = \"#abc\"></div>\n\
+                      <style>\n  #abc { color: #fed; }\n</style>\n";
+        assert_eq!(
+            found(beside),
+            [
+                "apps/web/src/A.svelte:2: the colour #abc",
+                "apps/web/src/A.svelte:4: the colour #fed"
+            ],
+            "a value of its own, and a declaration after a selector, are read"
+        );
     }
 
     #[test]
@@ -221,6 +243,9 @@ mod tests {
             "<style>\n  /* 색 → 토큰 … #fff */\n  .a { color: var(--fg); }\n</style>\n",
             "<style>\n  .a { background: color-mix(in srgb, var(--a) 50%, transparent); }\n</style>\n",
             "<div class=\"bg-surface\" data-id=\"#123abc-x\"></div>\n",
+            "<style>\n  #abc { color: var(--fg); }\n  #abc, a:hover #def {\n    color: var(--fg);\n  }\n</style>\n",
+            "<!-- <div style=\"color: #fff\"></div> -->\n<p>x</p>\n",
+            "<div style:color data-note=\"#abc\"></div>\n",
         ] {
             assert_eq!(found(text), Vec::<String>::new(), "{text}");
         }

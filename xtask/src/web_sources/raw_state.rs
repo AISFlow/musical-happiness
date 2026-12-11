@@ -84,9 +84,8 @@ fn unraw_states(masked: &str) -> Vec<(usize, &str)> {
         if !rest.starts_with(['(', '<']) {
             continue;
         }
-        let call_end = rest.find(';').unwrap_or(rest.len());
         let declared = declaration_type(&masked[..at]);
-        let called = &rest[..call_end];
+        let called = &rest[..call_end(rest)];
         // The argument's `new`, the type argument, and the declaration's type.
         let named = called
             .split_once('(')
@@ -102,6 +101,30 @@ fn unraw_states(masked: &str) -> Vec<(usize, &str)> {
         }
     }
     found
+}
+
+/// Where the call that `rest` starts (`<…>(…)`) ends: after the `)` that closes its
+/// argument, not at the statement's end, which may declare more; the end of `rest` if
+/// it is not closed. A `<` or `>` counts in the type argument alone, not in the argument.
+fn call_end(rest: &str) -> usize {
+    let (mut angles, mut parens) = (0_usize, 0_usize);
+    let mut before = ' ';
+    for (at, c) in rest.char_indices() {
+        match c {
+            '<' if parens == 0 => angles += 1,
+            '>' if parens == 0 && before != '=' => angles = angles.saturating_sub(1),
+            '(' => parens += 1,
+            ')' => {
+                parens = parens.saturating_sub(1);
+                if parens == 0 && angles == 0 {
+                    return at + 1;
+                }
+            }
+            _ => {}
+        }
+        before = c;
+    }
+    rest.len()
 }
 
 /// The type of the declaration a `$state` at the end of `before` initializes: the text
@@ -183,6 +206,8 @@ mod tests {
             "const copy = $state.snapshot(seen);\n",
             "// let seen = $state(new Map());\nconst a = 1;\n",
             "let mapped = $state(false);\nconst m = new Map();\n",
+            "let value = $state(new Date()), lookup = new Map();\n",
+            "let at = $state<(a: number) => Date>(() => new Date()), m = new Map();\n",
         ] {
             assert_eq!(found(text), Vec::<String>::new(), "{text}");
         }
