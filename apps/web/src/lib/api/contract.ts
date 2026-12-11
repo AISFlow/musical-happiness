@@ -1925,7 +1925,7 @@ export interface paths {
          * @description Asks the provider for the model with a key, which costs no tokens for Anthropic:
          *     `provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if
          *     not a public HTTPS address), `opencodePlan` (for `opencode`; refused with 403
-         *     `ai_provider_not_allowed` when the organization is not allowed to use OpenCode),
+         *     `ai_provider_not_allowed` when the organization is not allowed to use `OpenCode`),
          *     `apiKey` to try one before it is stored, or, left out, the one a request would use
          *     now. `model` left out tries the organization's. `outcome` says how it went; the key is
          *     not in the answer. A try counts against the hourly limits of the assistant, as a
@@ -4826,7 +4826,7 @@ export interface paths {
          *     asked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired
          *     `opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member
          *     of the organization is 403 (`ai_member_required`), a model rejected by the provider as
-         *     disallowed from this client (such as OpenCode free-tier models) is 403
+         *     disallowed from this client (such as `OpenCode` free-tier models) is 403
          *     (`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not
          *     open 503 (`ai_key_unreadable`). Then a
          *     block to be rewritten whole (`improve`) whose title and body together run past the
