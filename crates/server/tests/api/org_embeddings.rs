@@ -76,9 +76,14 @@ async fn the_settings_say_where_the_text_goes_and_keep_a_key_only_for_where_it_w
     assert_eq!(view["canEnforcePrivate"], true);
     assert_eq!(view["hasApiKey"], false);
 
-    let given = json!({"provider": "custom", "endpoint": ENDPOINT, "apiKey": "sk-own-test-key-7a1f"});
+    let given =
+        json!({"provider": "custom", "endpoint": ENDPOINT, "apiKey": "sk-own-test-key-7a1f"});
     let answer = ts.client.put(&path, &given).await;
-    assert!(!answer.text().contains("sk-own-test-key"), "{}", answer.text());
+    assert!(
+        !answer.text().contains("sk-own-test-key"),
+        "{}",
+        answer.text()
+    );
     let view: Value = answer.ok_json();
     assert_eq!(
         (&view["hasApiKey"], &view["keyHint"], &view["serving"]),
