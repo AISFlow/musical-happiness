@@ -127,6 +127,10 @@ impl FakeOpenAi {
         *self.state.mode.lock().expect("lock") = mode;
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by ai_secret_log, shared with the api integration tests"
+    )]
     pub(crate) fn reject_key(&self, key: &str) {
         self.state
             .rejected_keys
