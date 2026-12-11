@@ -83,6 +83,8 @@ test('a PDF and a Word document are viewed on the card, and by the reader of the
     ),
   );
   expect(fetched).toBe('refused');
+  // Refused by the frame's own policy, which the watcher heard there: this once, as asked.
+  expect(errors.splice(0).join('\n')).toContain("connect-src 'none'");
   await close(page);
 
   await view(page, '회의록.docx');
