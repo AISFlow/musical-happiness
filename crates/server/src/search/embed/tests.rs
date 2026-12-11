@@ -5,13 +5,13 @@
 //! failing, never waiting past its second.
 
 use std::net::IpAddr;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use fvoci_model::search::embedding::{DIMENSIONS, ModelId, Provider};
+use fvoci_model::search::embedding::{DIMENSIONS, MAX_CHUNKS, ModelId, Provider};
 use serde_json::json;
 
-use super::batch::{Embedded, Still, embed_jobs};
+use super::batch::{Embedded, OVERRUN_CALLS, Still, embed_jobs};
 use super::call::{self, Failure, Target};
 use super::route::{Lexical, Route, TenantEndpoint};
 use super::{Embedder, Fallback, QUERIES_AT_ONCE};
@@ -522,86 +522,141 @@ async fn a_single_batch_turn_whose_route_changed_in_flight_keeps_nothing_answere
     assert_eq!(receiver.count("/ok/v1/embeddings"), 1);
 }
 
-/// Minimal HTTP/1.1 responder that sleeps `delay` and returns one unit vector per input
-/// string, avoiding `axum` in the logic layer (`cargo xtask check`, layers).
-async fn start_slow_embed_responder(delay: Duration) -> (u16, tokio::task::JoinHandle<()>) {
-    use serde::Deserialize;
+/// How a call of [`Upstream`] is answered: after how long, and with a vector for each
+/// input or with this status.
+struct Reply {
+    after: Duration,
+    refused: Option<u16>,
+}
+
+/// A provider on a loopback port that answers each call as its table says for the
+/// inputs sent, and keeps the inputs of each call. Written by hand, so that the logic
+/// layer names no HTTP framework (`cargo xtask check`, layers).
+struct Upstream {
+    port: u16,
+    asked: Arc<Mutex<Vec<Vec<String>>>>,
+    serving: tokio::task::JoinHandle<()>,
+}
+
+impl Upstream {
+    async fn start(reply: fn(&[String]) -> Reply) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let asked: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let keeping = Arc::clone(&asked);
+        let serving = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let keeping = Arc::clone(&keeping);
+                tokio::spawn(async move { answer_call(stream, reply, &keeping).await });
+            }
+        });
+        Self {
+            port,
+            asked,
+            serving,
+        }
+    }
+
+    /// The inputs of each call it was sent, in order.
+    fn calls(&self) -> Vec<Vec<String>> {
+        self.asked.lock().expect("the upstream").clone()
+    }
+}
+
+impl Drop for Upstream {
+    fn drop(&mut self) {
+        self.serving.abort();
+    }
+}
+
+/// Reads one call from `stream`, keeps its inputs, and answers it as `reply` says.
+async fn answer_call(
+    mut stream: tokio::net::TcpStream,
+    reply: fn(&[String]) -> Reply,
+    asked: &Mutex<Vec<Vec<String>>>,
+) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    #[derive(Deserialize)]
-    struct Req {
+    #[derive(serde::Deserialize)]
+    struct Asked {
         input: Vec<String>,
     }
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    let handle = tokio::spawn(async move {
-        let mut components = vec![0.0_f32; DIMENSIONS];
-        components[0] = 1.0;
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let components = components.clone();
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut chunk = [0_u8; 4096];
-                let mut header_end = None;
-                let mut content_len = 0_usize;
-                loop {
-                    let Ok(n) = stream.read(&mut chunk).await else {
-                        return;
-                    };
-                    if n == 0 {
-                        return;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                    if header_end.is_none()
-                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
-                    {
-                        header_end = Some(pos + 4);
-                        let headers = String::from_utf8_lossy(&buf[..pos]);
-                        for line in headers.lines() {
-                            if let Some((k, v)) = line.split_once(':')
-                                && k.eq_ignore_ascii_case("content-length")
-                            {
-                                content_len = v.trim().parse().unwrap_or(0);
-                            }
-                        }
-                    }
-                    if let Some(end) = header_end
-                        && buf.len() >= end + content_len
-                    {
-                        let req: Req =
-                            serde_json::from_slice(&buf[end..end + content_len]).expect("req");
-                        tokio::time::sleep(delay).await;
-                        let data: Vec<_> = (0..req.input.len())
-                            .map(|index| json!({"index": index, "embedding": components}))
-                            .collect();
-                        let body = serde_json::to_vec(&json!({"data": data})).expect("json");
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(head.as_bytes()).await;
-                        let _ = stream.write_all(&body).await;
-                        return;
-                    }
-                }
-            });
+    let mut read = Vec::new();
+    let mut buffer = [0_u8; 4096];
+    let (ends, length) = loop {
+        if let Some(at) = read.windows(4).position(|four| four == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&read[..at]).to_ascii_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .expect("a call says its length");
+            break (at + 4, length);
         }
-    });
-    (port, handle)
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(count) => read.extend_from_slice(&buffer[..count]),
+        }
+    };
+    while read.len() < ends + length {
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(count) => read.extend_from_slice(&buffer[..count]),
+        }
+    }
+    let inputs = serde_json::from_slice::<Asked>(&read[ends..ends + length])
+        .expect("the inputs of a call")
+        .input;
+    let Reply { after, refused } = reply(&inputs);
+    let (status, body) = refused.map_or_else(
+        || {
+            let mut components = vec![0.0_f32; DIMENSIONS];
+            components[0] = 1.0;
+            let data: Vec<_> = (0..inputs.len())
+                .map(|index| json!({"index": index, "embedding": components}))
+                .collect();
+            let body = serde_json::to_vec(&json!({"data": data})).expect("JSON");
+            (200, body)
+        },
+        |status| (status, Vec::new()),
+    );
+    asked.lock().expect("the upstream").push(inputs);
+    tokio::time::sleep(after).await;
+    let mut answer = format!(
+        "HTTP/1.1 {status} -\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    answer.extend_from_slice(&body);
+    // A call the turn gave up reads nothing more: what the turn did then is the test's.
+    if let Err(error) = stream.write_all(&answer).await {
+        tracing::debug!(%error, "an answer of a call given up");
+    }
+}
+
+/// A source of one chunk of `word`: 508 characters, all a chunk holds of `bge-m3`'s.
+fn one_chunk(word: &str) -> String {
+    let mut chunk = word.to_owned();
+    while chunk.chars().count() < 508 {
+        chunk.push('a');
+    }
+    chunk
 }
 
 #[tokio::test]
 async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
-    let (port, server) = start_slow_embed_responder(Duration::from_millis(150)).await;
-
-    // Timeout 170ms -> old overrun is 4 * 170ms = 680ms.
-    // Mixed batch puts 7 chunks of source A + 1 chunk of source B in batch 0 (150ms),
-    // leaving 31 chunks of source B = 4 more calls * 150ms = 600ms (total 750ms > by + 680ms).
+    // Each call takes 150 ms of a call's 170: the long source's four calls after its
+    // first, begun at the turn's time, take longer than four calls of their own time.
+    let upstream = Upstream::start(|_| Reply {
+        after: Duration::from_millis(150),
+        refused: None,
+    })
+    .await;
     let embedder = embedder(
-        service(port, "", Duration::from_millis(170)),
+        service(upstream.port, "", Duration::from_millis(170)),
         "127.0.0.1".parse().expect("loopback"),
         Addresses::Any,
     );
@@ -615,15 +670,73 @@ async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
     );
     let thirty_two = "낱말 ".repeat(10_000);
     let jobs = [taken("six", &six), taken("thirty_two", &thirty_two)];
-    // `by` expires during batch 0 (after 100ms, well after chunking, while batch 0 sleeps 150ms).
+    // The turn's time is up while its first call, of both sources, is answered.
     let by = Instant::now() + Duration::from_millis(100);
     let holds = Holds(usize::MAX.into());
     let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
-    server.abort();
     assert_eq!(stopped, None, "must not time out on remaining calls");
     assert_eq!(
         became(&each),
         ["6 vectors", "32 vectors"],
         "both sources begun before `by` must finish within overrun"
     );
+}
+
+/// The turn's time is up while its first call, of seven short sources and the first
+/// chunk of a long one, is answered: the call is refused for one short source's text,
+/// and each source is asked alone; then the long source's last call is refused for its
+/// text. That call, of the long source alone, is not made again: the turn makes no more
+/// calls than its overrun counts, and the long source fails for its text rather than
+/// being cut off by the turn's end and begun again from its first chunk next turn.
+#[tokio::test]
+async fn a_call_of_one_source_alone_is_not_made_again_and_the_overrun_holds_its_calls() {
+    // The first call, of several sources, is answered after the turn's time.
+    let upstream = Upstream::start(|inputs| Reply {
+        after: if inputs.len() > 1 && inputs.iter().any(|input| input.starts_with("short")) {
+            Duration::from_millis(200)
+        } else {
+            Duration::ZERO
+        },
+        refused: inputs
+            .iter()
+            .any(|input| input.starts_with("refused"))
+            .then_some(400),
+    })
+    .await;
+    let embedder = embedder(
+        service(upstream.port, "", Duration::from_secs(5)),
+        "127.0.0.1".parse().expect("loopback"),
+        Addresses::Any,
+    );
+    let route = platform();
+    let target = Target::index(&route, embedder.service(), "org").expect("a target");
+    let model = route.model().expect("a model");
+    let mut jobs: Vec<_> = (0..6)
+        .map(|index| taken(&format!("short {index}"), &one_chunk("short")))
+        .collect();
+    jobs.push(taken("refused", &one_chunk("refused")));
+    let long: Vec<String> = (0..MAX_CHUNKS - 1)
+        .map(|_| one_chunk("long"))
+        .chain([one_chunk("refused")])
+        .collect();
+    jobs.push(taken("long", &long.join(" ")));
+    let by = Instant::now() + Duration::from_millis(100);
+    let holds = Holds(usize::MAX.into());
+    let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
+
+    let calls = upstream.calls();
+    let sizes: Vec<usize> = calls.iter().map(Vec::len).collect();
+    assert!(
+        calls.len() <= OVERRUN_CALLS,
+        "{} calls past the turn's time, {OVERRUN_CALLS} counted: {sizes:?}",
+        calls.len()
+    );
+    assert_eq!(sizes, [8, 1, 1, 1, 1, 1, 1, 1, 1, 8, 8, 8, 7]);
+    let mut want = vec!["1 vectors".to_owned(); 6];
+    want.extend([
+        "failed Status(400)".to_owned(),
+        "failed Status(400)".to_owned(),
+    ]);
+    assert_eq!(became(&each), want);
+    assert_eq!(stopped, None);
 }
