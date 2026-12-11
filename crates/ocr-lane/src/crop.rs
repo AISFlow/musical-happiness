@@ -48,7 +48,9 @@ pub fn prepare_layout_tensor(image: &RgbImage) -> Vec<f32> {
     tensor
 }
 
-/// Computes the multiple-of-32 dimensions used by `DBNet` detection preprocessing.
+/// Computes the multiple-of-32 dimensions used by `DBNet` detection preprocessing: the
+/// long side at most `max_side`, the short side at least [`DET_MIN_SIDE_LEN`] where the
+/// maximum allows it, and the page's aspect kept (each side rounded to 32).
 pub fn det_target_size(src_w: u32, src_h: u32, max_side: u32) -> (u32, u32) {
     let mut w = u32_to_f32(src_w);
     let mut h = u32_to_f32(src_h);
@@ -62,7 +64,9 @@ pub fn det_target_size(src_w: u32, src_h: u32, max_side: u32) -> (u32, u32) {
     let min_dim = w.min(h);
     let min_limit = u32_to_f32(DET_MIN_SIDE_LEN);
     if min_dim < min_limit {
-        let ratio = min_limit / min_dim.max(1.0);
+        // Up toward the minimum short side, but never past the maximum long side: a page
+        // longer than max/min (about 2.7:1) keeps its aspect with a shorter short side.
+        let ratio = (min_limit / min_dim.max(1.0)).min(max_limit / w.max(h).max(1.0));
         w = round_multiple_of_32(w * ratio);
         h = round_multiple_of_32(h * ratio);
     } else {

@@ -6,7 +6,7 @@ use fvoci_ocr_lane::assign::{
     HanjaFlag, LineQuad, RecognizedLine, assemble_regions, assign_lines_to_regions,
     sort_region_lines, split_cross_column_lines,
 };
-use fvoci_ocr_lane::crop::{crop_line_quad, pack_rec_batch};
+use fvoci_ocr_lane::crop::{crop_line_quad, det_target_size, pack_rec_batch};
 use fvoci_ocr_lane::ctc::CtcDecoder;
 use fvoci_ocr_lane::dbnet::{DbConfig, extract_line_quads};
 use fvoci_ocr_lane::geometry::{min_area_rect, order_points_clockwise};
@@ -509,4 +509,31 @@ fn nearby_rows_never_chain_into_one() {
         line("left", 100.0, 14.0, 30.0),
     ];
     assert_eq!(order(&row), ["left", "right"], "one row, left to right");
+}
+
+#[test]
+fn the_detector_input_keeps_the_maximum_side_and_the_pages_aspect() {
+    // Ordinary pages are sized as before: an A4 page at 200 dpi, and a small scan.
+    assert_eq!(
+        det_target_size(1654, 2339, 2000),
+        (1408, 1984),
+        "A4 at 200 dpi"
+    );
+    assert_eq!(
+        det_target_size(500, 700, 2000),
+        (736, 1024),
+        "small scan, scaled up"
+    );
+
+    // A wide strip: its short side cannot reach 736 without its long side passing 2000.
+    let (width, height) = det_target_size(3000, 450, 2000);
+    assert!(
+        width <= 2016 && height <= 2016,
+        "within the maximum: {width}x{height}"
+    );
+    let aspect = f64::from(width) / f64::from(height);
+    assert!(
+        (aspect - 3000.0 / 450.0).abs() < 0.5,
+        "the aspect is kept: {width}x{height}"
+    );
 }
