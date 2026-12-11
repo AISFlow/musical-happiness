@@ -52,6 +52,7 @@
     type PersonalPrivacy,
     type WorkspaceInfo,
   } from '$lib/state/backend.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { readerIn } from '$lib/state/reader-types.ts';
   import { startOrganization } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -117,13 +118,13 @@
   provideMigrationOpener({
     href: () => {
       const workspaceId = workspace.info?.id;
-      return workspaceId && workspace.backend.migrations
+      return workspaceId && workspace.backend.migrations && !isGuest(workspace)
         ? router.href({ kind: 'migrate', workspaceId })
         : undefined;
     },
     open: () => {
       const workspaceId = workspace.info?.id;
-      if (!workspaceId || !workspace.backend.migrations) return;
+      if (!workspaceId || !workspace.backend.migrations || isGuest(workspace)) return;
       settingsOpen = false;
       router.go({ kind: 'migrate', workspaceId });
     },

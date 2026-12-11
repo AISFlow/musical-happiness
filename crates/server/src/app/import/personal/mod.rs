@@ -43,7 +43,7 @@ use fvoci_model::{
 use fvoci_store::personal_imports::PersonalBoardAppend;
 
 use super::ImportOptions;
-use super::staged::FileOrigin;
+use super::exports::{ExportFiles, StagedExport};
 use super::summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
     truncate_chars,
@@ -138,6 +138,47 @@ pub(crate) struct DraftComment {
     pub(crate) body: Body,
 }
 
+/// Stages an `.ics` or a task manager's file as a new board, as its import does.
+///
+/// # Errors
+///
+/// Those of the file's converter, before anything is stored.
+pub(crate) async fn stage_personal_board(
+    path: &Path,
+    file_name: &str,
+    format: ImportFormat,
+    limits: &BundleLimits,
+) -> Result<StagedExport, AppError> {
+    let draft = convert_draft(path, file_name, format, limits).await?;
+    staged_board(draft, limits)
+}
+
+async fn convert_draft(
+    path: &Path,
+    file_name: &str,
+    format: ImportFormat,
+    limits: &BundleLimits,
+) -> Result<BoardDraft, AppError> {
+    match format {
+        ImportFormat::Ics => ics::convert_ics_file(path, file_name, limits).await,
+        ImportFormat::Todoist | ImportFormat::Ticktick | ImportFormat::MsTodo => {
+            tasks::convert_tasks_file(path, file_name, format, limits).await
+        }
+        _ => Err(AppError::bad_request("unsupported personal board format")),
+    }
+}
+
+/// The new board of `draft`, committed with room for its cards past the default count of
+/// a bundle's entries.
+fn staged_board(draft: BoardDraft, limits: &BundleLimits) -> Result<StagedExport, AppError> {
+    let limits = BundleLimits {
+        max_entries: limits.max_entries.max(25_000),
+        ..*limits
+    };
+    let staged = board_plan::draft_to_staged_archive(draft)?;
+    Ok(StagedExport::new(staged, limits, ExportFiles::Nowhere))
+}
+
 impl App {
     /// Imports an `.ics` or `Todoist` / `TickTick` / `Microsoft To Do` file either as a
     /// new board (`target_board_id == None`) or appended onto `target_board_id`.
@@ -154,25 +195,13 @@ impl App {
             Some(board_id) => Some(self.require_target_import_board(board_id, options).await?),
             None => None,
         };
-        let draft = match format {
-            ImportFormat::Ics => ics::convert_ics_file(path, file_name, limits).await?,
-            ImportFormat::Todoist | ImportFormat::Ticktick | ImportFormat::MsTodo => {
-                tasks::convert_tasks_file(path, file_name, format, limits).await?
-            }
-            _ => return Err(AppError::bad_request("unsupported personal board format")),
-        };
-
+        let draft = convert_draft(path, file_name, format, limits).await?;
         if let Some(initial_board) = target_board {
             self.append_draft_to_board(draft, initial_board, &options.modified_by)
                 .await
         } else {
-            let staged_limits = BundleLimits {
-                max_entries: limits.max_entries.max(25_000),
-                ..*limits
-            };
-            let staged = board_plan::draft_to_staged_archive(draft)?;
-            self.commit_staged_archive(staged, FileOrigin::Nowhere, options, &staged_limits)
-                .await
+            let export = staged_board(draft, limits)?;
+            self.commit_staged_export(export, options).await
         }
     }
 

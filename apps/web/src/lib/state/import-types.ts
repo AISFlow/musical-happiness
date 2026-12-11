@@ -92,6 +92,8 @@ export interface ImportCounts {
   readonly journalEntries?: number;
   readonly comments: number;
   readonly files: number;
+  readonly flashcards?: number;
+  readonly references?: number;
 }
 
 /** Machine-readable category for a skipped or degraded import item. */

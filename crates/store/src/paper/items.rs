@@ -17,7 +17,7 @@ use crate::db::{FromRow as _, Id, Row, Sql};
 use crate::error::StoreError;
 use crate::library_items::{
     bib_matches_in_tx, hold_library_item_rows_in_tx, lock_existing_bib_matches_in_tx,
-    plan_bib_upserts, write_library_item_row_in_tx,
+    plan_bib_upserts, write_bib_item_row_in_tx,
 };
 
 pub(super) fn parse_opt_authors(
@@ -56,7 +56,7 @@ pub(super) fn decode_backlink_row(
 }
 
 /// Atomic result of [`Store::batch_import_bibliography_items`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BatchImportBibliographyResult {
     /// Count of newly created items.
     pub imported: u32,
@@ -64,6 +64,8 @@ pub struct BatchImportBibliographyResult {
     pub updated: u32,
     /// Count of skipped empty entries.
     pub skipped: u32,
+    /// Count of private entries left out as they match an item shared in a workspace.
+    pub left_shared: u32,
     /// Up to 50 created/updated items ready for HTTP response rendering.
     pub items: Vec<VisibleLibraryItemRow>,
 }
@@ -423,10 +425,8 @@ impl Store {
         }
         if valid.is_empty() {
             return Ok(BatchImportBibliographyResult {
-                imported: 0,
-                updated: 0,
                 skipped,
-                items: Vec::new(),
+                ..BatchImportBibliographyResult::default()
             });
         }
         let default_vis = match visibility {
@@ -439,7 +439,7 @@ impl Store {
         let unheld = self
             .with_conn(async |scope| bib_matches_in_tx(scope, owner_id, &valid).await)
             .await?;
-        let (_, _, planned) = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?;
+        let planned = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?.upserts;
         let analyses: Vec<_> = planned
             .into_iter()
             .map(|upsert| {
@@ -463,16 +463,15 @@ impl Store {
                 }
             }
             let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
-            let (imported, updated, upserts) =
-                plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
-            hold_library_item_rows_in_tx(scope, owner_id, &upserts).await?;
+            let plan = plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
+            hold_library_item_rows_in_tx(scope, owner_id, &plan.upserts).await?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
-            for (at, upsert) in upserts.into_iter().enumerate() {
+            for (at, (upsert, origin)) in plan.upserts.into_iter().zip(plan.origins).enumerate() {
                 let analyzed = match analyses.get(at) {
                     Some((planned, analyzed)) if *planned == upsert => analyzed.clone(),
                     _ => crate::paper::analyze_item_metadata(&upsert),
                 };
-                let stored = write_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
+                let stored = write_bib_item_row_in_tx(scope, &upsert, &analyzed, origin).await?;
                 if view_keys.len() < 50 {
                     view_keys.push((stored.library_id, stored.item_key));
                 }
@@ -488,9 +487,10 @@ impl Store {
                 }
             }
             Ok(BatchImportBibliographyResult {
-                imported,
-                updated,
+                imported: plan.imported,
+                updated: plan.updated,
                 skipped,
+                left_shared: plan.left,
                 items,
             })
         })

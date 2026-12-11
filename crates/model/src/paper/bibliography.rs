@@ -1,25 +1,30 @@
-//! Pure-Rust bounded `.bib` (BibTeX) and `.ris` (Research Information Systems) metadata
-//! parser for batch library onboarding (`<= 2 MiB`, `<= 1,000` entries, zero external calls).
+//! Pure-Rust bounded `.bib` (BibTeX), `.ris` (Research Information Systems) and `.enw`
+//! (EndNote tagged) metadata parser for batch library onboarding (`<= 2 MiB`, `<= 1,000`
+//! entries, zero external calls). A parser of another format (EndNote XML, which the
+//! server reads) builds [`BibRecord`]s and finishes them with [`bib_entries`].
 
+mod enw;
+mod record;
 mod ris;
 
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
+use self::enw::parse_enw;
 use self::ris::parse_ris;
 
-use super::identifiers::Doi;
-use super::{deterministic_citekey, deterministic_item_key};
-use crate::dav::library_item::{
-    LIBRARY_KEY_MAX_CHARS, LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS, LIBRARY_VENUE_MAX_CHARS,
-    LibraryAuthor, ZoteroItemKey,
-};
+pub use self::record::{BibRecord, bib_entries, parse_author_name, year_in};
+use crate::dav::library_item::{LIBRARY_MAX_AUTHORS, LibraryAuthor, ZoteroItemKey};
 
 /// Maximum raw upload size accepted for `.bib`/`.ris` batch import (2 MiB).
 pub const MAX_BIBLIOGRAPHY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Maximum entries accepted in a single `.bib`/`.ris` batch import.
 pub const MAX_BIBLIOGRAPHY_ENTRIES: usize = 1_000;
+
+/// Maximum raw size of an EndNote XML export: its `<style>` runs make it several times
+/// the size of the same records as RIS (16 MiB).
+pub const MAX_ENDNOTE_XML_BYTES: usize = 16 * 1024 * 1024;
 
 /// Supported batch bibliography file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,12 +33,42 @@ pub enum BibliographyFormat {
     BibTex,
     /// Research Information Systems (`.ris`).
     Ris,
+    /// EndNote tagged export (`.enw`, `%T`-style lines).
+    Enw,
+    /// EndNote XML export (`<xml><records>`): read by a parser of XML, outside this crate,
+    /// whose records [`bib_entries`] finishes; [`parse_bibliography`] refuses it.
+    EndNoteXml,
+}
+
+impl BibliographyFormat {
+    /// The most bytes read of a bibliography of this format.
+    #[must_use]
+    pub const fn max_bytes(self) -> usize {
+        match self {
+            Self::EndNoteXml => MAX_ENDNOTE_XML_BYTES,
+            Self::BibTex | Self::Ris | Self::Enw => MAX_BIBLIOGRAPHY_BYTES,
+        }
+    }
+}
+
+/// Where an entry's citekey came from, and so whether it says which work the entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CitekeyOrigin {
+    /// Its source named it (BibTeX's key, RIS's `ID` or `LB`, EndNote's `%F`): the
+    /// entry's own identity, which an import matches the items it has by.
+    Source,
+    /// Generated from its first author, year and first title word (`lecun2015deep`):
+    /// two works can share it, so it is never an identity, only the key the entry asks
+    /// for (a taken one is settled to a free one as the item is written).
+    Generated,
 }
 
 /// One parsed bibliographic record ready for deduplicated `library_items` upsert.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedBibEntry {
-    /// Deterministic 8-character Zotero item key derived from DOI or citekey.
+    /// Deterministic 8-character Zotero item key derived from the entry's identity: its
+    /// DOI, else the citekey its source named, else its normalized title, year and first
+    /// author (never a generated citekey).
     pub item_key: ZoteroItemKey,
     /// Normalized publication title (NFC, bounded).
     pub title: Option<String>,
@@ -47,6 +82,20 @@ pub struct ParsedBibEntry {
     pub venue: Option<String>,
     /// Citekey (from entry or deterministically generated).
     pub citekey: Option<String>,
+    /// Whether [`ParsedBibEntry::citekey`] is the source's or was generated.
+    pub citekey_origin: CitekeyOrigin,
+}
+
+impl ParsedBibEntry {
+    /// The citekey the entry's source named, if it named one: what an import may match
+    /// an item by. A generated one is not.
+    #[must_use]
+    pub fn source_citekey(&self) -> Option<&str> {
+        match self.citekey_origin {
+            CitekeyOrigin::Source => self.citekey.as_deref(),
+            CitekeyOrigin::Generated => None,
+        }
+    }
 }
 
 /// Failure when parsing a `.bib` or `.ris` batch upload.
@@ -61,8 +110,11 @@ pub enum BibliographyParseError {
     /// More than [`MAX_BIBLIOGRAPHY_ENTRIES`] entries found.
     #[error("bibliography upload exceeds {MAX_BIBLIOGRAPHY_ENTRIES} entries")]
     TooManyEntries,
+    /// The file is EndNote XML, which a parser of XML reads, not this one.
+    #[error("EndNote XML is read by a reader of XML")]
+    NeedsXmlReader,
     /// No valid entries were found in the file.
-    #[error("no valid BibTeX or RIS entries found")]
+    #[error("no valid BibTeX, RIS or EndNote entries found")]
     Empty,
 }
 
@@ -80,10 +132,12 @@ pub fn parse_bibliography(
     }
     let text = std::str::from_utf8(bytes).map_err(|_| BibliographyParseError::NotUtf8)?;
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let format = format_hint.unwrap_or_else(|| detect_format(text));
+    let format = format_hint.unwrap_or_else(|| detect_bibliography_format(text));
     let raw_entries = match format {
         BibliographyFormat::BibTex => parse_bibtex(text)?,
         BibliographyFormat::Ris => parse_ris(text)?,
+        BibliographyFormat::Enw => parse_enw(text)?,
+        BibliographyFormat::EndNoteXml => return Err(BibliographyParseError::NeedsXmlReader),
     };
     if raw_entries.is_empty() {
         return Err(BibliographyParseError::Empty);
@@ -91,7 +145,13 @@ pub fn parse_bibliography(
     Ok(raw_entries)
 }
 
-fn detect_format(text: &str) -> BibliographyFormat {
+/// Which tagged-text format `text` is, by the first of its lines that begins a record
+/// (RIS's `TY  -`, BibTeX's `@`, EndNote's `%0`): lines before it, such as a vendor's
+/// header above RIS or a `%` comment above BibTeX, are passed over. EndNote when no line
+/// begins a record but some is one of its tags, else BibTeX.
+#[must_use]
+pub fn detect_bibliography_format(text: &str) -> BibliographyFormat {
+    let mut tagged = false;
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.is_empty() {
@@ -103,62 +163,15 @@ fn detect_format(text: &str) -> BibliographyFormat {
         if trimmed.starts_with('@') {
             return BibliographyFormat::BibTex;
         }
-    }
-    BibliographyFormat::BibTex
-}
-
-#[derive(Default)]
-struct RawEntry {
-    citekey: Option<String>,
-    title: Option<String>,
-    authors: Vec<LibraryAuthor>,
-    year: Option<i32>,
-    doi: Option<String>,
-    venue: Option<String>,
-}
-
-impl RawEntry {
-    fn into_parsed(self, index: usize) -> Option<ParsedBibEntry> {
-        let title = self
-            .title
-            .map(|t| clean_text(&t, LIBRARY_TITLE_MAX_CHARS))
-            .filter(|t| !t.is_empty());
-        let doi = self
-            .doi
-            .and_then(|d| Doi::parse(&d).ok().map(|p| p.as_str().to_owned()));
-        let venue = self
-            .venue
-            .map(|v| clean_text(&v, LIBRARY_VENUE_MAX_CHARS))
-            .filter(|v| !v.is_empty());
-        let authors = if self.authors.is_empty() {
-            None
-        } else {
-            Some(self.authors.into_iter().take(LIBRARY_MAX_AUTHORS).collect())
-        };
-        if title.is_none() && doi.is_none() && self.citekey.is_none() {
-            return None;
+        if trimmed.starts_with("%0 ") {
+            return BibliographyFormat::Enw;
         }
-        let fallback = format!("entry{}", index + 1);
-        let citekey = self
-            .citekey
-            .map(|k| clean_text(&k, LIBRARY_KEY_MAX_CHARS))
-            .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| {
-                deterministic_citekey(authors.as_deref(), self.year, title.as_deref(), &fallback)
-            });
-        let seed = doi.as_deref().map_or_else(
-            || format!("citekey:{}", citekey.to_ascii_lowercase()),
-            |d| format!("doi:{}", d.to_ascii_lowercase()),
-        );
-        Some(ParsedBibEntry {
-            item_key: deterministic_item_key(&seed),
-            title,
-            authors,
-            year: self.year.filter(|y| (0..=9999).contains(y)),
-            doi,
-            venue,
-            citekey: Some(citekey),
-        })
+        tagged |= enw::is_enw_line(trimmed);
+    }
+    if tagged {
+        BibliographyFormat::Enw
+    } else {
+        BibliographyFormat::BibTex
     }
 }
 
@@ -227,7 +240,7 @@ fn scan_balanced(bytes: &[u8], pos: &mut usize, close: u8) -> usize {
 }
 
 fn parse_bibtex_body(body: &str, index: usize) -> Option<ParsedBibEntry> {
-    let mut raw = RawEntry::default();
+    let mut raw = BibRecord::default();
     let comma = body.find(',')?;
     let citekey = body[..comma].trim();
     if !citekey.is_empty() {
@@ -319,7 +332,7 @@ fn read_bibtex_value(text: &str, pos: &mut usize) -> String {
     parts.concat()
 }
 
-fn apply_bibtex_field(raw: &mut RawEntry, field: &str, value: &str) {
+fn apply_bibtex_field(raw: &mut BibRecord, field: &str, value: &str) {
     let value = value.trim();
     if value.is_empty() {
         return;

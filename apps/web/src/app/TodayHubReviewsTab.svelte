@@ -20,6 +20,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import LazyView from './LazyView.svelte';
+  import QuickImportLink from './QuickImportLink.svelte';
   import type { Router } from './router.svelte.ts';
 
   interface Props {
@@ -80,7 +81,9 @@
           void handleFsrsJump(jump);
         }}
         {onChanged}
-      />
+      >
+        {#snippet quickImport()}<QuickImportLink format="anki" />{/snippet}
+      </FsrsDeckPanel>
     {/snippet}
   </LazyView>
 {/if}

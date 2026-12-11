@@ -22,20 +22,9 @@ impl std::fmt::Debug for S3Config {
 impl std::fmt::Debug for Configuration {
     /// Leaves out the database connection, which may hold a password.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Configuration")
-            .field("smtp", &self.smtp)
-            .field("mail", &self.mail)
-            .field("mail_events", &self.mail_events)
-            .field("search", &self.search)
-            .field("wiki", &self.wiki)
-            .field("legal", &self.legal)
-            .field("ai", &self.ai)
-            .field("geo", &self.geo)
-            .field("map_tiles", &self.map_tiles)
-            .field("webhooks", &self.webhooks)
-            .field("uploads", &self.uploads)
-            .field("large_bodies", &self.large_bodies)
-            .field("edu", &self.edu)
+        let mut config = f.debug_struct("Configuration");
+        self.groups(&mut config);
+        config
             .field("server_url", &self.server_url)
             .field("port", &self.port)
             .field("database_kind", &self.database_kind)
@@ -120,5 +109,26 @@ impl std::fmt::Debug for Configuration {
             .field("collab", &self.collab)
             .field("unread", &self.unread)
             .finish_non_exhaustive()
+    }
+}
+
+impl Configuration {
+    /// The settings kept in a struct of their own, first.
+    fn groups(&self, config: &mut std::fmt::DebugStruct<'_, '_>) {
+        config
+            .field("smtp", &self.smtp)
+            .field("mail", &self.mail)
+            .field("mail_events", &self.mail_events)
+            .field("search", &self.search)
+            .field("wiki", &self.wiki)
+            .field("legal", &self.legal)
+            .field("ai", &self.ai)
+            .field("geo", &self.geo)
+            .field("map_tiles", &self.map_tiles)
+            .field("webhooks", &self.webhooks)
+            .field("uploads", &self.uploads)
+            .field("large_bodies", &self.large_bodies)
+            .field("readers", &self.readers)
+            .field("edu", &self.edu);
     }
 }

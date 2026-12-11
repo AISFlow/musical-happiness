@@ -8,6 +8,7 @@
   import type { LibraryApi, PaperBacklinkView } from '$lib/state/library-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import QuickImportLink from './QuickImportLink.svelte';
   import { ANY_VIEW } from './route-path.ts';
   import type { Router } from './router.svelte.ts';
 
@@ -44,5 +45,7 @@
 </script>
 
 {#key workspaceId}
-  <LibraryScreen {workspace} {workspaceId} {loadApi} onOpenBacklink={openBacklink} />
+  <LibraryScreen {workspace} {workspaceId} {loadApi} onOpenBacklink={openBacklink}>
+    {#snippet quickImport()}<QuickImportLink format="bibliography" />{/snippet}
+  </LibraryScreen>
 {/key}

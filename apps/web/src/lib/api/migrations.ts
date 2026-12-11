@@ -81,6 +81,7 @@ export class ServerMigrations implements MigrationHubApi {
       ...(input.format ? { format: input.format } : {}),
       ...(input.authorMap ? { authorMap: { ...input.authorMap } } : {}),
       ...(input.skipDuplicates !== undefined ? { skipDuplicates: input.skipDuplicates } : {}),
+      ...(input.keepScheduling !== undefined ? { keepScheduling: input.keepScheduling } : {}),
     };
     const response = await this.#http.request<Schemas['CommitMigrationResponse']>(
       underWorkspace('/migrations/commit'),

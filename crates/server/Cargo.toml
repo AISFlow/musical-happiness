@@ -20,6 +20,7 @@ required-features = ["test-util"]
 
 [dependencies]
 fvoci-analyzer.workspace = true
+fvoci-anki-collection.workspace = true
 fvoci-collab.workspace = true
 fvoci-model.workspace = true
 fvoci-pdf-text.workspace = true
@@ -79,8 +80,13 @@ zip.workspace = true
 libc.workspace = true
 
 [features]
-# Test support for this crate's tests: a file storage that fails when a test asks it to.
-test-util = ["fvoci-store/test-util", "fvoci-collab/test-util"]
+# Test support for this crate's tests: a file storage that fails when a test asks it to,
+# and Anki decks read in process from collections the tests write.
+test-util = [
+    "fvoci-store/test-util",
+    "fvoci-collab/test-util",
+    "fvoci-anki-collection/test-util",
+]
 
 [dev-dependencies]
 mail-parser.workspace = true
