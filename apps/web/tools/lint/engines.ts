@@ -6,11 +6,17 @@
  * document of pdf.js, the studio of rhwp or an editor is none of that: it is a
  * handle with a lifetime of its own, mounted and destroyed through
  * `createAsyncEngineLifecycle` (`src/lib/logic/async-engine.ts`) and kept, when
- * a template must see it change, in `$state.raw(…)`. The check reads the type a
- * `$state` is given and what it is first made of; it runs in a blink, on text.
+ * a template must see it change, in `$state.raw(…)`. The check reads the
+ * scripts with TypeScript's parser (a component's found by Svelte's), so that a
+ * string, a comment or a declaration over lines is read as the code it is: the
+ * type a `$state` is given, the type its variable or field is declared with,
+ * and what it is first made of.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
+import { parse } from 'svelte/compiler';
+import ts from 'typescript';
 
 import { viewportFiles } from './viewport.ts';
 
@@ -39,39 +45,78 @@ export const ENGINES: readonly { names: readonly string[]; holds: string }[] = [
   },
 ];
 
-/** A name as a pattern that matches it and nothing else: every character a pattern reads otherwise, the backslash too. */
-const escaped = (name: string): string => name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-const NAMES = ENGINES.flatMap((engine) => engine.names)
-  .map(escaped)
-  .join('|');
-/** An engine's name standing as a whole one: not `EditorReviewMode`, not `other.Worker`. */
-const NAMED = new RegExp(`(?<![\\w$.])(?:${NAMES})(?![\\w$])`);
-/** `$state(`, with the type it is given; `$state.raw(` and `$state.snapshot(` are other calls. */
-const STATE = /\$state(?:<((?:[^<>()]|<[^<>]*>)*)>)?\(/g;
-/** The type a declaration gives the variable or field the state is assigned to. */
-const ANNOTATION = /:\s*([^=;]+?)\s*=\s*$/;
-/** What a state is first made of, where that is an engine constructed in place. */
-const CONSTRUCTED = new RegExp(`^\\s*new\\s+((?:${NAMES}))(?![\\w$])`);
+const NAMES = new Set(ENGINES.flatMap((engine) => engine.names));
 
 const holdsOf = (name: string): string =>
   ENGINES.find((engine) => engine.names.includes(name))?.holds ?? 'an engine';
 
+/** Where a node the parser gave stands in its source, when it says. */
+function spanOf(node: object): { start: number; end: number } | undefined {
+  if (!('start' in node) || !('end' in node)) return undefined;
+  const { start, end } = node;
+  return typeof start === 'number' && typeof end === 'number' ? { start, end } : undefined;
+}
+
+/** The scripts of `file`, each with where it starts: a module whole, a component's blocks. */
+function scriptsOf(file: string, source: string): { text: string; at: number }[] {
+  if (!file.endsWith('.svelte')) return [{ text: source, at: 0 }];
+  const { module, instance } = parse(source, { modern: true });
+  return [module, instance].flatMap((script) => {
+    const span = script ? spanOf(script.content) : undefined;
+    return span ? [{ text: source.slice(span.start, span.end), at: span.start }] : [];
+  });
+}
+
+/** The first engine a type names, in it or in its arguments (`Map<string, Editor>`). */
+function engineOfType(type: ts.Node | undefined, script: ts.SourceFile): string | undefined {
+  if (!type) return undefined;
+  if (ts.isTypeReferenceNode(type)) {
+    const name = type.typeName.getText(script);
+    if (NAMES.has(name)) return name;
+  }
+  return ts.forEachChild(type, (child) => engineOfType(child, script));
+}
+
+/** The engine a `$state(…)` call holds: by its type, its declaration's, or what makes it. */
+function engineOf(call: ts.CallExpression, script: ts.SourceFile): string | undefined {
+  const declared =
+    (ts.isVariableDeclaration(call.parent) || ts.isPropertyDeclaration(call.parent)) &&
+    call.parent.initializer === call
+      ? call.parent.type
+      : undefined;
+  const [first] = call.arguments;
+  const made = first && ts.isNewExpression(first) ? first.expression.getText(script) : undefined;
+  return (
+    call.typeArguments?.map((type) => engineOfType(type, script)).find(Boolean) ??
+    engineOfType(declared, script) ??
+    (made !== undefined && NAMES.has(made) ? made : undefined)
+  );
+}
+
 /** The engines `source` keeps in `$state`, one line each: `file:line: what`. */
 export function findEngineState(file: string, source: string): string[] {
+  if (!source.includes('$state')) return [];
   const found: string[] = [];
-  for (const match of source.matchAll(STATE)) {
-    const before = source.slice(source.lastIndexOf('\n', match.index) + 1, match.index);
-    if (/^\s*(?:\/\/|\/?\*)/.test(before)) continue;
-    const after = source.slice(match.index + match[0].length, match.index + match[0].length + 80);
-    const name =
-      NAMED.exec(match[1] ?? '')?.[0] ??
-      NAMED.exec(ANNOTATION.exec(before)?.[1] ?? '')?.[0] ??
-      CONSTRUCTED.exec(after)?.[1];
-    if (!name) continue;
-    const line = source.slice(0, match.index).split('\n').length;
-    found.push(
-      `${file}:${line}: \`$state\` holds \`${name}\` (${holdsOf(name)}); keep it in \`$state.raw\``,
-    );
+  for (const { text, at } of scriptsOf(file, source)) {
+    const script = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const visit = (node: ts.Node): void => {
+      // `$state(` itself: `$state.raw(` and `$state.snapshot(` are other calls.
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === '$state'
+      ) {
+        const name = engineOf(node, script);
+        if (name) {
+          const line = source.slice(0, at + node.getStart(script)).split('\n').length;
+          found.push(
+            `${file}:${line}: \`$state\` holds \`${name}\` (${holdsOf(name)}); keep it in \`$state.raw\``,
+          );
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(script);
   }
   return found;
 }
