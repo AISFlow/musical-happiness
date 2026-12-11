@@ -25,14 +25,67 @@ describe('raw colours', () => {
       '<div style="outline: 2px dashed #ff000080"></div>',
       '.y { background: linear-gradient(90deg, #fff, #000); color: #123456; }',
     ].join('\n');
+    const found = (file: string): string[] =>
+      findRawColors(file, source).map((one) => one.split('`')[1] ?? '');
+    // Where a value stands first, then among the others; a component in the order written.
+    expect(found('src/a.css')).toEqual(['#ccc', '#000', '#ff000080', '#123456', '#fff', '#000']);
+    expect(found('src/a.svelte')).toEqual(['#ccc', '#000', '#ff000080', '#fff', '#000', '#123456']);
+  });
+
+  it('are refused in a component wherever they stand, which another file may leave', () => {
+    const source = [
+      '<rect fill=#abc stroke=#0f0f0f />',
+      '<p>Shade #fafafa</p>',
+      'const pair = `${first}  #1a2b3c`;',
+      '  #fff,',
+    ].join('\n');
     expect(findRawColors('src/a.svelte', source).map((one) => one.split('`')[1])).toEqual([
-      '#ccc',
-      '#000',
-      '#ff000080',
-      '#123456',
+      '#abc',
+      '#0f0f0f',
+      '#fafafa',
+      '#1a2b3c',
       '#fff',
-      '#000',
     ]);
+    expect(findRawColors('src/a.ts', source)).toEqual([]);
+  });
+
+  it('are refused by their CSS names in a component and a style sheet', () => {
+    const source = [
+      '.x { color: red; border: 1px solid Tomato; }',
+      '<path fill="white" stroke=black />',
+      '<span style:color={\'rebeccapurple\'} style="background-color: gold"></span>',
+      '<div class="bg-[navy] text-[color:hotpink]"></div>',
+      '.y { box-shadow: 0 0 0 1px color-mix(in srgb, black 12%, white); }',
+    ].join('\n');
+    const named = (file: string): string[] =>
+      findRawColors(file, source).map((one) => one.split('`')[1] ?? '');
+    expect(named('src/a.svelte')).toEqual([
+      'color: red',
+      'border: 1px solid Tomato',
+      'fill="white',
+      'stroke=black',
+      'background-color: gold',
+      "style:color={'rebeccapurple",
+      'bg-[navy]',
+      'text-[color:hotpink]',
+      'box-shadow: 0 0 0 1px color-mix(in srgb, black',
+    ]);
+    expect(named('src/a.css')).toEqual(named('src/a.svelte'));
+    expect(named('src/a.ts')).toEqual([]);
+  });
+
+  it('by name are not a token being made or used, a keyword, a file or a word of a comment', () => {
+    const source = [
+      ':root { --paper: white; --ink: black; }',
+      '.x { background: var(--paper); color: var(--color-red); fill: currentColor; }',
+      '.y { border-color: transparent; outline: 2px solid Highlight; stroke: none; }',
+      '.z { background: url(/static/white.png); transition: color 0.2s linear; }',
+      '<div class="text-muted-foreground whitespace-pre bg-tan-soft"></div>',
+      '/* color: white as a page is */',
+      ' * background: black, in either theme',
+    ].join('\n');
+    expect(findRawColors('src/a.svelte', source)).toEqual([]);
+    expect(findRawColors('src/a.css', source)).toEqual([]);
   });
 
   it('are not private fields, card numbers or tokens', () => {
@@ -46,6 +99,8 @@ describe('raw colours', () => {
       'const label = { title: this.#bead, of: other.#cab };',
       '// written in a comment: the cards #123 and #456',
       ' * as: #12 is the card in a comment that goes on',
+      '<p>&#160;&#8203;</p>',
+      "const place = '/w/t/boards/b#add';",
     ].join('\n');
     expect(findRawColors('src/a.svelte', source)).toEqual([]);
   });
