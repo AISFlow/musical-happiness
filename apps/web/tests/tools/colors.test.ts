@@ -56,6 +56,7 @@ describe('raw colours', () => {
       '<span style:color={\'rebeccapurple\'} style="background-color: gold"></span>',
       '<div class="bg-[navy] text-[color:hotpink]"></div>',
       '.y { box-shadow: 0 0 0 1px color-mix(in srgb, black 12%, white); }',
+      '.z { background: url("white.png") white; }',
     ].join('\n');
     const named = (file: string): string[] =>
       findRawColors(file, source).map((one) => one.split('`')[1] ?? '');
@@ -69,6 +70,7 @@ describe('raw colours', () => {
       'bg-[navy]',
       'text-[color:hotpink]',
       'box-shadow: 0 0 0 1px color-mix(in srgb, black',
+      'background: url() white',
     ]);
     expect(named('src/a.css')).toEqual(named('src/a.svelte'));
     expect(named('src/a.ts')).toEqual([]);
@@ -80,6 +82,9 @@ describe('raw colours', () => {
       '.x { background: var(--paper); color: var(--color-red); fill: currentColor; }',
       '.y { border-color: transparent; outline: 2px solid Highlight; stroke: none; }',
       '.z { background: url(/static/white.png); transition: color 0.2s linear; }',
+      '.w { background: url("white.png"); border-image: url(\'black.svg\') 30; }',
+      '.v { background: url(white.png) no-repeat, url( "tan.webp" ); }',
+      '<rect fill="url(#fed)" />',
       '<div class="text-muted-foreground whitespace-pre bg-tan-soft"></div>',
       '/* color: white as a page is */',
       ' * background: black, in either theme',
