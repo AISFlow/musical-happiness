@@ -556,3 +556,22 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 ## 예시 파일
 
 `docker/fvoci/config.json`이 컨테이너 이미지에 들어가는 설정이다. 테스트 `the_example_configuration_files_are_read`가 이 파일을 읽고 검사해 오류가 없는지 본다.
+
+## OCR 차선(`fvoci-ocr-lane`)
+
+스캔한 한국어·일본어·중국어 논문 페이지의 글을 읽는 별도의 프로그램이다(`crates/ocr-lane`, 이미지는 `docker/ocr-lane/Dockerfile`). 서버의 설정이 아니고, 서버는 아직 이 차선을 부르지 않는다. 명령줄 인자(`fvoci-ocr-lane --help`)와 아래의 환경 변수로 받는다.
+
+| 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `OCR_LANE_API_KEY_FILE` | — | Bearer 키가 든 파일. 필수다. 끝의 줄바꿈 하나를 빼고 16바이트 이상의 보이는 ASCII여야 하며, 키는 SHA-256 다이제스트로만 들고 상수 시간에 견준다. 값은 로그에 나오지 않는다 |
+| `OCR_LANE_BIND` | `0.0.0.0:8090` | 듣는 주소. `--check-ready`는 이 포트의 `127.0.0.1`에 `GET /health`를 묻는다 |
+| `OCR_LANE_MODELS_DIR` | `/opt/fvoci/models` | `pp-doclayoutv3.onnx`, `det.onnx`, `rec-ko.onnx`, `rec-cjk.onnx`가 있는 디렉터리. 이미지는 URL과 SHA-256으로 고정해 받는다 |
+| `OCR_LANE_ORT_LIB_PATH` | `/opt/fvoci/lib/libonnxruntime.so` | ONNX Runtime 1.31.1 공유 라이브러리 |
+| `OCR_LANE_THREADS` | `3` | 세션마다 쓰는 연산 스레드 |
+| `OCR_LANE_MAX_BODY_BYTES` | `20971520` | 본문의 상한. 넘으면 413 |
+| `OCR_LANE_MAX_PIXELS` | `25000000` | 디코딩하기 전에 머리에서 읽은 화소 수의 상한. 넘으면 422 |
+| `OCR_LANE_MAX_SIDE` | `12000` | 한 변의 상한. 넘으면 422 |
+| `OCR_LANE_MAX_QUEUE` | `4` | 도는 한 페이지 뒤에서 기다릴 수 있는 페이지. 다 차면 본문을 읽기 전에 429와 `Retry-After` |
+| `OCR_LANE_PAGE_TIMEOUT_SECS` | `60` | 페이지 하나의 한도(기다림과 인식을 합쳐). 넘으면 504이고 인식은 다음 단계에서 멈춘다 |
+| `OCR_LANE_RETRY_AFTER_SECS` | `10` | 429에 붙이는 `Retry-After`의 초 |
+| `RUST_LOG` | `info` | 로그의 거르개(`EnvFilter` 문법). 로그는 줄마다 JSON이다 |
