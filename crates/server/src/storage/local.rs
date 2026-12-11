@@ -130,7 +130,8 @@ impl LocalFiles {
         Ok(())
     }
 
-    /// Stores what `reader` yields at `path`, where no file may be.
+    /// Stores what `reader` yields at `path`, where no file may be but one of the same
+    /// bytes.
     pub(super) async fn write(
         &self,
         path: &str,
@@ -158,10 +159,13 @@ impl LocalFiles {
         fs::create_dir_all(&writing).await?;
         let partial = writing.join(crate::auth::secret::new_secret());
         let written = match write_file(&partial, reader).await {
-            Ok(written) => place(&partial, &target, placing)
-                .await
-                .map(|()| written)
-                .map_err(|error| refused_place(error, path)),
+            Ok(written) => match place(&partial, &target, placing).await {
+                Ok(()) => Ok(written),
+                // The file an earlier write of these bytes made is the write done, as on
+                // the object store: a writer whose record failed sends its file again.
+                Err(error) if is_held(&error, &partial, &target).await => Ok(written),
+                Err(error) => Err(refused_place(error, path)),
+            },
             Err(error) => Err(StorageError::Io(error)),
         };
         // A file linked into its place leaves its name in WRITING_DIR behind.
@@ -386,6 +390,33 @@ where
 }
 
 /// The error of a file that could not be put in its place at `path`.
+/// Whether `error` refused a new file for the one at `target`, and that one is `partial`
+/// byte for byte. (Where no hard links are made, a file being placed is empty for a
+/// moment: only an empty file could be taken for it.)
+async fn is_held(error: &std::io::Error, partial: &Path, target: &Path) -> bool {
+    error.kind() == std::io::ErrorKind::AlreadyExists
+        && same_bytes(partial, target).await.unwrap_or(false)
+}
+
+/// Whether the files at `one` and `other` hold the same bytes.
+async fn same_bytes(one: &Path, other: &Path) -> std::io::Result<bool> {
+    let (mut one, mut other) = (fs::File::open(one).await?, fs::File::open(other).await?);
+    if one.metadata().await?.len() != other.metadata().await?.len() {
+        return Ok(false);
+    }
+    let (mut ours, mut theirs) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let read = one.read(&mut ours).await?;
+        if read == 0 {
+            return Ok(true);
+        }
+        other.read_exact(&mut theirs[..read]).await?;
+        if ours[..read] != theirs[..read] {
+            return Ok(false);
+        }
+    }
+}
+
 fn refused_place(error: std::io::Error, path: &str) -> StorageError {
     if error.kind() == std::io::ErrorKind::AlreadyExists {
         StorageError::AlreadyExists(path.to_owned())

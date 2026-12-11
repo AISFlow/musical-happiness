@@ -190,11 +190,12 @@ impl FileBackend {
     }
 
     /// Writes an exact in-memory payload at `path`, where no file may be, via one
-    /// `PutObject` with `If-None-Match: *` (or a local write).
+    /// `PutObject` with `If-None-Match: *` (or a local write). A file of those very
+    /// bytes there is the write done: a write sent again after its answer was lost.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::AlreadyExists`] if a file is at `path`,
+    /// Returns [`StorageError::AlreadyExists`] if another file is at `path`,
     /// [`StorageError::InvalidPath`], or the backend's error.
     pub async fn put_bytes(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
         let result = self
@@ -224,8 +225,8 @@ impl FileBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::AlreadyExists`] if a file is at `path` (on S3, for what
-    /// fits one part), [`StorageError::InvalidPath`] for a path that is no place of the
+    /// Returns [`StorageError::AlreadyExists`] if another file is at `path` (on S3, for
+    /// what fits one part), [`StorageError::InvalidPath`] for a path that is no place of the
     /// storage, or the backend's error if reading or writing fails.
     pub async fn write(
         &self,

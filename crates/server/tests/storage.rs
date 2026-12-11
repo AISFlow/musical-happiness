@@ -225,7 +225,8 @@ async fn refused_paths(backend: &FileBackend, existing: &str) {
 
 /// No write of a new file replaces one: a second put, write, copy or move to a path
 /// that holds a file is refused as [`StorageError::AlreadyExists`], and the file keeps
-/// its bytes. `dir` is a path prefix unique to this run.
+/// its bytes. A create of those very bytes is the write done. `dir` is a path prefix
+/// unique to this run.
 async fn no_write_replaces_a_file(backend: &FileBackend, dir: &str) {
     let taken = format!("{dir}/taken/7file");
     let first = b"the first write";
@@ -261,6 +262,24 @@ async fn no_write_replaces_a_file(backend: &FileBackend, dir: &str) {
     );
     assert_content(backend, &taken, None, first).await;
     assert_content(backend, &other, None, b"another file").await;
+
+    // A create of the bytes the file holds is the write done: so a create whose answer
+    // or whose record was lost, sent again and refused for the file it made, is settled.
+    backend
+        .put_bytes(&taken, Bytes::from_static(first))
+        .await
+        .expect("the bytes the storage holds are the write done");
+    let mut again: &[u8] = first;
+    let written = backend.write(&taken, &mut again).await;
+    assert_eq!(written.ok(), Some(15), "written again");
+    let other = backend
+        .put_bytes(&taken, Bytes::from_static(b"the other write"))
+        .await;
+    assert!(
+        matches!(other, Err(StorageError::AlreadyExists(_))),
+        "other bytes of the same length: {other:?}"
+    );
+    assert_content(backend, &taken, None, first).await;
 }
 
 #[tokio::test]
@@ -270,14 +289,16 @@ async fn a_second_create_of_one_path_is_refused_on_the_local_disk() {
         .join(new_id());
     let backend = FileBackend::Local(LocalFiles::new(&root));
     no_write_replaces_a_file(&backend, "run").await;
-    // A large file is placed as a small one is.
-    let large = vec![7_u8; fvoci_model::BLOB_PART_BYTES + 1];
+    // A large file is placed as a small one is, and told from another by its bytes.
+    let mut large = vec![7_u8; fvoci_model::BLOB_PART_BYTES + 1];
     write(&backend, "run/large/7file", &large).await;
-    let mut again = large.as_slice();
-    let refused = backend.write("run/large/7file", &mut again).await;
+    write(&backend, "run/large/7file", &large).await;
+    large[fvoci_model::BLOB_PART_BYTES] = 8;
+    let mut other = large.as_slice();
+    let refused = backend.write("run/large/7file", &mut other).await;
     assert!(
         matches!(refused, Err(StorageError::AlreadyExists(_))),
-        "a second large write: {refused:?}"
+        "a second large write of other bytes: {refused:?}"
     );
     std::fs::remove_dir_all(&root).expect("the test's directory is removed");
 }
@@ -316,21 +337,6 @@ async fn a_second_create_of_one_key_is_refused_by_the_object_store() {
         .await
         .expect("the upload is aborted");
     let backend = FileBackend::S3(files);
-    assert_content(&backend, &path, None, b"the first write").await;
-
-    // A create of the bytes the object holds is the write done: so a create whose
-    // answer was lost, sent again and refused for the object it made, is settled.
-    backend
-        .put_bytes(&path, Bytes::from_static(b"the first write"))
-        .await
-        .expect("the bytes the store holds are the write done");
-    let other = backend
-        .put_bytes(&path, Bytes::from_static(b"the other write"))
-        .await;
-    assert!(
-        matches!(other, Err(StorageError::AlreadyExists(_))),
-        "other bytes of the same length: {other:?}"
-    );
     assert_content(&backend, &path, None, b"the first write").await;
 }
 
