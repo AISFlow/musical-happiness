@@ -103,32 +103,37 @@
     tell?.(viewId);
   }
 
-  function drawLoadFailure(
-    place: HTMLElement,
-    isStopped: () => boolean,
-    onRetry: () => void,
-  ): void {
+  /**
+   * Draws the row of a view that did not load. What it says and what its
+   * button does are one read of `updated.current`: a newer build found later
+   * turns Retry into Reload. Returns what stops it following that.
+   */
+  function drawLoadFailure(place: HTMLElement, onRetry: () => void): () => void {
     const doc = place.ownerDocument;
     const row = doc.createElement('p');
     row.className = 'doc-board-view-unseen flex flex-wrap items-center gap-2';
     row.setAttribute('role', 'alert');
     const said = doc.createElement('span');
-    said.textContent = updated.current ? m.app_new_version() : m.board_view_failed();
     const retry = doc.createElement('button');
     retry.type = 'button';
     retry.className =
       'rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted roomy:min-h-touch';
-    retry.textContent = updated.current ? m.app_reload() : m.app_retry();
+    let newer = updated.current;
+    const say = (): void => {
+      newer = updated.current;
+      said.textContent = newer ? m.app_new_version() : m.board_view_failed();
+      retry.textContent = newer ? m.app_reload() : m.app_retry();
+    };
+    say();
     retry.addEventListener('click', () => {
-      if (updated.current) void reloadForNewVersion();
+      if (newer) void reloadForNewVersion();
       else onRetry();
     });
     row.append(said, retry);
     place.replaceChildren(row);
-    void noteChunkFailure().then(() => {
-      if (!updated.current || isStopped()) return;
-      said.textContent = m.app_new_version();
-      retry.textContent = m.app_reload();
+    void noteChunkFailure();
+    return $effect.root(() => {
+      $effect(say);
     });
   }
 
@@ -137,8 +142,11 @@
       mount: (place, viewId) => {
         let stopped = false;
         let drawn: Record<string, unknown> | undefined;
+        let unsaid: (() => void) | undefined;
         const load = loadEmbeddedView ?? (() => import('./EmbeddedView.svelte'));
         const attempt = (): void => {
+          unsaid?.();
+          unsaid = undefined;
           place.replaceChildren();
           // Two-argument `.then` catches chunk fetch rejections alone so synchronous
           // errors inside `mount(...)` propagate instead of masquerading as chunk failures.
@@ -154,13 +162,14 @@
             },
             () => {
               if (stopped) return;
-              drawLoadFailure(place, () => stopped, attempt);
+              unsaid = drawLoadFailure(place, attempt);
             },
           );
         };
         attempt();
         return () => {
           stopped = true;
+          unsaid?.();
           if (drawn) void unmount(drawn);
           else place.replaceChildren();
         };

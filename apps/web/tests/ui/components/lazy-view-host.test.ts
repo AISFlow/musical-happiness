@@ -4,7 +4,8 @@
  *   kept mounted without flicker, duplicate clicks ignored, focus kept across
  *   Retry -> Reload).
  * - `BoardViewHost` chunk rejection + Retry vs synchronous `mount()` errors.
- * - `BoardViewHost` Reload action under a newer build without re-fetching.
+ * - `BoardViewHost` Reload action under a newer build without re-fetching, and
+ *   its Retry turned into Reload by a newer build found later.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
@@ -169,6 +170,36 @@ describe('BoardViewHost chunk vs mount errors and stale-build reload', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  it('turns Retry into Reload when a later poll finds a newer build: the row says what its click does', async () => {
+    const { workspace } = await openFirstBoard();
+    const router = new Router('');
+    vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
+    const reload = vi.spyOn(chunkReload, 'reloadForNewVersion').mockResolvedValue();
+    const loadEmbeddedView = vi.fn(() => Promise.reject(new Error('chunk fetch failed')));
+    render(BoardViewHost, { props: { workspace, router, loadEmbeddedView } });
+    const host = embeddedBoards(workspace).host;
+    if (!host) throw new Error('expected BoardViewHost');
+    const place = document.createElement('div');
+    document.body.append(place);
+    const stop = host.mount(place, '01930000-0000-7000-8000-0000000b0001');
+    await waitFor(() => {
+      expect(place.querySelector('button')?.textContent).toBe('Try again');
+    });
+
+    chunkReload.staleBuild.detected = true;
+    flushSync();
+    expect(place.querySelector('[role="alert"]')).toHaveTextContent(
+      'A new version of fvoci is available.',
+    );
+    const button = place.querySelector('button');
+    expect(button?.textContent).toBe('Reload');
+    button?.click();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(loadEmbeddedView).toHaveBeenCalledTimes(1);
+    stop();
+    place.remove();
   });
 
   it('switches the embedded view failure button to Reload and reloads instead of retrying when the page was already loaded anew for the newer build', async () => {
