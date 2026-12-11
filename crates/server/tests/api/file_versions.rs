@@ -1354,7 +1354,7 @@ async fn diff_file_versions_lazy_backfills_empty_search_text_and_fails_open() {
     let readable = build_simple_docx(&["절대 읽히면 안 됨"]);
     ts.app
         .files()
-        .write(&enc_pair.from.version.path, &mut &*readable)
+        .replace(&enc_pair.from.version.path, readable.into())
         .await
         .expect("overwrite object");
     let enc_diff: Value = ts

@@ -23,7 +23,7 @@ use crate::db::{Id, Scope, Sql, Time};
 use crate::entitlements::TrashCutoff;
 use crate::error::StoreError;
 use crate::loose_objects::LooseState;
-use crate::uploads::{OpenUploads, UploadUsage};
+use crate::uploads::{OPEN_SESSIONS_AT, OpenUploads, UploadUsage};
 use crate::{
     body_versions, container_kinds, container_team_access, files, invitations,
     memberships_everywhere, users, users_by_id,
@@ -566,10 +566,10 @@ impl Store {
     pub async fn open_uploads(&self, now: i64) -> Result<OpenUploads, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT) \
-                 FROM uploads WHERE closed_at IS NULL AND expires_at > ",
-                );
+                let mut sql = scope.sql([
+                    "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT)",
+                    OPEN_SESSIONS_AT,
+                ]);
                 sql.bind(Time(now));
                 let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
                 Ok(OpenUploads {
@@ -600,10 +600,8 @@ impl Store {
                 sql.bind(Id(user_id))
                 .push(" THEN 1 ELSE 0 END), 0) AS BIGINT), CAST(COALESCE(SUM(CASE WHEN user_id = ")
                 .bind(Id(user_id))
-                .push(
-                    " THEN size ELSE 0 END), 0) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT) \
-                     FROM uploads WHERE closed_at IS NULL AND expires_at > ",
-                )
+                .push(" THEN size ELSE 0 END), 0) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT)")
+                .push(OPEN_SESSIONS_AT)
                 .bind(Time(now));
                 let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
                 Ok(UploadUsage {
@@ -698,7 +696,9 @@ impl Store {
                     .push(") UNION SELECT path FROM loose_objects WHERE path IN (")
                     .bind_list(paths.iter().copied())
                     .push_bind(") AND state = ", LooseState::Writing.as_str())
-                    .push(" UNION SELECT path FROM uploads WHERE path IN (")
+                    .push(" UNION SELECT path FROM signed_uploads WHERE path IN (")
+                    .bind_list(paths.iter().copied())
+                    .push(") UNION SELECT path FROM uploads WHERE path IN (")
                     .bind_list(paths.iter().copied())
                     .push(")");
                 if let Some(upload_id) = except_upload {
