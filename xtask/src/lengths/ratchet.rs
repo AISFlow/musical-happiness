@@ -87,7 +87,7 @@ impl Against {
     }
 
     /// Where this run measures from, as its environment says.
-    fn of_environment() -> Result<Self> {
+    pub(crate) fn of_environment() -> Result<Self> {
         let read = |name: &str| std::env::var(name).ok();
         Self::of(
             read("GITHUB_EVENT_NAME").as_deref(),
@@ -97,7 +97,7 @@ impl Against {
     }
 
     /// The commit this names in `root`'s repository.
-    fn commit(&self, root: &Path) -> Result<String> {
+    pub(crate) fn commit(&self, root: &Path) -> Result<String> {
         let commit = match self {
             Self::TestMerge => {
                 let hint = "a pull request's run is measured from the first parent of its test \

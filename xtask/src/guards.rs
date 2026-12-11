@@ -4,6 +4,8 @@
 //! The guards that read words and pointers run in the step "names"
 //! ([`TEXT_GUARDS`]); those that read the code's shape, in the step "layers"
 //! ([`CODE_GUARDS`]).
+//! The guard of secrets, which reads every file and commit, has a step of its own
+//! ([`SECRET_GUARDS`]).
 
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
@@ -76,6 +78,10 @@ pub(crate) const TEXT_GUARDS: [Entry; 4] = [
     (crate::search_engines::GUARD, crate::search_engines::places),
 ];
 
+/// The guard of the step "secrets", which reads every file and the commits the change
+/// adds.
+pub(crate) const SECRET_GUARDS: [Entry; 1] = [(crate::secrets::GUARD, crate::secrets::places)];
+
 /// The guards of the step "layers".
 pub(crate) const CODE_GUARDS: [Entry; 8] = [
     (crate::env_reads::GUARD, crate::env_reads::places),
@@ -121,7 +127,7 @@ pub(crate) fn run(workspace: &Workspace, guards: &[Entry], listing: Listing) -> 
 pub(crate) fn list(root: &Path) -> Result<()> {
     run_lists(
         &Workspace::new(root),
-        &[&TEXT_GUARDS, &CODE_GUARDS],
+        &[&TEXT_GUARDS, &SECRET_GUARDS, &CODE_GUARDS],
         Listing::Every,
     )
 }

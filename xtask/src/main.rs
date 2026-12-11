@@ -36,6 +36,7 @@ mod notices;
 mod openapi;
 mod production;
 mod search_engines;
+mod secrets;
 mod steps;
 mod swallowed;
 mod test;
