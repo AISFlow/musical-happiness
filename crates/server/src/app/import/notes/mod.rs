@@ -15,7 +15,6 @@ mod enex_data;
 mod enex_note;
 mod evernote_enex;
 mod google_keep;
-mod held;
 mod html;
 mod html_parts;
 mod markdown_text;
@@ -43,12 +42,17 @@ use super::ImportOptions;
 use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::{parse_timeout_error, remaining_timeout};
 use super::exports::{ExportFiles, StagedExport};
+use super::held::Held;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, NoteGrouping};
 use crate::app::{App, Device};
 use crate::error::AppError;
-use held::Held;
 use pages::Grouping;
 use resolve::Assets;
+
+/// The most bytes the readers of one export hold at once: the Markdown of its notes, and
+/// the outlines of an outliner's pages with each block's own size. The bodies of an import
+/// hold a million nodes at most: this is room for that many of a few hundred bytes each.
+const MOST_HELD_BYTES: usize = 256 * 1024 * 1024;
 
 /// What an import of notes is asked beyond its format.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -120,7 +124,7 @@ impl Exported {
             assets: Assets::default(),
             summary: ImportSummary::new(format),
             growth: MOST_GROWTH_BYTES,
-            held: Held::default(),
+            held: Held::new(MOST_HELD_BYTES),
         }
     }
 

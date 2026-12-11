@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use fvoci_model::reader::{CONTENT_MAX_CHARS, IMPORT_MAX_BOOKMARKS, MAX_TAGS, URL_MAX_CHARS};
 
+use super::super::held::Held;
 use super::bookmarks::{Bookmarks, NotBookmarks};
 use super::csv_rows::Rows;
 use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, MOST_TEXT_CHARS, keep};
@@ -124,12 +125,12 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotB
     columns.read_in(&mut rows);
     let mut report = Report::default();
     let mut drafts = Vec::new();
-    let mut held = 0_usize;
+    let mut held = Held::new(MOST_HELD_BYTES);
     while rows.advance() {
         if rows.is_blank() {
             continue;
         }
-        if drafts.len() >= IMPORT_MAX_BOOKMARKS || held >= MOST_HELD_BYTES {
+        if drafts.len() >= IMPORT_MAX_BOOKMARKS || held.is_spent() {
             report.skipped = report.skipped.saturating_add(1);
             report.notice(ColdStartWarningCode::LeftOut);
             continue;
@@ -139,7 +140,7 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotB
         if address.is_cut() {
             report.skip(ColdStartWarningCode::TooLong, &shown());
         } else if let Some(draft) = draft(&rows, &columns, &mut report) {
-            held += draft.bytes() + draft.folders.bytes();
+            held.count(draft.bytes() + draft.folders.bytes());
             drafts.push(draft);
         } else {
             report.skip(ColdStartWarningCode::Unreadable, &shown());

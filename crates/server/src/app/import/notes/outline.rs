@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::mem::size_of;
 use std::rc::Rc;
 
-use super::held::Held;
+use super::super::held::Held;
 use crate::error::AppError;
 
 mod syntax;

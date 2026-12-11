@@ -23,6 +23,7 @@ use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
 };
 
+use super::super::held::Held;
 use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, MOST_TEXT_CHARS, keep};
 use super::{
     ColdStartWarningCode, Decoded, MOST_FOLDER_DEPTH, READING_TIME, Report, readable, saved_at,
@@ -137,7 +138,7 @@ pub(crate) fn held_reading(bytes: &[u8], budget: Budget) -> (usize, usize) {
             measured += draft.folders.bytes();
         }
     }
-    (walk.held, measured)
+    (walk.held.held(), measured)
 }
 
 /// Tokenizes `bytes` within `budget`: the walk it ends with, and how its text was decoded.
@@ -148,7 +149,7 @@ fn walk(bytes: &[u8], budget: Budget) -> (Walk, Decoded) {
     };
     let walk = Walk {
         decoded,
-        most_held: budget.held_bytes,
+        held: Held::new(budget.held_bytes),
         ..Walk::default()
     };
     let tokenizer = Tokenizer::new(
@@ -253,10 +254,9 @@ struct Walk {
     /// The folders open as their bookmarks share them: made at the first bookmark after
     /// a `<DL>` opens or closes, never at each `<DL>`.
     path: Option<Rc<FolderPath>>,
-    /// The bytes of text the drafts hold, their folder paths once each.
-    held: usize,
-    /// The most bytes of text the drafts may hold: past them, no bookmark is read.
-    most_held: usize,
+    /// The bytes of text the drafts hold, their folder paths once each: once spent, no
+    /// bookmark is read.
+    held: Held,
     /// Whether Pocket's list being read is its archive.
     archived: bool,
 }
@@ -311,7 +311,7 @@ impl Walk {
                 let title = std::mem::take(&mut self.text);
                 self.text_chars = 0;
                 if let Some(draft) = self.drafts.last_mut() {
-                    self.held += title.len();
+                    self.held.count(title.len());
                     draft.title = title;
                 }
                 self.reading = Reading::Nothing;
@@ -356,7 +356,7 @@ impl Walk {
 
     fn start_bookmark(&mut self, tag: &Tag) {
         self.anchors += 1;
-        if self.drafts.len() >= IMPORT_MAX_BOOKMARKS || self.held >= self.most_held {
+        if self.drafts.len() >= IMPORT_MAX_BOOKMARKS || self.held.is_spent() {
             self.report.skipped = self.report.skipped.saturating_add(1);
             self.report.notice(ColdStartWarningCode::LeftOut);
             self.reading = Reading::Nothing;
@@ -377,7 +377,7 @@ impl Walk {
             archived: self.archived,
             ..Draft::default()
         };
-        self.held += draft.bytes();
+        self.held.count(draft.bytes());
         self.drafts.push(draft);
         self.start(Reading::Title);
     }
@@ -396,7 +396,7 @@ impl Walk {
                 .collect(),
             unreadable: self.folders.iter().any(|folder| folder.unreadable),
         });
-        self.held += path.bytes();
+        self.held.count(path.bytes());
         self.path = Some(Rc::clone(&path));
         path
     }
@@ -432,7 +432,7 @@ impl Walk {
         self.text_chars = 0;
         if let Some(draft) = self.drafts.last_mut() {
             let note = note.trim();
-            self.held += note.len();
+            self.held.count(note.len());
             note.clone_into(&mut draft.note);
         }
         self.reading = Reading::Nothing;

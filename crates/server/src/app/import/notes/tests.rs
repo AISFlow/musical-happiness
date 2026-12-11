@@ -7,16 +7,15 @@ use std::time::{Duration, Instant};
 
 use fvoci_model::{BODY_MAX_BYTES, new_id};
 
+use super::super::held::Held;
 use super::super::markdown::{BodyContext, markdown_to_blocks_with_wikilinks};
 use super::super::markdown_nodes::ExternalOnlyResolver;
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
-use super::Exported;
 use super::bear_apple::{hashtags, split_front_matter};
 use super::enex_data::Decoder;
 use super::enex_note::enex_time;
 use super::evernote_enex::read_enex;
 use super::google_keep::read_note;
-use super::held::Held;
 use super::html::{MediaRef, note_markdown};
 use super::markdown_text::plain_text;
 use super::outline::{
@@ -26,6 +25,7 @@ use super::outline::{
 use super::outliners::{OutlinePage, add_pages};
 use super::roam::{add_roam_json, daily_date, day_names, read_roam_file};
 use super::roam_json::Unread;
+use super::{Exported, MOST_HELD_BYTES};
 use crate::error::{AppError, Reason};
 
 /// Room enough for every block reference.
@@ -35,7 +35,7 @@ const fn unbounded() -> usize {
 
 /// The outline of `text`, within what an import holds.
 fn outline_of(text: &str) -> Outline {
-    parse_outline(text, &mut Held::default()).expect("within what an import holds")
+    parse_outline(text, &mut Held::new(MOST_HELD_BYTES)).expect("within what an import holds")
 }
 
 fn markdown_of(html: &str) -> String {
