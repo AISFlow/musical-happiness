@@ -2,6 +2,7 @@
 //! packages, SaaS operator 2-factor step-up authorization, automatic `operator_audit_log`
 //! recording, and legal register queries.
 
+use OperatorAuditOutcome::Succeeded;
 use fvoci_model::{
     AdminPrivilegePage, Me, OPERATOR_SEARCH_MAX_RESULTS, OperatorAuditChannel,
     OperatorAuditInspectRequest, OperatorAuditInspectResult, OperatorAuditOutcome,
@@ -73,6 +74,24 @@ impl<'a> OperatorRegisterQuery<'a> {
 pub(super) struct AuditTarget<'a> {
     pub(super) subject_user_id: Option<&'a str>,
     pub(super) target_org_id: Option<&'a str>,
+}
+
+impl<'a> AuditTarget<'a> {
+    /// The account `user_id` names, if it is an identifier.
+    fn subject(user_id: &'a str) -> Self {
+        Self {
+            subject_user_id: is_id(user_id).then_some(user_id),
+            target_org_id: None,
+        }
+    }
+
+    /// The organization `org_id` names, if it is an identifier.
+    pub(super) fn org(org_id: &'a str) -> Self {
+        Self {
+            subject_user_id: None,
+            target_org_id: is_id(org_id).then_some(org_id),
+        }
+    }
 }
 
 impl App {
@@ -221,56 +240,27 @@ impl App {
         ctx: &OperatorContext<'_>,
         request: &OperatorUserSearchRequest,
     ) -> Result<OperatorUserSearchResponse, AppError> {
+        const ACTION: &str = "users_search";
+        let target = AuditTarget::default();
         let reason = self
-            .checked_reason(ctx, "users_search", AuditTarget::default(), &request.reason)
+            .checked_reason(ctx, ACTION, target, &request.reason)
             .await?;
-        let query = match operator_search_query(&request.query) {
-            Ok(query) => query,
-            Err(error) => {
-                let err = AppError::from(error);
-                self.write_web_audit(
-                    ctx,
-                    "users_search",
-                    AuditTarget::default(),
-                    &reason,
-                    audit_outcome(&err),
-                    json!({ "status": err.status() }),
-                )
-                .await?;
-                return Err(err);
-            }
-        };
-        let result = self
+        let query = operator_search_query(&request.query).map_err(AppError::from);
+        let query = self
+            .audit_failure(ctx, ACTION, target, &reason, query)
+            .await?;
+        let users = self
             .store()
             .operator_search_users(&query, OPERATOR_SEARCH_MAX_RESULTS)
             .await
             .map_err(AppError::from);
-        match result {
-            Ok(users) => {
-                self.write_web_audit(
-                    ctx,
-                    "users_search",
-                    AuditTarget::default(),
-                    &reason,
-                    OperatorAuditOutcome::Succeeded,
-                    json!({ "resultCount": users.len() }),
-                )
-                .await?;
-                Ok(OperatorUserSearchResponse { users })
-            }
-            Err(error) => {
-                self.write_web_audit(
-                    ctx,
-                    "users_search",
-                    AuditTarget::default(),
-                    &reason,
-                    audit_outcome(&error),
-                    json!({ "status": error.status() }),
-                )
-                .await?;
-                Err(error)
-            }
-        }
+        let users = self
+            .audit_failure(ctx, ACTION, target, &reason, users)
+            .await?;
+        let detail = json!({ "resultCount": users.len() });
+        self.write_web_audit(ctx, ACTION, target, &reason, Succeeded, detail)
+            .await?;
+        Ok(OperatorUserSearchResponse { users })
     }
 
     /// Builds a PIPA Article 35 personal data package for `user_id` on behalf of an
@@ -287,47 +277,24 @@ impl App {
         user_id: &str,
         raw_reason: &str,
     ) -> Result<PersonalDataPackage, AppError> {
-        let target = AuditTarget {
-            subject_user_id: is_id(user_id).then_some(user_id),
-            target_org_id: None,
-        };
-        let reason = self
-            .checked_reason(ctx, "personal_data_package", target, raw_reason)
-            .await?;
+        const ACTION: &str = "personal_data_package";
+        let target = AuditTarget::subject(user_id);
+        let reason = self.checked_reason(ctx, ACTION, target, raw_reason).await?;
         let result = if is_id(user_id) {
             self.my_personal_data(user_id).await
         } else {
             Err(AppError::not_found("user"))
         };
-        match result {
-            Ok(package) => {
-                self.write_web_audit(
-                    ctx,
-                    "personal_data_package",
-                    target,
-                    &reason,
-                    OperatorAuditOutcome::Succeeded,
-                    json!({
-                        "sharedOrganizationCount": package.organizations.len(),
-                        "sharedWorkspaceCount": package.workspaces.len(),
-                    }),
-                )
-                .await?;
-                Ok(package)
-            }
-            Err(error) => {
-                self.write_web_audit(
-                    ctx,
-                    "personal_data_package",
-                    target,
-                    &reason,
-                    audit_outcome(&error),
-                    json!({ "status": error.status() }),
-                )
-                .await?;
-                Err(error)
-            }
-        }
+        let package = self
+            .audit_failure(ctx, ACTION, target, &reason, result)
+            .await?;
+        let detail = json!({
+            "sharedOrganizationCount": package.organizations.len(),
+            "sharedWorkspaceCount": package.workspaces.len(),
+        });
+        self.write_web_audit(ctx, ACTION, target, &reason, Succeeded, detail)
+            .await?;
+        Ok(package)
     }
 
     /// Suspends or resumes personal data processing for `user_id` (PIPA Article 37),
@@ -350,23 +317,12 @@ impl App {
         } else {
             "resume_processing"
         };
-        let target = AuditTarget {
-            subject_user_id: is_id(user_id).then_some(user_id),
-            target_org_id: None,
-        };
+        let target = AuditTarget::subject(user_id);
         let reason = self
             .checked_reason(ctx, action, target, &request.reason)
             .await?;
-        let now = now_millis();
-        let audit = web_audit_entry(
-            ctx,
-            action,
-            target,
-            &reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({ "suspended": request.suspended }),
-            now,
-        );
+        let (now, detail) = (now_millis(), json!({ "suspended": request.suspended }));
+        let audit = web_audit_entry(ctx, action, target, &reason, Succeeded, detail, now);
         let result = if is_id(user_id) {
             let suspension = if request.suspended {
                 SuspensionAction::Suspend { reason: &reason }
@@ -388,24 +344,11 @@ impl App {
         } else {
             Err(AppError::not_found("user"))
         };
-        match result {
-            Ok(applied) => {
-                self.ws().close(applied.ended.into_scope());
-                Ok(applied.result)
-            }
-            Err(error) => {
-                self.write_web_audit(
-                    ctx,
-                    action,
-                    target,
-                    &reason,
-                    audit_outcome(&error),
-                    json!({ "status": error.status() }),
-                )
-                .await?;
-                Err(error)
-            }
-        }
+        let applied = self
+            .audit_failure(ctx, action, target, &reason, result)
+            .await?;
+        self.ws().close(applied.ended.into_scope());
+        Ok(applied.result)
     }
 
     /// Immediately erases `user_id` on behalf of a web operator (preserving `last_admin`
@@ -422,41 +365,19 @@ impl App {
         user_id: &str,
         raw_reason: &str,
     ) -> Result<(), AppError> {
-        let target = AuditTarget {
-            subject_user_id: is_id(user_id).then_some(user_id),
-            target_org_id: None,
-        };
-        let reason = self
-            .checked_reason(ctx, "erase_account", target, raw_reason)
-            .await?;
-        let audit = web_audit_entry(
-            ctx,
-            "erase_account",
-            target,
-            &reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({}),
-            now_millis(),
-        );
+        const ACTION: &str = "erase_account";
+        let target = AuditTarget::subject(user_id);
+        let reason = self.checked_reason(ctx, ACTION, target, raw_reason).await?;
+        let now = now_millis();
+        let audit = web_audit_entry(ctx, ACTION, target, &reason, Succeeded, json!({}), now);
         let result = if is_id(user_id) {
             self.erase_account_by_id_as_web_operator(user_id, ctx.actor_user_id, &audit)
                 .await
         } else {
             Err(AppError::not_found("user"))
         };
-        if let Err(error) = result {
-            self.write_web_audit(
-                ctx,
-                "erase_account",
-                target,
-                &reason,
-                audit_outcome(&error),
-                json!({ "status": error.status() }),
-            )
-            .await?;
-            return Err(error);
-        }
-        Ok(())
+        self.audit_failure(ctx, ACTION, target, &reason, result)
+            .await
     }
 
     /// Verifies a pending signup (bound directly to exact `signup_id`) or active account's
@@ -473,23 +394,11 @@ impl App {
         user_id: &str,
         raw_reason: &str,
     ) -> Result<(), AppError> {
-        let target = AuditTarget {
-            subject_user_id: is_id(user_id).then_some(user_id),
-            target_org_id: None,
-        };
-        let reason = self
-            .checked_reason(ctx, "verify_email", target, raw_reason)
-            .await?;
+        const ACTION: &str = "verify_email";
+        let target = AuditTarget::subject(user_id);
+        let reason = self.checked_reason(ctx, ACTION, target, raw_reason).await?;
         let now = now_millis();
-        let audit = web_audit_entry(
-            ctx,
-            "verify_email",
-            target,
-            &reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({}),
-            now,
-        );
+        let audit = web_audit_entry(ctx, ACTION, target, &reason, Succeeded, json!({}), now);
         let result = if is_id(user_id) {
             match self
                 .confirm_signup_by_operator_id(user_id, now, &audit)
@@ -514,19 +423,8 @@ impl App {
         } else {
             Err(AppError::not_found("user"))
         };
-        if let Err(error) = result {
-            self.write_web_audit(
-                ctx,
-                "verify_email",
-                target,
-                &reason,
-                audit_outcome(&error),
-                json!({ "status": error.status() }),
-            )
-            .await?;
-            return Err(error);
-        }
-        Ok(())
+        self.audit_failure(ctx, ACTION, target, &reason, result)
+            .await
     }
 
     /// Releases SSO enforcement on `org_id` on behalf of a web operator, committing the
@@ -542,36 +440,14 @@ impl App {
         org_id: &str,
         raw_reason: &str,
     ) -> Result<(), AppError> {
-        let target = AuditTarget {
-            subject_user_id: None,
-            target_org_id: is_id(org_id).then_some(org_id),
-        };
-        let reason = self
-            .checked_reason(ctx, "release_sso", target, raw_reason)
-            .await?;
-        let audit = web_audit_entry(
-            ctx,
-            "release_sso",
-            target,
-            &reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({}),
-            now_millis(),
-        );
+        const ACTION: &str = "release_sso";
+        let target = AuditTarget::org(org_id);
+        let reason = self.checked_reason(ctx, ACTION, target, raw_reason).await?;
+        let now = now_millis();
+        let audit = web_audit_entry(ctx, ACTION, target, &reason, Succeeded, json!({}), now);
         let result = self.release_sso_as_operator(org_id, Some(&audit)).await;
-        if let Err(error) = result {
-            self.write_web_audit(
-                ctx,
-                "release_sso",
-                target,
-                &reason,
-                audit_outcome(&error),
-                json!({ "status": error.status() }),
-            )
-            .await?;
-            return Err(error);
-        }
-        Ok(())
+        self.audit_failure(ctx, ACTION, target, &reason, result)
+            .await
     }
 
     /// Lists one page of `operator_audit_log`.
@@ -628,7 +504,7 @@ impl App {
             subject_user_id: None,
             target_org_id: None,
             reason,
-            outcome: OperatorAuditOutcome::Succeeded,
+            outcome: Succeeded,
             detail: json!({ "upToId": up_to_id }),
             created_at: now,
         };
@@ -649,38 +525,21 @@ impl App {
         ctx: &OperatorContext<'_>,
         query: OperatorRegisterQuery<'_>,
     ) -> Result<AdminPrivilegePage, AppError> {
+        const ACTION: &str = "list_privilege_register";
         const REASON: &str = "list admin privilege register";
-        match self
+        let target = AuditTarget::default();
+        let page = self
             .store()
             .list_admin_privileges(query.into_store())
             .await
-            .map_err(AppError::from)
-        {
-            Ok(page) => {
-                self.write_web_audit(
-                    ctx,
-                    "list_privilege_register",
-                    AuditTarget::default(),
-                    REASON,
-                    OperatorAuditOutcome::Succeeded,
-                    json!({ "entryCount": page.entries.len() }),
-                )
-                .await?;
-                Ok(page)
-            }
-            Err(error) => {
-                self.write_web_audit(
-                    ctx,
-                    "list_privilege_register",
-                    AuditTarget::default(),
-                    REASON,
-                    audit_outcome(&error),
-                    json!({ "status": error.status() }),
-                )
-                .await?;
-                Err(error)
-            }
-        }
+            .map_err(AppError::from);
+        let page = self
+            .audit_failure(ctx, ACTION, target, REASON, page)
+            .await?;
+        let detail = json!({ "entryCount": page.entries.len() });
+        self.write_web_audit(ctx, ACTION, target, REASON, Succeeded, detail)
+            .await?;
+        Ok(page)
     }
 
     /// Lists one page of `privacy_destruction_log`.
@@ -710,79 +569,30 @@ impl App {
         ctx: &OperatorContext<'_>,
         request: &OperatorPoliciesRequest,
     ) -> Result<OperatorPolicies, AppError> {
+        const ACTION: &str = "update_policies";
+        let target = AuditTarget::default();
         let reason = self
-            .checked_reason(
-                ctx,
-                "update_policies",
-                AuditTarget::default(),
-                &request.reason,
-            )
+            .checked_reason(ctx, ACTION, target, &request.reason)
             .await?;
-        let terms = match policy_version("termsVersion", &request.terms_version) {
-            Ok(version) => version,
-            Err(error) => {
-                let err = AppError::from(error);
-                self.write_web_audit(
-                    ctx,
-                    "update_policies",
-                    AuditTarget::default(),
-                    &reason,
-                    audit_outcome(&err),
-                    json!({ "status": err.status() }),
-                )
-                .await?;
-                return Err(err);
-            }
-        };
-        let privacy = match policy_version("privacyVersion", &request.privacy_version) {
-            Ok(version) => version,
-            Err(error) => {
-                let err = AppError::from(error);
-                self.write_web_audit(
-                    ctx,
-                    "update_policies",
-                    AuditTarget::default(),
-                    &reason,
-                    audit_outcome(&err),
-                    json!({ "status": err.status() }),
-                )
-                .await?;
-                return Err(err);
-            }
-        };
+        let terms = policy_version("termsVersion", &request.terms_version).map_err(AppError::from);
+        let terms = self
+            .audit_failure(ctx, ACTION, target, &reason, terms)
+            .await?;
+        let privacy =
+            policy_version("privacyVersion", &request.privacy_version).map_err(AppError::from);
+        let privacy = self
+            .audit_failure(ctx, ACTION, target, &reason, privacy)
+            .await?;
         let now = now_millis();
-        let audit = web_audit_entry(
-            ctx,
-            "update_policies",
-            AuditTarget::default(),
-            &reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({
-                "termsVersion": terms,
-                "privacyVersion": privacy,
-            }),
-            now,
-        );
-        match self
+        let detail = json!({ "termsVersion": terms, "privacyVersion": privacy });
+        let audit = web_audit_entry(ctx, ACTION, target, &reason, Succeeded, detail, now);
+        let policies = self
             .store()
             .update_instance_policies(&terms, &privacy, now, Some(&audit))
             .await
-            .map_err(AppError::from)
-        {
-            Ok(policies) => Ok(policies),
-            Err(error) => {
-                self.write_web_audit(
-                    ctx,
-                    "update_policies",
-                    AuditTarget::default(),
-                    &reason,
-                    audit_outcome(&error),
-                    json!({ "status": error.status() }),
-                )
-                .await?;
-                Err(error)
-            }
-        }
+            .map_err(AppError::from);
+        self.audit_failure(ctx, ACTION, target, &reason, policies)
+            .await
     }
 
     /// Builds a [`NewOperatorAudit`] entry for a succeeded local Unix administration socket
@@ -803,7 +613,7 @@ impl App {
             subject_user_id: subject_user_id.filter(|id| is_id(id)),
             target_org_id: target_org_id.filter(|id| is_id(id)),
             reason: "unix socket operator command",
-            outcome: OperatorAuditOutcome::Succeeded,
+            outcome: Succeeded,
             detail: json!({ "status": status }),
             created_at: now_millis(),
         }
@@ -847,22 +657,29 @@ impl App {
         target: AuditTarget<'_>,
         raw_reason: &str,
     ) -> Result<String, AppError> {
-        match operator_reason(raw_reason) {
-            Ok(reason) => Ok(reason),
-            Err(error) => {
-                let err = AppError::from(error);
-                self.write_web_audit(
-                    ctx,
-                    action,
-                    target,
-                    REFUSED_EMPTY_REASON,
-                    OperatorAuditOutcome::Refused,
-                    json!({ "status": err.status() }),
-                )
-                .await?;
-                Err(err)
-            }
-        }
+        let reason = operator_reason(raw_reason).map_err(AppError::from);
+        self.audit_failure(ctx, action, target, REFUSED_EMPTY_REASON, reason)
+            .await
+    }
+
+    /// Answers `result`, having first recorded its error fail-closed: the outcome
+    /// [`audit_outcome`] names and the error's `{status}`. A write that fails answers its
+    /// own error.
+    pub(super) async fn audit_failure<T>(
+        &self,
+        ctx: &OperatorContext<'_>,
+        action: &str,
+        target: AuditTarget<'_>,
+        reason: &str,
+        result: Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let Err(error) = result else {
+            return result;
+        };
+        let detail = json!({ "status": error.status() });
+        self.write_web_audit(ctx, action, target, reason, audit_outcome(&error), detail)
+            .await?;
+        Err(error)
     }
 
     pub(super) async fn write_web_audit(

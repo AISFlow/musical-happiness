@@ -44,17 +44,15 @@ impl App {
             .list_mail_suppressions(limit, before)
             .await
             .map_err(AppError::from);
-        let (outcome, detail) = match &listed {
-            Ok(page) => (
-                OperatorAuditOutcome::Succeeded,
-                json!({ "entryCount": page.entries.len() }),
-            ),
-            Err(error) => (audit_outcome(error), json!({ "status": error.status() })),
-        };
         let target = AuditTarget::default();
-        self.write_web_audit(ctx, LIST, target, REASON, outcome, detail)
+        let page = self
+            .audit_failure(ctx, LIST, target, REASON, listed)
             .await?;
-        listed
+        let detail = json!({ "entryCount": page.entries.len() });
+        let succeeded = OperatorAuditOutcome::Succeeded;
+        self.write_web_audit(ctx, LIST, target, REASON, succeeded, detail)
+            .await?;
+        Ok(page)
     }
 
     /// What the list holds of the request's address: its suppression, if any, and the
@@ -145,17 +143,15 @@ impl App {
                 web_audit_entry(ctx, SUPPRESS, target, &reason, succeeded, detail, now)
             })
             .await;
-        match suppressed {
-            Ok((suppression, _)) => Ok(suppression),
-            Err(error) => {
-                let error = AppError::from(error);
-                self.write_web_audit(ctx, SUPPRESS, target, &reason, audit_outcome(&error), {
-                    json!({ "status": error.status() })
-                })
-                .await?;
-                Err(error)
-            }
-        }
+        let suppressed = suppressed.map(|(suppression, _)| suppression);
+        self.audit_failure(
+            ctx,
+            SUPPRESS,
+            target,
+            &reason,
+            suppressed.map_err(AppError::from),
+        )
+        .await
     }
 
     /// Lifts the suppression `suppression_id`: its address is mailed again, until an
@@ -229,18 +225,7 @@ impl App {
             }
             Some(digests) => Ok(digests.of(address)),
         };
-        if let Err(error) = &digest {
-            let detail = json!({ "status": error.status() });
-            self.write_web_audit(
-                ctx,
-                action,
-                AuditTarget::default(),
-                reason,
-                audit_outcome(error),
-                detail,
-            )
-            .await?;
-        }
-        digest
+        self.audit_failure(ctx, action, AuditTarget::default(), reason, digest)
+            .await
     }
 }
