@@ -476,9 +476,6 @@ pub(crate) async fn find_container(
 ) -> Result<Option<Container>, StoreError> {
     let mut sql = select_containers(scope);
     sql.push_bind(" WHERE id = ", Id(container_id));
-    if let Some(org) = scope.named_org() {
-        sql.push_bind(" AND org_id = ", org);
-    }
     Ok(fetch_containers(scope, sql).await?.into_iter().next())
 }
 
