@@ -13,6 +13,7 @@ import { rhwpWasm } from './tools/build/rhwp-wasm.ts';
 import { studioVersion } from './tools/build/rhwp-studio.ts';
 import { pptxRenderer } from './tools/build/pptx-renderer.ts';
 import { tidyWasm } from './tools/build/tidy-wasm.ts';
+import { buildVersion } from './tools/build/version.ts';
 import { thirdPartyNotices } from './tools/licenses/notices.ts';
 import { workerPackages } from './tools/licenses/worker-packages.ts';
 import { vitestWorkers } from './tools/test-cpus.ts';
@@ -89,6 +90,7 @@ export default defineConfig(({ command }) => ({
     tidyWasm(),
     pptxRenderer(),
     thirdPartyNotices(),
+    buildVersion(),
     checkChunkIsolation(),
     checkHashedNames(),
     precompress(),

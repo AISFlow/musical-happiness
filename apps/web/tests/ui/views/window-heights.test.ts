@@ -142,6 +142,39 @@ describe('the heights of the rows of a window', () => {
     unwatch();
   });
 
+  it('puts a reader back where they were held when a browser moved them as other rows were drawn', () => {
+    const heights = new WindowHeights(() => GUESS);
+    const box = scrollingBox(400, 4000);
+    const unwatch = heights.watch(box);
+    box.scrollTop = 3600;
+    heights.hold(3600);
+    // As WebKit does, laying out rows it has not seen yet once those before them are gone.
+    box.scrollTop = 2400;
+    const first = placed(3700);
+    heights.measure(first, 'a');
+    expect(box.scrollTop).toBe(3600);
+
+    // Once only: a reader who went elsewhere since is left there.
+    box.scrollTop = 1000;
+    heights.measure(placed(1100), 'b');
+    expect(box.scrollTop).toBe(1000);
+
+    // Held for rows that are laid out before they are measured anew: not held any more.
+    heights.hold(1000);
+    FakeResizeObserver.of(first).resize([first, GUESS]);
+    box.scrollTop = 200;
+    heights.measure(placed(300), 'c');
+    expect(box.scrollTop).toBe(200);
+
+    // And not held at all where the window draws the same rows.
+    heights.hold(200);
+    heights.hold(undefined);
+    box.scrollTop = 900;
+    heights.measure(placed(950), 'd');
+    expect(box.scrollTop).toBe(900);
+    unwatch();
+  });
+
   it('forgets every height and measures the rows drawn again', () => {
     const heights = new WindowHeights(() => GUESS);
     const unwatch = heights.watch(scrollingBox(400, 4000));

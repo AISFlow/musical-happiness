@@ -56,8 +56,11 @@ runs:
         key: ${{ steps.store.outputs.cache-primary-key }}
 
     # The downloaded sources and what the tool cut from them. The tool checks every
-    # source against its recorded SHA-256, and builds again when its inputs are not the
-    # ones its output was made from: a stale cache costs time, not correctness.
+    # source against its recorded SHA-256, builds again when its inputs are not the
+    # ones its output was made from, and holds the output and the versions of what cut
+    # it to output.lock.json: a stale cache costs time, not correctness. The key is the
+    # tool's own files, the lock among them, and not the lock of every package: a
+    # change of any dependency built the fonts anew in every job.
     - name: Bring back the fonts
       if: ${{ inputs.fonts == 'true' }}
       id: fonts
@@ -66,7 +69,7 @@ runs:
         path: |
           target/web-fonts/src
           apps/web/src/styles/fonts
-        key: web-fonts-${{ hashFiles('apps/web/tools/fonts/**', 'pnpm-lock.yaml') }}
+        key: web-fonts-${{ hashFiles('apps/web/tools/fonts/**') }}
 
     - name: Build the fonts
       if: ${{ inputs.fonts == 'true' }}

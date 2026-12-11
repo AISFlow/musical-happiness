@@ -5,9 +5,11 @@
  * `history.state` encoding lives in `route-history-state.ts`; this module holds
  * the reactive `Router` synced with `history` and `popstate`.
  */
+import { reloadOnce, updated } from '$lib/chunk-reload.svelte.ts';
 import { takeFragmentToken, takeInviteToken } from '$lib/fragment-token.ts';
 import {
   afterOwnSteps,
+  loadAnew,
   onBeforeOverlayPush,
   overlayDepth,
   releaseOverlayEntries,
@@ -324,17 +326,7 @@ export class Router {
   restart(route: RouteTarget, options: { replace?: boolean; query?: string } = {}): void {
     this.#cancelBoardSearchStamp();
     this.#deferredSearch.clear();
-    const released = releaseOverlayEntries();
-    const address = this.href(route) + (options.query ? `?${options.query}` : '');
-    if (released > 1) {
-      stepBack(released - 1);
-      afterOwnSteps(() => {
-        window.location.replace(address);
-      });
-      return;
-    }
-    if (released > 0 || options.replace) window.location.replace(address);
-    else window.location.assign(address);
+    loadAnew(this.href(route) + (options.query ? `?${options.query}` : ''), options.replace);
   }
 
   /** Goes to a route. `replace` puts it in place of the current entry instead of after it. */
@@ -347,11 +339,11 @@ export class Router {
       window.location.assign(path);
       return;
     }
+    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
     const before = this.#snapshot();
     this.#applySnapshot(
       transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
     );
-    const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
     if (path !== shown) {
       const replace = options.replace === true;
       const entryKey = replace ? (this.#currentEntryKey ?? nextEntryKey()) : nextEntryKey();
@@ -378,6 +370,10 @@ export class Router {
       if (diaryPatch) this.#patchCurrentState(diaryPatch);
     }
     this.route = next;
+    // A newer build is there: the step is written as any other, then the page is loaded
+    // anew on the entry the history is on, where one in this page would go on asking for
+    // chunks that are gone. Its history state comes back with it.
+    if (path !== shown && !options.replace && updated.current) void reloadOnce(afterOwnSteps);
   }
 
   openContainer(container: ContainerPlace): void {

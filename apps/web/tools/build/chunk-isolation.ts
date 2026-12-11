@@ -162,15 +162,25 @@ const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost', 'Kanban
 /** The chunk stems whose closures hold only what opens a lazy feature. */
 const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer', 'OrgHost'] as const;
 
-/** Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`). */
+/**
+ * Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`):
+ * those of its folder, and those kept outside it (`elsewhere`). For an entry before
+ * sign-in the closure is what it names as well, the chunks it lists to preload for what
+ * it imports on demand: a value the memory backend imports from a feature lands in no
+ * static closure of such an entry, but puts its chunk's name in the backend's list, which
+ * every entry before sign-in loads.
+ */
 export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
   const problems: string[] = [];
   const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
-  const stems = [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES];
-  for (const stem of stems) {
+  const kept = LAZY_FEATURES.flatMap((feature) => feature.elsewhere ?? []);
+  for (const stem of [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES]) {
     const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
     const opening = (OPENING_LAZY_FEATURES as readonly string[]).includes(stem);
-    for (const reached of staticClosure(roots, byFile)) {
+    const statically = new Set(staticClosure(roots, byFile));
+    const preAuth = (PREAUTH_ENTRIES as readonly string[]).includes(stem);
+    for (const reached of preAuth ? namedClosure(roots, byFile) : statically) {
+      const closure = statically.has(reached) ? 'static closure' : 'closure';
       for (const rawId of reached.moduleIds) {
         const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
         for (const { directory, opens } of LAZY_FEATURES) {
@@ -179,38 +189,9 @@ export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
           const inside = norm.slice(at + directory.length);
           if (opening && opens.includes(inside)) continue;
           problems.push(
-            `"${stem}" static closure leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
+            `"${stem}" ${closure} leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
           );
         }
-      }
-    }
-  }
-  problems.push(...keptElsewhereLeaks(chunks, byFile));
-  return problems;
-}
-
-/**
- * Where a module of a lazy feature kept outside its folder (`elsewhere`) is in a
- * closure it must stay out of: as the folder, and for a pre-auth entry also among
- * the chunks it names to preload for what it imports on demand. A value of the
- * webhooks' state imported by the memory backend lands in no pre-auth closure, but
- * puts its chunk's name in the backend's list, which every entry before sign-in
- * loads.
- */
-function keptElsewhereLeaks(
-  chunks: readonly ChunkGraphNode[],
-  byFile: ReadonlyMap<string, ChunkGraphNode>,
-): string[] {
-  const problems: string[] = [];
-  const kept = LAZY_FEATURES.flatMap((feature) => feature.elsewhere ?? []);
-  if (kept.length === 0) return problems;
-  for (const stem of [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES]) {
-    const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
-    const preAuth = (PREAUTH_ENTRIES as readonly string[]).includes(stem);
-    const reachedAll = preAuth ? namedClosure(roots, byFile) : staticClosure(roots, byFile);
-    for (const reached of reachedAll) {
-      for (const rawId of reached.moduleIds) {
-        const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
         const module = kept.find((one) => norm.endsWith(one));
         if (module === undefined) continue;
         problems.push(

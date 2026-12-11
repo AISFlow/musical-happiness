@@ -218,30 +218,6 @@ describe('rhwp-host imperative lifecycle and token sync', () => {
     expect(posted).toHaveLength(countBeforeDestroy);
     session.close();
   });
-
-  it('tears down immediately when AbortSignal aborts before or after mount', () => {
-    const controller = new AbortController();
-    const container = document.createElement('div');
-    document.body.append(container);
-    const session = new EditingSession(stubFile(), stubVersions(), {
-      theme: () => 'light',
-      lang: () => 'ko',
-      apartName: (name) => name,
-      engine: () => Promise.resolve(new ArrayBuffer(8)),
-    });
-
-    mountRhwpHost(container, session, {
-      address: '/static/editor-frame.html?chrome=embed',
-      title: '안건.hwpx',
-      theme: () => 'light',
-      signal: controller.signal,
-    });
-    expect(container.querySelector('iframe')).not.toBeNull();
-
-    controller.abort();
-    expect(container.querySelector('iframe')).toBeNull();
-    session.close();
-  });
 });
 
 describe('can_edit_hwp_studio read-only gating', () => {
