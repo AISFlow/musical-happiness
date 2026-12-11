@@ -8,8 +8,10 @@ use std::time::Duration;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{Request, StatusCode};
+use axum::response::Response;
 use image::{ImageFormat, Rgb, RgbImage};
 use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 use fvoci_ocr_lane::auth::{BearerKey, KeyError};
@@ -422,11 +424,11 @@ async fn runs_one_page_at_a_time_and_returns_429_with_retry_after_when_queue_is_
     };
 
     // Request 1 enters execution and blocks at the gate.
-    let task1 = tokio::spawn(send_one(app.clone(), png.clone()));
-    started.notified().await;
+    let mut task1 = tokio::spawn(send_one(app.clone(), png.clone()));
+    wait_until_started(&started, &mut task1).await;
 
     // Request 2 takes the single queue slot and waits behind request 1.
-    let task2 = tokio::spawn(send_one(app.clone(), png.clone()));
+    let mut task2 = tokio::spawn(send_one(app.clone(), png.clone()));
     tokio::time::sleep(Duration::from_millis(40)).await;
 
     // Request 3 sees a full queue and must immediately receive 429 + Retry-After: 12.
@@ -454,7 +456,7 @@ async fn runs_one_page_at_a_time_and_returns_429_with_retry_after_when_queue_is_
         "first request completes 200"
     );
 
-    started.notified().await;
+    wait_until_started(&started, &mut task2).await;
     release.notify_one();
     let resp2 = task2.await.expect("task2 join");
     assert_eq!(
@@ -510,9 +512,8 @@ async fn enforces_per_page_time_limit_with_504_and_cancels_worker() {
     let err: ErrorBody = read_json(resp).await;
     assert_eq!(err.error.code, "page_timeout", "timeout error code matches");
 
-    tokio::time::sleep(Duration::from_millis(40)).await;
     assert!(
-        saw_cancel.load(Ordering::SeqCst),
+        wait_for_flag(&saw_cancel).await,
         "timeout must signal cancellation to the blocking worker"
     );
 }
@@ -580,8 +581,8 @@ async fn refused_requests_are_answered_before_their_body_is_read() {
             .body(Body::from(png))
             .expect("build req"),
     );
-    let first = tokio::spawn(first);
-    started.notified().await;
+    let mut first = tokio::spawn(async move { first.await.expect("call") });
+    wait_until_started(&started, &mut first).await;
 
     let (body, polled) = tripwire_body();
     let resp = app
@@ -611,7 +612,7 @@ async fn refused_requests_are_answered_before_their_body_is_read() {
     );
 
     release.notify_one();
-    let first = first.await.expect("join").expect("call");
+    let first = first.await.expect("join");
     assert_eq!(
         first.status(),
         StatusCode::OK,
@@ -651,6 +652,37 @@ impl Drop for ReleaseOnDrop {
     fn drop(&mut self) {
         self.0.notify_one();
     }
+}
+
+/// How long a test waits for the fake engine to start a page or see its cancellation.
+const WAIT_LIMIT: Duration = Duration::from_secs(3);
+
+/// Waits until the fake engine starts recognizing the page `request` sent. Fails at once,
+/// with the status, if the page is answered before it reaches the engine, and after
+/// [`WAIT_LIMIT`] if neither happens.
+async fn wait_until_started(started: &Notify, request: &mut JoinHandle<Response>) {
+    let outcome = tokio::time::timeout(WAIT_LIMIT, async {
+        tokio::select! {
+            () = started.notified() => None,
+            answered = request => Some(answered.map(|response| response.status())),
+        }
+    })
+    .await
+    .expect("the page reaches the engine within the wait limit");
+    if let Some(answered) = outcome {
+        panic!("the page was answered before it reached the engine: {answered:?}");
+    }
+}
+
+/// Whether `flag` is raised within [`WAIT_LIMIT`].
+async fn wait_for_flag(flag: &AtomicBool) -> bool {
+    tokio::time::timeout(WAIT_LIMIT, async {
+        while !flag.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .is_ok()
 }
 
 #[tokio::test]
@@ -708,20 +740,13 @@ async fn a_dropped_request_cancels_its_recognition() {
     let png = encode_test_image(ImageFormat::Png, 16, 16);
 
     // The caller goes away while its page is recognized: the request future is dropped.
-    let caller = tokio::spawn(app.oneshot(page_request(Body::from(png))));
-    tokio::time::timeout(Duration::from_secs(3), started.notified())
-        .await
-        .expect("recognition starts");
+    let request = app.oneshot(page_request(Body::from(png)));
+    let mut caller = tokio::spawn(async move { request.await.expect("call") });
+    wait_until_started(&started, &mut caller).await;
     caller.abort();
 
-    let cancelled = tokio::time::timeout(Duration::from_secs(3), async {
-        while !saw_cancel.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await;
     assert!(
-        cancelled.is_ok(),
+        wait_for_flag(&saw_cancel).await,
         "the worker of a dropped request sees its cancellation"
     );
 }
