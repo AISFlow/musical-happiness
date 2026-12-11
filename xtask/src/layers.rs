@@ -12,7 +12,7 @@ mod table;
 mod unlayered;
 pub(crate) mod walk;
 
-pub(crate) use table::{CRATES, LAYERS};
+pub(crate) use table::{CRATES, LAYERS, TESTS_MAY_USE};
 pub(crate) use unlayered::NO_LAYER;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -249,10 +249,16 @@ impl Sources {
     }
 
     /// The layer `from` may not name and `path` leads to, with the path as it is there.
-    fn broken_by(&self, from: &Layer, path: &str) -> Option<(&'static Layer, String)> {
+    fn broken_by(
+        &self,
+        from: &Layer,
+        path: &str,
+        in_tests: bool,
+    ) -> Option<(&'static Layer, String)> {
         self.reached(path).into_iter().find_map(|form| {
             let to = layer_of(&form)?;
-            (!from.may_name(to)).then_some((to, form))
+            let tests_may = in_tests && TESTS_MAY_USE.contains(&(from.name, to.name));
+            (!from.may_name(to) && !tests_may).then_some((to, form))
         })
     }
 
@@ -283,15 +289,14 @@ impl Sources {
                 let broken = match &reference.target {
                     Target::Path { path, .. } => {
                         let readings = self.readings(reference);
+                        let in_tests = reference.module.split("::").any(|name| name == "tests");
                         readings
                             .iter()
-                            .find_map(|reading| self.broken_by(from, reading))
+                            .find_map(|reading| self.broken_by(from, reading, in_tests))
                             .or_else(|| handle_by_path(from, path))
                             .map(|(to, named)| (to.name, named))
                             .or_else(|| {
                                 // A module of tests is not run by what the list is for.
-                                let in_tests =
-                                    reference.module.split("::").any(|name| name == "tests");
                                 readings
                                     .iter()
                                     .filter(|_| !in_tests)
