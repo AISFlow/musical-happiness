@@ -134,6 +134,7 @@ pub(crate) enum Target<'a> {
         endpoint: &'a TenantEndpoint,
         key: Option<&'a EmbedKey>,
         model: &'a ModelName,
+        timeout: Duration,
     },
 }
 
@@ -144,7 +145,13 @@ impl<'a> Target<'a> {
         service: &'a EmbedService,
         org_id: &'a str,
     ) -> Option<Self> {
-        Self::lane(route, service, service.query.as_ref(), org_id)
+        Self::lane(
+            route,
+            service,
+            service.query.as_ref(),
+            service.query_timeout,
+            org_id,
+        )
     }
 
     /// The index lane of `route`, `org_id`'s; `None` for none.
@@ -153,7 +160,13 @@ impl<'a> Target<'a> {
         service: &'a EmbedService,
         org_id: &'a str,
     ) -> Option<Self> {
-        Self::lane(route, service, service.index.as_ref(), org_id)
+        Self::lane(
+            route,
+            service,
+            service.index.as_ref(),
+            TENANT_TIMEOUT,
+            org_id,
+        )
     }
 
     /// `route`'s target: the platform's `lane`, or the organization's own provider,
@@ -162,6 +175,7 @@ impl<'a> Target<'a> {
         route: &'a Route,
         service: &'a EmbedService,
         lane: Option<&'a PlatformLane>,
+        tenant_timeout: Duration,
         org_id: &'a str,
     ) -> Option<Self> {
         match route {
@@ -180,6 +194,7 @@ impl<'a> Target<'a> {
                 endpoint,
                 key: key.as_ref(),
                 model: &model.model,
+                timeout: tenant_timeout,
             }),
             Route::Lexical(_) => None,
         }
@@ -202,7 +217,7 @@ impl<'a> Target<'a> {
     pub(crate) const fn timeout(&self) -> Duration {
         match self {
             Self::Platform { lane, .. } => lane.timeout,
-            Self::Tenant { .. } => TENANT_TIMEOUT,
+            Self::Tenant { timeout, .. } => *timeout,
         }
     }
 

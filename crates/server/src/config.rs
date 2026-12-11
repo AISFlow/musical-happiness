@@ -41,6 +41,7 @@ pub mod mail_events;
 pub mod map_tiles;
 mod oidc_trust;
 mod outbound;
+pub mod readers;
 mod redacted;
 mod scrapes;
 pub mod search;
@@ -90,8 +91,7 @@ pub struct S3Config {
     pub server_side_encryption: bool,
     /// The request timeout in milliseconds; zero for the default.
     pub timeout_ms: i64,
-    /// The keys of the object that no setting reads. Last: it takes what the others
-    /// leave.
+    /// The keys of the object that no setting reads. Last: it takes what the others leave.
     #[serde(flatten)]
     #[cfg_attr(test, serde(skip_serializing))]
     pub unread: UnreadKeys,
@@ -152,8 +152,7 @@ pub struct Configuration {
     pub allowed_origins: Vec<String>,
     /// How many days a session may go unused before it ends: 1 to 1,000,000.
     pub session_idle_days: u32,
-    /// How many days after signing in a session ends, however much it is used: 1 to
-    /// 1,000,000.
+    /// How many days after signing in a session ends, however much it is used: 1 to 1,000,000.
     pub session_max_days: u32,
     /// Whether to listen on the loopback interface only.
     pub listen_loopback_only: bool,
@@ -221,6 +220,9 @@ pub struct Configuration {
     /// How many JSON bodies over 64 KiB are read and decoded at once.
     #[serde(flatten)]
     pub large_bodies: large_bodies::LargeBodySettings,
+    /// The memory the readers' children take together (`reader_memory_*`).
+    #[serde(flatten)]
+    pub readers: readers::ReaderMemorySettings,
     /// How many days a deleted board or block stays in the trash, where it can be
     /// restored from, before it is removed for good: 1 to 1,000,000.
     pub trash_retention_days: u32,
@@ -368,8 +370,7 @@ pub const ORG_CREATION_FIRST_USER_ONLY: &str = "first_user_only";
 pub const ORG_CREATION_OPEN: &str = "open";
 
 impl Configuration {
-    /// Whether the server sends mail: `mail_transport` names a way, or `smtp_host` is
-    /// set.
+    /// Whether the server sends mail: `mail_transport` names a way, or `smtp_host` is set.
     pub fn mail_enabled(&self) -> bool {
         self.mail.enabled(&self.smtp)
     }

@@ -6129,6 +6129,14 @@ CREATE UNIQUE INDEX library_items_owner_citekey_key
 CREATE UNIQUE INDEX library_items_workspace_citekey_key
     ON library_items (org_id, workspace_id, lower(citekey))
     WHERE visibility = 'workspace' AND citekey IS NOT NULL;
+-- Where an item's key came from: 'source' only for the key a bibliography's entry gave
+-- (BibTeX's key, RIS's `ID` or `LB`, EndNote's `%F`), stored as given; 'generated' for
+-- any other: made from the work's author, year and title, settled to another candidate,
+-- or written by one that does not say. An import matches an item by its key only when
+-- both keys are their sources', as two works may generate one key.
+ALTER TABLE library_items ADD COLUMN citekey_origin text NOT NULL DEFAULT 'generated';
+ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_origin_check CHECK (
+    citekey_origin = 'generated' OR (citekey_origin = 'source' AND citekey IS NOT NULL));
 
 -- The keys the body of a card or a wiki page cites (`[@key]`), put down again with every
 -- write of the body, as `body_links` are: a row says what the body says. Which item a key
@@ -6666,7 +6674,8 @@ CREATE TABLE org_embeddings (
     resolved_at timestamptz,
     paused_until timestamptz,
     pause_reason text,
-    updated_at timestamptz NOT NULL,
+    revision bigint NOT NULL DEFAULT 0,
+    updated_at timestamptz,
     updated_by uuid,
     CONSTRAINT org_embeddings_pkey PRIMARY KEY (org_id),
     CONSTRAINT org_embeddings_provider_check
@@ -6707,8 +6716,8 @@ CREATE FUNCTION org_entitlements_resolve_embeddings() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
-    UPDATE org_embeddings SET resolved_at = NULL
-    WHERE org_id = NEW.org_id AND resolved_at IS NOT NULL;
+    UPDATE org_embeddings SET resolved_at = NULL, revision = revision + 1
+    WHERE org_id = NEW.org_id;
     RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION org_entitlements_resolve_embeddings() FROM PUBLIC;
@@ -6834,6 +6843,7 @@ CREATE TABLE embedding_jobs (
     source_id uuid GENERATED ALWAYS AS (COALESCE(block_id, file_id, dav_node_id)) STORED,
     page integer GENERATED ALWAYS AS (COALESCE(page_number, 0)) STORED,
     generation bigint NOT NULL DEFAULT nextval('embedding_job_generations'),
+    claim_token bigint NOT NULL DEFAULT 0,
     attempts smallint NOT NULL DEFAULT 0,
     due_at timestamptz,
     failure text,
@@ -6882,6 +6892,9 @@ CREATE FUNCTION search_blocks_owe_embedding() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
+    -- Shared lock serializes with `activate_embeddings` (exclusive) so an uncommitted
+    -- write never misses both this trigger and the first backfill pass.
+    PERFORM pg_advisory_xact_lock_shared(hashtext('org_embeddings_active'), hashtext(NEW.org_id::text));
     IF EXISTS (SELECT 1 FROM org_embeddings AS e
                JOIN organizations AS o ON o.id = e.org_id
                WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
@@ -6917,6 +6930,7 @@ CREATE FUNCTION files_owe_embedding() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
+    PERFORM pg_advisory_xact_lock_shared(hashtext('org_embeddings_active'), hashtext(NEW.org_id::text));
     IF EXISTS (SELECT 1 FROM org_embeddings AS e
                JOIN organizations AS o ON o.id = e.org_id
                WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
@@ -6954,6 +6968,7 @@ CREATE FUNCTION library_pages_owe_embedding() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
+    PERFORM pg_advisory_xact_lock_shared(hashtext('org_embeddings_active'), hashtext(NEW.org_id::text));
     IF EXISTS (SELECT 1 FROM org_embeddings AS e
                JOIN organizations AS o ON o.id = e.org_id
                WHERE e.org_id = NEW.org_id AND e.active_model IS NOT NULL
@@ -7020,7 +7035,12 @@ DECLARE
     v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
     v_window integer := v_lim * 4;
-    v_read integer;
+    v_exact_cap CONSTANT integer := 20000;
+    v_own_read integer;
+    v_shown_read integer;
+    v_own_max double precision;
+    v_shown_max double precision;
+    v_kth_d double precision;
     v_ids uuid[];
     v_ds double precision[];
 BEGIN
@@ -7074,16 +7094,84 @@ BEGIN
             ORDER BY min(n.d), n.id
             LIMIT v_lim
         )
-        SELECT GREATEST((SELECT count(*) FROM own), (SELECT count(*) FROM shown))::integer,
+        SELECT (SELECT count(*) FROM own)::integer,
+               (SELECT count(*) FROM shown)::integer,
+               (SELECT max(own.d) FROM own),
+               (SELECT max(shown.d) FROM shown),
+               (SELECT max(near.d) FROM near),
                (SELECT array_agg(near.id ORDER BY near.d, near.id) FROM near),
                (SELECT array_agg(near.d ORDER BY near.d, near.id) FROM near)
-        INTO v_read, v_ids, v_ds;
-        EXIT WHEN COALESCE(cardinality(v_ids), 0) >= v_lim OR v_read < v_window
-            OR v_window >= v_lim * 32;
+        INTO v_own_read, v_shown_read, v_own_max, v_shown_max, v_kth_d, v_ids, v_ds;
+        EXIT WHEN v_window >= v_lim * 32
+            OR (v_own_read < v_window AND v_shown_read < v_window)
+            OR (COALESCE(cardinality(v_ids), 0) >= v_lim
+                AND (v_own_read < v_window OR v_own_max >= v_kth_d)
+                AND (v_shown_read < v_window OR v_shown_max >= v_kth_d));
         v_window := LEAST(v_window * 4, v_lim * 32);
     END LOOP;
+    -- When the global HNSW scan ends short (past max_scan_tuples for a small workspace,
+    -- or file fan-out crowding a small window), scan this workspace's own vectors
+    -- exactly through `(org_id, block_id, chunk)` and `(org_id, file_id, chunk)`,
+    -- bounded by `v_exact_cap`, and merge both results.
+    IF COALESCE(cardinality(v_ids), 0) < v_lim THEN
+        WITH exact_own AS MATERIALIZED (
+            SELECT v.block_id AS id, (v.embedding <=> p_embedding)::double precision AS d
+            FROM containers AS c
+            JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id
+            JOIN block_vectors AS v ON v.org_id = b.org_id AND v.block_id = b.id
+            WHERE p_own
+              AND c.org_id = v_org AND c.workspace_id = p_workspace_id
+              AND (p_containers IS NULL OR c.id = ANY (p_containers))
+              AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+              AND b.type = ANY (p_types)
+              AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+              AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+            LIMIT v_exact_cap
+        ),
+        exact_shown AS MATERIALIZED (
+            SELECT b.id, (v.embedding <=> p_embedding)::double precision AS d
+            FROM containers AS c
+            JOIN files AS f ON f.org_id = c.org_id AND f.container_id = c.id
+            JOIN file_vectors AS v ON v.org_id = f.org_id AND v.file_id = f.id
+            JOIN file_refs AS r
+              ON r.org_id = f.org_id AND r.container_id = f.container_id AND r.name = f.name
+            JOIN blocks AS holder ON holder.org_id = r.org_id AND holder.id = r.block_id
+            JOIN blocks AS b
+              ON b.org_id = holder.org_id AND b.container_id = holder.container_id
+             AND b.id = CASE WHEN holder.type = 'attachment' THEN holder.parent_id ELSE holder.id END
+            WHERE c.org_id = v_org AND c.workspace_id = p_workspace_id
+              AND (p_containers IS NULL OR c.id = ANY (p_containers))
+              AND NOT c.is_template AND NOT c.is_builtin AND c.kind <> 'trip'
+              AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+              AND r.in_block
+              AND b.type = ANY (p_types)
+              AND (b.fields -> 'isTemplate')::text IS DISTINCT FROM 'true'
+            LIMIT v_exact_cap
+        ),
+        merged AS MATERIALIZED (
+            SELECT n.id, min(n.d) AS d
+            FROM (
+                SELECT u.id, u.d
+                FROM unnest(COALESCE(v_ids, ARRAY[]::uuid[]),
+                            COALESCE(v_ds, ARRAY[]::double precision[])) AS u(id, d)
+                UNION ALL
+                SELECT exact_own.id, exact_own.d FROM exact_own
+                UNION ALL
+                SELECT exact_shown.id, exact_shown.d FROM exact_shown
+            ) AS n
+            GROUP BY n.id
+            ORDER BY min(n.d), n.id
+            LIMIT v_lim
+        )
+        SELECT (SELECT array_agg(merged.id ORDER BY merged.d, merged.id) FROM merged),
+               (SELECT array_agg(merged.d ORDER BY merged.d, merged.id) FROM merged)
+        INTO v_ids, v_ds;
+    END IF;
     RETURN QUERY
-    SELECT u.id, u.d FROM unnest(v_ids, v_ds) WITH ORDINALITY AS u(id, d, o) ORDER BY u.o;
+    SELECT u.id, u.d
+    FROM unnest(COALESCE(v_ids, ARRAY[]::uuid[]),
+                COALESCE(v_ds, ARRAY[]::double precision[])) WITH ORDINALITY AS u(id, d, o)
+    ORDER BY u.o;
 END $$;
 REVOKE ALL ON FUNCTION workspace_search_nearest(uuid, uuid[], text[], boolean, text, text, halfvec, integer) FROM PUBLIC;
 
@@ -7210,6 +7298,7 @@ DECLARE
     v_lim integer := LEAST(GREATEST(COALESCE(p_limit, 20), 1), 100);
     v_window integer := v_lim * 4;
     v_cap integer := CASE WHEN p_like_node_id IS NULL THEN v_lim * 32 ELSE 2048 END;
+    v_exact_cap CONSTANT integer := 20000;
     v_like_blob uuid;
     v_read integer;
     v_nodes uuid[];
@@ -7258,6 +7347,59 @@ BEGIN
             OR v_window >= v_cap;
         v_window := LEAST(v_window * 4, v_cap);
     END LOOP;
+    -- Small-tenant / long-PDF exact fallback via readable `dav_nodes` and
+    -- `page_vectors_pkey (org_id, dav_node_id, page_number, chunk)`, bounded by `v_exact_cap`.
+    IF COALESCE(cardinality(v_nodes), 0) < v_lim THEN
+        WITH readable_nodes AS MATERIALIZED (
+            SELECT n.id
+            FROM dav_nodes AS n
+            WHERE n.org_id = v_org
+              AND n.deleted_at IS NULL
+              AND NOT n.is_metadata_hidden
+              AND n.kind = 'resource'
+              AND (
+                  (n.root_kind = 'personal' AND n.owner_id = p_caller_id)
+                  OR (n.root_kind = 'workspace' AND n.workspace_id = p_workspace_id)
+              )
+              AND n.id IS DISTINCT FROM p_like_node_id
+              AND (v_like_blob IS NULL OR n.blob_id IS DISTINCT FROM v_like_blob)
+              AND paper_node_is_read(v_org, n.id, p_caller_id, p_workspace_id, p_scope)
+        ),
+        exact_chunks AS MATERIALIZED (
+            SELECT v.dav_node_id, v.page_number,
+                   (v.embedding <=> p_embedding)::double precision AS d
+            FROM readable_nodes AS rn
+            JOIN page_vectors AS v
+              ON v.org_id = v_org AND v.dav_node_id = rn.id
+            WHERE v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+            LIMIT v_exact_cap
+        ),
+        combined AS (
+            SELECT u.dav_node_id, u.page_number, u.d
+            FROM unnest(COALESCE(v_nodes, ARRAY[]::uuid[]),
+                        COALESCE(v_pages, ARRAY[]::integer[]),
+                        COALESCE(v_ds, ARRAY[]::double precision[]))
+                AS u(dav_node_id, page_number, d)
+            UNION ALL
+            SELECT exact_chunks.dav_node_id, exact_chunks.page_number, exact_chunks.d
+            FROM exact_chunks
+        ),
+        near AS MATERIALIZED (
+            SELECT DISTINCT ON (c.dav_node_id,
+                                CASE WHEN p_like_node_id IS NULL THEN c.page_number END)
+                   c.dav_node_id, c.page_number, c.d
+            FROM combined AS c
+            ORDER BY c.dav_node_id, CASE WHEN p_like_node_id IS NULL THEN c.page_number END,
+                     c.d, c.page_number
+        ),
+        kept AS MATERIALIZED (
+            SELECT * FROM near ORDER BY near.d, near.dav_node_id, near.page_number LIMIT v_lim
+        )
+        SELECT (SELECT array_agg(k.dav_node_id ORDER BY k.d, k.dav_node_id, k.page_number) FROM kept AS k),
+               (SELECT array_agg(k.page_number ORDER BY k.d, k.dav_node_id, k.page_number) FROM kept AS k),
+               (SELECT array_agg(k.d ORDER BY k.d, k.dav_node_id, k.page_number) FROM kept AS k)
+        INTO v_nodes, v_pages, v_ds;
+    END IF;
     RETURN QUERY
     SELECT
         COALESCE(li.owner_id, n.owner_id),
@@ -7277,11 +7419,32 @@ BEGIN
         p.content_text,
         1.0 - g.d,
         false
-    FROM unnest(v_nodes, v_pages, v_ds) WITH ORDINALITY AS g(dav_node_id, page_number, d, o)
+    FROM unnest(COALESCE(v_nodes, ARRAY[]::uuid[]),
+                COALESCE(v_pages, ARRAY[]::integer[]),
+                COALESCE(v_ds, ARRAY[]::double precision[]))
+        WITH ORDINALITY AS g(dav_node_id, page_number, d, o)
     JOIN dav_nodes AS n ON n.org_id = v_org AND n.id = g.dav_node_id
     JOIN library_pages AS p
       ON p.org_id = v_org AND p.dav_node_id = g.dav_node_id AND p.page_number = g.page_number
-    LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id
+    LEFT JOIN LATERAL (
+        SELECT item.*
+        FROM library_items AS item
+        WHERE item.org_id = n.org_id AND item.dav_node_id = n.id
+          AND (
+              (p_scope = 'all' AND (
+                  (item.owner_id = p_caller_id
+                   AND (item.visibility = 'owner' OR item.workspace_id = p_workspace_id))
+                  OR (item.visibility = 'workspace' AND item.workspace_id = p_workspace_id)
+              ))
+              OR (p_scope = 'mine' AND item.owner_id = p_caller_id
+                  AND (item.visibility = 'owner' OR item.workspace_id = p_workspace_id))
+              OR (p_scope = 'shared'
+                  AND item.visibility = 'workspace' AND item.workspace_id = p_workspace_id)
+          )
+        ORDER BY (item.owner_id = p_caller_id) DESC, item.updated_at DESC,
+                 item.owner_id, item.library_id, item.item_key
+        LIMIT CASE WHEN p_like_node_id IS NOT NULL THEN 1 ELSE NULL END
+    ) AS li ON true
     ORDER BY g.o;
 END $$;
 REVOKE ALL ON FUNCTION paper_search_pages_nearest(uuid, uuid, text, text, text, halfvec, uuid, integer) FROM PUBLIC;
@@ -7336,7 +7499,7 @@ BEGIN
         ORDER BY v.page_number, v.chunk
         LIMIT 256
     ) AS c;
-    IF v_vector IS NULL THEN
+    IF v_vector IS NULL OR l2_norm(v_vector) = 0 THEN
         RETURN;
     END IF;
     RETURN QUERY SELECT * FROM paper_search_pages_nearest(

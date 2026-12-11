@@ -24,7 +24,9 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { filterAuthorMap, initialAuthorMap } from './author-map.ts';
   import { bridgeGuideOf, pillForBridgeKey } from './concept-bridge.ts';
+  import { academicFormatOf, takeMigrationFocus } from './migration-focus.ts';
   import { commitProblem, inspectProblem, keepsStagedUpload } from './migration-problem.ts';
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
   import SoftLandingBridge from './SoftLandingBridge.svelte';
@@ -43,12 +45,14 @@
   let { workspace, workspaceId, containerHref, onOpenContainer, packFolder }: Props = $props();
 
   const ACCEPT_FILES =
-    '.fvoci,.zip,.json,.hwp,.hwpx,.docx,.xlsx,.csv,.tsv,application/zip,application/json,text/csv';
+    '.fvoci,.zip,.json,.hwp,.hwpx,.docx,.xlsx,.csv,.tsv,.apkg,.imscc,.xml,.enw,.bib,.ris,application/zip,application/json,text/csv';
 
   const room = new Room();
   nameWindow(() => [m.migrate_page_title()]);
 
-  let selectedPill = $state<BridgeSourcePillKey>('notion');
+  // A quick-import link (a course's, the library's, the flashcards') names a format.
+  const linkedFocus = takeMigrationFocus();
+  let selectedPill = $state<BridgeSourcePillKey>(linkedFocus ? 'academic_lms' : 'notion');
   let dragActive = $state(false);
   let inspectingName = $state<string | undefined>(undefined);
   let uploadProgress = $state<{ sent: number; total: number } | undefined>(undefined);
@@ -56,6 +60,7 @@
   let prepared = $state.raw<PreparedMigrationUpload | undefined>(undefined);
   let authorMap = $state.raw<Record<string, string>>({});
   let skipDuplicates = $state(false);
+  let keepScheduling = $state(true);
   let committing = $state(false);
   let committed = $state.raw<CommitMigrationResponse | undefined>(undefined);
   let errorMessage = $state<string | undefined>(undefined);
@@ -75,6 +80,7 @@
     prepared?.inspection.availableMembers ?? [],
   );
   const activeGuide = $derived(bridgeGuideOf(selectedPill));
+  const focus = $derived(academicFormatOf(prepared?.inspection.detectedFormat) ?? linkedFocus);
   const layoutMode = $derived<'stacked' | 'two-pane' | 'wide'>(
     !room.measured || room.width < 820 ? 'stacked' : room.width >= 1340 ? 'wide' : 'two-pane',
   );
@@ -159,16 +165,11 @@
         discardStaged(next.uploadId, targetWorkspace);
         return;
       }
-      const availableIds = new Set(next.inspection.availableMembers.map((member) => member.id));
-      const initialAuthors: Record<string, string> = {};
-      if (!ownSpace && next.inspection.availableMembers.length > 1) {
-        for (const author of next.inspection.detectedAuthors) {
-          if (author.suggestedMemberId && availableIds.has(author.suggestedMemberId)) {
-            initialAuthors[author.externalKey] = author.suggestedMemberId;
-          }
-        }
-      }
-      authorMap = initialAuthors;
+      authorMap = initialAuthorMap(
+        ownSpace,
+        next.inspection.availableMembers,
+        next.inspection.detectedAuthors,
+      );
       selectedPill = pillForBridgeKey(next.inspection.conceptBridgeKey, selectedPill);
       prepared = next;
     } catch (error) {
@@ -230,13 +231,7 @@
     commitAbort = stop;
     try {
       const api = await workspace.backend.migrations();
-      const availableIds = new Set(current.inspection.availableMembers.map((member) => member.id));
-      const filteredMap: Record<string, string> = {};
-      if (!ownSpace && current.inspection.availableMembers.length > 1) {
-        for (const [extKey, uid] of Object.entries(authorMap)) {
-          if (uid && availableIds.has(uid)) filteredMap[extKey] = uid;
-        }
-      }
+      const filteredMap = filterAuthorMap(ownSpace, current.inspection.availableMembers, authorMap);
       const res = await api.commit(
         targetWorkspace,
         {
@@ -244,6 +239,7 @@
           format: current.inspection.detectedFormat,
           authorMap: filteredMap,
           skipDuplicates,
+          keepScheduling,
         },
         stop.signal,
       );
@@ -278,6 +274,9 @@
     inspectingName = undefined;
     uploadProgress = undefined;
     errorMessage = undefined;
+    // Another file starts from the defaults, not from the last file's choices.
+    skipDuplicates = false;
+    keepScheduling = true;
   }
 </script>
 
@@ -454,12 +453,16 @@
             {members}
             {authorMap}
             {skipDuplicates}
+            {keepScheduling}
             {committing}
             onAuthorChange={(externalKey: string, memberId: string) => {
               authorMap = { ...authorMap, [externalKey]: memberId };
             }}
             onSkipDuplicatesChange={(next: boolean) => {
               skipDuplicates = next;
+            }}
+            onKeepSchedulingChange={(next: boolean) => {
+              keepScheduling = next;
             }}
             onChangeFile={resetToUpload}
             onCommit={() => void commitPrepared()}
@@ -478,6 +481,7 @@
 
       <SoftLandingBridge
         selected={selectedPill}
+        {focus}
         onSelect={(next: BridgeSourcePillKey) => {
           selectedPill = next;
         }}

@@ -81,7 +81,7 @@ impl App {
                 reset_limiter: LoginLimiter::new(Limits::from_config(config)),
                 mail,
                 mail_events,
-                pdf_extractor: Self::build_pdf_extractor(config)?,
+                readers: Self::build_readers(config)?,
                 paper_http: super::paper_remote::build_paper_http_client(Addresses::PublicOnly)?,
                 auth,
                 login_limiter,
@@ -132,6 +132,33 @@ impl App {
         })
     }
 
+    /// The readers of PDFs and of Anki decks, whose children share one budget of memory
+    /// (`reader_memory_*`): each child's address space is reserved from it before it is
+    /// started, so that the children's limits, summed, fit the server's memory.
+    fn build_readers(config: &Configuration) -> anyhow::Result<ChildReaders> {
+        let settings = config.readers;
+        let memory = fvoci_anki_collection::memory_of_this_host(
+            std::num::NonZeroU64::new(settings.reader_memory_bytes),
+            settings.reader_memory_headroom_bytes,
+        );
+        let largest = fvoci_anki_collection::Limits::default()
+            .address_space_bytes
+            .get()
+            .max(fvoci_pdf_text::Limits::default().address_space_bytes.get());
+        say_what_the_children_take(
+            memory.bytes(),
+            memory.children_of(largest),
+            largest,
+            &format!("{:?}", memory.source()),
+        );
+        let (command, children) = Self::anki_reader_of(config)?;
+        Ok(ChildReaders {
+            pdf: Self::build_pdf_extractor(config)?.with_memory(memory.clone()),
+            anki: fvoci_anki_collection::Reader::new(command, children, memory)
+                .context("unable to start the thread of the Anki deck reader's children")?,
+        })
+    }
+
     fn build_pdf_extractor(config: &Configuration) -> anyhow::Result<fvoci_pdf_text::Extractor> {
         let cmd = match &config.collab.worker_command {
             Some(w) => fvoci_pdf_text::ChildCommand::of_executable(w.program.clone()),
@@ -142,6 +169,23 @@ impl App {
             cmd,
             fvoci_pdf_text::Limits::default(),
         ))
+    }
+
+    /// The child of the reader of Anki decks, the server's own executable (the test
+    /// worker in the tests), and how many of them at once: half as many as the host has
+    /// cores.
+    fn anki_reader_of(
+        config: &Configuration,
+    ) -> anyhow::Result<(fvoci_anki_collection::ChildCommand, std::num::NonZeroUsize)> {
+        let command = match &config.collab.worker_command {
+            Some(w) => fvoci_anki_collection::ChildCommand::of_executable(w.program.clone()),
+            None => fvoci_anki_collection::ChildCommand::this_executable()
+                .context("unable to find the executable to start the Anki deck reader from")?,
+        };
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let children =
+            std::num::NonZeroUsize::new(cores / 2).unwrap_or(std::num::NonZeroUsize::MIN);
+        Ok((command, children))
     }
 
     /// Hands the store what the configuration sets of it: how many versions of a
@@ -246,5 +290,46 @@ impl App {
     /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
     pub(crate) fn upload_concurrency(&self) -> &super::upload_limits::UploadConcurrency {
         &self.inner.upload_concurrency
+    }
+}
+
+/// The readers of members' files, each in confined children of its own: the text of
+/// PDFs, and the collections of Anki decks.
+#[derive(Debug)]
+pub(super) struct ChildReaders {
+    pub(super) pdf: fvoci_pdf_text::Extractor,
+    pub(super) anki: fvoci_anki_collection::Reader,
+}
+
+/// Says once what memory the readers' children take together (`budget`, read from
+/// `source`) and how many of the largest (`child_bytes`) it holds; as an error, that
+/// none fits, and every file of the readers is refused.
+fn say_what_the_children_take(
+    budget: Option<u64>,
+    children: Option<u64>,
+    child_bytes: u64,
+    source: &str,
+) {
+    let Some(bytes) = budget else {
+        tracing::info!(
+            "the readers' children are admitted by their number alone: no memory is known"
+        );
+        return;
+    };
+    let children = children.unwrap_or(0);
+    if children == 0 {
+        tracing::error!(
+            budget_bytes = bytes,
+            child_bytes,
+            source,
+            "no reader's child fits in the memory the readers may take: every PDF and Anki deck is refused; lower reader_memory_headroom_bytes or raise the container's memory"
+        );
+    } else {
+        tracing::info!(
+            budget_bytes = bytes,
+            children,
+            source,
+            "the memory the readers' children take together"
+        );
     }
 }

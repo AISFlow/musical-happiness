@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use unicode_normalization::is_nfc;
 
-use crate::error::Death;
+use fvoci_confine::Death;
 
 /// The number of a page as people count pages: the first is 1. Wave 25B keys
 /// `library_pages` by it and Wave 28A cites it.

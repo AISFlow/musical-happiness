@@ -138,11 +138,43 @@ async fn log_pdf_confinement() {
         Ok(confinement) => tracing::info!(
             filtered = confinement.filtered(),
             landlock_abi = confinement.landlock_abi(),
+            oom_score_adj = confinement.oom_score_adj(),
             "what confines the PDF reader's child"
         ),
         Err(error) => tracing::error!(
             %error,
             "the PDF reader refuses every PDF: its child cannot confine itself here"
+        ),
+    }
+}
+
+/// Says what confines the reader of Anki decks' children on this host, as one of them
+/// reports it; or, as an error, that every deck will be refused (never read unconfined).
+async fn log_anki_confinement() {
+    let command = match fvoci_anki_collection::ChildCommand::this_executable() {
+        Ok(command) => command,
+        Err(error) => {
+            tracing::error!(%error, "the Anki deck reader cannot find its child");
+            return;
+        }
+    };
+    let reader = match fvoci_anki_collection::Reader::of_one_child(command) {
+        Ok(reader) => reader,
+        Err(error) => {
+            tracing::error!(%error, "the Anki deck reader cannot start its children");
+            return;
+        }
+    };
+    match reader.confinement().await {
+        Ok(confinement) => tracing::info!(
+            filtered = confinement.filtered(),
+            landlock_abi = confinement.landlock_abi(),
+            oom_score_adj = confinement.oom_score_adj(),
+            "what confines the Anki deck reader's child"
+        ),
+        Err(error) => tracing::error!(
+            %error,
+            "the Anki deck reader refuses every deck: its child cannot confine itself here"
         ),
     }
 }
@@ -169,9 +201,13 @@ fn main() -> anyhow::Result<()> {
     if let Some(ended) = fvoci_server::collab::run_as_worker() {
         return ended;
     }
-    // So is the reader of PDF text, with its own argument (`fvoci_pdf_text`).
+    // So is the reader of PDF text, with its own argument (`fvoci_pdf_text`), and the
+    // reader of Anki decks' collections (`fvoci_anki_collection`).
     if let Some(ended) = fvoci_pdf_text::run_if_child() {
         return ended.context("the PDF text child failed");
+    }
+    if let Some(ended) = fvoci_anki_collection::run_if_child() {
+        return ended.context("the Anki collection child failed");
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -226,6 +262,7 @@ async fn serve() -> anyhow::Result<()> {
     }
     // A server that serves, not a check or a migration that ends at once.
     log_pdf_confinement().await;
+    log_anki_confinement().await;
 
     let port = config.port;
     let loopback_only = config.listen_loopback_only;
