@@ -163,7 +163,7 @@ pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 pub use {about::ServerMetadata, accept_language::Device};
 pub use {card_reverts::REVERT_CARDS_DENIED, comments::is_comment_on};
-pub use {edu::AuditExportCursor, reader::Refreshing};
+pub use {edu::AuditExportCursor, export::ArchiveStep, export::Release, reader::Refreshing};
 mod form_submissions;
 mod public_links;
 mod public_sites;
@@ -271,8 +271,8 @@ pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use upload_limits::LargeUploadSlot;
 pub use uploads::{
     CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, CompletedTusFile, MAX_OPEN_UPLOADS,
-    TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest, TusPatchOutcome,
-    UPLOAD_LIFETIME_MILLIS,
+    MAX_SIGNED_PARTS_PER_REQUEST, OpenedSignedUpload, SignedUrls, TUS_CHECKSUM_ALGORITHM,
+    TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest, TusPatchOutcome, UPLOAD_LIFETIME_MILLIS,
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use {blocks::ChangeNotification, cards::CardPreviews, catalogs::StoredCover};
@@ -379,7 +379,7 @@ struct Inner {
     paper_http: reqwest::Client,
     paper_upkeep: paper_ingest::Upkeep,
     #[cfg(feature = "test-util")]
-    paper_remote_override: std::sync::Mutex<Option<paper_remote::PaperRemoteOverride>>,
+    paper_remote_tests: paper_remote::RemoteTests,
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
 }

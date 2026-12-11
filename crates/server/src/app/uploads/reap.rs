@@ -1,13 +1,29 @@
-//! Background sweep of expired TUS uploads, expired storage reservations, residual
+//! Background sweep of expired TUS and signed uploads, expired storage reservations, residual
 //! `< 10 MiB` staged tails, and orphaned S3 multipart uploads (`ListMultipartUploads`).
 
+use fvoci_model::SignedUpload;
+
 use super::CLOSED_UPLOAD_GRACE_MILLIS;
+use super::signed::STALE_COMMIT_MILLIS;
 use crate::app::App;
+use crate::app::loose_objects::Written;
 use crate::error::AppError;
 use crate::metrics::UploadAbortReason;
 
-/// Minimum age before an unowned open S3 multipart upload is considered orphaned (24 h).
+/// Minimum age before an unowned open S3 multipart upload is considered orphaned (24 h):
+/// longer than any upload in parts is written, the hour and a quarter of a signed
+/// upload and the two hours of a single request's among them.
 const ORPHAN_MULTIPART_MIN_AGE_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+/// The most signed uploads the sweep reads at once.
+const SIGNED_SWEEP_BATCH: i64 = 100;
+
+/// The most batches one sweep takes: one that came back full is followed by the next
+/// at once, and what is left after these waits for the next sweep.
+const SIGNED_SWEEP_BATCHES: usize = 10;
+
+/// How far the sweep moves a row it failed on.
+const SIGNED_SWEEP_RETRY_MILLIS: i64 = 15 * 60 * 1000;
 
 /// Summary of one upload and orphan-multipart cleanup sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -55,6 +71,10 @@ impl App {
                 }
             }
         }
+
+        let (swept, left) = self.sweep_signed_uploads(now).await;
+        summary.removed += swept;
+        summary.left += left;
 
         match self.store().reap_expired_reservations(now).await {
             Ok(reaped) => {
@@ -112,9 +132,15 @@ impl App {
         if open_in_bucket.is_empty() {
             return Ok((0, 0));
         }
-        // Query live upload rows AFTER listing S3 so a TUS upload created right after
-        // `ListMultipartUploads` is never mistaken for an orphan.
-        let owned = self.store().active_multipart_ids().await?;
+        // Query live upload rows AFTER listing S3 so an upload created right after
+        // `ListMultipartUploads` is never mistaken for an orphan. A row owns what is
+        // listed at its key: R2 lists an upload under another identifier than the one it
+        // gave, a new one each time, so no identifier listed is one a row holds. The
+        // identifier listed is what ends the upload (`AbortMultipartUpload` takes it).
+        // For the same reason the identifiers of the sinks at work match only on a store
+        // that lists what it gave: on R2 a sink is kept by its age, as no request that
+        // writes one lasts the day an orphan must be old.
+        let owned = self.store().open_upload_paths().await?;
         let min_age = self
             .config()
             .uploads
@@ -128,7 +154,7 @@ impl App {
                 .initiated_at
                 .is_some_and(|initiated| initiated <= orphan_before);
             if !old_enough
-                || owned.contains(&entry.upload_id)
+                || owned.contains(&entry.path)
                 || self
                     .upload_concurrency()
                     .is_sink_multipart_active(&entry.upload_id)
@@ -159,5 +185,72 @@ impl App {
             }
         }
         Ok((aborted, failed))
+    }
+    /// Sweeps the signed uploads whose time came at `now`, [`SIGNED_SWEEP_BATCH`] at
+    /// once and at most [`SIGNED_SWEEP_BATCHES`] batches: an open one is given up, its
+    /// parts aborted by the identifier its row holds and its object removed; a closed
+    /// one is forgotten. A row the sweep fails on is moved behind the others. Returns
+    /// how many were swept and how many were left.
+    async fn sweep_signed_uploads(&self, now: i64) -> (usize, usize) {
+        let stale_before = now.saturating_sub(STALE_COMMIT_MILLIS);
+        let (mut swept, mut left) = (0, 0);
+        for _ in 0..SIGNED_SWEEP_BATCHES {
+            let due = match self
+                .store()
+                .signed_uploads_to_sweep((now, stale_before), SIGNED_SWEEP_BATCH)
+                .await
+            {
+                Ok(due) => due,
+                Err(error) => {
+                    tracing::warn!(%error, "the signed uploads to sweep could not be read");
+                    return (swept, left + 1);
+                }
+            };
+            let full = i64::try_from(due.len()).unwrap_or(i64::MAX) >= SIGNED_SWEEP_BATCH;
+            for upload in due {
+                match self
+                    .store()
+                    .delete_signed_upload(&upload.id, (now, stale_before))
+                    .await
+                {
+                    Ok(Some(deleted)) => {
+                        if !deleted.path.is_empty() {
+                            self.forget_uncommitted(&deleted).await;
+                        }
+                        swept += 1;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, upload_id = upload.id, "a signed upload could not be swept");
+                        left += 1;
+                        let later = now.saturating_add(SIGNED_SWEEP_RETRY_MILLIS);
+                        if let Err(error) = self.store().defer_signed_sweep(&upload.id, later).await
+                        {
+                            tracing::warn!(%error, upload_id = upload.id, "a signed upload the sweep failed on could not be moved on");
+                        }
+                    }
+                }
+            }
+            if !full {
+                break;
+            }
+        }
+        (swept, left)
+    }
+
+    /// Removes what an upload nobody committed left in the bucket, its row gone. A `PUT`
+    /// that began while its URL was good may still land, so the object goes an hour on,
+    /// as that of a refused upload does. Parts that cannot be aborted are ended by the
+    /// sweep of orphan uploads, or by the bucket's own rule.
+    async fn forget_uncommitted(&self, upload: &SignedUpload) {
+        if !upload.multipart_id.is_empty()
+            && let Some(bucket) = self.files().multipart()
+            && let Err(error) = bucket
+                .abort_multipart(&upload.path, &upload.multipart_id)
+                .await
+        {
+            tracing::warn!(%error, upload_id = upload.id, "the parts of a swept signed upload could not be aborted");
+        }
+        self.give_up_writing(&upload.path, Written::Unsettled).await;
     }
 }

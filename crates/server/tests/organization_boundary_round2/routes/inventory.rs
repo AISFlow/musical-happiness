@@ -321,6 +321,18 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("DELETE", "/uploads/{uploadId}", "tusTerminate"),
     ("HEAD", "/uploads/{uploadId}", "tusHead"),
     ("PATCH", "/uploads/{uploadId}", "tusPatch"),
+    ("POST", "/signed-uploads", "openSignedUpload"),
+    (
+        "POST",
+        "/signed-uploads/{uploadId}/urls",
+        "signSignedUpload",
+    ),
+    (
+        "POST",
+        "/signed-uploads/{uploadId}/commit",
+        "commitSignedUpload",
+    ),
+    ("DELETE", "/signed-uploads/{uploadId}", "cancelSignedUpload"),
     ("GET", "/users", "getWorkspaceUsers"),
     ("POST", "/users", "getWorkspaceUsersById"),
     ("GET", "/users/{userId}", "getWorkspaceUser"),

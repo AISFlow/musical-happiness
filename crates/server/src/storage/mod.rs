@@ -13,6 +13,7 @@ pub mod basemap;
 mod faults;
 mod local;
 mod measure;
+mod replace;
 mod s3;
 mod types;
 
@@ -26,7 +27,9 @@ pub use basemap::{BasemapMeta, BasemapStore, OpenedBasemap};
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp, RecordedOpen};
 pub use local::{LocalFiles, WRITING_DIR};
-pub use s3::{OpenMultipartUpload, S3Files, validate_r2_part_sizes};
+pub use s3::{
+    OpenMultipartUpload, S3Files, SIGNED_REQUEST_LIFETIME, SignedRequest, validate_r2_part_sizes,
+};
 use types::is_storage_failure;
 pub use types::{FileStream, ObjectListing, OpenedFile, StorageError, StoredObject};
 
@@ -186,17 +189,20 @@ impl FileBackend {
         self.multipart().map(S3Files::failure_epoch)
     }
 
-    /// Writes an exact in-memory payload at `path` via one `PutObject` (or local write).
+    /// Writes an exact in-memory payload at `path`, where no file may be, via one
+    /// `PutObject` with `If-None-Match: *` (or a local write). A file of those very
+    /// bytes there is the write done: a write sent again after its answer was lost.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] or the backend's error.
+    /// Returns [`StorageError::AlreadyExists`] if another file is at `path`,
+    /// [`StorageError::InvalidPath`], or the backend's error.
     pub async fn put_bytes(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
         let result = self
             .measure(FilesOperation::Put, async {
                 match self {
                     Self::Local(files) => files.put_bytes(path, bytes).await,
-                    Self::S3(files) => files.put_bytes(path, bytes).await,
+                    Self::S3(files) => Box::pin(files.put_bytes(path, bytes)).await,
                     #[cfg(feature = "test-util")]
                     Self::Faulty(inner, faults, _) => {
                         faults.check(FaultyOp::Write, path)?;
@@ -210,12 +216,17 @@ impl FileBackend {
         result
     }
 
-    /// Stores everything `reader` yields at `path`, replacing any existing file, and
-    /// returns the number of bytes written.
+    /// Stores everything `reader` yields at `path`, where no file may be, and returns the
+    /// number of bytes written.
+    ///
+    /// On S3, what fits one part (`BLOB_PART_BYTES`) is a `PutObject` with `If-None-Match:
+    /// *`; more goes through an upload in parts `object_store` completes unconditionally,
+    /// so `path` must be a fresh key, as every caller's is (a new blob's).
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
+    /// Returns [`StorageError::AlreadyExists`] if another file is at `path` (on S3, for
+    /// what fits one part), [`StorageError::InvalidPath`] for a path that is no place of the
     /// storage, or the backend's error if reading or writing fails.
     pub async fn write(
         &self,
@@ -244,7 +255,7 @@ impl FileBackend {
     ) -> Result<u64, StorageError> {
         match self {
             Self::Local(files) => files.write(path, reader).await,
-            Self::S3(files) => files.write(path, reader).await,
+            Self::S3(files) => Box::pin(files.write(path, reader)).await,
             #[cfg(feature = "test-util")]
             Self::Faulty(inner, faults, _) => {
                 faults.check(FaultyOp::Write, path)?;
@@ -347,26 +358,25 @@ impl FileBackend {
             })
             .await;
         self.observe_s3_result(&result);
-        let OpenedFile { stream, size } = result?;
-        let stream = match self.metrics() {
-            Some((metrics, backend)) => measure::counting_failures(stream, metrics, backend),
-            None => stream,
-        };
-        Ok(OpenedFile { stream, size })
+        let mut opened = result?;
+        if let Some((metrics, backend)) = self.metrics() {
+            opened.stream = measure::counting_failures(opened.stream, metrics, backend);
+        }
+        Ok(opened)
     }
 
-    /// Copies the file at `from` to `to`, replacing any existing file.
+    /// Copies the file at `from` to `to`, where no file may be.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::NotFound`] if there is no file at `from`, or the backend's
-    /// error if the copy fails.
+    /// Returns [`StorageError::NotFound`] if there is no file at `from`,
+    /// [`StorageError::AlreadyExists`] if one is at `to`, or the backend's error.
     pub async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {
         let result = self
             .measure(FilesOperation::Copy, async {
                 match self {
                     Self::Local(files) => files.copy(from, to).await,
-                    Self::S3(files) => files.copy(from, to).await,
+                    Self::S3(files) => Box::pin(files.copy(from, to)).await,
                     #[cfg(feature = "test-util")]
                     Self::Faulty(inner, faults, _) => {
                         faults.check(FaultyOp::Copy, to)?;
@@ -417,18 +427,18 @@ impl FileBackend {
         result
     }
 
-    /// Moves the file at `from` to `to`, replacing any existing file.
+    /// Moves the file at `from` to `to`, where no file may be.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::NotFound`] if there is no file at `from`, or the backend's
-    /// error if the move fails.
+    /// Returns [`StorageError::NotFound`] if there is no file at `from`,
+    /// [`StorageError::AlreadyExists`] if one is at `to`, or the backend's error.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), StorageError> {
         let result = self
             .measure(FilesOperation::Rename, async {
                 match self {
                     Self::Local(files) => files.rename(from, to).await,
-                    Self::S3(files) => files.rename(from, to).await,
+                    Self::S3(files) => Box::pin(files.rename(from, to)).await,
                     #[cfg(feature = "test-util")]
                     Self::Faulty(inner, _, _) => Box::pin(inner.rename(from, to)).await,
                 }
@@ -439,8 +449,8 @@ impl FileBackend {
     }
 
     /// Whether files can be stored and read, for the readiness check, unmeasured: a small
-    /// file is written at a path of its own at the root of the storage, as every file is
-    /// written, read back and removed. On the object store that is one request of each,
+    /// file is written at a path of its own at the root of the storage, over one a check
+    /// left there (the one write that replaces), read back and removed. On the object store that is one request of each,
     /// with the credentials the server uses for the files.
     ///
     /// # Errors

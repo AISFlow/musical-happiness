@@ -51,8 +51,24 @@ impl KeptSyncedBlocks {
         (!self.0.is_empty()).then_some(self)
     }
 
+    /// Reads what the column holds, as [`Self::from_stored`] does, and takes the turns
+    /// of these synced blocks `Alone` ([`take_turns`]): a restore does before it writes
+    /// anything, so that a body written meanwhile that embeds one is committed before the
+    /// restore reads the bodies, or reads the synced block back after.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::from_stored`], and [`StoreError::Database`] if a
+    /// statement fails.
+    pub(crate) async fn taken(scope: &mut Scope<'_>, value: Value) -> Result<Self, StoreError> {
+        let kept = Self::from_stored(value)?;
+        let ids: Vec<&str> = kept.0.iter().map(|synced| synced.id.as_str()).collect();
+        take_turns(scope, &ids, Turn::Alone).await?;
+        Ok(kept)
+    }
+
     /// Reads what the column holds: `null` for none.
-    pub(crate) fn from_stored(value: Value) -> Result<Self, StoreError> {
+    fn from_stored(value: Value) -> Result<Self, StoreError> {
         if value.is_null() {
             return Ok(Self::default());
         }
@@ -110,17 +126,64 @@ pub(crate) async fn keep_for_trash(
     Ok(KeptSyncedBlocks(kept))
 }
 
+/// How a transaction takes the turns of synced blocks ([`take_turns`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// A write of a body that embeds them: it waits only for a restore of them.
+    Shared,
+    /// A restore that brings them back: it waits for the writes under way.
+    Alone,
+}
+
+/// Takes the turns of the synced blocks of `ids` until the transaction ends, one by one
+/// in the order of their identifiers: an advisory lock keyed by each. A restore of a
+/// container takes those of its synced blocks `Alone` before it writes anything, and a
+/// write of a body that embeds some takes theirs `Shared` before it puts down that it
+/// embeds them. So of the two, the one that comes second reads what the first
+/// committed: the body that came to embed a synced block, or the synced block that came
+/// back, and the usage is put down either way. Writes never wait for each other, and a
+/// restore holds nothing an edit waits for when it takes them (the row of its trash).
+///
+/// # Errors
+///
+/// Returns [`StoreError::Database`] if a statement fails, past the transaction's
+/// `lock_timeout` among them.
+pub(crate) async fn take_turns(
+    scope: &mut Scope<'_>,
+    ids: &[&str],
+    turn: Turn,
+) -> Result<(), StoreError> {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let function = match turn {
+        Turn::Shared => "pg_advisory_xact_lock_shared",
+        Turn::Alone => "pg_advisory_xact_lock",
+    };
+    for id in ids {
+        let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
+        sql.bind(id).push("))");
+        scope.fetch_optional(sql).await?;
+    }
+    Ok(())
+}
+
 /// Brings back the synced blocks `container`, just restored with its blocks, kept in
-/// the trash, each as it went, by whoever made it if that account is still there. A
-/// block that embedded one embeds it again if it is among the blocks, of the container's
-/// workspace, and its body still embeds it; a block in the trash comes back to it later,
-/// through its own body. They come back past the cap of the workspace, and past the
-/// share of whoever made them.
+/// the trash since `trashed_at`, each as it went, by whoever made it if that account is
+/// still there. A block that embedded one embeds it again if it is among the blocks, of
+/// the container's workspace, and its body still embeds it; a block in the trash comes
+/// back to it later, through its own body. So does a block of the workspace whose body
+/// came to embed one while it was away, which no row could say then. They come back past
+/// the cap of the workspace, and past the share of whoever made them.
 pub(crate) async fn bring_back(
     scope: &mut Scope<'_>,
     container: &Container,
     kept: KeptSyncedBlocks,
+    trashed_at: Option<i64>,
 ) -> Result<(), StoreError> {
+    if kept.0.is_empty() {
+        return Ok(());
+    }
     for synced in kept.0 {
         let mut sql = scope.sql(
             "INSERT INTO synced_blocks (id, workspace_id, source_container_id, title, \
@@ -145,6 +208,42 @@ pub(crate) async fn bring_back(
             embed_again(scope, &synced.id, batch).await?;
         }
     }
+    embed_where_written_since(scope, &container.id, trashed_at).await
+}
+
+/// Puts down that the blocks of the workspace written since `trashed_at` embed the synced
+/// blocks of `container_id` their bodies embed: only those bodies can have come to embed
+/// one while it was in the trash, so only they are read, each once (the identifiers its
+/// body embeds, joined to the synced blocks that came back), and only of the kinds whose
+/// bodies embed synced blocks, which the index of the blocks written lately serves.
+async fn embed_where_written_since(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    trashed_at: Option<i64>,
+) -> Result<(), StoreError> {
+    // `DISTINCT` keeps the read of the bodies apart from the join: each is read once.
+    let mut sql = scope.sql(
+        "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \
+         SELECT sb.org_id, sb.id, embedding.block_id, embedding.updated_at FROM (\
+         SELECT DISTINCT b.org_id, b.id AS block_id, b.updated_at, \
+         embedded.id #>> '{}' AS synced_block_id FROM containers AS c \
+         JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id \
+         CROSS JOIN LATERAL jsonb_path_query(b.body, \
+         '$.** ? (@.type == \"syncedBlock\").attrs.id') AS embedded(id) \
+         WHERE c.kind <> 'diary' AND b.type IN ('card', 'page', 'unit', 'journal_entry') \
+         AND c.workspace_id = (SELECT w.workspace_id FROM containers AS w WHERE w.id = ",
+    );
+    sql.bind(Id(container_id)).push(")");
+    if let Some(at) = trashed_at {
+        sql.push_bind(" AND b.updated_at >= ", Time(at));
+    }
+    sql.push(
+        ") AS embedding JOIN synced_blocks AS sb ON sb.org_id = embedding.org_id \
+         AND sb.id::text = embedding.synced_block_id WHERE sb.source_container_id = ",
+    )
+    .bind(Id(container_id))
+    .push(" ON CONFLICT DO NOTHING");
+    scope.execute(sql).await?;
     Ok(())
 }
 

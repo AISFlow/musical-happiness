@@ -17,6 +17,7 @@ function davTokenOf(token: Schemas['DavToken']): DavToken {
     name: token.name,
     tokenPrefix: token.tokenPrefix,
     scopes: token.scopes,
+    access: token.access,
     createdAt: token.createdAt,
     expiresAt: token.expiresAt ?? undefined,
     lastUsedAt: token.lastUsedAt ?? undefined,
@@ -39,6 +40,7 @@ export class ServerDavTokens implements DavTokens {
     const json: Schemas['NewDavToken'] = {
       name: token.name,
       scopes: token.scopes,
+      ...(token.access ? { access: token.access } : {}),
       ...(token.orgId ? { orgId: token.orgId } : {}),
       ...(token.workspaceId ? { workspaceId: token.workspaceId } : {}),
       ...(token.expiresInDays !== undefined ? { expiresInDays: token.expiresInDays } : {}),

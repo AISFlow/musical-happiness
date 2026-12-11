@@ -89,6 +89,7 @@ impl Configuration {
                 self.file_storage
             );
         }
+        super::PublicBucket::parse(&self.file_storage_s3.public_url)?;
 
         let warnings = self.warnings();
         let read = settings::Read {

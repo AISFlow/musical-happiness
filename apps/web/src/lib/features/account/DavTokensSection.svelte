@@ -5,7 +5,7 @@
   and revokes tokens after confirmation.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
   import { holdClose } from '$lib/components/close-guard/close-guard.svelte.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
@@ -26,9 +26,11 @@
     workspaces: readonly TokenWorkspace[];
     hasOwnSpace: boolean;
     origin: string;
+    /** Bumped when an account action (such as changing the password) ends every token. */
+    refreshKey?: number | undefined;
   }
 
-  let { read, issue, revoke, workspaces, hasOwnSpace, origin }: Props = $props();
+  let { read, issue, revoke, workspaces, hasOwnSpace, origin, refreshKey }: Props = $props();
 
   const uid = $props.id();
   let tokens = $state.raw<DavToken[] | undefined>(undefined);
@@ -52,6 +54,8 @@
   // again after such a change.
   let reads = 0;
   let changes = 0;
+  let refreshEpoch = 0;
+  let mounted = true;
 
   async function load(): Promise<void> {
     unread = false;
@@ -72,8 +76,64 @@
     }
   }
 
+  async function revalidateIssued(result: IssuedDavToken): Promise<void> {
+    unread = false;
+    const started = ++reads;
+    const seen = changes;
+    const epoch = refreshEpoch;
+    try {
+      const list = await read();
+      if (started !== reads) return;
+      if (seen !== changes || epoch !== refreshEpoch) {
+        await load();
+        return;
+      }
+      tokens = list;
+      if (list.some((one) => one.id === result.davToken.id)) {
+        issued = result;
+        copied = false;
+        status = m.account_dav_tokens_made();
+      } else {
+        issued = undefined;
+      }
+    } catch {
+      if (started !== reads) return;
+      tokens = undefined;
+      issued = undefined;
+      unread = true;
+    }
+  }
+
+  async function submitIssue(newToken: NewDavToken): Promise<IssuedDavToken | undefined> {
+    const startedEpoch = refreshEpoch;
+    const result = await issue(newToken);
+    if (!mounted) return undefined;
+    if (startedEpoch !== refreshEpoch) {
+      open = false;
+      void revalidateIssued(result);
+      return undefined;
+    }
+    return result;
+  }
+
   onMount(() => {
     void load();
+    return () => {
+      mounted = false;
+      reads += 1;
+    };
+  });
+
+  let seenRefresh = untrack(() => refreshKey);
+  $effect(() => {
+    const next = refreshKey;
+    if (next !== seenRefresh) {
+      seenRefresh = next;
+      refreshEpoch += 1;
+      issued = undefined;
+      open = false;
+      void load();
+    }
   });
 
   function made(token: IssuedDavToken): void {
@@ -180,7 +240,7 @@
   <p class="text-sm text-destructive empty:hidden" role="alert">{problem}</p>
 
   {#if open}
-    <DavTokenForm {workspaces} {hasOwnSpace} {issue} onIssued={made} />
+    <DavTokenForm {workspaces} {hasOwnSpace} issue={submitIssue} onIssued={made} />
   {/if}
 
   {#if issued}
@@ -259,7 +319,7 @@
           <span class="grid min-w-0 flex-1">
             <span class="truncate">{token.name}</span>
             <span class="truncate text-xs text-muted-foreground">
-              {davScopesLabel(token.scopes)} · {where(token)}
+              {davScopesLabel(token.scopes, token.access)} · {where(token)}
             </span>
             <span class="truncate text-xs text-muted-foreground">
               <span translate="no">{token.tokenPrefix}…</span> ·

@@ -212,7 +212,7 @@ pub(crate) fn parse_crossref_json(
     )
     .unwrap_or_else(|| "paper".to_owned());
 
-    let mut oa_pdf_url = w.link.into_iter().find_map(|link| {
+    let oa_pdf_url = w.link.into_iter().find_map(|link| {
         let url_str = link.url?;
         let is_pdf = link
             .content_type
@@ -227,17 +227,6 @@ pub(crate) fn parse_crossref_json(
             .ok()
             .map(|()| url_str)
     });
-    if oa_pdf_url.is_none()
-        && let Some(arxiv_suffix) = doi
-            .strip_prefix("10.48550/arXiv.")
-            .or_else(|| doi.strip_prefix("10.48550/arxiv."))
-    {
-        oa_pdf_url = Some(format!(
-            "{}/pdf/{arxiv_suffix}.pdf",
-            cfg.arxiv_pdf_base.trim_end_matches('/')
-        ));
-    }
-
     Ok(ResolvedRemotePaper {
         title,
         authors,

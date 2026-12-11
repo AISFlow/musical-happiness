@@ -1,0 +1,12 @@
+# Its own workspace, so that the web app's install does not carry Wrangler.
+packages: []
+
+savePrefix: ''
+minimumReleaseAge: 1440
+
+# The local runtime takes its platform binaries from optional dependencies:
+# no install script runs.
+allowBuilds:
+  esbuild: false
+  sharp: false
+  workerd: false

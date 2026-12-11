@@ -4,6 +4,7 @@
 //! the web app's client-side routes can be opened directly. Cache headers are set so that
 //! the server can sit behind a CDN.
 
+mod csp;
 mod discovery;
 mod site_meta;
 
@@ -22,7 +23,6 @@ use axum::http::{HeaderValue, Method, Request, StatusCode, Uri};
 use axum::middleware;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use serde::Deserialize;
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
@@ -30,6 +30,7 @@ pub(crate) use discovery::{origin_routes, send_robots_tag};
 
 use crate::config::SecurityContact;
 use crate::error::AppError;
+use csp::{CspManifest, index_csp_without_hashes, strict_index_csp};
 use discovery::{SecurityTxt, https_origin_of};
 
 /// The body of the answer to a path that names nothing.
@@ -45,20 +46,9 @@ const BASE_URL_PLACEHOLDER: &str = "{{.BaseURL}}";
 /// own, so that it never runs with the app's origin.
 const STATIC_DOCUMENT_POLICY: &str = "sandbox allow-scripts";
 
-/// The policy of `index.html` if even the strict policy without hashes could not be made
-/// a header (it always can): nothing loads, so the page fails where it is seen.
-const INDEX_DOCUMENT_POLICY: &str = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
-
 /// Baseline browser capability lockdown sent on every response.
 const PERMISSIONS_POLICY_VALUE: &str =
     "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
-
-/// Build-generated inline script hash manifest (`dist/csp.json`).
-#[derive(Deserialize)]
-struct CspManifest {
-    #[serde(rename = "script-src")]
-    script_src: Vec<String>,
-}
 
 /// One-year `Strict-Transport-Security` policy sent when `server_url` uses HTTPS.
 const HSTS_POLICY: &str = "max-age=31536000; includeSubDomains";
@@ -80,6 +70,9 @@ pub struct WebRoot {
     base_url: String,
     https_origin: Option<String>,
     security_txt: Option<SecurityTxt>,
+    /// The origin the app's pages may send files to besides their own: the bucket's,
+    /// when the server signs uploads to it.
+    upload_origin: Option<String>,
     logged_missing_csp: Arc<AtomicBool>,
 }
 
@@ -91,6 +84,7 @@ impl WebRoot {
             base_url: base_url(server_url),
             https_origin: https_origin_of(server_url),
             security_txt: None,
+            upload_origin: None,
             logged_missing_csp: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -100,6 +94,14 @@ impl WebRoot {
     pub(crate) fn with_security_contact(mut self, contact: Option<SecurityContact>) -> Self {
         self.security_txt =
             contact.map(|contact| SecurityTxt::new(contact, self.https_origin.as_deref()));
+        self
+    }
+
+    /// Lets the app's pages send files to `origin` (`https://host[:port]`, as
+    /// [`crate::config::PublicBucket`] reads it), the bucket's, and to no other.
+    #[must_use]
+    pub fn with_upload_origin(mut self, origin: Option<String>) -> Self {
+        self.upload_origin = origin;
         self
     }
 
@@ -198,9 +200,12 @@ impl WebRoot {
         let csp_path = self.root.join("csp.json");
         match tokio::fs::read_to_string(&csp_path).await {
             Ok(raw) => {
-                if let Some(policy) = serde_json::from_str::<CspManifest>(&raw)
-                    .ok()
-                    .and_then(|manifest| strict_index_csp(&manifest.script_src))
+                if let Some(policy) =
+                    serde_json::from_str::<CspManifest>(&raw)
+                        .ok()
+                        .and_then(|manifest| {
+                            strict_index_csp(&manifest.script_src, self.upload_origin.as_deref())
+                        })
                 {
                     self.logged_missing_csp.store(false, Ordering::Relaxed);
                     policy
@@ -211,7 +216,7 @@ impl WebRoot {
                             "csp.json is malformed; the index is served with no inline script allowed"
                         );
                     }
-                    index_csp_without_hashes()
+                    index_csp_without_hashes(self.upload_origin.as_deref())
                 }
             }
             Err(error) => {
@@ -222,7 +227,7 @@ impl WebRoot {
                         "csp.json could not be read; the index is served with no inline script allowed"
                     );
                 }
-                index_csp_without_hashes()
+                index_csp_without_hashes(self.upload_origin.as_deref())
             }
         }
     }
@@ -237,52 +242,6 @@ fn is_sandboxed_static_mime(content_type: &str) -> bool {
         || media_type.eq_ignore_ascii_case("application/xhtml+xml")
         || media_type.eq_ignore_ascii_case("text/xml")
         || media_type.eq_ignore_ascii_case("application/xml")
-}
-
-/// Validates a `'sha256-...'` source expression from `csp.json`.
-fn is_valid_csp_hash_source(token: &str) -> bool {
-    let Some(digest) = token
-        .strip_prefix("'sha256-")
-        .and_then(|rest| rest.strip_suffix('\''))
-    else {
-        return false;
-    };
-    !digest.is_empty()
-        && digest.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_')
-        })
-}
-
-/// The policy of `index.html` when `csp.json` is not there or not as the build writes
-/// it: the strict policy with no hash, closed rather than open. The inline start script
-/// is refused and the app does not start, which is seen at once, where a policy without
-/// `script-src` would let any injected script run unnoticed.
-fn index_csp_without_hashes() -> HeaderValue {
-    strict_index_csp(&[]).unwrap_or_else(|| HeaderValue::from_static(INDEX_DOCUMENT_POLICY))
-}
-
-/// Builds the strict production Content-Security-Policy matching the E2E/preview server.
-fn strict_index_csp(script_hashes: &[String]) -> Option<HeaderValue> {
-    let mut script_src = String::from("script-src 'self'");
-    for hash in script_hashes {
-        if !is_valid_csp_hash_source(hash) {
-            return None;
-        }
-        script_src.push(' ');
-        script_src.push_str(hash);
-    }
-    let policy = [
-        "default-src 'self'",
-        script_src.as_str(),
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' blob:",
-        "font-src 'self'",
-        "connect-src 'self'",
-        "worker-src 'self' blob:",
-        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    ]
-    .join("; ");
-    HeaderValue::from_str(&policy).ok()
 }
 
 /// Applies baseline security headers (`Referrer-Policy`, `X-Content-Type-Options`,

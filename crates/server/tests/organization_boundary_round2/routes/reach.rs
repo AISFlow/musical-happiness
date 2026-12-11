@@ -234,6 +234,10 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "tusTerminate",
     "tusHead",
     "tusPatch",
+    "openSignedUpload",
+    "signSignedUpload",
+    "commitSignedUpload",
+    "cancelSignedUpload",
     "getWorkspaceUser",
     "getMyContainerPermissions",
     "copyContainerToWorkspace",
@@ -357,6 +361,7 @@ pub(super) const LIBRARY_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/library/search?q=secret", "searchLibraryPapers"),
     ("GET", "/library/pages", "readLibraryPages"),
+    ("GET", "/library/similar", "listSimilarLibraryPapers"),
     ("GET", "/library/files/{davNodeId}", "downloadLibraryFile"),
     (
         "POST",

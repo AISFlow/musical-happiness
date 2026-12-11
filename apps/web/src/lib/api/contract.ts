@@ -777,7 +777,8 @@ export interface paths {
         /**
          * List workspaces reachable by a library-sync device token
          * @description Returns the non-guest workspaces inside the token's organization that the token owner may
-         *     target (filtered to the pinned workspace if the token is workspace-restricted).
+         *     target (filtered to the pinned workspace if the token is workspace-restricted): at most
+         *     200 of them, the newest first, so that one just made is among them.
          */
         get: operations["listLibrarySyncWorkspaces"];
         put?: never;
@@ -1389,6 +1390,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/orgs/{orgId}/opencode-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An organization's `OpenCode` written approval state
+         * @description Returns whether the shared organization is allowed to use `OpenCode`: `isInstanceOrg`
+         *     is `true` for the instance's own organization (which needs no approval row), and
+         *     `approval` holds the recorded written approval (reference, approved day, optional expiry,
+         *     recorder, and whether it holds today UTC) for any other live shared organization. System
+         *     and personal organizations return 404.
+         */
+        get: operations["operatorGetOrgOpencodeApproval"];
+        /**
+         * Record or update an organization's `OpenCode` written approval
+         * @description Records a written `OpenCode` approval (`reference`, `approvedOn`, optional `expiresOn`)
+         *     for a live shared organization with an audited `reason` (1–500 characters) recorded in
+         *     `operator_audit_log` whether the call succeeds or fails. System and personal spaces
+         *     return 404; the instance's own organization returns 409 because it needs no approval.
+         */
+        put: operations["operatorSetOrgOpencodeApproval"];
+        post?: never;
+        /**
+         * Withdraw an organization's `OpenCode` written approval
+         * @description Deletes the written approval, turns `OpenCode` off for the organization and removes its
+         *     sealed API key in the same transaction, and records the action in `operator_audit_log`
+         *     with the required `reason` (1–500 characters) whether it succeeds or fails.
+         */
+        delete: operations["operatorWithdrawOrgOpencodeApproval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/orgs/{orgId}/release-sso": {
         parameters: {
             query?: never;
@@ -1854,12 +1892,17 @@ export interface paths {
         /**
          * Set the AI assistant of an organization
          * @description `enabled` turns the assistant on or off for every member; while it is off nothing of
-         *     the organization is sent to the provider. `model` empty asks for the server's
-         *     default. `apiKey` stores a key of the organization's own, sealed with the server's
-         *     key (409 `secret_key_required` without one) and never answered; left out, the stored
-         *     key stays; `clearApiKey` true removes it, and the operator's is used if there is one.
-         *     What changed is written to the organization's audit log (`org_ai_updated`), by name,
-         *     never the key.
+         *     the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
+         *     `gemini`, `openrouter`, `openai_compatible` (which requires a public HTTPS `baseUrl`;
+         *     non-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused
+         *     with 400 `ai_url_refused`), or `opencode` (with `opencodePlan`: `pay_as_you_go` or
+         *     `go`, allowed only for the instance organization or organizations with an active
+         *     written approval; refused with 403 `ai_provider_not_allowed` otherwise). `model` empty
+         *     asks for the server's default (Anthropic only). `apiKey` stores a key of the
+         *     organization's own, sealed with the server's key (409 `secret_key_required` without
+         *     one) and never answered; left out, the stored key stays; `clearApiKey` true removes
+         *     it, and the operator's default is used if there is one. What changed is written to the
+         *     organization's audit log (`org_ai_updated`), by name, never the key.
          */
         put: operations["putOrgAiSettings"];
         post?: never;
@@ -1880,11 +1923,14 @@ export interface paths {
         put?: never;
         /**
          * Try a key of the AI assistant
-         * @description Asks the provider for the model with a key, which costs no tokens: `apiKey` to try
-         *     one before it is stored, or, left out, the one a request would use now. `model`
-         *     left out tries the organization's. `outcome` says how it went; the key is not in the
-         *     answer. A try counts against the hourly limits of the assistant, as a request of the
-         *     administrator in the organization (429 `ai_rate_limited`).
+         * @description Asks the provider for the model with a key, which costs no tokens for Anthropic:
+         *     `provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if
+         *     not a public HTTPS address), `opencodePlan` (for `opencode`; refused with 403
+         *     `ai_provider_not_allowed` when the organization is not allowed to use `OpenCode`),
+         *     `apiKey` to try one before it is stored, or, left out, the one a request would use
+         *     now. `model` left out tries the organization's. `outcome` says how it went; the key is
+         *     not in the answer. A try counts against the hourly limits of the assistant, as a
+         *     request of the administrator in the organization (429 `ai_rate_limited`).
          */
         post: operations["testOrgAi"];
         delete?: never;
@@ -2042,6 +2088,71 @@ export interface paths {
          *     verification tables: only a keyed HMAC-SHA256 digest is stored.
          */
         post: operations["requestEduVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/embeddings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The embeddings of an organization
+         * @description Who makes the vectors of its text, as its administrators chose (`provider`, `model`,
+         *     `endpoint`, `privateOnly`), the choices its plan gives (`providers`,
+         *     `canEnforcePrivate`), where its text goes now (`serving`, and `whyNone` where it goes
+         *     nowhere), the model of its vectors now (`activeModel`) and how far they have come
+         *     (`progress`). Whether a key of its own is stored is `hasApiKey`, shown by `keyHint`;
+         *     the key is never answered. A space of a person sends nothing out (`personal_space`).
+         */
+        get: operations["getOrgEmbeddings"];
+        /**
+         * Set the embeddings of an organization
+         * @description The whole of them: what is not changed is given as it is, but the key. `hosted` is
+         *     the platform's service, with its own model and no key of the organization's;
+         *     `openai`, `gemini` and `voyage` take a key of its own, where its plan lets it bring
+         *     one (403 `plan_limit`, `can_use_byok_embeddings`); `custom` is an HTTPS endpoint of
+         *     its own (a host with a dot or a public address, no credentials, query or fragment),
+         *     and `privateOnly` refuses the platform's service, where its plan lets it keep its
+         *     text private (`can_enforce_private_embeddings`). `apiKey` stores a key, sealed with
+         *     the server's key (409 `secret_key_required` without one); left out, a stored key
+         *     stays for the same provider and endpoint, and goes with a change of either;
+         *     `clearApiKey` removes it. The job resolves where the text goes at its next run; a
+         *     change of endpoint takes the vectors of before away. What changed is written to the
+         *     organization's audit log (`org_embeddings_updated`), by name, never the key.
+         */
+        put: operations["putOrgEmbeddings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/embeddings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try the embeddings of an organization
+         * @description Asks where its text goes now for the vector of a text of no member's, as a search
+         *     asks it: within a second, the calls of searches at once, and the provider left alone
+         *     a while after it failed again and again, which a failed try counts towards. `outcome`
+         *     is `ok` for a vector as it must be, or why not in a word: `whyNone`'s where the text
+         *     goes nowhere, the search's `vectors` where it failed. A try is one of the
+         *     administrator's searches (429, `Retry-After`).
+         */
+        post: operations["testOrgEmbeddings"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3009,7 +3120,8 @@ export interface paths {
          *     not let readers search it (`allowSearch`), as for an address that opens nothing; 400
          *     for a `q` longer than 200 characters or a `limit` outside 1 to 30; 429 for a client
          *     address that searches more often than a user may (`Retry-After` says how long to
-         *     wait); 503 while the searches of sites are busy, or for one that took too long.
+         *     wait); 503 with the reason `search_unavailable`, as for a member's search, while the
+         *     searches of sites or of the database are busy, or for one that took too long.
          */
         get: operations["searchPublicSite"];
         put?: never;
@@ -3664,9 +3776,11 @@ export interface paths {
          *     secret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients
          *     (macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.
          *     Optional `workspaceId` restricts the token to a single workspace root; omitting both
-         *     `orgId` and `workspaceId` binds the token to the caller's personal space. An account
-         *     holds at most 25 live device tokens in an organization (fewer if its plan says so),
-         *     counted apart from its API tokens.
+         *     `orgId` and `workspaceId` binds the token to the caller's personal space. `access`
+         *     defaults to `read_write`; set `read_only` to restrict `/dav/…` requests to read
+         *     methods (`OPTIONS`, `GET`, `HEAD`, `PROPFIND`). Omitting `expiresInDays` issues a
+         *     non-expiring device token (no expiry). An account holds at most 25 live device tokens
+         *     in an organization (fewer if its plan says so), counted apart from its API tokens.
          */
         post: operations["createDavToken"];
         delete?: never;
@@ -4778,8 +4892,12 @@ export interface paths {
          *     another container, a block that is no card, page, or course unit, and anything of a
          *     diary (including its attachments) are not found (404), and nothing is sent; who may
          *     see a container but not read it is refused (403). Then the organization's settings are
-         *     asked: the assistant turned off is 403 (`ai_disabled`), no key to use 503
-         *     (`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a
+         *     asked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired
+         *     `opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member
+         *     of the organization is 403 (`ai_member_required`), a model rejected by the provider as
+         *     disallowed from this client (such as `OpenCode` free-tier models) is 403
+         *     (`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not
+         *     open 503 (`ai_key_unreadable`). Then a
          *     block to be rewritten whole (`improve`) whose title and body together run past the
          *     60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):
          *     the title takes its share first, so a long title leaves the body less, and a body that
@@ -10910,6 +11028,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/library/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Papers like one in the library
+         * @description Up to five papers the caller reads in the workspace (their own, and those shared with
+         *     it), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the
+         *     vectors already made of their pages, so the asking sends nothing to a provider. Only
+         *     the vectors of the organization's active model are read; where it makes none, or its
+         *     model is being changed, `hits` is empty and `vectors` says why (`vectors_off`,
+         *     `indexing`). An item the caller does not read is 404; a file they do not read has
+         *     none like it. The asking is one of the caller's searches: their allowance (429,
+         *     `Retry-After`), one of the turns the vectors may hold of the server's searches of the
+         *     database, and three seconds; where it has none, or no answer by then, `hits` is empty
+         *     and `vectors` says why (`busy`, `timeout`).
+         */
+        get: operations["listSimilarLibraryPapers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/library/sync/cards": {
         parameters: {
             query?: never;
@@ -11780,6 +11927,113 @@ export interface paths {
         get: operations["searchWorkspaceContent"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/signed-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a signed upload
+         * @description Opens an upload the browser sends to the bucket itself, through the checks of
+         *     `tusCreate`: the member must be able to change the board's cards, the file must be
+         *     within the largest file and the organization's storage, and the user's open uploads
+         *     within their limits. A file of one part comes with the signed `PUT` of the whole file;
+         *     it sends `If-None-Match: *`, so the store takes it once. 404 when the server signs no
+         *     uploads (`signedUploads` is false): then files go through `tusCreate`.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["openSignedUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a signed upload
+         * @description Gives up an upload that was not committed: it no longer counts against the user's
+         *     open uploads or the organization's storage, and what was sent to the bucket is
+         *     removed once its URLs have ended. An upload committed or closed already is left as it
+         *     is. It is given up under the workspace it was opened in, whatever became of its board
+         *     since: 404 under another, or by a token that does not reach it. 429 (`uploads_busy`)
+         *     while a commit holds it. 204 says it is closed: a cancel that failed is sent again.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        delete: operations["cancelSignedUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit a signed upload
+         * @description Makes the object the browser sent a file of the board. The server completes a file
+         *     sent in parts with their `ETag`s, then reads the object once: its length must be the
+         *     one asked for, and its text is read as for `tusPatch`. The file is recorded with its
+         *     content, which the organization stores once. Any other object is refused with 409 and
+         *     removed, and the upload is closed. The parts the first commit names are the upload's:
+         *     a commit that names others is refused with 409, and the upload stays open. A commit
+         *     sent again after one that made the file answers with the same file; one that met no
+         *     answer, or 429 or a fault of the server's, is sent again as it was.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["commitSignedUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/signed-uploads/{uploadId}/urls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign URLs of a signed upload
+         * @description Signs the `PUT` of each part named, at most 32 at once, or with none the `PUT` of a
+         *     file of one part again. Each URL is good for five minutes. 404 when the upload is not
+         *     the user's, is closed or under a commit, or URLs are no longer signed for it.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["signSignedUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14143,6 +14397,11 @@ export interface components {
             /** @description The board, wiki, or course the block is in. */
             containerId: string;
             /**
+             * @description Optional conversation identifier shared across turns of one assistant conversation
+             *     (forwarded as `x-opencode-session: ses_<id>` for `OpenCode`).
+             */
+            conversationId?: string;
+            /**
              * @description Whether the extracted text of files currently attached to the block is sent with
              *     the document. Left out, `true`.
              */
@@ -14174,6 +14433,11 @@ export interface components {
          * @enum {string}
          */
         AiKeySource: "org" | "operator" | "none";
+        /**
+         * @description An AI provider an organization may choose for its assistant.
+         * @enum {string}
+         */
+        AiProvider: "anthropic" | "openai" | "gemini" | "openrouter" | "openai_compatible" | "opencode";
         /** @description Whether a member may use the AI assistant in a workspace. */
         AiStatus: {
             /** @description Whether the organization turned the assistant on and has a key to use. */
@@ -14183,7 +14447,7 @@ export interface components {
          * @description How a try of a key ended.
          * @enum {string}
          */
-        AiTestOutcome: "ok" | "key_rejected" | "model_not_found" | "rate_limited" | "unreachable" | "no_key";
+        AiTestOutcome: "ok" | "key_rejected" | "model_not_found" | "model_not_allowed" | "rate_limited" | "unreachable" | "no_key";
         /** @description How many tokens a request to the model took. */
         AiUsage: {
             /**
@@ -14323,7 +14587,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_embeddings_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -14347,8 +14611,9 @@ export interface components {
             /**
              * @description The issuer a record of a provider's move names (`oidc_former_provider_…`,
              *     `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
-             *     `model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the
-             *     others.
+             *     `model`, `key_set`, `key_cleared`, by commas, never a key) or of
+             *     `org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,
+             *     `key_set`, `key_cleared`); `null` for the others.
              */
             detail: string | null;
             /** @description The record's identifier. */
@@ -16259,6 +16524,12 @@ export interface components {
              */
             searchEnabled: boolean;
             /**
+             * @description Whether the app sends a file's bytes to the bucket itself, on URLs the server
+             *     signs (an S3 store with `file_storage_s3.public_url`); when false, through the
+             *     server (tus).
+             */
+            signedUploads: boolean;
+            /**
              * @description Where the server's terms of service are read (`terms_url`): an `https://` URL, or a
              *     path of the server's own origin that starts with a single `/`; `null` for none.
              *     With it or `privacyUrl`, a registration agrees to them, and says its person is 14
@@ -16429,6 +16700,14 @@ export interface components {
             sourceProduct: string;
             /** @description Counts, created container IDs, skipped items, and warnings. */
             summary: components["schemas"]["MigrationSummary"];
+        };
+        /** @description The commit of a signed upload. */
+        CommitSignedUpload: {
+            /**
+             * @description The `ETag` the bucket answered each part's `PUT` with, in part order; none for a
+             *     file sent whole.
+             */
+            etags?: string[];
         };
         /**
          * @description A card in short, as a list gives it with `compact=true` (`getCards`): enough to tell
@@ -17358,6 +17637,8 @@ export interface components {
         DavNodeKind: "collection" | "resource";
         /** @description A WebDAV device token as listed in user settings (never carries the raw secret). */
         DavToken: {
+            /** @description Read-write (default) or read-only access on `/dav/…`. */
+            access: components["schemas"]["DavTokenAccess"];
             /**
              * Format: int64
              * @description Creation time in milliseconds since Unix epoch.
@@ -17395,6 +17676,11 @@ export interface components {
             /** @description Display name of the restricted workspace, when `workspace_id` is set. */
             workspaceName?: string | null;
         };
+        /**
+         * @description Access level a `DavToken` grants on `/dav/…` routes.
+         * @enum {string}
+         */
+        DavTokenAccess: "read_only" | "read_write";
         /**
          * @description Capabilities a `DavToken` grants.
          * @enum {string}
@@ -17733,6 +18019,37 @@ export interface components {
              */
             workspaceId: string;
         };
+        /** @description How far an organization's embeddings have come, each count up to `cap`. */
+        EmbeddingsProgress: {
+            /** @description Whether its text is still being queued again after a change of model. */
+            backfilling: boolean;
+            /**
+             * Format: int64
+             * @description The most each count says.
+             */
+            cap: number;
+            /**
+             * Format: int64
+             * @description Chunks embedded by the active model.
+             */
+            embeddedChunks: number;
+            /**
+             * Format: int64
+             * @description Sources given up on after their text failed too often; a change of the
+             *     settings gives them another go.
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Sources still owed an embedding.
+             */
+            owed: number;
+        };
+        /**
+         * @description Where an organization's text goes now.
+         * @enum {string}
+         */
+        EmbeddingsServing: "platform" | "own" | "none";
         /** @description Summary returned after emptying workspace Trash. */
         EmptyTrashResult: {
             /**
@@ -19919,6 +20236,11 @@ export interface components {
              *     it, or it was no key, and the item has the next free one.
              */
             rekeyed: components["schemas"]["RekeyedItem"][];
+            /**
+             * @description The items no key could be settled for, every one like the key each wanted being
+             *     taken: each keeps the key it had, or has none. The batch is applied all the same.
+             */
+            unsettled: components["schemas"]["UnsettledItem"][];
             /** @description Number of annotations inserted or updated. */
             upsertedAnnotations: number;
             /** @description Number of items inserted or updated. */
@@ -20701,6 +21023,8 @@ export interface components {
         };
         /** @description Request body for `POST /api/v1/users/me/dav-tokens`. */
         NewDavToken: {
+            /** @description Read-write (default) or read-only access on `/dav/…`. */
+            access?: components["schemas"]["DavTokenAccess"];
             /**
              * Format: int32
              * @description Optional lifetime in days (1–365); omit for a non-expiring device token.
@@ -20870,6 +21194,23 @@ export interface components {
             credential: components["schemas"]["PasskeyRegistration"];
             /** @description The name to give it: 1 to 64 characters, no control character. */
             label: string;
+        };
+        /** @description A file the browser means to send to the bucket itself. */
+        NewSignedUpload: {
+            /** @description The board the file goes to. */
+            containerId: string;
+            /**
+             * @description The file's type, at most 255 bytes. One no header can carry is signed as
+             *     `application/octet-stream`; the `PUT` sends the type the answer names.
+             */
+            contentType?: string;
+            /** @description The file's name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The file's exact length in bytes; at least 1.
+             */
+            size: number;
         };
         /** @description A subscription to make. */
         NewSubscription: {
@@ -21400,6 +21741,52 @@ export interface components {
              */
             start: number;
         };
+        /** @description A recorded written `OpenCode` approval for one shared organization. */
+        OpencodeApprovalRecord: {
+            /** @description Whether this approval holds on the current UTC calendar day. */
+            active: boolean;
+            /** @description Calendar day the written approval was given (`YYYY-MM-DD`). */
+            approvedOn: string;
+            /** @description Optional last calendar day the approval holds (`YYYY-MM-DD`); omitted when open-ended. */
+            expiresOn?: string;
+            /**
+             * Format: int64
+             * @description When the approval was last recorded, in milliseconds since the Unix epoch.
+             */
+            recordedAt: number;
+            /** @description Operator user ID who last recorded the approval; omitted if that account was erased. */
+            recordedBy?: string;
+            /** @description Short reference identifying `OpenCode`'s written approval (1–200 characters). */
+            reference: string;
+        };
+        /**
+         * @description Which `OpenCode` billing plan endpoint an organization uses.
+         * @enum {string}
+         */
+        OpencodePlan: "pay_as_you_go" | "go";
+        /** @description A signed upload as the server opened it. */
+        OpenedSignedUpload: {
+            /** @description The type the `PUT` of the whole file sends. */
+            contentType: string;
+            /**
+             * Format: int64
+             * @description When URLs stop being signed for it, in milliseconds since the Unix epoch.
+             */
+            expiresAt: number;
+            /** @description The upload's identifier, which its URLs and its commit name. */
+            id: string;
+            /**
+             * @description How many parts the file is sent in: 1 is the `PUT` of the whole file in `put`;
+             *     more are signed with `signSignedUpload`.
+             */
+            partCount: number;
+            /**
+             * Format: int64
+             * @description The length of every part but the last.
+             */
+            partSize: number;
+            put: components["schemas"]["SignedPut"] | null;
+        };
         /**
          * @description Channel through which an action recorded in `operator_audit_log` was invoked.
          * @enum {string}
@@ -21473,6 +21860,30 @@ export interface components {
             entries: components["schemas"]["OperatorAuditEntry"][];
             /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
             nextBefore?: string | null;
+        };
+        /** @description Operator view of an organization's `OpenCode` approval state. */
+        OperatorOpencodeApproval: {
+            /** @description `true` when this organization may currently choose and use `OpenCode`. */
+            allowed: boolean;
+            /** @description The recorded written approval, if stored (omitted for the instance organization). */
+            approval?: components["schemas"]["OpencodeApprovalRecord"];
+            /** @description `true` for the instance's own organization, which needs no written approval. */
+            isInstanceOrg: boolean;
+            /** @description Target organization display name. */
+            name: string;
+            /** @description Target organization ID. */
+            orgId: string;
+        };
+        /** @description Request body for recording or updating an organization's `OpenCode` written approval. */
+        OperatorOpencodeApprovalRequest: {
+            /** @description Calendar day the approval was given (`YYYY-MM-DD`). */
+            approvedOn: string;
+            /** @description Optional last calendar day the approval holds (`YYYY-MM-DD`, on or after `approvedOn`). */
+            expiresOn?: string;
+            /** @description Audited operator reason (1–500 characters). */
+            reason: string;
+            /** @description Short reference describing the written approval (1–200 characters). */
+            reference: string;
         };
         /** @description An organization's plan as its operator sees and sets it. */
         OperatorOrgEntitlements: {
@@ -21716,64 +22127,74 @@ export interface components {
         };
         /** @description What an administrator sets of the organization's AI assistant. */
         OrgAiSettingsChange: {
-            /**
-             * @description A new API key of the organization's own, stored sealed. Left out, the stored
-             *     one stays.
-             */
+            /** @description A new API key of the organization's own, stored sealed. Left out, the stored key stays. */
             apiKey?: string;
-            /**
-             * @description `true` removes the organization's key: the operator's is used, if there is one.
-             *     Not together with `apiKey`.
-             */
+            /** @description Base URL for `openai_compatible` (`https://...`); omitted for all other providers. */
+            baseUrl?: string;
+            /** @description `true` removes the organization's key. Not together with `apiKey`. */
             clearApiKey?: boolean;
             /** @description Whether the members may use the assistant. */
             enabled: boolean;
-            /** @description The model to ask for; empty for the server's default. */
+            /** @description The model to ask for; empty for the server's default (Anthropic only). */
             model?: string;
+            /**
+             * @description `OpenCode` plan (`pay_as_you_go` or `go`); required when `provider` is `opencode`,
+             *     omitted for all other providers.
+             */
+            opencodePlan?: components["schemas"]["OpencodePlan"];
+            /** @description The provider to use; defaults to `anthropic`. */
+            provider?: components["schemas"]["AiProvider"];
         };
         /** @description An organization's settings of the AI assistant, as its administrators read them. */
         OrgAiSettingsView: {
-            /** @description The model asked for when `model` is empty: the server's. */
+            /** @description Base URL for `openai_compatible`; omitted for all other providers. */
+            baseUrl?: string;
+            /**
+             * @description The model a request uses when the organization names none: the operator's default
+             *     with the operator's key, Anthropic's default with the organization's own Anthropic
+             *     key, and empty where a model must be named.
+             */
             defaultModel: string;
             /** @description Whose key a request uses now: the organization's before the operator's. */
             effectiveSource: components["schemas"]["AiKeySource"];
-            /**
-             * @description Whether the members may use the assistant. Off until an administrator turns it
-             *     on: nothing of the organization goes to the provider before.
-             */
+            /** @description Whether the members may use the assistant. */
             enabled: boolean;
             /** @description Whether the organization stored an API key of its own. */
             hasOrgApiKey: boolean;
             /** @description What the organization's key is shown by (`…abcd`); empty without one. */
             keyHint: string;
-            /** @description The model the organization asks for; empty for `defaultModel`. */
+            /** @description The model the organization asks for; empty for `defaultModel` (Anthropic). */
             model: string;
-            /**
-             * @description Whether the server's operator gives a key the organization may use without one
-             *     of its own.
-             */
+            /** @description Whether this organization is allowed to select `OpenCode` (instance org or active approval). */
+            opencodeAllowed: boolean;
+            /** @description Active or stored written approval for `OpenCode`, when applicable. */
+            opencodeApproval?: components["schemas"]["OpencodeApprovalRecord"];
+            /** @description `OpenCode` plan (`pay_as_you_go` or `go`); omitted for all other providers. */
+            opencodePlan?: components["schemas"]["OpencodePlan"];
+            /** @description Whether the server's operator gives a key the organization may use without one. */
             operatorKeyAvailable: boolean;
-            /** @description The provider: `anthropic`. */
-            provider: string;
+            /** @description The provider format of the operator's default (`anthropic` or `openai_compatible`). */
+            operatorProvider: components["schemas"]["AiProvider"];
+            /** @description The provider chosen by the organization. */
+            provider: components["schemas"]["AiProvider"];
             /**
              * Format: int64
-             * @description When the settings were last changed, in milliseconds since the Unix epoch; 0 if
-             *     they never were.
+             * @description When the settings were last changed, in milliseconds since the Unix epoch; 0 if never.
              */
             updatedAt: number;
         };
-        /** @description What an administrator tries: a key before it is stored, or what is stored now. */
+        /** @description What an administrator tries: a provider, URL, key and model before storing, or what is stored. */
         OrgAiTestRequest: {
-            /**
-             * @description A key to try in place of the one a request would use now. Left out, that one
-             *     is tried.
-             */
+            /** @description A key to try in place of the one a request would use now. */
             apiKey?: string;
-            /**
-             * @description A model to try in place of the organization's. Left out, the organization's
-             *     (or the server's default) is tried.
-             */
+            /** @description A base URL to try when testing `openai_compatible`. */
+            baseUrl?: string;
+            /** @description A model to try in place of the organization's. */
             model?: string;
+            /** @description An `OpenCode` plan to try when testing `opencode`. */
+            opencodePlan?: components["schemas"]["OpencodePlan"];
+            /** @description A provider to try in place of the organization's stored provider. */
+            provider?: components["schemas"]["AiProvider"];
         };
         /** @description What a try of a key found. The key is not in it. */
         OrgAiTestResult: {
@@ -21781,10 +22202,7 @@ export interface components {
             model: string;
             /** @description How it ended. */
             outcome: components["schemas"]["AiTestOutcome"];
-            /**
-             * @description Whose key was tried; `none` for `AiTestOutcome::NoKey`. A key given to try
-             *     counts as the organization's.
-             */
+            /** @description Whose key was tried; `none` for `AiTestOutcome::NoKey`. */
             source: components["schemas"]["AiKeySource"];
         };
         /** @description Where an organization stands as to its deletion, for its administrators. */
@@ -21811,6 +22229,86 @@ export interface components {
          * @enum {string}
          */
         OrgDeletionRefusal: "server_organization" | "own_space";
+        /**
+         * @description A change of an organization's embeddings, whole: what is not changed is given as
+         *     it is, but the key, which is never answered.
+         */
+        OrgEmbeddingsChange: {
+            /**
+             * @description A key of the organization's own to store, sealed; left out, the stored key
+             *     stays, for the same provider and endpoint.
+             */
+            apiKey?: string | null;
+            /** @description Whether to remove the stored key. */
+            clearApiKey?: boolean;
+            /** @description An HTTPS endpoint of the organization's own, for `custom` alone. */
+            endpoint?: string | null;
+            /** @description The provider's model; left out or empty for its default. */
+            model?: string | null;
+            /** @description Whether to refuse the platform's service. */
+            privateOnly?: boolean;
+            /** @description Who is to make them. */
+            provider: components["schemas"]["Provider"];
+        };
+        /**
+         * @description How a try of the organization's embeddings went: a vector of 1,024 finite
+         *     dimensions asked of where its text goes now, for a text of no member's.
+         */
+        OrgEmbeddingsTestResult: {
+            /** @description The model asked; `null` where none was. */
+            model?: string | null;
+            /**
+             * @description `ok` for a vector as it must be; else why not, in a word: one of `whyNone`'s
+             *     where the text goes nowhere, or of the search's `vectors`.
+             */
+            outcome: string;
+        };
+        /** @description The embeddings of an organization, for its administrators. */
+        OrgEmbeddingsView: {
+            /** @description The model of its vectors now (`provider:model@1024`); `null` for none. */
+            activeModel?: string | null;
+            /**
+             * @description Whether its plan lets it refuse the platform's service (`privateOnly`) and use
+             *     an endpoint of its own.
+             */
+            canEnforcePrivate: boolean;
+            /** @description The organization's own endpoint, for `custom`. */
+            endpoint?: string | null;
+            /** @description Whether a key of the organization's own is stored; it is never answered. */
+            hasApiKey: boolean;
+            /** @description The last characters of that key behind an ellipsis; empty for none. */
+            keyHint: string;
+            /** @description The provider's model they chose; empty for its default. */
+            model: string;
+            /** @description Why, in a word, while it is. */
+            pauseReason?: string | null;
+            /**
+             * Format: int64
+             * @description Until when its provider is left alone, after it failed (milliseconds since the
+             *     epoch); `null` while it is not.
+             */
+            pausedUntil?: number | null;
+            /** @description Whether the platform's service is refused to it. */
+            privateOnly: boolean;
+            /** @description How far its embeddings have come. */
+            progress: components["schemas"]["EmbeddingsProgress"];
+            /** @description Who makes them, as its administrators chose. */
+            provider: components["schemas"]["Provider"];
+            /** @description The providers its plan lets it choose. */
+            providers: components["schemas"]["Provider"][];
+            /** @description Where its text goes now. */
+            serving: components["schemas"]["EmbeddingsServing"];
+            /**
+             * Format: int64
+             * @description When its administrators last changed them; 0 for never.
+             */
+            updatedAt: number;
+            /**
+             * @description Why it goes nowhere, where it does not: `personal_space`, `not_entitled`,
+             *     `private_only`, `no_service`, `no_key` or `bad_endpoint`.
+             */
+            whyNone?: string | null;
+        };
         /** @description Request payload for `PUT /api/v1/org/{orgId}/geo-settings`. */
         OrgGeoSettingsChange: {
             /** @description Optional new Google Maps API key to seal and store; omit to keep the current key. */
@@ -22490,6 +22988,7 @@ export interface components {
              *     limit by their letters, taken in no order of relevance).
              */
             queryCut: boolean;
+            vectors?: components["schemas"]["VectorsUsed"] | null;
         };
         /**
          * @description Wire visibility mode requested for a library item.
@@ -23296,6 +23795,11 @@ export interface components {
          */
         PropertyType: "text" | "number" | "select" | "multiSelect" | "date" | "person" | "multiPerson" | "file" | "checkbox" | "url" | "email" | "phone" | "createdTime" | "createdBy" | "updatedTime" | "updatedBy" | "relation" | "formula" | "rollup";
         /**
+         * @description Who makes an organization's embeddings.
+         * @enum {string}
+         */
+        Provider: "hosted" | "openai" | "gemini" | "voyage" | "custom";
+        /**
          * @description A form as whoever holds its address reads it: what it asks and says, and nothing of
          *     the board, its organization or its people, nor what the form sets unasked.
          */
@@ -23418,7 +23922,11 @@ export interface components {
             siteDescription: string;
             /** @description The site's title, at most 120 characters; empty for the container's own. */
             siteTitle: string;
-            /** @description The address of the site, `/s/{slug}`: one over the server (`PublicSite::is_address`). */
+            /**
+             * @description The address of the site, `/s/{slug}`: one over the server (`PublicSite::is_address`).
+             *     Empty for a container never published, and for a site whose address another site
+             *     took while it was in the trash, which is published again at an address of its own.
+             */
             slug: string;
             /**
              * Format: int64
@@ -24587,6 +25095,42 @@ export interface components {
             /** @description Travelers, never with their `userId`. */
             travelers: components["schemas"]["TripTraveler"][];
         };
+        /** @description The parts to sign. */
+        SignParts: {
+            /** @description Part numbers from 1, at most 32; none for the `PUT` of a file of one part. */
+            parts?: number[];
+        };
+        /** @description The file a signed upload was made. */
+        SignedFile: {
+            /** @description The file's stored identifier, as `Fvoci-File-Id` gives it for a TUS upload. */
+            fileId: string;
+            /** @description The file's name. */
+            name: string;
+        };
+        /** @description A request the browser sends to the bucket: a `PUT` of the file's bytes, or of a part. */
+        SignedPut: {
+            /**
+             * Format: int64
+             * @description When the URL stops being good, in milliseconds since the Unix epoch.
+             */
+            expiresAt: number;
+            /**
+             * @description The headers to send with exactly these values. `Content-Length` is the file's or
+             *     the part's length, and the store refuses any other.
+             */
+            headers: {
+                [key: string]: string;
+            };
+            /** @description The part it sends, from 1; 0 for the whole file. */
+            partNumber: number;
+            /** @description The signed URL. It is a secret for its life: it is not logged or reported. */
+            url: string;
+        };
+        /** @description URLs signed for an upload. */
+        SignedPuts: {
+            /** @description One request for each part asked for, in the order asked. */
+            requests: components["schemas"]["SignedPut"][];
+        };
         /**
          * @description Operator-controlled gate governing self-service account registration.
          * @enum {string}
@@ -24601,6 +25145,13 @@ export interface components {
             updatedAt?: number | null;
             /** @description Active signup valve mode. */
             valve: components["schemas"]["SignupValve"];
+        };
+        /** @description The papers most like one, by the vectors their pages already have. */
+        SimilarPapers: {
+            /** @description Up to five papers, the likest first, each at its likest page. */
+            hits: components["schemas"]["PaperSearchHit"][];
+            /** @description Whether vectors answered: `vectors_off` where the organization has none. */
+            vectors: components["schemas"]["VectorsUsed"];
         };
         /**
          * @description Recorded reason a document was skipped during extraction (no OCR).
@@ -26581,6 +27132,21 @@ export interface components {
              */
             count: number;
         };
+        /**
+         * @description An item no key could be settled for: every candidate of the key it wanted (that key,
+         *     then `-b` to `-zz`) is taken among the keys its owner may not share. It keeps the key
+         *     it had, if it had one.
+         */
+        UnsettledItem: {
+            /** @description 8-character Zotero item key. */
+            itemKey: string;
+            /** @description The key it keeps; absent for an item that has none. */
+            kept?: string | null;
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+            libraryId: string;
+            /** @description The key it wanted: the one it brought, or one made of its metadata. */
+            wanted: string;
+        };
         /** @description Operator request to update the instance signup valve. */
         UpdateSignupValveRequest: {
             /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
@@ -26791,6 +27357,12 @@ export interface components {
              */
             uploadId: string;
         };
+        /**
+         * @description Whether a search ranked by vectors too, and why not where it did not: it never
+         *     fails for them, and goes on by its words alone.
+         * @enum {string}
+         */
+        VectorsUsed: "on" | "vectors_off" | "indexing" | "busy" | "breaker_open" | "timeout" | "rate_limited" | "provider_failed";
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {
             /** @description Verification proof method (`dns_txt`). */
@@ -27195,6 +27767,8 @@ export interface components {
         };
         /** @description Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`). */
         WorkspaceAiAskRequest: {
+            /** @description Optional conversation identifier shared across turns of one assistant conversation. */
+            conversationId?: string;
             /** @description Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all). */
             includeKinds?: components["schemas"]["WorkspaceAiKind"][];
             /** @description Optional BCP 47 language tag for the answer (`ko`, `en-US`). */
@@ -29225,6 +29799,110 @@ export interface operations {
             };
         };
     };
+    operatorGetOrgOpencodeApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's OpenCode approval state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOpencodeApproval"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorSetOrgOpencodeApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorOpencodeApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded OpenCode approval state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOpencodeApproval"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorWithdrawOrgOpencodeApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated OpenCode approval state after withdrawal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOpencodeApproval"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     operatorReleaseOrgSso: {
         parameters: {
             query?: never;
@@ -30339,6 +31017,106 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The embeddings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgEmbeddingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putOrgEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgEmbeddingsChange"];
+            };
+        };
+        responses: {
+            /** @description The embeddings as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgEmbeddingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    testOrgEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How the try went. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgEmbeddingsTestResult"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -46195,6 +46973,47 @@ export interface operations {
             };
         };
     };
+    listSimilarLibraryPapers: {
+        parameters: {
+            query?: {
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey?: string;
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
+                /** @description WebDAV resource UUID backing a library document. */
+                davNodeId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The papers likest it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarPapers"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     searchLibrarySyncCards: {
         parameters: {
             query?: {
@@ -47673,10 +48492,219 @@ export interface operations {
             /** @description What was found. */
             200: {
                 headers: {
+                    /** @description What became of the search's vectors, where it asked for them: `on`, or why it went by its words alone (`vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed`). */
+                    "search-vectors"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SearchHit"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    openSignedUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSignedUpload"];
+            };
+        };
+        responses: {
+            /** @description The upload, and the `PUT` of a file of one part. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenedSignedUpload"];
+                };
+            };
+            /** @description The file exceeds the largest file (`file_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Upload limit reached (`too_many_uploads`, `uploads_pending` or `server_uploads_pending`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Organization storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelSignedUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the signed upload. Only the user who asked for it may sign for it or commit it. */
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload is given up. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A commit holds the upload (`uploads_busy`; retry after `Retry-After`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commitSignedUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the signed upload. Only the user who asked for it may sign for it or commit it. */
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitSignedUpload"];
+            };
+        };
+        responses: {
+            /** @description The file the upload was made. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedFile"];
+                };
+            };
+            /** @description The parts are not as many as the file has; the upload is closed. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The object is not the file asked for and the upload is closed, or the parts are not those the first commit named. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Another commit holds the upload, or as many commits are at work as the server lets in (`uploads_busy`; retry after `Retry-After`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signSignedUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the signed upload. Only the user who asked for it may sign for it or commit it. */
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignParts"];
+            };
+        };
+        responses: {
+            /** @description The signed requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedPuts"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

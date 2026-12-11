@@ -719,7 +719,7 @@ fn config_error_and_request_json_members() {
             "maxImportBytes": 9, "searchEnabled": false, "trashRetentionDays": 0,
             "termsUrl": null, "privacyUrl": null, "termsVersion": "", "privacyVersion": "",
             "allowHwpViewer": false, "formBadgeUrl": "",
-            "mapBasePath": "", "mapBasemapAvailable": false
+            "mapBasePath": "", "mapBasemapAvailable": false, "signedUploads": false
         })
     );
 

@@ -245,6 +245,8 @@ impl MapTilesSettings {
             https,
             server_side_encryption: false,
             timeout_ms: file_storage_s3.timeout_ms,
+            // The basemaps are read by the server alone: no browser is sent to them.
+            public_url: String::new(),
             unread: super::UnreadKeys::default(),
         };
         let same_bucket = resolved

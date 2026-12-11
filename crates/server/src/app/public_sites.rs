@@ -11,7 +11,6 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 use std::num::NonZeroU32;
-use std::time::{Duration, Instant};
 
 use fvoci_model::{
     Block, BlockType, Body, ContainerKind, ContainerKinds, Page, PersonProperties, PublicSite,
@@ -22,9 +21,7 @@ use fvoci_store::{StoreError, Taken};
 
 use super::{App, CardPreviews, ListPage};
 use crate::error::{AppError, OrMissing as _, Reason};
-
-/// How long a search of a site may take.
-const SEARCH_TIME: Duration = Duration::from_secs(3);
+use crate::search;
 
 /// The most characters a search of a site asks for.
 pub const SITE_SEARCH_MAX_CHARS: usize = 200;
@@ -345,14 +342,18 @@ impl OpenedSite {
 
     /// The pages of a wiki's site, or the cards of a board's, whose title or text holds
     /// every word of `q` (at most the first eight), at most `limit` of them: those whose
-    /// title holds every word first. Nothing for a `q` without a word. It waits for a
-    /// turn among the searches of sites (`Search::sites`) within its time, and holds the
-    /// turn while its statement runs.
+    /// title holds every word first. Nothing for a `q` without a word. It is a search of
+    /// the database as a member's is, within the search's time (`Search::deadline`): it
+    /// waits for a turn among the searches of sites (`Search::sites`), then for one of
+    /// the turns of the searches of the database, and holds both while its statement
+    /// runs.
     ///
     /// # Errors
     ///
-    /// Returns 503 if no turn was free in time or the search took too long, and the
-    /// store's error.
+    /// Returns 503 with the reason `search_unavailable`, as for a member's search, if no
+    /// turn was free in time or the search took too long; 404, as for an address that
+    /// opens nothing, if the site was taken down or its search turned off while the
+    /// search waited its turn; and the store's error.
     pub async fn search(&self, q: &str, limit: i64) -> Result<Vec<PublicSiteHit>, AppError> {
         let words: Vec<String> = q
             .split_whitespace()
@@ -362,24 +363,55 @@ impl OpenedSite {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let by = Instant::now() + SEARCH_TIME;
-        let Some(_turn) = self.app.search().sites().turn(by).await else {
-            return Err(AppError::service_unavailable(
-                "too many searches of sites run at once",
-            ));
+        let searches = self.app.search();
+        let by = searches.deadline();
+        let Some(_site_turn) = searches.sites().turn(by.into_std()).await else {
+            return Err(search::unavailable());
         };
-        let search = SiteSearch {
+        let Some(_turn) = searches.database_turn(by).await else {
+            return Err(search::unavailable());
+        };
+        // The site was open when the search came, and may not be now that it has its
+        // turn: nothing is read of one closed meanwhile.
+        if !self.still_searched().await? {
+            return Err(AppError::not_found("site"));
+        }
+        let asked = SiteSearch {
             container_id: self.container_id(),
             kind: self.kind,
             words: &words,
             limit: limit.clamp(1, SITE_SEARCH_MAX_HITS),
-            by,
+            by: by.into_std(),
         };
         self.app
             .store()
-            .search_public_site(&search)
+            .search_public_site(&asked)
             .await?
-            .ok_or_else(|| AppError::service_unavailable("the search of the site took too long"))
+            .ok_or_else(search::unavailable)
+    }
+
+    /// Whether its address still opens this site, with its search on, as when it was
+    /// opened: not taken down, moved to another address or turned off since, nor its
+    /// organization's public links, nor its container gone.
+    async fn still_searched(&self) -> Result<bool, AppError> {
+        let open = self.app.store().open_public_site(&self.site.slug).await?;
+        Ok(open.is_some_and(|open| {
+            open.site.container_id == self.site.container_id && open.site.allow_search
+        }))
+    }
+}
+
+#[cfg(feature = "test-util")]
+impl App {
+    /// Every turn of the searches of the database that is free, held until the turns are
+    /// dropped: the server as busy as its searches of the database let it be.
+    pub async fn hold_searches_of_the_database(&self) -> Vec<tokio::sync::OwnedSemaphorePermit> {
+        let mut held = Vec::new();
+        let now = tokio::time::Instant::now();
+        while let Some(turn) = self.search().database_turn(now).await {
+            held.push(turn);
+        }
+        held
     }
 }
 

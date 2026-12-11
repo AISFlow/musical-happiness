@@ -60,7 +60,7 @@ use crate::error::{AppError, ErrorKind};
 use crate::error_response::ReportedError;
 use crate::metrics::{Job, JobOutcome};
 use crate::scheduler::RecurringTask;
-use crate::storage::FileBackend;
+use crate::storage::{FileBackend, S3Files};
 use crate::tls::TlsListener;
 use crate::web::WebRoot;
 
@@ -126,13 +126,13 @@ impl Server {
         // if no other process serves the database.
         let server_lock = app::take_server_lock(&store, config).await?;
         let store = app::prepare_store(store).await?;
-        let files =
-            FileBackend::from_config(config).context("unable to initialize the files storage")?;
+        let files = FileBackend::from_config(config).context("cannot open the file storage")?;
         let skip_template_init = config.skip_template_init;
         // Held across the waits below as the pointer alone: the future stays small.
         let web = Arc::new(
             WebRoot::new(&config.web_app_path, &config.server_url)
-                .with_security_contact(config.security_contact()?),
+                .with_security_contact(config.security_contact()?)
+                .with_upload_origin(files.multipart().and_then(S3Files::upload_origin)),
         );
         let app = App::new(*settings, store, files)?;
         // Before the slow work below: an address that is taken is reported at once.

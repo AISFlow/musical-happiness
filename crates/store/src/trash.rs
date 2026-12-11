@@ -6,6 +6,7 @@ mod container_moves;
 mod holds;
 mod manual;
 mod memberships;
+mod published;
 mod purge;
 mod reactions;
 mod stored;

@@ -15,6 +15,7 @@ impl std::fmt::Debug for S3Config {
             .field("https", &self.https)
             .field("server_side_encryption", &self.server_side_encryption)
             .field("timeout_ms", &self.timeout_ms)
+            .field("public_url", &self.public_url)
             .finish_non_exhaustive()
     }
 }

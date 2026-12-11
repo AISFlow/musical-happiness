@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 use fvoci_model::BlockType;
 use fvoci_model::CleanFilename;
 #[cfg(feature = "test-util")]
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::pages::EXPORT_RUN_TIME;
 #[cfg(feature = "test-util")]
 use crate::app::App;
+#[cfg(feature = "test-util")]
+use crate::app::export::{ArchivePause, ArchiveStep, Release};
 use crate::error::{AppError, Reason};
 
 /// Maximum UTF-8 byte length of a cleaned path segment before `" (n)"` and `".md"`.
@@ -93,6 +95,9 @@ pub(in crate::app) struct PersonalExportLimiter {
     /// Where a test pauses the next run ([`App::pause_personal_export`]).
     #[cfg(feature = "test-util")]
     pause: Mutex<Option<ExportPause>>,
+    /// Where a test pauses the next run's archive ([`App::pause_personal_archive`]).
+    #[cfg(feature = "test-util")]
+    archive_pause: Mutex<Option<ArchivePause>>,
 }
 
 /// A run paused before a read: of the blocks of `kind` of the container
@@ -122,6 +127,15 @@ impl PersonalExportLimiter {
             return time;
         }
         EXPORT_RUN_TIME
+    }
+
+    /// The pause a test set for the next run's archive, taken by that run.
+    #[cfg(feature = "test-util")]
+    pub(in crate::app) fn take_archive_pause(&self) -> Option<ArchivePause> {
+        self.archive_pause
+            .lock()
+            .expect("the archive pause is not poisoned")
+            .take()
     }
 
     /// Before a read of the blocks of `kind` of the container `container_id`: waits there
@@ -216,6 +230,26 @@ impl App {
             .run_time
             .lock()
             .expect("the export run time is not poisoned") = Some(time);
+    }
+
+    /// Pauses the next run of the member's own download at the step `at` of its archive,
+    /// on the step's thread: the first is told when it gets there, and the step goes on
+    /// as the second says. For the tests of a run cut off while its archive is made,
+    /// written or opened again.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pause_personal_archive(
+        &self,
+        at: ArchiveStep,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<Release>) {
+        let (reached, reached_rx) = oneshot::channel();
+        let (go_tx, go) = oneshot::channel();
+        *self
+            .personal_exports()
+            .archive_pause
+            .lock()
+            .expect("the archive pause is not poisoned") = Some(ArchivePause { at, reached, go });
+        (reached_rx, go_tx)
     }
 
     /// Pauses the next run of the member's own download before its `at`-th read (from

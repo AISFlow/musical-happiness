@@ -79,7 +79,7 @@ async fn read_and_write(backend: &FileBackend, path: &str, dir: &str) {
     );
 
     // Write creates the directories on the way and reports the size.
-    let content = b"0123456789abcdefghij";
+    let content = WRITTEN;
     assert_eq!(write(backend, path, content).await, 20, "bytes written");
     assert_eq!(
         backend.size(path).await.expect("size"),
@@ -97,13 +97,14 @@ async fn read_and_write(backend: &FileBackend, path: &str, dir: &str) {
     assert_content(backend, path, Some(10..20), b"abcdefghij").await;
     assert_content(backend, path, Some(19..20), b"j").await;
 
-    // Writing again replaces the file.
-    assert_eq!(
-        write(backend, path, b"new").await,
-        3,
-        "bytes written by the rewrite"
+    // Writing again is refused, and the file keeps what it holds.
+    let mut again: &[u8] = b"new";
+    let refused = backend.write(path, &mut again).await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "got {refused:?}"
     );
-    assert_content(backend, path, None, b"new").await;
+    assert_content(backend, path, None, content).await;
 
     // An empty file is a file.
     let empty = format!("{dir}/empty.bin");
@@ -120,18 +121,21 @@ async fn read_and_write(backend: &FileBackend, path: &str, dir: &str) {
     assert_content(backend, &empty, None, b"").await;
 }
 
-/// Expects `path` to hold `new`, as [`read_and_write`] leaves it.
+/// What [`read_and_write`] leaves at its path.
+const WRITTEN: &[u8] = b"0123456789abcdefghij";
+
+/// Expects `path` to hold [`WRITTEN`], as [`read_and_write`] leaves it.
 async fn copy_and_rename(backend: &FileBackend, path: &str, dir: &str) {
     // Copy keeps the source; the target may be in a directory that does not exist yet.
     let copy = format!("{dir}/0/board-1/7copy.png");
     backend.copy(path, &copy).await.expect("copy");
-    assert_content(backend, &copy, None, b"new").await;
-    assert_content(backend, path, None, b"new").await;
+    assert_content(backend, &copy, None, WRITTEN).await;
+    assert_content(backend, path, None, WRITTEN).await;
 
     // Rename moves the file.
     let moved = format!("{dir}/0/board-2/7moved.png");
     backend.rename(&copy, &moved).await.expect("rename");
-    assert_content(backend, &moved, None, b"new").await;
+    assert_content(backend, &moved, None, WRITTEN).await;
     assert!(
         !backend.exists(&copy).await.expect("exists"),
         "the source of a rename is gone"
@@ -219,6 +223,123 @@ async fn refused_paths(backend: &FileBackend, existing: &str) {
     }
 }
 
+/// No write of a new file replaces one: a second put, write, copy or move to a path
+/// that holds a file is refused as [`StorageError::AlreadyExists`], and the file keeps
+/// its bytes. A create of those very bytes is the write done. `dir` is a path prefix
+/// unique to this run.
+async fn no_write_replaces_a_file(backend: &FileBackend, dir: &str) {
+    let taken = format!("{dir}/taken/7file");
+    let first = b"the first write";
+    backend
+        .put_bytes(&taken, Bytes::from_static(first))
+        .await
+        .expect("the first put is taken");
+    let other = format!("{dir}/taken/7other");
+    write(backend, &other, b"another file").await;
+
+    let refused = backend
+        .put_bytes(&taken, Bytes::from_static(b"a second put"))
+        .await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "a second put: {refused:?}"
+    );
+    let mut second: &[u8] = b"a second write";
+    let refused = backend.write(&taken, &mut second).await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "a second write: {refused:?}"
+    );
+    let refused = backend.copy(&other, &taken).await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "a copy onto it: {refused:?}"
+    );
+    let refused = backend.rename(&other, &taken).await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "a move onto it: {refused:?}"
+    );
+    assert_content(backend, &taken, None, first).await;
+    assert_content(backend, &other, None, b"another file").await;
+
+    // A create of the bytes the file holds is the write done: so a create whose answer
+    // or whose record was lost, sent again and refused for the file it made, is settled.
+    backend
+        .put_bytes(&taken, Bytes::from_static(first))
+        .await
+        .expect("the bytes the storage holds are the write done");
+    let mut again: &[u8] = first;
+    let written = backend.write(&taken, &mut again).await;
+    assert_eq!(written.ok(), Some(15), "written again");
+    let other = backend
+        .put_bytes(&taken, Bytes::from_static(b"the other write"))
+        .await;
+    assert!(
+        matches!(other, Err(StorageError::AlreadyExists(_))),
+        "other bytes of the same length: {other:?}"
+    );
+    assert_content(backend, &taken, None, first).await;
+}
+
+#[tokio::test]
+async fn a_second_create_of_one_path_is_refused_on_the_local_disk() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("storage-tests")
+        .join(new_id());
+    let backend = FileBackend::Local(LocalFiles::new(&root));
+    no_write_replaces_a_file(&backend, "run").await;
+    // A large file is placed as a small one is, and told from another by its bytes.
+    let mut large = vec![7_u8; fvoci_model::BLOB_PART_BYTES + 1];
+    write(&backend, "run/large/7file", &large).await;
+    write(&backend, "run/large/7file", &large).await;
+    large[fvoci_model::BLOB_PART_BYTES] = 8;
+    let mut other = large.as_slice();
+    let refused = backend.write("run/large/7file", &mut other).await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "a second large write of other bytes: {refused:?}"
+    );
+    std::fs::remove_dir_all(&root).expect("the test's directory is removed");
+}
+
+#[tokio::test]
+#[ignore = "needs an S3-compatible server; see the module documentation"]
+async fn a_second_create_of_one_key_is_refused_by_the_object_store() {
+    let config = s3_config();
+    assert!(
+        !config.endpoint.is_empty() && !config.bucket.is_empty(),
+        "set FVOCI_S3_TEST_ENDPOINT and FVOCI_S3_TEST_BUCKET to run this test"
+    );
+    let files = S3Files::new(&config).expect("the S3 settings are usable");
+    let dir = new_id();
+    no_write_replaces_a_file(&FileBackend::S3(files.clone()), &dir).await;
+
+    // An upload in parts completes only where no object is.
+    let path = format!("{dir}/taken/7file");
+    let upload_id = files
+        .create_multipart(&path)
+        .await
+        .expect("the upload starts");
+    let part = files
+        .put_part(&path, &upload_id, 0, vec![Bytes::from_static(b"in parts")])
+        .await
+        .expect("the part is taken");
+    let refused = files
+        .complete_multipart(&path, &upload_id, vec![part])
+        .await;
+    assert!(
+        matches!(refused, Err(StorageError::AlreadyExists(_))),
+        "an upload in parts completed onto it: {refused:?}"
+    );
+    files
+        .abort_multipart(&path, &upload_id)
+        .await
+        .expect("the upload is aborted");
+    let backend = FileBackend::S3(files);
+    assert_content(&backend, &path, None, b"the first write").await;
+}
+
 #[tokio::test]
 async fn local_backend() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -257,6 +378,49 @@ fn s3_config() -> S3Config {
         https: var("FVOCI_S3_TEST_SSL") == "true",
         ..S3Config::default()
     }
+}
+
+/// The upload housekeeping finds the uploads in parts no row holds by listing them: an
+/// open one is listed under the prefix by its key, the identifier listed ends it, and
+/// an ended one is listed no more. The identifier listed is not asked to be the one
+/// that was given: R2 lists another. (Cloudflare's local R2 does not list them; this
+/// and the run on a real bucket do.)
+#[tokio::test]
+#[ignore = "needs an S3-compatible server; see the module documentation"]
+async fn uploads_in_parts_left_open_are_listed_by_the_object_store() {
+    let config = s3_config();
+    assert!(
+        !config.endpoint.is_empty() && !config.bucket.is_empty(),
+        "set FVOCI_S3_TEST_ENDPOINT and FVOCI_S3_TEST_BUCKET to run this test"
+    );
+    let files = S3Files::new(&config).expect("the S3 settings are usable");
+    let path = format!("{}/open/7file", new_id());
+    let upload_id = files
+        .create_multipart(&path)
+        .await
+        .expect("the upload starts");
+    let open = files.list_multipart_uploads().await.expect("listed");
+    let listed = open
+        .iter()
+        .find(|upload| upload.path == path)
+        .unwrap_or_else(|| panic!("the open upload is listed by its key: {open:?}"));
+    assert!(listed.initiated_at.is_some(), "with when it was begun");
+    files
+        .abort_multipart(&listed.path, &listed.upload_id)
+        .await
+        .expect("the upload is ended by the identifier listed");
+    let open = files.list_multipart_uploads().await.expect("listed");
+    assert!(
+        !open.iter().any(|upload| upload.path == path),
+        "the ended upload is not listed: {open:?}"
+    );
+    let late = files
+        .put_part(&path, &upload_id, 0, vec![Bytes::from_static(b"late")])
+        .await;
+    assert!(
+        late.is_err(),
+        "and takes no part under the identifier given"
+    );
 }
 
 #[tokio::test]

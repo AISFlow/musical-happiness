@@ -36,6 +36,7 @@
 - `unzip`이 있어야 하고, 저장소 루트에서 `cargo build -p fvoci-server --bins --examples`와 `pnpm --filter web run build`를 먼저 돌린다(지어 둔 `dist`를 쓴다).
 - `FVOCI_STORE_TEST_CONN_STRING`(역할 `fvoci`)과 `FVOCI_STORE_TEST_SUPERUSER_CONN_STRING`(슈퍼유저)을 준다: 값은 저장소 루트 `docs/handoff.md`의 2절.
 - `tools/live-server.ts`가 `FVOCI_LIVE_PORT`부터 연속 포트로 서버·가짜 OIDC·SMTP·검색을 띄우니 나란히 돌릴 때는 간격을 12 이상 둔다. 테스트는 `e2e-live/`, `workers: 1`.
+- `FVOCI_LIVE_SHARD=2/3`은 세 조각 중 둘째만 돈다(`tools/live-shards.ts`). 조각마다 서버와 데이터베이스가 따로이고 CI는 조각 하나에 러너 하나를 쓴다. 한 기기에서 나란히 돌리면 조각마다 `FVOCI_LIVE_PORT`를 준다.
 
 `look`은 `build`, `build-storybook` 뒤 `tools/serve.ts`로 `/app/`(CSP·메모리 구현)과 `/storybook/`을 캐시 없이 서빙한다. `/app/?dev=1`은 창 너비와 단계를 보인다.
 

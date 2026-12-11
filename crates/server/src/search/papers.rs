@@ -18,7 +18,14 @@ use crate::app::App;
 use crate::error::AppError;
 
 /// How many pages are asked for, for each hit asked: pages of one paper come once.
-const PAGES_A_HIT: usize = 3;
+pub(super) const PAGES_A_HIT: usize = 3;
+
+/// How many pages are asked for `limit` papers.
+pub(super) fn pages_asked(limit: usize) -> usize {
+    limit
+        .saturating_mul(PAGES_A_HIT)
+        .min(PAPER_SEARCH_MAX_LIMIT)
+}
 
 impl App {
     /// The papers that `asked` finds, where it looks at them; none where it does not.
@@ -59,10 +66,7 @@ impl App {
             workspace_id: workspace_id.to_owned(),
             query: asked.text.clone(),
             scope: PaperScope::All,
-            limit: asked
-                .limit
-                .saturating_mul(PAGES_A_HIT)
-                .min(PAPER_SEARCH_MAX_LIMIT),
+            limit: pages_asked(asked.limit),
         };
         let found = self.papers_in_turn(papers, by).await?;
         Ok(paper_hits(found.hits, asked.limit))
@@ -70,7 +74,7 @@ impl App {
 }
 
 /// The first `limit` papers of `pages`, each at its first page.
-fn paper_hits(pages: Vec<PaperSearchHit>, limit: usize) -> Vec<SearchHit> {
+pub(super) fn paper_hits(pages: Vec<PaperSearchHit>, limit: usize) -> Vec<SearchHit> {
     let mut seen = HashSet::new();
     pages
         .into_iter()

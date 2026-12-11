@@ -15,7 +15,7 @@ import {
   type PublicLinkChange,
   type ViewDraft,
 } from '../state/backend.ts';
-import type { PublicSite } from '../state/public-site.ts';
+import { publicSiteOf, publicSiteSettingsOf, type PublicSite } from '../state/public-site.ts';
 import type { BlockTurns } from '../state/write.ts';
 
 import {
@@ -24,7 +24,6 @@ import {
   memberOf,
   newBoardOf,
   publicLinkOf,
-  publicSiteOf,
   viewOf,
   type Schemas,
 } from './convert.ts';
@@ -267,7 +266,7 @@ export class ServerContainers {
       await this.#deps.inWorkspace<Schemas['PublicSite']>(
         '/containers/{containerId}/public-site',
         { containerId: id },
-        { method: 'PUT', json: publicSiteOf(site) },
+        { method: 'PUT', json: publicSiteSettingsOf(site) },
       ),
     );
   }

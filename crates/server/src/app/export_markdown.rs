@@ -37,7 +37,7 @@ use self::layout::{FILES_FOLDER, Placed, layout};
 use self::names::{Folder, file_name_of, front_matter, name_of};
 use super::App;
 use super::body_markdown::{ExportPlaces, Exported, MarkdownReader, relative};
-use super::export::{ArchiveWriter, ExportedArchive, is_stored_name, utc};
+use super::export::{ExportedArchive, is_stored_name, utc};
 use super::references::MAX_REFERENCE_IDS;
 use crate::error::AppError;
 use crate::metrics::ContainerWork;
@@ -68,8 +68,7 @@ impl App {
                 .await?,
         );
 
-        let path = self.new_export_file("zip").await?;
-        let mut writer = ArchiveWriter::create(path.path()).await?;
+        let mut writer = self.new_archive("zip").await?;
         for one in &entries {
             let text = self
                 .exported_file(reader, container, one, &attachments, &places)
@@ -99,7 +98,7 @@ impl App {
             }
         }
         writer.finish().await?;
-        let archive = ExportedArchive::open(path).await?;
+        let archive = writer.open().await?;
         self.metrics().container_copied(
             ContainerWork::Export,
             super::container_copies::counted_as(container.kind),

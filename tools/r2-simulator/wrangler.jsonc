@@ -1,0 +1,20 @@
+// A Worker that is only ever run locally, for the bucket the local R2 serves at
+// /cdn-cgi/local/r2/s3/fvoci-sim. `experimental_s3_credentials` is experimental in
+// Wrangler and may change; the keys are for this simulator alone.
+{
+  "name": "r2-simulator",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-29",
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "fvoci-sim",
+      "local_dev": {
+        "experimental_s3_credentials": {
+          "accessKeyId": "fvoci-sim-key",
+          "secretAccessKey": "fvoci-sim-secret"
+        }
+      }
+    }
+  ]
+}

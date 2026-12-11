@@ -58,4 +58,8 @@ pub struct ClientConfig {
     /// When false, clients stay on the offline SVG fallback without loading vector map
     /// bundles.
     pub map_basemap_available: bool,
+    /// Whether the app sends a file's bytes to the bucket itself, on URLs the server
+    /// signs (an S3 store with `file_storage_s3.public_url`); when false, through the
+    /// server (tus).
+    pub signed_uploads: bool,
 }

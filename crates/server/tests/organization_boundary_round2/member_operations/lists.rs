@@ -34,6 +34,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "getOidcProvider",
     "getOrgApiTokens",
     "getOrgAiSettings",
+    "getOrgEmbeddings",
     "getOrgGeoSettings",
     "getOrgAudit",
     "exportOrgAudit",
@@ -51,6 +52,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "patchOrganization",
     "putOidcProvider",
     "putOrgAiSettings",
+    "putOrgEmbeddings",
     "putOrgGeoSettings",
     "deleteOrgGeoSettings",
     "putOrgRole",
@@ -60,6 +62,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "revokeOrgApiToken",
     "startOidcTrial",
     "testOrgAi",
+    "testOrgEmbeddings",
     "verifyOrgVerifiedDomain",
     "createWebhook",
     "deleteWebhook",
@@ -72,6 +75,11 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "testWebhook",
     // A token the member never made.
     "revokeApiToken",
+    // A server that keeps its files on its disk signs no uploads, and the upload named is
+    // one sent through TUS.
+    "signSignedUpload",
+    "commitSignedUpload",
+    "cancelSignedUpload",
     // A card template of the board that was never made.
     "getBoardCardTemplate",
     "updateBoardCardTemplate",

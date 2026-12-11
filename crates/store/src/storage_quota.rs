@@ -396,6 +396,8 @@ impl Store {
                 del.bind(Time(now)).push(
                     " AND NOT EXISTS (SELECT 1 FROM uploads AS u \
                            WHERE u.org_id = r.org_id AND u.reservation_id = r.id) \
+                       AND NOT EXISTS (SELECT 1 FROM signed_uploads AS s \
+                           WHERE s.org_id = r.org_id AND s.reservation_id = r.id) \
                            RETURNING r.org_id, r.bytes",
                 );
                 let rows = scope.fetch_all(del).await?;

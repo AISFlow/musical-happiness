@@ -1,0 +1,8 @@
+{
+  "name": "r2-simulator",
+  "private": true,
+  "description": "Cloudflare's local R2, served over its S3 API, for the R2 conformance tests (crates/server/tests/r2_conformance.rs): `cargo xtask r2-simulator` installs it from pnpm-lock.yaml here and runs it. A simulator passing is not R2 passing.",
+  "dependencies": {
+    "wrangler": "4.172.1"
+  }
+}

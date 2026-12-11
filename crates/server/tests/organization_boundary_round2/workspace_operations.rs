@@ -337,7 +337,7 @@ impl Case {
 
 /// What each operation of the instance's operator answers the first founder, its
 /// operator; the later founder is refused every one (403).
-const OPERATOR_STATUSES: [(&str, u16); 28] = [
+const OPERATOR_STATUSES: [(&str, u16); 31] = [
     ("operatorOverview", 200),
     ("operatorUpdatePolicies", 200),
     ("operatorSearchUsers", 200),
@@ -347,6 +347,9 @@ const OPERATOR_STATUSES: [(&str, u16); 28] = [
     ("operatorEraseUser", 204),
     ("operatorGetOrgEntitlements", 200),
     ("operatorSetOrgEntitlements", 200),
+    ("operatorGetOrgOpencodeApproval", 200),
+    ("operatorSetOrgOpencodeApproval", 200),
+    ("operatorWithdrawOrgOpencodeApproval", 200),
     ("operatorGetOrgSecretModules", 200),
     ("operatorSetOrgSecretModules", 200),
     ("operatorProductStats", 200),
@@ -378,7 +381,8 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let bridge = super::fake_accounting::FakeAccounting::start().await;
     let settings = bridge.settings();
     let site = super::fake_web::FakeWeb::start().await;
-    let server = parity_setup(&fake, &smtp, &anthropic, &geo, &sns)
+    let s3 = super::fake_s3::FakeS3::start().await;
+    let server = parity_setup(&fake, &smtp, &anthropic, &geo, &sns, &s3)
         .configure(move |config| {
             config.accounting_data = settings;
             config.webhooks.reader_allow_private_addresses = true;
@@ -501,8 +505,13 @@ fn parity_setup(
     anthropic: &FakeAnthropic,
     geo: &FakeGeo,
     sns: &super::fake_sns::FakeSns,
+    s3: &super::fake_s3::FakeS3,
 ) -> Setup {
+    // Files are kept in a bucket, so that the server signs uploads to it.
+    let mut bucket = s3.config();
+    bucket.public_url = format!("http://{}/{}", s3.endpoint(), bucket.bucket);
     Setup::local_mode()
+        .s3(bucket)
         .trusting_oidc_provider(&fake.certificate_der)
         .smtp(smtp.settings())
         .ai(anthropic.settings())
@@ -574,6 +583,10 @@ async fn ask_the_assistant(case: &mut Case) {
     case.run("putOrgAiSettings", &[], json!({"enabled": true}))
         .await;
     case.run("testOrgAi", &[], json!({})).await;
+    case.run("getOrgEmbeddings", &[], json!({})).await;
+    case.run("putOrgEmbeddings", &[], json!({"provider": "hosted"}))
+        .await;
+    case.run("testOrgEmbeddings", &[], json!({})).await;
     case.run("getAiStatus", &[], json!({})).await;
     let asked = json!({"containerId": board, "blockId": card, "action": "summarize"});
     case.run("aiAssist", &[], asked).await;
@@ -781,10 +794,14 @@ fn is_ceremony_bytes(text: &str) -> bool {
 }
 
 /// Keep response semantics while replacing generated identifiers, times and the
-/// fixture's founder label. Instance administrator status deliberately differs.
+/// fixture's founder label. Instance administrator status and instance-org `OpenCode`
+/// eligibility deliberately differ between the first and later founders.
 fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
     if field == "isAdmin" {
         return json!("<instance-role>");
+    }
+    if field == "opencodeAllowed" {
+        return json!("<instance-org-opencode>");
     }
     match value {
         // The times of a booking page's slots count from the moment it is read.
@@ -799,6 +816,8 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         }
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                // A URL the server signs carries its key, time and signature.
+                || (field == "url" && text.contains("X-Amz-Signature="))
                 || (field == "id" && is_ceremony_bytes(text))
                 || text
                     .strip_prefix("hl-")

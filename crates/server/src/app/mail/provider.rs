@@ -4,12 +4,10 @@
 //! to be left alone, the name of its error, and what its body says of the attempt:
 //! never its text.
 
-mod clock;
 pub(super) mod cloudflare;
 mod http_signature;
 pub(super) mod oci;
 pub(super) mod ses;
-mod sigv4;
 
 use std::time::Duration;
 

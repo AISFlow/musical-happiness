@@ -389,6 +389,9 @@ pub(super) fn names_a_container(path: &str) -> bool {
         "/users/me/time/",
         "/w/{workspaceId}/catalogs/",
         "/public/sites/",
+        // A server signs uploads only to a bucket, and this one keeps its files on its
+        // disk: `signed_uploads.rs`, on a bucket, asks who reaches a signed upload.
+        "/w/{workspaceId}/signed-uploads/",
     ];
     !elsewhere.iter().any(|prefix| rest.starts_with(prefix))
         && NAMING.iter().any(|parameter| path.contains(parameter))

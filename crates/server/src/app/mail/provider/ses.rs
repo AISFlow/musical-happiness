@@ -11,9 +11,8 @@ use serde_json::json;
 
 use super::super::mime;
 use super::super::outbound::{Outbound, Outcome, Outgoing};
-use super::clock::Moment;
-use super::sigv4::{Request, Signer};
 use super::{Answer, host_of};
+use crate::auth::sigv4::{Signed, Signer, header_signature};
 use crate::config::mail::{Secret, SesKeys};
 
 /// The path of `SendEmail`.
@@ -61,37 +60,42 @@ impl Ses {
             "Content": {"Raw": {"Data": STANDARD.encode(raw)}},
         })
         .to_string();
-        let now = Moment::now();
-        let amz_date = now.amz_date();
         // What is signed is what is sent: the host is the one reqwest writes.
         let headers = [
             ("content-type", "application/json"),
             ("host", self.host.as_str()),
-            ("x-amz-date", amz_date.as_str()),
         ];
-        let signer = Signer {
+        let key = Signer {
             access_key_id: &self.access_key_id,
             secret_access_key: self.secret_access_key.expose(),
+            session_token: None,
             region: &self.region,
             service: "ses",
         };
-        let authorization = signer.authorization(
-            &Request {
-                method: "POST",
-                path: PATH,
-                headers: &headers,
-                body: body.as_bytes(),
-            },
-            now,
+        let signed = Signed {
+            method: "POST",
+            url: self.url.as_str(),
+            headers: &headers,
+        };
+        let signature =
+            match header_signature(&key, &signed, body.as_bytes(), std::time::SystemTime::now()) {
+                Ok(signature) => signature,
+                // The endpoint was read as a URL and the headers are the server's own:
+                // what cannot sign one message signs none.
+                Err(error) => {
+                    tracing::error!(%error, "a request to SES could not be signed");
+                    return Outcome::PathDown { code: None };
+                }
+            };
+        let request = headers.iter().filter(|(name, _)| *name != "host").fold(
+            self.client.post(self.url.clone()),
+            |request, (name, value)| request.header(*name, *value),
         );
-        let request = headers
+        let request = signature
             .iter()
-            .filter(|(name, _)| *name != "host")
-            .fold(
-                self.client.post(self.url.clone()),
-                |request, (name, value)| request.header(*name, *value),
-            )
-            .header("authorization", authorization)
+            .fold(request, |request, (name, value)| {
+                request.header(name.as_str(), value.as_str())
+            })
             .body(body);
         match super::send(request).await {
             Ok(answer) => outcome_of(&answer),

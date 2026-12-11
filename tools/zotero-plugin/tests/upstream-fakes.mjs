@@ -165,9 +165,12 @@ export function annotationItem({ id, key, parentID, version = 0, dateModified = 
   };
 }
 
-// A server that records every batch and answers like `POST /api/v1/library/sync`.
-export function recordingServer({ cursor = 0, limitBytes = Infinity } = {}) {
-  const state = { cursor, batches: [], requests: [], rejected: 0 };
+// A server that records every batch and answers like `POST /api/v1/library/sync`: 413 past
+// `limitBytes`, and past `slowBytes` the 408 a link too slow for a body of that size gets.
+// `attempts` holds each batch sent, by its records, and whether it was taken; `unsettled`
+// answers, for a batch taken, the papers whose citation key could not be settled.
+export function recordingServer({ cursor = 0, limitBytes = Infinity, slowBytes = Infinity, unsettled = () => [] } = {}) {
+  const state = { cursor, batches: [], requests: [], rejected: 0, attempts: [], slowBytes };
   state.fetch = async (url, init = {}) => {
     state.requests.push({ url, method: init.method ?? "GET", body: init.body });
     if (url.includes("/library/sync/cursor")) {
@@ -180,11 +183,20 @@ export function recordingServer({ cursor = 0, limitBytes = Infinity } = {}) {
       return new Response(JSON.stringify({ workspaces: [{ id: "ws-1", title: "Lab" }] }), { status: 200 });
     }
     if (url.endsWith("/api/v1/library/sync")) {
-      if (new TextEncoder().encode(init.body).length > limitBytes) {
+      const bytes = new TextEncoder().encode(init.body).length;
+      const sent = JSON.parse(init.body);
+      const records = sent.items.length + sent.annotations.length;
+      if (bytes > limitBytes) {
         state.rejected += 1;
+        state.attempts.push({ records, taken: false });
         return new Response(JSON.stringify({ detail: "payload too large" }), { status: 413 });
       }
-      const body = JSON.parse(init.body);
+      if (bytes > state.slowBytes) {
+        state.attempts.push({ records, taken: false });
+        return new Response(JSON.stringify({ detail: "the request body came too slowly", reason: "request_too_slow" }), { status: 408 });
+      }
+      state.attempts.push({ records, taken: true });
+      const body = sent;
       state.batches.push(body);
       if (body.cursorVersion !== undefined) state.cursor = Math.max(state.cursor, body.cursorVersion);
       return new Response(JSON.stringify({
@@ -194,6 +206,8 @@ export function recordingServer({ cursor = 0, limitBytes = Infinity } = {}) {
         upsertedAnnotations: body.annotations.length,
         deletedItems: (body.deletedItemKeys ?? []).length,
         deletedAnnotations: (body.deletedAnnotationKeys ?? []).length,
+        rekeyed: [],
+        unsettled: unsettled(body),
       }), { status: 200 });
     }
     return new Response(JSON.stringify({ id: "cit-1" }), { status: 201 });

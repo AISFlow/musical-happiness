@@ -151,11 +151,7 @@ impl TusStreamState<'_> {
             self.buffer.clear();
             return Ok(outcome);
         }
-        let doom_at = now.saturating_add(self.app.config().uploads.expiration_millis());
-        self.app
-            .store()
-            .mark_writing(&self.upload.path, doom_at)
-            .await?;
+        self.mark_place().await?;
         let payload = Bytes::from(std::mem::take(&mut self.buffer));
         if let Err(error) = self.app.files().put_bytes(&self.upload.path, payload).await {
             self.app
@@ -172,7 +168,6 @@ impl TusStreamState<'_> {
         digest: Sha256Digest,
         at: DavCommitAt<'_>,
     ) -> Result<PutDavOutcome, AppError> {
-        let now = at.now;
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
             .await?;
@@ -201,11 +196,7 @@ impl TusStreamState<'_> {
                 size,
             });
         }
-        let doom_at = now.saturating_add(self.app.config().uploads.expiration_millis());
-        self.app
-            .store()
-            .mark_writing(&self.upload.path, doom_at)
-            .await?;
+        self.mark_place().await?;
         let etags: Vec<String> = self.part_etags.iter().map(|p| p.etag.clone()).collect();
         let sizes: Vec<u64> = self.part_etags.iter().map(|p| p.size).collect();
         if let Err(error) = s3
@@ -284,11 +275,7 @@ impl TusStreamState<'_> {
         {
             return Ok(outcome);
         }
-        let doom_at = now.saturating_add(self.app.config().uploads.expiration_millis());
-        self.app
-            .store()
-            .mark_writing(&self.upload.path, doom_at)
-            .await?;
+        self.mark_place().await?;
         let mut reader = File::open(self.app.tus_local_path(&self.upload.id))
             .await
             .map_err(|e| AppError::internal(format_args!("tus dav local open: {e}")))?;
