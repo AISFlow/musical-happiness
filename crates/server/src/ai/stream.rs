@@ -1,6 +1,6 @@
 //! Provider-neutral types shared across the Anthropic and OpenAI-compatible clients.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fvoci_model::AiTestOutcome;
 
@@ -130,14 +130,19 @@ pub(crate) fn parse_retry_after(response: &reqwest::Response) -> Option<Duration
 }
 
 /// The wait a `Retry-After` value `raw` asks for at `now`: whole seconds, or until an
-/// HTTP-date (rounded up to the second), clamped to [`MAX_RETRY_AFTER`].
+/// HTTP-date (rounded up to the second), clamped to [`MAX_RETRY_AFTER`]. The date is
+/// RFC 9110's IMF-fixdate, which RFC 2822 reads; its two obsolete forms are no wait.
 pub(crate) fn parse_retry_after_value(raw: &str, now: SystemTime) -> Option<Duration> {
     let trimmed = raw.trim();
     if let Ok(seconds) = trimmed.parse::<u64>() {
         return (seconds > 0).then(|| Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
     }
-    let target = httpdate::parse_http_date(trimmed).ok()?;
-    let wait = target.duration_since(now).ok()?;
+    let target = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(trimmed)
+        .ok()?;
+    // An HTTP-date has whole seconds; one before 1970 is past.
+    let at = UNIX_EPOCH + Duration::from_secs(u64::try_from(target.as_second()).ok()?);
+    let wait = at.duration_since(now).ok()?;
     let secs = wait
         .as_secs()
         .saturating_add(u64::from(wait.subsec_nanos() > 0));

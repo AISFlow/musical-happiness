@@ -10,7 +10,8 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use super::client_tests::{http_json, read_request, test_key, test_prompt, write_response};
+use super::client_tests::{test_key, test_prompt};
+use super::loopback_http::{http_json, read_request, write_response};
 use super::stream::{Endpoint, Piece, TokenLimitField, parse_retry_after_value};
 use super::{Assistant, Target};
 use crate::config::ai::AiSettings;
@@ -210,20 +211,23 @@ async fn openai_check_takes_only_a_chat_completion_for_ok() {
 
 #[test]
 fn retry_after_takes_an_http_date_as_well_as_seconds() {
+    // Fri, 15 Jan 2027 08:00:00 GMT.
     let now = UNIX_EPOCH + Duration::from_hours(500_000);
     let wait = |raw: &str| parse_retry_after_value(raw, now);
     assert_eq!(
-        wait(&httpdate::fmt_http_date(now + Duration::from_secs(45))),
+        wait("Fri, 15 Jan 2027 08:00:45 GMT"),
         Some(Duration::from_secs(45))
     );
     assert_eq!(
-        wait(&httpdate::fmt_http_date(now + Duration::from_hours(24))),
+        wait("Sat, 16 Jan 2027 08:00:00 GMT"),
         Some(Duration::from_secs(3600)),
         "clamped to an hour"
     );
+    assert_eq!(wait("Fri, 15 Jan 2027 07:59:55 GMT"), None, "in the past");
     assert_eq!(
-        wait(&httpdate::fmt_http_date(now - Duration::from_secs(5))),
-        None
+        wait("Friday, 15-Jan-27 08:00:45 GMT"),
+        None,
+        "RFC 850, obsolete"
     );
     assert_eq!(wait("17"), Some(Duration::from_secs(17)));
     assert_eq!(wait("0"), None);
