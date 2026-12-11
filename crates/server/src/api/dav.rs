@@ -143,26 +143,9 @@ async fn handle_dav(State(app): State<App>, request: Request) -> Response {
     }
 
     let base_path = base_path_of(&app.config().server_url);
-    let path_mode = match dav_method {
-        Some(Method::Put | Method::Mkcol | Method::Proppatch | Method::Lock) => PathMode::Write,
-        _ => PathMode::Lookup,
-    };
-    if parts.uri.to_string().contains('#') {
-        return dav_error_response(
-            StatusCode::BAD_REQUEST,
-            "request URI must not contain a '#' fragment",
-        );
-    }
-    // The router hands the path below the server's base path (`FVOCI_BASE_PATH`) and
-    // `/dav`; `base_path`, of `server_url`, is the one of the URLs clients see, in hrefs
-    // and `Destination` (a proxy in front may strip it before the request comes here).
-    let routed = format!("{PREFIX}{}", parts.uri.path());
-    let route = match parse_dav_route(&routed, "", path_mode) {
-        Ok(r) => r,
-        Err(RouteParseError::NotUnderDav) => return StatusCode::NOT_FOUND.into_response(),
-        Err(RouteParseError::BadRequest(msg)) => {
-            return dav_error_response(StatusCode::BAD_REQUEST, &msg);
-        }
+    let route = match parse_request_route(&parts.uri, dav_method) {
+        Ok(route) => route,
+        Err(refused) => return refused.into_response(),
     };
 
     let (root_access, namespace_prefix, segments) = match route {
@@ -252,6 +235,32 @@ async fn dispatch_dav_method(
         None if effective_method == "POST" => tus::handle_tus_create(ctx, headers, body).await,
         None => method_not_allowed_response(),
     }
+}
+
+fn parse_request_route(
+    uri: &axum::http::Uri,
+    dav_method: Option<Method>,
+) -> Result<DavRoute, DavReject> {
+    let path_mode = match dav_method {
+        Some(Method::Put | Method::Mkcol | Method::Proppatch | Method::Lock) => PathMode::Write,
+        _ => PathMode::Lookup,
+    };
+    if uri.to_string().contains('#') {
+        return Err(reject(dav_error_response(
+            StatusCode::BAD_REQUEST,
+            "request URI must not contain a '#' fragment",
+        )));
+    }
+    // The router hands the path below the server's base path (`FVOCI_BASE_PATH`) and
+    // `/dav`; `base_path`, of `server_url`, is the one of the URLs clients see, in hrefs
+    // and `Destination` (a proxy in front may strip it before the request comes here).
+    let routed = format!("{PREFIX}{}", uri.path());
+    parse_dav_route(&routed, "", path_mode).map_err(|err| match err {
+        RouteParseError::NotUnderDav => reject(StatusCode::NOT_FOUND.into_response()),
+        RouteParseError::BadRequest(msg) => {
+            reject(dav_error_response(StatusCode::BAD_REQUEST, &msg))
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
