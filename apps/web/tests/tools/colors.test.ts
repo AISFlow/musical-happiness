@@ -57,6 +57,7 @@ describe('raw colours', () => {
       '<div class="bg-[navy] text-[color:hotpink]"></div>',
       '.y { box-shadow: 0 0 0 1px color-mix(in srgb, black 12%, white); }',
       '.z { background: url("white.png") white; }',
+      `.u { background: url("data:image/svg+xml,<svg fill='black'/>"); }`,
     ].join('\n');
     const named = (file: string): string[] =>
       findRawColors(file, source).map((one) => one.split('`')[1] ?? '');
@@ -71,6 +72,8 @@ describe('raw colours', () => {
       'text-[color:hotpink]',
       'box-shadow: 0 0 0 1px color-mix(in srgb, black',
       'background: url() white',
+      `background: url("data:image/svg+xml,<svg fill='black`,
+      "fill='black",
     ]);
     expect(named('src/a.css')).toEqual(named('src/a.svelte'));
     expect(named('src/a.ts')).toEqual([]);

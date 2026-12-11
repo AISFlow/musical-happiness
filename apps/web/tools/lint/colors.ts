@@ -78,8 +78,11 @@ const NAMED_ATTRIBUTE = new RegExp(
 );
 /** One in a class of Tailwind with a value of its own (`bg-[tomato]`). */
 const NAMED_CLASS = new RegExp(`(?:${UTILITIES})-\\[(?:color:)?(?:${NAMED})\\]`, 'gi');
-/** An address in CSS (`url("white.png")`, `url(#fade)`): what it names is a file or an element, no colour. */
-const ADDRESS = /\burl\(\s*(?:"[^"\n]*"|'[^'\n]*'|[^)"'\n]*)\s*\)/gi;
+/**
+ * An address in CSS (`url("white.png")`, `url(#fade)`): what it names is a file or an
+ * element, no colour. A `data:` one is a drawing written in place, searched as the rest.
+ */
+const ADDRESS = /\burl\(\s*(?!["']?\s*data:)(?:"[^"\n]*"|'[^'\n]*'|[^)"'\n]*)\s*\)/gi;
 
 /**
  * What a line of `file` is searched for. A comment keeps the looser rule in
