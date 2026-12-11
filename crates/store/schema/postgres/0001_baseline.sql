@@ -7600,6 +7600,40 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION paper_search_similar(uuid, uuid, uuid, text, text, integer) FROM PUBLIC;
 
+-- Whether the file of the library `p_node_id`, read by `p_caller_id` in `p_workspace_id`
+-- as `paper_search_similar` reads it, still has an embedding job owed and no vector of
+-- the model: the paper is being indexed. False where the caller does not read it, as
+-- for a file that is not there, so that the answer tells nothing of another's files.
+CREATE FUNCTION paper_seed_pending(
+    p_caller_id uuid,
+    p_workspace_id uuid,
+    p_node_id uuid,
+    p_provider text,
+    p_model text
+) RETURNS boolean
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY DEFINER
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    v_org uuid := (NULLIF(current_setting('fvoci.org', true), ''))::uuid;
+BEGIN
+    IF v_org IS NULL OR p_caller_id IS NULL OR p_node_id IS NULL
+       OR NOT paper_node_is_read(v_org, p_node_id, p_caller_id, p_workspace_id, 'all') THEN
+        RETURN false;
+    END IF;
+    RETURN EXISTS (
+        SELECT 1 FROM embedding_jobs AS j
+        WHERE j.org_id = v_org AND j.dav_node_id = p_node_id AND j.dead_at IS NULL
+    ) AND NOT EXISTS (
+        SELECT 1 FROM page_vectors AS v
+        WHERE v.org_id = v_org AND v.dav_node_id = p_node_id
+          AND v.provider = p_provider AND v.model = p_model AND v.dimensions = 1024
+    );
+END $$;
+REVOKE ALL ON FUNCTION paper_seed_pending(uuid, uuid, uuid, text, text) FROM PUBLIC;
+
 -- EXECUTE on the three helpers by vectors only to the server role(s) that read
 -- `search_blocks` (and `fvoci` if there is one), never to PUBLIC, as for the others; and
 -- to them the queue's sequence of generations, as the roles' default privileges would.
@@ -7630,6 +7664,10 @@ BEGIN
         );
         EXECUTE format(
             'GRANT EXECUTE ON FUNCTION %I.paper_search_similar(uuid, uuid, uuid, text, text, integer) TO %s',
+            current_schema(), grantee
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.paper_seed_pending(uuid, uuid, uuid, text, text) TO %s',
             current_schema(), grantee
         );
         -- The triggers that owe an embedding draw the queue's generations as the writer.

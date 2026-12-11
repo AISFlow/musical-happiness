@@ -161,31 +161,30 @@ impl Store {
         .await
     }
 
-    /// Whether `dav_node_id` still has an embedding job queued for it and no `page_vectors`
-    /// of `model` yet; `None` if the database did not answer by `by`.
+    /// Whether the file of the library `dav_node_id`, which `caller_id` reads in
+    /// `workspace_id` as [`Store::similar_papers`] reads it, still has an embedding job
+    /// queued for it and no `page_vectors` of `model` yet: false for a file the caller
+    /// does not read, as for one that is not there. `None` if the database did not answer
+    /// by `by`.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`] on failure.
+    /// Returns [`StoreError::Database`] on failure.
     pub async fn paper_seed_pending(
         &self,
+        caller_id: &str,
+        workspace_id: &str,
         dav_node_id: &str,
         model: &ModelId,
         by: Instant,
     ) -> Result<Option<bool>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT EXISTS (SELECT 1 FROM embedding_jobs WHERE org_id = ");
-            sql.bind(scope.org()?)
-                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
-                .push(
-                    " AND dead_at IS NULL) AND NOT EXISTS \
-                     (SELECT 1 FROM page_vectors WHERE org_id = ",
-                )
-                .bind(scope.org()?)
-                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
-                .push_bind(" AND provider = ", model.provider.as_str())
-                .push_bind(" AND model = ", model.model.as_str())
-                .push_bind(" AND dimensions = ", i64::from(model.dimensions()))
+            let mut sql = scope.sql("SELECT paper_seed_pending(");
+            sql.bind(Id(caller_id))
+                .push_bind(", ", Id(workspace_id))
+                .push_bind(", ", Id(dav_node_id))
+                .push_bind(", ", model.provider.as_str())
+                .push_bind(", ", model.model.as_str())
                 .push(")");
             let Some(rows) = scope.fetch_all_by(sql, by).await? else {
                 return Ok(None);

@@ -78,13 +78,14 @@ type Function = (String, Option<Vec<String>>, bool, Vec<String>);
 /// other role has `EXECUTE`.
 #[tokio::test]
 async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
-    const SEARCH_HELPERS: [&str; 9] = [
+    const SEARCH_HELPERS: [&str; 10] = [
         "paper_search_items_fts",
         "paper_search_items_trgm",
         "paper_search_pages_fts",
         "paper_search_pages_nearest",
         "paper_search_pages_trgm",
         "paper_search_similar",
+        "paper_seed_pending",
         "workspace_search_fts",
         "workspace_search_nearest",
         "workspace_search_trgm",

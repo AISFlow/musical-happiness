@@ -238,7 +238,22 @@ async fn similar_reports_indexing_for_unembedded_seed_and_validates_mcp_args() {
         .expect("fresh file")
         .to_owned();
 
+    // Another member does not read Alice's personal paper: asked by its file, the answer is
+    // the one for a file that is not there, never whether a job is queued for it.
+    let asked = |id: &str| format!("{TEST_WS}/library/similar?davNodeId={id}");
+    let unreadable: Value = ts.client2.get(&asked(&fresh_id)).await.ok_json();
+    let unknown: Value = ts
+        .client2
+        .get(&asked(&fvoci_model::new_id()))
+        .await
+        .ok_json();
+    assert_eq!(
+        unreadable, unknown,
+        "a paper the caller does not read, its job queued, answers as no paper"
+    );
+
     // Seed has no vector yet (its embedding job is queued) -> must report "indexing", not "on".
+    // (Its job was queued, then, when the other member asked.)
     let (hits, said) = like(&ts.client, &format!("davNodeId={fresh_id}")).await;
     assert!(hits.is_empty(), "{hits:?}");
     assert_eq!(
