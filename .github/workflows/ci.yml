@@ -2,7 +2,7 @@
 # the web app's `check`, `test:storybook`, `test` (its three time zones in one run),
 # `build`, `e2e`, `e2e:apple` and `e2e:live` do on a developer's machine, by the same
 # commands, and the store's tests on the other majors of PostgreSQL the server supports,
-# cut into 24 jobs for runners of four processors. At most 21 run at once (`plan` and
+# cut into 26 jobs for runners of four processors. At most 23 run at once (`plan` and
 # `web build` end before the end-to-end jobs start, `ci-done` starts after all): one run
 # fits cleanly in the 40 concurrent jobs the Pro account runs, and concurrent runs contend
 # less for runners. `plan` says which jobs a run may skip, from what it changes
@@ -403,12 +403,17 @@ jobs:
   # once instead of twice. A quick runner takes 33 to 39 minutes of this (7 to build
   # the server, 25 to 30 of tests); the limit leaves room for a runner whose package
   # mirror is slow and for the tests the suite still gains.
+  # Each part on servers and a database of its own (apps/web/tools/live-shards.ts).
   web-e2e-live:
-    name: web e2e:live
+    name: web e2e:live (${{ matrix.shard }}/3)
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e-live"') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -428,12 +433,14 @@ jobs:
       - name: Unpack the build
         run: tar --extract --gzip --file "$RUNNER_TEMP/web-dist.tar.gz" --directory apps/web
       - run: .github/scripts/test-services.sh postgres
-      - run: pnpm --filter web run e2e:live
+      - env:
+          FVOCI_LIVE_SHARD: ${{ matrix.shard }}/3
+        run: pnpm --filter web run e2e:live
       - name: Keep the traces of the failed tests and the servers' logs
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: traces-e2e-live
+          name: traces-e2e-live-${{ matrix.shard }}
           path: |
             apps/web/test-results/
             target/web-live/*/server.log
