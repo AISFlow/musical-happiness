@@ -777,6 +777,11 @@
             "maxLength": 36,
             "type": "string"
           },
+          "conversationId": {
+            "description": "Optional conversation identifier shared across turns of one assistant conversation\n(forwarded as `x-opencode-session: ses_<id>` for `OpenCode`).",
+            "maxLength": 64,
+            "type": "string"
+          },
           "includeAttachments": {
             "description": "Whether the extracted text of files currently attached to the block is sent with\nthe document. Left out, `true`.",
             "type": "boolean"
@@ -843,6 +848,18 @@
         ],
         "type": "string"
       },
+      "AiProvider": {
+        "description": "An AI provider an organization may choose for its assistant.",
+        "enum": [
+          "anthropic",
+          "openai",
+          "gemini",
+          "openrouter",
+          "openai_compatible",
+          "opencode"
+        ],
+        "type": "string"
+      },
       "AiStatus": {
         "description": "Whether a member may use the AI assistant in a workspace.",
         "properties": {
@@ -862,6 +879,7 @@
           "ok",
           "key_rejected",
           "model_not_found",
+          "model_not_allowed",
           "rate_limited",
           "unreachable",
           "no_key"
@@ -1185,6 +1203,7 @@
           "api_tokens_disabled",
           "api_token_revoked",
           "org_ai_updated",
+          "org_embeddings_updated",
           "org_geo_updated",
           "org_audit_exported",
           "edu_verified",
@@ -1237,7 +1256,7 @@
             "type": "integer"
           },
           "detail": {
-            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,\n`model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the\nothers.",
+            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,\n`model`, `key_set`, `key_cleared`, by commas, never a key) or of\n`org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,\n`key_set`, `key_cleared`); `null` for the others.",
             "type": [
               "string",
               "null"
@@ -8544,6 +8563,52 @@
           "workspaceId"
         ],
         "type": "object"
+      },
+      "EmbeddingsProgress": {
+        "description": "How far an organization's embeddings have come, each count up to `cap`.",
+        "properties": {
+          "backfilling": {
+            "description": "Whether its text is still being queued again after a change of model.",
+            "type": "boolean"
+          },
+          "cap": {
+            "description": "The most each count says.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "embeddedChunks": {
+            "description": "Chunks embedded by the active model.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failed": {
+            "description": "Sources given up on after their text failed too often; a change of the\nsettings gives them another go.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "owed": {
+            "description": "Sources still owed an embedding.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backfilling",
+          "cap",
+          "embeddedChunks",
+          "failed",
+          "owed"
+        ],
+        "type": "object"
+      },
+      "EmbeddingsServing": {
+        "description": "Where an organization's text goes now.",
+        "enum": [
+          "platform",
+          "own",
+          "none"
+        ],
+        "type": "string"
       },
       "EmptyTrashResult": {
         "description": "Summary returned after emptying workspace Trash.",
@@ -16056,6 +16121,51 @@
         ],
         "type": "object"
       },
+      "OpencodeApprovalRecord": {
+        "description": "A recorded written `OpenCode` approval for one shared organization.",
+        "properties": {
+          "active": {
+            "description": "Whether this approval holds on the current UTC calendar day.",
+            "type": "boolean"
+          },
+          "approvedOn": {
+            "description": "Calendar day the written approval was given (`YYYY-MM-DD`).",
+            "type": "string"
+          },
+          "expiresOn": {
+            "description": "Optional last calendar day the approval holds (`YYYY-MM-DD`); omitted when open-ended.",
+            "type": "string"
+          },
+          "recordedAt": {
+            "description": "When the approval was last recorded, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "recordedBy": {
+            "description": "Operator user ID who last recorded the approval; omitted if that account was erased.",
+            "type": "string"
+          },
+          "reference": {
+            "description": "Short reference identifying `OpenCode`'s written approval (1–200 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "approvedOn",
+          "recordedAt",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "OpencodePlan": {
+        "description": "Which `OpenCode` billing plan endpoint an organization uses.",
+        "enum": [
+          "pay_as_you_go",
+          "go"
+        ],
+        "type": "string"
+      },
       "OpenedSignedUpload": {
         "description": "A signed upload as the server opened it.",
         "properties": {
@@ -16272,6 +16382,70 @@
         },
         "required": [
           "entries"
+        ],
+        "type": "object"
+      },
+      "OperatorOpencodeApproval": {
+        "description": "Operator view of an organization's `OpenCode` approval state.",
+        "properties": {
+          "allowed": {
+            "description": "`true` when this organization may currently choose and use `OpenCode`.",
+            "type": "boolean"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/OpencodeApprovalRecord",
+            "description": "The recorded written approval, if stored (omitted for the instance organization)."
+          },
+          "isInstanceOrg": {
+            "description": "`true` for the instance's own organization, which needs no written approval.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Target organization display name.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "Target organization ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowed",
+          "isInstanceOrg",
+          "name",
+          "orgId"
+        ],
+        "type": "object"
+      },
+      "OperatorOpencodeApprovalRequest": {
+        "additionalProperties": false,
+        "description": "Request body for recording or updating an organization's `OpenCode` written approval.",
+        "properties": {
+          "approvedOn": {
+            "description": "Calendar day the approval was given (`YYYY-MM-DD`).",
+            "type": "string"
+          },
+          "expiresOn": {
+            "description": "Optional last calendar day the approval holds (`YYYY-MM-DD`, on or after `approvedOn`).",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Audited operator reason (1–500 characters).",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reference": {
+            "description": "Short reference describing the written approval (1–200 characters).",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "approvedOn",
+          "reason"
         ],
         "type": "object"
       },
@@ -16776,12 +16950,17 @@
         "description": "What an administrator sets of the organization's AI assistant.",
         "properties": {
           "apiKey": {
-            "description": "A new API key of the organization's own, stored sealed. Left out, the stored\none stays.",
+            "description": "A new API key of the organization's own, stored sealed. Left out, the stored key stays.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "Base URL for `openai_compatible` (`https://...`); omitted for all other providers.",
             "maxLength": 512,
             "type": "string"
           },
           "clearApiKey": {
-            "description": "`true` removes the organization's key: the operator's is used, if there is one.\nNot together with `apiKey`.",
+            "description": "`true` removes the organization's key. Not together with `apiKey`.",
             "type": "boolean"
           },
           "enabled": {
@@ -16789,9 +16968,17 @@
             "type": "boolean"
           },
           "model": {
-            "description": "The model to ask for; empty for the server's default.",
+            "description": "The model to ask for; empty for the server's default (Anthropic only).",
             "maxLength": 100,
             "type": "string"
+          },
+          "opencodePlan": {
+            "$ref": "#/components/schemas/OpencodePlan",
+            "description": "`OpenCode` plan (`pay_as_you_go` or `go`); required when `provider` is `opencode`,\nomitted for all other providers."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "The provider to use; defaults to `anthropic`."
           }
         },
         "required": [
@@ -16802,8 +16989,12 @@
       "OrgAiSettingsView": {
         "description": "An organization's settings of the AI assistant, as its administrators read them.",
         "properties": {
+          "baseUrl": {
+            "description": "Base URL for `openai_compatible`; omitted for all other providers.",
+            "type": "string"
+          },
           "defaultModel": {
-            "description": "The model asked for when `model` is empty: the server's.",
+            "description": "The model a request uses when the organization names none: the operator's default\nwith the operator's key, Anthropic's default with the organization's own Anthropic\nkey, and empty where a model must be named.",
             "type": "string"
           },
           "effectiveSource": {
@@ -16811,7 +17002,7 @@
             "description": "Whose key a request uses now: the organization's before the operator's."
           },
           "enabled": {
-            "description": "Whether the members may use the assistant. Off until an administrator turns it\non: nothing of the organization goes to the provider before.",
+            "description": "Whether the members may use the assistant.",
             "type": "boolean"
           },
           "hasOrgApiKey": {
@@ -16823,19 +17014,35 @@
             "type": "string"
           },
           "model": {
-            "description": "The model the organization asks for; empty for `defaultModel`.",
+            "description": "The model the organization asks for; empty for `defaultModel` (Anthropic).",
             "type": "string"
           },
-          "operatorKeyAvailable": {
-            "description": "Whether the server's operator gives a key the organization may use without one\nof its own.",
+          "opencodeAllowed": {
+            "description": "Whether this organization is allowed to select `OpenCode` (instance org or active approval).",
             "type": "boolean"
           },
+          "opencodeApproval": {
+            "$ref": "#/components/schemas/OpencodeApprovalRecord",
+            "description": "Active or stored written approval for `OpenCode`, when applicable."
+          },
+          "opencodePlan": {
+            "$ref": "#/components/schemas/OpencodePlan",
+            "description": "`OpenCode` plan (`pay_as_you_go` or `go`); omitted for all other providers."
+          },
+          "operatorKeyAvailable": {
+            "description": "Whether the server's operator gives a key the organization may use without one.",
+            "type": "boolean"
+          },
+          "operatorProvider": {
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "The provider format of the operator's default (`anthropic` or `openai_compatible`)."
+          },
           "provider": {
-            "description": "The provider: `anthropic`.",
-            "type": "string"
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "The provider chosen by the organization."
           },
           "updatedAt": {
-            "description": "When the settings were last changed, in milliseconds since the Unix epoch; 0 if\nthey never were.",
+            "description": "When the settings were last changed, in milliseconds since the Unix epoch; 0 if never.",
             "format": "int64",
             "type": "integer"
           }
@@ -16847,7 +17054,9 @@
           "hasOrgApiKey",
           "keyHint",
           "model",
+          "opencodeAllowed",
           "operatorKeyAvailable",
+          "operatorProvider",
           "provider",
           "updatedAt"
         ],
@@ -16855,17 +17064,30 @@
       },
       "OrgAiTestRequest": {
         "additionalProperties": false,
-        "description": "What an administrator tries: a key before it is stored, or what is stored now.",
+        "description": "What an administrator tries: a provider, URL, key and model before storing, or what is stored.",
         "properties": {
           "apiKey": {
-            "description": "A key to try in place of the one a request would use now. Left out, that one\nis tried.",
+            "description": "A key to try in place of the one a request would use now.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "A base URL to try when testing `openai_compatible`.",
             "maxLength": 512,
             "type": "string"
           },
           "model": {
-            "description": "A model to try in place of the organization's. Left out, the organization's\n(or the server's default) is tried.",
+            "description": "A model to try in place of the organization's.",
             "maxLength": 100,
             "type": "string"
+          },
+          "opencodePlan": {
+            "$ref": "#/components/schemas/OpencodePlan",
+            "description": "An `OpenCode` plan to try when testing `opencode`."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AiProvider",
+            "description": "A provider to try in place of the organization's stored provider."
           }
         },
         "type": "object"
@@ -16883,7 +17105,7 @@
           },
           "source": {
             "$ref": "#/components/schemas/AiKeySource",
-            "description": "Whose key was tried; `none` for `AiTestOutcome::NoKey`. A key given to try\ncounts as the organization's."
+            "description": "Whose key was tried; `none` for `AiTestOutcome::NoKey`."
           }
         },
         "required": [
@@ -16951,6 +17173,167 @@
           "own_space"
         ],
         "type": "string"
+      },
+      "OrgEmbeddingsChange": {
+        "additionalProperties": false,
+        "description": "A change of an organization's embeddings, whole: what is not changed is given as\nit is, but the key, which is never answered.",
+        "properties": {
+          "apiKey": {
+            "description": "A key of the organization's own to store, sealed; left out, the stored key\nstays, for the same provider and endpoint.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clearApiKey": {
+            "description": "Whether to remove the stored key.",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "description": "An HTTPS endpoint of the organization's own, for `custom` alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "The provider's model; left out or empty for its default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privateOnly": {
+            "description": "Whether to refuse the platform's service.",
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider",
+            "description": "Who is to make them."
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "OrgEmbeddingsTestResult": {
+        "description": "How a try of the organization's embeddings went: a vector of 1,024 finite\ndimensions asked of where its text goes now, for a text of no member's.",
+        "properties": {
+          "model": {
+            "description": "The model asked; `null` where none was.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "description": "`ok` for a vector as it must be; else why not, in a word: one of `whyNone`'s\nwhere the text goes nowhere, or of the search's `vectors`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "OrgEmbeddingsView": {
+        "description": "The embeddings of an organization, for its administrators.",
+        "properties": {
+          "activeModel": {
+            "description": "The model of its vectors now (`provider:model@1024`); `null` for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canEnforcePrivate": {
+            "description": "Whether its plan lets it refuse the platform's service (`privateOnly`) and use\nan endpoint of its own.",
+            "type": "boolean"
+          },
+          "endpoint": {
+            "description": "The organization's own endpoint, for `custom`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasApiKey": {
+            "description": "Whether a key of the organization's own is stored; it is never answered.",
+            "type": "boolean"
+          },
+          "keyHint": {
+            "description": "The last characters of that key behind an ellipsis; empty for none.",
+            "type": "string"
+          },
+          "model": {
+            "description": "The provider's model they chose; empty for its default.",
+            "type": "string"
+          },
+          "pauseReason": {
+            "description": "Why, in a word, while it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pausedUntil": {
+            "description": "Until when its provider is left alone, after it failed (milliseconds since the\nepoch); `null` while it is not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "privateOnly": {
+            "description": "Whether the platform's service is refused to it.",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/EmbeddingsProgress",
+            "description": "How far its embeddings have come."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/Provider",
+            "description": "Who makes them, as its administrators chose."
+          },
+          "providers": {
+            "description": "The providers its plan lets it choose.",
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": "array"
+          },
+          "serving": {
+            "$ref": "#/components/schemas/EmbeddingsServing",
+            "description": "Where its text goes now."
+          },
+          "updatedAt": {
+            "description": "When its administrators last changed them; 0 for never.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "whyNone": {
+            "description": "Why it goes nowhere, where it does not: `personal_space`, `not_entitled`,\n`private_only`, `no_service`, `no_key` or `bad_endpoint`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "canEnforcePrivate",
+          "hasApiKey",
+          "keyHint",
+          "model",
+          "privateOnly",
+          "progress",
+          "provider",
+          "providers",
+          "serving",
+          "updatedAt"
+        ],
+        "type": "object"
       },
       "OrgGeoSettingsChange": {
         "additionalProperties": false,
@@ -18372,6 +18755,17 @@
           "queryCut": {
             "description": "Whether the answer may leave out what matched best: the query was cut (past the\nanalyzer's 1,024 characters, or past the 256 a substring is looked for by), or\nmore matched than are ranked (400 pages or items by their words, four times the\nlimit by their letters, taken in no order of relevance).",
             "type": "boolean"
+          },
+          "vectors": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VectorsUsed",
+                "description": "What became of the search's vectors: `on` where the pages nearest what was typed\nranked with those its words found, else why it went by its words alone."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -20786,6 +21180,26 @@
             "type": "/problems/ai-rate-limited"
           },
           {
+            "reason": "ai_url_refused",
+            "title": "AI provider address refused",
+            "type": "/problems/ai-url-refused"
+          },
+          {
+            "reason": "ai_provider_not_allowed",
+            "title": "AI provider not allowed",
+            "type": "/problems/ai-provider-not-allowed"
+          },
+          {
+            "reason": "ai_member_required",
+            "title": "Organization membership required",
+            "type": "/problems/ai-member-required"
+          },
+          {
+            "reason": "ai_model_not_allowed",
+            "title": "AI model not allowed from here",
+            "type": "/problems/ai-model-not-allowed"
+          },
+          {
             "reason": "external_geo_disabled",
             "title": "External geo proxy disabled",
             "type": "/problems/external-geo-disabled"
@@ -21113,6 +21527,17 @@
           "relation",
           "formula",
           "rollup"
+        ],
+        "type": "string"
+      },
+      "Provider": {
+        "description": "Who makes an organization's embeddings.",
+        "enum": [
+          "hosted",
+          "openai",
+          "gemini",
+          "voyage",
+          "custom"
         ],
         "type": "string"
       },
@@ -23785,6 +24210,27 @@
         },
         "required": [
           "valve"
+        ],
+        "type": "object"
+      },
+      "SimilarPapers": {
+        "description": "The papers most like one, by the vectors their pages already have.",
+        "properties": {
+          "hits": {
+            "description": "Up to five papers, the likest first, each at its likest page.",
+            "items": {
+              "$ref": "#/components/schemas/PaperSearchHit"
+            },
+            "type": "array"
+          },
+          "vectors": {
+            "$ref": "#/components/schemas/VectorsUsed",
+            "description": "Whether vectors answered: `vectors_off` where the organization has none."
+          }
+        },
+        "required": [
+          "hits",
+          "vectors"
         ],
         "type": "object"
       },
@@ -28370,6 +28816,20 @@
         ],
         "type": "object"
       },
+      "VectorsUsed": {
+        "description": "Whether a search ranked by vectors too, and why not where it did not: it never\nfails for them, and goes on by its words alone.",
+        "enum": [
+          "on",
+          "vectors_off",
+          "indexing",
+          "busy",
+          "breaker_open",
+          "timeout",
+          "rate_limited",
+          "provider_failed"
+        ],
+        "type": "string"
+      },
       "VerifyOrgDomainRequest": {
         "additionalProperties": false,
         "description": "Request body to verify a claimed email domain.",
@@ -29264,6 +29724,11 @@
         "additionalProperties": false,
         "description": "Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`).",
         "properties": {
+          "conversationId": {
+            "description": "Optional conversation identifier shared across turns of one assistant conversation.",
+            "maxLength": 64,
+            "type": "string"
+          },
           "includeKinds": {
             "description": "Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all).",
             "items": {
@@ -32423,6 +32888,151 @@
         ]
       }
     },
+    "/api/v1/operator/orgs/{orgId}/opencode-approval": {
+      "delete": {
+        "description": "Deletes the written approval, turns `OpenCode` off for the organization and removes its\nsealed API key in the same transaction, and records the action in `operator_audit_log`\nwith the required `reason` (1–500 characters) whether it succeeds or fails.",
+        "operationId": "operatorWithdrawOrgOpencodeApproval",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOpencodeApproval"
+                }
+              }
+            },
+            "description": "The updated OpenCode approval state after withdrawal."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Withdraw an organization's `OpenCode` written approval",
+        "tags": [
+          "operator"
+        ]
+      },
+      "get": {
+        "description": "Returns whether the shared organization is allowed to use `OpenCode`: `isInstanceOrg`\nis `true` for the instance's own organization (which needs no approval row), and\n`approval` holds the recorded written approval (reference, approved day, optional expiry,\nrecorder, and whether it holds today UTC) for any other live shared organization. System\nand personal organizations return 404.",
+        "operationId": "operatorGetOrgOpencodeApproval",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOpencodeApproval"
+                }
+              }
+            },
+            "description": "The organization's OpenCode approval state."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "An organization's `OpenCode` written approval state",
+        "tags": [
+          "operator"
+        ]
+      },
+      "put": {
+        "description": "Records a written `OpenCode` approval (`reference`, `approvedOn`, optional `expiresOn`)\nfor a live shared organization with an audited `reason` (1–500 characters) recorded in\n`operator_audit_log` whether the call succeeds or fails. System and personal spaces\nreturn 404; the instance's own organization returns 409 because it needs no approval.",
+        "operationId": "operatorSetOrgOpencodeApproval",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorOpencodeApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOpencodeApproval"
+                }
+              }
+            },
+            "description": "The recorded OpenCode approval state."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Record or update an organization's `OpenCode` written approval",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/orgs/{orgId}/release-sso": {
       "post": {
         "description": "Clears `sso_required` on a live shared organization so administrators can regain access\nwhen their identity provider is unavailable. Personal spaces return 404.",
@@ -33567,7 +34177,7 @@
         ]
       },
       "put": {
-        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `model` empty asks for the server's\ndefault. `apiKey` stores a key of the organization's own, sealed with the server's\nkey (409 `secret_key_required` without one) and never answered; left out, the stored\nkey stays; `clearApiKey` true removes it, and the operator's is used if there is one.\nWhat changed is written to the organization's audit log (`org_ai_updated`), by name,\nnever the key.",
+        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `provider` selects `anthropic`, `openai`,\n`gemini`, `openrouter`, `openai_compatible` (which requires a public HTTPS `baseUrl`;\nnon-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused\nwith 400 `ai_url_refused`), or `opencode` (with `opencodePlan`: `pay_as_you_go` or\n`go`, allowed only for the instance organization or organizations with an active\nwritten approval; refused with 403 `ai_provider_not_allowed` otherwise). `model` empty\nasks for the server's default (Anthropic only). `apiKey` stores a key of the\norganization's own, sealed with the server's key (409 `secret_key_required` without\none) and never answered; left out, the stored key stays; `clearApiKey` true removes\nit, and the operator's default is used if there is one. What changed is written to the\norganization's audit log (`org_ai_updated`), by name, never the key.",
         "operationId": "putOrgAiSettings",
         "parameters": [
           {
@@ -33620,7 +34230,7 @@
     },
     "/api/v1/org/{orgId}/ai/test": {
       "post": {
-        "description": "Asks the provider for the model with a key, which costs no tokens: `apiKey` to try\none before it is stored, or, left out, the one a request would use now. `model`\nleft out tries the organization's. `outcome` says how it went; the key is not in the\nanswer. A try counts against the hourly limits of the assistant, as a request of the\nadministrator in the organization (429 `ai_rate_limited`).",
+        "description": "Asks the provider for the model with a key, which costs no tokens for Anthropic:\n`provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if\nnot a public HTTPS address), `opencodePlan` (for `opencode`; refused with 403\n`ai_provider_not_allowed` when the organization is not allowed to use `OpenCode`),\n`apiKey` to try one before it is stored, or, left out, the one a request would use\nnow. `model` left out tries the organization's. `outcome` says how it went; the key is\nnot in the answer. A try counts against the hourly limits of the assistant, as a\nrequest of the administrator in the organization (429 `ai_rate_limited`).",
         "operationId": "testOrgAi",
         "parameters": [
           {
@@ -34011,6 +34621,143 @@
         "summary": "Request academic EDU verification",
         "tags": [
           "organization"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/embeddings": {
+      "get": {
+        "description": "Who makes the vectors of its text, as its administrators chose (`provider`, `model`,\n`endpoint`, `privateOnly`), the choices its plan gives (`providers`,\n`canEnforcePrivate`), where its text goes now (`serving`, and `whyNone` where it goes\nnowhere), the model of its vectors now (`activeModel`) and how far they have come\n(`progress`). Whether a key of its own is stored is `hasApiKey`, shown by `keyHint`;\nthe key is never answered. A space of a person sends nothing out (`personal_space`).",
+        "operationId": "getOrgEmbeddings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgEmbeddingsView"
+                }
+              }
+            },
+            "description": "The embeddings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The embeddings of an organization",
+        "tags": [
+          "ai"
+        ]
+      },
+      "put": {
+        "description": "The whole of them: what is not changed is given as it is, but the key. `hosted` is\nthe platform's service, with its own model and no key of the organization's;\n`openai`, `gemini` and `voyage` take a key of its own, where its plan lets it bring\none (403 `plan_limit`, `can_use_byok_embeddings`); `custom` is an HTTPS endpoint of\nits own (a host with a dot or a public address, no credentials, query or fragment),\nand `privateOnly` refuses the platform's service, where its plan lets it keep its\ntext private (`can_enforce_private_embeddings`). `apiKey` stores a key, sealed with\nthe server's key (409 `secret_key_required` without one); left out, a stored key\nstays for the same provider and endpoint, and goes with a change of either;\n`clearApiKey` removes it. The job resolves where the text goes at its next run; a\nchange of endpoint takes the vectors of before away. What changed is written to the\norganization's audit log (`org_embeddings_updated`), by name, never the key.",
+        "operationId": "putOrgEmbeddings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgEmbeddingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgEmbeddingsView"
+                }
+              }
+            },
+            "description": "The embeddings as stored."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Set the embeddings of an organization",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/embeddings/test": {
+      "post": {
+        "description": "Asks where its text goes now for the vector of a text of no member's, as a search\nasks it: within a second, the calls of searches at once, and the provider left alone\na while after it failed again and again, which a failed try counts towards. `outcome`\nis `ok` for a vector as it must be, or why not in a word: `whyNone`'s where the text\ngoes nowhere, the search's `vectors` where it failed. A try is one of the\nadministrator's searches (429, `Retry-After`).",
+        "operationId": "testOrgEmbeddings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgEmbeddingsTestResult"
+                }
+              }
+            },
+            "description": "How the try went."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Try the embeddings of an organization",
+        "tags": [
+          "ai"
         ]
       }
     },
@@ -39937,7 +40684,7 @@
     },
     "/api/v1/w/{workspaceId}/ai/assist": {
       "post": {
-        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board, a page of a wiki, or a unit of a\ncourse that the user reads, together with the extracted text of files currently\nattached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),\nand what is asked (`action`, and `prompt`, the user's own words), to the provider of\nthe organization's assistant, and answers with its suggestion. The `quiz` action is\navailable for course units alone (400 at `action` for a card or a page). Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A guest of the\nworkspace is not answered, as the workspace is not there for them (404). A block of\nanother container, a block that is no card, page, or course unit, and anything of a\ndiary (including its attachments) are not found (404), and nothing is sent; who may\nsee a container but not read it is refused (403). Then the organization's settings are\nasked: the assistant turned off is 403 (`ai_disabled`), no key to use 503\n(`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a\nblock to be rewritten whole (`improve`) whose title and body together run past the\n60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):\nthe title takes its share first, so a long title leaves the body less, and a body that\ndoes not fit in what is left is cut, and the rewrite of a cut document could not\nreplace the body. A summary, checklist, or quiz of it is answered. Then the hourly\nlimits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the\nrequest is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
+        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board, a page of a wiki, or a unit of a\ncourse that the user reads, together with the extracted text of files currently\nattached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),\nand what is asked (`action`, and `prompt`, the user's own words), to the provider of\nthe organization's assistant, and answers with its suggestion. The `quiz` action is\navailable for course units alone (400 at `action` for a card or a page). Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A guest of the\nworkspace is not answered, as the workspace is not there for them (404). A block of\nanother container, a block that is no card, page, or course unit, and anything of a\ndiary (including its attachments) are not found (404), and nothing is sent; who may\nsee a container but not read it is refused (403). Then the organization's settings are\nasked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired\n`opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member\nof the organization is 403 (`ai_member_required`), a model rejected by the provider as\ndisallowed from this client (such as `OpenCode` free-tier models) is 403\n(`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`). Then a\nblock to be rewritten whole (`improve`) whose title and body together run past the\n60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):\nthe title takes its share first, so a long title leaves the body less, and a body that\ndoes not fit in what is left is cut, and the rewrite of a cut document could not\nreplace the body. A summary, checklist, or quiz of it is answered. Then the hourly\nlimits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the\nrequest is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
         "operationId": "aiAssist",
         "parameters": [
           {
@@ -59627,6 +60374,85 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/library/similar": {
+      "get": {
+        "description": "Up to five papers the caller reads in the workspace (their own, and those shared with\nit), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the\nvectors already made of their pages, so the asking sends nothing to a provider. Only\nthe vectors of the organization's active model are read; where it makes none, or its\nmodel is being changed, `hits` is empty and `vectors` says why (`vectors_off`,\n`indexing`). An item the caller does not read is 404; a file they do not read has\nnone like it. The asking is one of the caller's searches: their allowance (429,\n`Retry-After`), one of the turns the vectors may hold of the server's searches of the\ndatabase, and three seconds; where it has none, or no answer by then, `hits` is empty\nand `vectors` says why (`busy`, `timeout`).",
+        "operationId": "listSimilarLibraryPapers",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "8-character uppercase Zotero item key.",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Owning member user UUID when disambiguating shared library items.",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "in": "query",
+            "name": "libraryId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "WebDAV resource UUID backing a library document.",
+            "in": "query",
+            "name": "davNodeId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarPapers"
+                }
+              }
+            },
+            "description": "The papers likest it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Papers like one in the library",
+        "tags": [
+          "library"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/library/sync/cards": {
       "get": {
         "description": "Authenticated exclusively by a `library_sync` device token. Enforces token workspace\npinning, non-guest workspace membership, board-only container capping, and per-board card\nread permissions, returning at most 25 minimal `{ id, title, boardId, boardTitle }` entries.",
@@ -61984,7 +62810,15 @@
                 }
               }
             },
-            "description": "What was found."
+            "description": "What was found.",
+            "headers": {
+              "search-vectors": {
+                "description": "What became of the search's vectors, where it asked for them: `on`, or why it went by its words alone (`vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed`).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

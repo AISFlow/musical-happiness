@@ -162,7 +162,9 @@ pub async fn tend(app: &App) -> usize {
 }
 
 /// Starts the index job ([`tend`]), which works only while this server holds the lock
-/// and its sweeps are not left to [`tend`] ([`App::sweep_by_hand`]).
+/// and its sweeps are not left to [`tend`] ([`App::sweep_by_hand`]); and with it, at
+/// each of its runs, a run of the embedding job in the background, unless one is under
+/// way (`super::embed`).
 pub(crate) fn start_upkeep(app: &App) -> RecurringTask {
     let app = app.clone();
     RecurringTask::spawn_starting_now("indexSearch", INTERVAL, move || {
@@ -170,6 +172,7 @@ pub(crate) fn start_upkeep(app: &App) -> RecurringTask {
         async move {
             if app.holds_server_lock() && !app.sweeps_by_hand() {
                 tend(&app).await;
+                super::embed::start_run(&app);
             }
         }
     })

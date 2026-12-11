@@ -125,7 +125,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 29] = [
+    const ALLOWED: [&str; 30] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -148,6 +148,8 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         // The operator's switch of secret modules: the flag's trigger wants the system.
         "store/src/entitlements/secret_modules.rs",
         "store/src/edu.rs",
+        // The operator's OpenCode written approvals: the table's trigger requires system scope.
+        "store/src/org_ai/opencode_approval.rs",
         "store/src/operator_compliance.rs",
         "store/src/operator_records.rs",
         "store/src/product_stats.rs",
@@ -619,7 +621,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 22] = [
+    const ALLOWED: [&str; 23] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -664,6 +666,7 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // owner: what the session followed of it ends there (`App::shut_own_space_to`).
         "app/workspaces.rs",
         "collab/mod.rs",
+        "search/embed/job.rs",
     ];
     let server = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -800,7 +803,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 30] = [
+    const ALLOWED: [&str; 34] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -827,11 +830,17 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "store/tests/store/body_versions_budget.rs",
         "store/tests/store/common.rs",
         "store/tests/store/diary_schema.rs",
+        "store/tests/store/embeddings.rs",
+        "store/tests/store/embeddings/nearest.rs",
+        // The plans of the vector search's reads, and the scans the search makes, at scale.
+        "store/tests/store/embeddings/nearest/past_cap.rs",
         "store/tests/store/lock_gate.rs",
         "store/tests/store/oidc_audit.rs",
         // 10k-paper GIN index EXPLAIN benchmark analyzes seeded tables and inspects inner plan as owner.
         "store/tests/store/paper_rag.rs",
         "store/tests/store/postgres_catalog_security.rs",
+        // The index job's stale groups: the seeded rows analyzed, as autovacuum would.
+        "store/tests/store/search_index.rs",
         "store/tests/store/setup.rs",
         "store/tests/store/table_owner.rs",
         "store/tests/store/tenancy_sources.rs",

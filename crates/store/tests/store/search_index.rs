@@ -6,7 +6,8 @@
 //! and alone where the search looks at the files alone, again once a board that shows
 //! it comes back; a query at the analyzer's bound, and a word in every card, are
 //! answered within the search's time; past 400 that match the rest are not ranked;
-//! marks alone are looked for by no letters.
+//! marks alone are looked for by no letters; and what the job is still to analyze is
+//! read an entry a group, not a row.
 
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -473,5 +474,67 @@ async fn marks_alone_are_looked_for_by_no_letters() {
     );
     assert_eq!(by_the_helper("...").await, 0, "every card holds `...`");
     assert_eq!(by_the_helper("???").await, 0);
+    test.teardown().await;
+}
+
+/// Of `table`, the rows read by every scan of it and of its indexes so far, as the
+/// statistics of `store`'s one connection have them, flushed.
+async fn tuples_read(store: &Store, table: &str) -> i64 {
+    store
+        .execute_unchecked("SELECT pg_stat_force_next_flush()")
+        .await
+        .expect("flushed");
+    let read = store
+        .texts_unchecked(&format!(
+            "SELECT (COALESCE((SELECT sum(idx_tup_read) FROM pg_stat_user_indexes \
+             WHERE relname = '{table}'), 0) + COALESCE((SELECT sum(seq_tup_read) \
+             FROM pg_stat_user_tables WHERE relname = '{table}'), 0))::text"
+        ))
+        .await
+        .expect("the statistics");
+    read[0].parse().expect("a number")
+}
+
+#[tokio::test]
+async fn what_the_job_is_still_to_analyze_is_read_an_entry_a_group_not_a_row() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let (user_id, _, board_id) = a_board(store).await;
+    let org_id = store.tenant().org_id().expect("an organization");
+    // 600 rows an older analyzer made, of one organization.
+    store
+        .execute_unchecked(&format!(
+            "WITH g AS (SELECT g, gen_random_uuid() AS id FROM generate_series(1, 600) AS g), \
+             made AS (INSERT INTO blocks (id, org_id, container_id, type, title, fields, \
+                      body_text, created_by, modified_by, created_at, updated_at) \
+                      SELECT id, '{org_id}', '{board_id}', 'card', '카드 ' || g, '{{}}', \
+                             '', '{user_id}', '{user_id}', now(), now() FROM g \
+                      RETURNING id) \
+             INSERT INTO search_blocks (org_id, block_id, title, body, search_vector, \
+                                        analyzer_version, updated_at) \
+             SELECT '{org_id}', id, '', '', ''::tsvector, 0, now() FROM made"
+        ))
+        .await
+        .expect("the stale rows are seeded");
+    // Its statistics, as autovacuum keeps them: all of it is stale after a new analyzer.
+    common::execute_raw(&test.owner_database_connection(), "ANALYZE search_blocks").await;
+    let alone = Store::open_with_max_connections(&test.database_connection(), 1)
+        .await
+        .expect("one connection");
+    let before = tuples_read(&alone, "search_blocks").await;
+    let groups = alone
+        .system()
+        .stale_search_groups()
+        .await
+        .expect("the groups");
+    let read = tuples_read(&alone, "search_blocks").await - before;
+    alone.close().await;
+
+    let found: Vec<(String, i32)> = groups
+        .iter()
+        .map(|group| (group.org_id.clone(), group.version))
+        .collect();
+    assert_eq!(found, [(org_id, 0)], "one group, of the one organization");
+    assert!(read < 60, "{read} rows read of 600 stale, for one group");
     test.teardown().await;
 }

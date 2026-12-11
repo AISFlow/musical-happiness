@@ -50,7 +50,22 @@ pub(super) struct SearchMetrics {
     duration: HistogramVec,
     /// The answered searches that found nothing.
     empty: IntCounter,
+    /// What became of the vectors of the searches that asked for them.
+    vectors: IntCounterVec,
 }
+
+/// Every word a search says of its vectors, as the search says it (`VectorsUsed`): the
+/// values of the label `used`, each counted from zero.
+pub(crate) const VECTORS_USED: [&str; 8] = [
+    "on",
+    "vectors_off",
+    "indexing",
+    "busy",
+    "breaker_open",
+    "timeout",
+    "rate_limited",
+    "provider_failed",
+];
 
 impl SearchMetrics {
     /// Makes the metrics and registers them in `registry`, every label value at zero.
@@ -91,6 +106,21 @@ impl SearchMetrics {
             .namespace(PREFIX),
         )?;
         registry.register(Box::new(empty.clone()))?;
+        let vectors = IntCounterVec::new(
+            Opts::new(
+                "search_vectors_total",
+                "How many searches asked for vectors beside their words, by what became of \
+                 them: on (they ranked with the words), or why the search went on by its \
+                 words alone: vectors_off, indexing, busy, breaker_open, timeout, \
+                 rate_limited, provider_failed.",
+            )
+            .namespace(PREFIX),
+            &["used"],
+        )?;
+        registry.register(Box::new(vectors.clone()))?;
+        for used in VECTORS_USED {
+            vectors.with_label_values(&[used]).reset();
+        }
         for outcome in SearchAsked::ALL {
             asked.with_label_values(&[outcome.as_str()]).reset();
         }
@@ -102,6 +132,7 @@ impl SearchMetrics {
             asked,
             duration,
             empty,
+            vectors,
         })
     }
 }
@@ -136,6 +167,13 @@ impl Metrics {
     pub(crate) fn search_found_nothing(&self) {
         if let Some(kept) = &self.kept {
             kept.search.empty.inc();
+        }
+    }
+
+    /// Counts a search whose vectors were `used` so: one of [`VECTORS_USED`].
+    pub(crate) fn search_vectors(&self, used: &'static str) {
+        if let Some(kept) = &self.kept {
+            kept.search.vectors.with_label_values(&[used]).inc();
         }
     }
 }

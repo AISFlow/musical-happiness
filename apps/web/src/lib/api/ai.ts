@@ -23,6 +23,7 @@ import type {
   OrgAiChange,
   OrgAiSettings,
   OrgAiTest,
+  OrgAiTestInput,
   WorkspaceAiAskInput,
   WorkspaceAiAskResult,
 } from '../state/assistant.ts';
@@ -130,6 +131,7 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
     ...(prompt ? { prompt } : {}),
     ...(ask.language ? { language: ask.language } : {}),
     ...(ask.includeAttachments !== undefined ? { includeAttachments: ask.includeAttachments } : {}),
+    ...(ask.conversationId ? { conversationId: ask.conversationId } : {}),
   };
 }
 
@@ -217,6 +219,7 @@ export class ServerAssistant implements Assistant {
         ? { includeKinds: [...input.includeKinds] }
         : {}),
       ...(input.language ? { language: input.language } : {}),
+      ...(input.conversationId ? { conversationId: input.conversationId } : {}),
     };
     const answered = await this.#http.request<Schemas['WorkspaceAiAskResult']>(
       '/api/v1/w/{workspaceId}/ai/ask',
@@ -285,10 +288,13 @@ export class ServerOrgAi implements OrgAi {
     );
   }
 
-  test(orgId: string, apiKey?: string, model?: string): Promise<OrgAiTest> {
+  test(orgId: string, input?: OrgAiTestInput): Promise<OrgAiTest> {
     const json: Schemas['OrgAiTestRequest'] = {
-      ...(apiKey ? { apiKey } : {}),
-      ...(model ? { model } : {}),
+      ...(input?.provider ? { provider: input.provider } : {}),
+      ...(input?.baseUrl ? { baseUrl: input.baseUrl } : {}),
+      ...(input?.opencodePlan ? { opencodePlan: input.opencodePlan } : {}),
+      ...(input?.apiKey ? { apiKey: input.apiKey } : {}),
+      ...(input?.model ? { model: input.model } : {}),
     };
     return this.#http.request<Schemas['OrgAiTestResult']>(
       '/api/v1/org/{orgId}/ai/test',

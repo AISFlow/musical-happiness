@@ -351,6 +351,20 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다(버킷의 Settings →
 
 DB가 찾은 것마다 지금 그 사람이 읽는 것인지 다시 확인하고, 그 수는 걸러진 것이 있었는지를 말하지 않는다(역할을 가진 컨테이너가 10,000개를 넘는 사람은 워크스페이스 전체에서 찾아 걸러 낸다). 3초 안에 끝나지 않으면 DB가 그 문장을 멈추고(`statement_timeout`) 503(`search_unavailable`)이다. 한 번에 도는 DB 검색은 서버 전체에서 넷까지다. `getClientConfig`의 `searchEnabled`는 늘 `true`다. 한 사람은 1초에 다섯 번까지 찾을 수 있고(쉬었다가는 한 번에 그 두 배까지) 넘으면 429와 `Retry-After`다: 이것은 설정 키가 아니다. 공개 사이트(`/s/{slug}`)의 검색은 접속 주소(IPv6는 /64)마다 같은 수이고, 서버 전체에서 한 번에 둘까지 돈다(구성원의 검색과는 따로). 지표: `fvoci_search_requests_total`, `fvoci_search_request_duration_seconds`, `fvoci_search_empty_results_total`, 그리고 작업 `index_search`의 `fvoci_job_*`.
 
+글의 뜻으로도 찾는다(의미 검색). 공유 조직의 카드·페이지·항목·단원(`search_blocks`), 파일의 이름과 글, 논문 서재의 페이지를 512토큰 이하의 조각(한 출처에 32조각까지)으로 나눠 1,024차원 벡터(`halfvec(1024)`, L2 정규화)로 만들어 `block_vectors`·`file_vectors`·`page_vectors`에 둔다. 벡터마다 그것을 만든 모델(공급자와 모델 이름)을 적고, 검색은 조직의 지금 모델의 벡터만 읽는다: 모델이 바뀌면 옛 벡터는 한 번에 1,000행씩 지워지고 글은 처음부터 다시 줄을 선다. 개인 공간과 일기의 글은 줄에 서지 않고 읽히지도 않는다: 쓰기의 트리거와 작업이 글을 읽는 문장이 함께 그것을 뺀다. 글을 고치면 같은 트랜잭션이 그 출처의 벡터를 지우고 다시 줄을 세운다. 줄(`embedding_jobs`)은 서버의 작업(`embed_text`, 서버 잠금을 쥔 서버에서 2초마다, 한 번에 하나)이 가장 오래전에 돌본 조직부터 조직마다 출처 8개씩 읽어(`FOR UPDATE SKIP LOCKED`) 조각 8개씩 보내고, 읽은 그대로일 때만 쓴다. 글 때문에 실패한 출처는 30초, 실패할 때마다 두 배로 한 시간까지 뒤에 다시 하고 8번째에 그만둔다(실패한 까닭이 그 행에 남는다). 공급자가 실패하면(상태, 연결, 시간, 거부된 주소) 그 출처들은 시도로 세지 않고 돌려 놓고 그 조직을 같은 식으로 쉬게 한다.
+
+어디로 보내는지는 조직의 요금제가 푼 능력만 보고 정한다: 개인 공간은 어디로도 보내지 않는다. 플랫폼의 서비스는 `can_use_hosted_embeddings`가 있고 아래의 두 차선이 다 있을 때, 조직이 고른 공급자(OpenAI, Gemini, Voyage)와 그 키(BYOK, `FVOCI_SECRET_KEY`로 AES-256-GCM 봉인)는 `can_use_byok_embeddings`가 있을 때, 조직의 엔드포인트(`custom`, OpenAI와 같은 모양)와 "플랫폼으로 보내지 않음"은 `can_enforce_private_embeddings`가 있을 때 쓴다. 조직의 공급자는 운영자의 주소가 아니므로 늘 이그레스 가드를 지난다: `https`만, 이름에 점이 있거나 공인 주소인 호스트, 해석한 주소가 모두 공인 주소일 때 그 주소로만 연결하고, 리디렉션을 따르지 않고, 연결 3초·요청 30초, 답은 벡터 하나에 48 KiB까지 읽는다. 플랫폼의 서비스는 운영자가 둔 것이라 시작할 때 주소의 모양만 확인한다(`https://호스트[:포트]`, 경로·질의·자격 없이, `http`는 루프백 IP만). 서버가 `/v1/embeddings`를 붙여 OpenAI와 같은 모양으로 묻고, 키는 `Authorization: Bearer`로 보낸다. 질문 차선은 검색이 기다리는 질문을, 색인 차선은 작업의 묶음을 받는다. 차선 하나만 있으면 플랫폼의 모델은 쓰지 않는다. 서버를 세우는 법은 `deploy/oci-embed/README.md`가 말한다. 지표: 작업 `embed_text`의 `fvoci_job_*`. 조직의 관리자는 조직 화면의 "의미 검색"(`/org/{orgId}/embeddings`)에서 공급자·모델·엔드포인트·키·"플랫폼으로 보내지 않음"을 고른다: 요금제가 주지 않는 것은 403 `plan_limit`, 가드가 거절할 엔드포인트의 모양은 저장하기 전에 400이다. 키는 답·로그·오류에 나오지 않고 그것을 준 공급자와 엔드포인트에서만 남으며, 바꾼 설정은 작업의 다음 실행이 먼저 다시 푼다. "시험"은 지금 글이 가는 곳에 회원의 것이 아닌 낱말 하나를 검색의 질문처럼(1초, 차단기) 보내고 결과를 한 낱말로 답한다.
+
+검색은 낱말로 찾은 목록과 질문에 가장 가까운 벡터의 목록을 RRF(k=60)로 합친다: 워크스페이스 검색, 논문 서재 검색, MCP의 `paper_search`가 그렇다. 벡터의 목록도 낱말의 목록과 같은 사람이 읽을 수 있는 것만 담고, 같은 3초 안에 데이터베이스 검색의 같은 차례(한 번에 넷)로 찾되 벡터는 그 가운데 둘까지만 쥔다: 둘 다 쓰이고 있으면 벡터는 묻지 않고(`busy`) 나머지 둘은 늘 낱말의 몫이다. 질문은 질문 차선으로 1초 안에, 서버 전체에서 한 번에 여덟까지 보낸다. 한 곳이 잇달아 세 번 실패하면 30초 동안 그곳에 보내지 않는다. 벡터를 얻지 못해도 검색은 실패하지 않고 낱말로만 찾은 것을 200으로 답한다. 무엇 때문인지는 워크스페이스 검색의 머리글 `search-vectors`와 논문 검색의 `vectors`가 말한다. 값은 `on`, `vectors_off`(모델이 없음, 개인 공간), `indexing`(모델이 바뀌는 중), `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed` 가운데 하나다. 번호(`#12`)로 찾는 검색은 묻지 않는다. 지표: `fvoci_search_vectors_total{used}`.
+
+| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+|---|---|---|---|---|
+| `embed_url` | `FVOCI_EMBED_URL` | 문자열 | `""` | 플랫폼의 임베딩 서비스. 아래의 차선이 비었을 때 그 차선의 주소다. 비우면 플랫폼의 서비스가 없다 |
+| `embed_query_url` | `FVOCI_EMBED_QUERY_URL` | 문자열 | `""` | 질문 차선(검색이 기다리는 질문, 1초 안에). 비우면 `embed_url` |
+| `embed_index_url` | `FVOCI_EMBED_INDEX_URL` | 문자열 | `""` | 색인 차선(작업의 묶음, 한 번에 하나, 60초 안에). 비우면 `embed_url` |
+| `embed_api_key` | `FVOCI_EMBED_API_KEY` | 문자열 | `""` | 두 차선에 보내는 Bearer 토큰. 공백 없는 ASCII 512자까지. 로그와 오류에 나오지 않는다 |
+| `embed_model` | `FVOCI_EMBED_MODEL` | 문자열 | `"BAAI/bge-m3"` | 플랫폼의 서비스가 쓰는 모델의 이름. 벡터마다 적히고, 바꾸면 그 서비스를 쓰는 조직의 벡터를 처음부터 다시 만든다 |
+
 ## 키: 조직의 로그인 공급자
 
 조직마다 OIDC 공급자를 하나 둘 수 있다(`PUT /api/v1/org/{orgId}/oidc`, 그 조직의 관리자). 서버가 공급자에게 보내는 요청(discovery, 토큰, 키)은 `https`의 주소에만 가고, 리다이렉트를 따라가지 않고, 프록시를 쓰지 않으며, 응답은 1 MiB와 10초(연결 5초)까지다. 이름을 풀어 나온 주소가 모두 공인 주소일 때만 붙고, 풀어 본 그 주소로 붙는다. 공급자의 client secret은 `FVOCI_SECRET_KEY`(아래 "그 밖의 환경 변수")로 봉인해 저장한다.
@@ -397,6 +411,11 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 
 | 키 | 환경 변수 | 형 | 기본값 | 뜻 |
 |---|---|---|---|---|
+| `ai_provider` | `FVOCI_AI_PROVIDER` | 문자열 | `"anthropic"` | 운영자의 기본 AI 제공자 형식(`"anthropic"` 또는 `"openai_compatible"`). 자체 키를 저장하지 않은 조직이 이 기본값을 쓴다 |
+| `ai_api_url` | `FVOCI_AI_API_URL` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 쓰는 기본 주소(`https://` 또는 `http://`, 경로 포함 가능, 자격·질의·조각 없이). 사설 주소(자체 호스팅 vLLM·llama-server 등)를 허용하되 `opencode.ai` 호스트는 거부한다 |
+| `ai_api_key` | `FVOCI_AI_API_KEY` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 운영자의 API 키. 비우면 조직의 키만 쓴다. 공백 없는 ASCII 512자까지 |
+| `ai_default_model` | `FVOCI_AI_DEFAULT_MODEL` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 기본 모델 ID |
+| `opencode_api_url` | `FVOCI_OPENCODE_API_URL` | 문자열 | `"https://opencode.ai"` | `OpenCode` API의 호스트 주소(`https://호스트[:포트]`, 경로·질의·자격 없이; `http`는 루프백 IP만 허용). 인스턴스 조직과 서면 승인을 받은 조직의 `opencode` 제공자에서만 쓴다 |
 | `anthropic_api_key` | `FVOCI_ANTHROPIC_API_KEY` | 문자열 | `""` | 운영자의 Anthropic API 키. 키를 저장하지 않은 조직이 켜면 이것을 쓴다. 비우면 조직의 키만 쓴다. 공백 없는 ASCII 512자까지. Docker에서는 `FVOCI_ANTHROPIC_API_KEY_FILE`(secret)로 준다 |
 | `anthropic_api_url` | `FVOCI_ANTHROPIC_API_URL` | 문자열 | `"https://api.anthropic.com"` | API의 주소(`https://호스트[:포트]`, 경로·질의·자격 없이). `http`는 루프백 IP로 쓴 주소(`127.0.0.1`, `[::1]`)만 받는다 |
 | `anthropic_default_model` | `FVOCI_ANTHROPIC_DEFAULT_MODEL` | 문자열 | `""` | 조직이 모델을 고르지 않았을 때 쓰는 모델. 비우면 `claude-opus-5-5` |

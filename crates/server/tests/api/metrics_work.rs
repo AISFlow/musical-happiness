@@ -20,7 +20,7 @@ use crate::metrics::{sample, scrape, scrape_until};
 use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
 use fvoci_store::testing::time_sql;
 
-const JOBS: [&str; 8] = [
+const JOBS: [&str; 9] = [
     "purge_trash",
     "clean_up_uploads",
     "clean_up_sessions",
@@ -29,6 +29,7 @@ const JOBS: [&str; 8] = [
     "post_webhooks",
     "ingest_papers",
     "index_search",
+    "embed_text",
 ];
 
 const MAIL_KINDS: [&str; 8] = [
@@ -132,6 +133,7 @@ async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_f
         ("fvoci_mail_outbox_oldest_due_seconds", "gauge"),
         ("fvoci_search_empty_results_total", "counter"),
         ("fvoci_search_request_duration_seconds", "histogram"),
+        ("fvoci_search_vectors_total", "counter"),
         ("fvoci_job_runs_total", "counter"),
         ("fvoci_job_failures_total", "counter"),
         ("fvoci_job_last_run_timestamp_seconds", "gauge"),

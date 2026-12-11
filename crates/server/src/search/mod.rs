@@ -6,18 +6,21 @@
 //! and page it answers is then asked of the database as the user reaches it
 //! (`App::check_hits`): what the user does not read now is left out. The papers are
 //! 25B's search of them (`papers`). The two ranked lists join by their ranks (`fuse`),
-//! where a list ranked by vectors would join too. A search that takes longer than its
-//! time is stopped in the database and answered with a 503. The index job (`index`)
-//! analyzes what a write left to it.
+//! where the list ranked by vectors joins too (`embed`). A search that takes longer
+//! than its time is stopped in the database and answered with a 503. The index job
+//! (`index`) analyzes what a write left to it; the embedding job (`embed`) embeds it.
 
 mod card_key;
 mod database;
+mod embed;
 mod find;
 mod fuse;
+mod hybrid;
 mod index;
 mod limit;
 mod papers;
 mod query;
+mod similar;
 mod sites;
 mod snippet;
 mod sources;
@@ -29,10 +32,13 @@ use std::time::Duration;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::Instant;
 
+pub use embed::{EmbedRun, tend_embeddings};
 pub(crate) use find::unavailable;
 pub use find::{Asked, AskedError, MAX_LIMIT, MAX_TEXT_CHARS};
+pub use hybrid::Found;
 pub(crate) use index::start_upkeep;
 pub use index::tend;
+pub use similar::SIMILAR_PAPERS;
 pub use sources::{ScopeHoldsNoKind, Sources};
 pub(crate) use turn::PapersAsked;
 
@@ -46,6 +52,10 @@ use crate::error::AppError;
 /// connection of the pool while its statement runs, and the pool serves everything
 /// else too.
 const DATABASE_SEARCHES_AT_ONCE: usize = 4;
+/// How many of [`DATABASE_SEARCHES_AT_ONCE`] the searches' asks of their vectors may hold
+/// at once: a vector table held or slow keeps no more than these, and the words of every
+/// search have the rest. An ask that finds none free is not asked (`busy`).
+const VECTOR_SEARCHES_AT_ONCE: usize = 2;
 /// How many of [`DATABASE_SEARCHES_AT_ONCE`] the workspace assistant's readings of its
 /// sources may hold at once: a reading cut off at its time gives its turn of the hour
 /// back, and the other searches of the server keep the rest.
@@ -68,13 +78,23 @@ pub struct Search {
     sites: SiteSearches,
     /// The assistant's readings that may run at once ([`ASSISTANT_READS_AT_ONCE`]).
     assistant_reads: Arc<tokio::sync::Semaphore>,
+    /// The asks of vectors that may run at once ([`VECTOR_SEARCHES_AT_ONCE`]).
+    vector_searches: Arc<tokio::sync::Semaphore>,
+    /// The embeddings: the platform's service and the lanes' bounds.
+    embedder: Arc<embed::Embedder>,
 }
 
 impl Search {
-    /// The search the settings ask for: how often a user may search, and for how long.
-    #[must_use]
-    pub fn from_config(settings: &SearchSettings) -> Self {
-        Self {
+    /// The search the settings ask for: how often a user may search, for how long, and
+    /// the platform's embedding service.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the key if the embedding service's settings are not
+    /// what they must be, or its clients cannot be built.
+    pub fn from_config(settings: &SearchSettings) -> anyhow::Result<Self> {
+        let embedder = embed::Embedder::new(settings.embed_service()?)?;
+        Ok(Self {
             limiter: Limiter::new(settings.search_requests_per_second),
             timeout: settings.timeout,
             database_searches: Arc::new(tokio::sync::Semaphore::new(DATABASE_SEARCHES_AT_ONCE)),
@@ -82,7 +102,14 @@ impl Search {
             most_listed: settings.most_listed_containers,
             sites: SiteSearches::new(settings.search_requests_per_second),
             assistant_reads: Arc::new(tokio::sync::Semaphore::new(ASSISTANT_READS_AT_ONCE)),
-        }
+            vector_searches: Arc::new(tokio::sync::Semaphore::new(VECTOR_SEARCHES_AT_ONCE)),
+            embedder: Arc::new(embedder),
+        })
+    }
+
+    /// The embeddings.
+    pub(crate) fn embedder(&self) -> &Arc<embed::Embedder> {
+        &self.embedder
     }
 
     /// `with` of what the index job keeps from one run to the next, held for it alone.
@@ -157,7 +184,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_assistant_holds_no_more_than_its_share_of_the_searches_of_the_database() {
-        let search = Search::from_config(&SearchSettings::default());
+        let search = Search::from_config(&SearchSettings::default()).expect("a search");
         let soon = || Instant::now() + Duration::from_millis(50);
         let first = search.assistant_turn(soon()).await.expect("one reading");
         let second = search.assistant_turn(soon()).await.expect("another");
