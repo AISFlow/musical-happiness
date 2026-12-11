@@ -69,7 +69,7 @@ enum Removal {
 
 impl App {
     /// Judges the staged blobs of this process's imports whose commit is not known
-    /// ([`UnsettledStaged`](crate::app::import::staged_blobs::UnsettledStaged)). Then
+    /// (`app::import::staged_blobs::UnsettledStaged`). Then
     /// dooms the objects whose writing stopped long ago, removes the doomed objects that
     /// are due at `now`, up to 5,000 a run, and counts what is listed into the metrics.
     /// What cannot be removed is noted with the kind of its error and tried again later.
