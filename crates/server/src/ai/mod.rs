@@ -12,6 +12,8 @@ mod events;
 mod guard_tests;
 mod limits;
 mod openai;
+#[cfg(test)]
+mod openai_tests;
 mod prompt;
 mod sse;
 mod stream;
@@ -31,6 +33,7 @@ use fvoci_model::{AiProvider, AiTestOutcome, new_id};
 
 use crate::config::ai::{AiService, ApiKey, OperatorProvider};
 use crate::egress::Addresses;
+use stream::{Endpoint, TokenLimitField};
 
 /// A provider-neutral streamed answer: read piece by piece with [`Answering::next`].
 #[derive(Debug)]
@@ -116,28 +119,38 @@ impl Assistant {
         match provider {
             AiProvider::Anthropic => Some(Target::Anthropic),
             AiProvider::Openai | AiProvider::Gemini | AiProvider::Openrouter => {
+                let token_limit = if provider == AiProvider::Openai {
+                    TokenLimitField::MaxCompletionTokens
+                } else {
+                    TokenLimitField::MaxTokens
+                };
                 let preset = provider.preset_base_url()?;
                 if let Some(origin) = &self.service.preset_origin {
                     let parsed = reqwest::Url::parse(preset).ok()?;
                     let rewritten = format!("{}{}", origin.trim_end_matches('/'), parsed.path());
-                    return Some(Target::OpenAiCompatible {
+                    return Some(Target::OpenAiCompatible(Endpoint {
                         base_url: rewritten,
                         addresses: Addresses::Any,
+                        token_limit,
                         opencode_session: None,
-                    });
+                    }));
                 }
-                Some(Target::OpenAiCompatible {
+                Some(Target::OpenAiCompatible(Endpoint {
                     base_url: preset.to_owned(),
                     addresses: Addresses::PublicOnly,
+                    token_limit,
                     opencode_session: None,
-                })
+                }))
             }
             AiProvider::OpenaiCompatible => {
                 let url = base_url?.trim();
-                (!url.is_empty()).then(|| Target::OpenAiCompatible {
-                    base_url: url.trim_end_matches('/').to_owned(),
-                    addresses: self.service.org_addresses,
-                    opencode_session: None,
+                (!url.is_empty()).then(|| {
+                    Target::OpenAiCompatible(Endpoint {
+                        base_url: url.trim_end_matches('/').to_owned(),
+                        addresses: self.service.org_addresses,
+                        token_limit: TokenLimitField::MaxTokens,
+                        opencode_session: None,
+                    })
                 })
             }
             AiProvider::Opencode => {
@@ -145,11 +158,12 @@ impl Assistant {
                 let session = conversation_id
                     .filter(|id| !id.is_empty())
                     .map_or_else(new_id, str::to_owned);
-                Some(Target::OpenAiCompatible {
+                Some(Target::OpenAiCompatible(Endpoint {
                     base_url: format!("{}{}", self.service.opencode_url, plan.path_suffix()),
                     addresses: self.service.opencode_addresses,
+                    token_limit: TokenLimitField::MaxTokens,
                     opencode_session: Some(session),
-                })
+                }))
             }
         }
     }
@@ -158,13 +172,14 @@ impl Assistant {
     pub(crate) fn operator_target(&self) -> Option<Target> {
         match &self.service.operator {
             OperatorProvider::Anthropic { .. } => Some(Target::Anthropic),
-            OperatorProvider::OpenAiCompatible { url, .. } => {
-                (!url.is_empty()).then(|| Target::OpenAiCompatible {
+            OperatorProvider::OpenAiCompatible { url, .. } => (!url.is_empty()).then(|| {
+                Target::OpenAiCompatible(Endpoint {
                     base_url: url.clone(),
                     addresses: Addresses::Any,
+                    token_limit: TokenLimitField::MaxTokens,
                     opencode_session: None,
                 })
-            }
+            }),
         }
     }
 
@@ -188,20 +203,9 @@ impl Assistant {
                 .ask(key, model, prompt, max_tokens)
                 .await
                 .map(Answering::Anthropic),
-            Target::OpenAiCompatible {
-                base_url,
-                addresses,
-                opencode_session,
-            } => self
-                .openai_client(*addresses)
-                .ask(
-                    base_url,
-                    key,
-                    model,
-                    prompt,
-                    max_tokens,
-                    opencode_session.as_deref(),
-                )
+            Target::OpenAiCompatible(endpoint) => self
+                .openai_client(endpoint.addresses)
+                .ask(endpoint, key, model, prompt, max_tokens)
                 .await
                 .map(Answering::OpenAi),
         }
@@ -211,13 +215,9 @@ impl Assistant {
     pub(crate) async fn check(&self, target: &Target, key: &ApiKey, model: &str) -> AiTestOutcome {
         match target {
             Target::Anthropic => self.anthropic.check(key, model).await,
-            Target::OpenAiCompatible {
-                base_url,
-                addresses,
-                opencode_session,
-            } => {
-                self.openai_client(*addresses)
-                    .check(base_url, key, model, opencode_session.as_deref())
+            Target::OpenAiCompatible(endpoint) => {
+                self.openai_client(endpoint.addresses)
+                    .check(endpoint, key, model)
                     .await
             }
         }

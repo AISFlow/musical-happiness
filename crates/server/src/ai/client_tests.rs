@@ -12,7 +12,9 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use super::prompt::Prompt;
-use super::stream::{CUT_SHORT, Failure, Piece, Target};
+use super::stream::{
+    CUT_SHORT, Endpoint, Failure, MAX_ANSWER_BYTES, Piece, TOO_LARGE, Target, TokenLimitField,
+};
 use super::{Assistant, Finished};
 use crate::config::ai::{AiSettings, ApiKey};
 use crate::egress::Addresses;
@@ -35,6 +37,8 @@ enum MockMode {
     Malformed,
     Status(u16, Option<u64>),
     Redirect,
+    /// Valid text pieces whose total passes the cap of one answer.
+    Flood,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +54,7 @@ struct MockState {
     dialect: Dialect,
     mode: Mutex<MockMode>,
     seen: Mutex<Vec<Seen>>,
+    io_errors: Mutex<Vec<String>>,
 }
 
 struct MockProvider {
@@ -66,13 +71,16 @@ impl MockProvider {
             dialect,
             mode: Mutex::new(MockMode::Normal),
             seen: Mutex::new(Vec::new()),
+            io_errors: Mutex::new(Vec::new()),
         });
         let serving = Arc::clone(&state);
         let handle = tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let st = Arc::clone(&serving);
                 tokio::spawn(async move {
-                    serve_one(&mut socket, &st).await;
+                    if let Err(err) = serve_one(&mut socket, &st).await {
+                        st.io_errors.lock().expect("lock").push(err.to_string());
+                    }
                 });
             }
         });
@@ -86,21 +94,21 @@ impl MockProvider {
     fn set_mode(&self, mode: MockMode) {
         *self.state.mode.lock().expect("lock") = mode;
     }
-
     fn seen(&self) -> Vec<Seen> {
         self.state.seen.lock().expect("lock").clone()
     }
-
     fn clear_seen(&self) {
         self.state.seen.lock().expect("lock").clear();
     }
 
     fn stop(self) {
         self.handle.abort();
+        let errors = self.state.io_errors.lock().expect("lock").clone();
+        assert!(errors.is_empty(), "mock provider I/O errors: {errors:?}");
     }
 }
 
-fn find_header(head: &str, wanted: &str) -> Option<String> {
+pub(super) fn find_header(head: &str, wanted: &str) -> Option<String> {
     head.lines().skip(1).find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.trim()
@@ -109,13 +117,15 @@ fn find_header(head: &str, wanted: &str) -> Option<String> {
     })
 }
 
-async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+pub(super) async fn read_request(
+    socket: &mut tokio::net::TcpStream,
+) -> std::io::Result<Option<(String, Vec<u8>)>> {
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
     let body_at = loop {
-        let n = socket.read(&mut buf).await.ok()?;
+        let n = socket.read(&mut buf).await?;
         if n == 0 {
-            return None;
+            return Ok(None);
         }
         raw.extend_from_slice(&buf[..n]);
         if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -127,21 +137,21 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<(String, Vec
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
     while raw.len() < body_at + content_len {
-        let n = socket.read(&mut buf).await.ok()?;
+        let n = socket.read(&mut buf).await?;
         if n == 0 {
             break;
         }
         raw.extend_from_slice(&buf[..n]);
     }
-    Some((
+    Ok(Some((
         head,
         raw[body_at..raw.len().min(body_at + content_len)].to_vec(),
-    ))
+    )))
 }
 
-async fn serve_one(socket: &mut tokio::net::TcpStream, state: &MockState) {
-    let Some((head, body)) = read_request(socket).await else {
-        return;
+async fn serve_one(socket: &mut tokio::net::TcpStream, state: &MockState) -> std::io::Result<()> {
+    let Some((head, body)) = read_request(socket).await? else {
+        return Ok(());
     };
     let mut first = head.lines().next().unwrap_or_default().split_whitespace();
     let method = first.next().unwrap_or_default().to_owned();
@@ -154,21 +164,49 @@ async fn serve_one(socket: &mut tokio::net::TcpStream, state: &MockState) {
         x_api_key: find_header(&head, "x-api-key"),
         body: parsed_body.clone(),
     });
-
     let mode = *state.mode.lock().expect("lock");
     let response = build_http_response(state.dialect, &method, &parsed_body, mode);
-    let _ = socket.write_all(response.as_bytes()).await;
-    let _ = socket.flush().await;
+    write_response(socket, &response).await
+}
+
+/// Writes `response`; a client that closed the connection before reading all of it is
+/// what a test of an answer cut off by the client expects, not a failure of the mock.
+pub(super) async fn write_response(
+    socket: &mut tokio::net::TcpStream,
+    response: &str,
+) -> std::io::Result<()> {
+    let written = async {
+        socket.write_all(response.as_bytes()).await?;
+        socket.flush().await
+    };
+    match written.await {
+        Err(err)
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            ) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+pub(super) fn http_json(status: &str, extra_headers: &str, payload: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra_headers}\
+         content-length: {}\r\nconnection: close\r\n\r\n{payload}",
+        payload.len()
+    )
 }
 
 fn build_http_response(dialect: Dialect, method: &str, body: &Value, mode: MockMode) -> String {
     if let MockMode::Status(status, retry_after) = mode {
-        let payload = r#"{"error":{"message":"secret provider error details"}}"#;
         let retry = retry_after.map_or_else(String::new, |s| format!("retry-after: {s}\r\n"));
-        return format!(
-            "HTTP/1.1 {status} ERR\r\ncontent-type: application/json\r\n{retry}\
-             content-length: {}\r\nconnection: close\r\n\r\n{payload}",
-            payload.len()
+        return http_json(
+            &format!("{status} ERR"),
+            &retry,
+            r#"{"error":{"message":"secret provider error details"}}"#,
         );
     }
     if mode == MockMode::Redirect {
@@ -177,19 +215,13 @@ fn build_http_response(dialect: Dialect, method: &str, body: &Value, mode: MockM
             .to_owned();
     }
     if dialect == Dialect::Anthropic && method == "GET" {
-        let payload = r#"{"id":"claude-opus-5-5"}"#;
-        return format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-             content-length: {}\r\nconnection: close\r\n\r\n{payload}",
-            payload.len()
-        );
+        return http_json("200 OK", "", r#"{"id":"claude-opus-5-5"}"#);
     }
     if dialect == Dialect::OpenAi && body.get("stream") == Some(&Value::Bool(false)) {
-        let payload = r#"{"id":"chatcmpl-check","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#;
-        return format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-             content-length: {}\r\nconnection: close\r\n\r\n{payload}",
-            payload.len()
+        return http_json(
+            "200 OK",
+            "",
+            r#"{"id":"chatcmpl-check","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#,
         );
     }
     let chunks = match dialect {
@@ -198,8 +230,7 @@ fn build_http_response(dialect: Dialect, method: &str, body: &Value, mode: MockM
     };
     let sse_body = chunks.concat();
     format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
-         connection: close\r\n\r\n{sse_body}"
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse_body}"
     )
 }
 
@@ -244,8 +275,23 @@ fn anthropic_chunks(mode: MockMode) -> Vec<String> {
             ),
         ],
         MockMode::Malformed => vec!["data: not-valid-json\n\n".to_owned()],
+        MockMode::Flood => {
+            let piece = format!(
+                "event: content_block_delta\ndata: {}\n\n",
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": flood_piece()}})
+            );
+            [vec![start], vec![piece; FLOOD_PIECES], stop("end_turn")].concat()
+        }
         MockMode::Status(..) | MockMode::Redirect => Vec::new(),
     }
+}
+
+/// How many [`flood_piece`]s a flooding mock sends: together past the cap of one answer,
+/// each far below the cap of one event.
+const FLOOD_PIECES: usize = MAX_ANSWER_BYTES / (16 * 1024) + 8;
+
+fn flood_piece() -> String {
+    "x".repeat(16 * 1024)
 }
 
 fn openai_chunks(mode: MockMode) -> Vec<String> {
@@ -284,6 +330,13 @@ fn openai_chunks(mode: MockMode) -> Vec<String> {
             ),
         ],
         MockMode::Malformed => vec!["data: not-valid-json\n\n".to_owned()],
+        MockMode::Flood => {
+            let piece = format!(
+                "data: {}\n\n",
+                json!({"id": "c1", "model": "answered-model", "choices": [{"index": 0, "delta": {"content": flood_piece()}, "finish_reason": null}]})
+            );
+            [vec![piece; FLOOD_PIECES], finish("stop")].concat()
+        }
         MockMode::Status(..) | MockMode::Redirect => Vec::new(),
     }
 }
@@ -385,6 +438,7 @@ async fn assert_stream_edge_cases(
             MockMode::Malformed,
             Failure::Broken("stream_malformed".to_owned()),
         ),
+        (MockMode::Flood, Failure::Broken(TOO_LARGE.to_owned())),
     ] {
         mock.set_mode(mode);
         let mut ans = assistant
@@ -442,18 +496,13 @@ async fn assert_status_and_check_mapping(
         (500, AiTestOutcome::Unreachable),
     ] {
         mock.set_mode(MockMode::Status(status, None));
-        assert_eq!(
-            assistant.check(target, &test_key(), model).await,
-            expected,
-            "{dialect:?} check status {status}"
-        );
+        let got = assistant.check(target, &test_key(), model).await;
+        assert_eq!(got, expected, "{dialect:?} check status {status}");
     }
 
     mock.clear_seen();
-    assert_eq!(
-        assistant.check(target, &test_key(), "bad model!").await,
-        AiTestOutcome::ModelNotFound
-    );
+    let invalid = assistant.check(target, &test_key(), "bad model!").await;
+    assert_eq!(invalid, AiTestOutcome::ModelNotFound);
     assert!(
         mock.seen().is_empty(),
         "{dialect:?} sent no request for invalid model"
@@ -472,11 +521,12 @@ async fn run_neutral_contract(dialect: Dialect) {
     let (target, model) = match dialect {
         Dialect::Anthropic => (Target::Anthropic, "claude-opus-5-5"),
         Dialect::OpenAi => (
-            Target::OpenAiCompatible {
+            Target::OpenAiCompatible(Endpoint {
                 base_url: format!("{}/v1", mock.url),
                 addresses: Addresses::Any,
+                token_limit: TokenLimitField::MaxTokens,
                 opencode_session: None,
-            },
+            }),
             "openai/gpt-4o",
         ),
     };

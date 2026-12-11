@@ -1,8 +1,8 @@
 //! Fake `OpenAI` Chat Completions server for API integration tests: records every
-//! request (method, path, Authorization header, optional extra headers, JSON body),
+//! request (method, path, Authorization and `x-opencode-session` headers, JSON body),
 //! streams `data: {...}` chunks ending in `data: [DONE]` with usage, and supports test
-//! controls for status codes (with `Retry-After`), truncation, refusal, and stream errors.
-#![allow(dead_code, reason = "each test uses some of the controls")]
+//! controls for status codes (with `Retry-After`), truncation, refusal, forbidden models,
+//! and stream errors.
 
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -18,8 +18,16 @@ use tokio::task::JoinHandle;
 
 pub(crate) const OPENAI_OPERATOR_KEY: &str = "sk-openai-operator-0123456789abcdef";
 pub(crate) const OPENAI_ORG_KEY: &str = "sk-openai-org-fedcba9876543210wxyz";
+#[allow(
+    dead_code,
+    reason = "used by api integration tests, shared with ai_secret_log"
+)]
 pub(crate) const OPENAI_DELTAS: [&str; 2] = ["요약: ", "완료"];
 
+#[allow(
+    dead_code,
+    reason = "each integration test crate uses a subset of modes"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OpenAiMode {
     #[default]
@@ -30,6 +38,10 @@ pub(crate) enum OpenAiMode {
     Status(u16, Option<u64>),
 }
 
+#[allow(
+    dead_code,
+    reason = "fields inspected by api integration tests, shared with ai_secret_log"
+)]
 #[derive(Debug, Clone)]
 pub(crate) struct RecordedOpenAi {
     pub(crate) method: String,
@@ -46,6 +58,7 @@ struct State {
     rejected_keys: Mutex<Vec<String>>,
     forbidden_models: Mutex<Vec<String>>,
     unknown_models: Mutex<Vec<String>>,
+    serve_error: Mutex<Option<String>>,
 }
 
 pub(crate) struct FakeOpenAi {
@@ -64,8 +77,11 @@ impl FakeOpenAi {
         let router = Router::new()
             .fallback(answer)
             .with_state(Arc::clone(&state));
+        let err_state = Arc::clone(&state);
         let serving = tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
+            if let Err(err) = axum::serve(listener, router).await {
+                *err_state.serve_error.lock().expect("lock") = Some(err.to_string());
+            }
         });
         Self {
             url: format!("http://{address}"),
@@ -74,22 +90,42 @@ impl FakeOpenAi {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn requests(&self) -> Vec<RecordedOpenAi> {
         self.state.recorded.lock().expect("lock").clone()
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn count(&self) -> usize {
         self.state.recorded.lock().expect("lock").len()
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn last(&self) -> RecordedOpenAi {
         self.requests().pop().expect("a request was recorded")
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn clear(&self) {
         self.state.recorded.lock().expect("lock").clear();
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn set_mode(&self, mode: OpenAiMode) {
         *self.state.mode.lock().expect("lock") = mode;
     }
@@ -102,6 +138,10 @@ impl FakeOpenAi {
             .push(key.to_owned());
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn forbid_model(&self, model: &str) {
         self.state
             .forbidden_models
@@ -110,6 +150,10 @@ impl FakeOpenAi {
             .push(model.to_owned());
     }
 
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
     pub(crate) fn unknown_model(&self, model: &str) {
         self.state
             .unknown_models
@@ -120,14 +164,19 @@ impl FakeOpenAi {
 
     pub(crate) fn stop(self) {
         self.serving.abort();
+        let err = self.state.serve_error.lock().expect("lock").clone();
+        assert!(err.is_none(), "fake OpenAI server failed: {err:?}");
     }
 }
 
-fn header(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
+fn header(headers: &HeaderMap, name: &str) -> Result<Option<String>, StatusCode> {
+    match headers.get(name) {
+        None => Ok(None),
+        Some(value) => value
+            .to_str()
+            .map(|s| Some(s.to_owned()))
+            .map_err(|_| StatusCode::BAD_REQUEST),
+    }
 }
 
 async fn answer(
@@ -137,8 +186,15 @@ async fn answer(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let parsed = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
-    let auth = header(&headers, "authorization");
+    let (Ok(auth), Ok(opencode_session)) = (
+        header(&headers, "authorization"),
+        header(&headers, "x-opencode-session"),
+    ) else {
+        return error_response(400, None);
+    };
+    let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
+        return error_response(400, None);
+    };
     let bearer = auth
         .as_deref()
         .and_then(|v| v.strip_prefix("Bearer "))
@@ -147,7 +203,7 @@ async fn answer(
         method: method.to_string(),
         path: uri.path().to_owned(),
         authorization: auth,
-        opencode_session: header(&headers, "x-opencode-session"),
+        opencode_session,
         body: parsed.clone(),
     };
     state.recorded.lock().expect("lock").push(recorded);

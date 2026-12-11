@@ -65,7 +65,9 @@ async fn an_administrator_sets_the_assistant_and_the_log_names_what_changed_alon
     let stored = test
         .put_org_ai_settings(&with_key("v1.sealed-text"), &admin)
         .await
-        .expect("stored");
+        .expect("stored")
+        .into_saved()
+        .expect("saved");
     assert!(stored.enabled);
     assert_eq!(stored.model, "claude-opus-5-5");
     assert_eq!(stored.sealed_api_key.as_deref(), Some("v1.sealed-text"));
@@ -82,7 +84,9 @@ async fn an_administrator_sets_the_assistant_and_the_log_names_what_changed_alon
     let kept = test
         .put_org_ai_settings(&keep, &admin)
         .await
-        .expect("stored");
+        .expect("stored")
+        .into_saved()
+        .expect("saved");
     assert_eq!(kept.sealed_api_key.as_deref(), Some("v1.sealed-text"));
     let cleared = OrgAiChange {
         enabled: false,
@@ -93,7 +97,9 @@ async fn an_administrator_sets_the_assistant_and_the_log_names_what_changed_alon
     let cleared = test
         .put_org_ai_settings(&cleared, &admin)
         .await
-        .expect("stored");
+        .expect("stored")
+        .into_saved()
+        .expect("saved");
     assert_eq!(cleared.sealed_api_key, None);
     assert_eq!(cleared.key_hint, "", "no hint without a key");
 
@@ -188,7 +194,9 @@ async fn every_provider_and_base_url_check_constraint_is_enforced() {
         let stored = test
             .put_org_ai_settings(&change, &admin)
             .await
-            .unwrap_or_else(|e| panic!("provider {provider}: {e}"));
+            .unwrap_or_else(|e| panic!("provider {provider}: {e}"))
+            .into_saved()
+            .expect("saved");
         assert_eq!(stored.provider, provider);
         assert_eq!(stored.base_url.as_deref(), base_url);
         assert_eq!(stored.model, model);
@@ -273,7 +281,9 @@ async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
             &instance_admin,
         )
         .await
-        .expect("instance org may use opencode");
+        .expect("instance org may use opencode")
+        .into_saved()
+        .expect("saved");
     assert_eq!(stored.provider, AiProvider::Opencode);
     assert_eq!(stored.opencode_plan, Some(OpencodePlan::Go));
     assert!(
@@ -449,4 +459,82 @@ async fn opencode_approvals_enforce_expiry_and_atomic_withdrawal() {
     let after_ai = other.org_ai_settings().await.expect("read ai");
     assert!(!after_ai.enabled && after_ai.provider == AiProvider::Anthropic);
     assert!(after_ai.opencode_plan.is_none() && after_ai.sealed_api_key.is_none());
+#[tokio::test]
+async fn destination_change_with_stored_key_refuses_keep() {
+    let test = common::setup().await;
+    let admin = member(&test, "admin", OrgRole::Admin).await;
+    let initial = OrgAiChange {
+        enabled: true,
+        provider: fvoci_model::AiProvider::OpenaiCompatible,
+        base_url: Some("https://first.example.com/v1".to_owned()),
+        model: "gpt-4o".to_owned(),
+        api_key: ApiKeyChange::Set {
+            sealed: "v1.sealed-first".to_owned(),
+            hint: "…1111".to_owned(),
+        },
+    };
+    test.put_org_ai_settings(&initial, &admin)
+        .await
+        .expect("saved initial")
+        .into_saved()
+        .expect("initial saved");
+
+    // Changing only the model on the same destination keeps the stored key.
+    let same_dest = OrgAiChange {
+        model: "gpt-4o-mini".to_owned(),
+        api_key: ApiKeyChange::Keep,
+        ..initial.clone()
+    };
+    let kept = test
+        .put_org_ai_settings(&same_dest, &admin)
+        .await
+        .expect("same destination")
+        .into_saved()
+        .expect("same destination keeps key");
+    assert_eq!(kept.sealed_api_key.as_deref(), Some("v1.sealed-first"));
+
+    // Changing base_url while keeping the stored key must be refused.
+    let moved_url = OrgAiChange {
+        base_url: Some("https://second.example.com/v1".to_owned()),
+        api_key: ApiKeyChange::Keep,
+        ..same_dest.clone()
+    };
+    let moved_res = test.put_org_ai_settings(&moved_url, &admin).await;
+    assert!(
+        matches!(
+            moved_res,
+            Ok(fvoci_store::OrgAiWriteOutcome::KeyRequiredForDestinationChange)
+        ),
+        "expected KeyRequiredForDestinationChange on base_url change, got {moved_res:?}"
+    );
+
+    // Changing provider while keeping the stored key must be refused.
+    let moved_provider = OrgAiChange {
+        provider: fvoci_model::AiProvider::Openai,
+        base_url: None,
+        api_key: ApiKeyChange::Keep,
+        ..same_dest.clone()
+    };
+    let prov_res = test.put_org_ai_settings(&moved_provider, &admin).await;
+    assert!(
+        matches!(
+            prov_res,
+            Ok(fvoci_store::OrgAiWriteOutcome::KeyRequiredForDestinationChange)
+        ),
+        "expected KeyRequiredForDestinationChange on provider change, got {prov_res:?}"
+    );
+
+    // Explicitly clearing or replacing the key allows changing destination.
+    let cleared = OrgAiChange {
+        api_key: ApiKeyChange::Clear,
+        ..moved_provider
+    };
+    let saved = test
+        .put_org_ai_settings(&cleared, &admin)
+        .await
+        .expect("clear on destination change")
+        .into_saved()
+        .expect("destination change with clear succeeds");
+    assert_eq!(saved.provider, fvoci_model::AiProvider::Openai);
+    assert_eq!(saved.sealed_api_key, None);
 }

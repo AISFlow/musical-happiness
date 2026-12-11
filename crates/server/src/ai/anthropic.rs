@@ -14,8 +14,8 @@ use tokio::time::Instant;
 use super::events::{Splitter, StreamEvent};
 use super::prompt::Prompt;
 use super::stream::{
-    CHECK_TIMEOUT, CUT_SHORT, Failure, Finished, Piece, failure_of, parse_retry_after,
-    test_outcome_of,
+    CHECK_TIMEOUT, CUT_SHORT, Failure, Finished, MAX_ANSWER_BYTES, Piece, TOO_LARGE, failure_of,
+    parse_retry_after, test_outcome_of,
 };
 use crate::config::ai::{AiService, ApiKey};
 
@@ -140,11 +140,12 @@ impl Anthropic {
 /// An Anthropic answer that is streamed: read piece by piece with [`Answering::next`].
 #[derive(Debug)]
 pub(crate) struct Answering {
-    response: reqwest::Response,
+    response: Option<reqwest::Response>,
     splitter: Splitter,
     queued: VecDeque<StreamEvent>,
     finished: Finished,
     stop_reason: Option<String>,
+    emitted_bytes: usize,
     deadline: Instant,
     idle_timeout: Duration,
     over: bool,
@@ -153,15 +154,22 @@ pub(crate) struct Answering {
 impl Answering {
     fn new(response: reqwest::Response, deadline: Instant, idle_timeout: Duration) -> Self {
         Self {
-            response,
+            response: Some(response),
             splitter: Splitter::default(),
             queued: VecDeque::new(),
             finished: Finished::default(),
             stop_reason: None,
+            emitted_bytes: 0,
             deadline,
             idle_timeout,
             over: false,
         }
+    }
+
+    fn close(&mut self) {
+        self.over = true;
+        self.queued.clear();
+        self.response = None;
     }
 
     /// The next piece of the answer; `None` after [`Piece::Done`].
@@ -169,7 +177,7 @@ impl Answering {
     /// # Errors
     ///
     /// Returns [`Failure::Refused`] if the model declined (what came before is not to
-    /// be used), and the failure of a stream that broke off.
+    /// be used), and the failure of a stream that broke off or exceeded [`MAX_ANSWER_BYTES`].
     pub(crate) async fn next(&mut self) -> Result<Option<Piece>, Failure> {
         loop {
             if self.over {
@@ -187,7 +195,15 @@ impl Answering {
                     self.finished.model = model;
                     self.finished.input_tokens = input_tokens;
                 }
-                StreamEvent::Text(text) => return Ok(Some(Piece::Text(text))),
+                StreamEvent::Text(text) => {
+                    let next_bytes = self.emitted_bytes.saturating_add(text.len());
+                    if next_bytes > MAX_ANSWER_BYTES {
+                        self.close();
+                        return Err(Failure::Broken(TOO_LARGE.to_owned()));
+                    }
+                    self.emitted_bytes = next_bytes;
+                    return Ok(Some(Piece::Text(text)));
+                }
                 StreamEvent::Ping => return Ok(Some(Piece::Ping)),
                 StreamEvent::Fallback { model } => {
                     if let Some(model) = model {
@@ -202,7 +218,7 @@ impl Answering {
                     self.finished.output_tokens = output_tokens.or(self.finished.output_tokens);
                 }
                 StreamEvent::Stopped => {
-                    self.over = true;
+                    self.close();
                     let Some(stop_reason) = self.stop_reason.as_deref() else {
                         return Err(Failure::Broken(CUT_SHORT.to_owned()));
                     };
@@ -213,7 +229,7 @@ impl Answering {
                     return Ok(Some(Piece::Done(self.finished.clone())));
                 }
                 StreamEvent::Failed(kind) => {
-                    self.over = true;
+                    self.close();
                     return Err(Failure::Broken(kind));
                 }
             }
@@ -222,15 +238,19 @@ impl Answering {
 
     /// Reads the next bytes of the stream into the queue.
     async fn read_more(&mut self) -> Result<(), Failure> {
-        let read = tokio::time::timeout_at(self.deadline, self.response.chunk());
+        let Some(response) = self.response.as_mut() else {
+            self.over = true;
+            return Err(Failure::Broken(CUT_SHORT.to_owned()));
+        };
+        let read = tokio::time::timeout_at(self.deadline, response.chunk());
         let chunk = match read.await {
             Ok(Ok(Some(chunk))) => chunk,
             Ok(Ok(None)) => {
-                self.over = true;
+                self.close();
                 return Err(Failure::Broken(CUT_SHORT.to_owned()));
             }
             Ok(Err(_)) | Err(_) => {
-                self.over = true;
+                self.close();
                 return Err(Failure::Unreachable);
             }
         };

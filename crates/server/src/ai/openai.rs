@@ -7,7 +7,6 @@
 //! proxy, and when constructed with [`Addresses::PublicOnly`] refuses every non-public IP
 //! range at URL check time and at DNS resolution/connect time.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use fvoci_model::AiTestOutcome;
@@ -16,10 +15,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::prompt::Prompt;
-use super::sse::{FrameSplitter, Malformed, error_kind};
 use super::stream::{
-    CHECK_TIMEOUT, CUT_SHORT, Failure, Finished, Piece, failure_of, parse_retry_after,
-    test_outcome_of,
+    CHECK_TIMEOUT, Endpoint, Failure, failure_of, parse_retry_after, test_outcome_of,
 };
 use crate::config::ai::{AiService, ApiKey, is_opencode_host};
 use crate::egress::{
@@ -27,12 +24,19 @@ use crate::egress::{
     literal_address,
 };
 
+mod answering;
+
+pub(crate) use answering::Answering;
+
 /// How long a save-time DNS lookup of an organization's base URL may take before we defer
 /// the DNS check to connect time (every request resolves through [`CheckedResolver`]).
 const SAVE_DNS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Smallest token budget for the key-check completion probe.
 const CHECK_MAX_TOKENS: u32 = 16;
+
+/// Maximum JSON response size accepted for a non-streaming key-check completion probe.
+const MAX_CHECK_BODY_BYTES: usize = 64 * 1024;
 
 /// Why an organization-supplied `openai_compatible` base URL is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -109,6 +113,9 @@ impl OpenAiCompatible {
             return Err(UrlRefusal::InvalidUrl);
         }
         let parsed = reqwest::Url::parse(trimmed).map_err(|_| UrlRefusal::InvalidUrl)?;
+        if parsed.as_str().trim_end_matches('/').len() > AI_MAX_BASE_URL_CHARS {
+            return Err(UrlRefusal::InvalidUrl);
+        }
         if parsed.query().is_some() || parsed.fragment().is_some() {
             return Err(UrlRefusal::InvalidUrl);
         }
@@ -145,7 +152,7 @@ impl OpenAiCompatible {
         Ok(parsed.as_str().trim_end_matches('/').to_owned())
     }
 
-    /// Streams a chat completion from `<base_url>/chat/completions`.
+    /// Streams a chat completion from `<base_url>/chat/completions` of `endpoint`.
     ///
     /// # Errors
     ///
@@ -153,29 +160,30 @@ impl OpenAiCompatible {
     /// provider returns a non-200 status.
     pub(crate) async fn ask(
         &self,
-        base_url: &str,
+        endpoint: &Endpoint,
         key: &ApiKey,
         model: &str,
         prompt: &Prompt,
         max_tokens: u32,
-        opencode_session: Option<&str>,
     ) -> Result<Answering, Failure> {
-        let parsed = self.check_url(base_url).map_err(|_| Failure::Unreachable)?;
-        let endpoint = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
+        let parsed = self
+            .check_url(&endpoint.base_url)
+            .map_err(|_| Failure::Unreachable)?;
+        let url = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
         let mut messages = Vec::with_capacity(2);
         if !prompt.system.is_empty() {
             messages.push(json!({"role": "system", "content": prompt.system}));
         }
         messages.push(json!({"role": "user", "content": prompt.user}));
-        let body = json!({
+        let mut body = json!({
             "model": model,
-            "max_tokens": max_tokens,
             "messages": messages,
             "stream": true,
             "stream_options": {"include_usage": true},
         });
-        let mut request = self.http.post(endpoint).bearer_auth(key.expose());
-        if let Some(session_id) = opencode_session {
+        body[endpoint.token_limit.member()] = max_tokens.into();
+        let mut request = self.http.post(url).bearer_auth(key.expose());
+        if let Some(session_id) = &endpoint.opencode_session {
             request = request.header("x-opencode-session", format!("ses_{session_id}"));
         }
         let deadline = Instant::now() + self.idle_timeout;
@@ -185,246 +193,84 @@ impl OpenAiCompatible {
         };
         match response.status().as_u16() {
             200 => Ok(Answering::new(response, deadline, self.idle_timeout)),
-            403 if opencode_session.is_some() => Err(Failure::ModelNotAllowed),
+            403 if endpoint.opencode_session.is_some() => Err(Failure::ModelNotAllowed),
             status => Err(failure_of(status, parse_retry_after(&response))),
         }
     }
 
-    /// Checks a key and model ID against `<base_url>/chat/completions` with a tiny
-    /// non-streaming request.
+    /// Checks a key and model ID against `<base_url>/chat/completions` of `endpoint` with
+    /// a tiny non-streaming request: only a Chat Completions answer passes.
     pub(crate) async fn check(
         &self,
-        base_url: &str,
+        endpoint: &Endpoint,
         key: &ApiKey,
         model: &str,
-        opencode_session: Option<&str>,
     ) -> AiTestOutcome {
         if !fvoci_model::is_openai_model_name(model) {
             return AiTestOutcome::ModelNotFound;
         }
-        let Ok(parsed) = self.check_url(base_url) else {
+        let Ok(parsed) = self.check_url(&endpoint.base_url) else {
             return AiTestOutcome::Unreachable;
         };
-        let endpoint = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
-        let body = json!({
+        let url = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
+        let mut body = json!({
             "model": model,
-            "max_tokens": CHECK_MAX_TOKENS,
             "messages": [{"role": "user", "content": "Reply with OK."}],
             "stream": false,
         });
+        body[endpoint.token_limit.member()] = CHECK_MAX_TOKENS.into();
+        let deadline = Instant::now() + CHECK_TIMEOUT;
         let mut request = self
             .http
-            .post(endpoint)
+            .post(url)
             .bearer_auth(key.expose())
             .timeout(CHECK_TIMEOUT);
-        if let Some(session_id) = opencode_session {
+        if let Some(session_id) = &endpoint.opencode_session {
             request = request.header("x-opencode-session", format!("ses_{session_id}"));
         }
-        let Ok(response) = request.json(&body).send().await else {
+        let request = request.json(&body);
+        let Ok(Ok(response)) = tokio::time::timeout_at(deadline, request.send()).await else {
             return AiTestOutcome::Unreachable;
         };
-        if response.status().is_success() {
-            return AiTestOutcome::Ok;
+        let status = response.status();
+        if status == reqwest::StatusCode::OK {
+            return if valid_check_response(response, deadline).await {
+                AiTestOutcome::Ok
+            } else {
+                AiTestOutcome::Unreachable
+            };
         }
-        let status = response.status().as_u16();
-        if status == 403 && opencode_session.is_some() {
+        if status.is_success() {
+            return AiTestOutcome::Unreachable;
+        }
+        if status == reqwest::StatusCode::FORBIDDEN && endpoint.opencode_session.is_some() {
             return AiTestOutcome::ModelNotAllowed;
         }
-        test_outcome_of(&failure_of(status, parse_retry_after(&response)))
+        test_outcome_of(&failure_of(status.as_u16(), parse_retry_after(&response)))
     }
 }
 
-/// One parsed event from an `OpenAI` Chat Completions SSE stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum OpenAiEvent {
-    Chunk {
-        model: Option<String>,
-        text: Option<String>,
-        refusal: bool,
-        finish_reason: Option<String>,
-        input_tokens: Option<u64>,
-        output_tokens: Option<u64>,
-    },
-    Done,
-    Failed(String),
-}
-
-/// Parses one `data:` payload of an `OpenAI` Chat Completions SSE stream.
-fn parse_payload(data: &str) -> Result<OpenAiEvent, Malformed> {
-    if data.trim() == "[DONE]" {
-        return Ok(OpenAiEvent::Done);
+/// Reads at most [`MAX_CHECK_BODY_BYTES`] within `deadline` and checks that it is a valid
+/// Chat Completions JSON object with a non-empty `choices` array.
+async fn valid_check_response(mut response: reqwest::Response, deadline: Instant) -> bool {
+    let mut bytes = Vec::new();
+    loop {
+        match tokio::time::timeout_at(deadline, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_CHECK_BODY_BYTES {
+                    return false;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) | Err(_) => return false,
+        }
     }
-    let value: Value = serde_json::from_str(data).map_err(|_| Malformed)?;
-    if let Some(error) = value.get("error") {
-        let kind = error
-            .get("type")
-            .and_then(Value::as_str)
-            .or_else(|| error.get("code").and_then(Value::as_str));
-        return Ok(OpenAiEvent::Failed(error_kind(kind)));
-    }
-    let model = value
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|m| !m.is_empty())
-        .map(str::to_owned);
-    let usage = value.get("usage");
-    let input_tokens = usage
-        .and_then(|u| u.get("prompt_tokens"))
-        .and_then(Value::as_u64);
-    let output_tokens = usage
-        .and_then(|u| u.get("completion_tokens"))
-        .and_then(Value::as_u64);
-    let choice = value
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    value
         .get("choices")
         .and_then(Value::as_array)
-        .and_then(|choices| choices.first());
-    let delta = choice.and_then(|c| c.get("delta"));
-    let text = delta
-        .and_then(|d| d.get("content"))
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned);
-    let refusal = delta
-        .and_then(|d| d.get("refusal"))
-        .and_then(Value::as_str)
-        .is_some_and(|r| !r.is_empty());
-    let finish_reason = choice
-        .and_then(|c| c.get("finish_reason"))
-        .and_then(Value::as_str)
-        .filter(|r| !r.is_empty())
-        .map(str::to_owned);
-    Ok(OpenAiEvent::Chunk {
-        model,
-        text,
-        refusal,
-        finish_reason,
-        input_tokens,
-        output_tokens,
-    })
-}
-
-/// Streamed `OpenAI` Chat Completions answer read piece by piece via [`Answering::next`].
-#[derive(Debug)]
-pub(crate) struct Answering {
-    response: reqwest::Response,
-    frames: FrameSplitter,
-    queued: VecDeque<OpenAiEvent>,
-    finished: Finished,
-    finish_reason: Option<String>,
-    refused: bool,
-    deadline: Instant,
-    idle_timeout: Duration,
-    over: bool,
-}
-
-impl Answering {
-    fn new(response: reqwest::Response, deadline: Instant, idle_timeout: Duration) -> Self {
-        Self {
-            response,
-            frames: FrameSplitter::default(),
-            queued: VecDeque::new(),
-            finished: Finished::default(),
-            finish_reason: None,
-            refused: false,
-            deadline,
-            idle_timeout,
-            over: false,
-        }
-    }
-
-    /// The next piece of the answer; `None` after [`Piece::Done`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Failure::Refused`] on `content_filter` or delta refusal, and the failure
-    /// of a stream that broke off or timed out.
-    pub(crate) async fn next(&mut self) -> Result<Option<Piece>, Failure> {
-        loop {
-            if self.over {
-                return Ok(None);
-            }
-            let Some(event) = self.queued.pop_front() else {
-                self.read_more().await?;
-                continue;
-            };
-            match event {
-                OpenAiEvent::Chunk {
-                    model,
-                    text,
-                    refusal,
-                    finish_reason,
-                    input_tokens,
-                    output_tokens,
-                } => {
-                    if let Some(model) = model {
-                        self.finished.model = Some(model);
-                    }
-                    if let Some(tokens) = input_tokens {
-                        self.finished.input_tokens = Some(tokens);
-                    }
-                    if let Some(tokens) = output_tokens {
-                        self.finished.output_tokens = Some(tokens);
-                    }
-                    if refusal {
-                        self.refused = true;
-                    }
-                    if let Some(reason) = finish_reason {
-                        self.finish_reason = Some(reason);
-                    }
-                    if let Some(text) = text {
-                        return Ok(Some(Piece::Text(text)));
-                    }
-                }
-                OpenAiEvent::Done => {
-                    self.over = true;
-                    if self.refused {
-                        return Err(Failure::Refused);
-                    }
-                    let Some(reason) = self.finish_reason.as_deref() else {
-                        return Err(Failure::Broken(CUT_SHORT.to_owned()));
-                    };
-                    if reason == "content_filter" {
-                        return Err(Failure::Refused);
-                    }
-                    if reason == "error" {
-                        return Err(Failure::Broken("stream_error".to_owned()));
-                    }
-                    self.finished.truncated = reason == "length";
-                    return Ok(Some(Piece::Done(self.finished.clone())));
-                }
-                OpenAiEvent::Failed(kind) => {
-                    self.over = true;
-                    return Err(Failure::Broken(kind));
-                }
-            }
-        }
-    }
-
-    async fn read_more(&mut self) -> Result<(), Failure> {
-        let read = tokio::time::timeout_at(self.deadline, self.response.chunk());
-        let chunk = match read.await {
-            Ok(Ok(Some(chunk))) => chunk,
-            Ok(Ok(None)) => {
-                self.over = true;
-                return Err(Failure::Broken(CUT_SHORT.to_owned()));
-            }
-            Ok(Err(_)) | Err(_) => {
-                self.over = true;
-                return Err(Failure::Unreachable);
-            }
-        };
-        self.deadline = Instant::now() + self.idle_timeout;
-        let payloads = self.frames.push(&chunk).map_err(|_| {
-            self.over = true;
-            Failure::Broken("stream_malformed".to_owned())
-        })?;
-        for payload in payloads {
-            let event = parse_payload(&payload).map_err(|_| {
-                self.over = true;
-                Failure::Broken("stream_malformed".to_owned())
-            })?;
-            self.queued.push_back(event);
-        }
-        Ok(())
-    }
+        .is_some_and(|choices| choices.first().is_some_and(Value::is_object))
 }

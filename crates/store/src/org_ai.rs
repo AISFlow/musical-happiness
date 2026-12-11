@@ -70,12 +70,12 @@ impl Default for OrgAiSettings {
 }
 
 impl std::fmt::Debug for OrgAiSettings {
-    /// Leaves out the sealed key, saying only whether there is one.
+    /// Leaves out the sealed key and raw base URL, saying only whether each is present.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OrgAiSettings")
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
-            .field("base_url", &self.base_url)
+            .field("has_base_url", &self.base_url.is_some())
             .field("opencode_plan", &self.opencode_plan)
             .field("model", &self.model)
             .field("has_api_key", &self.sealed_api_key.is_some())
@@ -166,6 +166,27 @@ pub struct OrgAiChange {
     pub api_key: ApiKeyChange,
 }
 
+/// Result of attempting to write an organization's AI assistant settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrgAiWriteOutcome {
+    /// Settings were saved (or unchanged).
+    Saved(OrgAiSettings),
+    /// Provider or base URL changed while a sealed key is stored, without a replacement
+    /// key or explicit clear.
+    KeyRequiredForDestinationChange,
+}
+
+impl OrgAiWriteOutcome {
+    /// Returns the saved settings if the write succeeded.
+    #[must_use]
+    pub fn into_saved(self) -> Option<OrgAiSettings> {
+        match self {
+            Self::Saved(settings) => Some(settings),
+            Self::KeyRequiredForDestinationChange => None,
+        }
+    }
+}
+
 impl Store {
     /// The settings of the AI assistant of the handle's organization; the defaults
     /// ([`OrgAiSettings::default`]) where none were ever stored.
@@ -184,7 +205,9 @@ impl Store {
     /// (`org_ai_updated`, the names of what changed and never the key). A change that
     /// changes nothing writes nothing. The organization's row is held while the
     /// settings are read and written, so that two changes are made one after the
-    /// other.
+    /// other. If a key is stored and `provider` or `base_url` changes with
+    /// [`ApiKeyChange::Keep`], returns [`OrgAiWriteOutcome::KeyRequiredForDestinationChange`]
+    /// so a sealed key is never silently carried to a new destination.
     ///
     /// # Errors
     ///
@@ -195,13 +218,21 @@ impl Store {
         &self,
         change: &OrgAiChange,
         actor_id: &str,
-    ) -> Result<OrgAiSettings, StoreError> {
+    ) -> Result<OrgAiWriteOutcome, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
             let before = read(scope).await?.unwrap_or_default();
+            let destination_changed =
+                before.provider != change.provider || before.base_url != change.base_url;
+            if before.sealed_api_key.is_some()
+                && destination_changed
+                && matches!(change.api_key, ApiKeyChange::Keep)
+            {
+                return Ok(OrgAiWriteOutcome::KeyRequiredForDestinationChange);
+            }
             let changed = changed_names(&before, change);
             if changed.is_empty() {
-                return Ok(before);
+                return Ok(OrgAiWriteOutcome::Saved(before));
             }
             let (sealed, hint) = match &change.api_key {
                 ApiKeyChange::Keep => (before.sealed_api_key.clone(), before.key_hint.clone()),
@@ -243,7 +274,7 @@ impl Store {
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgAiUpdated, &org_id)
                 .with_detail(&changed.join(","));
             audit::record_entry(scope, &entry).await?;
-            Ok(stored)
+            Ok(OrgAiWriteOutcome::Saved(stored))
         })
         .await
     }

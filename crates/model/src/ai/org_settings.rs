@@ -52,7 +52,9 @@ pub struct OrgAiSettingsView {
     pub opencode_approval: Option<OpencodeApprovalRecord>,
     /// The model the organization asks for; empty for `defaultModel` (Anthropic).
     pub model: String,
-    /// The server's default model when the organization names none.
+    /// The model a request uses when the organization names none: the operator's default
+    /// with the operator's key, Anthropic's default with the organization's own Anthropic
+    /// key, and empty where a model must be named.
     pub default_model: String,
     /// Whether the organization stored an API key of its own.
     pub has_org_api_key: bool,
@@ -66,11 +68,6 @@ pub struct OrgAiSettingsView {
     pub effective_source: AiKeySource,
     /// When the settings were last changed, in milliseconds since the Unix epoch; 0 if never.
     pub updated_at: i64,
-}
-
-/// Redacts a base URL in `Debug` output if it might contain credentials.
-fn shown_base_url(url: Option<&str>) -> Option<&str> {
-    url.map(|u| if u.contains('@') { "<hidden>" } else { u })
 }
 
 /// Validates an optional API key member into `refused`.
@@ -238,12 +235,15 @@ impl OrgAiSettingsChange {
 }
 
 impl fmt::Debug for OrgAiSettingsChange {
-    /// Leaves out the key (and any URL credentials), saying only whether a key is given.
+    /// Leaves out the key and raw base URL, saying only whether each is given.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OrgAiSettingsChange")
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
-            .field("base_url", &shown_base_url(self.base_url.as_deref()))
+            .field(
+                "has_base_url",
+                &self.base_url.as_deref().is_some_and(|u| !u.is_empty()),
+            )
             .field("opencode_plan", &self.opencode_plan)
             .field("model", &self.model)
             .field("sets_api_key", &self.api_key.is_some())
@@ -318,29 +318,29 @@ impl OrgAiTestRequest {
         }
         if let Some(model) = self.model.as_deref()
             && !model.is_empty()
+            && !is_ai_model_name(model)
+            && !is_openai_model_name(model)
         {
-            let provider = self.provider.unwrap_or(AiProvider::OpenaiCompatible);
-            if self.provider.is_some() {
-                validate_model(provider, model, ModelRequirement::Optional, &mut refused);
-            } else if !is_ai_model_name(model) && !is_openai_model_name(model) {
-                validate_model(
-                    AiProvider::OpenaiCompatible,
-                    model,
-                    ModelRequirement::Optional,
-                    &mut refused,
-                );
-            }
+            validate_model(
+                AiProvider::OpenaiCompatible,
+                model,
+                ModelRequirement::Optional,
+                &mut refused,
+            );
         }
         refused.into_result()
     }
 }
 
 impl fmt::Debug for OrgAiTestRequest {
-    /// Leaves out the key (and any URL credentials), saying only whether one is given.
+    /// Leaves out the key and raw base URL, saying only whether each is given.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OrgAiTestRequest")
             .field("provider", &self.provider)
-            .field("base_url", &shown_base_url(self.base_url.as_deref()))
+            .field(
+                "has_base_url",
+                &self.base_url.as_deref().is_some_and(|u| !u.is_empty()),
+            )
             .field("opencode_plan", &self.opencode_plan)
             .field("tries_api_key", &self.api_key.is_some())
             .field("model", &self.model)

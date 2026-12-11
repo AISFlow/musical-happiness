@@ -179,6 +179,41 @@ describe('the AI assistant of the organization', () => {
     expect(problem).not.toHaveTextContent(/FVOCI_/);
   });
 
+  it('asks for a new key when the provider changes while a key is stored', async () => {
+    const stored: OrgAiSettings = {
+      ...NONE,
+      enabled: true,
+      provider: 'openai',
+      model: 'gpt-4o',
+      defaultModel: '',
+      hasOrgApiKey: true,
+      keyHint: '…wxyz',
+      effectiveSource: 'org',
+    };
+    const { saved } = mount(stored, () =>
+      Promise.reject(
+        new BackendError(400, {
+          errors: [{ pointer: '/apiKey', reason: 'required', detail: 'enter a new apiKey' }],
+        }),
+      ),
+    );
+    await fireEvent.change(await screen.findByTestId('org-ai-provider'), {
+      target: { value: 'openrouter' },
+    });
+    await fireEvent.input(screen.getByTestId('org-ai-model'), {
+      target: { value: 'openai/gpt-4o' },
+    });
+    await fireEvent.click(screen.getByTestId('org-ai-save'));
+    expect(await screen.findByTestId('org-ai-problem')).toHaveTextContent(
+      m.org_ai_refused_key_destination(),
+    );
+    expect(saved).toHaveBeenCalledWith({
+      enabled: true,
+      provider: 'openrouter',
+      model: 'openai/gpt-4o',
+    });
+  });
+
   it('shows a clear message when baseUrl is refused', async () => {
     mount(NONE, () => Promise.reject(new BackendError(400, { reason: 'ai_url_refused' })));
     const select = await screen.findByTestId<HTMLSelectElement>('org-ai-provider');
@@ -275,5 +310,62 @@ describe('the AI assistant of the organization', () => {
         apiKey: KEY,
       });
     });
+  });
+
+  it('sends an empty test request for unchanged settings so operator fallback matches live use', async () => {
+    const stored: OrgAiSettings = {
+      ...NONE,
+      enabled: true,
+      provider: 'openrouter',
+      model: 'openai/gpt-4o',
+      hasOrgApiKey: false,
+      operatorKeyAvailable: true,
+      operatorProvider: 'anthropic',
+      effectiveSource: 'operator',
+    };
+    const { tried } = mount(stored, () => Promise.resolve(stored));
+    await fireEvent.click(await screen.findByTestId('org-ai-test'));
+    await waitFor(() => {
+      expect(tried).toHaveBeenCalledWith({});
+    });
+  });
+
+  it('refuses testing with cleared required base URL or model and avoids showing a non-Anthropic operator default for Anthropic', async () => {
+    const stored: OrgAiSettings = {
+      ...NONE,
+      enabled: true,
+      provider: 'openai_compatible',
+      baseUrl: 'https://llm.example.com/v1',
+      model: 'gpt-4o',
+      defaultModel: 'gpt-4o',
+      hasOrgApiKey: true,
+      keyHint: '…wxyz',
+      operatorKeyAvailable: true,
+      operatorProvider: 'openai_compatible',
+      effectiveSource: 'org',
+    };
+    const { tried } = mount(stored, () => Promise.resolve(stored));
+
+    // Clearing baseUrl on openai_compatible blocks test before calling server.
+    const urlInput = await screen.findByTestId<HTMLInputElement>('org-ai-base-url');
+    await fireEvent.input(urlInput, { target: { value: '' } });
+    await fireEvent.click(screen.getByTestId('org-ai-test'));
+    expect(await screen.findByTestId('org-ai-problem')).toHaveTextContent(m.org_ai_refused_url());
+    expect(tried).not.toHaveBeenCalled();
+
+    // Restoring baseUrl and clearing model on openai_compatible blocks test before calling server.
+    await fireEvent.input(urlInput, { target: { value: 'https://llm.example.com/v1' } });
+    await fireEvent.input(screen.getByTestId('org-ai-model'), { target: { value: '' } });
+    await fireEvent.click(screen.getByTestId('org-ai-test'));
+    expect(await screen.findByTestId('org-ai-problem')).toHaveTextContent(m.org_ai_refused_model());
+    expect(tried).not.toHaveBeenCalled();
+
+    // Switching to Anthropic when operator default is openai_compatible does not display gpt-4o as Anthropic default.
+    await fireEvent.change(screen.getByTestId('org-ai-provider'), {
+      target: { value: 'anthropic' },
+    });
+    expect(screen.getByTestId<HTMLInputElement>('org-ai-model').placeholder).not.toContain(
+      'gpt-4o',
+    );
   });
 });

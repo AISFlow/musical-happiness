@@ -6,7 +6,7 @@ use fvoci_model::{
     AiKeySource, AiProvider, AiTestOutcome, OrgAiSettingsChange, OrgAiSettingsView,
     OrgAiTestRequest, OrgAiTestResult, RefusalReason, Refusals, ai_key_hint, is_model_name_for,
 };
-use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
+use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings, OrgAiWriteOutcome};
 
 use super::{
     App, Effective, OpencodeEligibility, ai_key_context, ai_key_unreadable, ai_not_configured,
@@ -32,6 +32,17 @@ impl App {
         opencode: OpencodeEligibility,
     ) -> OrgAiSettingsView {
         let service = self.inner.assistant.service();
+        let effective_source = self.effective_key(org_id, stored).source();
+        let default_model = match effective_source {
+            AiKeySource::Operator => service.default_model().to_owned(),
+            AiKeySource::Org | AiKeySource::None => {
+                if stored.provider.is_anthropic() {
+                    service.anthropic_default_model.clone()
+                } else {
+                    String::new()
+                }
+            }
+        };
         OrgAiSettingsView {
             enabled: stored.enabled,
             provider: stored.provider,
@@ -40,12 +51,12 @@ impl App {
             opencode_allowed: opencode.allowed,
             opencode_approval: opencode.approval,
             model: stored.model.clone(),
-            default_model: service.default_model().to_owned(),
+            default_model,
             has_org_api_key: stored.sealed_api_key.is_some(),
             key_hint: stored.key_hint.clone(),
             operator_key_available: service.operator_key().is_some(),
             operator_provider: service.operator_provider(),
-            effective_source: self.effective_key(org_id, stored).source(),
+            effective_source,
             updated_at: stored.updated_at,
         }
     }
@@ -112,7 +123,7 @@ impl App {
             (None, true) => ApiKeyChange::Clear,
             (None, false) => ApiKeyChange::Keep,
         };
-        let stored = self
+        let outcome = self
             .store()
             .put_org_ai_settings(
                 &OrgAiChange {
@@ -127,6 +138,18 @@ impl App {
             )
             .await
             .or_missing("organization")?;
+        let stored = match outcome {
+            OrgAiWriteOutcome::Saved(stored) => stored,
+            OrgAiWriteOutcome::KeyRequiredForDestinationChange => {
+                let mut refused = Refusals::new();
+                refused.refuse(
+                    "apiKey",
+                    RefusalReason::Required,
+                    "enter a new apiKey or set clearApiKey when changing provider or baseUrl",
+                );
+                return Err(refused.into());
+            }
+        };
         Ok(self.view_of(org_id, &stored, opencode))
     }
 

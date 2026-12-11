@@ -21844,7 +21844,11 @@ export interface components {
         OrgAiSettingsView: {
             /** @description Base URL for `openai_compatible`; omitted for all other providers. */
             baseUrl?: string;
-            /** @description The server's default model when the organization names none. */
+            /**
+             * @description The model a request uses when the organization names none: the operator's default
+             *     with the operator's key, Anthropic's default with the organization's own Anthropic
+             *     key, and empty where a model must be named.
+             */
             defaultModel: string;
             /** @description Whose key a request uses now: the organization's before the operator's. */
             effectiveSource: components["schemas"]["AiKeySource"];

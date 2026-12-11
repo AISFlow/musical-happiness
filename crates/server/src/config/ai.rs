@@ -102,7 +102,14 @@ fn checked_operator_openai_url(key: &str, raw: &str) -> anyhow::Result<String> {
     if is_opencode_host(host) {
         bail!("{key} cannot point to opencode.ai: OpenCode is not allowed as the server default");
     }
-    Ok(url.as_str().trim_end_matches('/').to_owned())
+    let canonical = url.as_str().trim_end_matches('/').to_owned();
+    if canonical.len() > fvoci_model::ai::AI_MAX_BASE_URL_CHARS {
+        bail!(
+            "{key} must be at most {} characters",
+            fvoci_model::ai::AI_MAX_BASE_URL_CHARS
+        );
+    }
+    Ok(canonical)
 }
 
 /// The keys of the AI assistant, flattened into the main configuration file.

@@ -448,3 +448,33 @@ fn board_autofill_request_validates_cards_custom_instruction_and_redacts_debug()
     };
     too_many.validate().expect_err("card batch past cap");
 }
+
+#[test]
+fn org_ai_debug_omits_base_url_path_and_test_request_defers_provider_model_syntax() {
+    let change = OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::OpenaiCompatible,
+        base_url: Some("https://proxy.example.com/secret-path-token/v1".to_owned()),
+        model: "gpt-4o".to_owned(),
+        api_key: Some("sk-secret-key".to_owned()),
+        clear_api_key: false,
+    };
+    let test_req = OrgAiTestRequest {
+        provider: Some(AiProvider::Anthropic),
+        base_url: Some("https://proxy.example.com/secret-path-token/v1".to_owned()),
+        api_key: Some("sk-secret-key".to_owned()),
+        model: Some("Qwen/Qwen2.5-72B-Instruct".to_owned()),
+    };
+    let shown = format!("{change:?} {test_req:?}");
+    assert!(!shown.contains("secret-path-token"), "{shown}");
+    assert!(!shown.contains("proxy.example.com"), "{shown}");
+
+    OrgAiTestRequest {
+        provider: Some(AiProvider::Anthropic),
+        base_url: None,
+        api_key: None,
+        model: Some("Qwen/Qwen2.5-72B-Instruct".to_owned()),
+    }
+    .validate()
+    .expect("provider-specific model syntax is checked after effective_provider is resolved");
+}

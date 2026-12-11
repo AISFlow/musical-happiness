@@ -92,6 +92,7 @@
     if (error.status === 400) {
       if (error.refusalAt('/baseUrl')) return m.org_ai_refused_url();
       if (error.refusalAt('/model')) return m.org_ai_refused_model();
+      if (error.refusalAt('/apiKey')?.reason === 'required') return m.org_ai_refused_key_destination();
       return m.org_ai_refused_invalid();
     }
     if (error.status === 404) return m.org_missing();
@@ -165,17 +166,41 @@
   }
 
   function tryKey(): void {
+    if (!settings) return;
     const key = apiKey.trim();
     const trimmedUrl = baseUrl.trim();
     const trimmedModel = model.trim();
+    const sameRouting =
+      provider === settings.provider &&
+      (provider !== 'openai_compatible' || trimmedUrl === (settings.baseUrl ?? '')) &&
+      (provider !== 'opencode' || opencodePlan === settings.opencodePlan) &&
+      trimmedModel === settings.model &&
+      key === '' &&
+      !clearKey;
+    if (!sameRouting) {
+      if (provider === 'openai_compatible' && !trimmedUrl) {
+        notice = '';
+        problem = m.org_ai_refused_url();
+        return;
+      }
+      if (provider !== 'anthropic' && !trimmedModel) {
+        notice = '';
+        problem = m.org_ai_refused_model();
+        return;
+      }
+    }
     void run(async () => {
-      const result = await test({
-        provider,
-        ...(provider === 'openai_compatible' && trimmedUrl ? { baseUrl: trimmedUrl } : {}),
-        ...(provider === 'opencode' ? { opencodePlan } : {}),
-        ...(key ? { apiKey: key } : {}),
-        ...(trimmedModel ? { model: trimmedModel } : {}),
-      });
+      const result = await test(
+        sameRouting
+          ? {}
+          : {
+              provider,
+              ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
+              ...(provider === 'opencode' ? { opencodePlan } : {}),
+              ...(key ? { apiKey: key } : {}),
+              ...(trimmedModel ? { model: trimmedModel } : {}),
+            },
+      );
       if (result.outcome === 'ok') notice = tested(result);
       else problem = tested(result);
     });
@@ -188,9 +213,19 @@
   const needsBaseUrl = $derived(provider === 'openai_compatible');
   const isOpencode = $derived(provider === 'opencode');
 
+  const anthropicDefaultModel = $derived(
+    settings &&
+      (settings.operatorProvider === 'anthropic' ||
+        (settings.provider === 'anthropic' && settings.effectiveSource !== 'operator'))
+      ? settings.defaultModel
+      : '',
+  );
+
   const modelPlaceholder = $derived(
-    settings && provider === 'anthropic'
-      ? m.org_ai_model_placeholder({ model: settings.defaultModel })
+    provider === 'anthropic'
+      ? anthropicDefaultModel
+        ? m.org_ai_model_placeholder({ model: anthropicDefaultModel })
+        : m.org_ai_model_default_placeholder()
       : m.org_ai_model_required_placeholder({ example: MODEL_EXAMPLE[provider] }),
   );
 
