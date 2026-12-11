@@ -584,7 +584,7 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 |---|---|---|
 | `OCR_LANE_API_KEY_FILE` | — | Bearer 키가 든 파일. 필수다. 끝의 줄바꿈 하나를 빼고 16바이트 이상의 보이는 ASCII여야 하며, 키는 SHA-256 다이제스트로만 들고 상수 시간에 견준다. 값은 로그에 나오지 않는다 |
 | `OCR_LANE_BIND` | `0.0.0.0:8090` | 듣는 주소. `--check-ready`는 이 주소에, 모든 주소에서 들으면 같은 주소 체계의 루프백에 `GET /health`를 묻고 3초 안에 상태 줄을 끝까지 읽는다 |
-| `OCR_LANE_MODELS_DIR` | `/opt/fvoci/models` | `pp-doclayoutv3.onnx`, `det.onnx`, `rec-ko.onnx`, `rec-cjk.onnx`가 있는 디렉터리. 이미지는 URL과 SHA-256으로 고정해 받는다 |
+| `OCR_LANE_MODELS_DIR` | `/opt/fvoci/models` | `pp-doclayoutv3.onnx`, `det.onnx`, `rec-ko.onnx`, `rec-cjk.onnx`가 있는 디렉터리. 이미지는 URL과 SHA-256으로 고정해 받는다. 듣기 전에 모델마다 차선이 넣는 입력(이름 전부, float32, 축)과 읽는 첫 출력(float32, 축)을 선언하는지 보고, 아니면 모델 경로와 그 입력·출력을 밝히며 멈춘다 |
 | `OCR_LANE_ORT_LIB_PATH` | `/opt/fvoci/lib/libonnxruntime.so` | ONNX Runtime 1.31.1 공유 라이브러리 |
 | `OCR_LANE_THREADS` | `3` | 세션마다 쓰는 연산 스레드 |
 | `OCR_LANE_MAX_BODY_BYTES` | `20971520` | 본문의 상한. 선언한 길이나 읽은 양이 넘으면, 어떻게 나뉘어 와도 같은 JSON의 413 |

@@ -16,6 +16,7 @@ pub mod http;
 pub mod image_guard;
 pub mod language;
 pub mod layout;
+mod model_contract;
 mod onnx_ops;
 pub mod probe;
 pub mod ready;

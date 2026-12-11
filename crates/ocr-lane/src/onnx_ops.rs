@@ -20,6 +20,7 @@ use crate::dbnet::{DbConfig, extract_line_quads};
 use crate::engine::RecognizeError;
 use crate::language::{ProbeSample, RecLineOutput};
 use crate::layout::RawLayoutBox;
+use crate::model_contract::{LAYOUT_IM_SHAPE, LAYOUT_IMAGE, LAYOUT_SCALE_FACTOR, LINE_MODEL_INPUT};
 use crate::types::ImageSize;
 
 /// Paired recognition outputs from running both Korean and CJK recognizers on probe crops.
@@ -76,42 +77,6 @@ pub(crate) fn build_session(
     builder
         .commit_from_file(model_path)
         .map_err(|error| anyhow::anyhow!("loading ONNX model {}: {error}", model_path.display()))
-}
-
-/// Checks a model's first output as it declares it: a tensor of `rank` axes, with the
-/// sizes in `fixed` (axis, size) wherever the model fixes them. An axis the model leaves
-/// dynamic is checked on each run.
-pub(crate) fn check_declared_output(
-    session: &Session,
-    model_path: &Path,
-    rank: usize,
-    fixed: &[(usize, usize)],
-) -> anyhow::Result<()> {
-    let model = model_path.display();
-    let outlet = session
-        .outputs()
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("model {model} declares no output"))?;
-    let shape = outlet.dtype().tensor_shape().ok_or_else(|| {
-        anyhow::anyhow!("model {model}: output {} is not a tensor", outlet.name())
-    })?;
-    if shape.len() != rank {
-        anyhow::bail!(
-            "model {model}: output {} has {} axes, not {rank}",
-            outlet.name(),
-            shape.len()
-        );
-    }
-    for &(axis, size) in fixed {
-        let declared = shape[axis];
-        if usize::try_from(declared).is_ok_and(|declared| declared != size) {
-            anyhow::bail!(
-                "model {model}: output {} axis {axis} is {declared}, not {size}",
-                outlet.name()
-            );
-        }
-    }
-    Ok(())
 }
 
 /// The sizes of an output's axes, each positive, with as many values as they make.
@@ -205,9 +170,9 @@ pub(crate) fn run_layout(
 
     let outputs = session
         .run(ort::inputs![
-            "im_shape" => im_shape,
-            "image" => image_tensor,
-            "scale_factor" => scale_factor
+            LAYOUT_IM_SHAPE => im_shape,
+            LAYOUT_IMAGE => image_tensor,
+            LAYOUT_SCALE_FACTOR => scale_factor
         ])
         .map_err(|error| RecognizeError::Inference(format!("layout session run: {error}")))?;
 
@@ -254,7 +219,7 @@ pub(crate) fn run_det(
     let input = Tensor::from_array(([1_usize, 3, h_usize, w_usize], data))
         .map_err(|error| RecognizeError::Inference(format!("det tensor: {error}")))?;
     let outputs = session
-        .run(ort::inputs!["x" => input])
+        .run(ort::inputs![LINE_MODEL_INPUT => input])
         .map_err(|error| RecognizeError::Inference(format!("det session run: {error}")))?;
     let (shape, prob_map) = outputs[0]
         .try_extract_tensor::<f32>()
@@ -311,7 +276,7 @@ pub(crate) fn run_rec_lines(
         let input = Tensor::from_array(([chunk.len(), 3, rec_h, batch_w], data))
             .map_err(|error| RecognizeError::Inference(format!("rec tensor: {error}")))?;
         let outputs = session
-            .run(ort::inputs!["x" => input])
+            .run(ort::inputs![LINE_MODEL_INPUT => input])
             .map_err(|error| RecognizeError::Inference(format!("rec session run: {error}")))?;
         let (shape, logits) = outputs[0].try_extract_tensor::<f32>().map_err(|error| {
             RecognizeError::Inference(format!("extracting rec logits: {error}"))

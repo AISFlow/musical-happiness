@@ -21,7 +21,8 @@ use crate::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation,
     page_orientation, postprocess_layout,
 };
-use crate::onnx_ops::{build_session, check_declared_output, read_decoder, run_det, run_layout};
+use crate::model_contract::{check_model, det_contract, layout_contract, rec_contract};
+use crate::onnx_ops::{build_session, read_decoder, run_det, run_layout};
 use crate::probe::{PageLines, ProbeRun, probe_and_seed, recognize_remaining};
 use crate::types::{ImageSize, Language, Need, PageResponse, TimingsMs};
 
@@ -149,7 +150,9 @@ impl OnnxEngine {
     /// # Errors
     ///
     /// Returns an error if the shared library cannot be loaded, a model file is missing or
-    /// invalid, or a recognizer model lacks embedded `"character"` metadata.
+    /// invalid, a recognizer model lacks embedded `"character"` metadata, or a model does
+    /// not take the inputs the lane feeds or give the output it reads (names, float32,
+    /// axes).
     pub fn load(
         ort_lib_path: impl AsRef<Path>,
         models: &ModelPaths,
@@ -170,10 +173,14 @@ impl OnnxEngine {
 
         let dec_ko = read_decoder(&rec_ko, &models.rec_ko)?;
         let dec_cjk = read_decoder(&rec_cjk, &models.rec_cjk)?;
-        check_declared_output(&layout, &models.layout, 2, &[(1, 7)])?;
-        check_declared_output(&det, &models.det, 4, &[(0, 1), (1, 1)])?;
-        check_declared_output(&rec_ko, &models.rec_ko, 3, &[(2, dec_ko.vocab_size())])?;
-        check_declared_output(&rec_cjk, &models.rec_cjk, 3, &[(2, dec_cjk.vocab_size())])?;
+        check_model(&layout, &models.layout, &layout_contract())?;
+        check_model(&det, &models.det, &det_contract())?;
+        check_model(&rec_ko, &models.rec_ko, &rec_contract(dec_ko.vocab_size()))?;
+        check_model(
+            &rec_cjk,
+            &models.rec_cjk,
+            &rec_contract(dec_cjk.vocab_size()),
+        )?;
 
         Ok(Self {
             sessions: Mutex::new(ModelSessions {
