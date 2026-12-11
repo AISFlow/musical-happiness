@@ -5,8 +5,8 @@
 //! is in it, a session that ends or that the organization no longer takes stops it, and
 //! a run that takes longer than an export may is given up and gives its export slots
 //! back. A run given up at its time is counted; one that failed otherwise is not. A run
-//! cut off while its archive is made, written or opened again leaves no file, and holds
-//! its slots until the step under way has ended and the file is removed.
+//! cut off or dropped while its archive is made, written or opened again leaves no file,
+//! and holds its slots until the step under way has ended and the file is removed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -650,6 +650,18 @@ async fn no_exports_left(app: &App) {
     );
 }
 
+/// Waits until the slots of a dropped run are free: its writer lets them go once its
+/// file is gone, on a task of its own.
+async fn slots_come_back(ts: &TestServer, user_id: &str, other_id: &str) {
+    for _ in 0..500 {
+        if ts.app.start_export(user_id).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    check_slots_free(ts, user_id, other_id);
+}
+
 /// A run dropped while its archive's file is being made, as when its client goes away,
 /// leaves no file: the step that makes it removes it when it ends. Before, the file was
 /// made after what was to remove it had gone, and stayed until the server started again.
@@ -675,7 +687,44 @@ async fn a_run_dropped_while_its_archive_is_made_leaves_no_file() {
     );
     go.send(Release::Go).expect("the file is made");
     no_exports_left(&ts.app).await;
-    check_slots_free(&ts, &me, &other);
+    slots_come_back(&ts, &me, &other).await;
+    ts.teardown().await;
+}
+
+/// A run dropped while a write to its archive is blocked, as when its client goes away,
+/// leaves its file and its export slots to the write until it ends, and then lets both
+/// go. Before, the file was removed under the write and the slots were free at once.
+#[tokio::test]
+async fn a_run_dropped_during_a_blocked_write_holds_its_file_and_slots_until_it_ended() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let first = confirm_password(&ts, &ts.client).await;
+    let me = first.me().await.id;
+    let other = ts.client2.me().await.id;
+    let session = stored_session(&ts, &first).await;
+
+    let (reached, go) = ts.app.pause_personal_archive(ArchiveStep::Write);
+    let app = ts.app.clone();
+    let run =
+        tokio::spawn(async move { app.export_my_personal_data(&session, None).await.map(drop) });
+    reached.await.expect("the first write is reached");
+    run.abort();
+    assert!(
+        run.await.expect_err("the run is dropped").is_cancelled(),
+        "the run was dropped where it waited"
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        exports_being_written(&ts.app).len(),
+        1,
+        "the file stays while the write is blocked"
+    );
+    assert!(
+        ts.app.start_export(&me).is_err(),
+        "the member's export slot is held while the write is blocked"
+    );
+    go.send(Release::Go).expect("the write goes on");
+    no_exports_left(&ts.app).await;
+    slots_come_back(&ts, &me, &other).await;
     ts.teardown().await;
 }
 

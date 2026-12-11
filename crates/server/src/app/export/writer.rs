@@ -4,7 +4,8 @@
 //! under way before it removes the file ([`ArchiveWriter::discard`]), so that nothing
 //! writes to a file it has let go of. The file is removed by what holds it however the
 //! export ends: the step that made it until it hands it over, then the writer, then the
-//! [`ExportedArchive`] it is opened as.
+//! [`ExportedArchive`] it is opened as. A writer that holds its run's export slot lets
+//! it go only once its file is gone.
 
 use std::io::{BufWriter, Write as _};
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ use tokio::task::JoinHandle;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 use super::ExportedArchive;
+use crate::app::Slot;
 use crate::app::doomed::Doomed;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
@@ -99,6 +101,9 @@ pub(crate) struct ArchiveWriter {
     step: Option<JoinHandle<Result<Handed, AppError>>>,
     /// What is gathered for the current entry and not yet written.
     pending: Vec<u8>,
+    /// The export slot of the writer's run, if it holds it: let go only once the file
+    /// is gone, however the writer ends.
+    slot: Option<Slot>,
     /// Where a test pauses the writer.
     #[cfg(feature = "test-util")]
     pause: Option<ArchivePause>,
@@ -112,9 +117,20 @@ impl ArchiveWriter {
             path: None,
             step: None,
             pending: Vec::new(),
+            slot: None,
             #[cfg(feature = "test-util")]
             pause: None,
         }
+    }
+
+    /// Holds `slot` until the file is gone, or until [`ArchiveWriter::take_slot`].
+    pub(crate) fn hold_slot(&mut self, slot: Slot) {
+        self.slot = Some(slot);
+    }
+
+    /// The slot the writer holds, given back with the archive it opened.
+    pub(crate) fn take_slot(&mut self) -> Option<Slot> {
+        self.slot.take()
     }
 
     /// Pauses the writer at the step `pause` names.
@@ -284,31 +300,19 @@ impl ArchiveWriter {
         ))
     }
 
-    /// Ends a writer whose export failed or was given up, and removes its file: waits
-    /// first for the step under way, if its waiting was cut off, for at most
-    /// [`STEP_WAIT`], so that nothing writes to the file after; then closes the writer
-    /// and removes the file, and waits for that.
+    /// Ends a writer whose export failed or was given up, and removes its file, and
+    /// waits for that ([`Left::close`]).
     pub(crate) async fn discard(mut self) {
-        if let Some(step) = self.step.take() {
-            match tokio::time::timeout(STEP_WAIT, step).await {
-                Ok(Ok(Ok(handed))) => drop(self.take_back(handed)),
-                Ok(Ok(Err(error))) => {
-                    tracing::debug!(%error, "a step of a discarded archive failed");
-                }
-                Ok(Err(error)) => tracing::warn!(%error, "a step of a discarded archive failed"),
-                Err(_elapsed) => {
-                    tracing::warn!("a step of a discarded archive outlasted its wait");
-                }
-            }
-        }
-        if let Some(zip) = self.zip.take() {
-            // Dropping a writer ends its archive, which writes.
-            if let Err(error) = tokio::task::spawn_blocking(move || drop(zip)).await {
-                tracing::warn!(%error, "the writer of a discarded archive did not close");
-            }
-        }
-        if let Some(path) = self.path.take() {
-            path.remove().await;
+        self.left().close().await;
+    }
+
+    /// What the writer leaves to close, taken from it.
+    fn left(&mut self) -> Left {
+        Left {
+            zip: self.zip.take(),
+            path: self.path.take(),
+            step: self.step.take(),
+            slot: self.slot.take(),
         }
     }
 
@@ -368,17 +372,59 @@ impl ArchiveWriter {
 }
 
 impl Drop for ArchiveWriter {
-    /// A writer left unended, as when its request is dropped, ends its archive and then
-    /// its file is removed, off the runtime's workers. A step under way ends on its own,
-    /// and closes what it holds.
+    /// A writer left unended, as when its request is dropped, is closed as a discarded
+    /// one is, on a task of its own: its file is not removed under a step still under
+    /// way, and its slot is held until the file is gone.
     fn drop(&mut self) {
-        let (zip, path) = (self.zip.take(), self.path.take());
-        if zip.is_some() || path.is_some() {
-            drop(tokio::task::spawn_blocking(move || {
-                drop(zip);
-                drop(path);
-            }));
+        let left = self.left();
+        if left.zip.is_none() && left.path.is_none() && left.step.is_none() {
+            return;
         }
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn(left.close())),
+            Err(_) => drop(left),
+        }
+    }
+}
+
+/// What a writer leaves to close when it ends without its archive.
+struct Left {
+    zip: Option<Box<Zip>>,
+    path: Option<Doomed>,
+    step: Option<JoinHandle<Result<Handed, AppError>>>,
+    slot: Option<Slot>,
+}
+
+impl Left {
+    /// Waits for the step under way, for at most [`STEP_WAIT`], so that nothing writes
+    /// to the file after; then closes the writer, removes the file and waits for that,
+    /// and lets the slot go.
+    async fn close(mut self) {
+        if let Some(step) = self.step.take() {
+            match tokio::time::timeout(STEP_WAIT, step).await {
+                Ok(Ok(Ok(Handed { zip, path, .. }))) => {
+                    self.zip = zip.or(self.zip.take());
+                    self.path = path.or(self.path.take());
+                }
+                Ok(Ok(Err(error))) => {
+                    tracing::debug!(%error, "a step of a discarded archive failed");
+                }
+                Ok(Err(error)) => tracing::warn!(%error, "a step of a discarded archive failed"),
+                Err(_elapsed) => {
+                    tracing::warn!("a step of a discarded archive outlasted its wait");
+                }
+            }
+        }
+        if let Some(zip) = self.zip.take() {
+            // Dropping a writer ends its archive, which writes.
+            if let Err(error) = tokio::task::spawn_blocking(move || drop(zip)).await {
+                tracing::warn!(%error, "the writer of a discarded archive did not close");
+            }
+        }
+        if let Some(path) = self.path.take() {
+            path.remove().await;
+        }
+        drop(self.slot.take());
     }
 }
 

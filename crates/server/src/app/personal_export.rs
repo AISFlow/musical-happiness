@@ -171,7 +171,7 @@ impl App {
         };
         let taken = self.personal_exports().take(&session.user_id, kind)?;
         let run = Run::start(self, session);
-        let written = self.run_personal_export(&run, part).await;
+        let written = self.run_personal_export(&run, part, slot).await;
         // A run given up at its time held one of the server's export slots all that
         // time: it stays counted, or one member could hold a slot without end.
         if let Err(error) = &written
@@ -179,19 +179,22 @@ impl App {
         {
             self.personal_exports().give_back(&session.user_id, taken);
         }
-        Ok((written?, slot))
+        written
     }
 
-    /// The archive of the run `run` in a new file. The run's time bounds all of it: the
-    /// file's making, its writing and its opening again. A run that fails or is given
-    /// up at its time has waited for the step under way and removed what it wrote
-    /// before it answers, so that the export slot it holds is held until then.
+    /// The archive of the run `run` in a new file, with the run's export slot `slot`.
+    /// The run's time bounds all of it: the file's making, its writing and its opening
+    /// again. A run that fails or is given up at its time has waited for the step under
+    /// way and removed what it wrote before it answers, and one dropped meanwhile does
+    /// so on its own; the slot is held until then.
     async fn run_personal_export(
         &self,
         run: &Run<'_>,
         part: Option<&str>,
-    ) -> Result<ExportedArchive, AppError> {
+        slot: Slot,
+    ) -> Result<(ExportedArchive, Slot), AppError> {
         let mut writer = ArchiveWriter::new();
+        writer.hold_slot(slot);
         #[cfg(feature = "test-util")]
         writer.pause(self.personal_exports().take_archive_pause());
         let directory = self.exports_dir();
@@ -203,10 +206,18 @@ impl App {
                 writer.open().await
             }))
             .await;
-        if written.is_err() {
-            writer.discard().await;
+        match written {
+            Ok(archive) => {
+                let slot = writer
+                    .take_slot()
+                    .ok_or_else(|| AppError::internal("the run's export slot was let go"))?;
+                Ok((archive, slot))
+            }
+            Err(error) => {
+                writer.discard().await;
+                Err(error)
+            }
         }
-        written
     }
 
     /// Writes the archive of [`App::export_my_personal_data`] for the run `run` with
