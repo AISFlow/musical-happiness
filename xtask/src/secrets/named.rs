@@ -183,9 +183,10 @@ fn name_before(head: &str) -> (usize, &str) {
     (start, &head[start..])
 }
 
-/// Where the value after the separator at `at` is: a quoted literal on the line, or,
-/// where `syntax` allows, a bare word after a name that starts its line (past `export`
-/// or a list's `-`). A variable, a template or an expression is none.
+/// Where the value after the separator at `at` is: a quoted literal on the line (in
+/// code, also past a type: `const TOKEN: &str = "…"`), or, where `syntax` allows, a bare
+/// word after a name that starts its line (past `export` or a list's `-`). A variable, a
+/// template or an expression is none.
 fn value_after(text: &str, name_start: usize, at: usize, syntax: Syntax) -> Option<Range<usize>> {
     let bytes = text.as_bytes();
     let mut from = at + 1;
@@ -194,6 +195,10 @@ fn value_after(text: &str, name_start: usize, at: usize, syntax: Syntax) -> Opti
     }
     let value = match bytes.get(from) {
         Some(&quote @ (b'"' | b'\'' | b'`')) => quoted(bytes, from + 1, quote)?,
+        Some(_) if syntax == Syntax::Code && bytes[at] == b':' => {
+            let quote_at = past_a_type(bytes, from)?;
+            quoted(bytes, quote_at + 1, bytes[quote_at])?
+        }
         Some(_) if syntax == Syntax::Config && starts_its_line(text, name_start) => {
             let end = bytes[from..]
                 .iter()
@@ -204,6 +209,28 @@ fn value_after(text: &str, name_start: usize, at: usize, syntax: Syntax) -> Opti
         _ => return None,
     };
     (!is_reference(&text[value.clone()])).then_some(value)
+}
+
+/// Where the quote is that opens the literal a binding's type leads to: `&str = "`,
+/// `&'static str = '`, `string = "`, on the line of the type at `from`.
+fn past_a_type(bytes: &[u8], from: usize) -> Option<usize> {
+    let type_byte = |byte: &u8| {
+        byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'_' | b'&' | b'\'' | b'<' | b'>' | b'[' | b']' | b',' | b':' | b' ' | b'\t'
+            )
+    };
+    let equals = from + bytes[from..].iter().position(|byte| !type_byte(byte))?;
+    if bytes[equals] != b'=' || matches!(bytes.get(equals + 1), Some(b'=' | b'>')) {
+        return None;
+    }
+    let quote = equals
+        + 1
+        + bytes[equals + 1..]
+            .iter()
+            .position(|byte| !matches!(byte, b' ' | b'\t'))?;
+    matches!(bytes[quote], b'"' | b'\'' | b'`').then_some(quote)
 }
 
 /// The text of a quoted literal that starts at `start`, to the quote that closes it on

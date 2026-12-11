@@ -15,16 +15,16 @@ pub(super) type Fixture = (&'static str, &'static str, &'static str);
 /// with, stand-ins of tests that look generated, and two prefixes of the resolvers'
 /// ranges a pushed version of the gitleaks configuration wrote. A new entry is a value's digest,
 /// never the value; a changed value fails until its entry changes with it.
-const FIXTURES: [Fixture; 40] = [
-    (
-        ".gitleaks.toml",
-        "IPv6 address outside the private and documentation ranges",
-        "66e5d3e6ee0d442467ef116e6a49b3b0ea6dbdb80c8abe5e8c486ddd98c5f0c4",
-    ),
+const FIXTURES: [Fixture; 49] = [
     (
         ".gitleaks.toml",
         "IPv6 address outside the private and documentation ranges",
         "525936603485e372cc1ee3b439475f53162b53252d1bdd958d149992cda293e0",
+    ),
+    (
+        ".gitleaks.toml",
+        "IPv6 address outside the private and documentation ranges",
+        "66e5d3e6ee0d442467ef116e6a49b3b0ea6dbdb80c8abe5e8c486ddd98c5f0c4",
     ),
     (
         "apps/web/tests/ui/account/org-sso-domains.test.ts",
@@ -117,6 +117,16 @@ const FIXTURES: [Fixture; 40] = [
         "b72dc97908210d5549a112ed40317c4d6f1c1dc486d32698086d3bb67354cd28",
     ),
     (
+        "crates/server/src/config/mail.rs",
+        "secret set by name (SES_SECRET)",
+        "1c7a0c76833565796a97c4aefb7b386dd577ae373c60dde1a0b984a9c6a49200",
+    ),
+    (
+        "crates/server/src/config/mail.rs",
+        "secret set by name (TOKEN)",
+        "81c8eef0bd8064e0dea7576d45444fb2e2c0a8c772616189e8a0d2552e65f347",
+    ),
+    (
         "crates/server/src/config/mail_events.rs",
         "secret set by name (mail_events_secret)",
         "47648da74790843c7d993e01faed5cc9ffcebdd01c4d6439e6459487345a2481",
@@ -125,6 +135,11 @@ const FIXTURES: [Fixture; 40] = [
         "crates/server/src/config/map_tiles/tests.rs",
         "secret set by name (map_tiles_s3_secret_access_key)",
         "a66649f336b9b6122e326082ff2ff052728de3d00536e84e2203ec5a740b613f",
+    ),
+    (
+        "crates/server/src/config/scrapes.rs",
+        "secret set by name (TOKEN)",
+        "f82d2b9afdb334970e8478c63d0ecb2167e837448ff692b5c68bd6d455d1937e",
     ),
     (
         "crates/server/src/config/scrapes.rs",
@@ -172,14 +187,34 @@ const FIXTURES: [Fixture; 40] = [
         "414aa87da5fa0a0dd843529eff14317a73bcacecabdb95409221ac4fa46f43ba",
     ),
     (
+        "crates/server/tests/api/fake_accounting.rs",
+        "secret set by name (BRIDGE_TOKEN)",
+        "2fd18c90abd83488704fc8c53d968e20872c1325174ed17d8cb8ca21ce3f983b",
+    ),
+    (
         "crates/server/tests/api/fake_provider.rs",
         "OCI API key fingerprint",
         "4f8ed7c5e558335cd32264162d51fcff34106adbd5c381ca5b31ce2871c5f11b",
     ),
     (
         "crates/server/tests/api/mail_events.rs",
+        "secret set by name (RELAY_SECRET)",
+        "f42143bab2905d264fe2b3c69e056ad5aafd5aaaf36ac822093a882b96dad7fc",
+    ),
+    (
+        "crates/server/tests/api/mail_events.rs",
         "secret set by name (token)",
         "adc16bd151b77dab1ffedc969680c02c6818b32b2e28cb896b88c16d98298198",
+    ),
+    (
+        "crates/server/tests/api/metrics.rs",
+        "secret set by name (TOKEN)",
+        "e91917d5fcc450cb91009b152675c0598bb30f3525270fcb0adfd50bc17bdcd2",
+    ),
+    (
+        "crates/server/tests/api/metrics_listener.rs",
+        "secret set by name (TOKEN)",
+        "2c16d67b8cbc3d2d44628c438f10c11ee6285481f909e57cc5e2d1cbabcd5a60",
     ),
     (
         "crates/server/tests/api/org_deletion.rs",
@@ -200,6 +235,16 @@ const FIXTURES: [Fixture; 40] = [
         "crates/server/tests/api/time_entries_isolation.rs",
         "secret set by name (secret_token)",
         "17b7e7951dd78118ed5e629b0b384a29ba0c90f5f74eda16d1fc0d8497c01018",
+    ),
+    (
+        "crates/server/tests/regression/harness/tests.rs",
+        "secret set by name (OTHER_SECRET)",
+        "b79c7375d06d706337e1c5e1e1a1d94860f7523911720c3e8c25e8907ba6c7e9",
+    ),
+    (
+        "crates/server/tests/regression/harness/tests.rs",
+        "secret set by name (SECRET)",
+        "98322dde9d764f5d784b6845ab36f432fb138547c7c308538622fd17461e01c8",
     ),
     (
         "crates/store/src/file_versions/tests.rs",

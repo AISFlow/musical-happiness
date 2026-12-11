@@ -420,3 +420,22 @@ fn code_sets_a_secret_by_a_quoted_literal_alone() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn a_typed_binding_is_read_to_its_literal() {
+    let generated = synthetic(40, 76);
+    let text = format!(
+        "const API_TOKEN: &str = \"{generated}\";\n\
+         let token: &'static str = config.token();\n\
+         if token: Option<&str> == \"{generated}\" {{}}\n"
+    );
+    assert_places(
+        &scan("crates/server/src/x.rs", &text),
+        &[("crates/server/src/x.rs:1", rules::NAMED_SECRET)],
+    );
+    let typescript = format!("const apiKey: string = '{generated}';\n");
+    assert_places(
+        &scan("apps/web/src/x.ts", &typescript),
+        &[("apps/web/src/x.ts:1", rules::NAMED_SECRET)],
+    );
+}
