@@ -357,12 +357,7 @@ async fn commit_staged_export(
     let exported = match committed {
         Ok(exported) => exported,
         Err(error) => {
-            if error.is_commit_outcome_unknown() {
-                tracing::warn!("keeping held blob after an unknown commit outcome");
-                staged.settle();
-            } else {
-                staged.give_up().await;
-            }
+            staged.give_up().await;
             return Err(error.into());
         }
     };
