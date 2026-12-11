@@ -553,35 +553,80 @@ async fn a_single_batch_turn_whose_route_changed_in_flight_keeps_nothing_answere
     assert_eq!(receiver.count("/ok/v1/embeddings"), 1);
 }
 
-#[tokio::test]
-async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
-    use axum::{Json, Router, routing::post};
+/// Minimal HTTP/1.1 responder that sleeps `delay` and returns one unit vector per input
+/// string, avoiding `axum` in the logic layer (`cargo xtask check`, layers).
+async fn start_slow_embed_responder(delay: Duration) -> (u16, tokio::task::JoinHandle<()>) {
     use serde::Deserialize;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     #[derive(Deserialize)]
     struct Req {
         input: Vec<String>,
     }
 
-    let app = Router::new().route(
-        "/v1/embeddings",
-        post(|Json(req): Json<Req>| async move {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            let mut components = vec![0.0_f32; DIMENSIONS];
-            components[0] = 1.0;
-            let data: Vec<_> = (0..req.input.len())
-                .map(|index| json!({"index": index, "embedding": components}))
-                .collect();
-            Json(json!({"data": data}))
-        }),
-    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+    let handle = tokio::spawn(async move {
+        let mut components = vec![0.0_f32; DIMENSIONS];
+        components[0] = 1.0;
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let components = components.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0_usize;
+                loop {
+                    let Ok(n) = stream.read(&mut chunk).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&buf[..pos]);
+                        for line in headers.lines() {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && buf.len() >= end + content_len
+                    {
+                        let req: Req =
+                            serde_json::from_slice(&buf[end..end + content_len]).expect("req");
+                        tokio::time::sleep(delay).await;
+                        let data: Vec<_> = (0..req.input.len())
+                            .map(|index| json!({"index": index, "embedding": components}))
+                            .collect();
+                        let body = serde_json::to_vec(&json!({"data": data})).expect("json");
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(&body).await;
+                        return;
+                    }
+                }
+            });
+        }
     });
+    (port, handle)
+}
+
+#[tokio::test]
+async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
+    let (port, server) = start_slow_embed_responder(Duration::from_millis(150)).await;
 
     // Timeout 170ms -> old overrun is 4 * 170ms = 680ms.
     // Mixed batch puts 7 chunks of source A + 1 chunk of source B in batch 0 (150ms),
