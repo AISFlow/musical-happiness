@@ -81,6 +81,99 @@ pub(crate) fn build_session(
         .map_err(|error| anyhow::anyhow!("loading ONNX model {}: {error}", model_path.display()))
 }
 
+/// Checks a model's first output as it declares it: a tensor of `rank` axes, with the
+/// sizes in `fixed` (axis, size) wherever the model fixes them. An axis the model leaves
+/// dynamic is checked on each run.
+pub(crate) fn check_declared_output(
+    session: &Session,
+    model_path: &Path,
+    rank: usize,
+    fixed: &[(usize, usize)],
+) -> anyhow::Result<()> {
+    let model = model_path.display();
+    let outlet = session
+        .outputs()
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("model {model} declares no output"))?;
+    let shape = outlet.dtype().tensor_shape().ok_or_else(|| {
+        anyhow::anyhow!("model {model}: output {} is not a tensor", outlet.name())
+    })?;
+    if shape.len() != rank {
+        anyhow::bail!(
+            "model {model}: output {} has {} axes, not {rank}",
+            outlet.name(),
+            shape.len()
+        );
+    }
+    for &(axis, size) in fixed {
+        let declared = shape[axis];
+        if usize::try_from(declared).is_ok_and(|declared| declared != size) {
+            anyhow::bail!(
+                "model {model}: output {} axis {axis} is {declared}, not {size}",
+                outlet.name()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The sizes of an output's axes, each positive, with as many values as they make.
+fn output_dims(
+    what: &str,
+    shape: &[i64],
+    rank: usize,
+    len: usize,
+) -> Result<Vec<usize>, RecognizeError> {
+    let wrong = || {
+        RecognizeError::Inference(format!(
+            "unexpected {what} output: shape {shape:?}, {len} values"
+        ))
+    };
+    if shape.len() != rank {
+        return Err(wrong());
+    }
+    let dims: Vec<usize> = shape
+        .iter()
+        .map(|&size| usize::try_from(size).ok().filter(|&size| size > 0))
+        .collect::<Option<_>>()
+        .ok_or_else(wrong)?;
+    let product = dims
+        .iter()
+        .try_fold(1_usize, |product, &size| product.checked_mul(size));
+    if product != Some(len) {
+        return Err(wrong());
+    }
+    Ok(dims)
+}
+
+/// The time steps of a recognizer's `[batch, steps, vocab]` logits, which must hold one
+/// line per crop sent and the decoder's whole vocabulary.
+pub(crate) fn rec_output_steps(
+    shape: &[i64],
+    len: usize,
+    batch: usize,
+    vocab: usize,
+) -> Result<usize, RecognizeError> {
+    let dims = output_dims("rec", shape, 3, len)?;
+    if dims[0] != batch || dims[2] != vocab {
+        return Err(RecognizeError::Inference(format!(
+            "rec output {shape:?} for {batch} lines and a vocabulary of {vocab}"
+        )));
+    }
+    Ok(dims[1])
+}
+
+/// The height and width of the detector's `[1, 1, H, W]` probability map.
+pub(crate) fn det_output_size(shape: &[i64], len: usize) -> Result<(usize, usize), RecognizeError> {
+    let dims = output_dims("det", shape, 4, len)?;
+    if dims[0] != 1 || dims[1] != 1 {
+        return Err(RecognizeError::Inference(format!(
+            "det output {shape:?} is not one probability map"
+        )));
+    }
+    Ok((dims[2], dims[3]))
+}
+
 /// Reads the embedded `"character"` dictionary metadata from a PaddleOCR/RapidOCR ONNX model.
 pub(crate) fn read_decoder(session: &Session, model_path: &Path) -> anyhow::Result<CtcDecoder> {
     let meta = session.metadata().map_err(|error| {
@@ -125,14 +218,19 @@ pub(crate) fn run_layout(
         .try_extract_tensor::<f32>()
         .map_err(|error| RecognizeError::Inference(format!("extracting layout boxes: {error}")))?;
 
-    if shape.len() != 2 || shape[1] != 7 {
+    let (rows, remainder) = values.as_chunks::<7>();
+    let declared_rows = usize::try_from(shape[0]).ok();
+    if shape.len() != 2
+        || shape[1] != 7
+        || !remainder.is_empty()
+        || declared_rows != Some(rows.len())
+    {
         return Err(RecognizeError::Inference(format!(
-            "unexpected layout output shape: {shape:?}"
+            "unexpected layout output: shape {shape:?}, {} values",
+            values.len()
         )));
     }
-    let count = usize::try_from(shape[0]).unwrap_or(0);
-    let mut boxes = Vec::with_capacity(count);
-    let (rows, _remainder) = values.as_chunks::<7>();
+    let mut boxes = Vec::with_capacity(rows.len());
     for row in rows {
         boxes.push(RawLayoutBox {
             class_id: f32_to_usize(row[0]),
@@ -164,13 +262,7 @@ pub(crate) fn run_det(
     let (shape, prob_map) = outputs[0]
         .try_extract_tensor::<f32>()
         .map_err(|error| RecognizeError::Inference(format!("extracting det map: {error}")))?;
-    if shape.len() != 4 {
-        return Err(RecognizeError::Inference(format!(
-            "unexpected det output shape: {shape:?}"
-        )));
-    }
-    let map_h = usize::try_from(shape[2]).unwrap_or(0);
-    let map_w = usize::try_from(shape[3]).unwrap_or(0);
+    let (map_h, map_w) = det_output_size(shape, prob_map.len())?;
     let original = ImageSize {
         width: image.width(),
         height: image.height(),
@@ -218,15 +310,9 @@ pub(crate) fn run_rec_batch(
         let (shape, logits) = outputs[0].try_extract_tensor::<f32>().map_err(|error| {
             RecognizeError::Inference(format!("extracting rec logits: {error}"))
         })?;
-        if shape.len() != 3 {
-            return Err(RecognizeError::Inference(format!(
-                "unexpected rec output shape: {shape:?}"
-            )));
-        }
-        let batch = usize::try_from(shape[0]).unwrap_or(0);
-        let steps = usize::try_from(shape[1]).unwrap_or(0);
-        let vocab = usize::try_from(shape[2]).unwrap_or(0);
-        let batch_lines = ctc.decode_batch(logits, batch, steps, vocab);
+        let vocab = ctc.vocab_size();
+        let steps = rec_output_steps(shape, logits.len(), chunk.len(), vocab)?;
+        let batch_lines = ctc.decode_batch(logits, chunk.len(), steps, vocab);
         for (&orig_idx, item) in chunk.iter().zip(batch_lines) {
             results[orig_idx] = Some(item);
         }
@@ -261,4 +347,51 @@ const fn u32_to_f32(value: u32) -> f32 {
 )]
 fn f32_to_usize(value: f32) -> usize {
     value.max(0.0).round() as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{det_output_size, rec_output_steps};
+
+    #[test]
+    fn a_recognizer_output_must_hold_every_line_and_the_whole_vocabulary() {
+        assert_eq!(
+            rec_output_steps(&[6, 40, 100], 6 * 40 * 100, 6, 100).ok(),
+            Some(40)
+        );
+        for (shape, len, why) in [
+            (vec![1, 40, 100], 40 * 100, "one line for a batch of six"),
+            (vec![6, 40, 120], 6 * 40 * 120, "a larger vocabulary"),
+            (vec![6, 40, 90], 6 * 40 * 90, "a smaller vocabulary"),
+            (vec![6, 0, 100], 0, "no time steps"),
+            (
+                vec![6, 40, 100],
+                6 * 40 * 100 - 1,
+                "fewer values than the shape",
+            ),
+            (vec![6, 40], 6 * 40, "two axes"),
+        ] {
+            assert!(rec_output_steps(&shape, len, 6, 100).is_err(), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_detector_output_must_be_one_map_of_its_size() {
+        assert_eq!(
+            det_output_size(&[1, 1, 64, 32], 64 * 32).ok(),
+            Some((64, 32))
+        );
+        for (shape, len, why) in [
+            (vec![1, 2, 64, 32], 2 * 64 * 32, "two planes"),
+            (vec![2, 1, 64, 32], 2 * 64 * 32, "two images"),
+            (
+                vec![1, 1, 64, 32],
+                64 * 32 - 1,
+                "fewer values than the shape",
+            ),
+            (vec![1, 1, -1, 32], 0, "a dynamic size left at run time"),
+        ] {
+            assert!(det_output_size(&shape, len).is_err(), "{why}");
+        }
+    }
 }
