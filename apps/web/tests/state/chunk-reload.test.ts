@@ -2,7 +2,8 @@
  * A build newer than the tab's (`chunk-reload.svelte.ts`): found by the version
  * the server reports (`static/version.json`), asked for when a lazy chunk fails
  * and every minute while the tab is visible; bodies settled before it is said;
- * the page loaded anew once for a version, and never while it is leaving.
+ * the page loaded anew once for a version, only when the server, asked again,
+ * still has a newer one and every body was taken, and never while it is leaving.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -69,7 +70,10 @@ describe('the version the server reports', () => {
     const { asked } = serverHas(OWN);
     expect(await staleBuild.check()).toBe(false);
     expect(updated.current).toBe(false);
-    expect(asked).toEqual([['/static/version.json', { cache: 'no-store' }]]);
+    expect(asked.map(([address, init]) => [address, init?.cache])).toEqual([
+      ['/static/version.json', 'no-store'],
+    ]);
+    expect(asked[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it('is read by the page as the build writes it', async () => {
@@ -85,6 +89,7 @@ describe('the version the server reports', () => {
     const unregister = registerActiveBodySettler(async () => {
       await Promise.resolve();
       order.push(`settled while ${updated.current ? 'said' : 'unsaid'}`);
+      return true;
     });
     expect(await staleBuild.check()).toBe(true);
     expect(order).toEqual(['settled while unsaid']);
@@ -118,6 +123,33 @@ describe('the version the server reports', () => {
       expect(await staleBuild.check()).toBe(false);
     }
     expect(updated.current).toBe(false);
+  });
+
+  it('is none when no answer comes in 5 s', async () => {
+    runBuild(OWN);
+    vi.stubGlobal(
+      'fetch',
+      (_input: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        }),
+    );
+    const asking = staleBuild.check();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await asking).toBe(false);
+  });
+
+  it('is asked for again once a newer build is known: one newer again is seen', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    staleBuild.watch();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(staleBuild.live).toBe(NEWER);
+    serverHas('00000000000000aa');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(staleBuild.live).toBe('00000000000000aa');
   });
 
   it.each([
@@ -162,7 +194,7 @@ describe('a lazy chunk that fails to load', () => {
     place.reload.mockImplementation(() => order.push('reloaded'));
     const unregister = registerActiveBodySettler(() => {
       order.push('settled');
-      return Promise.resolve();
+      return Promise.resolve(true);
     });
 
     const first = failing();
@@ -184,6 +216,50 @@ describe('a lazy chunk that fails to load', () => {
       expect(updated.current).toBe(true);
     });
     expect(await noteChunkFailure()).toBe(false);
+    expect(place.reload).toHaveBeenCalledTimes(1);
+    unregister();
+  });
+
+  it('in a page that came back on its old build loads it anew for a build newer again', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    expect(await noteChunkFailure()).toBe(true);
+    // As a page that came back on its build, was told of NEWER again and loaded nothing anew.
+    expect(await noteChunkFailure()).toBe(false);
+    serverHas('00000000000000aa');
+    expect(await noteChunkFailure()).toBe(true);
+    expect(place.reload).toHaveBeenCalledTimes(2);
+  });
+
+  it('under a known newer build loads nothing anew when the server does not answer', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    expect(await staleBuild.check()).toBe(true);
+    const answers: (() => Promise<Response>)[] = [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => Promise.resolve(new Response('bad gateway', { status: 502 })),
+    ];
+    for (const answer of answers) {
+      vi.stubGlobal('fetch', answer);
+      expect(await noteChunkFailure()).toBe(false);
+    }
+    expect(place.reload).not.toHaveBeenCalled();
+    expect(updated.current).toBe(true);
+  });
+
+  it('keeps the page while a body holds writing the server has not taken', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    let taken = false;
+    const unregister = registerActiveBodySettler(() => Promise.resolve(taken));
+    expect(await noteChunkFailure()).toBe(false);
+    expect(place.reload).not.toHaveBeenCalled();
+    expect(updated.current).toBe(true);
+    taken = true;
+    expect(await noteChunkFailure()).toBe(true);
     expect(place.reload).toHaveBeenCalledTimes(1);
     unregister();
   });
@@ -243,26 +319,28 @@ describe('a lazy chunk that fails to load', () => {
 });
 
 describe('a step to another address under a newer build', () => {
-  it('is handed the page once, with bodies settled first, and stays in the page after that', async () => {
+  it('loads the page anew once the steps are written, and once only', async () => {
     runBuild(OWN);
     serverHas(NEWER);
     const place = watchedLocation();
-    expect(await staleBuild.check()).toBe(true);
     const order: string[] = [];
-    const unregister = registerActiveBodySettler(() => {
-      order.push('settled');
-      return Promise.resolve();
+    place.reload.mockImplementation(() => order.push('reloaded'));
+    expect(await staleBuild.check()).toBe(true);
+    let write = (): void => undefined;
+    const steps = reloadOnce((reload) => {
+      order.push('steps written');
+      write = reload;
     });
-    expect(reloadOnce(() => order.push('loaded'))).toBe(true);
-    expect(order).toEqual(['settled']);
+    // A failed chunk meanwhile joins the step's: the page goes once, after the steps.
+    const failed = noteChunkFailure();
     await vi.waitFor(() => {
-      expect(order).toEqual(['settled', 'loaded']);
+      expect(order).toEqual(['steps written']);
     });
-    expect(reloadOnce(() => order.push('loaded again'))).toBe(false);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(order).toEqual(['settled', 'loaded']);
-    expect(place.reload).not.toHaveBeenCalled();
-    unregister();
+    write();
+    expect(await steps).toBe(true);
+    expect(await failed).toBe(true);
+    expect(await reloadOnce()).toBe(false);
+    expect(order).toEqual(['steps written', 'reloaded']);
   });
 });
 

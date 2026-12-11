@@ -1,8 +1,10 @@
 /**
  * The steps of the router that have the server give the page: `restart`
  * (signing out, another account), and any step to another address under a
- * build newer than the tab's (`updated.current`), once for that version. What
- * is open goes with the page: the address takes the place of its entries.
+ * build newer than the tab's (`updated.current`), once for that version: that
+ * one is written as any other, then the page is loaded anew on the entry the
+ * history is on, with its history state. What is open goes with the page: the
+ * address takes the place of its entries.
  */
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +17,7 @@ import { overlay, type Overlay } from '../layout/overlay-host.svelte.ts';
 
 const BOARD = { kind: 'board', workspaceId: 't', boardId: 'b' } as const;
 const NEXT = { kind: 'board', workspaceId: 't', boardId: 'b2' } as const;
+const OWN = '0123456789abcdef';
 const NEWER = 'fedcba9876543210';
 
 /** Lets a `history.back()` and its `popstate` happen. */
@@ -33,23 +36,44 @@ function open(): void {
 
 /** `location`, with what asks the server for a page kept instead of done. */
 function watchLocation(): void {
-  const { pathname, search, hash } = window.location;
+  const real = window.location;
   vi.stubGlobal('location', {
-    pathname,
-    search,
-    hash,
+    get pathname() {
+      return real.pathname;
+    },
+    get search() {
+      return real.search;
+    },
+    get hash() {
+      return real.hash;
+    },
     assign: (to: string) => asked.push(`assign ${to}`),
     replace: (to: string) => asked.push(`replace ${to}`),
+    reload: () => asked.push(`reload ${real.pathname}${real.search}`),
   });
 }
 
+/** The page runs build `OWN`, and the server reports `version`, or gives no answer. */
+function serverHas(version: string | undefined): void {
+  vi.stubGlobal('fetch', () =>
+    version === undefined
+      ? Promise.reject(new TypeError('Failed to fetch'))
+      : Promise.resolve(Response.json({ version })),
+  );
+}
+
 function newerBuild(version = NEWER): void {
+  serverHas(version);
   staleBuild.live = version;
   staleBuild.detected = true;
 }
 
 beforeEach(() => {
   history.replaceState(null, '', '/w/t/boards/b');
+  const script = document.createElement('script');
+  script.type = 'module';
+  script.setAttribute('src', `/static/index-${OWN}.js`);
+  document.head.append(script);
   asked = [];
   made = [];
 });
@@ -57,6 +81,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.unstubAllGlobals();
   resetStaleBuild();
+  document.head.replaceChildren();
   for (const one of made) one.destroy();
   await settle();
 });
@@ -94,23 +119,34 @@ describe('restart', () => {
 });
 
 describe('a step of the router under a newer build', () => {
-  it('goes through the server once, bodies settled first, and leaves the page as it is meanwhile', async () => {
+  it('is written as any other: the card opened from a filtered board closes onto it', async () => {
+    const board = { workspaceId: 't', boardId: 'b', viewId: 'v' };
+    history.replaceState(null, '', new Router('').href(board));
     const router = new Router('');
+    router.setActiveUser('u');
+    router.setBoardSearch('design');
     watchLocation();
     newerBuild();
-    const pushed = vi.spyOn(history, 'pushState');
-    const unregister = registerActiveBodySettler(() => {
-      asked.push('settled');
-      return Promise.resolve();
+    router.openCard('c');
+    const onCard = router.href({ ...board, cardId: 'c' });
+    await vi.waitFor(() => {
+      expect(asked).toEqual([`reload ${onCard}`]);
     });
 
-    router.go(NEXT);
+    // The page loaded anew reads the entry it comes back on.
+    const again = new Router('');
+    again.setActiveUser('u');
+    const stop = again.listen();
+    expect(again.route).toMatchObject({ boardId: 'b', viewId: 'v', cardId: 'c' });
+    const stepped = vi.spyOn(history, 'back');
+    again.closeCard();
     await vi.waitFor(() => {
-      expect(asked).toEqual(['settled', 'assign /w/t/boards/b2']);
+      expect(location.pathname).toBe(router.href(board));
     });
-    expect(router.route).toEqual(BOARD);
-    expect(pushed).not.toHaveBeenCalled();
-    unregister();
+    // Back onto the board's own entry, filter and all: no second entry of it.
+    expect(stepped).toHaveBeenCalledTimes(1);
+    expect(again.boardSearch).toBe('design');
+    stop();
   });
 
   it('keeps the path the app is served under, and what the address carries after it', async () => {
@@ -118,25 +154,69 @@ describe('a step of the router under a newer build', () => {
     const router = new Router('app');
     watchLocation();
     newerBuild();
-    router.go({ kind: 'reader', workspaceId: 't', readerItemId: 'i 1' });
+    const reader = { kind: 'reader', workspaceId: 't', readerItemId: 'i 1' } as const;
+    router.go(reader);
     await vi.waitFor(() => {
-      expect(asked).toHaveLength(1);
+      expect(asked).toEqual([`reload ${router.href(reader)}`]);
     });
-    expect(asked[0]).toBe(
-      `assign ${router.href({ kind: 'reader', workspaceId: 't', readerItemId: 'i 1' })}`,
-    );
-    expect(asked[0]).toMatch(/^assign \/app\/w\/t\/.*\?item=i/);
+    expect(asked[0]).toMatch(/^reload \/app\/w\/t\/.*\?item=i/);
   });
 
-  it('from inside what is open puts the address in place of its entry', async () => {
+  it('from inside what is open takes the place of its entry', async () => {
     const router = new Router('');
     open();
+    const length = history.length;
     watchLocation();
     newerBuild();
     router.go(NEXT);
     await vi.waitFor(() => {
-      expect(asked).toEqual(['replace /w/t/boards/b2']);
+      expect(asked).toEqual(['reload /w/t/boards/b2']);
     });
+    expect(history.length).toBe(length);
+  });
+
+  it('is loaded anew where a later step lands, Back included, and once', async () => {
+    const router = new Router('');
+    const stop = router.listen();
+    watchLocation();
+    newerBuild();
+    const settling: (() => void)[] = [];
+    const unregister = registerActiveBodySettler(
+      () =>
+        new Promise((resolve) => {
+          settling.push(() => {
+            resolve(true);
+          });
+        }),
+    );
+    router.go(NEXT);
+    await vi.waitFor(() => {
+      expect(settling).toHaveLength(1);
+    });
+    router.go({ kind: 'board', workspaceId: 't', boardId: 'b3' });
+    router.go({ kind: 'board', workspaceId: 't', boardId: 'b4' });
+    history.back();
+    await vi.waitFor(() => {
+      expect(router.route).toMatchObject({ boardId: 'b3' });
+    });
+    for (const done of settling) done();
+    await vi.waitFor(() => {
+      expect(asked).toEqual(['reload /w/t/boards/b3']);
+    });
+    unregister();
+    stop();
+  });
+
+  it('stays in the page when the server does not answer', async () => {
+    const router = new Router('');
+    watchLocation();
+    newerBuild();
+    serverHas(undefined);
+    router.go(NEXT);
+    expect(router.route).toEqual(NEXT);
+    await settle();
+    expect(location.pathname).toBe('/w/t/boards/b2');
+    expect(asked).toEqual([]);
   });
 
   it('stays in the page when the tab was already loaded anew for that version', async () => {
@@ -154,15 +234,18 @@ describe('a step of the router under a newer build', () => {
     expect(asked).toHaveLength(1);
   });
 
-  it('goes through the server again for a build newer still', async () => {
+  it('goes again for a build newer still', async () => {
     const router = new Router('');
     watchLocation();
     newerBuild();
     router.go(NEXT);
+    await vi.waitFor(() => {
+      expect(asked).toEqual(['reload /w/t/boards/b2']);
+    });
     newerBuild('00000000000000aa');
     router.go({ kind: 'board', workspaceId: 't', boardId: 'b3' });
     await vi.waitFor(() => {
-      expect(asked).toEqual(['assign /w/t/boards/b2', 'assign /w/t/boards/b3']);
+      expect(asked).toEqual(['reload /w/t/boards/b2', 'reload /w/t/boards/b3']);
     });
   });
 

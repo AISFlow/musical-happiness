@@ -6,10 +6,13 @@
  * document, and the build writes the same hash to `static/version.json`
  * (`tools/build/version.ts`). The tab asks for that file every `POLL_MS` while
  * it is visible, and whenever a lazy chunk fails to load. A newer build raises
- * `updated.current`: the shell says so, the router's next step goes through the
- * server, and a chunk that failed for it loads the page anew. Both happen once
- * for a version in a tab (`RELOADED`): a server that still gives the old page
- * leaves the reader the banner and no loop.
+ * `updated.current`: the shell says so, the router's next step is followed by
+ * the page loaded anew where it landed, and so is a chunk that failed for it.
+ * Both happen once for a version in a tab (`RELOADED`): a server that still
+ * gives the old page leaves the reader the banner and no loop. The page is
+ * loaded anew only when the server, asked again, answers with a newer build,
+ * and when every open body has given it what was written: offline, or with
+ * writing the server has not taken, the page stays.
  *
  * Whether the page is on its way to another is kept here too, for the checks
  * above and for a read of the API to wait it out (`api/http.ts`). From
@@ -113,19 +116,23 @@ export function untilStaying(): Promise<void> | undefined {
 }
 
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal callback registry, not read in templates
-const bodySettlers = new Set<() => Promise<void>>();
+const bodySettlers = new Set<() => Promise<boolean>>();
 
-/** Registers an active collaborative body room so its buffered edits settle before reload. */
-export function registerActiveBodySettler(settle: () => Promise<void>): () => void {
+/**
+ * Registers an open body, whose `settle` sends what was written and answers
+ * whether the server has all of it, so that it settles before the page goes.
+ */
+export function registerActiveBodySettler(settle: () => Promise<boolean>): () => void {
   bodySettlers.add(settle);
   return () => {
     bodySettlers.delete(settle);
   };
 }
 
-/** Flushes all open collaborative Yjs rooms (`DocRoom.settle()`). */
-export async function settleActiveBodies(): Promise<void> {
-  await Promise.allSettled([...bodySettlers].map((settle) => settle()));
+/** Settles every open body (`DocRoom.settle()`): true when the server has all of each. */
+export async function settleActiveBodies(): Promise<boolean> {
+  const settled = await Promise.allSettled([...bodySettlers].map((settle) => settle()));
+  return settled.every((body) => body.status === 'fulfilled' && body.value);
 }
 
 /**
@@ -137,15 +144,43 @@ function versionOf(page: ParentNode): string | undefined {
   return /\/index-(\w+)\.js$/.exec(entry)?.[1];
 }
 
+/** How long the tab waits for the server to say its version: no answer by then is none. */
+const ASK_MS = 5_000;
+
+/** The version of the build the server has; none without an answer. */
+async function askVersion(): Promise<string | undefined> {
+  const given = new AbortController();
+  const deadline = setTimeout(() => {
+    given.abort();
+  }, ASK_MS);
+  try {
+    const response = await fetch(buildUrl('/static/version.json', readBasePath(document)), {
+      cache: 'no-store',
+      signal: given.signal,
+    });
+    if (!response.ok) return undefined;
+    const { version } = (await response.json()) as { version?: unknown };
+    return typeof version === 'string' ? version : undefined;
+  } catch {
+    // No connection, no answer in time, or one that is no JSON: nothing is known of another build.
+    return undefined;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 class StaleBuildState {
   detected = $state(false);
-  /** The version the server answered with when it was not the page's. */
+  /** The version the server last answered with when it was not the page's. */
   live: string | undefined;
   #checking: Promise<boolean> | undefined;
 
-  /** Whether the server has a build newer than the page's; asked once at a time. */
+  /**
+   * Whether the server has a build other than the page's, asked now (once at a
+   * time): a build newer again is seen, though one was before. An answer of the
+   * page's own build, or none, leaves what is known as it was.
+   */
   check(): Promise<boolean> {
-    if (this.detected) return Promise.resolve(true);
     if (leaving || typeof document === 'undefined') return Promise.resolve(false);
     this.#checking ??= this.#probe().finally(() => {
       this.#checking = undefined;
@@ -156,19 +191,9 @@ class StaleBuildState {
   async #probe(): Promise<boolean> {
     const own = versionOf(document);
     if (!own) return false;
-    let live: unknown;
-    try {
-      const response = await fetch(buildUrl('/static/version.json', readBasePath(document)), {
-        cache: 'no-store',
-      });
-      if (!response.ok) return false;
-      live = ((await response.json()) as { version?: unknown }).version;
-    } catch {
-      // No connection, or an answer that is no JSON: nothing is known of another build.
-      return false;
-    }
-    if (typeof live !== 'string' || live === own) return false;
-    await settleActiveBodies();
+    const live = await askVersion();
+    if (live === undefined || live === own) return false;
+    if (!this.detected) await settleActiveBodies();
     this.live = live;
     this.detected = true;
     return true;
@@ -197,32 +222,55 @@ export async function reloadForNewVersion(): Promise<void> {
   location.reload();
 }
 
+/** Runs what loads the page anew once the history is where it is going. */
+type WhenSteady = (reload: () => void) => void;
+
+/** The loading anew under way: a later step or failed chunk joins it. */
+let reloading: Promise<boolean> | undefined;
+/** The last step's: the page is loaded anew where the last step lands. */
+let steady: WhenSteady | undefined;
+
 /**
- * Has the server give the page of the newer build, by `load` when the page is
- * to come back somewhere else: once for a version in this tab, with the bodies
- * settled first. False when the page is going already, when it was loaded anew
- * for that version before, or when the tab cannot keep that it was, and so
- * could not tell a second time from the first.
+ * Loads the page anew for a newer build, once for a version in this tab, at
+ * the entry the history is on when it goes: a step taken meanwhile, Back
+ * included, is where the page comes back. `whenSteady` holds the load until the
+ * router's own steps are written. True when the page goes; false when it is
+ * going already, when the server, asked again, gives no answer or no newer
+ * build, when a body still holds writing the server has not taken, when the
+ * tab was loaded anew for that version before, or when it cannot keep that it
+ * was, and so could not tell a second time from the first.
  */
-export function reloadOnce(load?: () => void): boolean {
-  const live = staleBuild.live ?? '';
-  if (
-    leaving ||
-    readStored(RELOADED, 'session') === live ||
-    !writeStored(RELOADED, live, 'session')
-  ) {
-    return false;
-  }
-  void (load ? settleActiveBodies().then(load) : reloadForNewVersion());
-  return true;
+export function reloadOnce(whenSteady?: WhenSteady): Promise<boolean> {
+  if (whenSteady) steady = whenSteady;
+  reloading ??= loadAnewForNewer().finally(() => {
+    reloading = undefined;
+    steady = undefined;
+  });
+  return reloading;
+}
+
+async function loadAnewForNewer(): Promise<boolean> {
+  if (!(await staleBuild.check())) return false;
+  const live = staleBuild.live;
+  if (live === undefined || readStored(RELOADED, 'session') === live) return false;
+  if (!(await settleActiveBodies())) return false;
+  return new Promise((resolve) => {
+    const reload = (): void => {
+      const goes = !leaving && writeStored(RELOADED, live, 'session');
+      if (goes) location.reload();
+      resolve(goes);
+    };
+    if (steady) steady(reload);
+    else reload();
+  });
 }
 
 /**
  * A lazy chunk failed to load: when a newer build is why, the page is loaded
  * anew (`reloadOnce`). True when it is.
  */
-export async function noteChunkFailure(): Promise<boolean> {
-  return (await staleBuild.check()) && reloadOnce();
+export function noteChunkFailure(): Promise<boolean> {
+  return reloadOnce();
 }
 
 /** Loads an on-demand helper module, probing for a stale deployment and reporting failures. */

@@ -340,13 +340,6 @@ export class Router {
       return;
     }
     const shown = this.#writes > 0 ? this.#heading : `${location.pathname}${location.search}`;
-    // A newer build is there: a step to another address goes through the server and
-    // comes back on it, where one in this page would go on asking for chunks that are gone.
-    const fresh = path !== shown && !options.replace && updated.current;
-    const viaServer = (): void => {
-      loadAnew(path);
-    };
-    if (fresh && reloadOnce(viaServer)) return;
     const before = this.#snapshot();
     this.#applySnapshot(
       transitionRouteHistoryState(previous, next, before, this.#activeUserId, options),
@@ -377,6 +370,10 @@ export class Router {
       if (diaryPatch) this.#patchCurrentState(diaryPatch);
     }
     this.route = next;
+    // A newer build is there: the step is written as any other, then the page is loaded
+    // anew on the entry the history is on, where one in this page would go on asking for
+    // chunks that are gone. Its history state comes back with it.
+    if (path !== shown && !options.replace && updated.current) void reloadOnce(afterOwnSteps);
   }
 
   openContainer(container: ContainerPlace): void {

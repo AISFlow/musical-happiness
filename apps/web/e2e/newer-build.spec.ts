@@ -2,7 +2,8 @@
  * A build newer than the tab's, as the reader meets it (`chunk-reload.svelte.ts`):
  * the server reports another version in `static/version.json`, and the chunks
  * the tab would ask for are gone. The page is loaded anew once for a version,
- * and never again for the same one, whatever goes on failing.
+ * and never again for the same one, whatever goes on failing. A step under it
+ * is written as any other, so the page loaded anew keeps the history's state.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -107,10 +108,11 @@ test('a newer build seen while the tab is open: the next step goes through the s
   // The tab asks every minute while it is visible.
   await page.clock.fastForward(60_000);
   await expect(banner(page)).toBeVisible();
+  // The step shows in the page first, and then the page is loaded anew on it.
   await card(page, 'Design the screens').click();
-  await expect(dialog(page)).toBeVisible();
-  expect(asked).toHaveLength(2);
+  await expect.poll(() => asked).toHaveLength(2);
   expect(asked[1]).toMatch(ON_A_CARD);
+  await expect(dialog(page)).toBeVisible();
 
   // The server gave the build the tab had: told again, the step after stays in the page.
   await page.clock.fastForward(60_000);
@@ -119,6 +121,41 @@ test('a newer build seen while the tab is open: the next step goes through the s
   await expect(dialog(page)).toBeHidden();
   await card(page, 'Write the help pages').click();
   await expect(dialog(page)).toBeVisible();
+  expect(asked).toHaveLength(2);
+});
+
+test('a card opened under a newer build closes onto its filtered board, and Back leaves the board', async ({
+  page,
+}) => {
+  await page.clock.install();
+  const asked = pagesAsked(page);
+  await serverReports(page, NEWER);
+  await openApp(page);
+  const onBoard = page.url();
+  const cards = page.locator('[data-card]');
+  await page.getByTestId('view-header').locator('[data-tool="search"]').click();
+  const search = page.getByTestId('view-search').locator('input');
+  await search.fill('Design the screens');
+  await expect(cards).toHaveCount(1);
+  await page.clock.fastForward(60_000);
+  await expect(banner(page)).toBeVisible();
+
+  await card(page, 'Design the screens').click();
+  await expect.poll(() => asked).toHaveLength(2);
+  expect(asked[1]).toMatch(ON_A_CARD);
+  await expect(dialog(page)).toBeVisible();
+  // The page loaded anew has the board behind the card as it was left.
+  await expect(search).toHaveValue('Design the screens');
+  await expect(cards).toHaveCount(1);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeHidden();
+  await expect(page).toHaveURL(onBoard);
+  await expect(search).toHaveValue('Design the screens');
+  await expect(cards).toHaveCount(1);
+  // The card's entry was stepped off, not replaced by a second one of the board.
+  await page.goBack();
+  await expect(page).not.toHaveURL(onBoard);
   expect(asked).toHaveLength(2);
 });
 
@@ -135,8 +172,8 @@ test('under a newer build a step from the open search takes the place of its ent
 
   await searchFromSidebar(page, 'Study');
   await searchPlace(page, 'jumps', READ_ONLY_BOARD).click();
+  await expect.poll(() => asked).toHaveLength(2);
   await expect(page).toHaveTitle(`${READ_ONLY_BOARD} — fvoci`);
-  expect(asked).toHaveLength(2);
 
   await page.goBack();
   await expect(page).toHaveURL(first);

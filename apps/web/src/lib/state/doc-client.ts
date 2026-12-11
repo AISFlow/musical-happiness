@@ -64,7 +64,11 @@ class RoomClient implements BodyDoc {
   constructor(line: RoomLine, hears: BodyDocHears, heldIdle: number) {
     this.#hears = hears;
     this.#heldIdle = heldIdle;
-    this.#unregisterSettler = registerActiveBodySettler(() => this.settle());
+    this.#unregisterSettler = registerActiveBodySettler(async () => {
+      await this.settle();
+      // Closed, the room sent what was written as it closed (`close`): none is held here.
+      return this.#closed || !this.#room.status.pending;
+    });
     this.#port = line({
       up: () => {
         this.#take({ type: 'up' });

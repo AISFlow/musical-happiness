@@ -131,6 +131,7 @@ describe('LazyDialog', () => {
     const register = chunkReload.registerActiveBodySettler(async () => {
       await Promise.resolve();
       reloadCalls.push(1);
+      return true;
     });
     const originalLocation = window.location;
     const reloadSpy = vi.fn();
