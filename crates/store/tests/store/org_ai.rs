@@ -4,8 +4,7 @@
 
 use fvoci_model::{AuditAction, OrgRole};
 use fvoci_store::{
-    ApiKeyChange, AuditPlace, OrgAiChange, OrgAiSettings, OrgAiWriteOutcome, Paging, StoreError,
-    Tenant,
+    ApiKeyChange, AuditPlace, OrgAiChange, OrgAiSave, OrgAiSettings, Paging, StoreError, Tenant,
 };
 
 use crate::common::{self, TestStore};
@@ -319,7 +318,7 @@ async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
             )
             .await
             .expect("refused, not failed"),
-        OrgAiWriteOutcome::ProviderNotAllowed,
+        OrgAiSave::ProviderNotAllowed,
         "unapproved org refused"
     );
     assert!(
@@ -406,7 +405,7 @@ async fn opencode_approvals_enforce_expiry_and_atomic_withdrawal() {
             )
             .await
             .expect("refused, not failed"),
-        OrgAiWriteOutcome::ProviderNotAllowed,
+        OrgAiSave::ProviderNotAllowed,
         "expired approval refused"
     );
 
@@ -462,6 +461,8 @@ async fn opencode_approvals_enforce_expiry_and_atomic_withdrawal() {
     let after_ai = other.org_ai_settings().await.expect("read ai");
     assert!(!after_ai.enabled && after_ai.provider == AiProvider::Anthropic);
     assert!(after_ai.opencode_plan.is_none() && after_ai.sealed_api_key.is_none());
+}
+
 #[tokio::test]
 async fn destination_change_with_stored_key_refuses_keep() {
     let test = common::setup().await;
@@ -506,7 +507,7 @@ async fn destination_change_with_stored_key_refuses_keep() {
     assert!(
         matches!(
             moved_res,
-            Ok(fvoci_store::OrgAiWriteOutcome::KeyRequiredForDestinationChange)
+            Ok(fvoci_store::OrgAiSave::KeyRequiredForDestinationChange)
         ),
         "expected KeyRequiredForDestinationChange on base_url change, got {moved_res:?}"
     );
@@ -522,7 +523,7 @@ async fn destination_change_with_stored_key_refuses_keep() {
     assert!(
         matches!(
             prov_res,
-            Ok(fvoci_store::OrgAiWriteOutcome::KeyRequiredForDestinationChange)
+            Ok(fvoci_store::OrgAiSave::KeyRequiredForDestinationChange)
         ),
         "expected KeyRequiredForDestinationChange on provider change, got {prov_res:?}"
     );
@@ -543,7 +544,11 @@ async fn destination_change_with_stored_key_refuses_keep() {
 }
 
 /// A second shared organization with an administrator: its id, its store, the admin.
-async fn customer(test: &TestStore, name: &str, admin: &str) -> (String, fvoci_store::Store, String) {
+async fn customer(
+    test: &TestStore,
+    name: &str,
+    admin: &str,
+) -> (String, fvoci_store::Store, String) {
     let (org_id, _) = common::organization(&test.scoped(Tenant::Unset), name).await;
     let store = test.for_org(&org_id).expect("the organization");
     let admin_id = common::user(&store, admin).await;
@@ -647,7 +652,7 @@ async fn the_instance_exemption_is_not_passed_on_when_its_organization_is_erased
         )
         .await
         .expect("refused, not failed"),
-        OrgAiWriteOutcome::ProviderNotAllowed
+        OrgAiSave::ProviderNotAllowed
     );
     // The schema draws the same line for a write that goes past the store.
     next.put_org_ai_settings(&with_key("v1.sealed-anthropic"), &next_admin)
@@ -710,6 +715,6 @@ async fn a_save_after_a_withdrawal_is_refused_and_each_request_checks_again() {
         )
         .await
         .expect("refused, not failed"),
-        OrgAiWriteOutcome::ProviderNotAllowed
+        OrgAiSave::ProviderNotAllowed
     );
 }

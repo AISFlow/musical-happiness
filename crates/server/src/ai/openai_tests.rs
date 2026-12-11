@@ -210,14 +210,14 @@ async fn openai_check_takes_only_a_chat_completion_for_ok() {
 
 #[test]
 fn retry_after_takes_an_http_date_as_well_as_seconds() {
-    let now = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let now = UNIX_EPOCH + Duration::from_hours(500_000);
     let wait = |raw: &str| parse_retry_after_value(raw, now);
     assert_eq!(
         wait(&httpdate::fmt_http_date(now + Duration::from_secs(45))),
         Some(Duration::from_secs(45))
     );
     assert_eq!(
-        wait(&httpdate::fmt_http_date(now + Duration::from_secs(86_400))),
+        wait(&httpdate::fmt_http_date(now + Duration::from_hours(24))),
         Some(Duration::from_secs(3600)),
         "clamped to an hour"
     );

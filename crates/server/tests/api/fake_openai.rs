@@ -2,7 +2,11 @@
 //! request (method, path, Authorization and `x-opencode-session` headers, JSON body),
 //! streams `data: {...}` chunks ending in `data: [DONE]` with usage, and supports test
 //! controls for status codes (with `Retry-After`), truncation, refusal, forbidden models,
-//! and stream errors.
+//! held requests, and stream errors.
+#![allow(
+    dead_code,
+    reason = "the api tests and ai_secret_log share it, and each uses a part"
+)]
 
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,16 +24,8 @@ use tokio::task::JoinHandle;
 
 pub(crate) const OPENAI_OPERATOR_KEY: &str = "sk-openai-operator-0123456789abcdef";
 pub(crate) const OPENAI_ORG_KEY: &str = "sk-openai-org-fedcba9876543210wxyz";
-#[allow(
-    dead_code,
-    reason = "used by api integration tests, shared with ai_secret_log"
-)]
 pub(crate) const OPENAI_DELTAS: [&str; 2] = ["요약: ", "완료"];
 
-#[allow(
-    dead_code,
-    reason = "each integration test crate uses a subset of modes"
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OpenAiMode {
     #[default]
@@ -40,10 +36,6 @@ pub(crate) enum OpenAiMode {
     Status(u16, Option<u64>),
 }
 
-#[allow(
-    dead_code,
-    reason = "fields inspected by api integration tests, shared with ai_secret_log"
-)]
 #[derive(Debug, Clone)]
 pub(crate) struct RecordedOpenAi {
     pub(crate) method: String,
@@ -94,42 +86,22 @@ impl FakeOpenAi {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn requests(&self) -> Vec<RecordedOpenAi> {
         self.state.recorded.lock().expect("lock").clone()
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn count(&self) -> usize {
         self.state.recorded.lock().expect("lock").len()
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn last(&self) -> RecordedOpenAi {
         self.requests().pop().expect("a request was recorded")
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn clear(&self) {
         self.state.recorded.lock().expect("lock").clear();
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn set_mode(&self, mode: OpenAiMode) {
         *self.state.mode.lock().expect("lock") = mode;
     }
@@ -144,28 +116,16 @@ impl FakeOpenAi {
 
     /// Keeps every request that arrives from now on unanswered, once recorded, until
     /// [`FakeOpenAi::release`].
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn hold(&self) {
         self.state.holding.store(true, Ordering::SeqCst);
     }
 
     /// Answers the requests [`FakeOpenAi::hold`] kept, and those after.
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn release(&self) {
         self.state.holding.store(false, Ordering::SeqCst);
         self.state.released.notify_waiters();
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn forbid_model(&self, model: &str) {
         self.state
             .forbidden_models
@@ -174,10 +134,6 @@ impl FakeOpenAi {
             .push(model.to_owned());
     }
 
-    #[allow(
-        dead_code,
-        reason = "used by api integration tests, shared with ai_secret_log"
-    )]
     pub(crate) fn unknown_model(&self, model: &str) {
         self.state
             .unknown_models
