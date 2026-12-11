@@ -95,6 +95,14 @@ export interface LibraryExportQuery {
   libraryId?: string | undefined;
 }
 
+/** One paper, by its library item (`ownerId`, `libraryId`, `itemKey`) or by its file. */
+export interface PaperRef {
+  ownerId?: string | undefined;
+  libraryId?: string | undefined;
+  itemKey?: string | undefined;
+  davNodeId?: string | undefined;
+}
+
 export interface LibraryItemDetailView {
   item: LibraryItemView;
   backlinks: PaperBacklinkView[];
@@ -303,24 +311,10 @@ export interface LibraryApi {
   ): Promise<ImportBibliographyResponse>;
   listBacklinks(
     workspaceId: string,
-    query: {
-      ownerId?: string | undefined;
-      libraryId?: string | undefined;
-      itemKey?: string | undefined;
-      davNodeId?: string | undefined;
-    },
+    query: PaperRef,
     signal?: AbortSignal,
   ): Promise<PaperBacklinksResponse>;
-  similarPapers(
-    workspaceId: string,
-    query: {
-      ownerId?: string | undefined;
-      libraryId?: string | undefined;
-      itemKey?: string | undefined;
-      davNodeId?: string | undefined;
-    },
-    signal?: AbortSignal,
-  ): Promise<SimilarPapers>;
+  similarPapers(workspaceId: string, query: PaperRef, signal?: AbortSignal): Promise<SimilarPapers>;
   listCardCitations(
     workspaceId: string,
     cardId: string,

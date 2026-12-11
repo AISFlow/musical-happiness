@@ -30,7 +30,7 @@ import type {
  * `sso`: the organization takes no password and the session was made another
  * way; it opens by signing in through its single sign-on, not by asking again.
  */
-export type OrgStatus = 'loading' | 'ready' | 'missing' | 'sso' | 'failed';
+type OrgStatus = 'loading' | 'ready' | 'missing' | 'sso' | 'failed';
 
 /**
  * What the page around the screen is told: the workspace's `report` and cache
@@ -101,6 +101,8 @@ export class OrgAdmin {
   ssoRequired = $state(false);
   /** Whether the organization's resolved plan permits audit-log export, as last read. */
   canExportAuditLog = $state(false);
+  /** The records were not read again after the audit log was saved (`reloadRecords`). */
+  recordsStale = $state(false);
 
   readonly #shell: Shell | undefined;
   #loadSeq = 0;
@@ -142,9 +144,7 @@ export class OrgAdmin {
         this.members = members;
         this.status = 'ready';
       }
-      if (recordsSeq === this.#recordsSeq) {
-        this.records = records;
-      }
+      if (recordsSeq === this.#recordsSeq) [this.records, this.recordsStale] = [records, false];
     } catch (error) {
       if (loadSeq !== this.#loadSeq) return;
       if (ssoOrgOf(error) !== undefined) {
@@ -157,6 +157,15 @@ export class OrgAdmin {
       }
       this.status = isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
       if (this.status === 'failed' && isSignedOut(error)) this.#shell?.report('load', error);
+    }
+  }
+
+  /** Does `step`, then reads everything again however it ended: the records name what changed. */
+  async #reading<T>(step: () => Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } finally {
+      await this.load();
     }
   }
 
@@ -190,42 +199,32 @@ export class OrgAdmin {
     return provider;
   }
 
-  async saveOidcProvider(settings: OidcSettings): Promise<OidcProvider> {
-    try {
+  saveOidcProvider(settings: OidcSettings): Promise<OidcProvider> {
+    return this.#reading(async () => {
       const saved = await this.#api.saveOidcProvider(this.orgId, settings);
       this.ssoRequired = saved.ssoRequired;
       this.#shell?.evictOrg?.(this.orgId);
       return saved;
-    } finally {
-      await this.load();
-    }
+    });
   }
 
-  async deleteOidcProvider(): Promise<void> {
-    try {
+  deleteOidcProvider(): Promise<void> {
+    return this.#reading(async () => {
       await this.#api.deleteOidcProvider(this.orgId);
       this.ssoRequired = false;
       this.#shell?.evictOrg?.(this.orgId);
-    } finally {
-      await this.load();
-    }
+    });
   }
 
-  async discardOidcPending(): Promise<void> {
-    try {
-      await this.#api.discardOidcPending(this.orgId);
-    } finally {
-      await this.load();
-    }
+  discardOidcPending(): Promise<void> {
+    return this.#reading(() => this.#api.discardOidcPending(this.orgId));
   }
 
-  async endOidcFormer(createdAt: number): Promise<void> {
-    try {
+  endOidcFormer(createdAt: number): Promise<void> {
+    return this.#reading(async () => {
       await this.#api.endOidcFormer(this.orgId, createdAt);
       this.#shell?.evictOrg?.(this.orgId);
-    } finally {
-      await this.load();
-    }
+    });
   }
 
   /** The address of the provider for a sign-in through the pending settings. */
@@ -340,18 +339,19 @@ export class OrgAdmin {
   }
 
   /**
-   * Reloads the organization audit records after an export so `org_audit_exported`
-   * appears, catching reload errors separately so a completed download is never lost.
+   * Reads the records again after an export, for `org_audit_exported` to appear. A read
+   * that fails leaves the file saved and the records marked stale (`recordsStale`), for
+   * the screen to say so and to read them again.
    */
-  async reloadRecords(): Promise<boolean> {
+  async reloadRecords(): Promise<void> {
     const seq = ++this.#recordsSeq;
     try {
       const records = await this.#api.records(this.orgId);
-      if (seq === this.#recordsSeq) this.records = records;
-      return true;
+      if (seq === this.#recordsSeq) [this.records, this.recordsStale] = [records, false];
     } catch (error) {
-      if (seq === this.#recordsSeq && isSignedOut(error)) this.#shell?.report('load', error);
-      return false;
+      if (seq !== this.#recordsSeq) return;
+      this.recordsStale = true;
+      if (isSignedOut(error)) this.#shell?.report('load', error);
     }
   }
 
@@ -389,12 +389,8 @@ export class OrgAdmin {
   }
 
   /** Changes the assistant; the records are read again, which name what changed. */
-  async saveAiSettings(change: OrgAiChange): Promise<OrgAiSettings> {
-    try {
-      return await this.#api.ai.save(this.orgId, change);
-    } finally {
-      await this.load();
-    }
+  saveAiSettings(change: OrgAiChange): Promise<OrgAiSettings> {
+    return this.#reading(() => this.#api.ai.save(this.orgId, change));
   }
 
   /** Tries settings with the provider, or without them the configuration requests would use now. */
@@ -408,12 +404,8 @@ export class OrgAdmin {
   }
 
   /** Changes the embeddings; the records are read again, which name what changed. */
-  async saveEmbeddings(change: OrgEmbeddingsChange): Promise<OrgEmbeddingsSettings> {
-    try {
-      return await (await this.#api.embeddings()).save(this.orgId, change);
-    } finally {
-      await this.load();
-    }
+  saveEmbeddings(change: OrgEmbeddingsChange): Promise<OrgEmbeddingsSettings> {
+    return this.#reading(async () => (await this.#api.embeddings()).save(this.orgId, change));
   }
 
   /** Tries where the organization's text goes now. */
@@ -427,20 +419,12 @@ export class OrgAdmin {
   }
 
   /** Turns the map service on or off, stores a new key or takes the stored one away. */
-  async saveGeoSettings(change: OrgGeoChange): Promise<OrgGeoSettings> {
-    try {
-      return await this.#api.geo.save(this.orgId, change);
-    } finally {
-      await this.load();
-    }
+  saveGeoSettings(change: OrgGeoChange): Promise<OrgGeoSettings> {
+    return this.#reading(() => this.#api.geo.save(this.orgId, change));
   }
 
   /** Turns the map service off and forgets the organization's key. */
-  async removeGeoSettings(): Promise<OrgGeoSettings> {
-    try {
-      return await this.#api.geo.remove(this.orgId);
-    } finally {
-      await this.load();
-    }
+  removeGeoSettings(): Promise<OrgGeoSettings> {
+    return this.#reading(() => this.#api.geo.remove(this.orgId));
   }
 }

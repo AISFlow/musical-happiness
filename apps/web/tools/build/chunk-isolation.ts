@@ -315,13 +315,16 @@ export function verifyChunkIsolation(
       problems.push(`missing expected pre-auth chunk stem "${entryStem}"`);
       continue;
     }
-    for (const reached of staticClosure(roots, byFile)) {
-      const stem = chunkStem(reached.fileName);
-      if (forbiddenWithoutSession(stem)) {
-        problems.push(
-          `pre-auth chunk "${entryStem}" statically imports forbidden chunk "${reached.fileName}"`,
-        );
+    const statically = new Set(staticClosure(roots, byFile));
+    // What the chunk names on demand is held as well: `App` alone, the router that knows a
+    // session, names the signed-in hosts and the strings after sign-in.
+    const reach = entryStem === 'App' ? statically : namedClosure(roots, byFile);
+    for (const reached of reach) {
+      if (forbiddenWithoutSession(chunkStem(reached.fileName))) {
+        const how = statically.has(reached) ? 'statically imports' : 'names on demand';
+        problems.push(`pre-auth chunk "${entryStem}" ${how} forbidden chunk "${reached.fileName}"`);
       }
+      if (!statically.has(reached)) continue;
       for (const rawId of reached.moduleIds) {
         const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
         if (FORBIDDEN_PREAUTH_MODULES.some((suffix) => norm.endsWith(suffix))) {

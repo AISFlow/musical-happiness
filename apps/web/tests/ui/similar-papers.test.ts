@@ -1,8 +1,9 @@
 /**
  * "Similar papers in library" (SimilarPapers.svelte): the papers likest the one open,
  * each opening as a search hit does; a line while the library is still indexed; nothing
- * where the organization makes no vectors or the asking failed; and the asking of a paper
- * no longer open is stopped, its late answer never shown.
+ * where the organization makes no vectors; an asking that failed said, and asked again on
+ * "Try again"; and the asking of a paper no longer open is stopped, its late answer never
+ * shown.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -82,7 +83,7 @@ describe('SimilarPapers', () => {
     expect(opened).toHaveBeenCalledWith(expect.objectContaining({ davNodeId: 'f3' }));
   });
 
-  it('says the library is indexed, and shows nothing where vectors are off or it failed', async () => {
+  it('says the library is indexed or the asking failed, and nothing where vectors are off', async () => {
     const asked: Asked[] = [];
     const store = storeAsked(asked);
     const { rerender } = render(SimilarPapers, { store, paper: file('f1') });
@@ -101,7 +102,15 @@ describe('SimilarPapers', () => {
     await settled();
     asked[2]?.fail();
     await settled();
-    expect(screen.queryByTestId('library-similar-section')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(m.app_problem_load());
+    await fireEvent.click(screen.getByRole('button', { name: m.app_retry() }));
+    expect(asked[3]?.query).toEqual({ davNodeId: 'f3' });
+    asked[3]?.answer({ hits: [hit('Again', 'f4')], vectors: 'on' });
+    await settled();
+    expect([screen.queryByRole('alert'), screen.getByText('Again')]).toEqual([
+      null,
+      expect.anything(),
+    ]);
   });
 
   it('stops asking of a paper no longer open, and never shows its late answer', async () => {
