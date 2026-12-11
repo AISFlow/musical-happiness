@@ -160,7 +160,7 @@ impl AuditEntry {
 
     /// The record with the issuer it names.
     #[must_use]
-    pub fn with_detail(mut self, detail: &str) -> Self {
+    pub(crate) fn with_detail(mut self, detail: &str) -> Self {
         detail.clone_into(&mut self.detail);
         self
     }
@@ -203,9 +203,11 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT workspace_id, actor_id, action, target_id, subject_id, created_at, \
-                 actor_kind, detail FROM audit_log WHERE workspace_id = ",
+                 actor_kind, detail FROM audit_log WHERE org_id = ",
             );
-            sql.bind(Id(workspace_id)).push(" ORDER BY created_at, id");
+            sql.bind(scope.org()?)
+                .push_bind(" AND workspace_id = ", Id(workspace_id))
+                .push(" ORDER BY created_at, id");
             scope
                 .fetch_all(sql)
                 .await?

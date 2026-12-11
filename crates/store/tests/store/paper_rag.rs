@@ -745,10 +745,10 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     )
     .await;
 
-    let mut owner_conn = sqlx::PgConnection::connect(&test.owner_database_connection())
+    let mut admin_conn = sqlx::PgConnection::connect(&test.owner_database_connection())
         .await
-        .expect("owner connect");
-    let (fts_before, trgm_before, seq_before) = security::read_pg_scan_stats(&mut owner_conn).await;
+        .expect("superuser connect");
+    let (fts_before, trgm_before, seq_before) = security::read_pg_scan_stats(&mut admin_conn).await;
 
     let q_ko = fvoci_analyzer::analyze_query("비공개 협력사 보고서")
         .expect("ko query")
@@ -756,7 +756,7 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     let q_en = fvoci_analyzer::analyze_query("quantum retrieval architecture")
         .expect("en query")
         .tsquery();
-    security::explain_via_app_role(
+    security::explain_as_fvoci(
         &test.database_connection(),
         &org_id,
         &alice,
@@ -766,7 +766,7 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     )
     .await;
 
-    let (fts_after, trgm_after, seq_after) = security::read_pg_scan_stats(&mut owner_conn).await;
+    let (fts_after, trgm_after, seq_after) = security::read_pg_scan_stats(&mut admin_conn).await;
     assert!(
         fts_after >= fts_before + 2,
         "FTS GIN idx_scan must increment under NOBYPASSRLS: before={fts_before}, after={fts_after}"
@@ -781,7 +781,7 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     );
 
     security::assert_inner_gin_plans(
-        &mut owner_conn,
+        &mut admin_conn,
         &org_id,
         &alice,
         &test.workspace_id,
@@ -789,6 +789,6 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
         &q_en,
     )
     .await;
-    owner_conn.close().await.expect("close owner");
+    admin_conn.close().await.expect("close superuser");
     test.teardown().await;
 }
