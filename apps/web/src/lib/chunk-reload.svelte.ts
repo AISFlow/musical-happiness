@@ -231,6 +231,8 @@ type WhenSteady = (reload: () => void) => void;
 let reloading: Promise<boolean> | undefined;
 /** The last step's: the page is loaded anew where the last step lands. */
 let steady: WhenSteady | undefined;
+/** What the open bodies answered as each step of the loading anew was taken. */
+let taken: Promise<boolean>[] = [];
 
 /**
  * Loads the page anew for a newer build, once for a version in this tab, at
@@ -238,15 +240,20 @@ let steady: WhenSteady | undefined;
  * included, is where the page comes back. `whenSteady` holds the load until the
  * router's own steps are written. True when the page goes; false when it is
  * going already, when the server, asked again, gives no answer or no newer
- * build, when a body still holds writing the server has not taken, when the
- * tab was loaded anew for that version before, or when it cannot keep that it
- * was, and so could not tell a second time from the first.
+ * build, when a body held writing the server has not taken (as a step left it,
+ * or as the page would go), when the tab was loaded anew for that version
+ * before, or when it cannot keep that it was, and so could not tell a second
+ * time from the first.
  */
 export function reloadOnce(whenSteady?: WhenSteady): Promise<boolean> {
   if (whenSteady) steady = whenSteady;
+  // A step under a known newer build: the bodies are asked now, while what it leaves is
+  // still open, so a room it closes answers as it closes.
+  if (staleBuild.detected) taken.push(settleActiveBodies());
   reloading ??= loadAnewForNewer().finally(() => {
     reloading = undefined;
     steady = undefined;
+    taken = [];
   });
   return reloading;
 }
@@ -255,10 +262,16 @@ async function loadAnewForNewer(): Promise<boolean> {
   if (!(await staleBuild.check())) return false;
   const live = staleBuild.live;
   if (live === undefined || readStored(RELOADED, 'session') === live) return false;
-  if (!(await settleActiveBodies())) return false;
+  taken.push(settleActiveBodies());
+  // An array's iterator goes on to what is added: a step taken meanwhile is awaited too.
+  for (const answer of taken) {
+    if (!(await answer)) return false;
+  }
+  const asked = taken.length;
   return new Promise((resolve) => {
     const reload = (): void => {
-      const goes = !leaving && writeStored(RELOADED, live, 'session');
+      // A step taken while the history was being written: its answer is not in, so the page stays.
+      const goes = taken.length === asked && !leaving && writeStored(RELOADED, live, 'session');
       if (goes) location.reload();
       resolve(goes);
     };

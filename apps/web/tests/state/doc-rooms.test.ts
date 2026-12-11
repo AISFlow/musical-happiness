@@ -536,7 +536,11 @@ describe('a room on the page connection', () => {
     const answered = settled();
     socket().message({ type: 'docAck', doc: 5, epoch: 2, seq: 1 });
     expect(await answered).toBe(true);
+    // Left as soon as it was written: sent as the room closes, and not answered.
+    append(doc, 'more');
+    const left = settled();
     body.close();
+    expect(await left).toBe(false);
     registered.mockRestore();
   });
 

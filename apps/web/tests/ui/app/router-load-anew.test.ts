@@ -207,6 +207,24 @@ describe('a step of the router under a newer build', () => {
     stop();
   });
 
+  it('stays in the page when what it leaves holds writing the server has not taken; the next step goes', async () => {
+    const router = new Router('');
+    watchLocation();
+    newerBuild();
+    // The card the step leaves: its room is asked as the step is taken, and closes with it.
+    const unregister = registerActiveBodySettler(() => Promise.resolve(false));
+    router.go(NEXT);
+    unregister();
+    expect(router.route).toEqual(NEXT);
+    await settle();
+    expect(asked).toEqual([]);
+
+    router.go({ kind: 'board', workspaceId: 't', boardId: 'b3' });
+    await vi.waitFor(() => {
+      expect(asked).toEqual(['reload /w/t/boards/b3']);
+    });
+  });
+
   it('stays in the page when the server does not answer', async () => {
     const router = new Router('');
     watchLocation();

@@ -66,8 +66,8 @@ class RoomClient implements BodyDoc {
     this.#heldIdle = heldIdle;
     this.#unregisterSettler = registerActiveBodySettler(async () => {
       await this.settle();
-      // Closed, the room sent what was written as it closed (`close`): none is held here.
-      return this.#closed || !this.#room.status.pending;
+      // Closed meanwhile (the step left it), it sent what it held as it closed: taken only if answered.
+      return !this.#room.status.pending;
     });
     this.#port = line({
       up: () => {
