@@ -1,6 +1,6 @@
-//! The server's import slots are one pool whatever the importer, and an import whose
-//! file is still arriving holds the user's place alone: a sender that stalls keeps no
-//! slot of the server's from anyone.
+//! The server's import slots are one pool whatever the importer. An import takes its
+//! slot before its file is read, and holds it while the file comes at a large body's
+//! pace: a sender that stalls is cut off and gives the slot back.
 
 use std::time::Duration;
 
@@ -50,7 +50,7 @@ async fn importers_of_two_kinds_share_the_servers_slots() {
 }
 
 #[tokio::test]
-async fn a_workbook_still_arriving_holds_none_of_the_servers_slots() {
+async fn a_workbook_holds_a_server_slot_while_it_comes_and_gives_it_back_when_it_stalls() {
     let ts = Setup::local_mode()
         .configure(|config| config.max_concurrent_imports = 1)
         .start()
@@ -72,22 +72,35 @@ async fn a_workbook_still_arriving_holds_none_of_the_servers_slots() {
                    filename=\"plan.xlsx\"\r\nContent-Type: application/octet-stream\r\n\r\nPK";
     tx.send(Ok(Bytes::from(opening))).await.expect("sent");
     let sending = tokio::spawn(Client::send(request));
-    // The user's place is claimed once the request is read up to its body.
+    // The import takes its user's place and one of the server's before the workbook is
+    // read.
     tokio::time::timeout(Duration::from_secs(20), async {
         while ts.app.claim_import(&me.id).is_ok() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("the workbook's import claims its user's place");
-    let started = ts.app.start_import(&other.id);
-    assert!(
-        started.is_ok(),
-        "a workbook still arriving holds no slot of the server's"
+    .expect("the workbook's import takes its places");
+    let busy = ts
+        .app
+        .start_import(&other.id)
+        .err()
+        .map(|error| error.status());
+    assert_eq!(
+        busy,
+        Some(429),
+        "a workbook coming holds the server's one slot"
     );
+    // It sends nothing more: cut off at a large body's pace, it gives the slot back.
+    let cut = tokio::time::timeout(Duration::from_secs(25), sending)
+        .await
+        .expect("cut off within its pace")
+        .expect("the request ends");
+    assert_eq!(cut.status, StatusCode::REQUEST_TIMEOUT, "{}", cut.text());
+    assert_eq!(cut.error_reason(), "request_too_slow");
     drop(tx);
-    let cut = sending.await.expect("the request ends");
-    assert!(cut.status.is_client_error(), "{}", cut.text());
+    let started = ts.app.start_import(&other.id);
+    assert!(started.is_ok(), "the slot was given back");
     drop(started);
     ts.teardown().await;
 }

@@ -521,7 +521,7 @@ async fn a_workbook_is_written_only_by_who_may_edit_the_trip_when_it_is_written(
             .trip_to_write_over(&trip.id, &editor.id)
             .await
             .expect("an editor may write over the trip");
-        let claim = ts.app.claim_import(&editor.id).expect("a place");
+        let slot = ts.app.start_import(&editor.id).expect("a place");
         if removed {
             ts.app
                 .delete_container_member(&trip.id, &editor.id)
@@ -533,7 +533,7 @@ async fn a_workbook_is_written_only_by_who_may_edit_the_trip_when_it_is_written(
                 .await
                 .expect("demoted");
         }
-        let refused = ts.app.replace_trip_from_xlsx(&on, workbook(), claim).await;
+        let refused = ts.app.replace_trip_from_xlsx(&on, workbook(), slot).await;
         assert_eq!(refused.err().map(|err| err.status()), Some(404));
         let after: TripSnapshot = ts.client.get(&base).await.ok_json();
         assert_eq!(after.settings, before.settings, "removed {removed}");
