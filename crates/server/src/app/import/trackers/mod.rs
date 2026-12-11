@@ -35,7 +35,8 @@ use std::time::{Duration, Instant};
 
 use super::bundle::{check_json_safety, read_bounded_file};
 use super::bundle_stream::check_parse_deadline;
-use super::staged::{FileOrigin, StagedArchive};
+use super::exports::{ExportFiles, StagedExport};
+use super::staged::StagedArchive;
 use super::staged_authors::StagedAuthors;
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
@@ -229,20 +230,33 @@ impl App {
         options: &ImportOptions,
         limits: &BundleLimits,
     ) -> Result<ImportSummary, AppError> {
-        let bytes = read_bounded_file(path, MAX_EXPORT_BYTES).await?;
-        let tracker = TrackerLimits::of(limits);
-        let staged = tokio::task::spawn_blocking(move || convert_export(format, &bytes, &tracker))
-            .await
-            .map_err(|error| {
-                AppError::internal(format_args!("tracker conversion task failed: {error}"))
-            })??;
-        let limits = BundleLimits {
-            max_entries: u64::try_from(MAX_ITEMS).unwrap_or(u64::MAX),
-            ..*limits
-        };
-        self.commit_staged_archive(staged, FileOrigin::Nowhere, options, &limits)
-            .await
+        let export = stage_tracker(path, format, limits).await?;
+        self.commit_staged_export(export, options).await
     }
+}
+
+/// Stages the tracker export at `path` in `format` as one board, as its import does.
+///
+/// # Errors
+///
+/// As [`App::import_tracker`], before anything is stored.
+pub(crate) async fn stage_tracker(
+    path: &Path,
+    format: ImportFormat,
+    limits: &BundleLimits,
+) -> Result<StagedExport, AppError> {
+    let bytes = read_bounded_file(path, MAX_EXPORT_BYTES).await?;
+    let tracker = TrackerLimits::of(limits);
+    let staged = tokio::task::spawn_blocking(move || convert_export(format, &bytes, &tracker))
+        .await
+        .map_err(|error| {
+            AppError::internal(format_args!("tracker conversion task failed: {error}"))
+        })??;
+    let limits = BundleLimits {
+        max_entries: u64::try_from(MAX_ITEMS).unwrap_or(u64::MAX),
+        ..*limits
+    };
+    Ok(StagedExport::new(staged, limits, ExportFiles::Nowhere))
 }
 
 /// Converts the bytes of a tracker's export into a staged board.

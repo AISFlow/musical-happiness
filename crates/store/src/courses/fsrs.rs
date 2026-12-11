@@ -7,6 +7,7 @@
 //! available after a plan downgrade.
 
 mod decode;
+mod seeded;
 pub(crate) mod write;
 
 use fvoci_model::fsrs::{

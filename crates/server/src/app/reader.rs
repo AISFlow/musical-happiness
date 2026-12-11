@@ -35,6 +35,7 @@ use reqwest::Url;
 pub(in crate::app) use self::dom::{Cut, Kind, MOST_NODES, Page, parse_until, read_within};
 pub(crate) use self::fetch::ReaderClient;
 use self::fetch::{Fetch, FetchError, Fetched};
+pub(crate) use self::markdown::LocalTarget;
 pub(super) use self::target::{TargetRefusal, first_target};
 use super::App;
 use crate::error::{AppError, ErrorKind, Reason};
@@ -448,4 +449,24 @@ fn fetch_error(error: FetchError) -> AppError {
 fn fetch_failed(code: &str) -> AppError {
     AppError::unprocessable_entity(format_args!("the page or feed could not be read: {code}"))
         .with_reason(Reason::ReaderFetchFailed)
+}
+
+/// The Markdown of an HTML page of an imported bundle (a page of a Common Cartridge), as
+/// the reader writes a page it clips: what runs or embeds left out, every letter of the
+/// text escaped, a link or image written only to an `http`/`https` address or to what
+/// `local` says of a bundle-relative one, at most `most_chars` characters, read until
+/// `ends` at the latest.
+pub(crate) fn html_to_markdown(
+    html: &str,
+    ends: std::time::Instant,
+    most_chars: usize,
+    local: LocalTarget<'_>,
+) -> String {
+    let page = dom::parse_until(html, ends);
+    let body = page.elements("body").first().copied().unwrap_or(0);
+    // A base no relative address joins: what `local` does not know is left as text.
+    let Ok(base) = Url::parse("about:blank") else {
+        return String::new();
+    };
+    markdown::render_with(&page, &[body], &base, most_chars, Some(local))
 }

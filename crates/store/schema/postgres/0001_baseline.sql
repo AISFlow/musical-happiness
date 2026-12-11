@@ -6134,6 +6134,14 @@ CREATE UNIQUE INDEX library_items_owner_citekey_key
 CREATE UNIQUE INDEX library_items_workspace_citekey_key
     ON library_items (org_id, workspace_id, lower(citekey))
     WHERE visibility = 'workspace' AND citekey IS NOT NULL;
+-- Where an item's key came from: 'source' only for the key a bibliography's entry gave
+-- (BibTeX's key, RIS's `ID` or `LB`, EndNote's `%F`), stored as given; 'generated' for
+-- any other: made from the work's author, year and title, settled to another candidate,
+-- or written by one that does not say. An import matches an item by its key only when
+-- both keys are their sources', as two works may generate one key.
+ALTER TABLE library_items ADD COLUMN citekey_origin text NOT NULL DEFAULT 'generated';
+ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_origin_check CHECK (
+    citekey_origin = 'generated' OR (citekey_origin = 'source' AND citekey IS NOT NULL));
 
 -- The keys the body of a card or a wiki page cites (`[@key]`), put down again with every
 -- write of the body, as `body_links` are: a row says what the body says. Which item a key
