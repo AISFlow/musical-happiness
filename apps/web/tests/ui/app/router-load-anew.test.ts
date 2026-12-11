@@ -188,6 +188,7 @@ describe('a step of the router under a newer build', () => {
             resolve(true);
           });
         }),
+      () => false,
     );
     router.go(NEXT);
     await vi.waitFor(() => {
@@ -212,7 +213,10 @@ describe('a step of the router under a newer build', () => {
     watchLocation();
     newerBuild();
     // The card the step leaves: its room is asked as the step is taken, and closes with it.
-    const unregister = registerActiveBodySettler(() => Promise.resolve(false));
+    const unregister = registerActiveBodySettler(
+      () => Promise.resolve(false),
+      () => true,
+    );
     router.go(NEXT);
     unregister();
     expect(router.route).toEqual(NEXT);

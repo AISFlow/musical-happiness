@@ -5,7 +5,7 @@
  * the page loaded anew once for a version, only when the server, asked again,
  * still has a newer one and every body was taken, and never while it is leaving.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   LazyChunk,
@@ -86,11 +86,14 @@ describe('the version the server reports', () => {
     runBuild(OWN);
     serverHas(NEWER);
     const order: string[] = [];
-    const unregister = registerActiveBodySettler(async () => {
-      await Promise.resolve();
-      order.push(`settled while ${updated.current ? 'said' : 'unsaid'}`);
-      return true;
-    });
+    const unregister = registerActiveBodySettler(
+      async () => {
+        await Promise.resolve();
+        order.push(`settled while ${updated.current ? 'said' : 'unsaid'}`);
+        return true;
+      },
+      () => false,
+    );
     expect(await staleBuild.check()).toBe(true);
     expect(order).toEqual(['settled while unsaid']);
     expect(updated.current).toBe(true);
@@ -192,10 +195,13 @@ describe('a lazy chunk that fails to load', () => {
     const place = watchedLocation();
     const order: string[] = [];
     place.reload.mockImplementation(() => order.push('reloaded'));
-    const unregister = registerActiveBodySettler(() => {
-      order.push('settled');
-      return Promise.resolve(true);
-    });
+    const unregister = registerActiveBodySettler(
+      () => {
+        order.push('settled');
+        return Promise.resolve(true);
+      },
+      () => false,
+    );
 
     const first = failing();
     first.ensure();
@@ -254,7 +260,10 @@ describe('a lazy chunk that fails to load', () => {
     serverHas(NEWER);
     const place = watchedLocation();
     let taken = false;
-    const unregister = registerActiveBodySettler(() => Promise.resolve(taken));
+    const unregister = registerActiveBodySettler(
+      () => Promise.resolve(taken),
+      () => !taken,
+    );
     expect(await noteChunkFailure()).toBe(false);
     expect(place.reload).not.toHaveBeenCalled();
     expect(updated.current).toBe(true);
@@ -262,6 +271,73 @@ describe('a lazy chunk that fails to load', () => {
     expect(await noteChunkFailure()).toBe(true);
     expect(place.reload).toHaveBeenCalledTimes(1);
     unregister();
+  });
+
+  it('keeps the page when a body that answered is written to while another is answered', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    expect(await staleBuild.check()).toBe(true);
+    let written = false;
+    const first = registerActiveBodySettler(
+      () => Promise.resolve(true),
+      () => written,
+    );
+    onTestFinished(first);
+    const answers: ((taken: boolean) => void)[] = [];
+    const second = registerActiveBodySettler(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+      () => false,
+    );
+    onTestFinished(second);
+    const failed = noteChunkFailure();
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    // The first has answered that the server has all of it; the reader writes in it now.
+    written = true;
+    for (const answer of answers) answer(true);
+    expect(await failed).toBe(false);
+    expect(place.reload).not.toHaveBeenCalled();
+    second();
+    // Once the server has that too, the next failed chunk loads the page anew.
+    written = false;
+    expect(await noteChunkFailure()).toBe(true);
+    expect(place.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('may load the page anew for a version again when the reader held it back and stayed', async () => {
+    runBuild(OWN);
+    serverHas(NEWER);
+    const place = watchedLocation();
+    place.reload.mockImplementation(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    );
+    const unsaved = (event: Event): void => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', unsaved);
+    onTestFinished(() => {
+      window.removeEventListener('beforeunload', unsaved);
+    });
+    expect(await noteChunkFailure()).toBe(true);
+    expect(sessionStorage.getItem('fvoci:reloaded-for')).toBe(NEWER);
+    // The browser asks; the reader stays, and acts on the page.
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(sessionStorage.getItem('fvoci:reloaded-for')).toBeNull();
+    // The work saved, the next failed chunk loads the page anew.
+    window.removeEventListener('beforeunload', unsaved);
+    expect(await noteChunkFailure()).toBe(true);
+    expect(place.reload).toHaveBeenCalledTimes(2);
+    // Held back by nothing, and only slow: it keeps its mark, so the old page loops not.
+    await vi.advanceTimersByTimeAsync(1_500);
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(sessionStorage.getItem('fvoci:reloaded-for')).toBe(NEWER);
+    expect(await noteChunkFailure()).toBe(false);
+    expect(place.reload).toHaveBeenCalledTimes(2);
   });
 
   it('under a build newer again loads the page anew for that one too', async () => {

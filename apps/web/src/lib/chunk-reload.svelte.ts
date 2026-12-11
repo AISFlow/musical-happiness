@@ -9,10 +9,11 @@
  * `updated.current`: the shell says so, the router's next step is followed by
  * the page loaded anew where it landed, and so is a chunk that failed for it.
  * Both happen once for a version in a tab (`RELOADED`): a server that still
- * gives the old page leaves the reader the banner and no loop. The page is
+ * gives the old page leaves the reader the banner and no loop. One the reader
+ * holds back (unsaved work) and stays from is not counted. The page is
  * loaded anew only when the server, asked again, answers with a newer build,
  * and when every open body has given it what was written: offline, or with
- * writing the server has not taken, the page stays.
+ * writing the server has not taken, even since it answered, the page stays.
  *
  * Whether the page is on its way to another is kept here too, for the checks
  * above and for a read of the API to wait it out (`api/http.ts`). From
@@ -60,10 +61,21 @@ let handedOff = false;
 let grace: ReturnType<typeof setTimeout> | undefined;
 /** The reads waiting for the page to stay. */
 let waiting: (() => void)[] = [];
+/** The `beforeunload` of the page's last leaving, read once the handlers after this one are done. */
+let unloading: Event | undefined;
+/** What `RELOADED` held before this page was loaded anew, while it may yet stay. */
+let marked: { before: string | null } | undefined;
 
 function stay(): void {
   leaving = false;
   clearTimeout(grace);
+  // Held back (unsaved work) and kept by the reader: it was not loaded anew, so a later
+  // step may do it. A loading anew that is only slow keeps its mark, against a loop.
+  if (marked && unloading?.defaultPrevented) {
+    writeStored(RELOADED, marked.before, 'session');
+    marked = undefined;
+  }
+  unloading = undefined;
   const released = waiting;
   waiting = [];
   for (const release of released) release();
@@ -85,8 +97,9 @@ if (typeof window !== 'undefined') {
     },
     true,
   );
-  addEventListener('beforeunload', () => {
+  addEventListener('beforeunload', (event) => {
     if (handedOff) return;
+    unloading = event;
     leaving = true;
     clearTimeout(grace);
     grace = setTimeout(stay, GRACE_MS);
@@ -117,23 +130,33 @@ export function untilStaying(): Promise<void> | undefined {
   });
 }
 
+interface OpenBody {
+  settle: () => Promise<boolean>;
+  holdsWriting: () => boolean;
+}
+
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal callback registry, not read in templates
-const bodySettlers = new Set<() => Promise<boolean>>();
+const openBodies = new Set<OpenBody>();
 
 /**
  * Registers an open body, whose `settle` sends what was written and answers
- * whether the server has all of it, so that it settles before the page goes.
+ * whether the server has all of it, so that it settles before the page goes;
+ * `holdsWriting` says whether it holds writing the server has not taken, now.
  */
-export function registerActiveBodySettler(settle: () => Promise<boolean>): () => void {
-  bodySettlers.add(settle);
+export function registerActiveBodySettler(
+  settle: () => Promise<boolean>,
+  holdsWriting: () => boolean,
+): () => void {
+  const body = { settle, holdsWriting };
+  openBodies.add(body);
   return () => {
-    bodySettlers.delete(settle);
+    openBodies.delete(body);
   };
 }
 
 /** Settles every open body (`DocRoom.settle()`): true when the server has all of each. */
 export async function settleActiveBodies(): Promise<boolean> {
-  const settled = await Promise.allSettled([...bodySettlers].map((settle) => settle()));
+  const settled = await Promise.allSettled([...openBodies].map((body) => body.settle()));
   return settled.every((body) => body.status === 'fulfilled' && body.value);
 }
 
@@ -161,8 +184,9 @@ async function askVersion(): Promise<string | undefined> {
       signal: given.signal,
     });
     if (!response.ok) return undefined;
-    const { version } = (await response.json()) as { version?: unknown };
-    return typeof version === 'string' ? version : undefined;
+    const read: unknown = await response.json();
+    if (typeof read !== 'object' || read === null || !('version' in read)) return undefined;
+    return typeof read.version === 'string' ? read.version : undefined;
   } catch {
     // No connection, no answer in time, or one that is no JSON: nothing is known of another build.
     return undefined;
@@ -270,9 +294,19 @@ async function loadAnewForNewer(): Promise<boolean> {
   const asked = taken.length;
   return new Promise((resolve) => {
     const reload = (): void => {
-      // A step taken while the history was being written: its answer is not in, so the page stays.
-      const goes = taken.length === asked && !leaving && writeStored(RELOADED, live, 'session');
-      if (goes) location.reload();
+      // A step taken while the history was being written: its answer is not in, so the page
+      // stays; and so it does for writing since a body answered, which no answer tells.
+      const before = readStored(RELOADED, 'session');
+      const goes =
+        taken.length === asked &&
+        !leaving &&
+        ![...openBodies].some((body) => body.holdsWriting()) &&
+        writeStored(RELOADED, live, 'session');
+      if (goes) {
+        marked = { before };
+        unloading = undefined;
+        location.reload();
+      }
       resolve(goes);
     };
     if (steady) steady(reload);

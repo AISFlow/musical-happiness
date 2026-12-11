@@ -128,11 +128,14 @@ describe('LazyDialog', () => {
 
   it('keeps focus across Retry -> Reload and triggers reload from both LazyDialog and LazyView', async () => {
     const reloadCalls: number[] = [];
-    const register = chunkReload.registerActiveBodySettler(async () => {
-      await Promise.resolve();
-      reloadCalls.push(1);
-      return true;
-    });
+    const register = chunkReload.registerActiveBodySettler(
+      async () => {
+        await Promise.resolve();
+        reloadCalls.push(1);
+        return true;
+      },
+      () => false,
+    );
     const originalLocation = window.location;
     const reloadSpy = vi.fn();
     Object.defineProperty(window, 'location', {

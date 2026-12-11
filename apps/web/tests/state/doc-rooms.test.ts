@@ -514,8 +514,8 @@ describe('a room on the page connection', () => {
     const registered = vi.spyOn(chunkReload, 'registerActiveBodySettler');
     const { live, socket } = server();
     const body = openRoom(live.rooms.line('w1', 'c1'), listener());
-    const settled = registered.mock.calls.at(-1)?.[0];
-    if (!settled) throw new Error('the room registered no settler');
+    const [settled, holdsWriting] = registered.mock.calls.at(-1) ?? [];
+    if (!settled || !holdsWriting) throw new Error('the room registered no settler');
     socket().open();
     socket().message({
       type: 'docJoined',
@@ -536,8 +536,11 @@ describe('a room on the page connection', () => {
     const answered = settled();
     socket().message({ type: 'docAck', doc: 5, epoch: 2, seq: 1 });
     expect(await answered).toBe(true);
-    // Left as soon as it was written: sent as the room closes, and not answered.
+    expect(holdsWriting()).toBe(false);
+    // Written since it answered: no answer given says so, the room does now.
     append(doc, 'more');
+    expect(holdsWriting()).toBe(true);
+    // Left as soon as it was written: sent as the room closes, and not answered.
     const left = settled();
     body.close();
     expect(await left).toBe(false);
