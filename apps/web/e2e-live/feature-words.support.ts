@@ -59,20 +59,29 @@ export function watchScripts(page: Page): string[] {
   return scripts;
 }
 
+/** How many scripts `textsIn` fetches at once: one at a time, a page's 270 took 11 seconds. */
+const FETCHES_AT_ONCE = 16;
+
 /**
  * Which of `texts` the scripts at `addresses` hold, each once. A script is fetched again
  * rather than read from its response: its name holds its hash, so it is the same bytes,
- * and a body the browser has let go of cannot be read.
+ * and a body the browser has let go of cannot be read. Throws when a script is not served.
  */
 export async function textsIn(
   request: APIRequestContext,
   addresses: readonly string[],
   texts: readonly string[],
 ): Promise<string[]> {
+  const left = [...new Set(addresses)];
   const found = new Set<string>();
-  for (const address of new Set(addresses)) {
-    const script = await (await request.get(address)).text();
-    for (const text of texts) if (script.includes(text)) found.add(text);
-  }
+  const readLeft = async (): Promise<void> => {
+    for (let address = left.pop(); address !== undefined; address = left.pop()) {
+      const response = await request.get(address);
+      if (!response.ok()) throw new Error(`${address}: ${response.status()}`);
+      const script = await response.text();
+      for (const text of texts) if (script.includes(text)) found.add(text);
+    }
+  };
+  await Promise.all(Array.from({ length: FETCHES_AT_ONCE }, readLeft));
   return [...found];
 }

@@ -103,13 +103,16 @@ test('catalog: lazy page, an entry with a place and a photo, gallery, list, reca
   await page.goto(`/w/${ws}`);
   await expect(page.getByTestId('app-shell')).toBeVisible();
   expect(fetched.filter((url) => /CatalogHub|CatalogPage|maplibre/.test(url))).toEqual([]);
+  const onBoard = scripts.length;
   expect(await textsIn(page.request, scripts, catalogWords)).toEqual([]);
 
   await page.getByTestId('open-catalog').click();
   await expect(page).toHaveURL(new RegExp(`/w/${ws}/catalog$`));
   await expect(page.getByTestId('catalog-first')).toBeVisible();
   expect(fetched.some((url) => url.includes('CatalogPage'))).toBe(true);
-  expect((await textsIn(page.request, scripts, catalogWords)).length).toBeGreaterThan(0);
+  // Its words come with the scripts it loads.
+  const opened = scripts.slice(onBoard);
+  expect((await textsIn(page.request, opened, catalogWords)).length).toBeGreaterThan(0);
 
   // A catalog, made in its drawer.
   await page.getByTestId('catalog-first').getByTestId('catalog-new').click();

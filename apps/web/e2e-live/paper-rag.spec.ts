@@ -170,6 +170,7 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
     await signInOnPage(page, alice);
     await expect(page.getByTestId('board-page')).toBeVisible();
     expect(libraryChunkRequests).toEqual([]);
+    const onBoard = scripts.length;
     expect(await textsIn(page.request, scripts, libraryWords)).toEqual([]);
 
     // 2. Upload a real 2-page PDF to Alice's personal WebDAV and wait for live extraction.
@@ -228,7 +229,9 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
     await page.getByTestId('open-library').click();
     await expect(page.getByTestId('library-screen')).toBeVisible();
     expect(libraryChunkRequests.length).toBeGreaterThan(0);
-    expect((await textsIn(page.request, scripts, libraryWords)).length).toBeGreaterThan(0);
+    // Its words come with the scripts it loads.
+    const opened = scripts.slice(onBoard);
+    expect((await textsIn(page.request, opened, libraryWords)).length).toBeGreaterThan(0);
 
     // P1-3: clicking an indexed library_items row loads its pages cleanly (no 400).
     const indexedRow = page.getByTestId('library-item-row').first();
