@@ -134,53 +134,56 @@ class WorkerTidyFormatter implements TidyFormatter {
 
   #start(): Promise<Worker | undefined> {
     if (this.#workerPromise) return this.#workerPromise;
-    const starting = new Promise<Worker | undefined>((resolveReady) => {
-      let settled = false;
-      let dispose = (): void => undefined;
-
-      const finish = (started: Worker | undefined): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(initTimer);
-        if (!started) {
-          // Ends the load in flight, or the worker it made.
-          dispose();
-          if (this.#endBoot === end) this.#endBoot = undefined;
-          if (this.#workerPromise === starting) this.#workerPromise = undefined;
-        }
-        resolveReady(started);
-      };
-
-      const end = (): void => {
-        finish(undefined);
-        dispose();
-      };
-      this.#endBoot = end;
-
-      // Deadline starts before dynamic `import()` so a stalled chunk download unblocks cleanly.
-      const initTimer = setTimeout(() => {
-        finish(undefined);
-        this.#failPending('Formatter initialization timed out');
-      }, this.#initTimeoutMs);
-
-      dispose = this.#boot.mount({
-        load: () => this.#loadWorker(),
-        create: (TidyWorker) => {
-          const worker = new TidyWorker();
-          this.#activeWorker = worker;
-          this.#attachWorker(worker, finish);
-          return worker;
-        },
-        destroy: (worker) => {
-          worker.terminate();
-          if (this.#activeWorker === worker) this.#activeWorker = undefined;
-        },
-        onError: () => {
-          finish(undefined);
-        },
-      });
+    // The boot is in place before the load starts: a loader that throws at once ends it as one that rejects.
+    let resolveReady: (started: Worker | undefined) => void = () => undefined;
+    const starting = new Promise<Worker | undefined>((resolve) => {
+      resolveReady = resolve;
     });
     this.#workerPromise = starting;
+    let settled = false;
+    let dispose = (): void => undefined;
+
+    const finish = (started: Worker | undefined): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(initTimer);
+      if (!started) {
+        // Ends the load in flight, or the worker it made.
+        dispose();
+        if (this.#endBoot === end) this.#endBoot = undefined;
+        if (this.#workerPromise === starting) this.#workerPromise = undefined;
+      }
+      resolveReady(started);
+    };
+
+    const end = (): void => {
+      finish(undefined);
+      dispose();
+    };
+    this.#endBoot = end;
+
+    // Deadline starts before dynamic `import()` so a stalled chunk download unblocks cleanly.
+    const initTimer = setTimeout(() => {
+      finish(undefined);
+      this.#failPending('Formatter initialization timed out');
+    }, this.#initTimeoutMs);
+
+    dispose = this.#boot.mount({
+      load: () => this.#loadWorker(),
+      create: (TidyWorker) => {
+        const worker = new TidyWorker();
+        this.#activeWorker = worker;
+        this.#attachWorker(worker, finish);
+        return worker;
+      },
+      destroy: (worker) => {
+        worker.terminate();
+        if (this.#activeWorker === worker) this.#activeWorker = undefined;
+      },
+      onError: () => {
+        finish(undefined);
+      },
+    });
     return starting;
   }
 
