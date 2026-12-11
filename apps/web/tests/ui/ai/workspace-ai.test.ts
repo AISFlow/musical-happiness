@@ -81,10 +81,15 @@ async function withoutRandomUuid(body: () => Promise<void>): Promise<void> {
 }
 
 describe('WorkspaceAiDialog', () => {
-  it('asks over plain HTTP, where crypto.randomUUID is missing', async () => {
-    const askSpy = vi.fn(
-      (_wsId: string, _input: WorkspaceAiAskInput) =>
-        new Promise<WorkspaceAiAskResult>(() => undefined),
+  it('asks and starts over on plain HTTP, where crypto.randomUUID is missing', async () => {
+    const askSpy = vi.fn((_wsId: string, _input: WorkspaceAiAskInput) =>
+      Promise.resolve<WorkspaceAiAskResult>({
+        answerMarkdown: '없습니다.',
+        citations: [],
+        model: 'claude-opus-5-5',
+        provider: 'anthropic',
+        truncated: false,
+      }),
     );
     const { workspace } = makeWorkspace(true, askSpy);
     await withoutRandomUuid(async () => {
@@ -92,10 +97,16 @@ describe('WorkspaceAiDialog', () => {
       const field = await screen.findByTestId('workspace-ai-input');
       await fireEvent.input(field, { target: { value: '배포 일정' } });
       await fireEvent.keyDown(field, { key: 'Enter' });
+      await fireEvent.click(await screen.findByRole('button', { name: m.ai_qa_clear() }));
+      await fireEvent.input(field, { target: { value: '회의 일정' } });
+      await fireEvent.keyDown(field, { key: 'Enter' });
       await waitFor(() => {
-        expect(askSpy).toHaveBeenCalledTimes(1);
+        expect(askSpy).toHaveBeenCalledTimes(2);
       });
-      expect(askSpy.mock.calls[0]?.[1].conversationId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      const [first, second] = askSpy.mock.calls.map(([, input]) => input.conversationId);
+      expect(first).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(second).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(second).not.toBe(first);
     });
   });
 
