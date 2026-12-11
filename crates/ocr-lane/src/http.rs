@@ -147,6 +147,16 @@ struct PageQuery {
     lang_hint: Option<String>,
 }
 
+/// Raises a page's cancellation flag when dropped: once the page is answered, and when its
+/// caller goes away and the request is dropped while the worker still recognizes it.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Why a page is answered with an error before it reaches the worker.
 enum Refusal {
     /// The language hint did not parse.
@@ -253,9 +263,9 @@ async fn ocr_page(
         Ok(page) => page,
         Err(refusal) => return refusal.into_response(),
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let worker = spawn_ocr_worker(&state, page, Arc::clone(&cancelled));
-    await_worker(deadline, worker, &cancelled).await
+    let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+    let worker = spawn_ocr_worker(&state, page, Arc::clone(&cancel.0));
+    await_worker(deadline, worker, &cancel.0).await
 }
 
 /// A page whose body was read and whose header passed, holding the execution slot.
