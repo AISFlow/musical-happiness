@@ -86,7 +86,7 @@ async fn handle_put_operator_opencode_approval(
         Ok(request) => request,
         Err(error) => {
             return Err(app
-                .operator_opencode_body_refused(&ctx, false, &org_id, error)
+                .operator_set_opencode_body_refused(&ctx, &org_id, error)
                 .await);
         }
     };
@@ -129,7 +129,7 @@ async fn handle_delete_operator_opencode_approval(
         Ok(request) => request,
         Err(error) => {
             return Err(app
-                .operator_opencode_body_refused(&ctx, true, &org_id, error)
+                .operator_withdraw_opencode_body_refused(&ctx, &org_id, error)
                 .await);
         }
     };

@@ -590,10 +590,9 @@ async fn cards_waiting_in_an_autofill_ask_nothing_after_a_withdrawal() {
 
     // Four cards are asked at once and held; the fifth waits for a place.
     fake.hold();
-    let asked = cust.post(
-        &format!("{cust_ws}/boards/{board_id}/ai-autofill"),
-        &json!({"cardIds": card_ids, "propertyId": "prop-summary", "preset": "summary"}),
-    );
+    let autofill = format!("{cust_ws}/boards/{board_id}/ai-autofill");
+    let asking = json!({"cardIds": card_ids, "propertyId": "prop-summary", "preset": "summary"});
+    let asked = cust.post(&autofill, &asking);
     let withdrawn = async {
         let since = std::time::Instant::now();
         while fake.count() < 4 {

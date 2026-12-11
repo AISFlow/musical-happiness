@@ -168,21 +168,38 @@ impl App {
         }
     }
 
-    /// Records a write (`withdrawal` or not) whose body was refused before it could be
-    /// read, as a refused attempt like any other, and gives back `error` (or the
-    /// failure to record it).
-    pub async fn operator_opencode_body_refused(
+    /// Records a record-or-update whose body was refused before it could be read, as a
+    /// refused attempt like any other, and gives back `error` (or the failure to record
+    /// it).
+    pub async fn operator_set_opencode_body_refused(
         &self,
         ctx: &OperatorContext<'_>,
-        withdrawal: bool,
         org_id: &str,
         error: AppError,
     ) -> AppError {
-        let action = if withdrawal {
-            ACTION_WITHDRAW
-        } else {
-            ACTION_SET
-        };
+        self.opencode_body_refused(ctx, ACTION_SET, org_id, error)
+            .await
+    }
+
+    /// Records a withdrawal whose body was refused before it could be read, as
+    /// [`App::operator_set_opencode_body_refused`] records a record-or-update.
+    pub async fn operator_withdraw_opencode_body_refused(
+        &self,
+        ctx: &OperatorContext<'_>,
+        org_id: &str,
+        error: AppError,
+    ) -> AppError {
+        self.opencode_body_refused(ctx, ACTION_WITHDRAW, org_id, error)
+            .await
+    }
+
+    async fn opencode_body_refused(
+        &self,
+        ctx: &OperatorContext<'_>,
+        action: &'static str,
+        org_id: &str,
+        error: AppError,
+    ) -> AppError {
         let target = is_id(org_id).then_some(org_id);
         match self
             .record_opencode_audit(ctx, action, target, BODY_REFUSED_REASON, &error)

@@ -472,6 +472,7 @@ async fn destination_change_with_stored_key_refuses_keep() {
         provider: fvoci_model::AiProvider::OpenaiCompatible,
         base_url: Some("https://first.example.com/v1".to_owned()),
         model: "gpt-4o".to_owned(),
+        opencode_plan: None,
         api_key: ApiKeyChange::Set {
             sealed: "v1.sealed-first".to_owned(),
             hint: "…1111".to_owned(),
@@ -577,10 +578,13 @@ async fn approve(test: &TestStore, operator_id: &str, org_id: &str) {
         )
         .await
         .expect("approved");
-    assert!(matches!(
-        outcome,
-        fvoci_store::OpencodeApprovalOutcome::Updated(ref view) if view.allowed
-    ));
+    assert!(
+        matches!(
+            outcome,
+            fvoci_store::OpencodeApprovalOutcome::Updated(ref view) if view.allowed
+        ),
+        "{outcome:?}"
+    );
 }
 
 #[tokio::test]

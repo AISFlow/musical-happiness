@@ -474,12 +474,14 @@ fn org_ai_debug_omits_base_url_path_and_test_request_defers_provider_model_synta
         model: "gpt-4o".to_owned(),
         api_key: Some("sk-secret-key".to_owned()),
         clear_api_key: false,
+        opencode_plan: None,
     };
     let test_req = OrgAiTestRequest {
         provider: Some(AiProvider::Anthropic),
         base_url: Some("https://proxy.example.com/secret-path-token/v1".to_owned()),
         api_key: Some("sk-secret-key".to_owned()),
         model: Some("Qwen/Qwen2.5-72B-Instruct".to_owned()),
+        opencode_plan: None,
     };
     let shown = format!("{change:?} {test_req:?}");
     assert!(!shown.contains("secret-path-token"), "{shown}");
@@ -490,6 +492,7 @@ fn org_ai_debug_omits_base_url_path_and_test_request_defers_provider_model_synta
         base_url: None,
         api_key: None,
         model: Some("Qwen/Qwen2.5-72B-Instruct".to_owned()),
+        opencode_plan: None,
     }
     .validate()
     .expect("provider-specific model syntax is checked after effective_provider is resolved");
