@@ -10,7 +10,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use fvoci_model::{AI_MAX_BASE_URL_CHARS, AiTestOutcome};
+use fvoci_model::AiTestOutcome;
+use fvoci_model::ai::AI_MAX_BASE_URL_CHARS;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 

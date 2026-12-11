@@ -237,7 +237,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("WebhookTest", Members::AsWritten),
     ("OrgAiTestResult", Members::All),
     ("AiKeySource", Members::AsWritten),
-    ("AiProvider", Members::AsWritten),
     ("AiTestOutcome", Members::AsWritten),
     // Trip module & Google Maps proxy responses and requests.
     ("GeoKeySource", Members::AsWritten),

@@ -58,6 +58,15 @@ impl AppError {
         Self::new(ErrorKind::ChecksumMismatch, message)
     }
 
+    /// Sets `Retry-After` (rounded up to whole seconds, at least 1) on the response
+    /// header and problem body.
+    #[must_use]
+    pub fn with_retry_after(mut self, wait: std::time::Duration) -> Self {
+        let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+        self.more().retry_after = Some(seconds.max(1));
+        self
+    }
+
     /// A 429 error with `Retry-After` when concurrent large uploads hit the configured cap.
     pub fn uploads_busy(retry_after_seconds: u64) -> Self {
         let mut error = Self::new(

@@ -8,6 +8,8 @@ mod autofill_prompt;
 #[cfg(test)]
 mod client_tests;
 mod events;
+#[cfg(test)]
+mod guard_tests;
 mod limits;
 mod openai;
 mod prompt;

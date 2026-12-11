@@ -176,17 +176,10 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::PublicLinksOff
         | Reason::CopyOutDisabled
         | Reason::ConsentChanged => describe_organization(reason).unwrap_or_default(),
-        Reason::AiDisabled
-        | Reason::AiNotConfigured
-        | Reason::AiKeyUnreadable
-        | Reason::AiUnavailable
-        | Reason::AiRefused
-        | Reason::AiRateLimited
-        | Reason::AiUrlRefused => ai::describe_ai(reason).unwrap_or_default(),
-        // The rest are the reasons of uploads and archives, of the geo proxy, of the search
+        // The rest are the reasons of the AI assistant, uploads and archives, of the geo proxy, of the search
         // of bodies, of the limits of a wiki's tree and of a body edited together, which
         // the functions below name one by one: a reason that is none of theirs fails the tests.
-        _ => describe_the_rest(reason),
+        _ => ai::describe_ai(reason).unwrap_or_else(|| describe_the_rest(reason)),
     }
 }
 

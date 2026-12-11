@@ -58,12 +58,14 @@ async fn handle_get_org_ai(org: OrgAdmin) -> ApiResult {
 ///
 /// `enabled` turns the assistant on or off for every member; while it is off nothing of
 /// the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
-/// `gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`).
-/// `model` empty asks for the server's default (Anthropic only). `apiKey` stores a key of
-/// the organization's own, sealed with the server's key (409 `secret_key_required` without
-/// one) and never answered; left out, the stored key stays; `clearApiKey` true removes it,
-/// and the operator's default is used if there is one. What changed is written to the
-/// organization's audit log (`org_ai_updated`), by name, never the key.
+/// `gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`;
+/// non-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused
+/// with 400 `ai_url_refused`). `model` empty asks for the server's default (Anthropic
+/// only). `apiKey` stores a key of the organization's own, sealed with the server's key
+/// (409 `secret_key_required` without one) and never answered; left out, the stored key
+/// stays; `clearApiKey` true removes it, and the operator's default is used if there is
+/// one. What changed is written to the organization's audit log (`org_ai_updated`), by
+/// name, never the key.
 #[utoipa::path(
     put,
     path = "/org/{orgId}/ai",
@@ -86,11 +88,13 @@ async fn handle_put_org_ai(org: OrgAdmin, body: Bytes) -> ApiResult {
 
 /// Try a key of the AI assistant
 ///
-/// Asks the provider for the model with a key, which costs no tokens: `apiKey` to try
-/// one before it is stored, or, left out, the one a request would use now. `model`
-/// left out tries the organization's. `outcome` says how it went; the key is not in the
-/// answer. A try counts against the hourly limits of the assistant, as a request of the
-/// administrator in the organization (429 `ai_rate_limited`).
+/// Asks the provider for the model with a key, which costs no tokens for Anthropic:
+/// `provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if
+/// not a public HTTPS address), `apiKey` to try one before it is stored, or, left out,
+/// the one a request would use now. `model` left out tries the organization's. `outcome`
+/// says how it went; the key is not in the answer. A try counts against the hourly limits
+/// of the assistant, as a request of the administrator in the organization (429
+/// `ai_rate_limited`).
 #[utoipa::path(
     post,
     path = "/org/{orgId}/ai/test",

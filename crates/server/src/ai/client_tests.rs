@@ -1,27 +1,21 @@
 //! Provider-neutral contract tests running against both the native Anthropic client and
-//! the `OpenAI` Chat Completions client, plus SSRF / public-address guard tests for
-//! organization-supplied `openai_compatible` URLs.
+//! the `OpenAI` Chat Completions client over raw loopback TCP sockets (keeping HTTP
+//! framework types out of the logic layer).
 
-use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::Router;
-use axum::body::{Body, Bytes};
-use axum::extract::State;
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
-use axum::response::{IntoResponse, Response};
+use fvoci_model::AiTestOutcome;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use super::openai::{OpenAiCompatible, UrlRefusal};
 use super::prompt::Prompt;
 use super::stream::{CUT_SHORT, Failure, Piece, Target};
 use super::{Assistant, Finished};
 use crate::config::ai::{AiSettings, ApiKey};
-use crate::egress::{Addresses, CheckedResolver};
-use fvoci_model::AiTestOutcome;
+use crate::egress::Addresses;
 
 /// Wire dialect spoken by the mock server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,11 +67,14 @@ impl MockProvider {
             mode: Mutex::new(MockMode::Normal),
             seen: Mutex::new(Vec::new()),
         });
-        let router = Router::new()
-            .fallback(handle_mock)
-            .with_state(Arc::clone(&state));
+        let serving = Arc::clone(&state);
         let handle = tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let st = Arc::clone(&serving);
+                tokio::spawn(async move {
+                    serve_one(&mut socket, &st).await;
+                });
+            }
         });
         Self {
             url: format!("http://{addr}"),
@@ -103,81 +100,107 @@ impl MockProvider {
     }
 }
 
-fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned)
+fn find_header(head: &str, wanted: &str) -> Option<String> {
+    head.lines().skip(1).find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case(wanted)
+            .then(|| value.trim().to_owned())
+    })
 }
 
-async fn handle_mock(
-    State(state): State<Arc<MockState>>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    let body_at = loop {
+        let n = socket.read(&mut buf).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&raw[..body_at]).into_owned();
+    let content_len = find_header(&head, "content-length")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    while raw.len() < body_at + content_len {
+        let n = socket.read(&mut buf).await.ok()?;
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..n]);
+    }
+    Some((
+        head,
+        raw[body_at..raw.len().min(body_at + content_len)].to_vec(),
+    ))
+}
+
+async fn serve_one(socket: &mut tokio::net::TcpStream, state: &MockState) {
+    let Some((head, body)) = read_request(socket).await else {
+        return;
+    };
+    let mut first = head.lines().next().unwrap_or_default().split_whitespace();
+    let method = first.next().unwrap_or_default().to_owned();
+    let path = first.next().unwrap_or_default().to_owned();
     let parsed_body = serde_json::from_slice(&body).unwrap_or(Value::Null);
     state.seen.lock().expect("lock").push(Seen {
-        method: method.to_string(),
-        path: uri.path().to_owned(),
-        auth: header_str(&headers, "authorization"),
-        x_api_key: header_str(&headers, "x-api-key"),
+        method: method.clone(),
+        path,
+        auth: find_header(&head, "authorization"),
+        x_api_key: find_header(&head, "x-api-key"),
         body: parsed_body.clone(),
     });
 
     let mode = *state.mode.lock().expect("lock");
+    let response = build_http_response(state.dialect, &method, &parsed_body, mode);
+    let _ = socket.write_all(response.as_bytes()).await;
+    let _ = socket.flush().await;
+}
+
+fn build_http_response(dialect: Dialect, method: &str, body: &Value, mode: MockMode) -> String {
     if let MockMode::Status(status, retry_after) = mode {
-        let mut resp = (
-            StatusCode::from_u16(status).expect("status"),
-            axum::Json(json!({"error": {"message": "secret provider error details"}})),
-        )
-            .into_response();
-        if let Some(secs) = retry_after {
-            resp.headers_mut().insert(
-                "retry-after",
-                axum::http::HeaderValue::from_str(&secs.to_string()).expect("header"),
-            );
-        }
-        return resp;
+        let payload = r#"{"error":{"message":"secret provider error details"}}"#;
+        let retry = retry_after.map_or_else(String::new, |s| format!("retry-after: {s}\r\n"));
+        return format!(
+            "HTTP/1.1 {status} ERR\r\ncontent-type: application/json\r\n{retry}\
+             content-length: {}\r\nconnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
     }
     if mode == MockMode::Redirect {
-        return (
-            StatusCode::TEMPORARY_REDIRECT,
-            [("location", "http://127.0.0.1:1/secret")],
-        )
-            .into_response();
+        return "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://127.0.0.1:1/secret\r\n\
+                content-length: 0\r\nconnection: close\r\n\r\n"
+            .to_owned();
     }
-
-    // Key check endpoints
-    if state.dialect == Dialect::Anthropic && method == Method::GET {
-        return (StatusCode::OK, axum::Json(json!({"id": "claude-opus-5-5"}))).into_response();
+    if dialect == Dialect::Anthropic && method == "GET" {
+        let payload = r#"{"id":"claude-opus-5-5"}"#;
+        return format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
     }
-    if state.dialect == Dialect::OpenAi && parsed_body.get("stream") == Some(&Value::Bool(false)) {
-        return (
-            StatusCode::OK,
-            axum::Json(json!({
-                "id": "chatcmpl-check",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]
-            })),
-        )
-            .into_response();
+    if dialect == Dialect::OpenAi && body.get("stream") == Some(&Value::Bool(false)) {
+        let payload = r#"{"id":"chatcmpl-check","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#;
+        return format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
     }
-
-    let chunks = match state.dialect {
+    let chunks = match dialect {
         Dialect::Anthropic => anthropic_chunks(mode),
         Dialect::OpenAi => openai_chunks(mode),
     };
-    let stream = futures_util::stream::iter(
-        chunks
-            .into_iter()
-            .map(|c| Ok::<_, std::convert::Infallible>(Bytes::from(c))),
-    );
-    (
-        [("content-type", "text/event-stream")],
-        Body::from_stream(stream),
+    let sse_body = chunks.concat();
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+         connection: close\r\n\r\n{sse_body}"
     )
-        .into_response()
 }
 
 fn anthropic_chunks(mode: MockMode) -> Vec<String> {
@@ -265,11 +288,11 @@ fn openai_chunks(mode: MockMode) -> Vec<String> {
     }
 }
 
-fn test_key() -> ApiKey {
+pub(super) fn test_key() -> ApiKey {
     ApiKey::new("sk-test-key-0123456789abcdef").expect("key")
 }
 
-fn test_prompt() -> Prompt {
+pub(super) fn test_prompt() -> Prompt {
     Prompt {
         system: "Be concise.".to_owned(),
         user: "Greet me.".to_owned(),
@@ -437,7 +460,6 @@ async fn assert_status_and_check_mapping(
     );
 }
 
-/// Runs the full provider-neutral contract against one wire client and its mock server.
 async fn run_neutral_contract(dialect: Dialect) {
     let mock = MockProvider::start(dialect).await;
     let service = AiSettings {
@@ -471,128 +493,4 @@ async fn anthropic_client_satisfies_provider_neutral_contract() {
 #[tokio::test]
 async fn openai_compatible_client_satisfies_provider_neutral_contract() {
     run_neutral_contract(Dialect::OpenAi).await;
-}
-
-fn public_client_with(resolver: CheckedResolver) -> OpenAiCompatible {
-    OpenAiCompatible::with_resolver(
-        resolver,
-        Addresses::PublicOnly,
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-    )
-    .expect("client")
-}
-
-#[tokio::test]
-async fn public_address_guard_refuses_non_https_credentials_opencode_and_private_ranges() {
-    let client = public_client_with(CheckedResolver::new(Addresses::PublicOnly));
-
-    assert_eq!(
-        client.check_org_base_url("http://api.example.com/v1").await,
-        Err(UrlRefusal::NotHttps)
-    );
-    assert_eq!(
-        client
-            .check_org_base_url("https://user:pass@api.example.com/v1")
-            .await,
-        Err(UrlRefusal::Credentials)
-    );
-    assert_eq!(
-        client
-            .check_org_base_url("https://api.example.com/v1#frag")
-            .await,
-        Err(UrlRefusal::InvalidUrl)
-    );
-    assert_eq!(
-        client
-            .check_org_base_url("https://api.example.com/v1?a=1")
-            .await,
-        Err(UrlRefusal::InvalidUrl)
-    );
-    for opencode in [
-        "https://opencode.ai/inference/openai/v1",
-        "https://sub.opencode.ai/v1",
-    ] {
-        assert_eq!(
-            client.check_org_base_url(opencode).await,
-            Err(UrlRefusal::OpencodeHost),
-            "{opencode}"
-        );
-    }
-
-    for private_literal in [
-        "https://127.0.0.1/v1",
-        "https://127.0.0.1:8080/v1",
-        "https://10.0.0.1/v1",
-        "https://172.16.0.1/v1",
-        "https://192.168.1.1/v1",
-        "https://169.254.169.254/v1",
-        "https://100.64.0.1/v1",
-        "https://224.0.0.1/v1",
-        "https://[::1]/v1",
-        "https://[fc00::1]/v1",
-        "https://[fd12:3456::1]/v1",
-        "https://[fe80::1]/v1",
-        "https://[ff02::1]/v1",
-        "https://[::ffff:127.0.0.1]/v1",
-        "https://[::ffff:10.0.0.1]/v1",
-        "https://[::ffff:169.254.169.254]/v1",
-    ] {
-        assert_eq!(
-            client.check_org_base_url(private_literal).await,
-            Err(UrlRefusal::NotPublic),
-            "{private_literal}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn public_address_guard_refuses_dns_names_resolving_to_private_addresses() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    let guarded = public_client_with(CheckedResolver::answering(Addresses::PublicOnly, |_| {
-        vec!["127.0.0.1".parse::<IpAddr>().expect("ip")]
-    }));
-
-    let url = format!("https://sneaky.example.test:{port}/v1");
-    assert_eq!(
-        guarded.check_org_base_url(&url).await,
-        Err(UrlRefusal::NotPublic)
-    );
-    assert_eq!(
-        guarded
-            .ask(&url, &test_key(), "gpt-4o", &test_prompt(), 64)
-            .await
-            .expect_err("connect-time DNS check refuses loopback"),
-        Failure::Unreachable
-    );
-    assert_eq!(
-        guarded.check(&url, &test_key(), "gpt-4o").await,
-        AiTestOutcome::Unreachable
-    );
-
-    let mixed = public_client_with(CheckedResolver::answering(Addresses::PublicOnly, |_| {
-        vec![
-            "93.184.216.34".parse::<IpAddr>().expect("public"),
-            "10.0.0.5".parse::<IpAddr>().expect("private"),
-        ]
-    }));
-    assert_eq!(
-        mixed
-            .check_org_base_url("https://mixed.example.test/v1")
-            .await,
-        Err(UrlRefusal::NotPublic)
-    );
-
-    let public_client =
-        public_client_with(CheckedResolver::answering(Addresses::PublicOnly, |_| {
-            vec!["93.184.216.34".parse::<IpAddr>().expect("public")]
-        }));
-    assert_eq!(
-        public_client
-            .check_org_base_url("https://llm.example.test/v1/")
-            .await,
-        Ok("https://llm.example.test/v1".to_owned())
-    );
 }

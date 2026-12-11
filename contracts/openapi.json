@@ -33329,7 +33329,7 @@
         ]
       },
       "put": {
-        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `provider` selects `anthropic`, `openai`,\n`gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`).\n`model` empty asks for the server's default (Anthropic only). `apiKey` stores a key of\nthe organization's own, sealed with the server's key (409 `secret_key_required` without\none) and never answered; left out, the stored key stays; `clearApiKey` true removes it,\nand the operator's default is used if there is one. What changed is written to the\norganization's audit log (`org_ai_updated`), by name, never the key.",
+        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `provider` selects `anthropic`, `openai`,\n`gemini`, `openrouter`, or `openai_compatible` (which requires a public HTTPS `baseUrl`;\nnon-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused\nwith 400 `ai_url_refused`). `model` empty asks for the server's default (Anthropic\nonly). `apiKey` stores a key of the organization's own, sealed with the server's key\n(409 `secret_key_required` without one) and never answered; left out, the stored key\nstays; `clearApiKey` true removes it, and the operator's default is used if there is\none. What changed is written to the organization's audit log (`org_ai_updated`), by\nname, never the key.",
         "operationId": "putOrgAiSettings",
         "parameters": [
           {
@@ -33382,7 +33382,7 @@
     },
     "/api/v1/org/{orgId}/ai/test": {
       "post": {
-        "description": "Asks the provider for the model with a key, which costs no tokens: `apiKey` to try\none before it is stored, or, left out, the one a request would use now. `model`\nleft out tries the organization's. `outcome` says how it went; the key is not in the\nanswer. A try counts against the hourly limits of the assistant, as a request of the\nadministrator in the organization (429 `ai_rate_limited`).",
+        "description": "Asks the provider for the model with a key, which costs no tokens for Anthropic:\n`provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if\nnot a public HTTPS address), `apiKey` to try one before it is stored, or, left out,\nthe one a request would use now. `model` left out tries the organization's. `outcome`\nsays how it went; the key is not in the answer. A try counts against the hourly limits\nof the assistant, as a request of the administrator in the organization (429\n`ai_rate_limited`).",
         "operationId": "testOrgAi",
         "parameters": [
           {

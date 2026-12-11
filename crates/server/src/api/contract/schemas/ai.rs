@@ -4,6 +4,7 @@ use super::Members;
 
 /// Schemas for the organization AI assistant, workspace Q&A, and board property autofill.
 pub(super) const AI: &[(&str, Members)] = &[
+    ("AiProvider", Members::AsWritten),
     ("AiStatus", Members::All),
     ("AiAssistResult", Members::All),
     ("AiUsage", Members::All),

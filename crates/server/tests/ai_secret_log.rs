@@ -526,19 +526,25 @@ async fn openai_compatible_keys_and_url_credentials_are_not_logged() {
     fake.stop();
 
     let log = captured.text();
-    assert!(log.contains("has_ai_api_key: true"), "log captured: {log}");
-    for secret in [
-        OPENAI_OPERATOR_KEY,
-        OPENAI_ORG_KEY,
-        url_secret,
-        &key_text,
-        "fedcba9876543210",
+    assert!(log.contains("has_ai_api_key: true"), "log captured");
+    for (label, secret) in [
+        ("openai_operator_key", OPENAI_OPERATOR_KEY),
+        ("openai_org_key", OPENAI_ORG_KEY),
+        ("url_secret", url_secret),
+        ("server_secret_key", key_text.as_str()),
+        ("org_key_middle", "fedcba9876543210"),
     ] {
-        assert!(!log.contains(secret), "{secret} must not appear in logs");
+        let secret_len = secret.len();
+        let leaked_in_log = log.contains(secret);
+        assert!(
+            !leaked_in_log,
+            "{label} (len={secret_len}) must not appear in logs"
+        );
         for (status, body) in &session.answers {
+            let leaked_in_response = body.contains(secret);
             assert!(
-                !body.contains(secret),
-                "{secret} in response {status}: {body}"
+                !leaked_in_response,
+                "{label} (len={secret_len}) must not appear in response (status={status})"
             );
         }
     }
