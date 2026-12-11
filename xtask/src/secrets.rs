@@ -146,9 +146,7 @@ fn read_text(path: &Path) -> Result<Option<String>> {
     }
     let mut bytes = Vec::new();
     let mut file = File::open(path)?;
-    file.by_ref()
-        .take(SNIFF_BYTES)
-        .read_to_end(&mut bytes)?;
+    file.by_ref().take(SNIFF_BYTES).read_to_end(&mut bytes)?;
     if bytes.contains(&0) {
         return Ok(None);
     }
@@ -176,7 +174,10 @@ fn tests_start(file: &str, text: &str) -> Option<usize> {
     if of_tests {
         return Some(0);
     }
-    if Path::new(file).extension().is_none_or(|extension| extension != "rs") {
+    if Path::new(file)
+        .extension()
+        .is_none_or(|extension| extension != "rs")
+    {
         return None;
     }
     text.match_indices("#[cfg(test)]")

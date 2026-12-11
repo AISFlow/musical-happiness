@@ -25,7 +25,8 @@ pub(super) const SERVER_TOKENS: [(&str, usize, &str); 3] = [
 ];
 
 /// Tokens of the services the server or its developers hold keys of.
-const SERVICE_TOKENS: [(&str, usize, &str); 4] = [
+const SERVICE_TOKENS: [(&str, usize, &str); 5] = [
+    ("AIza", 35, "Google API key"),
     ("sk-ant-", 40, "Anthropic API key"),
     ("sk-proj-", 40, "OpenAI API key"),
     ("ghp_", 36, "GitHub token"),

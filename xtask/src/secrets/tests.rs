@@ -146,6 +146,7 @@ fn bearer_tokens_the_embedding_key_and_the_servers_tokens_are_refused() {
             synthetic(43, 13)
         ),
         format!("secret: {}{}", joined(&["wh", "sec_"]), synthetic(32, 14)),
+        format!("maps = \"{}{}\"", joined(&["AI", "za"]), synthetic(35, 18)),
     ]
     .join("\n");
     assert_places(
@@ -157,6 +158,7 @@ fn bearer_tokens_the_embedding_key_and_the_servers_tokens_are_refused() {
             ("deploy/lane.env.sh:4", "fvoci_pat_"),
             ("deploy/lane.env.sh:5", "fvoci_dav_"),
             ("deploy/lane.env.sh:6", rules::WEBHOOK_SECRET),
+            ("deploy/lane.env.sh:7", "Google API key"),
         ],
     );
     let references = "Authorization: Bearer ${EMBED_API_KEY}\n\
