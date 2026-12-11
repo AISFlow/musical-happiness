@@ -21,6 +21,7 @@
   import { onDestroy } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { createId } from '$lib/logic/wire-blocks.ts';
   import {
     AI_MAX_PROMPT_CHARS,
     type AiAction,
@@ -140,7 +141,8 @@
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
   let asking = $state.raw<AbortController>();
   let askGeneration = 0;
-  const conversationId = crypto.randomUUID();
+  // `createId` needs only `getRandomValues`: plain HTTP has no `crypto.randomUUID`.
+  const conversationId = createId('none');
 
   function stop(): void {
     asking?.abort();

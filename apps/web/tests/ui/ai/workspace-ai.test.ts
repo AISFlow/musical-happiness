@@ -68,7 +68,37 @@ function renderDialog(workspace: Workspace) {
   });
 }
 
+/** Runs `body` where `crypto.randomUUID` is missing, as on plain HTTP. */
+async function withoutRandomUuid(body: () => Promise<void>): Promise<void> {
+  const own = Object.getOwnPropertyDescriptor(crypto, 'randomUUID');
+  Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+  try {
+    await body();
+  } finally {
+    if (own) Object.defineProperty(crypto, 'randomUUID', own);
+    else Reflect.deleteProperty(crypto, 'randomUUID');
+  }
+}
+
 describe('WorkspaceAiDialog', () => {
+  it('asks over plain HTTP, where crypto.randomUUID is missing', async () => {
+    const askSpy = vi.fn(
+      (_wsId: string, _input: WorkspaceAiAskInput) =>
+        new Promise<WorkspaceAiAskResult>(() => undefined),
+    );
+    const { workspace } = makeWorkspace(true, askSpy);
+    await withoutRandomUuid(async () => {
+      renderDialog(workspace);
+      const field = await screen.findByTestId('workspace-ai-input');
+      await fireEvent.input(field, { target: { value: '배포 일정' } });
+      await fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => {
+        expect(askSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(askSpy.mock.calls[0]?.[1].conversationId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    });
+  });
+
   it('asks once while an ask is under way, however often Enter is pressed', async () => {
     const askSpy = vi.fn(
       (_wsId: string, _input: WorkspaceAiAskInput) =>

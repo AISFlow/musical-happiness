@@ -65,6 +65,22 @@ describe('the AI assistant of a card or a page', () => {
     expect(screen.queryByTestId('ai-assist')).toBeNull();
   });
 
+  it('asks over plain HTTP, where crypto.randomUUID is missing', async () => {
+    const own = Object.getOwnPropertyDescriptor(crypto, 'randomUUID');
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const assistant = assistantOf(true);
+      render(AiAssist, { props: { assistant, workspaceId: 'w1', target: TARGET, canEdit: false } });
+      await open();
+      await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
+      await screen.findByTestId('ai-assist-copy');
+      expect(assistant.asks[0]?.conversationId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    } finally {
+      if (own) Object.defineProperty(crypto, 'randomUUID', own);
+      else Reflect.deleteProperty(crypto, 'randomUUID');
+    }
+  });
+
   it('lets one who may only read summarize and copy, and nothing else', async () => {
     const assistant = assistantOf(true);
     const insert = vi.fn(() => Promise.resolve(true));
