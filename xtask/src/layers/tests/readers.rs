@@ -88,6 +88,7 @@ fn a_second_file_of_confine_that_reads_a_file_is_found() {
         "analyzer",
         "pdf-text",
         "anki-collection",
+        "ocr-lane",
     ] {
         write(&root, &format!("crates/{member}/src/lib.rs"), "");
     }
