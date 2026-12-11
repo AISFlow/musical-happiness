@@ -68,7 +68,7 @@ impl App {
     /// Returns the store's error.
     pub async fn org_ai_settings(&self, org_id: &str) -> Result<OrgAiSettingsView, AppError> {
         let stored = self.store().org_ai_settings().await?;
-        let opencode = self.opencode_eligibility(org_id).await?;
+        let opencode = self.opencode_eligibility().await?;
         Ok(self.view_of(org_id, &stored, opencode))
     }
 
@@ -86,7 +86,7 @@ impl App {
         change: &OrgAiSettingsChange,
     ) -> Result<OrgAiSettingsView, AppError> {
         change.validate()?;
-        let opencode = self.opencode_eligibility(org_id).await?;
+        let opencode = self.opencode_eligibility().await?;
         if change.provider.is_opencode() && !opencode.allowed {
             return Err(ai_provider_not_allowed());
         }
@@ -322,7 +322,7 @@ impl App {
         request.validate()?;
         let stored = self.store().org_ai_settings().await?;
         let requested_provider = request.provider.unwrap_or(stored.provider);
-        if requested_provider.is_opencode() && !self.opencode_eligibility(org_id).await?.allowed {
+        if requested_provider.is_opencode() && !self.opencode_eligibility().await?.allowed {
             return Err(ai_provider_not_allowed());
         }
         let normalized_url = self

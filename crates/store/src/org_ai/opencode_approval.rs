@@ -1,7 +1,9 @@
 //! Operator-managed `OpenCode` written approvals (`org_opencode_approvals`):
 //! - Organization administrators may read their own organization's row through `org_wall`.
 //! - Only the operator's system path writes or deletes approvals (enforced by trigger).
-//! - The instance's own organization needs no written approval (`is_instance_org = true`).
+//! - The instance's own organization needs no written approval (`is_instance_org = true`):
+//!   the one `instance.own_org_id` pins, the first shared organization made; once it is
+//!   erased no other takes its place.
 //! - Withdrawing an approval disables `OpenCode` and removes its sealed API key in the
 //!   same transaction, and records `operator_audit_log`.
 
@@ -61,13 +63,9 @@ async fn read_approval_for_org(
     Ok(Some(read_record_from_row(&row, 0)?))
 }
 
-async fn current_instance_org_id(scope: &mut Scope<'_>) -> Result<Option<String>, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT id FROM organizations \
-         WHERE is_system = false AND deleted_at IS NULL AND kind = ",
-    );
-    sql.bind(OrgKind::Shared.as_str())
-        .push(" ORDER BY created_at, id LIMIT 1");
+/// The organization `instance.own_org_id` pins, if it is still there.
+async fn instance_own_org_id(scope: &mut Scope<'_>) -> Result<Option<String>, StoreError> {
+    let sql = scope.sql("SELECT own_org_id FROM instance WHERE id = 1 AND own_org_id IS NOT NULL");
     scope.first(sql).await
 }
 
@@ -97,6 +95,22 @@ impl Store {
         self.with_conn(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             read_approval_for_org(scope, &org_id).await
+        })
+        .await
+    }
+
+    /// Whether the handle's organization is the instance's own, which needs no written
+    /// approval for `OpenCode`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if the query fails.
+    pub async fn is_instance_own_organization(&self) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT 1 FROM instance WHERE id = 1 AND own_org_id = ");
+            sql.bind(scope.org()?);
+            Ok(scope.fetch_optional(sql).await?.is_some())
         })
         .await
     }
@@ -142,7 +156,7 @@ impl Store {
                 };
                 let id = row.id(0)?;
                 let name = row.text(1)?;
-                let is_instance_org = current_instance_org_id(scope).await?.as_deref() == Some(&id);
+                let is_instance_org = instance_own_org_id(scope).await?.as_deref() == Some(&id);
                 if is_instance_org {
                     return Ok(Some(OperatorOpencodeApproval {
                         org_id: id,
@@ -198,7 +212,7 @@ impl Store {
                 };
                 let id = org_row.id(0)?;
                 let name = org_row.text(1)?;
-                if current_instance_org_id(scope).await?.as_deref() == Some(&id) {
+                if instance_own_org_id(scope).await?.as_deref() == Some(&id) {
                     return Ok(OpencodeApprovalOutcome::IsInstanceOrg);
                 }
                 if let Some(actor_id) = recorded_by.filter(|u| !u.is_empty()) {
@@ -284,7 +298,7 @@ impl Store {
                 };
                 let id = org_row.id(0)?;
                 let name = org_row.text(1)?;
-                if current_instance_org_id(scope).await?.as_deref() == Some(&id) {
+                if instance_own_org_id(scope).await?.as_deref() == Some(&id) {
                     return Ok(OpencodeApprovalOutcome::IsInstanceOrg);
                 }
                 let before = read_approval_for_org(scope, &id).await?;

@@ -455,12 +455,16 @@ CREATE TABLE instance (
     entitlements_mode_changed_at timestamptz,
     signup_valve text NOT NULL DEFAULT 'open',
     signup_valve_updated_at timestamptz,
+    own_org_id uuid,
+    own_org_pinned_at timestamptz,
     CONSTRAINT instance_pkey PRIMARY KEY (id),
     CONSTRAINT instance_id_check CHECK (id = 1),
     CONSTRAINT instance_entitlements_mode_check
         CHECK (entitlements_mode IS NULL OR entitlements_mode IN ('off', 'on')),
     CONSTRAINT instance_signup_valve_check
-        CHECK (signup_valve IN ('open', 'edu_and_invite', 'waitlist'))
+        CHECK (signup_valve IN ('open', 'edu_and_invite', 'waitlist')),
+    CONSTRAINT instance_own_org_pinned_check
+        CHECK (own_org_id IS NULL OR own_org_pinned_at IS NOT NULL)
 );
 
 CREATE TABLE users (
@@ -585,6 +589,29 @@ ALTER TABLE organizations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON organizations USING (
     id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The instance's own organization: the first shared one, pinned when it is made. Once it
+-- is gone the pin is empty and stays so; no later organization inherits what only the
+-- instance's own may do.
+ALTER TABLE instance ADD CONSTRAINT instance_own_org_id_fkey
+    FOREIGN KEY (own_org_id) REFERENCES organizations (id) ON DELETE SET NULL;
+CREATE INDEX instance_own_org_id_idx ON instance (own_org_id) WHERE own_org_id IS NOT NULL;
+
+CREATE FUNCTION instance_pins_its_own_organization() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    UPDATE instance SET own_org_id = NEW.id, own_org_pinned_at = now()
+    WHERE id = 1 AND own_org_pinned_at IS NULL;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION instance_pins_its_own_organization() FROM PUBLIC;
+
+CREATE TRIGGER organizations_pin_the_instance_organization AFTER INSERT ON organizations
+    FOR EACH ROW
+    WHEN (new.kind = 'shared' AND NOT new.is_system)
+    EXECUTE FUNCTION instance_pins_its_own_organization();
 
 CREATE TABLE workspaces (
     id uuid NOT NULL,
@@ -2306,8 +2333,6 @@ CREATE FUNCTION org_ai_settings_opencode_allowed() RETURNS trigger
     AS $$
 DECLARE
     today_utc date := (now() AT TIME ZONE 'UTC')::date;
-    prev_system text;
-    instance_org_id uuid;
 BEGIN
     IF NEW.provider <> 'opencode' THEN
         RETURN NEW;
@@ -2330,17 +2355,7 @@ BEGIN
     ) THEN
         RETURN NEW;
     END IF;
-    prev_system := current_setting('fvoci.system', true);
-    PERFORM set_config('fvoci.system', 'on', true);
-    SELECT o.id INTO instance_org_id
-    FROM organizations AS o
-    WHERE o.is_system = false
-      AND o.kind = 'shared'
-      AND o.deleted_at IS NULL
-    ORDER BY o.created_at, o.id
-    LIMIT 1;
-    PERFORM set_config('fvoci.system', COALESCE(prev_system, ''), true);
-    IF instance_org_id IS NOT NULL AND instance_org_id = NEW.org_id THEN
+    IF EXISTS (SELECT 1 FROM instance WHERE id = 1 AND own_org_id = NEW.org_id) THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION 'opencode requires the instance organization or an active written approval'

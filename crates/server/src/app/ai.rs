@@ -198,13 +198,11 @@ impl App {
             .give_back(user_id, org_id, taken);
     }
 
-    /// Returns `OpenCode` eligibility for `org_id`: allowed for the instance organization
-    /// (with `approval = None`) or when an active written approval holds today.
-    pub(super) async fn opencode_eligibility(
-        &self,
-        org_id: &str,
-    ) -> Result<OpencodeEligibility, AppError> {
-        if self.store().instance_organization().await?.as_deref() == Some(org_id) {
+    /// Returns `OpenCode` eligibility for the handle's organization: allowed for the
+    /// instance's own organization (with `approval = None`) or when an active written
+    /// approval holds today.
+    pub(super) async fn opencode_eligibility(&self) -> Result<OpencodeEligibility, AppError> {
+        if self.store().is_instance_own_organization().await? {
             return Ok(OpencodeEligibility {
                 allowed: true,
                 approval: None,
@@ -236,7 +234,7 @@ impl App {
         match self.effective_key(&org_id, &stored) {
             Effective::Org(key) => {
                 if stored.provider.is_opencode() {
-                    if !self.opencode_eligibility(&org_id).await?.allowed {
+                    if !self.opencode_eligibility().await?.allowed {
                         return Err(ai_provider_not_allowed());
                     }
                     if !self.store().is_org_member(user_id).await? {

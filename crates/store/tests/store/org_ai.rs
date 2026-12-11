@@ -609,3 +609,55 @@ async fn erasing_an_approved_organization_erases_its_approval() {
         .expect("the rival is there");
     assert!(kept.allowed && kept.approval.is_some(), "{kept:?}");
 }
+
+#[tokio::test]
+async fn the_instance_exemption_is_not_passed_on_when_its_organization_is_erased() {
+    use fvoci_model::ai::OpencodePlan;
+
+    let test = common::setup().await;
+    let instance_admin = member(&test, "inst_admin", OrgRole::Admin).await;
+    let (next_id, next, next_admin) = customer(&test, "Next Co", "next_admin").await;
+    assert!(test.is_instance_own_organization().await.expect("read"));
+    assert!(!next.is_instance_own_organization().await.expect("read"));
+
+    let erased = test
+        .delete_organization_immediately(&instance_admin, test.now_millis())
+        .await
+        .expect("the instance's organization is erased");
+    assert!(matches!(erased, fvoci_store::OrgErasureOutcome::Erased(_)));
+    // The oldest live shared organization is now the next one: it inherits nothing.
+    assert_eq!(
+        test.instance_organization().await.expect("read").as_deref(),
+        Some(next_id.as_str())
+    );
+    assert!(!next.is_instance_own_organization().await.expect("read"));
+    let view = test
+        .operator_opencode_approval(&next_id)
+        .await
+        .expect("read")
+        .expect("a live shared organization");
+    assert!(!view.is_instance_org && !view.allowed, "{view:?}");
+    assert!(
+        next.put_org_ai_settings(
+            &opencode_change(OpencodePlan::Go, "glm-5", Some("v1.sealed-next")),
+            &next_admin
+        )
+        .await
+        .is_err(),
+        "the organization after the instance's may not use OpenCode"
+    );
+    // The schema draws the same line for a write that goes past the store.
+    next.put_org_ai_settings(&with_key("v1.sealed-anthropic"), &next_admin)
+        .await
+        .expect("saved")
+        .into_saved()
+        .expect("anthropic is anyone's");
+    assert!(
+        next.execute_unchecked(
+            "UPDATE org_ai_settings SET provider = 'opencode', opencode_plan = 'go'"
+        )
+        .await
+        .is_err(),
+        "the trigger refuses the organization after the instance's"
+    );
+}
