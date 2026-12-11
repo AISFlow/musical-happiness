@@ -31,20 +31,25 @@ pub(crate) struct Held {
 pub(crate) fn subtree_sql(scope: &mut Scope<'_>, root_ids: &[&str], then: &'static str) -> Sql {
     let mut sql = scope.sql(
         "WITH RECURSIVE tree AS (\
-           SELECT id, parent_id, kind, blob_id, size FROM dav_nodes WHERE id IN (",
+           SELECT org_id, id, parent_id, kind, blob_id, size FROM dav_nodes WHERE id IN (",
     );
-    sql.bind_list(root_ids.iter().map(|id| Id(id)))
-        .push(
-            ") UNION ALL \
-             SELECT c.id, c.parent_id, c.kind, c.blob_id, c.size \
-             FROM dav_nodes AS c JOIN tree AS t ON c.parent_id = t.id\
+    sql.bind_list(root_ids.iter().map(|id| Id(id)));
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(") AND org_id = ", org);
+    } else {
+        sql.push(")");
+    }
+    sql.push(
+        " UNION ALL \
+             SELECT c.org_id, c.id, c.parent_id, c.kind, c.blob_id, c.size \
+             FROM dav_nodes AS c JOIN tree AS t ON c.org_id = t.org_id AND c.parent_id = t.id\
            ) CYCLE id SET in_cycle USING walked ",
-        )
-        .push(then);
+    )
+    .push(then);
     sql
 }
 
-/// A statement over `tree (id, parent_id, kind, blob_id, size)` containing only live
+/// A statement over `tree (org_id, id, parent_id, kind, blob_id, size)` containing only live
 /// (`deleted_at IS NULL`) nodes at and below `root_ids`.
 pub(crate) fn live_subtree_sql(
     scope: &mut Scope<'_>,
@@ -53,18 +58,23 @@ pub(crate) fn live_subtree_sql(
 ) -> Sql {
     let mut sql = scope.sql(
         "WITH RECURSIVE tree AS (\
-           SELECT id, parent_id, kind, blob_id, size FROM dav_nodes \
+           SELECT org_id, id, parent_id, kind, blob_id, size FROM dav_nodes \
            WHERE deleted_at IS NULL AND id IN (",
     );
-    sql.bind_list(root_ids.iter().map(|id| Id(id)))
-        .push(
-            ") UNION ALL \
-             SELECT c.id, c.parent_id, c.kind, c.blob_id, c.size \
-             FROM dav_nodes AS c JOIN tree AS t ON c.parent_id = t.id \
+    sql.bind_list(root_ids.iter().map(|id| Id(id)));
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(") AND org_id = ", org);
+    } else {
+        sql.push(")");
+    }
+    sql.push(
+        " UNION ALL \
+             SELECT c.org_id, c.id, c.parent_id, c.kind, c.blob_id, c.size \
+             FROM dav_nodes AS c JOIN tree AS t ON c.org_id = t.org_id AND c.parent_id = t.id \
              WHERE c.deleted_at IS NULL\
            ) CYCLE id SET in_cycle USING walked ",
-        )
-        .push(then);
+    )
+    .push(then);
     sql
 }
 
@@ -81,12 +91,16 @@ async fn roots_of_in_tx(
     node_ids: &[&str],
     nodes: TreeNodes,
 ) -> Result<Vec<String>, StoreError> {
+    let org = scope.org()?;
     let mut sql = scope.sql(
         "SELECT n.id, r.id FROM dav_nodes AS n JOIN dav_nodes AS r \
          ON r.org_id = n.org_id AND r.parent_id IS NULL AND r.root_kind = n.root_kind \
-         AND (r.owner_id = n.owner_id OR r.workspace_id = n.workspace_id) WHERE n.id IN (",
+         AND (r.owner_id = n.owner_id OR r.workspace_id = n.workspace_id) WHERE n.org_id = ",
     );
-    sql.bind_list(node_ids.iter().map(|id| Id(id))).push(")");
+    sql.bind(org)
+        .push(" AND n.id IN (")
+        .bind_list(node_ids.iter().map(|id| Id(id)))
+        .push(")");
     if nodes == TreeNodes::LiveOnly {
         sql.push(" AND n.deleted_at IS NULL");
     }
@@ -126,8 +140,15 @@ async fn lock_trees_filtered_in_tx(
     nodes: TreeNodes,
 ) -> Result<Vec<DavNode>, StoreError> {
     let roots = roots_of_in_tx(scope, node_ids, nodes).await?;
-    let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id IN ("]);
-    sql.bind_list(roots.iter().map(|id| Id(id)))
+    let org = scope.org()?;
+    let mut sql = scope.sql([
+        "SELECT ",
+        DAV_NODE_COLUMNS,
+        " FROM dav_nodes WHERE org_id = ",
+    ]);
+    sql.bind(org.clone())
+        .push(" AND id IN (")
+        .bind_list(roots.iter().map(|id| Id(id)))
         .push(") ORDER BY id")
         .push_lock(scope.rows_lock(
             LockRank::DavTree,
@@ -143,9 +164,11 @@ async fn lock_trees_filtered_in_tx(
         .filter_map(|root| root.workspace_id.as_deref())
         .collect();
     if !workspaces.is_empty() {
-        let mut sql =
-            scope.sql("SELECT 1 FROM workspaces WHERE deleted_at IS NOT NULL AND id IN (");
-        sql.bind_list(workspaces.iter().map(|id| Id(id))).push(")");
+        let mut sql = scope.sql("SELECT 1 FROM workspaces WHERE org_id = ");
+        sql.bind(org)
+            .push(" AND deleted_at IS NOT NULL AND id IN (")
+            .bind_list(workspaces.iter().map(|id| Id(id)))
+            .push(")");
         if scope.exists(sql).await? {
             return Err(StoreError::not_found("workspace"));
         }
@@ -226,7 +249,8 @@ pub(crate) async fn soft_delete_subtree_in_tx(
     let del_locks = live_subtree_sql(
         scope,
         &[root_id],
-        "DELETE FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle)",
+        "DELETE FROM dav_locks WHERE (org_id, node_id) IN \
+         (SELECT org_id, id FROM tree WHERE NOT in_cycle)",
     );
     scope.execute(del_locks).await?;
     let now = scope.now_millis();
@@ -235,7 +259,7 @@ pub(crate) async fn soft_delete_subtree_in_tx(
     upd.bind(Time(now))
         .push_bind(", deleted_by = ", OptId(deleted_by))
         .push_bind(", deletion_id = ", Id(&deletion_id))
-        .push(" WHERE deleted_at IS NULL AND id IN (SELECT id FROM tree WHERE NOT in_cycle)");
+        .push(" WHERE deleted_at IS NULL AND (org_id, id) IN (SELECT org_id, id FROM tree WHERE NOT in_cycle)");
     let deleted_nodes = scope.execute(upd).await?;
     if deleted_nodes == 0 {
         return Err(StoreError::not_found("dav_node"));
@@ -262,7 +286,8 @@ pub(crate) async fn lock_blobs_of_trees_in_tx(
         scope,
         root_ids,
         "SELECT b.blob_id, b.org_id, b.ref_count, b.size FROM blobs AS b \
-         WHERE b.blob_id IN (SELECT blob_id FROM tree WHERE NOT in_cycle) ORDER BY b.blob_id",
+         WHERE (b.org_id, b.blob_id) IN (SELECT org_id, blob_id FROM tree WHERE NOT in_cycle) \
+         ORDER BY b.blob_id",
     );
     sql.push_lock(scope.rows_lock(
         LockRank::Blob,
@@ -290,7 +315,8 @@ pub(crate) async fn lock_blobs_for_copy_in_tx(
         scope,
         &[source_id],
         "SELECT b.blob_id, b.org_id, b.ref_count, b.size FROM blobs AS b \
-         WHERE b.blob_id IN (SELECT blob_id FROM tree WHERE NOT in_cycle) ORDER BY b.blob_id",
+         WHERE (b.org_id, b.blob_id) IN (SELECT org_id, blob_id FROM tree WHERE NOT in_cycle) \
+         ORDER BY b.blob_id",
     );
     sql.push_lock(scope.rows_lock(
         LockRank::Blob,
@@ -326,11 +352,13 @@ pub(crate) async fn is_within_in_tx(
     node_id: &str,
     ancestor_id: &str,
 ) -> Result<bool, StoreError> {
-    let mut sql =
-        scope.sql("WITH RECURSIVE up AS (SELECT id, parent_id FROM dav_nodes WHERE id = ");
-    sql.bind(Id(node_id))
+    let mut sql = scope
+        .sql("WITH RECURSIVE up AS (SELECT org_id, id, parent_id FROM dav_nodes WHERE org_id = ");
+    sql.bind(scope.org()?)
+        .push_bind(" AND id = ", Id(node_id))
         .push(
-            " UNION ALL SELECT p.id, p.parent_id FROM dav_nodes AS p JOIN up ON p.id = up.parent_id\
+            " UNION ALL SELECT p.org_id, p.id, p.parent_id FROM dav_nodes AS p \
+             JOIN up ON p.org_id = up.org_id AND p.id = up.parent_id\
              ) CYCLE id SET in_cycle USING walked SELECT 1 FROM up WHERE id = ",
         )
         .bind(Id(ancestor_id));
@@ -365,8 +393,11 @@ pub(crate) async fn release_subtrees_in_tx(
     }
     let keys: Vec<&str> = held.iter().filter_map(|h| h.blob_id.as_deref()).collect();
     let locked = lock_blobs_of_trees_in_tx(scope, root_ids, &keys).await?;
-    let mut del = scope.sql("DELETE FROM dav_nodes WHERE id IN (");
-    del.bind_list(root_ids.iter().map(|id| Id(id))).push(")");
+    let mut del = scope.sql("DELETE FROM dav_nodes WHERE org_id = ");
+    del.bind(scope.org()?)
+        .push(" AND id IN (")
+        .bind_list(root_ids.iter().map(|id| Id(id)))
+        .push(")");
     scope.execute(del).await?;
     let (deltas, freed_bytes) = dropping(&held);
     let zeroed_blob_paths = blobs::apply_locked_deltas_in_tx(scope, &locked, &deltas)
@@ -406,11 +437,10 @@ pub(crate) async fn forget_member_in_tx(
             .push_bind(" AND org_id = ", scope.org()?);
         scope.execute(sql).await?;
     }
-    let mut sql = scope.sql(
-        "SELECT id FROM dav_nodes WHERE parent_id IS NULL AND root_kind = 'personal' \
-         AND owner_id = ",
-    );
-    sql.bind(Id(user_id));
+    let mut sql = scope.sql("SELECT id FROM dav_nodes WHERE org_id = ");
+    sql.bind(scope.org()?)
+        .push(" AND parent_id IS NULL AND root_kind = 'personal' AND owner_id = ")
+        .bind(Id(user_id));
     let Some(root_id): Option<String> = scope.first(sql).await? else {
         return Ok(Vec::new());
     };
@@ -425,22 +455,22 @@ pub(crate) async fn take_workspace_tree_in_tx(
     scope: &mut Scope<'_>,
     workspace_id: &str,
 ) -> Result<(BlobDeltas, i64), StoreError> {
-    let mut sql = scope.sql(
-        "SELECT id FROM dav_nodes WHERE parent_id IS NULL AND root_kind = 'workspace' \
-         AND workspace_id = ",
-    );
-    sql.bind(Id(workspace_id));
+    let org = scope.org()?;
+    let mut sql = scope.sql("SELECT id FROM dav_nodes WHERE org_id = ");
+    sql.bind(org.clone())
+        .push(" AND parent_id IS NULL AND root_kind = 'workspace' AND workspace_id = ")
+        .bind(Id(workspace_id));
     let Some(root_id): Option<String> = scope.first(sql).await? else {
         return Ok((Vec::new(), 0));
     };
-    let mut lock = scope.sql("SELECT id FROM dav_nodes WHERE id = ");
-    lock.bind(Id(&root_id));
+    let mut lock = scope.sql("SELECT id FROM dav_nodes WHERE org_id = ");
+    lock.bind(org.clone()).push_bind(" AND id = ", Id(&root_id));
     scope
         .hold(LockRank::DavTree, &root_id, lock, RowLock::Update)
         .await?;
     let held = held_by_subtree_in_tx(scope, &root_id).await?;
-    let mut del = scope.sql("DELETE FROM dav_nodes WHERE id = ");
-    del.bind(Id(&root_id));
+    let mut del = scope.sql("DELETE FROM dav_nodes WHERE org_id = ");
+    del.bind(org).push_bind(" AND id = ", Id(&root_id));
     scope.execute(del).await?;
     Ok(dropping(&held))
 }

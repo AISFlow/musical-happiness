@@ -56,9 +56,11 @@ pub(crate) async fn lock_dav_nodes_in_tx(
     let mut sql = scope.sql([
         "SELECT ",
         DAV_NODE_COLUMNS,
-        " FROM dav_nodes WHERE deleted_at IS NULL AND id IN (",
+        " FROM dav_nodes WHERE org_id = ",
     ]);
-    sql.bind_list(unique.iter().map(|id| Id(id)))
+    sql.bind(scope.org()?)
+        .push(" AND deleted_at IS NULL AND id IN (")
+        .bind_list(unique.iter().map(|id| Id(id)))
         .push(") ORDER BY id")
         .push_lock(scope.rows_lock(LockRank::DavNode, unique.iter().copied(), RowLock::Update));
     scope.all(sql).await
@@ -73,9 +75,11 @@ pub(crate) async fn find_child_in_tx(
     let mut sql = scope.sql([
         "SELECT ",
         DAV_NODE_COLUMNS,
-        " FROM dav_nodes WHERE deleted_at IS NULL AND parent_id = ",
+        " FROM dav_nodes WHERE org_id = ",
     ]);
-    sql.bind(Id(parent_id)).push_bind(" AND name = ", name);
+    sql.bind(scope.org()?)
+        .push_bind(" AND deleted_at IS NULL AND parent_id = ", Id(parent_id))
+        .push_bind(" AND name = ", name);
     scope.first(sql).await
 }
 
@@ -87,18 +91,118 @@ pub(crate) fn is_unique_violation(err: &StoreError) -> bool {
     )
 }
 
-/// The personal root of `owner_id` in the scope's organization, if it is there.
-async fn personal_root_in_tx(
+/// The root collection of `root_kind` for `owner_or_ws_id` in the scope's organization.
+pub(crate) async fn find_root_in_tx(
     scope: &mut Scope<'_>,
-    owner_id: &str,
+    root_kind: DavRootKind,
+    owner_or_ws_id: &str,
 ) -> Result<Option<DavNode>, StoreError> {
+    let col = match root_kind {
+        DavRootKind::Personal => "owner_id",
+        DavRootKind::Workspace => "workspace_id",
+    };
     let mut sel = scope.sql([
         "SELECT ",
         DAV_NODE_COLUMNS,
-        " FROM dav_nodes WHERE parent_id IS NULL AND root_kind = 'personal' AND owner_id = ",
+        " FROM dav_nodes WHERE org_id = ",
     ]);
-    sel.bind(Id(owner_id));
+    sel.bind(scope.org()?)
+        .push_bind(
+            " AND parent_id IS NULL AND root_kind = ",
+            root_kind.as_str(),
+        )
+        .push([" AND ", col, " = "])
+        .bind(Id(owner_or_ws_id));
     scope.first(sel).await
+}
+
+pub(crate) async fn insert_collection_in_tx(
+    scope: &mut Scope<'_>,
+    root_kind: DavRootKind,
+    owner_id: Option<&str>,
+    workspace_id: Option<&str>,
+    parent_id: Option<&str>,
+    name: &str,
+    actor_id: &str,
+) -> Result<(), StoreError> {
+    let now = scope.now_millis();
+    let (id, etag) = (new_id(), new_id());
+    let mut ins = scope.sql(
+        "INSERT INTO dav_nodes \
+         (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, \
+          size, etag, content_type, is_metadata_hidden, created_by, created_at, \
+          updated_at) VALUES (",
+    );
+    ins.bind(Id(&id))
+        .push_bind(", ", root_kind.as_str())
+        .push_bind(", ", OptId(owner_id.unwrap_or_default()))
+        .push_bind(", ", OptId(workspace_id.unwrap_or_default()))
+        .push_bind(", ", OptId(parent_id.unwrap_or_default()))
+        .push_bind(", ", name)
+        .push(", 'collection', NULL, 0")
+        .push_bind(", ", &etag)
+        .push(", 'httpd/unix-directory', false")
+        .push_bind(", ", OptId(actor_id))
+        .push_bind(", ", Time(now))
+        .push_bind(", ", Time(now))
+        .push(") ON CONFLICT DO NOTHING");
+    scope
+        .execute(ins)
+        .await
+        .map_err(|e| e.missing_reference("workspace"))?;
+    Ok(())
+}
+
+pub(crate) async fn ensure_personal_root_in_tx(
+    scope: &mut Scope<'_>,
+    owner_id: &str,
+) -> Result<DavNode, StoreError> {
+    if let Some(root) = find_root_in_tx(scope, DavRootKind::Personal, owner_id).await? {
+        return Ok(root);
+    }
+    let mut member = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
+    member
+        .bind(scope.org()?)
+        .push_bind(" AND user_id = ", Id(owner_id));
+    if !crate::users::hold_in_use(scope, owner_id).await? || !scope.exists(member).await? {
+        return Err(StoreError::not_found("organization_member"));
+    }
+    insert_collection_in_tx(
+        scope,
+        DavRootKind::Personal,
+        Some(owner_id),
+        None,
+        None,
+        "",
+        owner_id,
+    )
+    .await?;
+    find_root_in_tx(scope, DavRootKind::Personal, owner_id)
+        .await?
+        .ok_or(StoreError::NoRows)
+}
+
+pub(crate) async fn ensure_workspace_root_in_tx(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    actor_id: &str,
+) -> Result<DavNode, StoreError> {
+    if let Some(root) = find_root_in_tx(scope, DavRootKind::Workspace, workspace_id).await? {
+        return Ok(root);
+    }
+    insert_collection_in_tx(
+        scope,
+        DavRootKind::Workspace,
+        None,
+        Some(workspace_id),
+        None,
+        "",
+        actor_id,
+    )
+    .await?;
+    find_root_in_tx(scope, DavRootKind::Workspace, workspace_id)
+        .await?
+        .ok_or(StoreError::NoRows)
 }
 
 impl Store {
@@ -114,42 +218,8 @@ impl Store {
     /// Returns [`StoreError::NotFound`] for an account that is no member of the
     /// organization (any more), [`StoreError::NoOrganization`] or [`StoreError::Database`].
     pub async fn ensure_personal_root(&self, owner_id: &str) -> Result<DavNode, StoreError> {
-        self.transaction(async |scope| {
-            if let Some(root) = personal_root_in_tx(scope, owner_id).await? {
-                return Ok(root);
-            }
-            let mut member = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
-            member
-                .bind(scope.org()?)
-                .push_bind(" AND user_id = ", Id(owner_id));
-            if !crate::users::hold_in_use(scope, owner_id).await? || !scope.exists(member).await? {
-                return Err(StoreError::not_found("organization_member"));
-            }
-            let now = scope.now_millis();
-            let id = new_id();
-            let etag = new_id();
-            let mut ins = scope.sql(
-                "INSERT INTO dav_nodes \
-                 (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, \
-                  size, etag, content_type, is_metadata_hidden, created_by, created_at, \
-                  updated_at) VALUES (",
-            );
-            ins.bind(Id(&id))
-                .push_bind(", ", DavRootKind::Personal.as_str())
-                .push_bind(", ", Id(owner_id))
-                .push(", NULL, NULL, '', 'collection', NULL, 0")
-                .push_bind(", ", &etag)
-                .push(", 'httpd/unix-directory', false")
-                .push_bind(", ", Id(owner_id))
-                .push_bind(", ", Time(now))
-                .push_bind(", ", Time(now))
-                .push(") ON CONFLICT DO NOTHING");
-            scope.execute(ins).await?;
-            personal_root_in_tx(scope, owner_id)
-                .await?
-                .ok_or(StoreError::NoRows)
-        })
-        .await
+        self.transaction(async |scope| ensure_personal_root_in_tx(scope, owner_id).await)
+            .await
     }
 
     /// Lazily materializes and returns a shared workspace root collection in the handle's
@@ -164,38 +234,7 @@ impl Store {
         actor_id: &str,
     ) -> Result<DavNode, StoreError> {
         self.transaction(async |scope| {
-            let now = scope.now_millis();
-            let id = new_id();
-            let etag = new_id();
-            let mut ins = scope.sql(
-                "INSERT INTO dav_nodes \
-                 (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, \
-                  size, etag, content_type, is_metadata_hidden, created_by, created_at, \
-                  updated_at) VALUES (",
-            );
-            ins.bind(Id(&id))
-                .push_bind(", ", DavRootKind::Workspace.as_str())
-                .push(", NULL")
-                .push_bind(", ", Id(workspace_id))
-                .push(", NULL, '', 'collection', NULL, 0")
-                .push_bind(", ", &etag)
-                .push(", 'httpd/unix-directory', false")
-                .push_bind(", ", OptId(actor_id))
-                .push_bind(", ", Time(now))
-                .push_bind(", ", Time(now))
-                .push(") ON CONFLICT DO NOTHING");
-            scope
-                .execute(ins)
-                .await
-                .map_err(|e| e.missing_reference("workspace"))?;
-
-            let mut sel = scope.sql([
-                "SELECT ",
-                DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE parent_id IS NULL AND root_kind = 'workspace' AND workspace_id = ",
-            ]);
-            sel.bind(Id(workspace_id));
-            scope.first(sel).await?.ok_or(StoreError::NoRows)
+            ensure_workspace_root_in_tx(scope, workspace_id, actor_id).await
         })
         .await
     }
@@ -210,9 +249,10 @@ impl Store {
             let mut sql = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE deleted_at IS NULL AND id = ",
+                " FROM dav_nodes WHERE org_id = ",
             ]);
-            sql.bind(Id(node_id));
+            sql.bind(scope.org()?)
+                .push_bind(" AND deleted_at IS NULL AND id = ", Id(node_id));
             match scope.fetch_optional(sql).await {
                 Ok(Some(row)) => DavNode::from_row(&row).map(Some),
                 Ok(None) | Err(StoreError::InvalidId(_)) => Ok(None),
@@ -235,9 +275,14 @@ impl Store {
         segments: &[&str],
     ) -> Result<DavPathLookup, StoreError> {
         self.with_conn(async |scope| {
-            let mut root_sql =
-                scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
-            root_sql.bind(Id(root_id));
+            let mut root_sql = scope.sql([
+                "SELECT ",
+                DAV_NODE_COLUMNS,
+                " FROM dav_nodes WHERE org_id = ",
+            ]);
+            root_sql
+                .bind(scope.org()?)
+                .push_bind(" AND id = ", Id(root_id));
             let root: DavNode = scope
                 .first(root_sql)
                 .await?
@@ -306,9 +351,10 @@ impl Store {
             let mut sql = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE deleted_at IS NULL AND parent_id = ",
+                " FROM dav_nodes WHERE org_id = ",
             ]);
-            sql.bind(Id(parent_id));
+            sql.bind(scope.org()?)
+                .push_bind(" AND deleted_at IS NULL AND parent_id = ", Id(parent_id));
             if let Some(after) = after_name {
                 sql.push_bind(" AND name > ", after);
             }
@@ -401,8 +447,12 @@ impl Store {
                            DO UPDATE SET value_xml = EXCLUDED.value_xml, updated_at = EXCLUDED.updated_at");
                 scope.execute(prop_ins).await?;
             }
-            let mut sel = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
-            sel.bind(Id(&id));
+            let mut sel = scope.sql([
+                "SELECT ",
+                DAV_NODE_COLUMNS,
+                " FROM dav_nodes WHERE org_id = ",
+            ]);
+            sel.bind(scope.org()?).push_bind(" AND id = ", Id(&id));
             scope.first(sel).await?.ok_or(StoreError::NoRows)
         })
         .await

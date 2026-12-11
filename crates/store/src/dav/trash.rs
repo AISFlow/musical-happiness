@@ -96,15 +96,19 @@ async fn lock_target_roots_in_tx(
     scope: &mut Scope<'_>,
     target: DavTrashTarget<'_>,
 ) -> Result<Vec<String>, StoreError> {
-    let mut sql = scope.sql("SELECT id FROM dav_nodes WHERE parent_id IS NULL AND ");
+    let org = scope.org()?;
+    let mut sql = scope.sql("SELECT id FROM dav_nodes WHERE org_id = ");
+    sql.bind(org.clone()).push(" AND parent_id IS NULL AND ");
     push_target_predicate(&mut sql, "dav_nodes", target);
     sql.push(" ORDER BY id");
     let root_ids: Vec<String> = scope.all(sql).await?;
     if root_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut lock_sql = scope.sql("SELECT id FROM dav_nodes WHERE id IN (");
+    let mut lock_sql = scope.sql("SELECT id FROM dav_nodes WHERE org_id = ");
     lock_sql
+        .bind(org)
+        .push(" AND id IN (")
         .bind_list(root_ids.iter().map(|id| Id(id)))
         .push(") ORDER BY id")
         .push_lock(scope.rows_lock(
@@ -112,8 +116,7 @@ async fn lock_target_roots_in_tx(
             root_ids.iter().map(String::as_str),
             RowLock::Update,
         ));
-    let locked: Vec<String> = scope.all(lock_sql).await?;
-    Ok(locked)
+    scope.all(lock_sql).await
 }
 
 /// Locks and deletes every WebDAV tree root (`parent_id IS NULL`) in the scope's
@@ -159,11 +162,15 @@ pub(crate) async fn take_dav_trash_in_tx(
     if locked_roots.is_empty() {
         return Ok((0, Vec::new(), 0));
     }
+    let org = scope.org()?;
     let mut top_sql = scope.sql(
         "SELECT n.id FROM dav_nodes AS n \
          JOIN dav_nodes AS p ON p.org_id = n.org_id AND p.id = n.parent_id \
-         WHERE n.deleted_at IS NOT NULL AND p.deleted_at IS NULL AND ",
+         WHERE n.org_id = ",
     );
+    top_sql
+        .bind(org.clone())
+        .push(" AND n.deleted_at IS NOT NULL AND p.deleted_at IS NULL AND ");
     push_target_predicate(&mut top_sql, "n", target);
     top_sql.push(" ORDER BY n.id");
     let top_ids: Vec<String> = scope.all(top_sql).await?;
@@ -176,8 +183,11 @@ pub(crate) async fn take_dav_trash_in_tx(
     let mut held = Vec::new();
     for batch in refs.chunks(TRASH_BATCH) {
         held.extend(tree::held_by_subtrees_in_tx(scope, batch).await?);
-        let mut del = scope.sql("DELETE FROM dav_nodes WHERE id IN (");
-        del.bind_list(batch.iter().map(|id| Id(id))).push(")");
+        let mut del = scope.sql("DELETE FROM dav_nodes WHERE org_id = ");
+        del.bind(org.clone())
+            .push(" AND id IN (")
+            .bind_list(batch.iter().map(|id| Id(id)))
+            .push(")");
         scope.execute(del).await?;
     }
     let (deltas, bytes) = tree::dropping(&held);
@@ -198,17 +208,17 @@ impl Store {
     ) -> Result<Vec<DeletedDavItem>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
-                "SELECT n.id, n.name, n.kind, n.deleted_at, n.deleted_by, \
-                 (p.deleted_at IS NOT NULL) AS parent_deleted, \
-                 COALESCE((SELECT count(*) - 1 FROM dav_nodes AS d \
-                   WHERE d.org_id = n.org_id AND d.deletion_id = n.deletion_id), 0)::bigint, \
-                 COALESCE((SELECT sum(d.size) FROM dav_nodes AS d \
-                   WHERE d.org_id = n.org_id AND d.deletion_id = n.deletion_id), 0)::bigint \
-                 FROM dav_nodes AS n \
-                 JOIN dav_nodes AS p ON p.org_id = n.org_id AND p.id = n.parent_id \
-                 WHERE n.deleted_at IS NOT NULL AND NOT n.is_metadata_hidden \
-                   AND (p.deleted_at IS NULL OR p.deletion_id IS DISTINCT FROM n.deletion_id) \
-                   AND ",
+                "WITH top AS (\
+                   SELECT n.org_id, n.id, n.name, n.kind, n.deleted_at, n.deleted_by, \
+                          n.deletion_id, (p.deleted_at IS NOT NULL) AS parent_deleted \
+                   FROM dav_nodes AS n \
+                   JOIN dav_nodes AS p ON p.org_id = n.org_id AND p.id = n.parent_id \
+                   WHERE n.org_id = ",
+            );
+            sql.bind(scope.org()?).push(
+                " AND n.deleted_at IS NOT NULL AND NOT n.is_metadata_hidden \
+                      AND (p.deleted_at IS NULL OR p.deletion_id IS DISTINCT FROM n.deletion_id) \
+                      AND ",
             );
             push_target_predicate(&mut sql, "n", target);
             sql.push(" ORDER BY n.deleted_at DESC, n.id DESC");
@@ -216,6 +226,18 @@ impl Store {
                 sql.push_bind(" LIMIT ", i64::from(page.per_page.get()))
                     .push_bind(" OFFSET ", page.offset());
             }
+            sql.push(
+                ") SELECT top.id, top.name, top.kind, top.deleted_at, top.deleted_by, \
+                          top.parent_deleted, agg.below, agg.bytes \
+                   FROM top \
+                   CROSS JOIN LATERAL (\
+                     SELECT COALESCE(count(*) - 1, 0)::bigint AS below, \
+                            COALESCE(sum(d.size), 0)::bigint AS bytes \
+                     FROM dav_nodes AS d \
+                     WHERE d.org_id = top.org_id AND d.deletion_id = top.deletion_id\
+                   ) AS agg \
+                   ORDER BY top.deleted_at DESC, top.id DESC",
+            );
             let rows = scope.fetch_all(sql).await?;
             let mut items = Vec::with_capacity(rows.len());
             for row in &rows {
@@ -261,13 +283,15 @@ impl Store {
                 Err(err) if err.is_not_found() => return Ok(DavRestoreOutcome::NotFound),
                 Err(err) => return Err(err),
             }
+            let org = scope.org()?;
             let mut sel = scope.sql(
                 "SELECT n.parent_id, n.name, n.deletion_id, p.deleted_at \
                  FROM dav_nodes AS n \
                  JOIN dav_nodes AS p ON p.org_id = n.org_id AND p.id = n.parent_id \
-                 WHERE n.id = ",
+                 WHERE n.org_id = ",
             );
-            sel.bind(Id(node_id))
+            sel.bind(org.clone())
+                .push_bind(" AND n.id = ", Id(node_id))
                 .push(" AND n.deleted_at IS NOT NULL AND ");
             push_target_predicate(&mut sel, "n", target);
             let Some(row) = scope.fetch_optional(sel).await? else {
@@ -288,9 +312,10 @@ impl Store {
                 scope,
                 &[node_id],
                 "UPDATE dav_nodes SET deleted_at = NULL, deleted_by = NULL, deletion_id = NULL \
-                 WHERE deletion_id = ",
+                 WHERE org_id = ",
             );
-            upd.bind(Id(&deletion_id))
+            upd.bind(org.clone())
+                .push_bind(" AND deletion_id = ", Id(&deletion_id))
                 .push(" AND id IN (SELECT id FROM tree WHERE NOT in_cycle)");
             if let Err(err) = scope.execute(upd).await {
                 if is_unique_violation(&err) {
@@ -301,9 +326,10 @@ impl Store {
             let mut read = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE deleted_at IS NULL AND id = ",
+                " FROM dav_nodes WHERE org_id = ",
             ]);
-            read.bind(Id(node_id));
+            read.bind(org)
+                .push_bind(" AND deleted_at IS NULL AND id = ", Id(node_id));
             let node: DavNode = scope.first(read).await?.ok_or(StoreError::NoRows)?;
             Ok(DavRestoreOutcome::Restored(Box::new(node)))
         })
@@ -331,9 +357,11 @@ impl Store {
                 Err(err) if err.is_not_found() => return Ok(None),
                 Err(err) => return Err(err),
             }
-            let mut check =
-                scope.sql("SELECT 1 FROM dav_nodes WHERE deleted_at IS NOT NULL AND id = ");
-            check.bind(Id(node_id)).push(" AND ");
+            let mut check = scope.sql("SELECT 1 FROM dav_nodes WHERE org_id = ");
+            check
+                .bind(scope.org()?)
+                .push_bind(" AND deleted_at IS NOT NULL AND id = ", Id(node_id))
+                .push(" AND ");
             push_target_predicate(&mut check, "dav_nodes", target);
             if !scope.exists(check).await? {
                 return Ok(None);
@@ -399,9 +427,11 @@ impl Store {
                             Err(err) if err.is_not_found() => return Ok(None),
                             Err(err) => return Err(err),
                         }
-                        let mut still = scope
-                            .sql("SELECT 1 FROM dav_nodes WHERE deleted_at IS NOT NULL AND id = ");
-                        still.bind(Id(node_id)).push(" AND ");
+                        let mut still = scope.sql("SELECT 1 FROM dav_nodes WHERE org_id = ");
+                        still
+                            .bind(scope.org()?)
+                            .push_bind(" AND deleted_at IS NOT NULL AND id = ", Id(node_id))
+                            .push(" AND ");
                         cutoff.push_expired(&mut still, "dav_nodes.org_id", "dav_nodes.deleted_at");
                         if !scope.exists(still).await? {
                             return Ok(None);

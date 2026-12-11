@@ -22,7 +22,7 @@ pub(crate) const LOCK_COLUMNS: &str = lock_columns!();
 pub(crate) const SUBTREE_LOCKS: &str = concat!(
     "SELECT ",
     lock_columns!(),
-    " FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle) \
+    " FROM dav_locks WHERE (org_id, node_id) IN (SELECT org_id, id FROM tree WHERE NOT in_cycle) \
      AND expires_at > "
 );
 
@@ -32,14 +32,10 @@ pub(crate) async fn covering_locks_in_tx(
     target_id: &str,
     now: i64,
 ) -> Result<Vec<DavLockRecord>, StoreError> {
-    let mut sql = scope.sql([
-        "SELECT ",
-        LOCK_COLUMNS,
-        " FROM dav_locks WHERE expires_at > ",
-    ]);
-    sql.bind(Time(now))
-        .push(" AND (node_id = ")
-        .bind(Id(target_id));
+    let mut sql = scope.sql(["SELECT ", LOCK_COLUMNS, " FROM dav_locks WHERE org_id = "]);
+    sql.bind(scope.org()?)
+        .push_bind(" AND expires_at > ", Time(now))
+        .push_bind(" AND (node_id = ", Id(target_id));
     if !ancestor_ids.is_empty() {
         sql.push(" OR (depth = 'infinity' AND node_id IN (")
             .bind_list(ancestor_ids.iter().map(|id| Id(id)))
@@ -57,8 +53,9 @@ pub(crate) async fn prune_expired_for_nodes_in_tx(
     if node_ids.is_empty() {
         return Ok(());
     }
-    let mut del = scope.sql("DELETE FROM dav_locks WHERE expires_at <= ");
-    del.bind(Time(now))
+    let mut del = scope.sql("DELETE FROM dav_locks WHERE org_id = ");
+    del.bind(scope.org()?)
+        .push_bind(" AND expires_at <= ", Time(now))
         .push(" AND node_id IN (")
         .bind_list(node_ids.iter().map(|id| Id(id)))
         .push(")");
@@ -121,12 +118,10 @@ impl Store {
             return Ok(Vec::new());
         }
         self.with_conn(async |scope| {
-            let mut sql = scope.sql([
-                "SELECT ",
-                LOCK_COLUMNS,
-                " FROM dav_locks WHERE expires_at > ",
-            ]);
-            sql.bind(Time(now)).push(" AND (");
+            let mut sql = scope.sql(["SELECT ", LOCK_COLUMNS, " FROM dav_locks WHERE org_id = "]);
+            sql.bind(scope.org()?)
+                .push_bind(" AND expires_at > ", Time(now))
+                .push(" AND (");
             let mut need_or = false;
             if !node_ids.is_empty() {
                 sql.push("node_id IN (")
@@ -165,12 +160,11 @@ impl Store {
         now: i64,
     ) -> Result<Option<DavLockRecord>, StoreError> {
         self.transaction(async |scope| {
-            let mut sel = scope.sql(["SELECT ", LOCK_COLUMNS, " FROM dav_locks WHERE token = "]);
-            sel.bind(Id(token)).push_lock(scope.row_lock(
-                LockRank::DavLock,
-                token,
-                RowLock::Update,
-            ));
+            let org = scope.org()?;
+            let mut sel = scope.sql(["SELECT ", LOCK_COLUMNS, " FROM dav_locks WHERE org_id = "]);
+            sel.bind(org.clone())
+                .push_bind(" AND token = ", Id(token))
+                .push_lock(scope.row_lock(LockRank::DavLock, token, RowLock::Update));
             let lock: Option<DavLockRecord> = match scope.first(sel).await {
                 Ok(val) => val,
                 Err(StoreError::InvalidId(_)) => return Ok(None),
@@ -180,8 +174,8 @@ impl Store {
                 return Ok(None);
             };
             if lock.expires_at <= now {
-                let mut del = scope.sql("DELETE FROM dav_locks WHERE token = ");
-                del.bind(Id(token));
+                let mut del = scope.sql("DELETE FROM dav_locks WHERE org_id = ");
+                del.bind(org).push_bind(" AND token = ", Id(token));
                 scope.execute(del).await?;
                 return Ok(None);
             }
@@ -192,9 +186,10 @@ impl Store {
             }
             let next_expires = now.saturating_add(i64::from(timeout_secs).saturating_mul(1_000));
             let mut upd = scope.sql("UPDATE dav_locks SET timeout_secs = ");
-            upd.bind(i64::from(timeout_secs))
+            upd.bind(timeout_secs)
                 .push_bind(", expires_at = ", Time(next_expires))
-                .push_bind(" WHERE token = ", Id(token));
+                .push_bind(" WHERE org_id = ", org)
+                .push_bind(" AND token = ", Id(token));
             scope.execute(upd).await?;
             lock.timeout_secs = timeout_secs;
             lock.expires_at = next_expires;
@@ -218,12 +213,11 @@ impl Store {
         now: i64,
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
-            let mut sel = scope.sql(["SELECT ", LOCK_COLUMNS, " FROM dav_locks WHERE token = "]);
-            sel.bind(Id(token)).push_lock(scope.row_lock(
-                LockRank::DavLock,
-                token,
-                RowLock::Update,
-            ));
+            let org = scope.org()?;
+            let mut sel = scope.sql(["SELECT ", LOCK_COLUMNS, " FROM dav_locks WHERE org_id = "]);
+            sel.bind(org.clone())
+                .push_bind(" AND token = ", Id(token))
+                .push_lock(scope.row_lock(LockRank::DavLock, token, RowLock::Update));
             let lock: Option<DavLockRecord> = match scope.first(sel).await {
                 Ok(val) => val,
                 Err(StoreError::InvalidId(_)) => return Ok(false),
@@ -233,8 +227,8 @@ impl Store {
                 return Ok(false);
             };
             if lock.expires_at <= now {
-                let mut del = scope.sql("DELETE FROM dav_locks WHERE token = ");
-                del.bind(Id(token));
+                let mut del = scope.sql("DELETE FROM dav_locks WHERE org_id = ");
+                del.bind(org).push_bind(" AND token = ", Id(token));
                 scope.execute(del).await?;
                 return Ok(false);
             }
@@ -243,8 +237,8 @@ impl Store {
             if !covers {
                 return Ok(false);
             }
-            let mut del = scope.sql("DELETE FROM dav_locks WHERE token = ");
-            del.bind(Id(token));
+            let mut del = scope.sql("DELETE FROM dav_locks WHERE org_id = ");
+            del.bind(org).push_bind(" AND token = ", Id(token));
             scope.execute(del).await?;
             Ok(true)
         })

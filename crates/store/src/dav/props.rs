@@ -59,9 +59,11 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT node_id, namespace, local_name, value_xml, updated_at \
-                 FROM dav_props WHERE node_id IN (",
+                 FROM dav_props WHERE org_id = ",
             );
-            sql.bind_list(node_ids.iter().map(|id| Id(id)))
+            sql.bind(scope.org()?)
+                .push(" AND node_id IN (")
+                .bind_list(node_ids.iter().map(|id| Id(id)))
                 .push(") ORDER BY node_id, namespace, local_name");
             let mut by_node: BTreeMap<String, Vec<DavProp>> = BTreeMap::new();
             for row in scope.fetch_all(sql).await? {
@@ -114,8 +116,9 @@ async fn write_prop_ops_in_tx(
                 namespace,
                 local_name,
             } => {
-                let mut del = scope.sql("DELETE FROM dav_props WHERE node_id = ");
-                del.bind(Id(node_id))
+                let mut del = scope.sql("DELETE FROM dav_props WHERE org_id = ");
+                del.bind(scope.org()?)
+                    .push_bind(" AND node_id = ", Id(node_id))
                     .push_bind(" AND namespace = ", namespace)
                     .push_bind(" AND local_name = ", local_name);
                 scope.execute(del).await?;
@@ -148,9 +151,12 @@ impl Store {
                 return Err(StoreError::not_found("dav_node"));
             };
 
-            let mut existing_sql = scope
-                .sql("SELECT namespace, local_name, value_xml FROM dav_props WHERE node_id = ");
-            existing_sql.bind(Id(node_id));
+            let org = scope.org()?;
+            let mut existing_sql =
+                scope.sql("SELECT namespace, local_name, value_xml FROM dav_props WHERE org_id = ");
+            existing_sql
+                .bind(org.clone())
+                .push_bind(" AND node_id = ", Id(node_id));
             let mut props: BTreeMap<(String, String), String> = BTreeMap::new();
             for row in scope.fetch_all(existing_sql).await? {
                 props.insert((row.text(0)?, row.text(1)?), row.text(2)?);
@@ -193,11 +199,16 @@ impl Store {
                 .push_bind(", content_type = ", next_ct)
                 .push_bind(", etag = ", &new_etag)
                 .push_bind(", updated_at = ", Time(now))
-                .push_bind(" WHERE id = ", Id(node_id));
+                .push_bind(" WHERE org_id = ", org.clone())
+                .push_bind(" AND id = ", Id(node_id));
             scope.execute(upd).await?;
 
-            let mut sel = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
-            sel.bind(Id(node_id));
+            let mut sel = scope.sql([
+                "SELECT ",
+                DAV_NODE_COLUMNS,
+                " FROM dav_nodes WHERE org_id = ",
+            ]);
+            sel.bind(org).push_bind(" AND id = ", Id(node_id));
             scope.first(sel).await?.ok_or(StoreError::NoRows)
         })
         .await
