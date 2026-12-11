@@ -77,6 +77,32 @@ function engineOfType(type: ts.Node | undefined, script: ts.SourceFile): string 
   return ts.forEachChild(type, (child) => engineOfType(child, script));
 }
 
+/**
+ * What the first value is made of, under the parentheses, `as`, `satisfies` and `!`
+ * around it, and the engine a type given there names (`undefined as Worker | undefined`).
+ */
+function engineOfValue(
+  value: ts.Expression | undefined,
+  script: ts.SourceFile,
+): string | undefined {
+  let made = value;
+  while (
+    made &&
+    (ts.isParenthesizedExpression(made) ||
+      ts.isAsExpression(made) ||
+      ts.isSatisfiesExpression(made) ||
+      ts.isTypeAssertionExpression(made) ||
+      ts.isNonNullExpression(made))
+  ) {
+    const given = 'type' in made ? engineOfType(made.type, script) : undefined;
+    if (given) return given;
+    made = made.expression;
+  }
+  if (!made || !ts.isNewExpression(made)) return undefined;
+  const name = made.expression.getText(script);
+  return NAMES.has(name) ? name : undefined;
+}
+
 /** The engine a `$state(…)` call holds: by its type, its declaration's, or what makes it. */
 function engineOf(call: ts.CallExpression, script: ts.SourceFile): string | undefined {
   const declared =
@@ -84,12 +110,10 @@ function engineOf(call: ts.CallExpression, script: ts.SourceFile): string | unde
     call.parent.initializer === call
       ? call.parent.type
       : undefined;
-  const [first] = call.arguments;
-  const made = first && ts.isNewExpression(first) ? first.expression.getText(script) : undefined;
   return (
     call.typeArguments?.map((type) => engineOfType(type, script)).find(Boolean) ??
     engineOfType(declared, script) ??
-    (made !== undefined && NAMES.has(made) ? made : undefined)
+    engineOfValue(call.arguments[0], script)
   );
 }
 

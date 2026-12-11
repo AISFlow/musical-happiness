@@ -23,6 +23,9 @@ describe('an engine in deep reactive state', () => {
       'let worker: Worker |',
       '  undefined = $state(undefined);',
       'let held: Record<string, { w: Worker }> = $state({});',
+      'let cast = $state(new Worker(url) as Worker);',
+      'let checked = $state((new WorkerClient(url)) satisfies WorkerClient);',
+      'let given = $state(undefined as maplibregl.Map | undefined);',
     ].join('\n');
     expect(named(source)).toEqual([
       'maplibregl.Map',
@@ -33,6 +36,9 @@ describe('an engine in deep reactive state', () => {
       'PDFDocumentProxy',
       'Worker',
       'Worker',
+      'Worker',
+      'WorkerClient',
+      'maplibregl.Map',
     ]);
     expect(findEngineState('src/a.svelte.ts', source)[2]).toBe(
       'src/a.svelte.ts:3: `$state` holds `Worker` (a thread); keep it in `$state.raw`',
