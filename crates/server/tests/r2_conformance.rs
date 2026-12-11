@@ -320,6 +320,16 @@ async fn a_create_whose_answer_was_lost_is_settled_by_what_the_bucket_holds() {
         let files = S3Files::through(&bucket.config, answers.clone()).expect("the bucket");
         let files = FileBackend::S3(files);
 
+        // The first request of a bucket may take longer than the client goes on sending a
+        // create again (a simulator just started took 13 s): it is not the one that is
+        // lost.
+        let first = format!("blobs/{}", new_id());
+        files
+            .put_bytes(&first, Bytes::from_static(b"the first request"))
+            .await
+            .expect("a create is taken");
+        drop(answers.take_answered());
+
         // A gateway's fault in the answer's place: the client sends the create again.
         let path = format!("blobs/{}", new_id());
         answers.lose_next(Lost::ToAGateway);
