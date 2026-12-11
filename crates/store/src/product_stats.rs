@@ -259,7 +259,8 @@ async fn count_storage_utilization(
                ON fv.org_id = o.id \
              LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM dav_nodes WHERE kind = 'resource' GROUP BY org_id) AS dn \
                ON dn.org_id = o.id \
-             LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM uploads WHERE closed_at IS NULL GROUP BY org_id) AS u \
+             LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM (SELECT org_id, size, closed_at FROM uploads \
+               UNION ALL SELECT org_id, size, closed_at FROM signed_uploads) AS s WHERE closed_at IS NULL GROUP BY org_id) AS u \
                ON u.org_id = o.id \
              WHERE o.deleted_at IS NULL AND NOT o.is_system AND o.kind = 'shared'",
         );

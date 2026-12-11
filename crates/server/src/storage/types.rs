@@ -12,6 +12,9 @@ pub enum StorageError {
     /// No file exists at the path.
     #[error("file not found: {0}")]
     NotFound(String),
+    /// A file is already stored at the path, and a write of a new file never replaces one.
+    #[error("a file is already stored at {0}")]
+    AlreadyExists(String),
     /// The path is not a place spelled the one way ([`fvoci_model::is_storage_path`]):
     /// one that could leave the storage root, or another spelling of a place.
     #[error("invalid file path: {0}")]
@@ -33,11 +36,12 @@ pub enum StorageError {
 /// Whether `error` represents a real storage or transport failure rather than an expected
 /// missing object or invalid path: a missing object as the object store reports it
 /// (`NoSuchKey`, or `NoSuchUpload` for an upload in parts that is gone) is no failure of
-/// the storage either.
+/// the storage either, nor is a write refused because a file is already at its path.
 pub(super) fn is_storage_failure(error: &StorageError) -> bool {
     !matches!(
         error,
         StorageError::NotFound(_)
+            | StorageError::AlreadyExists(_)
             | StorageError::InvalidPath(_)
             | StorageError::ObjectStore(object_store::Error::NotFound { .. })
     )
@@ -54,6 +58,8 @@ pub struct OpenedFile {
     pub stream: FileStream,
     /// The length in bytes of the whole stored file, whatever range is read.
     pub size: u64,
+    /// The `ETag` the store answered with the bytes; none on local disk.
+    pub etag: Option<String>,
 }
 
 impl fmt::Debug for OpenedFile {
@@ -87,6 +93,7 @@ mod tests {
         for (err, expected) in [
             (StorageError::NotFound("a/b".into()), false),
             (StorageError::InvalidPath("../x".into()), false),
+            (StorageError::AlreadyExists("a/b".into()), false),
             (StorageError::Config("bad".into()), true),
             (StorageError::Io(std::io::Error::other("io")), true),
             (

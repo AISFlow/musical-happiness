@@ -869,19 +869,7 @@ fn size_to_i64(size: u64) -> i64 {
     i64::try_from(size).unwrap_or(i64::MAX)
 }
 
-/// Returns a storage error as a not-found when it is one, so callers can tell a missing
-/// file from a real failure.
-impl From<StorageError> for AppError {
-    fn from(error: StorageError) -> Self {
-        match error {
-            StorageError::NotFound(_) => {
-                tracing::debug!(%error, "not found in the file storage");
-                Self::not_found(FILE)
-            }
-            other => Self::internal(other),
-        }
-    }
-}
+mod storage_errors;
 
 #[cfg(test)]
 mod tests;

@@ -65,6 +65,7 @@
       "privacyUrl": null,
       "privacyVersion": "",
       "searchEnabled": true,
+      "signedUploads": false,
       "termsUrl": null,
       "termsVersion": "",
       "trashRetentionDays": 30
@@ -88,6 +89,7 @@
       "privacyUrl": null,
       "privacyVersion": "",
       "searchEnabled": true,
+      "signedUploads": false,
       "termsUrl": null,
       "termsVersion": "",
       "trashRetentionDays": 30
