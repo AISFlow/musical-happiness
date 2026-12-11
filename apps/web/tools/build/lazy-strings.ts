@@ -16,7 +16,7 @@ import path from 'node:path';
 import type { Rolldown } from 'vite';
 
 import { messageReferences } from '../i18n/keys.ts';
-import { LAZY_FEATURES, LAZY_SPLIT_MODULES } from './chunk-isolation-rules.ts';
+import { LAZY_FEATURES, LAZY_SPLIT_MODULES, LAZY_STRINGS_STEM } from './chunk-isolation-rules.ts';
 
 /** Where paraglide writes, and its one module for each message, both from the web root. */
 const GENERATED = 'src/lib/i18n/paraglide/';
@@ -116,7 +116,7 @@ export function lazyStrings(webRoot: string, code = LAZY_CODE): Map<string, Lazy
   for (const [message, units] of named) {
     const [first = ''] = units;
     const family = (familyOf.get(first) ?? []).join('\n');
-    const chunk = `i18n-lazy-${createHash('sha256').update(family).digest('hex').slice(0, 6)}`;
+    const chunk = `${LAZY_STRINGS_STEM}${createHash('sha256').update(family).digest('hex').slice(0, 6)}`;
     strings.set(message, { chunk, units: [...units].sort() });
   }
   return strings;

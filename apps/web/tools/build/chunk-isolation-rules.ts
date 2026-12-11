@@ -51,7 +51,7 @@ export interface SignedOutPage {
  * draws their maps and code. A public link's board is `BoardPage`, the signed-in board,
  * and its files `FileViewer`: those it loads on demand as they are. The strings these
  * pages' own modules name are pinned by the pages that name them (`signed-out-strings.ts`),
- * and each page's static closure reaches nothing `FORBIDDEN_IN_PREAUTH` names.
+ * and each page's static closure reaches nothing `forbiddenWithoutSession` forbids.
  */
 export const SIGNED_OUT_PAGES: readonly SignedOutPage[] = [
   { name: 'BookEntry', source: 'src/app/BookEntry.svelte' },
@@ -86,7 +86,11 @@ export const SESSIONLESS_PAGES: readonly SignedOutPage[] = [
   ...SIGNED_OUT_PAGES.filter((page) => !(PREAUTH_ENTRIES as readonly string[]).includes(page.name)),
 ];
 
-/** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
+/**
+ * Chunk stems forbidden inside any pre-authentication entry's static import closure, and
+ * a signed-out reader's page's, with the strings only lazy code names
+ * (`forbiddenWithoutSession`).
+ */
 export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'WorkspaceShellHost',
   'BoardPage',
@@ -95,6 +99,19 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n',
   'i18n-rnr',
 ]);
+
+/** How the stem of a chunk of strings only lazy code names begins (`lazy-strings.ts`). */
+export const LAZY_STRINGS_STEM = 'i18n-lazy-';
+
+/**
+ * Whether a closure read without a session, a pre-auth entry's or a signed-out reader's
+ * page's, may not reach a chunk of `stem`: one `FORBIDDEN_IN_PREAUTH` names, or a chunk of
+ * the strings only lazy code names. Such a page's own modules name none of those: the
+ * strings they name are pinned to them first.
+ */
+export function forbiddenWithoutSession(stem: string): boolean {
+  return FORBIDDEN_IN_PREAUTH.has(stem) || stem.startsWith(LAZY_STRINGS_STEM);
+}
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
 export const FORBIDDEN_PREAUTH_MODULES = [

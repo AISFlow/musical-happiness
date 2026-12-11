@@ -29,6 +29,7 @@ import {
   EXPECTED_BOOT_PRELOADS,
   FORBIDDEN_IN_PREAUTH,
   FORBIDDEN_PREAUTH_MODULES,
+  forbiddenWithoutSession,
   LAZY_FEATURES,
   LAZY_SPLIT_MODULES,
   PREAUTH_ENTRIES,
@@ -268,7 +269,8 @@ function keptElsewhereLeaks(
 
 /**
  * Where a page a signed-out reader opens past the entry (`SIGNED_OUT_PAGES`) statically
- * reaches a chunk `FORBIDDEN_IN_PREAUTH` names: a signed-in host, or the strings after sign-in.
+ * reaches a chunk `forbiddenWithoutSession` forbids: a signed-in host, the strings after
+ * sign-in, or those only lazy code names.
  * Its chunk is the one that holds its source module; none holding it fails closed.
  */
 function signedOutLeaks(
@@ -287,7 +289,7 @@ function signedOutLeaks(
       continue;
     }
     for (const reached of staticClosure(roots, byFile)) {
-      if (FORBIDDEN_IN_PREAUTH.has(chunkStem(reached.fileName))) {
+      if (forbiddenWithoutSession(chunkStem(reached.fileName))) {
         problems.push(
           `signed-out page "${page.name}" statically imports forbidden chunk "${reached.fileName}"`,
         );
@@ -334,7 +336,7 @@ export function verifyChunkIsolation(
     }
     for (const reached of staticClosure(roots, byFile)) {
       const stem = chunkStem(reached.fileName);
-      if (FORBIDDEN_IN_PREAUTH.has(stem)) {
+      if (forbiddenWithoutSession(stem)) {
         problems.push(
           `pre-auth chunk "${entryStem}" statically imports forbidden chunk "${reached.fileName}"`,
         );

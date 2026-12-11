@@ -1,7 +1,7 @@
 /**
  * The pages a signed-out reader opens past the entry: the build pins the strings their
  * own modules name by the pages that name them, and its guard fails a build where such a
- * page reaches a signed-in host or the strings after sign-in.
+ * page reaches a signed-in host, the strings after sign-in, or those only lazy code names.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -58,6 +58,17 @@ describe('the guard of the pages a signed-out reader opens', () => {
     expect(signedOutProblems(importing(['SharedApp'], rnr, board))).toEqual([
       `signed-out page "SharedApp" statically imports forbidden chunk "${rnr}"`,
       `signed-out page "SharedApp" statically imports forbidden chunk "${board}"`,
+    ]);
+  });
+
+  it('fails a reader and a pre-auth page on the strings only lazy code names', () => {
+    const lazy = 'static/i18n-lazy-abcdef-0000000000000056.js';
+    expect(signedOutProblems(importing(['BookEntry'], lazy))).toEqual([
+      `signed-out page "BookEntry" statically imports forbidden chunk "${lazy}"`,
+    ]);
+    const form = verifyChunkIsolation(importing(['FormEntry'], lazy));
+    expect(form.filter((problem) => problem.includes(lazy))).toEqual([
+      `pre-auth chunk "FormEntry" statically imports forbidden chunk "${lazy}"`,
     ]);
   });
 
