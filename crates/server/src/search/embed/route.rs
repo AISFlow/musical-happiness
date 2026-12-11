@@ -127,7 +127,11 @@ impl TenantEndpoint {
                 if raw.len() > MAX_ENDPOINT_CHARS {
                     return Err(Lexical::BadEndpoint);
                 }
-                Url::parse(raw).map_err(|_| Lexical::BadEndpoint)?
+                let url = Url::parse(raw).map_err(|_| Lexical::BadEndpoint)?;
+                if url.as_str().len() > MAX_ENDPOINT_CHARS {
+                    return Err(Lexical::BadEndpoint);
+                }
+                url
             }
         };
         check(&url)?;
@@ -174,11 +178,14 @@ pub(crate) fn model_of(
     chosen: Option<&ModelName>,
     service: &EmbedService,
 ) -> ModelName {
+    if provider == Provider::Hosted {
+        return service.model.clone();
+    }
     if let Some(chosen) = chosen {
         return chosen.clone();
     }
     let default = match provider {
-        Provider::Hosted => return service.model.clone(),
+        Provider::Hosted => unreachable!("handled above"),
         Provider::OpenAi => "text-embedding-3-large",
         Provider::Gemini => "gemini-embedding-001",
         Provider::Voyage => "voyage-3.5",
@@ -319,6 +326,7 @@ mod tests {
         EmbedService {
             query: lane.clone(),
             index: lane,
+            query_timeout: Duration::from_secs(1),
             key: None,
             model: crate::config::search::DEFAULT_EMBED_MODEL
                 .parse()
@@ -455,6 +463,17 @@ mod tests {
                 "a".repeat(MAX_ENDPOINT_CHARS)
             )),
             Err(Lexical::BadEndpoint)
+        );
+        // Unicode path shorter than 512 bytes raw, but > 512 bytes once percent-encoded.
+        let unicode_expanded = format!("https://embed.example.com/{}", "가".repeat(60));
+        assert!(unicode_expanded.len() <= MAX_ENDPOINT_CHARS);
+        assert_eq!(custom(&unicode_expanded), Err(Lexical::BadEndpoint));
+        let svc = service(Some("https://embed.example.com"));
+        let stored_other: ModelName = "old-hosted-model".parse().expect("a model");
+        assert_eq!(
+            model_of(Provider::Hosted, Some(&stored_other), &svc),
+            svc.model,
+            "Hosted always uses the platform service model"
         );
         assert_eq!(
             TenantEndpoint::of(Provider::Custom, &model, None),

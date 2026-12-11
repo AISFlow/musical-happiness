@@ -75,8 +75,10 @@ struct Cursor {
 
 impl Store {
     /// Deletes up to `limit` of `org_id`'s vectors of each table that are not of
-    /// `active` (all of them for none), and, for none, up to `limit` of its queue.
-    /// Where nothing was left to delete, the purge is over. How many rows went.
+    /// `active` (all of them for none), and, for none, up to `limit` of its queue, if
+    /// `org_embeddings` still matches `expected_revision` and `active`. Where nothing was
+    /// left to delete (with a positive `limit`), clears `purge_pending`. Returns how many
+    /// rows went.
     ///
     /// # Errors
     ///
@@ -85,9 +87,16 @@ impl Store {
         &self,
         org_id: &str,
         active: Option<&ModelId>,
+        expected_revision: i64,
         limit: i64,
     ) -> Result<u64, StoreError> {
+        if limit <= 0 {
+            return Ok(0);
+        }
         self.transaction(async |scope| {
+            if !hold_for_purge(scope, org_id, active, expected_revision).await? {
+                return Ok(0);
+            }
             let mut deleted = 0;
             for (table, key) in VECTOR_TABLES {
                 let mut sql = scope.sql(["DELETE FROM ", table, " WHERE (org_id, ", key]);
@@ -147,6 +156,9 @@ impl Store {
         org_id: &str,
         limit: i64,
     ) -> Result<Option<u64>, StoreError> {
+        if limit <= 0 {
+            return Ok(None);
+        }
         self.transaction(async |scope| {
             let Some(cursor) = cursor(scope, org_id).await? else {
                 return Ok(None);
@@ -226,6 +238,36 @@ fn push_model(sql: &mut Sql, model: &ModelId) {
         .push_bind(", ", model.model.as_str())
         .push_bind(", ", i64::from(model.dimensions()))
         .push("::smallint");
+}
+
+/// Locks `org_embeddings` for `org_id` when its revision and active model still match the
+/// purge request, preventing a stale purge from clearing `purge_pending` after an endpoint
+/// or model change.
+async fn hold_for_purge(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    active: Option<&ModelId>,
+    expected_revision: i64,
+) -> Result<bool, StoreError> {
+    let lock = scope.skipping_held(crate::db::RowLock::NoKeyUpdate);
+    let mut sql = scope.sql("SELECT 1 FROM org_embeddings WHERE org_id = ");
+    sql.bind(Id(org_id))
+        .push_bind(" AND revision = ", expected_revision);
+    match active {
+        Some(model) => {
+            sql.push_bind(" AND active_provider = ", model.provider.as_str())
+                .push_bind(" AND active_model = ", model.model.as_str())
+                .push_bind(" AND active_dimensions = ", i64::from(model.dimensions()));
+        }
+        None => {
+            sql.push(
+                " AND active_provider IS NULL AND active_model IS NULL \
+                 AND active_dimensions IS NULL",
+            );
+        }
+    }
+    sql.push_lock(lock);
+    Ok(scope.fetch_optional(sql).await?.is_some())
 }
 
 /// Where `org_id`'s backfill stands, its settings held until the transaction ends;

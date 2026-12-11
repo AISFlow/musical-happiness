@@ -200,11 +200,33 @@ pub(super) async fn paper_similar(
     )
     .await?
     .require_no_guest()?;
-    for (id, name) in [
-        (&args.owner_id, "ownerId"),
-        (&args.dav_node_id, "davNodeId"),
-    ] {
-        if id.as_deref().is_some_and(|id| !is_id(id)) {
+    let item_key = args
+        .item_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let library_id = args
+        .library_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let owner_id = args
+        .owner_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let dav_node_id = args
+        .dav_node_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if item_key.is_none() && dav_node_id.is_none() {
+        return Err(ToolError::arguments(
+            "either itemKey or davNodeId must be provided",
+        ));
+    }
+    for (id, name) in [(owner_id, "ownerId"), (dav_node_id, "davNodeId")] {
+        if id.is_some_and(|id| !is_id(id)) {
             return Err(ToolError::arguments(&format!("{name} must be a UUID")));
         }
     }
@@ -215,10 +237,10 @@ pub(super) async fn paper_similar(
         org_kind: ws.kind,
     };
     let locator = LibraryItemLocator {
-        item_key: args.item_key.as_deref(),
-        owner_id: args.owner_id.as_deref(),
-        library_id: args.library_id.as_deref(),
-        dav_node_id: args.dav_node_id.as_deref(),
+        item_key,
+        owner_id,
+        library_id,
+        dav_node_id,
     };
     let res = Box::pin(ws.app.similar_papers(reader, locator)).await?;
     Ok(to_json(&res)?)
@@ -378,8 +400,11 @@ const MAX_EXPORT_TEXT_BYTES: usize = 64 * 1024;
 /// `text`, a bibliography of `format`, cut after its last whole entry within
 /// [`MAX_EXPORT_TEXT_BYTES`]; and how many entries it keeps, and whether it was cut.
 fn within_answer(mut text: String, format: BibliographyFormat) -> (String, usize, bool) {
+    // EndNote's formats are never written: their text is BibTeX's ([`write_bibliography`]).
     let end = match format {
-        BibliographyFormat::BibTex => "\n}\n\n",
+        BibliographyFormat::BibTex | BibliographyFormat::Enw | BibliographyFormat::EndNoteXml => {
+            "\n}\n\n"
+        }
         BibliographyFormat::Ris => "ER  - \r\n\r\n",
     };
     let cut = text.len() > MAX_EXPORT_TEXT_BYTES;

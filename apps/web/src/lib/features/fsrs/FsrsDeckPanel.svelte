@@ -5,7 +5,7 @@
   flashcard creation, and bounded Anki `.tsv` import/export.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
 
   import ArrowDownUpIcon from '@lucide/svelte/icons/arrow-down-up';
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
@@ -32,9 +32,11 @@
     workspaceId: string;
     onJumpSource: (jump: FsrsSourceJump) => void;
     onChanged?: (() => void) | undefined;
+    /** Beside the deck's actions: the Migration Hub's link for an Anki deck. */
+    quickImport?: Snippet | undefined;
   }
 
-  let { workspace, workspaceId, onJumpSource, onChanged }: Props = $props();
+  let { workspace, workspaceId, onJumpSource, onChanged, quickImport }: Props = $props();
 
   const store = $derived(new FsrsStore(workspace));
   let filterMode = $state<'due' | 'all'>('due');
@@ -151,6 +153,7 @@
         <ArrowDownUpIcon class="size-3.5" aria-hidden="true" />
         {m.fsrs_tsv_io()}
       </Button>
+      {@render quickImport?.()}
     </div>
   </div>
 

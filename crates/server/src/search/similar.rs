@@ -36,24 +36,39 @@ impl App {
         if reader.role == WorkspaceRole::Guest {
             return Err(AppError::not_found("workspace"));
         }
-        let dav_node_id = match (locator.item_key, locator.dav_node_id) {
-            (Some(key), _) => self
-                .resolve_visible_library_item(reader, key, locator.owner_id, locator.library_id)
-                .await?
-                .item
-                .dav_node_id
-                .ok_or_else(|| AppError::not_found("library_file"))?,
-            (None, Some(id)) => id.to_owned(),
-            (None, None) => {
-                return Err(AppError::bad_request(
-                    "either itemKey or davNodeId must be provided",
-                ));
-            }
-        };
+        if locator.item_key.is_none() && locator.dav_node_id.is_none() {
+            return Err(AppError::bad_request(
+                "either itemKey or davNodeId must be provided",
+            ));
+        }
         let by = self
             .search()
             .admit(reader.user_id)
             .map_err(AppError::rate_limited)?;
+        let dav_node_id = match (locator.item_key, locator.dav_node_id) {
+            (Some(key), _) => {
+                let Some(_turn) = self.search().database_turn(by.into()).await else {
+                    return Err(super::unavailable());
+                };
+                let resolved = tokio::time::timeout_at(
+                    by.into(),
+                    self.resolve_visible_library_item(
+                        reader,
+                        key,
+                        locator.owner_id,
+                        locator.library_id,
+                    ),
+                )
+                .await
+                .map_err(|_| super::unavailable())??;
+                resolved
+                    .item
+                    .dav_node_id
+                    .ok_or_else(|| AppError::not_found("library_file"))?
+            }
+            (None, Some(id)) => id.to_owned(),
+            (None, None) => unreachable!("checked before admit"),
+        };
         let model = match self.active_route(by).await {
             Ok(active) => active.model,
             Err(used) => {
@@ -67,7 +82,7 @@ impl App {
         let store = self.store().clone();
         let (caller_id, workspace_id) = (reader.user_id.to_owned(), reader.workspace_id.to_owned());
         let ask = async move {
-            store
+            let Some(hits) = store
                 .similar_papers(
                     &caller_id,
                     &workspace_id,
@@ -76,10 +91,23 @@ impl App {
                     SIMILAR_PAPERS,
                     by,
                 )
-                .await
+                .await?
+            else {
+                return Ok(None);
+            };
+            if hits.is_empty() {
+                let Some(pending) = store.paper_seed_pending(&dav_node_id, &model, by).await?
+                else {
+                    return Ok(None);
+                };
+                if pending {
+                    return Ok(Some((Vec::new(), VectorsUsed::Indexing)));
+                }
+            }
+            Ok(Some((hits, VectorsUsed::On)))
         };
         let (hits, vectors) = match self.search().vector_in_turn(by, ask).await {
-            Ok(hits) => (hits, VectorsUsed::On),
+            Ok((hits, used)) => (hits, used),
             Err(used) => (Vec::new(), used),
         };
         self.metrics().search_vectors(vectors.as_str());

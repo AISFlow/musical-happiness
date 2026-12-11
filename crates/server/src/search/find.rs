@@ -27,9 +27,9 @@ pub const MAX_TEXT_CHARS: usize = 200;
 /// How many times the documents a search answers with a page asks for, where the
 /// request lists the user's containers and where it cannot: the check below drops few
 /// of the first, and may drop most of the second.
-const ASKED_FOR_LISTED: usize = 2;
+pub(super) const ASKED_FOR_LISTED: usize = 2;
 /// See [`ASKED_FOR_LISTED`].
-const ASKED_FOR_ALL: usize = 5;
+pub(super) const ASKED_FOR_ALL: usize = 5;
 
 /// What a search asks for: words, where to look, and at most so many.
 #[derive(Debug, Clone, PartialEq, Eq)]

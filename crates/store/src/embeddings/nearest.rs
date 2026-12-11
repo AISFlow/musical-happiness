@@ -160,4 +160,41 @@ impl Store {
         })
         .await
     }
+
+    /// Whether `dav_node_id` still has an embedding job queued for it and no `page_vectors`
+    /// of `model` yet; `None` if the database did not answer by `by`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`] on failure.
+    pub async fn paper_seed_pending(
+        &self,
+        dav_node_id: &str,
+        model: &ModelId,
+        by: Instant,
+    ) -> Result<Option<bool>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT EXISTS (SELECT 1 FROM embedding_jobs WHERE org_id = ");
+            sql.bind(scope.org()?)
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
+                .push(
+                    " AND dead_at IS NULL) AND NOT EXISTS \
+                     (SELECT 1 FROM page_vectors WHERE org_id = ",
+                )
+                .bind(scope.org()?)
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
+                .push_bind(" AND provider = ", model.provider.as_str())
+                .push_bind(" AND model = ", model.model.as_str())
+                .push_bind(" AND dimensions = ", i64::from(model.dimensions()))
+                .push(")");
+            let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+                return Ok(None);
+            };
+            rows.first()
+                .map(|row| row.bool(0))
+                .transpose()
+                .map(|pending| Some(pending.unwrap_or(false)))
+        })
+        .await
+    }
 }

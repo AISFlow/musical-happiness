@@ -161,11 +161,19 @@ impl EmbedKey {
         &self.0
     }
 
-    /// What is shown of the key: its last four characters behind an ellipsis.
+    /// What is shown of the key: its last four characters behind an ellipsis, or the
+    /// ellipsis alone for a key too short to show any of it safely.
     #[must_use]
     pub fn hint(&self) -> String {
-        let skip = self.0.chars().count().saturating_sub(4);
-        format!("…{}", self.0.chars().skip(skip).collect::<String>())
+        const HINT_CHARS: usize = 4;
+        let count = self.0.chars().count();
+        if count < 4 * HINT_CHARS {
+            return "…".to_owned();
+        }
+        format!(
+            "…{}",
+            self.0.chars().skip(count - HINT_CHARS).collect::<String>()
+        )
     }
 }
 
@@ -193,6 +201,9 @@ pub struct EmbedService {
     pub query: Option<PlatformLane>,
     /// The index lane; `None` without one: nothing is embedded by the platform.
     pub index: Option<PlatformLane>,
+    /// Hard per-call timeout on the query lane for both platform and organization-chosen
+    /// providers.
+    pub query_timeout: Duration,
     /// The bearer token of both; `None` for none.
     pub key: Option<EmbedKey>,
     /// The model it serves.
@@ -253,6 +264,7 @@ impl SearchSettings {
                 &self.embed_index_url,
                 self.embed_index_timeout,
             )?,
+            query_timeout: self.embed_query_timeout,
             key,
             model,
         })
@@ -345,6 +357,20 @@ mod tests {
         assert_eq!(
             service.key.as_ref().map(EmbedKey::hint).as_deref(),
             Some("…6789")
+        );
+        assert_eq!(
+            EmbedKey::new("abcd").expect("short key").hint(),
+            "…",
+            "a short key must not disclose itself in the hint"
+        );
+        assert_eq!(
+            EmbedKey::new("123456789012345").expect("15 chars").hint(),
+            "…",
+            "keys shorter than 16 chars show only an ellipsis"
+        );
+        assert_eq!(
+            EmbedKey::new("1234567890123456").expect("16 chars").hint(),
+            "…3456"
         );
         let spaced = SearchSettings {
             embed_api_key: "sk embed".to_owned(),

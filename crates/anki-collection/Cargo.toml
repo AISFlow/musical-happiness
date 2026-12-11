@@ -1,0 +1,42 @@
+[package]
+name = "fvoci-anki-collection"
+description = "The collection of an Anki deck, read with SQLite in a confined child process and handed to its parent as bounded, typed records"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The child of the tests (see the file): built with them, never otherwise. The server
+# is the child in production (`fvoci-server`'s `main`).
+[[bin]]
+name = "fvoci-anki-collection-child"
+path = "tests/bin/child.rs"
+required-features = ["test-util"]
+test = false
+doc = false
+
+[dependencies]
+fvoci-confine.workspace = true
+fvoci-model.workspace = true
+# SQLite, in the child alone (`child::read`): see the workspace's comment.
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[features]
+# The child executable of this crate's tests and its probes (`child::probe`), and the
+# collections the tests write (`fixtures`), the server's tests among them.
+test-util = []
+
+[dev-dependencies]
+fvoci-anki-collection = { path = ".", features = ["test-util"] }
+# A function of the tests' own, to write an index that lies (`child::read::tests`).
+rusqlite = { workspace = true, features = ["functions"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+
+[lints]
+workspace = true

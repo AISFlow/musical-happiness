@@ -67,13 +67,14 @@ pub(crate) async fn take_all(store: &Store, org_id: &str) -> Vec<TakenJob> {
 /// Makes `model` the organization's, and does what the job then does: deletes what is
 /// not of it, and queues all the organization's text.
 pub(crate) async fn activate(store: &Store, org_id: &str, active: &ModelId) {
+    let rev = store.org_embeddings().await.expect("read").revision;
     store
-        .activate_embeddings(Some(active))
+        .activate_embeddings(Some(active), rev)
         .await
         .expect("the model is active");
     let system = store.system();
     while system
-        .purge_embeddings(org_id, Some(active), 100)
+        .purge_embeddings(org_id, Some(active), rev, 100)
         .await
         .expect("a batch of the purge")
         > 0
@@ -94,10 +95,11 @@ pub(crate) async fn embed(
     active: &ModelId,
     seeds: &[u64],
 ) -> Written {
+    let rev = store.org_embeddings().await.expect("read").revision;
     let vectors: Vec<Embedding> = seeds.iter().copied().map(vector).collect();
     store
         .system()
-        .write_embeddings(org_id, job, active, &vectors)
+        .write_embeddings(org_id, job, active, rev, &vectors)
         .await
         .expect("the vectors are written")
 }

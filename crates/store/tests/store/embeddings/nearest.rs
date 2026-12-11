@@ -537,3 +537,417 @@ async fn a_long_pdf_or_copies_of_the_paper_fill_no_list_of_the_papers_like_it() 
     );
     test.teardown().await;
 }
+
+async fn upsert_shared_item(
+    test: &TestStore,
+    owner: &str,
+    key: &str,
+    title: &str,
+    dav_node_id: &str,
+) {
+    use fvoci_model::dav::library_item::{
+        LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+    };
+    test.upsert_library_item(&UpsertLibraryItem {
+        owner_id: owner.to_owned(),
+        library_id: ZoteroLibraryId::User(1),
+        item_key: ZoteroItemKey::parse(key).expect("key"),
+        visibility: LibraryVisibility::Workspace(test.workspace_id.clone()),
+        title: Some(title.to_owned()),
+        authors: None,
+        year: Some(2026),
+        doi: None,
+        venue: None,
+        citekey: None,
+        dav_node_id: Some(dav_node_id.to_owned()),
+    })
+    .await
+    .expect("upsert item");
+}
+
+#[tokio::test]
+async fn paper_search_pages_nearest_filters_library_items_by_scope_and_dedups_similar_items() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    let bob = common::user(&test, "bob").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    common::works_in(&test, &test.workspace_id, &bob).await;
+    let active = model("BAAI/bge-m3");
+    activate(&test, &test.org_id, &active).await;
+    let shared = test
+        .ensure_workspace_root(&test.workspace_id, &alice)
+        .await
+        .expect("shared root");
+    let seed_paper = a_paper(&test, &shared.id, "seed.pdf", &alice, 31).await;
+    let multi_paper = a_paper(&test, &shared.id, "multi.pdf", &alice, 31).await;
+    for i in 0..4 {
+        a_paper(
+            &test,
+            &shared.id,
+            &format!("other-{i}.pdf"),
+            &alice,
+            40 + i * 2,
+        )
+        .await;
+    }
+    upsert_shared_item(&test, &alice, "ALICE001", "Alice's item", &multi_paper).await;
+    upsert_shared_item(&test, &bob, "BOB00001", "Bob's item", &multi_paper).await;
+
+    let embedding = vector(31);
+    let input = PaperSearchInput {
+        caller_id: &bob,
+        workspace_id: &test.workspace_id,
+        query: "",
+        scope: PaperScope::Mine,
+        limit: 10,
+        by: Instant::now() + Duration::from_secs(10),
+    };
+    let mine_hits = test
+        .nearest_pages(
+            &input,
+            VectorQuery {
+                model: &active,
+                embedding: &embedding,
+            },
+        )
+        .await
+        .expect("search")
+        .expect("in time");
+    assert!(
+        mine_hits
+            .iter()
+            .all(|h| h.item_key.as_deref() != Some("ALICE001")),
+        "scope=mine must never leak Alice's library_item to Bob: {mine_hits:?}"
+    );
+    assert!(
+        mine_hits
+            .iter()
+            .any(|h| h.item_key.as_deref() == Some("BOB00001")),
+        "Bob's own item must be returned: {mine_hits:?}"
+    );
+
+    let sim = test
+        .similar_papers(
+            &bob,
+            &test.workspace_id,
+            &seed_paper,
+            &active,
+            5,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect("similar")
+        .expect("in time");
+    let sim_nodes: Vec<_> = sim.iter().filter_map(|h| h.dav_node_id.clone()).collect();
+    assert_eq!(
+        sim_nodes.len(),
+        5,
+        "all 5 distinct similar papers must appear: {sim_nodes:?}"
+    );
+    assert_eq!(
+        sim_nodes.iter().filter(|id| *id == &multi_paper).count(),
+        1,
+        "multi-item paper must not occupy two similar-paper slots: {sim_nodes:?}"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_block_showing_several_long_files_never_crowds_out_another_block() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "writer").await;
+    common::works_in(&test, &test.workspace_id, &user_id).await;
+    let active = model("BAAI/bge-m3");
+    activate(&test, &test.org_id, &active).await;
+    let board = common::create_test_boards(&test, &test.workspace_id, &user_id, 1)
+        .await
+        .remove(0);
+
+    // Block A shows 3 files, each with 32 chunks = 96 file_vectors (exceeds 32 * limit=2 = 64!).
+    let mut a_files = Vec::new();
+    let mut a_names = Vec::new();
+    for i in 0..3 {
+        let f = save_doc_file(
+            &test,
+            &test.org_id,
+            &board.id,
+            &format!("f{i}.pdf"),
+            &format!("파일 {i}.pdf"),
+            ".pdf",
+            "내용",
+        )
+        .await;
+        a_names.push(f.stored_name.clone());
+        a_files.push(f.id);
+    }
+    let a_refs: Vec<&str> = a_names.iter().map(String::as_str).collect();
+    let block_a = insert_card_with_files(&test, &board.id, &user_id, "카드 A", "본문", &a_refs)
+        .await
+        .id;
+
+    let b_file = save_doc_file(
+        &test,
+        &test.org_id,
+        &board.id,
+        "b.pdf",
+        "비.pdf",
+        ".pdf",
+        "내용",
+    )
+    .await;
+    let block_b = insert_card_with_files(
+        &test,
+        &board.id,
+        &user_id,
+        "카드 B",
+        "본문",
+        &[&b_file.stored_name],
+    )
+    .await
+    .id;
+
+    embed_each(&test, &test.org_id, |source| match source {
+        EmbeddingSource::File(id) if a_files.contains(id) => Some(vec![7; 32]),
+        EmbeddingSource::File(id) if *id == b_file.id => Some(vec![99]),
+        _ => None,
+    })
+    .await;
+
+    // File-only search (own = false) with limit = 2: must return both block_a and block_b.
+    let begun = AtomicBool::new(false);
+    let search = TextSearch {
+        workspace_id: &test.workspace_id,
+        containers: None,
+        kind: None,
+        own: false,
+        query: None,
+        typed: "",
+        begun: &begun,
+    };
+    let embedding = vector(7);
+    let VectorFound::Found(found) = test
+        .nearest_blocks(
+            &search,
+            VectorQuery {
+                model: &active,
+                embedding: &embedding,
+            },
+            2,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .await
+        .expect("search")
+    else {
+        panic!("in time");
+    };
+    assert_eq!(
+        found,
+        vec![block_a, block_b],
+        "3 attached files on one block must not crowd out block B"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn paper_search_similar_skips_when_mean_vector_is_zero() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let active = model("BAAI/bge-m3");
+    activate(&test, &test.org_id, &active).await;
+    let root = test.ensure_personal_root(&alice).await.expect("root");
+
+    let zero_seed = upload_dav_file(&test, &root.id, "opposite.pdf", &alice, 55).await;
+    let pages = prepare_pages_for_storage(&[(1, "page 1".to_owned()), (2, "page 2".to_owned())]);
+    assert!(
+        test.replace_library_pages(&zero_seed.id, &zero_seed.etag, &pages)
+            .await
+            .expect("pages")
+    );
+    let _other = a_paper(&test, &root.id, "other.pdf", &alice, 12).await;
+
+    // Two exact opposite unit vectors -> average is the zero vector!
+    let mut pos = vec![0.0_f32; 1024];
+    pos[0] = 1.0;
+    let mut neg = vec![0.0_f32; 1024];
+    neg[0] = -1.0;
+    let v_pos = fvoci_model::search::embedding::Embedding::parse(&pos).expect("pos");
+    let v_neg = fvoci_model::search::embedding::Embedding::parse(&neg).expect("neg");
+
+    let rev = test.org_embeddings().await.expect("read").revision;
+    for job in take_all(&test, &test.org_id).await {
+        if let EmbeddingSource::Page {
+            dav_node_id,
+            page_number,
+        } = &job.source
+            && *dav_node_id == zero_seed.id
+        {
+            let v = if *page_number == 1 { &v_pos } else { &v_neg };
+            test.system()
+                .write_embeddings(&test.org_id, &job, &active, rev, std::slice::from_ref(v))
+                .await
+                .expect("write");
+        }
+    }
+
+    let found = like(&test, &alice, &zero_seed.id).await;
+    assert!(
+        found.is_empty(),
+        "a seed whose page vectors average to zero must return no similar papers: {found:?}"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn five_chunks_get_their_full_top_k_past_the_20000_scan_cap() {
+    let test = common::setup().await;
+    let active = model("BAAI/bge-m3");
+    let (big_org, big_workspace) = common::organization(&test, "big25k").await;
+    let big = test.for_org(&big_org).expect("id");
+    activate(&test, &test.org_id, &active).await;
+    activate(&big, &big_org, &active).await;
+
+    // Seed 25,000 chunks (past hnsw.max_scan_tuples = 20,000!) in big_org,
+    // using a 64-vector pool near the query so HNSW builds quickly and visits all 20,000
+    // before any antipodal vector of the small workspace.
+    let big_user = common::user(&big, "many25k").await;
+    common::works_in(&big, &big_workspace, &big_user).await;
+    let board = common::create_test_boards(&big, &big_workspace, &big_user, 1)
+        .await
+        .remove(0);
+    let query_vec = vector(7);
+    let q_text = query_vec.to_sql_text();
+    common::execute_raw(
+        &test.owner_database_connection(),
+        &format!(
+            "WITH ids AS (SELECT gen_random_uuid() AS id FROM generate_series(1, 400)), \
+             ins_b AS (INSERT INTO blocks (id, org_id, container_id, type, title, fields, created_at, updated_at) \
+                       SELECT id, '{big_org}', '{}', 'card', '큰', '{{}}'::jsonb, now(), now() FROM ids RETURNING id), \
+             ins_s AS (INSERT INTO search_blocks (org_id, block_id, title, body, search_vector, analyzer_version, updated_at) \
+                       SELECT '{big_org}', id, '큰', '본문', ''::tsvector, 1, now() FROM ins_b RETURNING block_id), \
+             pool AS (SELECT i, l2_normalize(ARRAY(SELECT random() - 0.5 FROM generate_series(1, 1024) WHERE i >= 0)::halfvec(1024)) AS v \
+                      FROM generate_series(0, 63) AS i) \
+             INSERT INTO block_vectors (org_id, block_id, chunk, provider, model, dimensions, embedding) \
+             SELECT '{big_org}', s.block_id, g, 'hosted', 'BAAI/bge-m3', 1024, p.v \
+             FROM ins_s AS s CROSS JOIN generate_series(0, 63) AS g \
+             JOIN pool AS p ON p.i = g \
+             LIMIT 25000; \
+             DELETE FROM embedding_jobs WHERE org_id = '{big_org}'; \
+             ANALYZE block_vectors; ANALYZE blocks; ANALYZE containers;",
+            board.id
+        ),
+    )
+    .await;
+    assert_eq!(super::rows(&test, "block_vectors").await, 25_000);
+
+    // Small org (5 chunks) with vectors pointing away from query so HNSW visits the 25k random ones first.
+    let small_user = common::user(&test, "small25k").await;
+    let small_cards = five_cards(&test, &test.org_id, &test.workspace_id, &small_user).await;
+    // Flip small_cards vectors to be antipodal to query_vec so HNSW visits all 25,000 other tuples before them!
+    let anti: Vec<f32> = query_vec.components().iter().map(|c| -c).collect();
+    let anti_emb = fvoci_model::search::embedding::Embedding::parse(&anti).expect("anti");
+    common::execute_raw(
+        &test.owner_database_connection(),
+        &format!(
+            "UPDATE block_vectors SET embedding = '{}'::halfvec(1024) WHERE org_id = '{}'; \
+             ANALYZE block_vectors;",
+            anti_emb.to_sql_text(),
+            test.org_id
+        ),
+    )
+    .await;
+
+    // Small workspace inside big_org (5 chunks) also antipodal to query_vec.
+    let beside = common::workspace(&big).await;
+    let beside_user = common::user(&big, "beside25k").await;
+    let beside_cards = five_cards(&big, &big_org, &beside, &beside_user).await;
+    common::execute_raw(
+        &test.owner_database_connection(),
+        &format!(
+            "UPDATE block_vectors SET embedding = '{}'::halfvec(1024) \
+             WHERE org_id = '{big_org}' AND block_id IN (SELECT id FROM blocks WHERE container_id IN (SELECT id FROM containers WHERE workspace_id = '{beside}')); \
+             ANALYZE block_vectors;",
+            anti_emb.to_sql_text()
+        ),
+    )
+    .await;
+
+    for k in [10, 50] {
+        for (store, workspace_id, cards, label) in [
+            (
+                &test.store,
+                &test.workspace_id,
+                &small_cards,
+                "small org of 5 beside 25,000",
+            ),
+            (
+                &big,
+                &beside,
+                &beside_cards,
+                "small workspace of 5 beside 25,000",
+            ),
+        ] {
+            let (mut ids, took) = nearest(store, workspace_id, 7, k).await;
+            ids.sort();
+            assert_eq!(
+                &ids,
+                cards,
+                "{label}: must get all 5 past the 20,000 HNSW scan cap at k={k} (got {} hits)",
+                ids.len()
+            );
+            eprintln!("past-cap {label} k={k}: {} hits in {took:?}", ids.len());
+        }
+    }
+
+    assert_explain_plans_at_25k(&test, &big_org, &big_workspace, &q_text).await;
+    test.teardown().await;
+}
+
+async fn assert_explain_plans_at_25k(
+    test: &TestStore,
+    big_org: &str,
+    big_workspace: &str,
+    q_text: &str,
+) {
+    let explain_hnsw: Vec<String> = test
+        .system()
+        .texts_unchecked(&format!(
+            "EXPLAIN (ANALYZE, BUFFERS) \
+             SELECT v.block_id, (v.embedding <=> '{q_text}'::halfvec(1024))::double precision AS d \
+             FROM block_vectors AS v \
+             JOIN blocks AS b ON b.org_id = v.org_id AND b.id = v.block_id \
+             JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id \
+             WHERE v.org_id = '{big_org}' AND c.workspace_id = '{big_workspace}' \
+               AND v.provider = 'hosted' AND v.model = 'BAAI/bge-m3' AND v.dimensions = 1024 \
+             ORDER BY v.embedding <=> '{q_text}'::halfvec(1024) LIMIT 40"
+        ))
+        .await
+        .expect("explain hnsw");
+    let hnsw_plan = explain_hnsw.join("\n");
+    assert!(
+        hnsw_plan.contains("block_vectors_embedding_idx"),
+        "big workspace must use HNSW index:\n{hnsw_plan}"
+    );
+
+    let explain_exact: Vec<String> = test
+        .system()
+        .texts_unchecked(&format!(
+            "EXPLAIN (ANALYZE, BUFFERS) \
+             SELECT v.block_id, (v.embedding <=> '{q_text}'::halfvec(1024))::double precision AS d \
+             FROM containers AS c \
+             JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id \
+             JOIN block_vectors AS v ON v.org_id = b.org_id AND v.block_id = b.id \
+             WHERE c.org_id = '{}' AND c.workspace_id = '{}' \
+               AND v.provider = 'hosted' AND v.model = 'BAAI/bge-m3' AND v.dimensions = 1024 \
+             LIMIT 20000",
+            test.org_id, test.workspace_id
+        ))
+        .await
+        .expect("explain exact");
+    let exact_plan = explain_exact.join("\n");
+    assert!(
+        exact_plan.contains("block_vectors_pkey")
+            && !exact_plan.contains("Seq Scan on block_vectors"),
+        "small-tenant fallback must reach vectors via block_vectors_pkey:\n{exact_plan}"
+    );
+}

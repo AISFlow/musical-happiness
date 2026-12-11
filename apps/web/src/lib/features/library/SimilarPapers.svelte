@@ -52,6 +52,13 @@
     {:else}
       <ul class="flex flex-col gap-1.5">
         {#each answer.hits as hit (`${hit.ownerId}:${hit.libraryId}:${hit.itemKey}:${hit.davNodeId}`)}
+          {@const meta = [
+            formatAuthors(hit.authors),
+            hit.year ? String(hit.year) : '',
+            hit.pageNumber ? pieceLabel(hit.pieceKind, hit.pageNumber) : '',
+          ]
+            .filter((part) => part !== '')
+            .join(' · ')}
           <li>
             <button
               type="button"
@@ -64,15 +71,9 @@
               <span class="text-sm font-medium text-foreground">
                 {hit.title || hit.citekey || m.library_untitled()}
               </span>
-              <span class="text-xs text-muted-foreground">
-                {[
-                  formatAuthors(hit.authors),
-                  hit.year ? String(hit.year) : '',
-                  hit.pageNumber ? pieceLabel(hit.pieceKind, hit.pageNumber) : '',
-                ]
-                  .filter((part) => part !== '')
-                  .join(' · ')}
-              </span>
+              {#if meta}
+                <span class="text-xs text-muted-foreground">{meta}</span>
+              {/if}
             </button>
           </li>
         {/each}

@@ -36,6 +36,16 @@ struct State {
     trying_since: Option<Instant>,
 }
 
+impl State {
+    /// Whether this entry still holds an active open window or in-flight probe at `now`.
+    fn is_active_open(&self, now: Instant) -> bool {
+        self.open_until.is_some_and(|until| now < until)
+            || self
+                .trying_since
+                .is_some_and(|since| now < since + OPEN_FOR)
+    }
+}
+
 /// The breakers, by whose provider they are of.
 #[derive(Debug, Default)]
 pub(crate) struct Breakers(Mutex<HashMap<Whose, State>>);
@@ -83,9 +93,19 @@ impl Breakers {
     pub(crate) fn failed(&self, whose: &Whose, now: Instant) {
         self.with(|states| {
             if states.len() >= MOST_KEPT && !states.contains_key(whose) {
-                states.retain(|_, state| state.open_until.is_some());
+                states.retain(|key, state| *key == Whose::Platform || state.is_active_open(now));
                 if states.len() >= MOST_KEPT {
-                    return;
+                    if *whose == Whose::Platform {
+                        if let Some(evict) = states
+                            .keys()
+                            .find(|key| matches!(key, Whose::Org(_)))
+                            .cloned()
+                        {
+                            states.remove(&evict);
+                        }
+                    } else {
+                        return;
+                    }
                 }
             }
             let state = states.entry(whose.clone()).or_default();
@@ -135,6 +155,37 @@ mod tests {
         assert!(
             breakers.admits(&platform, after) && breakers.admits(&platform, after),
             "closed"
+        );
+    }
+
+    #[test]
+    fn expired_breakers_are_evicted_at_capacity_and_platform_keeps_a_slot() {
+        let breakers = Breakers::default();
+        let now = Instant::now();
+        for i in 0..MOST_KEPT {
+            let org = Whose::Org(format!("org-{i}"));
+            for _ in 0..FAILURES_TO_OPEN {
+                breakers.failed(&org, now);
+            }
+            assert!(!breakers.admits(&org, now));
+        }
+        // While all MOST_KEPT org breakers are actively open, the platform still gets a slot.
+        for _ in 0..FAILURES_TO_OPEN {
+            breakers.failed(&Whose::Platform, now);
+        }
+        assert!(
+            !breakers.admits(&Whose::Platform, now),
+            "platform breaker opens even when tenant breakers are at capacity"
+        );
+        // Once all entries expire past OPEN_FOR, a fresh org can accumulate failures and open.
+        let later = now + OPEN_FOR + Duration::from_secs(1);
+        let fresh = Whose::Org("fresh-org".to_owned());
+        for _ in 0..FAILURES_TO_OPEN {
+            breakers.failed(&fresh, later);
+        }
+        assert!(
+            !breakers.admits(&fresh, later),
+            "expired entries must be evicted so fresh providers can open"
         );
     }
 }
