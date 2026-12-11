@@ -5,6 +5,7 @@
 import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
 import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
+import type { OrgEmbeddings } from '../org-embeddings.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '../oidc.ts';
 import type { OrgUsage } from '../plan-types.ts';
@@ -20,6 +21,7 @@ import type {
 import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
+import { MemoryOrgEmbeddings } from './org-embeddings.ts';
 import { MemoryOrgWebhooks } from './org-webhooks.ts';
 import { usageOf } from './plans.ts';
 import type { World } from './world.ts';
@@ -42,6 +44,7 @@ export class MemoryOrganizations implements Organizations {
   readonly ai: OrgAi;
   readonly geo: OrgGeo;
   readonly webhooks: OrgWebhooks;
+  readonly embeddings: () => Promise<OrgEmbeddings>;
 
   constructor(world: World, readerId: string) {
     this.#world = world;
@@ -105,6 +108,8 @@ export class MemoryOrganizations implements Organizations {
     this.ai = this.#buildAi();
     this.geo = this.#buildGeo();
     this.webhooks = new MemoryOrgWebhooks(world);
+    const embeddings = new MemoryOrgEmbeddings(() => world.now());
+    this.embeddings = () => Promise.resolve(embeddings);
   }
 
   #initialRecords(world: World, readerId: string, now: number): AuditRecord[] {

@@ -1,7 +1,6 @@
-//! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//! [`Store`] is the one entry point (cheap to clone, safe to share); multi-statement
-//! writes run in a transaction, and the schema is applied by sqlx's migrator.
-//! No `unsafe` here: all SQL text stays `&'static str` via `db.rs`.
+//! SQL storage for the fvoci server, on PostgreSQL 17 or later. [`Store`] is the one entry
+//! point (cheap to clone, safe to share); multi-statement writes run in a transaction, the
+//! schema is applied by sqlx's migrator, and no `unsafe`: SQL text stays `&'static str`.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -61,6 +60,7 @@ mod directory;
 mod edu;
 mod email_change;
 mod email_revert;
+pub mod embeddings;
 mod entitlements;
 mod error;
 mod favorites;

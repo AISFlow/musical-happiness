@@ -64,6 +64,16 @@
     key_cleared: m.audit_ai_key_cleared,
   };
 
+  /** The names of a change of the embeddings of the search. */
+  const embeddingChanges: Record<string, () => string> = {
+    provider: m.audit_embeddings_provider,
+    model: m.audit_embeddings_model,
+    endpoint: m.audit_embeddings_endpoint,
+    private_only: m.audit_embeddings_private_only,
+    key_set: m.audit_embeddings_key_set,
+    key_cleared: m.audit_embeddings_key_cleared,
+  };
+
   /** The names of a change of the map service, its settings removed among them. */
   const geoChanges: Record<string, () => string> = {
     enabled: m.audit_geo_enabled,
@@ -158,6 +168,11 @@
         return m.audit_api_token_revoked({ actor, subject, prefix: record.detail ?? '' });
       case 'org_ai_updated':
         return m.audit_org_ai_updated({ actor, changes: changes(record.detail, aiChanges) });
+      case 'org_embeddings_updated':
+        return m.audit_org_embeddings_updated({
+          actor,
+          changes: changes(record.detail, embeddingChanges),
+        });
       case 'org_geo_updated':
         return m.audit_org_geo_updated({ actor, changes: changes(record.detail, geoChanges) });
     }

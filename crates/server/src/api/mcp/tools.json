@@ -833,7 +833,7 @@
         "readOnlyHint": true,
         "title": "Search papers and PDF pages"
       },
-      "description": "Search the caller's own private library items and papers explicitly shared with the workspace by page-level Korean/multilingual text and bibliographic metadata, returning page numbers and original NFC snippets with character-offset highlights.",
+      "description": "Search the caller's own private library items and papers explicitly shared with the workspace by page-level Korean/multilingual text and bibliographic metadata, and, where the organization's embeddings are on, by the pages nearest the query in meaning, returning page numbers and original NFC snippets with character-offset highlights; `vectors` says whether the search ranked by meaning too, or why it went by the words alone.",
       "inputSchema": {
         "additionalProperties": false,
         "description": "Arguments for `paper_search`.",
@@ -939,6 +939,60 @@
       },
       "name": "paper_read_pages",
       "title": "Read pages of a paper"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Papers like one"
+      },
+      "description": "Up to five papers of the library the caller reads in the workspace that are likest one paper (itemKey or davNodeId), each at its likest page, by the vectors already made of their pages: nothing is sent to a provider. `vectors` says whether they were asked (`on`) or why not (`vectors_off`, `indexing`, `busy`, `timeout`).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `paper_similar`.",
+        "properties": {
+          "davNodeId": {
+            "description": "WebDAV file UUID (provide either `itemKey` or `davNodeId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "description": "8-character uppercase Zotero item key (provide either `itemKey` or `davNodeId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "libraryId": {
+            "description": "Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Optional owning member user UUID when disambiguating shared library items.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "paper_similar",
+      "title": "Papers like one"
     },
     {
       "annotations": {

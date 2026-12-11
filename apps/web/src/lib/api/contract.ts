@@ -2049,6 +2049,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/{orgId}/embeddings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The embeddings of an organization
+         * @description Who makes the vectors of its text, as its administrators chose (`provider`, `model`,
+         *     `endpoint`, `privateOnly`), the choices its plan gives (`providers`,
+         *     `canEnforcePrivate`), where its text goes now (`serving`, and `whyNone` where it goes
+         *     nowhere), the model of its vectors now (`activeModel`) and how far they have come
+         *     (`progress`). Whether a key of its own is stored is `hasApiKey`, shown by `keyHint`;
+         *     the key is never answered. A space of a person sends nothing out (`personal_space`).
+         */
+        get: operations["getOrgEmbeddings"];
+        /**
+         * Set the embeddings of an organization
+         * @description The whole of them: what is not changed is given as it is, but the key. `hosted` is
+         *     the platform's service, with its own model and no key of the organization's;
+         *     `openai`, `gemini` and `voyage` take a key of its own, where its plan lets it bring
+         *     one (403 `plan_limit`, `can_use_byok_embeddings`); `custom` is an HTTPS endpoint of
+         *     its own (a host with a dot or a public address, no credentials, query or fragment),
+         *     and `privateOnly` refuses the platform's service, where its plan lets it keep its
+         *     text private (`can_enforce_private_embeddings`). `apiKey` stores a key, sealed with
+         *     the server's key (409 `secret_key_required` without one); left out, a stored key
+         *     stays for the same provider and endpoint, and goes with a change of either;
+         *     `clearApiKey` removes it. The job resolves where the text goes at its next run; a
+         *     change of endpoint takes the vectors of before away. What changed is written to the
+         *     organization's audit log (`org_embeddings_updated`), by name, never the key.
+         */
+        put: operations["putOrgEmbeddings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/embeddings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try the embeddings of an organization
+         * @description Asks where its text goes now for the vector of a text of no member's, as a search
+         *     asks it: within a second, the calls of searches at once, and the provider left alone
+         *     a while after it failed again and again, which a failed try counts towards. `outcome`
+         *     is `ok` for a vector as it must be, or why not in a word: `whyNone`'s where the text
+         *     goes nowhere, the search's `vectors` where it failed. A try is one of the
+         *     administrator's searches (429, `Retry-After`).
+         */
+        post: operations["testOrgEmbeddings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/{orgId}/geo-settings": {
         parameters: {
             query?: never;
@@ -10914,6 +10979,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/library/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Papers like one in the library
+         * @description Up to five papers the caller reads in the workspace (their own, and those shared with
+         *     it), likest the paper `itemKey` or `davNodeId` names, each at its likest page: by the
+         *     vectors already made of their pages, so the asking sends nothing to a provider. Only
+         *     the vectors of the organization's active model are read; where it makes none, or its
+         *     model is being changed, `hits` is empty and `vectors` says why (`vectors_off`,
+         *     `indexing`). An item the caller does not read is 404; a file they do not read has
+         *     none like it. The asking is one of the caller's searches: their allowance (429,
+         *     `Retry-After`), one of the turns the vectors may hold of the server's searches of the
+         *     database, and three seconds; where it has none, or no answer by then, `hits` is empty
+         *     and `vectors` says why (`busy`, `timeout`).
+         */
+        get: operations["listSimilarLibraryPapers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/library/sync/cards": {
         parameters: {
             query?: never;
@@ -14434,7 +14528,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_embeddings_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown" | "org_deletion_scheduled" | "org_deletion_cancelled" | "passkey_required" | "passkey_released";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -14458,8 +14552,9 @@ export interface components {
             /**
              * @description The issuer a record of a provider's move names (`oidc_former_provider_…`,
              *     `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
-             *     `model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the
-             *     others.
+             *     `model`, `key_set`, `key_cleared`, by commas, never a key) or of
+             *     `org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,
+             *     `key_set`, `key_cleared`); `null` for the others.
              */
             detail: string | null;
             /** @description The record's identifier. */
@@ -17865,6 +17960,37 @@ export interface components {
              */
             workspaceId: string;
         };
+        /** @description How far an organization's embeddings have come, each count up to `cap`. */
+        EmbeddingsProgress: {
+            /** @description Whether its text is still being queued again after a change of model. */
+            backfilling: boolean;
+            /**
+             * Format: int64
+             * @description The most each count says.
+             */
+            cap: number;
+            /**
+             * Format: int64
+             * @description Chunks embedded by the active model.
+             */
+            embeddedChunks: number;
+            /**
+             * Format: int64
+             * @description Sources given up on after their text failed too often; a change of the
+             *     settings gives them another go.
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Sources still owed an embedding.
+             */
+            owed: number;
+        };
+        /**
+         * @description Where an organization's text goes now.
+         * @enum {string}
+         */
+        EmbeddingsServing: "platform" | "own" | "none";
         /** @description Summary returned after emptying workspace Trash. */
         EmptyTrashResult: {
             /**
@@ -21990,6 +22116,86 @@ export interface components {
          * @enum {string}
          */
         OrgDeletionRefusal: "server_organization" | "own_space";
+        /**
+         * @description A change of an organization's embeddings, whole: what is not changed is given as
+         *     it is, but the key, which is never answered.
+         */
+        OrgEmbeddingsChange: {
+            /**
+             * @description A key of the organization's own to store, sealed; left out, the stored key
+             *     stays, for the same provider and endpoint.
+             */
+            apiKey?: string | null;
+            /** @description Whether to remove the stored key. */
+            clearApiKey?: boolean;
+            /** @description An HTTPS endpoint of the organization's own, for `custom` alone. */
+            endpoint?: string | null;
+            /** @description The provider's model; left out or empty for its default. */
+            model?: string | null;
+            /** @description Whether to refuse the platform's service. */
+            privateOnly?: boolean;
+            /** @description Who is to make them. */
+            provider: components["schemas"]["Provider"];
+        };
+        /**
+         * @description How a try of the organization's embeddings went: a vector of 1,024 finite
+         *     dimensions asked of where its text goes now, for a text of no member's.
+         */
+        OrgEmbeddingsTestResult: {
+            /** @description The model asked; `null` where none was. */
+            model?: string | null;
+            /**
+             * @description `ok` for a vector as it must be; else why not, in a word: one of `whyNone`'s
+             *     where the text goes nowhere, or of the search's `vectors`.
+             */
+            outcome: string;
+        };
+        /** @description The embeddings of an organization, for its administrators. */
+        OrgEmbeddingsView: {
+            /** @description The model of its vectors now (`provider:model@1024`); `null` for none. */
+            activeModel?: string | null;
+            /**
+             * @description Whether its plan lets it refuse the platform's service (`privateOnly`) and use
+             *     an endpoint of its own.
+             */
+            canEnforcePrivate: boolean;
+            /** @description The organization's own endpoint, for `custom`. */
+            endpoint?: string | null;
+            /** @description Whether a key of the organization's own is stored; it is never answered. */
+            hasApiKey: boolean;
+            /** @description The last characters of that key behind an ellipsis; empty for none. */
+            keyHint: string;
+            /** @description The provider's model they chose; empty for its default. */
+            model: string;
+            /** @description Why, in a word, while it is. */
+            pauseReason?: string | null;
+            /**
+             * Format: int64
+             * @description Until when its provider is left alone, after it failed (milliseconds since the
+             *     epoch); `null` while it is not.
+             */
+            pausedUntil?: number | null;
+            /** @description Whether the platform's service is refused to it. */
+            privateOnly: boolean;
+            /** @description How far its embeddings have come. */
+            progress: components["schemas"]["EmbeddingsProgress"];
+            /** @description Who makes them, as its administrators chose. */
+            provider: components["schemas"]["Provider"];
+            /** @description The providers its plan lets it choose. */
+            providers: components["schemas"]["Provider"][];
+            /** @description Where its text goes now. */
+            serving: components["schemas"]["EmbeddingsServing"];
+            /**
+             * Format: int64
+             * @description When its administrators last changed them; 0 for never.
+             */
+            updatedAt: number;
+            /**
+             * @description Why it goes nowhere, where it does not: `personal_space`, `not_entitled`,
+             *     `private_only`, `no_service`, `no_key` or `bad_endpoint`.
+             */
+            whyNone?: string | null;
+        };
         /** @description Request payload for `PUT /api/v1/org/{orgId}/geo-settings`. */
         OrgGeoSettingsChange: {
             /** @description Optional new Google Maps API key to seal and store; omit to keep the current key. */
@@ -22669,6 +22875,7 @@ export interface components {
              *     limit by their letters, taken in no order of relevance).
              */
             queryCut: boolean;
+            vectors?: components["schemas"]["VectorsUsed"] | null;
         };
         /**
          * @description Wire visibility mode requested for a library item.
@@ -23474,6 +23681,11 @@ export interface components {
          * @enum {string}
          */
         PropertyType: "text" | "number" | "select" | "multiSelect" | "date" | "person" | "multiPerson" | "file" | "checkbox" | "url" | "email" | "phone" | "createdTime" | "createdBy" | "updatedTime" | "updatedBy" | "relation" | "formula" | "rollup";
+        /**
+         * @description Who makes an organization's embeddings.
+         * @enum {string}
+         */
+        Provider: "hosted" | "openai" | "gemini" | "voyage" | "custom";
         /**
          * @description A form as whoever holds its address reads it: what it asks and says, and nothing of
          *     the board, its organization or its people, nor what the form sets unasked.
@@ -24820,6 +25032,13 @@ export interface components {
             updatedAt?: number | null;
             /** @description Active signup valve mode. */
             valve: components["schemas"]["SignupValve"];
+        };
+        /** @description The papers most like one, by the vectors their pages already have. */
+        SimilarPapers: {
+            /** @description Up to five papers, the likest first, each at its likest page. */
+            hits: components["schemas"]["PaperSearchHit"][];
+            /** @description Whether vectors answered: `vectors_off` where the organization has none. */
+            vectors: components["schemas"]["VectorsUsed"];
         };
         /**
          * @description Recorded reason a document was skipped during extraction (no OCR).
@@ -27025,6 +27244,12 @@ export interface components {
              */
             uploadId: string;
         };
+        /**
+         * @description Whether a search ranked by vectors too, and why not where it did not: it never
+         *     fails for them, and goes on by its words alone.
+         * @enum {string}
+         */
+        VectorsUsed: "on" | "vectors_off" | "indexing" | "busy" | "breaker_open" | "timeout" | "rate_limited" | "provider_failed";
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {
             /** @description Verification proof method (`dns_txt`). */
@@ -30573,6 +30798,106 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The embeddings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgEmbeddingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putOrgEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgEmbeddingsChange"];
+            };
+        };
+        responses: {
+            /** @description The embeddings as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgEmbeddingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    testOrgEmbeddings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How the try went. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgEmbeddingsTestResult"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -46429,6 +46754,47 @@ export interface operations {
             };
         };
     };
+    listSimilarLibraryPapers: {
+        parameters: {
+            query?: {
+                /** @description 8-character uppercase Zotero item key. */
+                itemKey?: string;
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
+                /** @description WebDAV resource UUID backing a library document. */
+                davNodeId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The papers likest it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimilarPapers"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     searchLibrarySyncCards: {
         parameters: {
             query?: {
@@ -47907,6 +48273,8 @@ export interface operations {
             /** @description What was found. */
             200: {
                 headers: {
+                    /** @description What became of the search's vectors, where it asked for them: `on`, or why it went by its words alone (`vectors_off`, `indexing`, `busy`, `breaker_open`, `timeout`, `rate_limited`, `provider_failed`). */
+                    "search-vectors"?: string;
                     [name: string]: unknown;
                 };
                 content: {

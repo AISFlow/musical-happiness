@@ -4,7 +4,8 @@
   (`OrgSso.svelte`, one line until it is set up), the members and their roles,
   its policies (`OrgPolicy.svelte`: its name, and the switches of the public
   links, of copying out and, while it takes its single sign-on alone, of
-  personal API tokens), its AI assistant (`OrgAi.svelte`), the map service of its
+  personal API tokens), its AI assistant (`OrgAi.svelte`), the embeddings of its
+  search (`OrgEmbeddings.svelte`), the map service of its
   trips (`OrgGeoSettings.svelte`), the members'
   tokens that reach it (`OrgApiTokens.svelte`), its plan and what it used
   (`OrgUsage.svelte`), its integrations (the webhooks,
@@ -41,6 +42,7 @@
   import { isBackendError } from '$lib/state/backend.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OrgAiChange } from '$lib/state/assistant.ts';
+  import type { OrgEmbeddingsChange } from '$lib/state/org-embeddings.ts';
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
   import { safeOidcAuthorizationUrl, type OidcSettings } from '$lib/state/oidc.ts';
   import type { OrgMember } from '$lib/state/organization.ts';
@@ -53,6 +55,7 @@
   import { securityProblem, stepUpAsked } from '$lib/state/security-words.ts';
 
   import OrgAi from './OrgAi.svelte';
+  import OrgEmbeddings from './OrgEmbeddings.svelte';
   import OrgGeoSettings from './OrgGeoSettings.svelte';
   import OrgApiTokens from './OrgApiTokens.svelte';
   import OrgPolicy from './OrgPolicy.svelte';
@@ -322,6 +325,14 @@
         read={() => admin.aiSettings()}
         save={(change: OrgAiChange) => guarded(() => admin.saveAiSettings(change))}
         test={(apiKey?: string, model?: string) => admin.testAi(apiKey, model)}
+      />
+    {/key}
+
+    {#key admin.orgId}
+      <OrgEmbeddings
+        read={() => admin.embeddingsSettings()}
+        save={(change: OrgEmbeddingsChange) => guarded(() => admin.saveEmbeddings(change))}
+        test={() => admin.testEmbeddings()}
       />
     {/key}
 

@@ -1,4 +1,5 @@
-//! Schema member-presence table for workspace AI Q&A and board AI property autofill.
+//! Schema member-presence table for workspace AI Q&A, board AI property autofill, and an
+//! organization's embeddings.
 
 use super::Members;
 
@@ -25,4 +26,19 @@ pub(super) const AI: &[(&str, Members)] = &[
     ("BoardAiAutofillValue", Members::AsWritten),
     ("BoardAiAutofillItem", Members::AllBut(&["reason"])),
     ("BoardAiAutofillResult", Members::All),
+    (
+        "OrgEmbeddingsView",
+        Members::AllBut(&[
+            "endpoint",
+            "whyNone",
+            "activeModel",
+            "pausedUntil",
+            "pauseReason",
+        ]),
+    ),
+    ("OrgEmbeddingsChange", Members::Only(&["provider"])),
+    ("OrgEmbeddingsTestResult", Members::AllBut(&["model"])),
+    ("EmbeddingsServing", Members::AsWritten),
+    ("Provider", Members::AsWritten),
+    ("EmbeddingsProgress", Members::All),
 ];
