@@ -150,16 +150,19 @@
     location.assign(safeOidcAuthorizationUrl(await admin.startOidcTrial()));
   }
 
-  /** Downloads the audit log, saves it immediately, then refreshes the audit list. */
+  /**
+   * Downloads the audit log, saves it, then reads the records again: a read that fails
+   * is said by the records (`recordsStale`), not as an export that failed.
+   */
   async function exportAudit(): Promise<'ok' | 'plan_limit' | 'failed'> {
     try {
       const { bytes, name } = await admin.exportAudit();
       saveBlob(bytes, name);
-      await admin.reloadRecords();
-      return 'ok';
     } catch (error) {
       return isBackendError(error) && error.reason === 'plan_limit' ? 'plan_limit' : 'failed';
     }
+    await admin.reloadRecords();
+    return 'ok';
   }
 
   // Each API token names its owner: looked up, not searched, among the organization's members.
@@ -368,18 +371,9 @@
           />
         {/key}
       {:else if webhooksOpen && webhooksChunk.failed}
-        <div class="flex items-center gap-3">
-          <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
-          <Button
-            variant="outline"
-            class="roomy:min-h-touch"
-            onclick={() => {
-              webhooksChunk.retry();
-            }}
-          >
-            {m.app_retry()}
-          </Button>
-        </div>
+        {@render notRead(() => {
+          webhooksChunk.retry();
+        })}
       {:else}
         <Button
           variant="outline"
@@ -405,6 +399,9 @@
 
     <section class="flex flex-col gap-3" aria-labelledby="org-records">
       <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>
+      {#if admin.recordsStale}
+        {@render notRead(() => void admin.reloadRecords())}
+      {/if}
       <AuditList
         records={admin.records}
         {locale}
@@ -421,6 +418,14 @@
     {/if}
   {/if}
 </main>
+
+<!-- What was not read: said, with a way to read it again. -->
+{#snippet notRead(retry: () => void)}
+  <div class="flex items-center gap-3">
+    <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+    <Button variant="outline" class="roomy:min-h-touch" onclick={retry}>{m.app_retry()}</Button>
+  </div>
+{/snippet}
 
 {#if security && confirmPassword}
   {@const calls = security}
