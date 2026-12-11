@@ -1,12 +1,14 @@
 //! The keys of the items the Zotero plugin's sync writes (25C) under one citekey per
 //! workspace (28A), as merge train 8 put them together: a batch never fails because a key
-//! it brings is taken, the item gets the next free one and the answer says so; and the
-//! batch holds its rows before the turns of keys, as a share does, so that the two at once
-//! never deadlock (`40P01`).
+//! it brings is taken, the item gets the next free one and the answer says so, or, where
+//! none is free, names the item; and the batch holds its rows before the turns of keys, as
+//! a share does, so that the two at once never deadlock (`40P01`).
 
 use fvoci_model::dav::library_item::{LibraryVisibility, ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::dav::library_sync::{LibrarySyncBatch, SyncLibraryItemInput, ZoteroVersion};
 use fvoci_model::paper::PaperVisibilityKind;
+use fvoci_model::paper::citekey::Citekey;
+use serde_json::json;
 
 use super::{CAP, attention, key_of, share};
 use crate::common;
@@ -204,6 +206,73 @@ async fn a_batch_and_a_share_of_the_same_item_at_once_both_go_through() {
     assert_eq!(
         stored_key(&test, &carol, "RACE2345").await.as_deref(),
         Some("race7")
+    );
+    test.teardown().await;
+}
+
+/// Where every key like the one an item wants is taken among its owner's own (the key,
+/// then `-b` to `-zz`), the batch is applied all the same and its answer names the item,
+/// as the plugin reads it: a new item has no key, one that had a key keeps it. An item
+/// keyed as it asked is not named.
+#[tokio::test]
+async fn a_batch_names_the_items_no_key_could_be_settled_for() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_unsettled").await;
+    let wanted: Citekey = "kim2026deep".parse().expect("a key");
+    let candidates: Vec<String> = (0..)
+        .map_while(|attempt| wanted.candidate(attempt))
+        .map(|key| key.as_str().to_owned())
+        .collect();
+    assert_eq!(
+        candidates.len(),
+        702,
+        "the key, then -b to -z and -aa to -zz"
+    );
+    let rows: Vec<String> = candidates
+        .iter()
+        .enumerate()
+        .map(|(n, key)| format!("('{alice}', 'users/1', 'TK{n:06}', '{key}', now(), now())"))
+        .collect();
+    test.execute_unchecked(&format!(
+        "INSERT INTO library_items \
+         (owner_id, library_id, item_key, citekey, created_at, updated_at) VALUES {}",
+        rows.join(", ")
+    ))
+    .await
+    .expect("every candidate is taken");
+    let own = batch(vec![synced("OLDK2345", 1, Some("lee2025own"))]);
+    test.apply_library_sync_batch(&alice, &own)
+        .await
+        .expect("keyed");
+
+    let taken = batch(vec![
+        synced("NEWK2345", 1, Some("kim2026deep")),
+        synced("OLDK2345", 2, Some("kim2026deep")),
+        synced("FINE2345", 1, Some("park2024fine")),
+    ]);
+    let answer = test
+        .apply_library_sync_batch(&alice, &taken)
+        .await
+        .expect("applied all the same");
+    assert_eq!(answer.upserted_items, 3);
+    let wire = serde_json::to_value(&answer).expect("the answer as sent");
+    assert_eq!(
+        wire["unsettled"],
+        json!([
+            {"libraryId": "users/1", "itemKey": "NEWK2345", "wanted": "kim2026deep"},
+            {"libraryId": "users/1", "itemKey": "OLDK2345", "wanted": "kim2026deep", "kept": "lee2025own"},
+        ]),
+        "{wire}"
+    );
+    assert_eq!(wire["rekeyed"], json!([]));
+    assert_eq!(stored_key(&test, &alice, "NEWK2345").await, None);
+    assert_eq!(
+        stored_key(&test, &alice, "OLDK2345").await.as_deref(),
+        Some("lee2025own")
+    );
+    assert_eq!(
+        stored_key(&test, &alice, "FINE2345").await.as_deref(),
+        Some("park2024fine")
     );
     test.teardown().await;
 }

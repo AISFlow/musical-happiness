@@ -102,14 +102,61 @@ function splitRefused(step, queue, skip) {
   return [];
 }
 
+const recordCount = (step) => step.items.length + step.annotations.length;
+
+// The first `most` records of `step`, with its deletions, and the rest: papers stay before
+// their annotations, which follow them in a step.
+function cutStep(step, most) {
+  const first = { ...emptyStep(), deletedItemKeys: step.deletedItemKeys, deletedAnnotationKeys: step.deletedAnnotationKeys };
+  const rest = emptyStep();
+  const items = step.items.length;
+  first.items = step.items.slice(0, most);
+  rest.items = step.items.slice(most);
+  first.annotations = step.annotations.slice(0, Math.max(0, most - items));
+  rest.annotations = step.annotations.slice(Math.max(0, most - items));
+  return [first, rest];
+}
+
+// A 408 (`request_too_slow`) says the link brought the batch slower than the server waits
+// for a body of its size: a batch with deletions sends them on their own first, as a 413
+// does; records are cut in half and sent again, down to one paper or annotation, and
+// deletions alone in halves, down to one key. One alone too slow fails the sync. Each
+// batch that gets through lets the next hold twice as many records again, until no step
+// is cut.
+const MOST_RECORDS = MAX_ITEMS_PER_BATCH + MAX_ANNOTATIONS_PER_BATCH;
+
+const deletionCount = (step) => step.deletedItemKeys.length + step.deletedAnnotationKeys.length;
+
+// The pieces a batch with deletions that was too slow is sent again in, in order: its
+// deletions ahead of its records, or deletions alone in halves; null for one key alone.
+function splitSlowDeletions(step) {
+  if (recordCount(step)) {
+    const deletions = { ...emptyStep(), deletedItemKeys: step.deletedItemKeys, deletedAnnotationKeys: step.deletedAnnotationKeys };
+    return [deletions, { ...step, deletedItemKeys: [], deletedAnnotationKeys: [] }];
+  }
+  const keys = [...step.deletedItemKeys.map((k) => ["deletedItemKeys", k]), ...step.deletedAnnotationKeys.map((k) => ["deletedAnnotationKeys", k])];
+  if (keys.length < 2) return null;
+  const half = Math.ceil(keys.length / 2);
+  const first = emptyStep();
+  const second = emptyStep();
+  keys.forEach(([field, key], i) => (i < half ? first : second)[field].push(key));
+  return [first, second];
+}
+
 // Sends the plan in order; only the last batch carries `cursorVersion`, so a failed batch
 // leaves the server cursor where it was. Each applied batch is recorded, so the next sync
 // sends again only what did not get through.
 export async function sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent, skip }) {
-  const totals = { cursorVersion: cursor, upsertedItems: 0, upsertedAnnotations: 0, deletedItems: 0, deletedAnnotations: 0 };
+  const totals = { cursorVersion: cursor, upsertedItems: 0, upsertedAnnotations: 0, deletedItems: 0, deletedAnnotations: 0, unsettled: [] };
   const queue = [...plan];
+  let most = MOST_RECORDS;
   while (queue.length) {
-    const step = queue.shift();
+    let step = queue.shift();
+    if (recordCount(step) > most) {
+      const [first, rest] = cutStep(step, most);
+      queue.unshift(rest);
+      step = first;
+    }
     const payload = { libraryId, items: step.items, annotations: step.annotations };
     if (step.deletedItemKeys.length) payload.deletedItemKeys = step.deletedItemKeys;
     if (step.deletedAnnotationKeys.length) payload.deletedAnnotationKeys = step.deletedAnnotationKeys;
@@ -118,18 +165,31 @@ export async function sendSyncPlan(client, { libraryId, plan, cursor, finalCurso
     try {
       res = await client.syncBatch(payload);
     } catch (err) {
+      if (err?.status === 408 && deletionCount(step)) {
+        const pieces = splitSlowDeletions(step);
+        if (!pieces) throw err;
+        queue.unshift(...pieces);
+        continue;
+      }
+      if (err?.status === 408 && recordCount(step) > 1) {
+        most = Math.ceil(recordCount(step) / 2);
+        queue.unshift(step);
+        continue;
+      }
       const pieces = err?.status === 413 ? splitRefused(step, queue, skip) : null;
       if (!pieces) throw err;
       queue.unshift(...pieces);
       if (!queue.length && finalCursor > cursor) queue.push(emptyStep());
       continue;
     }
+    most = Math.min(most * 2, MOST_RECORDS);
     onSent(step, res);
     totals.upsertedItems += Number(res.upsertedItems ?? step.items.length);
     totals.upsertedAnnotations += Number(res.upsertedAnnotations ?? step.annotations.length);
     totals.deletedItems += Number(res.deletedItems ?? step.deletedItemKeys.length);
     totals.deletedAnnotations += Number(res.deletedAnnotations ?? step.deletedAnnotationKeys.length);
     if (res.cursorVersion !== undefined && res.cursorVersion !== null) totals.cursorVersion = Number(res.cursorVersion);
+    if (Array.isArray(res.unsettled)) totals.unsettled.push(...res.unsettled);
   }
   return totals;
 }

@@ -203,18 +203,19 @@ export class SyncedBlocksStore {
    * Saves `bodyJson` as the body of `syncedBlockId` after the saves of it sent
    * before, expecting `base.version` as it is when this one is sent: the
    * version the editor's content was made on, which each save that lands moves
-   * on. A write of elsewhere since makes it a conflict (`entry.conflict`).
+   * on. A write of elsewhere since makes it a conflict (`entry.conflict`). One sent
+   * again by the view that kept it names the `account` it was written under.
    */
   save(
     syncedBlockId: string,
     bodyJson: DocNode | null,
     editorToken: string,
     base: SyncedBlockBase,
-    title?: string,
+    { title, account }: { title?: string; account?: string } = {},
   ): Promise<SyncedBlockView | undefined> {
     const before = this.#saves.get(syncedBlockId) ?? Promise.resolve();
     const send = (): Promise<SyncedBlockView | undefined> =>
-      this.#send(syncedBlockId, bodyJson, editorToken, base, title);
+      this.#send(syncedBlockId, bodyJson, editorToken, base, { title, account });
     // Sent once the one before is over, however that one ended.
     const sent = before.then(send, send);
     this.#saves.set(syncedBlockId, sent);
@@ -229,7 +230,7 @@ export class SyncedBlocksStore {
     bodyJson: DocNode | null,
     editorToken: string,
     base: SyncedBlockBase,
-    title: string | undefined,
+    { title, account }: { title?: string; account?: string },
   ): Promise<SyncedBlockView | undefined> {
     this.#syncWorkspace();
     const workspaceId = this.#workspace.info?.id;
@@ -241,11 +242,12 @@ export class SyncedBlocksStore {
     this.#entries.set(syncedBlockId, { ...current, saving: true, error: undefined });
 
     try {
-      const updated = await api.update(workspaceId, syncedBlockId, {
-        expectedVersion: base.version,
-        bodyJson,
-        ...(title !== undefined ? { title } : {}),
-      });
+      const updated = await api.update(
+        workspaceId,
+        syncedBlockId,
+        { expectedVersion: base.version, bodyJson, ...(title !== undefined ? { title } : {}) },
+        account,
+      );
       base.version = updated.version;
       const latest = this.#entries.get(syncedBlockId);
       // A read sent after this save may have been answered before it landed: what

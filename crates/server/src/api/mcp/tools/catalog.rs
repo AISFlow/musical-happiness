@@ -195,7 +195,9 @@ impl Tool {
                  name, or every item of a scope (all, mine or shared; at most 1,000). Values are \
                  NFC with LaTeX's special characters escaped in BibTeX. The text holds at most \
                  64 KiB, cut after its last whole entry: count is how many entries it holds, \
-                 total how many there are, truncated whether some were left out."
+                 total how many there are, truncated whether some were left out. shadowed lists \
+                 each key given that names a paper shared in the workspace while the caller's \
+                 own private paper has it too, with the title of theirs (yours)."
             }
             Self::ListJournals => {
                 "List the journals (`kind: \"journal\"`) the caller can read in the workspace. \

@@ -287,11 +287,17 @@ pub(super) async fn paper_export_bibliography(
         org_kind: ws.kind,
     };
     let _slot = ws.app.start_export(&ws.caller.user_id)?;
+    let mut shadowed = Vec::new();
     let rows = match args.keys {
         Some(keys) if keys.is_empty() => {
             return Err(ToolError::arguments("keys must name at least one key"));
         }
-        Some(keys) => ws.app.cited_items_by_keys(reader, &keys).await?,
+        Some(keys) => {
+            // One read of what the keys name: the notice is of the entries written.
+            let rows = ws.app.cited_items_by_keys(reader, &keys).await?;
+            shadowed = ws.app.shadowed_of(reader, &rows).await?;
+            rows
+        }
         None => {
             let scope = args
                 .scope
@@ -310,6 +316,10 @@ pub(super) async fn paper_export_bibliography(
         "total": rows.len(),
         "truncated": truncated,
         "text": text,
+        "shadowed": shadowed
+            .iter()
+            .map(|(key, yours)| serde_json::json!({"key": key, "yours": yours}))
+            .collect::<Vec<_>>(),
     }))
 }
 

@@ -1,5 +1,6 @@
 //! Streaming text extraction for ZIP-packaged documents (`.docx` OOXML and `.hwpx` OWPML).
 
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek};
 
 use zip::ZipArchive;
@@ -178,40 +179,138 @@ pub(crate) fn numbered_xml_parts(names: &[String], prefix: &str, suffix: &str) -
         .collect()
 }
 
-/// Streaming XML handler for OOXML `WordprocessingML` parts (`word/*.xml`).
+/// Maximum namespace declarations read from one start tag, bounding per-tag scratch state.
+const MAX_TAG_DECLS: usize = 128;
+/// Maximum open elements that hold namespace declarations at once, bounding the undo stack.
+const MAX_DECLARING_DEPTH: usize = 128;
+/// Maximum prefixes bound at once in a Word XML part, bounding the active namespace map.
+const MAX_BOUND_PREFIXES: usize = 256;
+
+/// The namespaces of `WordprocessingML`: the transitional one Word writes, and the strict
+/// one of ISO/IEC 29500.
+const WORDPROCESSING_ML: [&str; 2] = [
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "http://purl.oclc.org/ooxml/wordprocessingml/main",
+];
+
+/// What the declarations of one element bound: each prefix, with the namespace it named
+/// before them, to name again when the element ends.
+type Shadowed = Vec<(String, Option<String>)>;
+
+/// What one open element bound, with its nesting depth so non-declaring elements pop nothing.
+#[derive(Debug)]
+struct OpenScope {
+    depth: usize,
+    shadowed: Shadowed,
+}
+
+/// Streaming XML handler for OOXML `WordprocessingML` parts (`word/*.xml`). An element is
+/// Word's by the namespace its prefix names where it stands, whatever the writer called
+/// it: `w` for Word, `ns0` for Python's `ElementTree`, none for the default namespace,
+/// two prefixes for the one namespace, or a prefix bound to another below. A part that
+/// declares none for its root's prefix is read by that prefix, as Word's.
 #[derive(Debug, Default)]
 struct DocxHandler {
+    depth: usize,
     text_depth: usize,
+    /// The prefix of the part's root.
+    root: Option<String>,
+    /// The prefixes bound where the parser stands (`""` for the default namespace).
+    bound: HashMap<String, String>,
+    /// What the start tag being read declares.
+    declared: Vec<(String, String)>,
+    /// Open elements that bound at least one prefix, paired with their nesting depth.
+    open: Vec<OpenScope>,
 }
 
 impl DocxHandler {
-    fn is_word_tag(name: &str, expected: &str) -> bool {
-        match name.split_once(':') {
-            Some((prefix, local)) => prefix == "w" && local == expected,
-            None => name == expected,
+    /// Binds what the start tag declared within the caps, and says what that shadowed.
+    fn declare(&mut self, kind: TagKind) -> Shadowed {
+        let declared = std::mem::take(&mut self.declared);
+        if declared.is_empty() {
+            return Vec::new();
         }
+        if kind == TagKind::Open
+            && (self.open.len() >= MAX_DECLARING_DEPTH || self.depth == usize::MAX)
+        {
+            return Vec::new();
+        }
+        let mut shadowed = Vec::new();
+        for (prefix, namespace) in declared {
+            if !self.bound.contains_key(&prefix) && self.bound.len() >= MAX_BOUND_PREFIXES {
+                continue;
+            }
+            let before = self.bound.insert(prefix.clone(), namespace);
+            shadowed.push((prefix, before));
+        }
+        shadowed
+    }
+
+    /// Names again what `shadowed` bound before an element that ends.
+    fn undeclare(&mut self, shadowed: Shadowed) {
+        for (prefix, before) in shadowed.into_iter().rev() {
+            match before {
+                Some(namespace) => self.bound.insert(prefix, namespace),
+                None => self.bound.remove(&prefix),
+            };
+        }
+    }
+
+    /// The local name of `name`, if it is an element of `WordprocessingML` here.
+    fn word_local<'n>(&self, name: &'n str) -> Option<&'n str> {
+        let (prefix, local) = name.split_once(':').unwrap_or(("", name));
+        let word = match self.bound.get(prefix) {
+            Some(namespace) => WORDPROCESSING_ML.contains(&namespace.as_str()),
+            None => self.root.as_deref() == Some(prefix),
+        };
+        word.then_some(local)
+    }
+
+    #[cfg(test)]
+    fn namespace_state_lens(&self) -> (usize, usize, usize) {
+        (self.open.len(), self.bound.len(), self.declared.len())
     }
 }
 
 impl XmlHandler for DocxHandler {
     fn on_start(&mut self, name: &str, kind: TagKind, out: &mut TextCollector) {
-        if Self::is_word_tag(name, "t") && kind == TagKind::Open {
-            self.text_depth = self.text_depth.saturating_add(1);
-        } else if Self::is_word_tag(name, "tab") {
-            out.push_space();
-        } else if Self::is_word_tag(name, "br") || Self::is_word_tag(name, "cr") {
-            out.push_newline();
+        if self.root.is_none() {
+            let prefix = name.split_once(':').map_or("", |(prefix, _)| prefix);
+            self.root = Some(prefix.to_owned());
+        }
+        let shadowed = self.declare(kind);
+        match self.word_local(name) {
+            Some("t") if kind == TagKind::Open => {
+                self.text_depth = self.text_depth.saturating_add(1);
+            }
+            Some("tab") => out.push_space(),
+            Some("br" | "cr") => out.push_newline(),
+            _ => {}
+        }
+        if kind == TagKind::Open {
+            self.depth = self.depth.saturating_add(1);
+            if !shadowed.is_empty() {
+                self.open.push(OpenScope {
+                    depth: self.depth,
+                    shadowed,
+                });
+            }
+        } else {
+            self.undeclare(shadowed);
         }
     }
 
     fn on_end(&mut self, name: &str, out: &mut TextCollector) {
-        if Self::is_word_tag(name, "t") {
-            self.text_depth = self.text_depth.saturating_sub(1);
-        } else if Self::is_word_tag(name, "p") || Self::is_word_tag(name, "tr") {
-            out.push_newline();
-        } else if Self::is_word_tag(name, "tc") {
-            out.push_space();
+        match self.word_local(name) {
+            Some("t") => self.text_depth = self.text_depth.saturating_sub(1),
+            Some("p" | "tr") => out.push_newline(),
+            Some("tc") => out.push_space(),
+            _ => {}
         }
+        if let Some(scope) = self.open.pop_if(|scope| scope.depth == self.depth) {
+            self.undeclare(scope.shadowed);
+        }
+        self.depth = self.depth.saturating_sub(1);
     }
 
     fn text_mode(&self) -> TextMode {
@@ -219,6 +318,17 @@ impl XmlHandler for DocxHandler {
             TextMode::Emit
         } else {
             TextMode::Skip
+        }
+    }
+
+    fn reads_namespaces(&self) -> bool {
+        true
+    }
+
+    fn on_namespace(&mut self, prefix: &str, namespace: &str) {
+        if self.declared.len() < MAX_TAG_DECLS {
+            self.declared
+                .push((prefix.to_owned(), namespace.to_owned()));
         }
     }
 }
@@ -258,3 +368,6 @@ impl XmlHandler for HwpxHandler {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
