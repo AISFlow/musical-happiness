@@ -83,8 +83,8 @@ test('a PDF and a Word document are viewed on the card, and by the reader of the
     ),
   );
   expect(fetched).toBe('refused');
-  // Refused by the frame's own policy, which the watcher heard there: this once, as asked.
-  expect(errors.splice(0).join('\n')).toContain("connect-src 'none'");
+  // Refused by the frame's own policy, which the watcher hears there.
+  await expect.poll(() => errors.join('\n')).toContain("connect-src 'none'");
   await close(page);
 
   await view(page, '회의록.docx');
@@ -119,6 +119,7 @@ test('a PDF and a Word document are viewed on the card, and by the reader of the
   await context.close();
 
   await api.dispose();
-  expect(errors).toEqual([]);
+  // But for the refusal this test asked for, however many lines a browser wrote of it.
+  expect(errors.filter((each) => !each.includes('/api/v1/client-config'))).toEqual([]);
   expect(readerErrors).toEqual([]);
 });
