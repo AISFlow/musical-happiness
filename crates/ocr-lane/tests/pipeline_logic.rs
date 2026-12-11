@@ -511,6 +511,25 @@ fn nearby_rows_never_chain_into_one() {
         line("left", 100.0, 14.0, 30.0),
     ];
     assert_eq!(order(&row), ["left", "right"], "one row, left to right");
+
+    // A skewed table row: each cell starts 4 px higher than the one to its left, 16 px in all.
+    let skewed: Vec<RecognizedLine> = (0..5_u8)
+        .rev()
+        .map(|cell| {
+            let at = f32::from(cell);
+            line(
+                &format!("cell {cell}"),
+                100.0 + at * 120.0,
+                26.0 - at * 4.0,
+                20.0,
+            )
+        })
+        .collect();
+    assert_eq!(
+        order(&skewed),
+        ["cell 0", "cell 1", "cell 2", "cell 3", "cell 4"],
+        "a skewed row stays one row, left to right"
+    );
 }
 
 #[test]

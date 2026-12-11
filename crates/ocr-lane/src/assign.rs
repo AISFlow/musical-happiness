@@ -12,11 +12,11 @@ const CONTAINMENT_MARGIN_PX: f32 = 4.0;
 const MIN_OVERLAP_FRACTION: f32 = 0.25;
 
 /// Y-coordinate grouping threshold (pixels) for sorting lines within a single region:
-/// how far below its row's first line a line's top may start.
+/// how far below the line before it a line's top may start and stay in its row.
 const LINE_ROW_Y_THRESHOLD: f32 = 10.0;
 
-/// How much of the shorter of two lines must overlap the other vertically for them to
-/// share a row.
+/// How much of the shorter of two neighbouring lines must overlap the other vertically for
+/// them to share a row.
 const MIN_ROW_VERTICAL_OVERLAP: f32 = 0.5;
 
 /// Minimum width (pixels) of each half when splitting a line box that bridges two columns.
@@ -223,14 +223,16 @@ pub fn sort_region_lines(lines: &mut [&RecognizedLine]) {
         ly.partial_cmp(&ry).unwrap_or(Ordering::Equal)
     });
 
-    // A row is its first line and the lines after it that start within
-    // LINE_ROW_Y_THRESHOLD of that line's top and overlap it vertically: measured from the
-    // row's first line, so nearby rows never chain into one.
+    // A row goes on while each line starts within LINE_ROW_Y_THRESHOLD of the line before it
+    // and overlaps that line vertically by half the shorter one: a skewed row whose tops
+    // drift across the page stays one row, and short rows a few pixels apart, which never
+    // overlap, never chain into one.
     let mut row_start = 0;
     while row_start < lines.len() {
-        let anchor = lines[row_start].quad.aabb();
         let mut row_end = row_start + 1;
-        while row_end < lines.len() && shares_row(anchor, lines[row_end].quad.aabb()) {
+        while row_end < lines.len()
+            && shares_row(lines[row_end - 1].quad.aabb(), lines[row_end].quad.aabb())
+        {
             row_end += 1;
         }
         lines[row_start..row_end].sort_by(|left, right| {
@@ -242,11 +244,11 @@ pub fn sort_region_lines(lines: &mut [&RecognizedLine]) {
     }
 }
 
-/// Whether a line (its box `[x1, y1, x2, y2]`) belongs to the row that `anchor` begins.
-fn shares_row(anchor: [f32; 4], line: [f32; 4]) -> bool {
-    let overlap = (anchor[3].min(line[3]) - anchor[1].max(line[1])).max(0.0);
-    let shorter = (anchor[3] - anchor[1]).min(line[3] - line[1]).max(1.0);
-    line[1] - anchor[1] < LINE_ROW_Y_THRESHOLD && overlap >= shorter * MIN_ROW_VERTICAL_OVERLAP
+/// Whether a line (its box `[x1, y1, x2, y2]`) continues the row of the line before it.
+fn shares_row(previous: [f32; 4], line: [f32; 4]) -> bool {
+    let overlap = (previous[3].min(line[3]) - previous[1].max(line[1])).max(0.0);
+    let shorter = (previous[3] - previous[1]).min(line[3] - line[1]).max(1.0);
+    line[1] - previous[1] < LINE_ROW_Y_THRESHOLD && overlap >= shorter * MIN_ROW_VERTICAL_OVERLAP
 }
 
 /// Assembles reading-ordered [`Region`]s and full page text from layout regions and
