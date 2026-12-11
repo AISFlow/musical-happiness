@@ -281,6 +281,11 @@ pub enum StoreError {
         reason: String,
     },
 
+    /// `COMMIT` failed without an answer from PostgreSQL that the transaction rolled
+    /// back: whether the database kept its writes is not known.
+    #[error("transaction commit outcome unknown: {0}")]
+    CommitOutcomeUnknown(#[source] sqlx::Error),
+
     /// The database reported an error.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
@@ -346,6 +351,23 @@ impl StoreError {
             }
             other => other,
         }
+    }
+
+    /// Maps a failure of `COMMIT`: an error response from PostgreSQL rolled the
+    /// transaction back; any other failure (a lost connection, a protocol or I/O error)
+    /// leaves whether it committed unknown.
+    #[must_use]
+    pub(crate) fn from_commit(error: sqlx::Error) -> Self {
+        match error {
+            sqlx::Error::Database(_) => Self::Database(error),
+            other => Self::CommitOutcomeUnknown(other),
+        }
+    }
+
+    /// Whether the transaction's `COMMIT` failed without saying if it rolled back.
+    #[must_use]
+    pub const fn is_commit_outcome_unknown(&self) -> bool {
+        matches!(self, Self::CommitOutcomeUnknown(_))
     }
 
     /// Returns `true` if the pool of connections gave none in its own time.

@@ -772,7 +772,7 @@ async fn finish<T>(
 ) -> Result<T, StoreError> {
     match result {
         Ok(value) => {
-            tx.commit().await?;
+            tx.commit().await.map_err(StoreError::from_commit)?;
             visibility.settled();
             auth.settled();
             Ok(value)
