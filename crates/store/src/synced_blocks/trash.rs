@@ -223,7 +223,7 @@ async fn embed_where_written_since(
     trashed_at: Option<i64>,
 ) -> Result<(), StoreError> {
     // `DISTINCT` keeps the read of the bodies apart from the join: each is read once.
-    let mut sql = scope.sql(
+    let mut sql = scope.sql([
         "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \
          SELECT sb.org_id, sb.id, embedding.block_id, embedding.updated_at FROM (\
          SELECT DISTINCT b.org_id, b.id AS block_id, b.updated_at, \
@@ -231,9 +231,10 @@ async fn embed_where_written_since(
          JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id \
          CROSS JOIN LATERAL jsonb_path_query(b.body, \
          '$.** ? (@.type == \"syncedBlock\").attrs.id') AS embedded(id) \
-         WHERE c.kind <> 'diary' AND b.type IN ('card', 'page', 'unit', 'journal_entry') \
-         AND c.workspace_id = (SELECT w.workspace_id FROM containers AS w WHERE w.id = ",
-    );
+         WHERE c.kind <> 'diary' AND b.type IN ",
+        crate::blocks::TITLED_BLOCK_TYPES_SQL,
+        " AND c.workspace_id = (SELECT w.workspace_id FROM containers AS w WHERE w.id = ",
+    ]);
     sql.bind(Id(container_id)).push(")");
     if let Some(at) = trashed_at {
         sql.push_bind(" AND b.updated_at >= ", Time(at));
