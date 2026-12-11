@@ -505,12 +505,17 @@ async fn body_before_completion(
     let mut sql = scope.sql("SELECT body FROM body_versions WHERE block_id = ");
     sql.bind(Id(&card.id))
         .push_bind(" AND version = ", before.int(0)?);
-    let Some(row) = scope.fetch_optional(sql).await? else {
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(" AND org_id = ", org);
+    }
+    let Some(body) = scope
+        .fetch_optional(sql)
+        .await?
+        .map(|row| row.opt_body(0, "body"))
+        .transpose()?
+        .flatten()
+    else {
         return Ok(None);
-    };
-    let body = match row.json(0, "body")? {
-        Value::Null => return Ok(None),
-        document => Body::from_stored(document),
     };
     let unchecked = with_tasks_unchecked(&body);
     Ok((body_digest(Some(&unchecked)) == held).then_some(body))

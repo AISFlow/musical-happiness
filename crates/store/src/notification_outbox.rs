@@ -9,7 +9,6 @@
 //! the latest of it.
 
 use fvoci_model::{NotificationKind, new_id};
-use serde_json::{Value, json};
 
 use crate::Store;
 use crate::db::{FromRow, Id, OptId, Param, Row, RowLock, Scope, Sql, Time};
@@ -170,11 +169,11 @@ impl Store {
                 .push(" ORDER BY created_at DESC, id DESC LIMIT 1");
             if let Some(row) = scope.fetch_optional(sql).await? {
                 let (org_id, id) = (row.id(0)?, row.id(1)?);
-                let counted = row.json(3, "notifications.counted")?;
+                let counted = row.json_as(3, "notifications.counted")?;
                 let Some(counted) = with_counted(counted, &event.source_id, &event.actor_id) else {
                     return Ok(Told::Counted(id));
                 };
-                let doers = with_doer(row.json(2, "notifications.doers")?, &event.actor_id);
+                let doers = with_doer(row.json_as(2, "notifications.doers")?, &event.actor_id);
                 let mut sql = scope.sql("UPDATE notifications SET updated_at = ");
                 sql.push(&scope.greatest_open())
                     .bind(Time(now))
@@ -221,7 +220,7 @@ impl Store {
                 .push_bind(", ", Time(now))
                 .push_bind(
                     ", 1, ",
-                    Param::jsonb(&with_doer(json!([]), &event.actor_id))?,
+                    Param::jsonb(&with_doer(Vec::new(), &event.actor_id))?,
                 )
                 .push_bind(
                     ", ",
@@ -312,10 +311,8 @@ async fn made_by_one(
 }
 
 /// The doers of a line as it stores them (`doers`, a JSON list), with `doer` after
-/// them where it is not among them yet and they are fewer than [`MOST_DOERS`]. A list
-/// that does not read is taken for none: it counts people, and holds nothing else.
-fn with_doer(doers: Value, doer: &str) -> Vec<String> {
-    let mut doers: Vec<String> = serde_json::from_value(doers).unwrap_or_default();
+/// them where it is not among them yet and they are fewer than [`MOST_DOERS`].
+fn with_doer(mut doers: Vec<String>, doer: &str) -> Vec<String> {
     if !doer.is_empty() && doers.len() < MOST_DOERS && !doers.iter().any(|known| known == doer) {
         doers.push(doer.to_owned());
     }
@@ -325,10 +322,12 @@ fn with_doer(doers: Value, doer: &str) -> Vec<String> {
 /// What a line counted (`counted`, a JSON list of [source, doer] pairs) with the
 /// doing of `doer` in `source` after it, or `None` where it is among them already: the
 /// same person doing the same in the same place again. A doing of nobody known is
-/// counted without being kept, and so is any past [`MOST_DOERS`] pairs. A list that
-/// does not read is taken for none.
-fn with_counted(counted: Value, source: &str, doer: &str) -> Option<Vec<(String, String)>> {
-    let mut counted: Vec<(String, String)> = serde_json::from_value(counted).unwrap_or_default();
+/// counted without being kept, and so is any past [`MOST_DOERS`] pairs.
+fn with_counted(
+    mut counted: Vec<(String, String)>,
+    source: &str,
+    doer: &str,
+) -> Option<Vec<(String, String)>> {
     if counted
         .iter()
         .any(|(was_in, by)| was_in == source && by == doer)
@@ -425,8 +424,8 @@ impl FromRow for NotificationEvent {
 mod tests {
     use super::*;
 
-    /// What a list of the stored text reads as in `jsonb`.
-    fn stored(text: &str) -> Value {
+    /// What a list of the stored text reads as.
+    fn stored(text: &str) -> Vec<(String, String)> {
         serde_json::from_str(text).expect("JSON")
     }
 
@@ -435,16 +434,18 @@ mod tests {
         serde_json::to_string(list).expect("JSON")
     }
 
+    fn doers(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&name| name.to_owned()).collect()
+    }
+
     #[test]
     fn a_line_names_each_doer_once_in_the_order_they_came_and_a_hundred_at_most() {
-        assert_eq!(with_doer(json!([]), "a"), ["a"]);
-        assert_eq!(with_doer(json!(["a"]), "b"), ["a", "b"]);
-        assert_eq!(with_doer(json!(["a", "b"]), "a"), ["a", "b"]);
-        assert_eq!(with_doer(json!(["a"]), ""), ["a"], "nobody known");
-        assert_eq!(with_doer(json!("not a list"), "a"), ["a"]);
-        assert_eq!(with_doer(json!({"a": 1}), "a"), ["a"], "nor an object");
+        assert_eq!(with_doer(doers(&[]), "a"), ["a"]);
+        assert_eq!(with_doer(doers(&["a"]), "b"), ["a", "b"]);
+        assert_eq!(with_doer(doers(&["a", "b"]), "a"), ["a", "b"]);
+        assert_eq!(with_doer(doers(&["a"]), ""), ["a"], "nobody known");
         let full: Vec<String> = (0..MOST_DOERS).map(|n| n.to_string()).collect();
-        assert_eq!(with_doer(json!(full), "x"), full);
+        assert_eq!(with_doer(full.clone(), "x"), full);
     }
 
     #[test]
@@ -469,17 +470,11 @@ mod tests {
             Some(one.as_str()),
             "nobody known is counted each time"
         );
-        assert_eq!(
-            with_counted(json!("not a list"), "s", "a")
-                .map(|list| kept(&list))
-                .as_deref(),
-            Some(r#"[["s","a"]]"#)
-        );
         let full: Vec<(String, String)> = (0..MOST_DOERS)
             .map(|n| (n.to_string(), "a".to_owned()))
             .collect();
         assert_eq!(
-            with_counted(json!(full), "x", "a"),
+            with_counted(full.clone(), "x", "a"),
             Some(full),
             "counted, not kept"
         );

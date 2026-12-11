@@ -6,7 +6,7 @@ use fvoci_model::{BlockFields, Recurrence, TodayCardItem, TodayWorkspaceMeta, da
 
 use super::DueSoonCardCandidate;
 use crate::card_numbers;
-use crate::containers::card_properties_from_json;
+use crate::containers::card_properties_from_row;
 use crate::db::Row;
 use crate::directory::org_kind;
 use crate::error::StoreError;
@@ -60,7 +60,7 @@ where
         .unwrap_or_default()
         .to_owned();
     let recurrence = Recurrence::of_fields(&fields);
-    let properties = card_properties_from_json(row.json(10, "card_properties")?)?;
+    let properties = card_properties_from_row(row, 10)?;
     let named = row.opt_text(11)?;
     let deadline_tz_mode = card_deadline_mode(fields.card_values(), &properties, named.as_deref());
     Ok(Some(TodayCardItem {

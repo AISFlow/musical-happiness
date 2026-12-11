@@ -47,17 +47,7 @@ impl FromRow for SignedUpload {
             completed_file_id: row.text(17)?,
             workspace_id: row.id(18)?,
             container_kind: kind_from_text(&row.text(19)?)?,
-            manifest: match row.json(20, "manifest")? {
-                serde_json::Value::Null => None,
-                named => {
-                    Some(
-                        serde_json::from_value(named).map_err(|error| StoreError::Corrupt {
-                            column: "manifest",
-                            reason: error.to_string(),
-                        })?,
-                    )
-                }
-            },
+            manifest: row.opt_json_as(20, "manifest")?,
         })
     }
 }

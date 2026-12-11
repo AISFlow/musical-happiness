@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::knowledge::{frontmatter_of, name_key, wiki_link_titles};
-use fvoci_model::{Block, BlockType, Body};
+use fvoci_model::{Block, BlockType};
 
 use super::front_matter::{push_org, wiki_workspace};
 use crate::Store;
@@ -246,9 +246,8 @@ async fn sources_linking_stub(
     let mut sources = Vec::new();
     for row in scope.fetch_all(sql).await? {
         let id = row.id(0)?;
-        let body = match row.json(1, "body")? {
-            serde_json::Value::Null => continue,
-            document => Body::from_stored(document),
+        let Some(body) = row.opt_body(1, "body")? else {
+            continue;
         };
         if wiki_link_titles(&body)
             .iter()

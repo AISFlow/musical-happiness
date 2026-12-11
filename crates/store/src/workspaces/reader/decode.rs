@@ -72,9 +72,7 @@ impl FromRow for ReaderItem {
             .text(4)?
             .parse::<ReaderSourceKind>()
             .map_err(|error| corrupt("reader_items.source_kind", &error))?;
-        let tags_json = row.json(16, "reader_items.tags_json")?;
-        let tags: Vec<String> = serde_json::from_value(tags_json)
-            .map_err(|error| corrupt("reader_items.tags_json", &error))?;
+        let tags: Vec<String> = row.json_as(16, "reader_items.tags_json")?;
         Ok(Self {
             id: row.id(0)?,
             workspace_id: row.id(1)?,

@@ -77,12 +77,7 @@ pub enum EndpointMade {
 
 impl FromRow for WebhookEndpoint {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let events = serde_json::from_value(row.json(4, "events")?).map_err(|error| {
-            StoreError::Corrupt {
-                column: "events",
-                reason: error.to_string(),
-            }
-        })?;
+        let events = row.json_as(4, "events")?;
         let payload_format = payload_format(&row.text(5)?)?;
         Ok(Self {
             id: row.id(0)?,

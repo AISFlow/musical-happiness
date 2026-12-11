@@ -10,7 +10,6 @@
 use std::sync::atomic::Ordering;
 
 use fvoci_model::{Block, BlockType, Body, CommentVersion};
-use serde_json::Value;
 
 use crate::Store;
 use crate::db::{Id, OptId, Param, Scope, SqlFragment, Time};
@@ -41,16 +40,19 @@ impl Store {
         block_id: &str,
     ) -> Result<Vec<CommentVersion>, StoreError> {
         self.with_conn(async |scope| {
+            let org = scope.org()?;
             let mut sql = scope.sql(
                 "SELECT version, body, written_by, written_at FROM comment_versions \
-                 WHERE block_id = ",
+                 WHERE org_id = ",
             );
-            sql.bind(Id(block_id))
+            sql.bind(org.clone())
+                .push_bind(" AND block_id = ", Id(block_id))
                 .push(
                     " AND version < (SELECT MAX(version) FROM comment_versions \
-                     WHERE block_id = ",
+                     WHERE org_id = ",
                 )
-                .bind(Id(block_id))
+                .bind(org)
+                .push_bind(" AND block_id = ", Id(block_id))
                 .push(") ORDER BY version");
             scope
                 .fetch_all(sql)
@@ -59,10 +61,7 @@ impl Store {
                 .map(|row| {
                     Ok(CommentVersion {
                         version: row.int(0)?,
-                        body: match row.json(1, "body")? {
-                            Value::Null => None,
-                            document => Some(Body::from_stored(document)),
-                        },
+                        body: row.opt_body(1, "body")?,
                         written_by: row.id(2)?,
                         written_at: row.time(3)?,
                     })
@@ -98,16 +97,13 @@ pub(crate) async fn record_change(
         return Ok(false);
     }
     let mut sql = scope.sql("SELECT version, body FROM comment_versions WHERE block_id = ");
-    sql.bind(Id(&after.id))
-        .push(" ORDER BY version DESC LIMIT 1");
+    sql.bind(Id(&after.id));
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(" AND org_id = ", org);
+    }
+    sql.push(" ORDER BY version DESC LIMIT 1");
     let newest = match scope.fetch_optional(sql).await? {
-        Some(row) => {
-            let body = match row.json(1, "body")? {
-                Value::Null => None,
-                document => Some(Body::from_stored(document)),
-            };
-            Some((row.int(0)?, body))
-        }
+        Some(row) => Some((row.int(0)?, row.opt_body(1, "body")?)),
         None => None,
     };
     let mut version = match newest {
@@ -176,13 +172,12 @@ pub(crate) async fn files_of(
 ) -> Result<Vec<String>, StoreError> {
     let mut sql = scope.sql("SELECT files FROM comment_versions WHERE block_id = ");
     sql.bind(Id(block_id));
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(" AND org_id = ", org);
+    }
     let mut names = Vec::new();
     for row in scope.fetch_all(sql).await? {
-        let files: Vec<String> = serde_json::from_value(row.json(0, "comment_versions.files")?)
-            .map_err(|error| StoreError::Corrupt {
-                column: "comment_versions.files",
-                reason: error.to_string(),
-            })?;
+        let files: Vec<String> = row.json_as(0, "comment_versions.files")?;
         names.extend(files);
     }
     Ok(names)

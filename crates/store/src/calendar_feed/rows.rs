@@ -5,7 +5,7 @@ use fvoci_model::{BlockFields, Recurrence, due_date_property_of, extract_card_du
 
 use super::{CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview};
 use crate::card_numbers;
-use crate::containers::card_properties_from_json;
+use crate::containers::card_properties_from_row;
 use crate::db::Row;
 use crate::error::StoreError;
 
@@ -14,7 +14,7 @@ pub(super) fn card_from_row(row: &Row) -> Result<Option<CalendarFeedCard>, Store
     if fields.says_template() {
         return Ok(None);
     }
-    let card_properties = card_properties_from_json(row.json(9, "card_properties")?)?;
+    let card_properties = card_properties_from_row(row, 9)?;
     let named_due = row.opt_text(10)?;
     let due_prop = due_date_property_of(&card_properties, named_due.as_deref());
     let values = fields.card_values();

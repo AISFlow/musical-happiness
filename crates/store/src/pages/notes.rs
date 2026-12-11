@@ -11,7 +11,7 @@
 use fvoci_model::knowledge::{
     FilterOp, NoteQuery, NoteSort, NoteSortDir, PropertyFilter, PropertyScalar, name_key, tag_key,
 };
-use fvoci_model::{Block, BlockType, Body};
+use fvoci_model::{Block, BlockType};
 
 use super::front_matter::push_org;
 use crate::Store;
@@ -61,8 +61,7 @@ impl Store {
             for row in rows.iter().take(limit) {
                 let mut fields = fvoci_model::JsonMap::new();
                 for (index, name) in [(5, "frontmatter"), (6, "icon")] {
-                    let value = row.json(index, "fields")?;
-                    if !value.is_null() {
+                    if let Some(value) = row.opt_json_as(index, "fields")? {
                         fields.insert(name.to_owned(), value);
                     }
                 }
@@ -101,12 +100,14 @@ impl Store {
             return Ok(Vec::new());
         }
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
+            let mut sql = scope.sql([
                 "SELECT b.id, b.type, b.title, b.container_id, b.body_text, b.body FROM \
                  (SELECT id, org_id, type, title, container_id, body_text, body, updated_at \
-                  FROM blocks WHERE container_id IN (",
-            );
-            sql.bind_list(container_ids.iter().map(|id| Id(id)))
+                  FROM blocks WHERE org_id = ",
+            ]);
+            sql.bind(scope.org()?)
+                .push(" AND container_id IN (")
+                .bind_list(container_ids.iter().map(|id| Id(id)))
                 .push(") AND type IN ('card', 'page', 'unit') AND body_text IS NOT NULL")
                 .push_bind(" AND id <> ", Id(target_id))
                 .push(" AND ")
@@ -131,10 +132,7 @@ impl Store {
             .push_bind(" LIMIT ", MENTION_CANDIDATES_MAX);
             let mut found = Vec::new();
             for row in scope.fetch_all(sql).await? {
-                let body = match row.json(5, "body")? {
-                    serde_json::Value::Null => None,
-                    document => Some(Body::from_stored(document)),
-                };
+                let body = row.opt_body(5, "body")?;
                 found.push(MentionCandidate {
                     block: Block {
                         id: row.id(0)?,

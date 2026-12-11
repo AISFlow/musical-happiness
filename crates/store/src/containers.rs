@@ -8,10 +8,9 @@ use std::collections::BTreeSet;
 
 use fvoci_model::{
     CardPropertyDefinition, Container, ContainerError, ContainerKind, ContainerKinds,
-    ContainerMember, ContainerPatch, ContainerRole, ContainerVisibility, DoneWhen, MinimumRole,
+    ContainerMember, ContainerPatch, ContainerRole, ContainerVisibility, MinimumRole,
     PublicContainers,
 };
-use serde_json::Value;
 
 use crate::Store;
 // Re-exported through `containers` so newer modules avoid naming the legacy table module.
@@ -433,27 +432,15 @@ pub(crate) fn container_from_row_at(row: &Row, base: usize) -> Result<Container,
         is_builtin: row.bool(base + 11)?,
         template_version: row.int(base + 12)?,
         properties: row.json_map(base + 13, "properties")?,
-        card_properties: card_properties_from_json(row.json(base + 14, "card_properties")?)?,
+        card_properties: card_properties_from_row(row, base + 14)?,
         due_date_property_id: row.opt_text(base + 18)?.filter(|id| !id.is_empty()),
-        done_when: done_when_from_json(row.json(base + 19, "done_when")?)?,
+        done_when: row.opt_json_as(base + 19, "done_when")?,
         card_id_prefix: row.opt_text(base + 20)?.filter(|s| !s.is_empty()),
         created_at: row.time(base + 15)?,
         updated_at: row.time(base + 16)?,
         // A board that exists is not deleted.
         deleted_at: None,
     })
-}
-
-fn done_when_from_json(value: Value) -> Result<Option<DoneWhen>, StoreError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    serde_json::from_value(value)
-        .map(Some)
-        .map_err(|error| StoreError::Corrupt {
-            column: "done_when",
-            reason: error.to_string(),
-        })
 }
 
 fn visibility_from_text(text: &str) -> Result<ContainerVisibility, StoreError> {
@@ -474,15 +461,13 @@ fn minimum_role_from_text(text: &str) -> Result<MinimumRole, StoreError> {
 }
 
 /// Reads the card property definitions of a board. JSON `null` reads as no definitions.
-pub(crate) fn card_properties_from_json(
-    value: Value,
+pub(crate) fn card_properties_from_row(
+    row: &Row,
+    index: usize,
 ) -> Result<Vec<CardPropertyDefinition>, StoreError> {
-    let definitions: Option<Vec<CardPropertyDefinition>> =
-        serde_json::from_value(value).map_err(|error| StoreError::Corrupt {
-            column: "card_properties",
-            reason: error.to_string(),
-        })?;
-    Ok(definitions.unwrap_or_default())
+    Ok(row
+        .opt_json_as(index, "card_properties")?
+        .unwrap_or_default())
 }
 
 pub(crate) async fn find_container(
@@ -491,6 +476,9 @@ pub(crate) async fn find_container(
 ) -> Result<Option<Container>, StoreError> {
     let mut sql = select_containers(scope);
     sql.push_bind(" WHERE id = ", Id(container_id));
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(" AND org_id = ", org);
+    }
     Ok(fetch_containers(scope, sql).await?.into_iter().next())
 }
 

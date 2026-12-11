@@ -5,9 +5,12 @@
 //! the trash, or its wiki does, and its rows go with it by their keys; it comes back,
 //! and they are made again from what it keeps.
 
+use std::collections::BTreeMap;
+
 use fvoci_model::knowledge::{PageFrontmatter, frontmatter_of, name_key, tag_key};
 use fvoci_model::{Block, BlockType, ContainerKind};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::block_derived::{Before, Refreshing};
 use crate::container_kinds;
@@ -22,6 +25,7 @@ pub(crate) async fn wiki_workspace(
 ) -> Result<Option<String>, StoreError> {
     let mut sql = scope.sql("SELECT workspace_id, kind FROM containers WHERE id = ");
     sql.bind(Id(container_id));
+    push_org(scope, &mut sql, "org_id");
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Ok(None);
     };
@@ -33,38 +37,46 @@ pub(crate) async fn wiki_workspace(
 /// their wall does not name to the planner (it holds an `OR`): ` AND org_id = …` where
 /// the scope reaches one organization, nothing where it reaches them all.
 pub(crate) fn push_org(scope: &Scope<'_>, sql: &mut crate::db::Sql, column: &'static str) {
-    if let Ok(org) = scope.org() {
+    if let Some(org) = scope.named_org() {
         sql.push(" AND ").push(column).push_bind(" = ", org);
     }
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct StoredProperty {
+    key: String,
+    #[serde(rename = "type")]
+    kind: String,
+    value: Value,
 }
 
 /// What the rows of a page say of its front matter, as they are compared.
 #[derive(Debug, PartialEq)]
 struct Held {
     container_id: String,
-    aliases: Value,
-    tags: Value,
-    properties: Value,
+    aliases: Vec<String>,
+    tags: Vec<String>,
+    properties: BTreeMap<String, StoredProperty>,
 }
 
 impl Held {
     fn of(frontmatter: &PageFrontmatter, container_id: &str) -> Self {
-        let mut properties = Map::new();
+        let mut properties = BTreeMap::new();
         for property in &frontmatter.properties {
             properties.insert(
                 name_key(&property.key),
-                json!({
-                    "key": property.key,
-                    "type": property.kind.as_str(),
-                    "value": property.value.to_json(),
-                }),
+                StoredProperty {
+                    key: property.key.clone(),
+                    kind: property.kind.as_str().to_owned(),
+                    value: property.value.to_json(),
+                },
             );
         }
         Self {
             container_id: container_id.to_owned(),
-            aliases: json!(frontmatter.aliases),
-            tags: json!(frontmatter.tags),
-            properties: Value::Object(properties),
+            aliases: frontmatter.aliases.clone(),
+            tags: frontmatter.tags.clone(),
+            properties,
         }
     }
 }
@@ -124,9 +136,9 @@ async fn held(scope: &mut Scope<'_>, block_id: &str) -> Result<Option<Held>, Sto
     };
     Ok(Some(Held {
         container_id: row.id(0)?,
-        aliases: row.json(1, "aliases")?,
-        tags: row.json(2, "tags")?,
-        properties: row.json(3, "properties")?,
+        aliases: row.json_as(1, "aliases")?,
+        tags: row.json_as(2, "tags")?,
+        properties: row.json_as(3, "properties")?,
     }))
 }
 

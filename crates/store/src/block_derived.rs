@@ -116,7 +116,7 @@ pub(crate) async fn forget_block(
     scope.execute(links).await?;
     body_citations::forget_block(scope, block_id).await?;
 
-    let org = scope.has_org().then(|| scope.org()).transpose()?;
+    let org = scope.named_org();
     for prefix in [
         "DELETE FROM unit_progress WHERE unit_id = ",
         "DELETE FROM unit_reviews WHERE unit_id = ",
