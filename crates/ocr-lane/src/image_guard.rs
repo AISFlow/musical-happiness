@@ -1,5 +1,6 @@
 //! Magic-byte sniffing, header-only pixel-cap checking, and safe PNG/JPEG decoding.
 
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, Rgb, RgbImage};
@@ -20,6 +21,15 @@ const MAX_DECODER_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 
 /// PNG 8-byte signature.
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// Where a PNG's IHDR chunk ends: the signature, the chunk's length and type, and its 13
+/// bytes of data (the CRC follows).
+const PNG_IHDR_END: usize = 8 + 4 + 4 + 13;
+
+/// The PNG chunks whose data is zlib-compressed and that the OCR pipeline never reads: the
+/// colour profile and the compressed text. The decoder would inflate them while it reads
+/// the header, so they are left out before it runs.
+const PNG_INFLATED_METADATA: [&[u8; 4]; 3] = [b"iCCP", b"zTXt", b"iTXt"];
 
 /// JPEG SOI + marker prefix.
 const JPEG_MAGIC: [u8; 3] = [0xFF, 0xD8, 0xFF];
@@ -144,19 +154,77 @@ pub fn inspect_header(
         });
     }
     let format = sniff_format(bytes)?;
-    // Fast-path PNG IHDR check before handing bytes to the PNG reader (catches bombs
-    // even if subsequent chunks are truncated or adversarial).
-    if format == AcceptedFormat::Png && bytes.len() >= 24 && &bytes[12..16] == b"IHDR" {
-        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-        check_dimensions(width, height, limits)?;
-    }
-    let reader = ImageReader::with_format(Cursor::new(bytes), format.to_image_format());
-    let (width, height) = reader
-        .into_dimensions()
-        .map_err(|error| ImageError::Corrupt(error.to_string()))?;
+    let (width, height) = match format {
+        // The IHDR alone: no decoder, so no metadata chunk is read or inflated here.
+        AcceptedFormat::Png => png_ihdr_dimensions(bytes)?,
+        AcceptedFormat::Jpeg => {
+            let mut reader = ImageReader::with_format(Cursor::new(bytes), format.to_image_format());
+            reader.limits(decoder_limits(limits));
+            reader
+                .into_dimensions()
+                .map_err(|error| ImageError::Corrupt(error.to_string()))?
+        }
+    };
     check_dimensions(width, height, limits)?;
     Ok((format, ImageSize { width, height }))
+}
+
+/// Reads a PNG's width and height from its IHDR, which must be its first chunk.
+fn png_ihdr_dimensions(bytes: &[u8]) -> Result<(u32, u32), ImageError> {
+    let Some(ihdr) = bytes.get(PNG_MAGIC.len()..PNG_IHDR_END) else {
+        return Err(ImageError::Corrupt("PNG ends before its IHDR".to_owned()));
+    };
+    if ihdr[..8] != [0, 0, 0, 13, b'I', b'H', b'D', b'R'] {
+        return Err(ImageError::Corrupt(
+            "PNG does not begin with a 13-byte IHDR".to_owned(),
+        ));
+    }
+    let width = u32::from_be_bytes([ihdr[8], ihdr[9], ihdr[10], ihdr[11]]);
+    let height = u32::from_be_bytes([ihdr[12], ihdr[13], ihdr[14], ihdr[15]]);
+    Ok((width, height))
+}
+
+/// A PNG without its [`PNG_INFLATED_METADATA`] chunks; every other chunk is copied as it
+/// is, CRC included. Bytes after a chunk that runs past the end are kept for the decoder
+/// to refuse.
+fn without_inflated_metadata(png: &[u8]) -> Cow<'_, [u8]> {
+    let mut kept: Option<Vec<u8>> = None;
+    let mut offset = PNG_MAGIC.len();
+    while let Some(header) = png.get(offset..offset.saturating_add(8)) {
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let Some(end) = usize::try_from(length)
+            .ok()
+            .and_then(|length| offset.checked_add(12)?.checked_add(length))
+            .filter(|&end| end <= png.len())
+        else {
+            break;
+        };
+        if PNG_INFLATED_METADATA
+            .iter()
+            .any(|kind| header[4..8] == kind[..])
+        {
+            kept.get_or_insert_with(|| png[..offset].to_vec());
+        } else if let Some(out) = kept.as_mut() {
+            out.extend_from_slice(&png[offset..end]);
+        }
+        offset = end;
+    }
+    match kept {
+        None => Cow::Borrowed(png),
+        Some(mut out) => {
+            out.extend_from_slice(&png[offset..]);
+            Cow::Owned(out)
+        }
+    }
+}
+
+/// The decoder's limits: the side cap and an allocation budget.
+fn decoder_limits(limits: ImageLimits) -> Limits {
+    let mut decoder_limits = Limits::default();
+    decoder_limits.max_image_width = Some(limits.max_side);
+    decoder_limits.max_image_height = Some(limits.max_side);
+    decoder_limits.max_alloc = Some(MAX_DECODER_ALLOC_BYTES);
+    decoder_limits
 }
 
 fn check_dimensions(width: u32, height: u32, limits: ImageLimits) -> Result<(), ImageError> {
@@ -178,17 +246,20 @@ fn check_dimensions(width: u32, height: u32, limits: ImageLimits) -> Result<(), 
 
 /// Validates limits and decodes a PNG or JPEG into an RGB image composited over white.
 ///
+/// A PNG's compressed metadata (colour profile, compressed text) is left out before the
+/// decoder runs: the pixels are read as stored, so nothing is lost.
+///
 /// # Errors
 ///
 /// Returns [`ImageError`] if magic bytes, header dimensions, or decoding fail.
 pub fn decode_rgb(bytes: &[u8], limits: ImageLimits) -> Result<RgbImage, ImageError> {
     let (format, size) = inspect_header(bytes, limits)?;
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format.to_image_format());
-    let mut decoder_limits = Limits::default();
-    decoder_limits.max_image_width = Some(limits.max_side);
-    decoder_limits.max_image_height = Some(limits.max_side);
-    decoder_limits.max_alloc = Some(MAX_DECODER_ALLOC_BYTES);
-    reader.limits(decoder_limits);
+    let bytes = match format {
+        AcceptedFormat::Png => without_inflated_metadata(bytes),
+        AcceptedFormat::Jpeg => Cow::Borrowed(bytes),
+    };
+    let mut reader = ImageReader::with_format(Cursor::new(&*bytes), format.to_image_format());
+    reader.limits(decoder_limits(limits));
 
     let decoded = reader
         .decode()
