@@ -48,8 +48,9 @@ pub(crate) struct Turn(());
 /// one made by another link holds both, and the clean-up of registrations that ended
 /// holds the links of any.
 pub(crate) async fn take_turn(scope: &mut Scope<'_>) -> Result<Turn, StoreError> {
-    scope.record_lock(LockRank::LinkTurn, "links", RowLock::Update);
-    scope.wait_for_turn(SEVERAL_LINKS_LOCK).await?;
+    scope
+        .wait_for_turn(LockRank::LinkTurn, "links", SEVERAL_LINKS_LOCK)
+        .await?;
     Ok(Turn(()))
 }
 

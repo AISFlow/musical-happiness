@@ -6,7 +6,7 @@ use std::time::Instant;
 use futures_util::TryStreamExt as _;
 use sqlx::AssertSqlSafe;
 
-use super::time::PgTime;
+use super::time::{PgDate, PgTime};
 use super::{LockRank, Param, Row, RowLock, Scope, Sql, is_plain_select, locks};
 use crate::error::StoreError;
 
@@ -18,16 +18,20 @@ macro_rules! bind_params {
         for param in $params {
             query = match param {
                 Param::Text(value) | Param::Jsonb(value) => query.bind(value),
+                Param::SmallInt(value) => query.bind(value),
+                Param::Int32(value) => query.bind(value),
                 Param::Int(value) => query.bind(value),
                 Param::Float(value) => query.bind(value),
                 Param::Bool(value) => query.bind(value),
                 Param::Id(value) => query.bind(value),
                 Param::OptJsonb(value) => query.bind(value),
                 Param::OptFloat(value) => query.bind(value),
+                Param::OptInt32(value) => query.bind(value),
                 Param::OptInt(value) => query.bind(value),
                 Param::OptBool(value) => query.bind(value),
                 Param::OptText(value) => query.bind(value),
                 Param::Bytes(value) => query.bind(value),
+                Param::Date(value) => query.bind(PgDate(value)),
                 Param::Time(value) => query.bind(PgTime(value)),
                 Param::OptTime(value) => query.bind(value.map(PgTime)),
                 Param::Ids(value) => query.bind(value),
@@ -137,7 +141,13 @@ impl Scope<'_> {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
-    pub(crate) async fn wait_for_turn(&mut self, key: i64) -> Result<(), StoreError> {
+    pub(crate) async fn wait_for_turn(
+        &mut self,
+        rank: LockRank,
+        name: &str,
+        key: i64,
+    ) -> Result<(), StoreError> {
+        self.record_lock(rank, name, RowLock::Update);
         let sql = self.sql("SELECT current_setting('lock_timeout')");
         let previous: String = self
             .first(sql)

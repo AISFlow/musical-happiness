@@ -7,6 +7,7 @@
 //! PostgreSQL's `infinity`, and `i64::MIN`, before every time, its `-infinity`, whose
 //! binary forms they are. [`super::Time`] refuses any other.
 
+use fvoci_model::product_stats::UtcDay;
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::types::Oid;
@@ -24,8 +25,14 @@ pub(crate) const LATEST_MILLIS: i64 = 9_224_318_015_999_999;
 /// `timestamptz`, in milliseconds since the Unix epoch.
 const POSTGRES_EPOCH_MILLIS: i64 = 946_684_800_000;
 
+/// The type `date` of PostgreSQL, by its fixed identifier (`pg_type.oid`).
+const DATE: Oid = Oid(1082);
+
 /// The type `timestamptz` of PostgreSQL, by its fixed identifier (`pg_type.oid`).
 const TIMESTAMPTZ: Oid = Oid(1184);
+
+/// Milliseconds in one UTC day.
+const MILLIS_A_DAY: i64 = 86_400_000;
 
 /// Microseconds in a millisecond.
 const MICROS_A_MILLI: i64 = 1000;
@@ -90,6 +97,45 @@ impl Decode<'_, Postgres> for PgTime {
         Ok(Self(
             micros.div_euclid(MICROS_A_MILLI) + POSTGRES_EPOCH_MILLIS,
         ))
+    }
+}
+
+/// A UTC calendar day bound to or read from a PostgreSQL `date` column (`Oid(1082)`),
+/// encoded in PostgreSQL's binary wire format as signed 32-bit days since `2000-01-01`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PgDate(pub(crate) UtcDay);
+
+impl Type<Postgres> for PgDate {
+    fn type_info() -> PgTypeInfo {
+        PgTypeInfo::with_oid(DATE)
+    }
+}
+
+impl Encode<'_, Postgres> for PgDate {
+    fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+        let (_, start_ms, _) = self.0.window()?;
+        let days = (start_ms - POSTGRES_EPOCH_MILLIS).div_euclid(MILLIS_A_DAY);
+        let days = i32::try_from(days)?;
+        <i32 as Encode<'_, Postgres>>::encode_by_ref(&days, buf)
+    }
+
+    fn size_hint(&self) -> usize {
+        size_of::<i32>()
+    }
+}
+
+impl Decode<'_, Postgres> for PgDate {
+    fn decode(value: PgValueRef<'_>) -> Result<Self, BoxDynError> {
+        if !matches!(value.format(), PgValueFormat::Binary) {
+            let text = <&str as Decode<'_, Postgres>>::decode(value)?;
+            return Ok(Self(text.parse()?));
+        }
+        let days = <i32 as Decode<'_, Postgres>>::decode(value)?;
+        let millis = i64::from(days)
+            .checked_mul(MILLIS_A_DAY)
+            .and_then(|delta| delta.checked_add(POSTGRES_EPOCH_MILLIS))
+            .ok_or("a date out of UtcDay's range")?;
+        Ok(Self(UtcDay::of_millis(millis)?))
     }
 }
 

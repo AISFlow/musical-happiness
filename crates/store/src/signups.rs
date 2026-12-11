@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind, User};
 
 use crate::accounts::{self, Founding, FoundingPolicy};
-use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked};
+use crate::db::{
+    FromRow, Id, LockRank, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked,
+};
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
@@ -485,15 +487,14 @@ impl Store {
     }
 }
 
-/// Holds the names of accounts until the transaction ends, against every other
-/// transaction that makes an account or a registration: whether a name is taken is
-/// asked of two tables, and one of them is written.
+/// Holds account names across `users` and `signups` until the transaction ends.
 pub(crate) async fn claim_account_names(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    scope.wait_for_turn(ACCOUNT_NAMES_LOCK).await
+    scope
+        .wait_for_turn(LockRank::AccountNames, "account_names", ACCOUNT_NAMES_LOCK)
+        .await
 }
 
-/// Which of the name and the address a registration that has not ended by `now`
-/// holds, in any letter case: for an account that is to be made.
+/// Which of the name and address an unexpired registration holds at `now`.
 pub(crate) async fn signup_has_names(
     scope: &mut Scope<'_>,
     username: &str,
