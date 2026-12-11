@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use super::super::outbound::{Outbound, Outcome, Outgoing};
-use super::clock::Moment;
 use super::http_signature::{SigningKey, authorization};
 use super::{Answer, host_of};
 use crate::config::mail::OciKeys;
@@ -69,7 +68,15 @@ impl Oci {
             "bodyHtml": message.html,
         })
         .to_string();
-        let date = Moment::now().http_date();
+        let printer = jiff::fmt::rfc2822::DateTimePrinter::new();
+        let date = match printer.timestamp_to_rfc9110_string(&jiff::Timestamp::now()) {
+            Ok(date) => date,
+            // RFC 9110 writes every date until the year 9999.
+            Err(error) => {
+                tracing::error!(%error, "the date of a request to OCI could not be written");
+                return Outcome::PathDown { code: None };
+            }
+        };
         let length = body.len().to_string();
         let hash = STANDARD.encode(Sha256::digest(body.as_bytes()));
         let target = format!("post {PATH}");

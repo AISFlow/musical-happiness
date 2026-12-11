@@ -1,7 +1,20 @@
 //! Minimal in-process path-style S3 HTTP server for deterministic tests of S3 call counts,
 //! multipart completion extraction, and `.fvoci-ready` cache invalidation.
+//!
+//! It answers as Cloudflare R2 was measured to (`tests/r2_conformance.rs`): the `ETag` of
+//! an object or a part is the MD5 of its bytes, and of a completed upload the MD5 of its
+//! parts' MD5s, `-` and their count; a `PUT` or a completion with `If-None-Match: *` is
+//! refused where an object is (412), and such a completion ends the upload; a completion
+//! that names another `ETag` than a part's is refused (400) and the upload kept; and an
+//! open upload is listed under another identifier than the one it was given, a new one
+//! each time, which `AbortMultipartUpload` takes.
+#![allow(
+    dead_code,
+    reason = "the API tests use its controls, the founders' parity case its bucket alone"
+)]
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,11 +22,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, LAST_MODIFIED, RANGE};
+use axum::http::header::{
+    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE,
+};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use fvoci_server::config::S3Config;
+use md5::{Digest as _, Md5};
 use tokio::net::TcpListener;
 
 const BUCKET: &str = "fvoci-fake-bucket";
@@ -45,6 +61,14 @@ type PendingUpload = (String, BTreeMap<usize, Vec<u8>>, i64);
 #[derive(Default)]
 struct Inner {
     objects: Mutex<HashMap<String, Vec<u8>>>,
+    /// The `ETag`s of the objects completed from parts, which no MD5 of their bytes is.
+    completed_etags: Mutex<HashMap<String, String>>,
+    /// How many `PUT`s of an object are still to be taken and answered with a fault.
+    put_answers_to_lose: AtomicUsize,
+    /// Whether a `PUT` whose answer is lost is followed by refusals of every request.
+    refusing_after_a_loss: AtomicBool,
+    /// How many listings of open uploads were answered: each names them anew.
+    listings: AtomicUsize,
     uploads: Mutex<HashMap<String, PendingUpload>>,
     completed_part_sizes: Mutex<HashMap<String, Vec<usize>>>,
     next_upload: AtomicUsize,
@@ -64,6 +88,16 @@ struct Inner {
     multipart_completes: AtomicUsize,
     multipart_aborts: AtomicUsize,
     list_multiparts: AtomicUsize,
+}
+
+/// How a `PUT` of an object fails ([`FakeS3::fail_a_put`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FailedPut {
+    /// Refused: no object is there.
+    Refused,
+    /// Taken, and answered with a fault (502): the object is there, and whoever sends
+    /// the `PUT` again is not told so.
+    Taken,
 }
 
 /// Running in-process path-style S3 server on `127.0.0.1:<ephemeral>`.
@@ -147,6 +181,14 @@ impl FakeS3 {
         );
     }
 
+    /// Makes every open multipart upload `millis` older than it is, as the bucket lists it.
+    pub(crate) fn age_multiparts(&self, millis: i64) {
+        let mut uploads = self.inner.uploads.lock().expect("uploads lock");
+        for (_, _, initiated_at) in uploads.values_mut() {
+            *initiated_at -= millis;
+        }
+    }
+
     /// Number of currently open (uncompleted, unaborted) multipart uploads.
     pub(crate) fn open_multipart_count(&self) -> usize {
         self.inner.uploads.lock().expect("uploads lock").len()
@@ -184,6 +226,9 @@ impl FakeS3 {
     /// held are answered.
     pub(crate) fn recover_requests(&self) {
         self.inner.failing.store(false, Ordering::SeqCst);
+        self.inner
+            .refusing_after_a_loss
+            .store(false, Ordering::SeqCst);
         self.inner.stalled.store(false, Ordering::SeqCst);
         self.inner.holding.store(false, Ordering::SeqCst);
     }
@@ -201,6 +246,38 @@ impl FakeS3 {
         self.inner.stalled.store(true, Ordering::SeqCst);
     }
 
+    /// Takes the next `count` `PUT`s of an object and answers each with a fault (502), as
+    /// a gateway that lost the store's answer does: the object is there all the same.
+    pub(crate) fn lose_put_answers(&self, count: usize) {
+        self.inner
+            .put_answers_to_lose
+            .store(count, Ordering::SeqCst);
+    }
+
+    /// Refuses every request from the next `PUT` of an object on, as
+    /// [`Self::fail_requests`] does, until [`Self::recover_requests`]; that `PUT` is
+    /// refused too, or taken first, as `put` says.
+    pub(crate) fn fail_a_put(&self, put: FailedPut) {
+        match put {
+            FailedPut::Refused => self.fail_requests(),
+            FailedPut::Taken => {
+                self.inner
+                    .refusing_after_a_loss
+                    .store(true, Ordering::SeqCst);
+                self.lose_put_answers(1);
+            }
+        }
+    }
+
+    /// Whether the bucket holds an object at `key` (after the bucket).
+    pub(crate) fn has_object(&self, key: &str) -> bool {
+        self.inner
+            .objects
+            .lock()
+            .expect("objects lock")
+            .contains_key(key)
+    }
+
     /// Replaces the bytes of the object at `key` (after the bucket), as a write past
     /// the server would.
     pub(crate) fn put_object(&self, key: &str, bytes: Vec<u8>) {
@@ -209,7 +286,53 @@ impl FakeS3 {
             .lock()
             .expect("objects lock")
             .insert(key.to_owned(), bytes);
+        self.inner
+            .completed_etags
+            .lock()
+            .expect("etags lock")
+            .remove(key);
     }
+}
+
+/// The MD5 of `bytes` in hex, as the bucket's `ETag` of them.
+fn md5_hex(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(32);
+    for byte in Md5::digest(bytes) {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// The quoted `ETag` of the object at `key`, which holds `data`.
+fn etag_of(inner: &Inner, key: &str, data: &[u8]) -> HeaderValue {
+    let completed = inner.completed_etags.lock().expect("etags lock");
+    let etag = completed.get(key).cloned().unwrap_or_else(|| md5_hex(data));
+    HeaderValue::from_str(&format!("\"{etag}\"")).expect("an ETag")
+}
+
+/// The answer to a write refused for the object at its key (`If-None-Match: *`).
+fn precondition_failed() -> Response {
+    (
+        StatusCode::PRECONDITION_FAILED,
+        [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))],
+        "<Error><Code>PreconditionFailed</Code><Message>an object is at the key</Message></Error>",
+    )
+        .into_response()
+}
+
+/// Whether the request writes only where no object is.
+fn only_if_none(headers: &HeaderMap) -> bool {
+    headers
+        .get(IF_NONE_MATCH)
+        .is_some_and(|value| value.as_bytes() == b"*")
+}
+
+/// The identifier an upload was given, of one it is listed or named by.
+fn given_id(named: &str) -> &str {
+    named
+        .strip_prefix("listed-")
+        .and_then(|rest| rest.split_once('.'))
+        .map_or(named, |(_, given)| given)
 }
 
 /// Waits while requests are held ([`FakeS3::stall_requests`]).
@@ -320,6 +443,7 @@ async fn handle_bucket(
     }
     if method == axum::http::Method::GET && query.contains_key("uploads") {
         inner.list_multiparts.fetch_add(1, Ordering::SeqCst);
+        let listing = inner.listings.fetch_add(1, Ordering::SeqCst) + 1;
         let prefix = query.get("prefix").map_or("", String::as_str);
         let uploads = inner.uploads.lock().expect("uploads lock");
         let mut items_xml = String::new();
@@ -332,7 +456,7 @@ async fn handle_bucket(
             let _ = std::fmt::Write::write_fmt(
                 &mut items_xml,
                 format_args!(
-                    "<Upload><Key>{key}</Key><UploadId>{upload_id}</UploadId>\
+                    "<Upload><Key>{key}</Key><UploadId>listed-{listing}.{upload_id}</UploadId>\
                      <Initiated>{ts}</Initiated></Upload>"
                 ),
             );
@@ -404,8 +528,8 @@ async fn handle_object(
         return access_denied();
     }
     match method {
-        axum::http::Method::POST => handle_post(&inner, &bucket, &key, &query),
-        axum::http::Method::PUT => handle_put(&inner, key, &query, &body),
+        axum::http::Method::POST => handle_post(&inner, &bucket, &key, &query, &headers, &body),
+        axum::http::Method::PUT => handle_put(&inner, &key, &query, &headers, &body),
         axum::http::Method::HEAD => handle_head(&inner, &key),
         axum::http::Method::GET => handle_get(&inner, &key, &headers),
         axum::http::Method::DELETE => handle_delete(&inner, &key, &query),
@@ -418,6 +542,8 @@ fn handle_post(
     bucket: &str,
     key: &str,
     query: &HashMap<String, String>,
+    headers: &HeaderMap,
+    body: &Bytes,
 ) -> Response {
     if query.contains_key("uploads") {
         inner.multipart_creates.fetch_add(1, Ordering::SeqCst);
@@ -436,18 +562,29 @@ fn handle_post(
         let xml = format!(
             "<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket><Key>{key}</Key><UploadId>{id}</UploadId></InitiateMultipartUploadResult>"
         );
-        return (
-            StatusCode::OK,
-            [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))],
-            xml,
-        )
-            .into_response();
+        return in_xml(StatusCode::OK, xml);
     }
     if let Some(upload_id) = query.get("uploadId") {
         let mut uploads = inner.uploads.lock().expect("uploads lock");
         let Some((stored_key, parts, _)) = uploads.get(upload_id) else {
             return not_found();
         };
+        if only_if_none(headers)
+            && inner
+                .objects
+                .lock()
+                .expect("objects lock")
+                .contains_key(stored_key)
+        {
+            uploads.remove(upload_id);
+            return precondition_failed();
+        }
+        let part_etags: Vec<String> = parts.values().map(|part| md5_hex(part)).collect();
+        let named = String::from_utf8_lossy(body);
+        if part_etags.iter().any(|etag| !named.contains(etag.as_str())) {
+            let named = "<Error><Code>InvalidPart</Code><Message>a part is not the one named</Message></Error>";
+            return in_xml(StatusCode::BAD_REQUEST, named.to_owned());
+        }
         let sizes: Vec<usize> = parts.values().map(Vec::len).collect();
         if sizes.len() >= 2 {
             let expected = sizes[0];
@@ -458,12 +595,7 @@ fn handle_post(
                     "<Error><Code>InvalidPart</Code><Message>Cloudflare R2 requires equal \
                      non-trailing part lengths >= 5 MiB; got {sizes:?}</Message></Error>"
                 );
-                return (
-                    StatusCode::BAD_REQUEST,
-                    [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))],
-                    xml,
-                )
-                    .into_response();
+                return in_xml(StatusCode::BAD_REQUEST, xml);
             }
         }
         let stored_key = stored_key.clone();
@@ -476,31 +608,41 @@ fn handle_post(
             .expect("part sizes lock")
             .insert(stored_key.clone(), sizes);
         let mut joined = Vec::new();
+        let mut digests = Vec::new();
         for chunk in parts.into_values() {
+            digests.extend_from_slice(&Md5::digest(&chunk));
             joined.extend_from_slice(&chunk);
         }
+        let etag = format!("{}-{}", md5_hex(&digests), part_etags.len());
         inner
             .objects
             .lock()
             .expect("objects lock")
             .insert(stored_key.clone(), joined);
+        inner
+            .completed_etags
+            .lock()
+            .expect("etags lock")
+            .insert(stored_key.clone(), etag.clone());
         let xml = format!(
-            "<CompleteMultipartUploadResult><Location>/{bucket}/{stored_key}</Location><Bucket>{bucket}</Bucket><Key>{stored_key}</Key><ETag>\"done\"</ETag></CompleteMultipartUploadResult>"
+            "<CompleteMultipartUploadResult><Location>/{bucket}/{stored_key}</Location><Bucket>{bucket}</Bucket><Key>{stored_key}</Key><ETag>\"{etag}\"</ETag></CompleteMultipartUploadResult>"
         );
-        return (
-            StatusCode::OK,
-            [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))],
-            xml,
-        )
-            .into_response();
+        return in_xml(StatusCode::OK, xml);
     }
     StatusCode::BAD_REQUEST.into_response()
 }
 
+/// An answer whose body is XML.
+fn in_xml(status: StatusCode, body: String) -> Response {
+    let xml = [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))];
+    (status, xml, body).into_response()
+}
+
 fn handle_put(
     inner: &Inner,
-    key: String,
+    key: &str,
     query: &HashMap<String, String>,
+    headers: &HeaderMap,
     body: &Bytes,
 ) -> Response {
     if let (Some(upload_id), Some(part_str)) = (query.get("uploadId"), query.get("partNumber")) {
@@ -511,26 +653,42 @@ fn handle_put(
             return not_found();
         };
         parts.insert(part_num, body.to_vec());
-        let etag = format!("\"part-{part_num}\"");
+        let etag = format!("\"{}\"", md5_hex(body));
         return (
             StatusCode::OK,
             [(ETAG, HeaderValue::from_str(&etag).expect("etag"))],
         )
             .into_response();
     }
-    if !is_ready_key(&key) {
+    if !is_ready_key(key) {
         inner.puts.fetch_add(1, Ordering::SeqCst);
     }
+    {
+        let mut objects = inner.objects.lock().expect("objects lock");
+        if only_if_none(headers) && objects.contains_key(key) {
+            return precondition_failed();
+        }
+        objects.insert(key.to_owned(), body.to_vec());
+    }
     inner
-        .objects
+        .completed_etags
         .lock()
-        .expect("objects lock")
-        .insert(key, body.to_vec());
-    (
-        StatusCode::OK,
-        [(ETAG, HeaderValue::from_static("\"put\""))],
-    )
-        .into_response()
+        .expect("etags lock")
+        .remove(key);
+    if !is_ready_key(key)
+        && inner
+            .put_answers_to_lose
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+    {
+        let refusing = inner.refusing_after_a_loss.load(Ordering::SeqCst);
+        inner.failing.fetch_or(refusing, Ordering::SeqCst);
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    let etag = HeaderValue::from_str(&format!("\"{}\"", md5_hex(body))).expect("an ETag");
+    (StatusCode::OK, [(ETAG, etag)]).into_response()
 }
 
 fn handle_head(inner: &Inner, key: &str) -> Response {
@@ -546,7 +704,7 @@ fn handle_head(inner: &Inner, key: &str) -> Response {
                 CONTENT_LENGTH,
                 HeaderValue::from_str(&data.len().to_string()).expect("len"),
             ),
-            (ETAG, HeaderValue::from_static("\"obj\"")),
+            (ETAG, etag_of(inner, key, data)),
             (
                 LAST_MODIFIED,
                 HeaderValue::from_static("Wed, 01 Jan 2025 00:00:00 GMT"),
@@ -604,7 +762,7 @@ fn handle_get(inner: &Arc<Inner>, key: &str, headers: &HeaderMap) -> Response {
                     CONTENT_RANGE,
                     HeaderValue::from_str(&content_range).expect("range"),
                 ),
-                (ETAG, HeaderValue::from_static("\"obj\"")),
+                (ETAG, etag_of(inner, key, data)),
                 (
                     LAST_MODIFIED,
                     HeaderValue::from_static("Wed, 01 Jan 2025 00:00:00 GMT"),
@@ -629,7 +787,7 @@ fn handle_get(inner: &Arc<Inner>, key: &str, headers: &HeaderMap) -> Response {
                 CONTENT_LENGTH,
                 HeaderValue::from_str(&data.len().to_string()).expect("len"),
             ),
-            (ETAG, HeaderValue::from_static("\"obj\"")),
+            (ETAG, etag_of(inner, key, data)),
             (
                 LAST_MODIFIED,
                 HeaderValue::from_static("Wed, 01 Jan 2025 00:00:00 GMT"),
@@ -647,7 +805,7 @@ fn handle_delete(inner: &Inner, key: &str, query: &HashMap<String, String>) -> R
             .uploads
             .lock()
             .expect("uploads lock")
-            .remove(upload_id);
+            .remove(given_id(upload_id));
         return StatusCode::NO_CONTENT.into_response();
     }
     if is_ready_key(key) {
@@ -656,5 +814,48 @@ fn handle_delete(inner: &Inner, key: &str, query: &HashMap<String, String>) -> R
         inner.deletes.fetch_add(1, Ordering::SeqCst);
     }
     inner.objects.lock().expect("objects lock").remove(key);
+    inner
+        .completed_etags
+        .lock()
+        .expect("etags lock")
+        .remove(key);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Sends `body` to the bucket on the `PUT` the server signed, as a browser would.
+pub(crate) async fn send(opened: &serde_json::Value, body: &'static [u8]) -> StatusCode {
+    put_signed(&opened["put"], body.to_vec()).await.0
+}
+
+/// Sends `body` on `signed`, a request the server signed (its URL and headers), and
+/// returns the bucket's status and the `ETag` it answered.
+pub(crate) async fn put_signed(signed: &serde_json::Value, body: Vec<u8>) -> (StatusCode, String) {
+    let mut request = reqwest::Client::new()
+        .put(signed["url"].as_str().expect("a URL"))
+        .body(body);
+    for (name, value) in signed["headers"].as_object().expect("headers") {
+        request = request.header(name, value.as_str().expect("a value"));
+    }
+    // An error of the request's says its URL, which is a secret while it lasts.
+    let answer = request.send().await.map_err(reqwest::Error::without_url);
+    let answer = answer.expect("the bucket answers");
+    let etag = answer
+        .headers()
+        .get("etag")
+        .and_then(|etag| etag.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    (answer.status(), etag)
+}
+
+/// The bucket's key of the object an opened upload's `PUT` sends.
+pub(crate) fn key_of(opened: &serde_json::Value) -> String {
+    key_of_url(opened["put"]["url"].as_str().expect("a URL"))
+}
+
+/// The bucket's key of the object a signed `url` writes.
+pub(crate) fn key_of_url(url: &str) -> String {
+    let path = url.split('?').next().expect("a path");
+    let after_bucket = path.splitn(5, '/').nth(4).expect("a key after the bucket");
+    after_bucket.to_owned()
 }

@@ -35,6 +35,7 @@ mod names;
 mod notices;
 mod openapi;
 mod production;
+mod r2_simulator;
 mod search_engines;
 mod steps;
 mod swallowed;
@@ -107,6 +108,9 @@ enum Command {
         #[arg(long)]
         write: bool,
     },
+    /// Runs the R2 conformance tests on Cloudflare's local R2, started from the Wrangler
+    /// pinned in `tools/r2-simulator/`; those of what it does not simulate are skipped.
+    R2Simulator,
     /// Builds or checks the deterministic Zotero `.xpi` bundle from `tools/zotero-plugin/`.
     ZoteroPlugin {
         /// Rewrites `crates/server/assets/zotero/fvoci.xpi` instead of failing when stale.
@@ -190,6 +194,7 @@ fn main() -> ExitCode {
             };
             zotero_plugin::run(&root, mode)
         }
+        Command::R2Simulator => r2_simulator::run(&root),
         Command::Guards => guards::list(&root),
         Command::Docker { push_plan: true } => docker::print_push_plan(&root),
         Command::Docker { push_plan: false } => docker::run(&root),
