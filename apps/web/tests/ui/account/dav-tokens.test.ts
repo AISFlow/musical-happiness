@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import DavTokensSection from '$lib/features/account/DavTokensSection.svelte';
-import { davRootUrl, davTokenProblemOf } from '$lib/features/account/dav-tokens.ts';
+import { davRootUrl, davScopesLabel, davTokenProblemOf } from '$lib/features/account/dav-tokens.ts';
 import { BackendError, refusedMember } from '$lib/state/backend.ts';
 import type { DavToken, IssuedDavToken, NewDavToken } from '$lib/state/dav-tokens.ts';
 
@@ -81,6 +81,14 @@ describe('dav-tokens helpers', () => {
     expect(davTokenProblemOf(disallowed).text).toContain('WebDAV');
     const sso = new BackendError(401, { detail: 'sso', reason: 'password_sign_in_required' });
     expect(davTokenProblemOf(sso).text).toBe('My space opens with your password');
+  });
+
+  it('omits Read-only from davScopesLabel when the token does not grant the dav scope', () => {
+    expect(davScopesLabel(['dav'], 'read_only')).toBe('WebDAV files · Read-only');
+    expect(davScopesLabel(['dav', 'library_sync'], 'read_only')).toBe(
+      'WebDAV files · Read-only · Library sync',
+    );
+    expect(davScopesLabel(['library_sync'], 'read_only')).toBe('Library sync');
   });
 });
 
@@ -258,5 +266,66 @@ describe('DavTokensSection', () => {
       expect(screen.queryByTestId('dav-token')).toBeNull();
     });
     expect(screen.getByText('You have no WebDAV device tokens.')).toBeTruthy();
+  });
+
+  it('does not restore a revoked token or show its secret when a delayed issuance resolves after refresh', async () => {
+    let resolveIssue: ((issued: IssuedDavToken) => void) | undefined;
+    const issue = vi.fn(
+      () =>
+        new Promise<IssuedDavToken>((resolve) => {
+          resolveIssue = resolve;
+        }),
+    );
+    const read = vi
+      .fn<() => Promise<DavToken[]>>()
+      .mockResolvedValueOnce([made({ id: 'dav-old', name: 'Existing Mac' })])
+      .mockResolvedValue([]);
+    const { rerender } = render(DavTokensSection, {
+      props: {
+        read,
+        issue,
+        revoke: vi.fn(),
+        workspaces: [],
+        hasOwnSpace: true,
+        origin: 'https://fvoci.example',
+        refreshKey: 0,
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
+    });
+
+    await fireEvent.click(screen.getByTestId('dav-token-new'));
+    const nameInput = within(screen.getByTestId('dav-token-form')).getByRole('textbox');
+    await fireEvent.input(nameInput, { target: { value: 'Raced Laptop' } });
+    await fireEvent.click(screen.getByTestId('dav-token-submit'));
+    expect(issue).toHaveBeenCalledOnce();
+
+    // Password change completes while issuance is still in flight; list refreshes to empty.
+    await rerender({
+      read,
+      issue,
+      revoke: vi.fn(),
+      workspaces: [],
+      hasOwnSpace: true,
+      origin: 'https://fvoci.example',
+      refreshKey: 1,
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('dav-token')).toBeNull();
+    });
+
+    // The delayed issuance response arrives for the token that was already revoked by the password change.
+    resolveIssue?.({
+      token: 'fvoci_dav_revoked_secret',
+      davToken: made({ id: 'dav-raced', name: 'Raced Laptop' }),
+    });
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.queryByTestId('dav-token')).toBeNull();
+    expect(screen.queryByTestId('dav-token-issued')).toBeNull();
+    expect(screen.queryByText('fvoci_dav_revoked_secret')).toBeNull();
   });
 });

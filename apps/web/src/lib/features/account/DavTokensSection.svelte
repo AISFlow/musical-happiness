@@ -54,6 +54,8 @@
   // again after such a change.
   let reads = 0;
   let changes = 0;
+  let refreshEpoch = 0;
+  let mounted = true;
 
   async function load(): Promise<void> {
     unread = false;
@@ -74,9 +76,50 @@
     }
   }
 
+  async function revalidateIssued(result: IssuedDavToken): Promise<void> {
+    unread = false;
+    const started = ++reads;
+    const seen = changes;
+    const epoch = refreshEpoch;
+    try {
+      const list = await read();
+      if (started !== reads) return;
+      if (seen !== changes || epoch !== refreshEpoch) {
+        await load();
+        return;
+      }
+      tokens = list;
+      if (list.some((one) => one.id === result.davToken.id)) {
+        issued = result;
+        copied = false;
+        status = m.account_dav_tokens_made();
+      } else {
+        issued = undefined;
+      }
+    } catch {
+      if (started !== reads) return;
+      tokens = undefined;
+      issued = undefined;
+      unread = true;
+    }
+  }
+
+  async function submitIssue(newToken: NewDavToken): Promise<IssuedDavToken | undefined> {
+    const startedEpoch = refreshEpoch;
+    const result = await issue(newToken);
+    if (!mounted) return undefined;
+    if (startedEpoch !== refreshEpoch) {
+      open = false;
+      void revalidateIssued(result);
+      return undefined;
+    }
+    return result;
+  }
+
   onMount(() => {
     void load();
     return () => {
+      mounted = false;
       reads += 1;
     };
   });
@@ -86,7 +129,9 @@
     const next = refreshKey;
     if (next !== seenRefresh) {
       seenRefresh = next;
+      refreshEpoch += 1;
       issued = undefined;
+      open = false;
       void load();
     }
   });
@@ -195,7 +240,7 @@
   <p class="text-sm text-destructive empty:hidden" role="alert">{problem}</p>
 
   {#if open}
-    <DavTokenForm {workspaces} {hasOwnSpace} {issue} onIssued={made} />
+    <DavTokenForm {workspaces} {hasOwnSpace} issue={submitIssue} onIssued={made} />
   {/if}
 
   {#if issued}

@@ -292,10 +292,11 @@ describe('the notice to set a password', () => {
         readDavTokenCount,
       },
     });
-    const warning = await screen.findByTestId('password-dav-revoke-warning');
-    expect(warning).toHaveTextContent(
-      '3 WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+        '3 WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+      );
+    });
 
     cleanup();
     const zeroCount = vi.fn<() => Promise<number>>().mockResolvedValueOnce(0);
@@ -311,7 +312,66 @@ describe('the notice to set a password', () => {
     });
     await waitFor(() => {
       expect(zeroCount).toHaveBeenCalledOnce();
+      expect(screen.queryByTestId('password-dav-revoke-warning')).toBeNull();
     });
-    expect(screen.queryByTestId('password-dav-revoke-warning')).toBeNull();
+  });
+
+  it('shows a generic WebDAV revocation warning while pending or after read fails, and refreshes when focus enters', async () => {
+    let resolvePending: ((count: number) => void) | undefined;
+    const pendingCount = vi
+      .fn<() => Promise<number>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<number>((resolve) => {
+            resolvePending = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(2);
+    render(PasswordNotice, {
+      props: {
+        username: 'grace',
+        email: 'grace@example.test',
+        onSet: vi.fn(() => Promise.resolve()),
+        onDismiss: vi.fn(),
+        onClose: vi.fn(),
+        readDavTokenCount: pendingCount,
+      },
+    });
+
+    expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+      'Any WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+    );
+
+    resolvePending?.(0);
+    await waitFor(() => {
+      expect(screen.queryByTestId('password-dav-revoke-warning')).toBeNull();
+    });
+
+    // A token is created while the notice stays mounted; focusing the form refreshes the count.
+    await fireEvent.focusIn(screen.getByTestId('password-notice-field'));
+    await waitFor(() => {
+      expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+        '2 WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+      );
+    });
+
+    cleanup();
+    const failedCount = vi.fn(() => Promise.reject(new Error('network')));
+    render(PasswordNotice, {
+      props: {
+        username: 'grace',
+        email: 'grace@example.test',
+        onSet: vi.fn(() => Promise.resolve()),
+        onDismiss: vi.fn(),
+        onClose: vi.fn(),
+        readDavTokenCount: failedCount,
+      },
+    });
+    await waitFor(() => {
+      expect(failedCount).toHaveBeenCalledOnce();
+    });
+    expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+      'Any WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+    );
   });
 });

@@ -305,6 +305,7 @@
   "account_password_change": "Change password",
   "account_password_dav_revoke_warning_one": "1 WebDAV-connected device will also be disconnected. Issue a new token to reconnect it.",
   "account_password_dav_revoke_warning": "{count} WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.",
+  "account_password_dav_revoke_warning_unknown": "Any WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.",
   "account_delete_title": "Delete account",
   "account_delete_text": "Your account is deleted {days} days after you ask. Asking signs you out everywhere. Until then you can sign in to cancel, and nothing else opens. What you wrote stays, shown as written by a deleted user.",
   "account_delete_organizations": "These organizations have nobody but you. They are deleted when your account is, with everything in them:",

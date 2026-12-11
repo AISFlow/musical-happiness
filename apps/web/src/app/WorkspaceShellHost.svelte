@@ -231,11 +231,8 @@
     const due = await signedIn(async () => account?.requestDeletion(username, password, immediate));
     if (workspace.me) forgetUser(workspace.me.id);
     onLeaveAccount();
-    if (immediate) {
-      router.restart({});
-    } else {
-      router.restart({}, { query: `account_leaving=${daysLeft(due ?? 0, Date.now())}` });
-    }
+    if (immediate) router.restart({});
+    else router.restart({}, { query: `account_leaving=${daysLeft(due ?? 0, Date.now())}` });
   }
 
   /** Starts an organization from the switcher, and goes to its workspace. */
@@ -255,14 +252,21 @@
   const openRoute = (to: Parameters<Router['go']>[0]) => (): void => {
     router.go(to);
   };
-  const openPage =
-    (kind: 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader') => (): void => {
-      const workspaceId = workspace.info?.id;
-      if (workspaceId) router.go({ kind, workspaceId });
-    };
+  const pageNav = (
+    kind: 'graph' | 'routines' | 'library' | 'goals' | 'catalog' | 'reader',
+    enabled: unknown,
+  ) =>
+    enabled
+      ? {
+          active: router.route.kind === kind,
+          onOpen: (): void => {
+            if (workspace.info?.id) router.go({ kind, workspaceId: workspace.info.id });
+          },
+        }
+      : undefined;
   const openSecretModule = (slug: string): void => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ kind: 'workspaceModule', workspaceId, slug });
+    if (workspace.info?.id)
+      router.go({ kind: 'workspaceModule', workspaceId: workspace.info.id, slug });
   };
 
   async function agreeToPolicies(): Promise<void> {
@@ -278,8 +282,17 @@
       },
     );
   }
+  const closeSettings = (open: boolean): void => {
+    const wasOpen = settingsOpen;
+    settingsOpen = open;
+    if (!open) {
+      partAsked = undefined;
+      if (wasOpen) davNoticeRefreshKey += 1;
+    }
+  };
   let shortcutsOpen = $state(false);
   let davTokensRefreshKey = $state(0);
+  let davNoticeRefreshKey = $state(0);
 </script>
 
 {#snippet accountSettings()}
@@ -392,27 +405,15 @@
         (router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday')),
     onOpen: openRoute({ todayHub: true }),
   }}
-  graph={workspace.backend.graph
-    ? { active: router.route.kind === 'graph', onOpen: openPage('graph') }
-    : undefined}
-  routines={workspace.backend.routines
-    ? { active: router.route.kind === 'routines', onOpen: openPage('routines') }
-    : undefined}
-  library={workspace.backend.library
-    ? { active: router.route.kind === 'library', onOpen: openPage('library') }
-    : undefined}
-  goals={workspace.backend.goals
-    ? { active: router.route.kind === 'goals', onOpen: openPage('goals') }
-    : undefined}
-  catalog={workspace.backend.catalogs
-    ? { active: router.route.kind === 'catalog', onOpen: openPage('catalog') }
-    : undefined}
+  graph={pageNav('graph', workspace.backend.graph)}
+  routines={pageNav('routines', workspace.backend.routines)}
+  library={pageNav('library', workspace.backend.library)}
+  goals={pageNav('goals', workspace.backend.goals)}
+  catalog={pageNav('catalog', workspace.backend.catalogs)}
   secretNav={workspace.secretAccountingEnabled && workspace.backend.accountingData
     ? secretModuleNav
     : undefined}
-  reader={readerIn(workspace.backend, workspace.info)
-    ? { active: router.route.kind === 'reader', onOpen: openPage('reader') }
-    : undefined}
+  reader={pageNav('reader', readerIn(workspace.backend, workspace.info))}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
     ? favoritePlaces(router, () => workspace.info?.id)
@@ -430,22 +431,18 @@
         change: (oldPassword: string, newPassword: string) =>
           signedIn(async () => {
             await account.changePassword(oldPassword, newPassword);
-            davTokensRefreshKey += 1;
-            await passwordChanged(workspace, newPassword);
+            try {
+              await passwordChanged(workspace, newPassword);
+            } finally {
+              davTokensRefreshKey += 1;
+            }
           }),
         readDavTokenCount: () =>
           signedIn(() => account.davTokens().then((api) => api.list().then((list) => list.length))),
       }
     : undefined}
   accountSettings={privacy ? accountSettings : undefined}
-  bind:settingsOpen={
-    () => settingsOpen,
-    (open: boolean) => {
-      settingsOpen = open;
-      // Asked for once: the next opening is the reader's own.
-      if (!open) partAsked = undefined;
-    }
-  }
+  bind:settingsOpen={() => settingsOpen, closeSettings}
   bind:shortcutsOpen
   onWarm={warmPage}
 >
@@ -456,9 +453,7 @@
       {openWorkspaces}
       {onOpenLinked}
       onSso={(id: string) => onProvider(id)}
-      onOpenShortcuts={() => {
-        shortcutsOpen = true;
-      }}
+      onOpenShortcuts={() => (shortcutsOpen = true)}
     />
   {/snippet}
   {#snippet children({ workspace: shown, addBoard }: PaneTools)}
@@ -467,9 +462,7 @@
       {router}
       {refused}
       onAddBoard={addBoard}
-      onOpenSettings={() => {
-        settingsOpen = true;
-      }}
+      onOpenSettings={() => (settingsOpen = true)}
       onGoOn={() => {
         onClearRefusal();
         router.go({}, { replace: true });
@@ -483,7 +476,12 @@
       {@const currentAccount = account}
       <LazyView chunk={passwordNoticeChunk} quiet>
         {#snippet children(PasswordNoticeHost)}
-          <PasswordNoticeHost workspace={shown} account={currentAccount} {onProvider} />
+          <PasswordNoticeHost
+            workspace={shown}
+            account={currentAccount}
+            {onProvider}
+            davTokensRefreshKey={davNoticeRefreshKey}
+          />
         {/snippet}
       </LazyView>
     {/if}
@@ -494,7 +492,6 @@
 <FileViewerHost
   regional={workspace.regional}
   onStudio={({ containerId, fileId }: FilePlace) => {
-    const workspaceId = workspace.info?.id;
-    if (workspaceId) router.go({ workspaceId, containerId, fileId });
+    if (workspace.info?.id) router.go({ workspaceId: workspace.info.id, containerId, fileId });
   }}
 />

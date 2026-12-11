@@ -24,7 +24,7 @@
   interface Props {
     workspaces: readonly TokenWorkspace[];
     hasOwnSpace: boolean;
-    issue: (token: NewDavToken) => Promise<IssuedDavToken>;
+    issue: (token: NewDavToken) => Promise<IssuedDavToken | undefined>;
     onIssued: (issued: IssuedDavToken) => void;
   }
 
@@ -62,15 +62,14 @@
     try {
       const workspaceId = resolvedTarget === 'personal' ? undefined : resolvedTarget;
       const expiresInDays = expiry === 'none' ? undefined : Number(expiry);
-      onIssued(
-        await issue({
-          name: name.trim(),
-          workspaceId,
-          scopes: selectedScopes,
-          access: allowDav ? access : 'read_write',
-          expiresInDays,
-        }),
-      );
+      const created = await issue({
+        name: name.trim(),
+        workspaceId,
+        scopes: selectedScopes,
+        access: allowDav ? access : 'read_write',
+        expiresInDays,
+      });
+      if (created) onIssued(created);
     } catch (error) {
       problem = davTokenProblemOf(error);
       await tick();

@@ -13,7 +13,7 @@
   (the provider's is its identity's), once it adds one in the settings.
 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
 
   import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 
@@ -38,6 +38,8 @@
     onSet: (password: string) => Promise<void>;
     /** Counts live WebDAV device tokens so the form warns before disconnecting them. */
     readDavTokenCount?: (() => Promise<number>) | undefined;
+    /** Bumped when Settings closes or tokens may have changed while the notice stays mounted. */
+    davTokensRefreshKey?: number | undefined;
     /** Sends the browser through the provider and back; left out where none is known. */
     onSignInAgain?: (() => Promise<void>) | undefined;
     /** Closes the notice for good. */
@@ -46,8 +48,16 @@
     onClose: () => void;
   }
 
-  let { username, email, onSet, readDavTokenCount, onSignInAgain, onDismiss, onClose }: Props =
-    $props();
+  let {
+    username,
+    email,
+    onSet,
+    readDavTokenCount,
+    davTokensRefreshKey,
+    onSignInAgain,
+    onDismiss,
+    onClose,
+  }: Props = $props();
 
   const uid = $props.id();
   let password = $state('');
@@ -60,30 +70,45 @@
   let passwordFields = $state.raw<PasswordConfirmHandle | null>(null);
 
   const davWarning = $derived(
-    davDeviceCount === undefined || davDeviceCount <= 0
+    !readDavTokenCount
       ? undefined
-      : davDeviceCount === 1
-        ? m.account_password_dav_revoke_warning_one()
-        : m.account_password_dav_revoke_warning({ count: String(davDeviceCount) }),
+      : davDeviceCount === undefined
+        ? m.account_password_dav_revoke_warning_unknown()
+        : davDeviceCount <= 0
+          ? undefined
+          : davDeviceCount === 1
+            ? m.account_password_dav_revoke_warning_one()
+            : m.account_password_dav_revoke_warning({ count: String(davDeviceCount) }),
   );
 
   let countReads = 0;
 
-  onMount(() => {
+  async function loadDavTokenCount(): Promise<void> {
     const reader = readDavTokenCount;
     if (!reader) return;
     const started = ++countReads;
-    void (async () => {
-      try {
-        const count = await reader();
-        if (started === countReads) davDeviceCount = count;
-      } catch {
-        if (started === countReads) davDeviceCount = undefined;
-      }
-    })();
+    try {
+      const count = await reader();
+      if (started === countReads) davDeviceCount = count;
+    } catch {
+      if (started === countReads) davDeviceCount = undefined;
+    }
+  }
+
+  onMount(() => {
+    void loadDavTokenCount();
     return () => {
       countReads += 1;
     };
+  });
+
+  let seenRefresh = untrack(() => davTokensRefreshKey);
+  $effect(() => {
+    const next = davTokensRefreshKey;
+    if (next !== seenRefresh) {
+      seenRefresh = next;
+      if (!working && !done) void loadDavTokenCount();
+    }
   });
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -153,7 +178,15 @@
     </Button>
   {:else}
     <p class="text-sm text-muted-foreground">{m.password_notice_text()}</p>
-    <form class="grid gap-2" onsubmit={(event) => void submit(event)}>
+    <form
+      class="grid gap-2"
+      onfocusin={(event) => {
+        if (!working && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          void loadDavTokenCount();
+        }
+      }}
+      onsubmit={(event) => void submit(event)}
+    >
       <NewPasswordFields
         bind:this={passwordFields}
         bind:ref={field}

@@ -44,11 +44,15 @@
   let countReads = 0;
 
   const davWarning = $derived(
-    davDeviceCount === undefined || davDeviceCount <= 0
+    !readDavTokenCount
       ? undefined
-      : davDeviceCount === 1
-        ? m.account_password_dav_revoke_warning_one()
-        : m.account_password_dav_revoke_warning({ count: String(davDeviceCount) }),
+      : davDeviceCount === undefined
+        ? m.account_password_dav_revoke_warning_unknown()
+        : davDeviceCount <= 0
+          ? undefined
+          : davDeviceCount === 1
+            ? m.account_password_dav_revoke_warning_one()
+            : m.account_password_dav_revoke_warning({ count: String(davDeviceCount) }),
   );
 
   onMount(() => () => {

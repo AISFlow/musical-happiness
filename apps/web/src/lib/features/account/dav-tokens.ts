@@ -21,8 +21,10 @@ export function davScopesLabel(
   access: DavTokenAccess = 'read_write',
 ): string {
   const parts: string[] = [];
-  if (scopes.includes('dav')) parts.push(m.account_dav_tokens_scope_dav());
-  if (access === 'read_only') parts.push(m.account_dav_tokens_access_read_only());
+  if (scopes.includes('dav')) {
+    parts.push(m.account_dav_tokens_scope_dav());
+    if (access === 'read_only') parts.push(m.account_dav_tokens_access_read_only());
+  }
   if (scopes.includes('library_sync')) parts.push(m.account_dav_tokens_scope_library_sync());
   return parts.join(' · ');
 }
