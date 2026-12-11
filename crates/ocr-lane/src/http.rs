@@ -1,20 +1,23 @@
 //! Axum HTTP router and defensive limits for `GET /health` and `POST /v1/ocr/page`.
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::Router;
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Extension, Query, Request, State};
+use axum::body::{Body, Bytes, HttpBody as _};
+use axum::extract::{Extension, Query, Request, State};
 use axum::http::header::{AUTHORIZATION, RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use bytes::BytesMut;
 use serde::Deserialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant as Deadline;
 
 use crate::auth::BearerKey;
 use crate::engine::{PageRecognizer, RecognizeError};
@@ -24,7 +27,8 @@ use crate::types::{ErrorBody, HealthResponse, Language};
 /// Default queue depth beyond the single active page.
 pub const DEFAULT_MAX_QUEUE: usize = 4;
 
-/// Default per-page wall-clock time limit (waiting + inference).
+/// Default per-page wall-clock time limit, from admission: the body's upload, the wait for
+/// the worker and recognition.
 pub const DEFAULT_PAGE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Default `Retry-After` header value in seconds when the queue is full.
@@ -37,7 +41,7 @@ pub struct ServiceLimits {
     pub image: ImageLimits,
     /// Maximum number of requests allowed to wait behind the active page.
     pub max_queue: usize,
-    /// End-to-end per-page time limit (queue wait + recognition).
+    /// End-to-end per-page time limit from admission (upload, queue wait and recognition).
     pub page_timeout: Duration,
     /// Value sent in `Retry-After` on `429 Too Many Requests`.
     pub retry_after_secs: u64,
@@ -99,25 +103,24 @@ impl AppState {
 ///
 /// A page request is admitted (bearer key, then a place in the queue) before its body is
 /// read, so neither a caller without the key nor one the full queue turns away makes the
-/// lane buffer an image.
+/// lane buffer an image. The handler reads the body itself, within the page's time limit
+/// and the body cap, so a stalled upload gives its place back and every oversized body gets
+/// the same JSON 413.
 pub fn build_router(state: AppState) -> Router {
-    // Allow 1 extra byte past the cap into the extractor so we can return our structured
-    // JSON 413 payload even when Axum's transport limit does not trigger first.
-    let hard_limit = state.limits.image.max_body_bytes.saturating_add(1);
-    let page = post(ocr_page)
-        .layer(DefaultBodyLimit::max(hard_limit))
-        .layer(middleware::from_fn_with_state(state.clone(), admit));
+    let page = post(ocr_page).layer(middleware::from_fn_with_state(state.clone(), admit));
     Router::new()
         .route("/health", get(health))
         .route("/v1/ocr/page", page)
         .with_state(state)
 }
 
-/// A place among the executing and waiting pages, held until the page is answered: the
-/// permit frees the place when the last clone drops.
+/// A place among the executing and waiting pages, held until the page is answered (the
+/// permit frees the place when the last clone drops), and when the page's time runs out,
+/// counted from its admission.
 #[derive(Clone)]
 struct QueuePlace {
     _permit: Arc<OwnedSemaphorePermit>,
+    deadline: Deadline,
 }
 
 /// Checks the bearer key in constant time and takes a queue place, before the body is read.
@@ -134,6 +137,7 @@ async fn admit(State(state): State<AppState>, mut request: Request, next: Next) 
     };
     request.extensions_mut().insert(QueuePlace {
         _permit: Arc::new(permit),
+        deadline: Deadline::now() + state.limits.page_timeout,
     });
     next.run(request).await
 }
@@ -141,6 +145,74 @@ async fn admit(State(state): State<AppState>, mut request: Request, next: Next) 
 #[derive(Debug, Deserialize)]
 struct PageQuery {
     lang_hint: Option<String>,
+}
+
+/// Why a page is answered with an error before it reaches the worker.
+enum Refusal {
+    /// The language hint did not parse.
+    BadHint(String),
+    /// The body broke a limit of the image guard, or was too large.
+    Image(ImageError),
+    /// The connection failed before the body ended.
+    BodyUnreadable(String),
+    /// The body did not arrive within the page's time.
+    BodyTimeout,
+    /// The worker is shutting down.
+    ShuttingDown,
+    /// The page's time ran out while it waited for the worker.
+    QueueTimeout,
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::BadHint(message) => {
+                json_error(StatusCode::BAD_REQUEST, "invalid_language_hint", message)
+            }
+            Self::Image(error) => image_error_response(&error),
+            Self::BodyUnreadable(message) => {
+                json_error(StatusCode::BAD_REQUEST, "body_unreadable", message)
+            }
+            Self::BodyTimeout => json_error(
+                StatusCode::REQUEST_TIMEOUT,
+                "body_timeout",
+                "page body did not arrive within the time limit",
+            ),
+            Self::ShuttingDown => json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "shutting_down",
+                "OCR worker is shutting down",
+            ),
+            Self::QueueTimeout => json_error(
+                StatusCode::GATEWAY_TIMEOUT,
+                "page_timeout",
+                "page exceeded time limit while waiting in queue",
+            ),
+        }
+    }
+}
+
+/// Reads the body frame by frame, refusing it as soon as it passes `limit` bytes (or
+/// declares more).
+async fn read_body(mut body: Body, limit: usize) -> Result<Bytes, Refusal> {
+    let too_large = |actual| Refusal::Image(ImageError::BodyTooLarge { actual, limit });
+    let declared = usize::try_from(body.size_hint().lower()).unwrap_or(usize::MAX);
+    if declared > limit {
+        return Err(too_large(declared));
+    }
+    let mut collected = BytesMut::new();
+    while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+        let frame = frame.map_err(|error| Refusal::BodyUnreadable(error.to_string()))?;
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        let read = collected.len().saturating_add(data.len());
+        if read > limit {
+            return Err(too_large(read));
+        }
+        collected.extend_from_slice(&data);
+    }
+    Ok(collected.freeze())
 }
 
 /// RAII counter guard ensuring atomic gauge decrements on every exit path.
@@ -173,64 +245,65 @@ async fn ocr_page(
     State(state): State<AppState>,
     Extension(place): Extension<QueuePlace>,
     Query(query): Query<PageQuery>,
-    body: Bytes,
+    body: Body,
 ) -> Response {
+    let deadline = place.deadline;
     let _place = place;
+    let page = match prepare_page(&state, deadline, query.lang_hint.as_deref(), body).await {
+        Ok(page) => page,
+        Err(refusal) => return refusal.into_response(),
+    };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker = spawn_ocr_worker(&state, page, Arc::clone(&cancelled));
+    await_worker(deadline, worker, &cancelled).await
+}
 
-    // 1. Parse optional language hint.
-    let hint = match query.lang_hint.as_deref() {
-        Some(raw) if !raw.trim().is_empty() => match raw.parse::<Language>() {
-            Ok(lang) => Some(lang),
-            Err(error) => {
-                return json_error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_language_hint",
-                    error.to_string(),
-                );
-            }
-        },
+/// A page whose body was read and whose header passed, holding the execution slot.
+struct ReadyPage {
+    exec_permit: OwnedSemaphorePermit,
+    body: Bytes,
+    hint: Option<Language>,
+}
+
+/// Parses the hint, reads the body within the page's time and under the cap, checks its
+/// magic bytes and header-only pixel cap, and waits for the execution slot.
+async fn prepare_page(
+    state: &AppState,
+    deadline: Deadline,
+    raw_hint: Option<&str>,
+    body: Body,
+) -> Result<ReadyPage, Refusal> {
+    let hint = match raw_hint {
+        Some(raw) if !raw.trim().is_empty() => Some(
+            raw.parse::<Language>()
+                .map_err(|error| Refusal::BadHint(error.to_string()))?,
+        ),
         _ => None,
     };
+    let read = read_body(body, state.limits.image.max_body_bytes);
+    let body = tokio::time::timeout_at(deadline, read)
+        .await
+        .map_err(|_elapsed| Refusal::BodyTimeout)??;
+    inspect_header(&body, state.limits.image).map_err(Refusal::Image)?;
 
-    // 2. Body cap, magic bytes and the header-only pixel cap, before any pixel is decoded.
-    if let Err(error) = inspect_header(&body, state.limits.image) {
-        return image_error_response(&error);
-    }
-
-    // 3. Wait for the single execution slot within the page's time limit.
-    let deadline = tokio::time::Instant::now() + state.limits.page_timeout;
-    let exec_permit = {
-        let _queued_guard = GaugeGuard::enter(&state.queued);
+    let _queued_guard = GaugeGuard::enter(&state.queued);
+    let exec_permit =
         match tokio::time::timeout_at(deadline, Arc::clone(&state.exec_slot).acquire_owned()).await
         {
             Ok(Ok(permit)) => permit,
-            Ok(Err(_closed)) => {
-                return json_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "shutting_down",
-                    "OCR worker is shutting down",
-                );
-            }
-            Err(_elapsed) => {
-                return json_error(
-                    StatusCode::GATEWAY_TIMEOUT,
-                    "page_timeout",
-                    "page exceeded time limit while waiting in queue",
-                );
-            }
-        }
-    };
-
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let worker = spawn_ocr_worker(&state, exec_permit, body, hint, Arc::clone(&cancelled));
-    await_worker(deadline, worker, &cancelled).await
+            Ok(Err(_closed)) => return Err(Refusal::ShuttingDown),
+            Err(_elapsed) => return Err(Refusal::QueueTimeout),
+        };
+    Ok(ReadyPage {
+        exec_permit,
+        body,
+        hint,
+    })
 }
 
 fn spawn_ocr_worker(
     state: &AppState,
-    exec_permit: tokio::sync::OwnedSemaphorePermit,
-    body: Bytes,
-    hint: Option<Language>,
+    page: ReadyPage,
     cancelled: Arc<AtomicBool>,
 ) -> tokio::task::JoinHandle<Result<crate::types::PageResponse, WorkerError>> {
     let engine = Arc::clone(&state.engine);
@@ -239,7 +312,11 @@ fn spawn_ocr_worker(
     tokio::task::spawn_blocking(move || {
         // Hold the execution permit until the blocking task actually finishes, even on timeout,
         // so ONNX sessions never execute two pages concurrently.
-        let _exec_permit = exec_permit;
+        let ReadyPage {
+            exec_permit: _exec_permit,
+            body,
+            hint,
+        } = page;
         let _flight_guard = GaugeGuard::enter(&in_flight);
 
         let decode_start = Instant::now();
@@ -256,7 +333,7 @@ fn spawn_ocr_worker(
 }
 
 async fn await_worker(
-    deadline: tokio::time::Instant,
+    deadline: Deadline,
     worker: tokio::task::JoinHandle<Result<crate::types::PageResponse, WorkerError>>,
     cancelled: &AtomicBool,
 ) -> Response {

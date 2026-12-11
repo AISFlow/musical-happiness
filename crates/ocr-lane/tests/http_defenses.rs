@@ -618,3 +618,151 @@ async fn refused_requests_are_answered_before_their_body_is_read() {
         "the executing page still completes"
     );
 }
+
+fn page_request(body: Body) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/v1/ocr/page")
+        .header(AUTHORIZATION, format!("Bearer {TEST_KEY}"))
+        .body(body)
+        .expect("build req")
+}
+
+fn blocking_engine(
+    started: &Arc<Notify>,
+    release: &Arc<Notify>,
+) -> (Arc<BlockingFakeEngine>, Arc<AtomicBool>) {
+    let saw_cancel = Arc::new(AtomicBool::new(false));
+    let engine = Arc::new(BlockingFakeEngine {
+        started: Arc::clone(started),
+        release: Arc::clone(release),
+        active: Arc::new(AtomicUsize::new(0)),
+        max_active: Arc::new(AtomicUsize::new(0)),
+        saw_cancel: Arc::clone(&saw_cancel),
+    });
+    (engine, saw_cancel)
+}
+
+/// Lets a blocked fake engine go when the test ends, passed or failed, so the runtime can
+/// shut down.
+struct ReleaseOnDrop(Arc<Notify>);
+
+impl Drop for ReleaseOnDrop {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
+#[tokio::test]
+async fn a_stalled_upload_gives_its_place_back_when_the_page_time_runs_out() {
+    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let limits = ServiceLimits {
+        max_queue: 0,
+        page_timeout: Duration::from_millis(300),
+        ..ServiceLimits::default()
+    };
+    let app = build_router(AppState::new(Arc::new(InstantFakeEngine), key, limits));
+    let png = encode_test_image(ImageFormat::Png, 16, 16);
+
+    // The upload sends its first bytes and then nothing, over a connection kept open.
+    let first_bytes = Bytes::copy_from_slice(&png[..64]);
+    let stalled = futures_util::StreamExt::chain(
+        futures_util::stream::once(async move { Ok::<Bytes, std::io::Error>(first_bytes) }),
+        futures_util::stream::pending(),
+    );
+    let resp = tokio::time::timeout(
+        Duration::from_secs(3),
+        app.clone()
+            .oneshot(page_request(Body::from_stream(stalled))),
+    )
+    .await
+    .expect("a stalled upload is answered within the page's time")
+    .expect("call");
+    assert_eq!(resp.status(), StatusCode::REQUEST_TIMEOUT, "stalled upload");
+    let error: ErrorBody = read_json(resp).await;
+    assert_eq!(error.error.code, "body_timeout", "stalled upload's code");
+
+    let resp = app
+        .oneshot(page_request(Body::from(png)))
+        .await
+        .expect("call");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the stalled upload gave its only place back"
+    );
+}
+
+#[tokio::test]
+async fn a_dropped_request_cancels_its_recognition() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let _release_at_end = ReleaseOnDrop(Arc::clone(&release));
+    let (engine, saw_cancel) = blocking_engine(&started, &release);
+    let key = BearerKey::parse(TEST_KEY).expect("valid key");
+    let limits = ServiceLimits {
+        page_timeout: Duration::from_secs(30),
+        ..ServiceLimits::default()
+    };
+    let app = build_router(AppState::new(engine, key, limits));
+    let png = encode_test_image(ImageFormat::Png, 16, 16);
+
+    // The caller goes away while its page is recognized: the request future is dropped.
+    let caller = tokio::spawn(app.oneshot(page_request(Body::from(png))));
+    tokio::time::timeout(Duration::from_secs(3), started.notified())
+        .await
+        .expect("recognition starts");
+    caller.abort();
+
+    let cancelled = tokio::time::timeout(Duration::from_secs(3), async {
+        while !saw_cancel.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        cancelled.is_ok(),
+        "the worker of a dropped request sees its cancellation"
+    );
+}
+
+#[tokio::test]
+async fn every_oversized_body_gets_the_same_json_413() {
+    let limits = ServiceLimits {
+        image: ImageLimits {
+            max_body_bytes: 512,
+            ..ImageLimits::default()
+        },
+        ..ServiceLimits::default()
+    };
+    let chunked = |size: usize, chunk: usize| {
+        let chunks: Vec<Result<Bytes, std::io::Error>> = vec![0_u8; size]
+            .chunks(chunk)
+            .map(|part| Ok(Bytes::copy_from_slice(part)))
+            .collect();
+        Body::from_stream(futures_util::stream::iter(chunks))
+    };
+    let bodies = [
+        ("one byte over, length known", Body::from(vec![0_u8; 513])),
+        ("1 MiB, length known", Body::from(vec![0_u8; 1 << 20])),
+        ("one byte over, in chunks", chunked(513, 100)),
+        ("4 KiB in chunks", chunked(4096, 1000)),
+        ("crossing inside a chunk", chunked(2048, 2048)),
+    ];
+    for (name, body) in bodies {
+        let resp = default_router(limits)
+            .oneshot(page_request(body))
+            .await
+            .expect("call");
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE, "{name}");
+        assert_eq!(
+            resp.headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json"),
+            "{name}: a JSON answer"
+        );
+        let error: ErrorBody = read_json(resp).await;
+        assert_eq!(error.error.code, "body_too_large", "{name}");
+    }
+}
