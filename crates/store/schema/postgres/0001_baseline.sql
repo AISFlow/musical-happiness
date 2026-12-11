@@ -2143,11 +2143,18 @@ CREATE TABLE notifications (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
         'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled')),
     -- Who did it, each once, and the [source, doer] pairs counted: lists of at most
-    -- `MOST_DOERS` (`fvoci_store::notification_outbox`).
+    -- `MOST_DOERS` (`fvoci_store::notification_outbox`), of strings and of pairs of
+    -- strings, as the store reads them.
     CONSTRAINT notifications_doers_check
-        CHECK (jsonb_typeof(doers) = 'array' AND jsonb_array_length(doers) <= 100),
+        CHECK (jsonb_typeof(doers) = 'array' AND jsonb_array_length(doers) <= 100
+            AND NOT jsonb_path_exists(doers,
+                'strict $ ? (@.type() == "array")[*] ? (@.type() != "string")')),
     CONSTRAINT notifications_counted_check
-        CHECK (jsonb_typeof(counted) = 'array' AND jsonb_array_length(counted) <= 100)
+        CHECK (jsonb_typeof(counted) = 'array' AND jsonb_array_length(counted) <= 100
+            AND NOT jsonb_path_exists(counted,
+                'strict $ ? (@.type() == "array")[*] ? (@.type() != "array" || @.size() != 2)')
+            AND NOT jsonb_path_exists(counted,
+                'strict $ ? (@.type() == "array")[*] ? (@.type() == "array")[*] ? (@.type() != "string")'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);

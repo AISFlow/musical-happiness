@@ -97,6 +97,7 @@ mod mail_outbox;
 mod mail_outbox_causes;
 mod mail_suppressions;
 mod notes;
+mod notification_lists;
 mod notifications;
 mod observe;
 mod oidc;
