@@ -924,6 +924,7 @@ async fn assert_explain_plans_at_25k(
         .await
         .expect("explain hnsw");
     let hnsw_plan = explain_hnsw.join("\n");
+    eprintln!("past-cap plan of the big workspace, by the index:\n{hnsw_plan}");
     assert!(
         hnsw_plan.contains("block_vectors_embedding_idx"),
         "big workspace must use HNSW index:\n{hnsw_plan}"
@@ -945,6 +946,7 @@ async fn assert_explain_plans_at_25k(
         .await
         .expect("explain exact");
     let exact_plan = explain_exact.join("\n");
+    eprintln!("past-cap plan of the small workspace, read exactly:\n{exact_plan}");
     assert!(
         exact_plan.contains("block_vectors_pkey")
             && !exact_plan.contains("Seq Scan on block_vectors"),
