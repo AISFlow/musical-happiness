@@ -9,8 +9,11 @@
 //! and addresses outside the private and documentation ranges. A place names the file,
 //! the line and the rule, never the value it matched.
 
+mod fixtures;
+mod history;
+mod named;
 mod network;
-mod rules;
+pub(crate) mod rules;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +28,8 @@ use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
 use crate::lengths::ratchet::Against;
 use crate::names;
+use history::scan_history;
+use named::Syntax;
 
 pub(crate) const GUARD: Guard = Guard {
     name: "secrets and infrastructure addresses",
@@ -33,63 +38,41 @@ pub(crate) const GUARD: Guard = Guard {
           address, `.env.example`); one a pushed commit holds is published: rotate it",
 };
 
-/// What a test of these files holds on purpose, let through in their tests alone
-/// (a path that ends in `/` names a directory of test data): Oracle's published
-/// request-signing example, keys made for the tests, Amazon SNS's sample messages, the
-/// Standard Webhooks test vector, and the addresses the egress and proxy rules are tried
-/// with.
-const FIXTURES: [(&str, &str); 9] = [
-    (
-        "crates/server/src/app/mail/provider/testdata/",
-        rules::PRIVATE_KEY,
-    ),
-    (
-        "crates/server/src/app/mail/provider/http_signature.rs",
-        rules::PRIVATE_KEY,
-    ),
-    ("crates/server/src/config/mail.rs", rules::OCI_FINGERPRINT),
-    (
-        "crates/server/tests/api/fake_provider.rs",
-        rules::OCI_FINGERPRINT,
-    ),
-    (
-        "crates/server/src/app/mail_events/testdata/",
-        rules::NAMED_SECRET,
-    ),
-    (
-        "crates/server/tests/api/mail_events.rs",
-        rules::NAMED_SECRET,
-    ),
-    ("crates/server/src/webhook.rs", rules::WEBHOOK_SECRET),
-    ("crates/server/src/egress.rs", network::IPV6),
-    ("crates/server/src/config/trusted_proxies.rs", network::IPV4),
-];
-
 /// The bytes read first, to tell a binary file (skipped) from text.
 const SNIFF_BYTES: u64 = 8 * 1024;
+
+/// The largest file, staged blob or commit the guard reads; a larger one fails the
+/// check, so that nothing passes unread.
+const MAX_TEXT_BYTES: u64 = 64 << 20;
 
 /// The most threads that read the files.
 const MAX_READERS: usize = 8;
 
-/// What starts each commit in the log [`commit_log`] reads.
-const RECORD: char = '\u{1e}';
-
-/// The guard's places in the files and in the commits the change adds.
+/// The guard's places in the files, in what is staged, and in the commits the change
+/// adds.
 ///
 /// # Errors
 ///
-/// Fails if git cannot list the files or the commits, or a file cannot be read.
+/// Fails if git cannot list the files or the commits, or one cannot be read.
 pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
     let root = workspace.root();
-    let files = names::tracked_files(root)?;
-    let mut found = scan_files(root, &files)?;
+    let (files, mut found) = scan_workspace(root)?;
     let base = Against::of_environment()
         .and_then(|against| against.commit(root))
         .context("the guard of secrets reads the commits the change adds")?;
-    let log = commit_log(root, &base)?;
-    let commits = scan_commit_log(&log, &mut found);
+    let (commits, history) = scan_history(root, &base)?;
+    found.extend(history);
     found.sort();
-    Ok((format!("{} files, {commits} commits", files.len()), found))
+    Ok((format!("{files} files, {commits} commits"), found))
+}
+
+/// The places in the files git lists in `root` and in what the index holds where the
+/// checkout differs from it, and how many files it read.
+fn scan_workspace(root: &Path) -> Result<(usize, Vec<Place>)> {
+    let files = names::tracked_files(root)?;
+    let mut found = scan_files(root, &files)?;
+    scan_staged(root, &mut found)?;
+    Ok((files.len(), found))
 }
 
 /// The places in `files`, read by up to [`MAX_READERS`] threads.
@@ -119,9 +102,6 @@ fn scan_part(root: &Path, files: &[String]) -> Result<Vec<Place>> {
         if is_env_file(file) {
             found.push(Place::new(file, 0, "committed .env file"));
         }
-        if file == ".gitleaks.toml" {
-            continue;
-        }
         if let Some(text) =
             read_text(&root.join(file)).with_context(|| format!("reading {file}"))?
         {
@@ -129,6 +109,52 @@ fn scan_part(root: &Path, files: &[String]) -> Result<Vec<Place>> {
         }
     }
     Ok(found)
+}
+
+/// What `git commit` would record where the checkout differs from the index: each such
+/// file's staged blob, named `<file> (staged)`.
+fn scan_staged(root: &Path, found: &mut Vec<Place>) -> Result<()> {
+    let listing = git(root, &["diff-files", "-z", "--no-abbrev"])?;
+    let mut fields = listing.split(|&byte| byte == 0);
+    while let Some(header) = fields.next().filter(|header| !header.is_empty()) {
+        let header = String::from_utf8_lossy(header);
+        let path = fields.next().context("git diff-files wrote no path")?;
+        let path = String::from_utf8_lossy(path);
+        // `:<mode> <mode> <staged blob> <checkout blob> <status>`.
+        let parts: Vec<&str> = header.split(' ').collect();
+        let [mode, _, staged, _, _] = parts[..] else {
+            bail!("git diff-files wrote {header:?}");
+        };
+        if !mode.starts_with(":100") {
+            continue;
+        }
+        let bytes = git(root, &["cat-file", "blob", staged])?;
+        let checkout = std::fs::read(root.join(&*path)).ok();
+        if checkout.as_deref() == Some(&bytes[..]) {
+            continue;
+        }
+        if let Some(text) = text_of(&bytes) {
+            scan_into(&path, &format!("{path} (staged)"), &text, found);
+        }
+    }
+    Ok(())
+}
+
+/// What git writes for `args` in `root`.
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .with_context(|| format!("running git {}", args.join(" ")))?;
+    if !output.status.success() {
+        bail!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(output.stdout)
 }
 
 /// The text of a file, or `None` for a binary file, one git lists but the checkout
@@ -145,11 +171,35 @@ fn read_text(path: &Path) -> Result<Option<String>> {
     let mut bytes = Vec::new();
     let mut file = File::open(path)?;
     file.by_ref().take(SNIFF_BYTES).read_to_end(&mut bytes)?;
-    if bytes.contains(&0) {
+    if text_of(&bytes).is_none() {
         return Ok(None);
     }
+    if metadata.len() > MAX_TEXT_BYTES {
+        bail!(
+            "{} MiB of text: larger than the guard reads ({} MiB)",
+            metadata.len() >> 20,
+            MAX_TEXT_BYTES >> 20
+        );
+    }
     file.read_to_end(&mut bytes)?;
-    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    Ok(text_of(&bytes))
+}
+
+/// The text `bytes` write: UTF-16 after its byte-order mark, UTF-8 (lossy) otherwise,
+/// and `None` for binary data (a NUL in the first bytes).
+fn text_of(bytes: &[u8]) -> Option<String> {
+    let utf16 = |rest: &[u8], from: fn([u8; 2]) -> u16| {
+        let units = rest.as_chunks::<2>().0.iter().map(|&pair| from(pair));
+        char::decode_utf16(units)
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect()
+    };
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => Some(utf16(rest, u16::from_le_bytes)),
+        [0xfe, 0xff, rest @ ..] => Some(utf16(rest, u16::from_be_bytes)),
+        _ if bytes[..bytes.len().min(8 * 1024)].contains(&0) => None,
+        _ => Some(String::from_utf8_lossy(bytes).into_owned()),
+    }
 }
 
 /// Whether `path` is a `.env` file: `.env` or `.env.<name>`, except the templates
@@ -162,175 +212,47 @@ pub(crate) fn is_env_file(path: &str) -> bool {
         })
 }
 
-/// Where the tests of a file start, if it has any: every line of a file of tests or of
-/// test data, the lines from `#[cfg(test)]` on in a Rust source.
-fn tests_start(file: &str, text: &str) -> Option<usize> {
-    let of_tests = file
-        .split('/')
-        .any(|part| matches!(part, "tests" | "testdata"))
-        || file.ends_with("/tests.rs");
-    if of_tests {
-        return Some(0);
-    }
-    if Path::new(file)
-        .extension()
-        .is_none_or(|extension| extension != "rs")
-    {
-        return None;
-    }
-    text.match_indices("#[cfg(test)]")
-        .map(|(at, _)| at)
-        .find(|&at| {
-            text[..at]
-                .rsplit('\n')
-                .next()
-                .is_some_and(|indent| indent.trim().is_empty())
-        })
-}
-
-/// Whether [`FIXTURES`] lets `what` through in `file`.
-fn is_fixture(file: &str, what: &str) -> bool {
-    FIXTURES.iter().any(|&(path, label)| {
-        let names_file = file == path || (path.ends_with('/') && file.starts_with(path));
-        names_file && what.starts_with(label)
-    })
-}
-
-/// What the rules match in `text`, by the line (from 1) each match is on. A secret set
-/// by name is not named on a line where another rule named one.
-fn scan(text: &str) -> Vec<(usize, usize, String)> {
+/// What the rules match in `text`, a file at `file` (empty for a commit's message), by
+/// the line (from 1) each match is on, and the value it matched. A secret set by name
+/// is not named on a line where another rule named one.
+fn scan(file: &str, text: &str) -> Vec<(usize, rules::Hit)> {
     let mut hits = Vec::new();
-    rules::check(text, &mut hits);
+    rules::check(text, Syntax::of(file), &mut hits);
     network::check(text, &mut hits);
     if hits.is_empty() {
         return Vec::new();
     }
-    hits.sort();
+    hits.sort_by_key(|hit| hit.at);
     let mut line = 1;
     let mut counted = 0;
-    let mut found: Vec<(usize, usize, String)> = Vec::with_capacity(hits.len());
-    for (at, what) in hits {
-        line += text[counted..at].matches('\n').count();
-        counted = at;
-        found.push((line, at, what));
+    let mut found = Vec::with_capacity(hits.len());
+    for hit in hits {
+        line += text[counted..hit.at].matches('\n').count();
+        counted = hit.at;
+        found.push((line, hit));
     }
     let named_otherwise: Vec<usize> = found
         .iter()
-        .filter(|(_, _, what)| !what.starts_with(rules::NAMED_SECRET))
-        .map(|&(line, _, _)| line)
+        .filter(|(_, hit)| !hit.what.starts_with(rules::NAMED_SECRET))
+        .map(|&(line, _)| line)
         .collect();
-    found.retain(|(line, _, what)| {
-        !(what.starts_with(rules::NAMED_SECRET) && named_otherwise.contains(line))
+    found.retain(|(line, hit)| {
+        !(hit.what.starts_with(rules::NAMED_SECRET) && named_otherwise.contains(line))
     });
     found
 }
 
 /// Scans `text`, a file at `file`, into `found`.
 pub(crate) fn scan_text(file: &str, text: &str, found: &mut Vec<Place>) {
-    let hits = scan(text);
-    if hits.is_empty() {
-        return;
-    }
-    let tests = tests_start(file, text);
-    for (line, at, what) in hits {
-        let in_tests = tests.is_some_and(|start| at >= start);
-        if !(in_tests && is_fixture(file, &what)) {
-            found.push(Place::new(file, line, what));
-        }
-    }
+    scan_into(file, file, text, found);
 }
 
-/// The messages and patches of the commits from `base` to HEAD, each after a
-/// [`RECORD`].
-fn commit_log(root: &Path, base: &str) -> Result<String> {
-    let range = format!("{base}..HEAD");
-    let output = Command::new("git")
-        .args([
-            "-c",
-            "core.quotePath=false",
-            "log",
-            &range,
-            "--no-color",
-            "--no-ext-diff",
-            "--no-renames",
-            "--unified=0",
-            "--patch",
-            "--format=%x1e%h%n%B",
-        ])
-        .current_dir(root)
-        .output()
-        .context("running git log")?;
-    if !output.status.success() {
-        bail!(
-            "git log {range} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    // A commit may add a file in another encoding: it is read as the files are.
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Scans a log as [`commit_log`] reads it into `found`: each commit's message, the
-/// `.env` files it adds and its added lines. Returns how many commits it read.
-pub(crate) fn scan_commit_log(log: &str, found: &mut Vec<Place>) -> usize {
-    let mut commits = 0;
-    for commit in log.split(RECORD).filter(|commit| !commit.trim().is_empty()) {
-        commits += 1;
-        let (hash, rest) = commit.split_once('\n').unwrap_or((commit, ""));
-        let (message, patch) = rest
-            .find("diff --git ")
-            .map_or((rest, ""), |at| rest.split_at(at));
-        let place = format!("commit {hash}");
-        for (_, _, what) in scan(message) {
-            found.push(Place::new(&place, 0, what));
-        }
-        for file_patch in patch.split("diff --git ").filter(|part| !part.is_empty()) {
-            scan_file_patch(&place, file_patch, found);
+/// Scans `text`, the file at `file` or a commit's message (`file` empty), into `found`
+/// as places of `place`. A value [`fixtures`] knows for its file and rule passes.
+fn scan_into(file: &str, place: &str, text: &str, found: &mut Vec<Place>) {
+    for (line, hit) in scan(file, text) {
+        if !fixtures::lets_through(file, &hit.what, &text[hit.value.clone()]) {
+            found.push(Place::new(place, line, hit.what));
         }
     }
-    commits
-}
-
-/// The added lines of one file's patch in a commit, at the lines they are added at.
-fn scan_file_patch(commit: &str, patch: &str, found: &mut Vec<Place>) {
-    let mut file = "";
-    let mut added = String::new();
-    let mut numbers = Vec::new();
-    let mut next_number = 0;
-    for line in patch.lines() {
-        if let Some(path) = line.strip_prefix("+++ b/") {
-            file = path;
-        } else if let Some(hunk) = line.strip_prefix("@@ ") {
-            next_number = added_from(hunk);
-        } else if let Some(text) = line.strip_prefix('+')
-            && !line.starts_with("+++ ")
-        {
-            added.push_str(text);
-            added.push('\n');
-            numbers.push(next_number);
-            next_number += 1;
-        }
-    }
-    let place = format!("{commit} {file}");
-    if is_env_file(file) {
-        found.push(Place::new(&place, 0, "committed .env file"));
-    }
-    if file.is_empty() || file == ".gitleaks.toml" {
-        return;
-    }
-    for (line, _, what) in scan(&added) {
-        if !is_fixture(file, &what) {
-            found.push(Place::new(&place, numbers[line - 1], what));
-        }
-    }
-}
-
-/// The first line a hunk adds, from its header (`-12,0 +13,2 @@`); 0, which names no
-/// line, if git wrote none.
-fn added_from(hunk: &str) -> usize {
-    hunk.split_whitespace()
-        .find_map(|range| range.strip_prefix('+'))
-        .and_then(|range| range.split(',').next())
-        .and_then(|start| start.parse().ok())
-        .unwrap_or(0)
 }

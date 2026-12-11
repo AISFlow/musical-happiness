@@ -8,7 +8,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use super::rules::{Hits, is_word_byte, is_word_start};
+use super::rules::{Hits, hit, is_word_byte, is_word_start};
 
 pub(super) const PRIVATE_HOST: &str = "private host name";
 pub(super) const R2_ENDPOINT: &str = "Cloudflare R2 account endpoint";
@@ -79,26 +79,34 @@ fn dotted(text: &str, hits: &mut Hits) {
     let mut quad_end = 0;
     for (dot, _) in text.match_indices('.') {
         let rest = &text[dot..];
-        let suffix_may_follow = matches!(
-            bytes.get(dot + 1),
-            Some(b't' | b'h' | b'o' | b'c' | b'e' | b'i' | b'l')
-        );
+        let suffix_may_follow = bytes.get(dot + 1).is_some_and(|next| {
+            matches!(
+                next.to_ascii_lowercase(),
+                b't' | b'h' | b'o' | b'c' | b'e' | b'i' | b'l'
+            )
+        });
         if suffix_may_follow
-            && let Some(suffix) = PRIVATE_SUFFIXES
-                .iter()
-                .find(|suffix| rest.starts_with(**suffix))
+            && let Some(suffix) = PRIVATE_SUFFIXES.iter().find(|suffix| {
+                rest.as_bytes()
+                    .get(..suffix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(suffix.as_bytes()))
+            })
             && let Some(start) = private_host(bytes, dot, suffix)
         {
-            hits.push((start, PRIVATE_HOST.to_owned()));
+            hits.push(hit(start, start..dot + suffix.len(), PRIVATE_HOST));
         }
-        if rest.starts_with(R2_HOST)
+        if rest
+            .as_bytes()
+            .get(..R2_HOST.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(R2_HOST.as_bytes()))
             && dot >= ACCOUNT_DIGITS
             && bytes[dot - ACCOUNT_DIGITS..dot]
                 .iter()
                 .all(u8::is_ascii_hexdigit)
             && (dot == ACCOUNT_DIGITS || !is_word_byte(bytes[dot - ACCOUNT_DIGITS - 1]))
         {
-            hits.push((dot - ACCOUNT_DIGITS, R2_ENDPOINT.to_owned()));
+            let start = dot - ACCOUNT_DIGITS;
+            hits.push(hit(start, start..dot + R2_HOST.len(), R2_ENDPOINT));
         }
         let digits_around = dot > 0
             && bytes[dot - 1].is_ascii_digit()
@@ -107,17 +115,22 @@ fn dotted(text: &str, hits: &mut Hits) {
             && digits_around
             && let Some((start, end)) = public_quad(text, dot)
         {
-            hits.push((start, IPV4.to_owned()));
+            hits.push(hit(start, start..end, IPV4));
             quad_end = end;
         }
     }
 }
 
-/// Where the host name that ends in `suffix` at `dot` starts, if it is one.
+/// Where the host name that ends in `suffix` at `dot` starts, if it is one: the
+/// suffix ends the name (a root dot may follow it), and is not a pair of labels inside a
+/// longer, public name.
 fn private_host(bytes: &[u8], dot: usize, suffix: &str) -> Option<usize> {
     let host_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
     let end = dot + suffix.len();
-    if bytes.get(end).is_some_and(|&after| host_byte(after)) {
+    let after = bytes.get(end).copied();
+    let more_labels =
+        after == Some(b'.') && bytes.get(end + 1).is_some_and(|&next| host_byte(next));
+    if after.is_some_and(host_byte) || more_labels {
         return None;
     }
     let start = bytes[..dot]
@@ -150,7 +163,7 @@ fn public_quad(text: &str, dot: usize) -> Option<(usize, usize)> {
     let literal = text[start..end].trim_end_matches('.');
     let written = is_quad_position(bytes, start, start + literal.len());
     let address = parse_quad(literal)?;
-    (written && is_ours_to_hide_v4(address)).then_some((start, end))
+    (written && is_ours_to_hide_v4(address)).then_some((start, start + literal.len()))
 }
 
 fn is_quad_position(bytes: &[u8], start: usize, end: usize) -> bool {
@@ -231,7 +244,7 @@ fn ipv6(text: &str, hits: &mut Hits) {
                 colon + index
             });
         skip_to = end;
-        let literal = text[start..end].trim_end_matches(['.', ':']);
+        let literal = address_literal(&text[start..end]);
         let free =
             is_word_start(bytes, start) && bytes.get(end).is_none_or(|&after| !is_word_byte(after));
         if head <= 4
@@ -242,9 +255,19 @@ fn ipv6(text: &str, hits: &mut Hits) {
             && let Ok(address) = literal.parse::<Ipv6Addr>()
             && is_ours_to_hide_v6(address)
         {
-            hits.push((start, IPV6.to_owned()));
+            hits.push(hit(start, start..start + literal.len(), IPV6));
         }
     }
+}
+
+/// The address a run of hex digits, colons and dots writes: past a sentence's dot and a
+/// separator's colon, but with a closing `::` kept (`2001:db8:1::`).
+fn address_literal(run: &str) -> &str {
+    let run = run.trim_end_matches('.');
+    [run, run.strip_suffix(':').unwrap_or(run)]
+        .into_iter()
+        .find(|literal| literal.parse::<Ipv6Addr>().is_ok())
+        .unwrap_or_else(|| run.trim_end_matches(':'))
 }
 
 /// A Tailscale address, or a global unicast one outside the documentation ranges and
@@ -252,7 +275,12 @@ fn ipv6(text: &str, hits: &mut Hits) {
 fn is_ours_to_hide_v6(address: Ipv6Addr) -> bool {
     let segments = address.segments();
     if segments[..3] == [0xfd7a, 0x115c, 0xa1e0] {
-        return true;
+        // The range itself (`fd7a:115c:a1e0::/48`) names no host.
+        return segments[3..] != [0; 5];
+    }
+    if segments[1..] == [0; 7] {
+        // A block of the registries (`2000::/3`, `2a00::/12`): no network of ours.
+        return false;
     }
     if let Some(v4) = address.to_ipv4_mapped() {
         return is_ours_to_hide_v4(v4);

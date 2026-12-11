@@ -10,6 +10,8 @@ use std::time::Instant;
 use super::*;
 use crate::guard::assert_places;
 
+mod repo;
+
 /// A secret-looking value of `chars` letters and digits, the same for the same `seed`.
 fn synthetic(chars: usize, seed: u64) -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -197,9 +199,32 @@ fn every_secret_the_server_is_configured_with_is_refused_by_its_name() {
         names.iter().any(|name| name == "cloudflare_api_token"),
         "the lists of the configuration are read: cloudflare_api_token is among them"
     );
-    // Read apart from the lists: the sealing key, the metrics token, the SMTP password
-    // and the file storage's S3 secret (`file_storage_s3.secret`).
-    names.extend(["secret_key", "metrics_token", "smtp_password", "secret"].map(str::to_owned));
+    // Read apart from the lists: the sealing key, the metrics token and the SMTP
+    // password; the guard knows each as a configured name.
+    names.extend(["secret_key", "metrics_token", "smtp_password"].map(str::to_owned));
+    let mut known: Vec<String> = named::CONFIGURED.map(str::to_owned).to_vec();
+    names.sort();
+    known.sort();
+    assert_eq!(
+        names, known,
+        "named::CONFIGURED is the configuration's list"
+    );
+    for (seed, name) in (80..).zip(&names) {
+        let short = format!("{}%9{}", synthetic(5, seed), synthetic(4, seed + 100));
+        let env = format!("{}{}", "FVOCI_", name.to_ascii_uppercase());
+        for line in [
+            format!("\"{name}\": \"{short}\","),
+            format!("{name} = \"{short}\""),
+            format!("{env}={short}"),
+        ] {
+            assert_places(
+                &scan("deploy/fvoci.json", &line),
+                &[("deploy/fvoci.json:1", "secret set by name")],
+            );
+        }
+    }
+    // And the file storage's S3 secret (`file_storage_s3.secret`), by its last name.
+    names.push("secret".to_owned());
     for (seed, name) in (20..).zip(&names) {
         let value = synthetic(40, seed);
         let env = format!("{}{}", "FVOCI_", name.to_ascii_uppercase());
@@ -261,7 +286,7 @@ fn committed_env_files_are_refused_but_the_templates_pass() {
     }
     let template = "EMBED_API_KEY=\n\
                     FVOCI_SECRET_KEY=<openssl rand -base64 32>\n\
-                    FVOCI_ACCOUNTING_DATA_TOKEN=your-token-here-0000000000\n";
+                    FVOCI_MAIL_EVENTS_SECRET=your-secret-here-0000000000\n";
     assert_eq!(scan("deploy/.env.example", template), Vec::<String>::new());
     let filled = format!("EMBED_API_KEY={}\n", synthetic_hex(64, 15));
     assert_places(
@@ -306,49 +331,24 @@ fn private_host_names_and_addresses_are_refused_but_documentation_ones_pass() {
 }
 
 #[test]
-fn fixtures_pass_in_the_tests_of_their_file_alone() {
-    let (file, what) = FIXTURES
-        .iter()
-        .copied()
-        .find(|&(file, _)| file.ends_with("webhook.rs"))
-        .expect("the webhook fixture");
-    let secret = format!("{}{}", joined(&["wh", "sec_"]), synthetic(32, 16));
-    let text =
-        format!("const A: &str = \"{secret}\";\n#[cfg(test)]\nconst B: &str = \"{secret}\";\n");
-    assert_places(&scan(file, &text), &[(format!("{file}:1").as_str(), what)]);
-    assert_places(
-        &scan("crates/server/src/other.rs", &text),
-        &[
-            ("crates/server/src/other.rs:1", what),
-            ("crates/server/src/other.rs:3", what),
-        ],
+fn a_fixture_passes_in_its_file_under_its_rule_and_by_its_value_alone() {
+    let file = "crates/server/src/webhook.rs";
+    let known = format!("{}{}", joined(&["wh", "sec_"]), synthetic(32, 16));
+    let other = format!("{}{}", joined(&["wh", "sec_"]), synthetic(32, 17));
+    let digest = fixtures::digest(&known);
+    let table = [(file, rules::WEBHOOK_SECRET, digest.as_str())];
+    let passes =
+        |file: &str, what: &str, value: &str| fixtures::lets_through_in(&table, file, what, value);
+    assert!(passes(file, rules::WEBHOOK_SECRET, &known));
+    assert!(
+        !passes(file, rules::WEBHOOK_SECRET, &other),
+        "another value"
     );
-}
-
-#[test]
-fn the_commits_a_change_adds_are_read_with_their_messages() {
-    let token = format!("{}{}", joined(&["fvoci", "_pat_"]), synthetic(43, 17));
-    let log = format!(
-        "{RECORD}abc1234\nfeat: add the lane\n\nIts key: {token}\n\n\
-         diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n\
-         @@ -0,0 +1 @@\n+PORT=8000\n\
-         diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
-         @@ -10,0 +11,2 @@\n+let a = 1;\n+let t = \"{token}\";\n\
-         {RECORD}def5678\nfix: take the key out\n\n\
-         diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
-         @@ -12 +11,0 @@\n-let t = \"{token}\";\n"
+    assert!(
+        !passes("crates/server/src/other.rs", rules::WEBHOOK_SECRET, &known),
+        "another file"
     );
-    let mut found = Vec::new();
-    assert_eq!(scan_commit_log(&log, &mut found), 2, "two commits read");
-    let shown: Vec<String> = found.iter().map(ToString::to_string).collect();
-    assert_places(
-        &shown,
-        &[
-            ("commit abc1234", "fvoci_pat_"),
-            ("commit abc1234 .env", "committed .env file"),
-            ("commit abc1234 src/a.rs:12", "fvoci_pat_"),
-        ],
-    );
+    assert!(!passes(file, rules::NAMED_SECRET, &known), "another rule");
 }
 
 #[test]
@@ -363,5 +363,60 @@ fn the_files_of_the_workspace_pass_in_milliseconds() {
         shown.is_empty(),
         "{} files in {took:?}: {shown:#?}",
         files.len()
+    );
+}
+
+#[test]
+fn host_names_are_read_whole_and_in_any_case() {
+    let tailnet = joined(&["NODE.Synthetic-Tailnet", ".TS", ".NET"]);
+    let rooted = joined(&["node.synthetic-tailnet", ".ts", ".net", "."]);
+    let inside = joined(&["api", ".cluster", ".local", ".example.com"]);
+    let text = format!("a = \"{tailnet}\"\nb = \"{rooted}\"\nc = \"https://{inside}/\"\n");
+    assert_places(
+        &scan("deploy/hosts.toml", &text),
+        &[
+            ("deploy/hosts.toml:1", network::PRIVATE_HOST),
+            ("deploy/hosts.toml:2", network::PRIVATE_HOST),
+        ],
+    );
+}
+
+#[test]
+fn an_address_that_ends_in_two_colons_or_a_prefix_length_is_read() {
+    let global = joined(&["2a00:", "1450:", "4001"]);
+    let tailnet = joined(&["fd7a:", "115c:", "a1e0:", "7"]);
+    let text = format!(
+        "a = \"[{global}::]\"\nb = \"{global}::/48\"\nc = \"{tailnet}::\"\n\
+         d = \"2000::/3\"\ne = \"fd7a:115c:a1e0::/48\"\n"
+    );
+    assert_places(
+        &scan("deploy/net.toml", &text),
+        &[
+            ("deploy/net.toml:1", network::IPV6),
+            ("deploy/net.toml:2", network::IPV6),
+            ("deploy/net.toml:3", network::IPV6),
+        ],
+    );
+}
+
+#[test]
+fn code_sets_a_secret_by_a_quoted_literal_alone() {
+    let generated = synthetic(40, 75);
+    let text = format!(
+        "Config {{\n    embed_api_key: config.embed_api_key_v2,\n    \
+         embed_api_key: \"{generated}\".to_owned(),\n}}\n"
+    );
+    assert_places(
+        &scan("crates/server/src/config/x.rs", &text),
+        &[("crates/server/src/config/x.rs:3", rules::NAMED_SECRET)],
+    );
+    let bare = format!("embed_api_key: {generated}\n");
+    assert_places(
+        &scan("deploy/values.yaml", &bare),
+        &[("deploy/values.yaml:1", rules::NAMED_SECRET)],
+    );
+    assert_eq!(
+        scan("crates/server/src/config/x.rs", &bare),
+        Vec::<String>::new()
     );
 }

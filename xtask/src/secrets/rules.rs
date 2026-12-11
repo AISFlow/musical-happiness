@@ -1,12 +1,33 @@
 //! The rules for credentials: object-storage keys, private keys, OCI key fingerprints,
-//! bearer tokens, the tokens this server issues, and secrets set by name.
+//! bearer tokens, the tokens this server issues and those of services, and secrets set
+//! by name.
 //!
 //! `cargo xtask` runs unoptimized, where a loop over every byte of the repository takes
 //! a second; the standard library's searches take a fiftieth of that. So each rule finds
 //! where it may match with them (a prefix, a separator) and reads bytes only there.
 
-/// What the rules found in a text: where each match starts, and what it is.
-pub(super) type Hits = Vec<(usize, String)>;
+use std::ops::Range;
+
+use super::named::{self, Syntax};
+
+/// A match: where it starts (for its line), the value it matched (what a fixture is
+/// known by), and what it is.
+pub(super) struct Hit {
+    pub(super) at: usize,
+    pub(super) value: Range<usize>,
+    pub(super) what: String,
+}
+
+/// What the rules found in a text.
+pub(super) type Hits = Vec<Hit>;
+
+pub(super) fn hit(at: usize, value: Range<usize>, what: impl Into<String>) -> Hit {
+    Hit {
+        at,
+        value,
+        what: what.into(),
+    }
+}
 
 pub(super) const AWS_KEY_ID: &str = "AWS access key ID";
 pub(super) const PRIVATE_KEY: &str = "private key";
@@ -37,7 +58,7 @@ const SERVICE_TOKENS: [(&str, usize, &str); 5] = [
 const AWS_KEY_ID_STARTS: [&str; 2] = ["AKIA", "ASIA"];
 
 /// The characters of an AWS access key ID.
-const AWS_KEY_ID_CHARS: usize = 20;
+pub(super) const AWS_KEY_ID_CHARS: usize = 20;
 
 /// The marker that ends the first line of a private key in PEM.
 const PRIVATE_KEY_MARKER: &str = "PRIVATE KEY-----";
@@ -48,89 +69,98 @@ const MIN_KEY_LINE_CHARS: usize = 60;
 /// A fingerprint's characters: sixteen hex pairs and the fifteen colons between them.
 const FINGERPRINT_CHARS: usize = 16 * 3 - 1;
 
-/// Endings of the names a secret is set by, in lowercase: those of the server's own keys
-/// (`embed_api_key`, `secret_key`, `accounting_data_token`, `mail_events_secret`,
-/// `ses_secret_access_key`, `smtp_password`) and of every name made like them.
-const SECRET_NAME_ENDINGS: [&str; 7] = [
-    "api_key",
-    "apikey",
-    "secret_key",
-    "access_key",
-    "token",
-    "secret",
-    "password",
-];
+/// The fewest characters of a bearer token.
+const MIN_BEARER_CHARS: usize = 20;
 
-/// A name that ends in this is set to a key ID, which is shorter than a secret:
-/// `map_tiles_s3_access_key_id`.
-const KEY_ID_ENDING: &str = "access_key_id";
-
-/// The last letters of the endings above, in either case: most separators follow a name
-/// that ends in none of them, and are passed over at once.
-const LAST_LETTERS: &[u8] = b"yYnNtTdD";
-
-/// The fewest characters of a secret set by name or sent as a bearer token.
-const MIN_SECRET_CHARS: usize = 20;
-
-/// Words of a value that stands for a secret instead of being one, in lowercase.
-const PLACEHOLDER_WORDS: [&str; 20] = [
+/// How a value that stands for a secret starts, or ends, in lowercase. Only there: a
+/// generated secret may hold any of these words inside it.
+const PLACEHOLDER_STARTS: [&str; 23] = [
     "example",
     "test",
     "sample",
     "synthetic",
     "placeholder",
     "changeme",
+    "change-me",
+    "change_me",
     "replace",
     "dummy",
-    "your_",
-    "your-",
+    "your",
+    "my-",
+    "my_",
     "fake",
+    "redacted",
     "secret",
     "password",
-    "confidential",
-    "redacted",
-    "xyzzy",
-    "xxxx",
-    "abcdef",
-    "123456",
+    "xxx",
+    "todo",
+    "none",
+    "null",
     "...",
+    "\u{2026}",
+];
+const PLACEHOLDER_ENDS: [&str; 6] = [
+    "example",
+    "placeholder",
+    "changeme",
+    "xxx",
+    "...",
+    "\u{2026}",
 ];
 
-/// Runs every credential rule on `text`.
-pub(super) fn check(text: &str, hits: &mut Hits) {
+/// Runs every credential rule on `text`, which sets values as `syntax` does.
+pub(super) fn check(text: &str, syntax: Syntax, hits: &mut Hits) {
     private_keys(text, hits);
     aws_key_ids(text, hits);
     tokens(text, hits);
     oci_fingerprints(text, hits);
     bearers(text, hits);
-    named_secrets(text, hits);
+    named::check(text, syntax, hits);
 }
 
 /// A `BEGIN … PRIVATE KEY` line followed by key material, on the next line or after a
-/// `\n` written in the same string.
+/// `\n` written in the same string. The value is the first run of key material.
 fn private_keys(text: &str, hits: &mut Hits) {
     for (marker, _) in text.match_indices(PRIVATE_KEY_MARKER) {
         let line_start = text[..marker].rfind('\n').map_or(0, |newline| newline + 1);
         let Some(begin) = text[line_start..marker].find("-----BEGIN ") else {
             continue;
         };
-        let rest = &text[marker + PRIVATE_KEY_MARKER.len()..];
-        let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
-        let body = match line.find("\\n") {
-            Some(escape) => &line[escape..],
-            None => after.split_once('\n').map_or(after, |(next, _)| next),
+        let rest_start = marker + PRIVATE_KEY_MARKER.len();
+        let rest = &text[rest_start..];
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        let body = if let Some(escape) = rest[..line_end].find("\\n") {
+            rest_start + escape..rest_start + line_end
+        } else {
+            let next = (rest_start + line_end + 1).min(text.len());
+            next..text[next..].find('\n').map_or(text.len(), |end| next + end)
         };
-        if longest_base64_run(body) >= MIN_KEY_LINE_CHARS {
-            hits.push((line_start + begin, PRIVATE_KEY.to_owned()));
+        let run = longest_base64_run(&text[body.clone()]);
+        if run.len() >= MIN_KEY_LINE_CHARS {
+            let value = body.start + run.start..body.start + run.end;
+            hits.push(hit(line_start + begin, value, PRIVATE_KEY));
         }
     }
 }
 
-fn longest_base64_run(text: &str) -> usize {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
-        .map(str::len)
-        .max()
-        .unwrap_or(0)
+/// Where the longest run of base64 characters in `text` is.
+fn longest_base64_run(text: &str) -> Range<usize> {
+    let base64 = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
+    let mut longest = 0..0;
+    let mut start = None;
+    for (index, byte) in text.bytes().chain(*b" ").enumerate() {
+        match (base64(byte), start) {
+            (true, None) => start = Some(index),
+            (false, Some(from)) => {
+                if index - from > longest.len() {
+                    longest = from..index;
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    longest
 }
 
 fn aws_key_ids(text: &str, hits: &mut Hits) {
@@ -150,21 +180,22 @@ fn aws_key_ids(text: &str, hits: &mut Hits) {
                     .get(at + AWS_KEY_ID_CHARS)
                     .is_none_or(|&after| !is_word_byte(after))
             {
-                hits.push((at, AWS_KEY_ID.to_owned()));
+                hits.push(hit(at, at..at + AWS_KEY_ID_CHARS, AWS_KEY_ID));
             }
         }
     }
 }
 
-/// A prefix at the start of a word, followed by enough token characters that are not a
-/// placeholder.
+/// A prefix at the start of a word, followed by enough token characters. The prefix
+/// and the length make it a token: no word inside it makes it a stand-in, only a body of
+/// one repeated character (`whsec_xxxx…`) does.
 fn tokens(text: &str, hits: &mut Hits) {
     let bytes = text.as_bytes();
     for &(prefix, min_chars, label) in SERVER_TOKENS.iter().chain(&SERVICE_TOKENS) {
         for (at, _) in text.match_indices(prefix) {
             let body = token_run(&text[at + prefix.len()..]);
-            if is_word_start(bytes, at) && body.len() >= min_chars && !is_placeholder(body) {
-                hits.push((at, label.to_owned()));
+            if is_word_start(bytes, at) && body.len() >= min_chars && !is_one_character(body) {
+                hits.push(hit(at, at..at + prefix.len() + body.len(), label));
             }
         }
     }
@@ -194,7 +225,11 @@ fn oci_fingerprints(text: &str, hits: &mut Hits) {
                 .get(start + FINGERPRINT_CHARS)
                 .is_none_or(|&after| !joined(after))
         {
-            hits.push((start, OCI_FINGERPRINT.to_owned()));
+            hits.push(hit(
+                start,
+                start..start + FINGERPRINT_CHARS,
+                OCI_FINGERPRINT,
+            ));
             skip_to = start + FINGERPRINT_CHARS;
         }
     }
@@ -205,124 +240,48 @@ fn bearers(text: &str, hits: &mut Hits) {
     let bytes = text.as_bytes();
     for word in ["Bearer ", "bearer ", "BEARER "] {
         for (at, _) in text.match_indices(word) {
-            let rest = text[at + word.len()..].trim_start_matches(' ');
-            if is_word_start(bytes, at)
-                && !rest.starts_with(['$', '{', '<', '%'])
-                && is_secret(secret_run(rest))
-            {
-                hits.push((at, BEARER.to_owned()));
+            let mut from = at + word.len();
+            while bytes.get(from) == Some(&b' ') {
+                from += 1;
+            }
+            let run = secret_run(&text[from..]);
+            if is_word_start(bytes, at) && is_secret(run, MIN_BEARER_CHARS) {
+                hits.push(hit(at, from..from + run.len(), BEARER));
             }
         }
     }
-}
-
-/// What is set by a name that ends like a secret's (`FVOCI_EMBED_API_KEY=…`,
-/// `"ses_secret_access_key": "…"`, `api_token: …`) to a literal that looks like one.
-fn named_secrets(text: &str, hits: &mut Hits) {
-    let bytes = text.as_bytes();
-    for separator in ['=', ':'] {
-        for (at, _) in text.match_indices(separator) {
-            if is_operator(bytes, at) || !ends_in_a_last_letter(bytes, at) {
-                continue;
-            }
-            let (start, name) = name_before(&text[..at]);
-            if start >= 2 && &bytes[start - 2..start] == b"${" {
-                // A shell's `${NAME:-…}`: what follows is no value of the name.
-                continue;
-            }
-            let value = value_after(&text[at + 1..]);
-            let refused = if ends_with_ignoring_case(name, KEY_ID_ENDING) {
-                is_key_id(value)
-            } else {
-                SECRET_NAME_ENDINGS
-                    .iter()
-                    .any(|ending| ends_with_ignoring_case(name, ending))
-                    && is_secret(value)
-            };
-            if refused {
-                hits.push((start, format!("{NAMED_SECRET} ({name})")));
-            }
-        }
-    }
-}
-
-/// `==`, `=>`, `<=`, `!=`, `::` and the like are no assignment.
-fn is_operator(bytes: &[u8], at: usize) -> bool {
-    let before = at.checked_sub(1).map(|index| bytes[index]);
-    let after = bytes.get(at + 1).copied();
-    matches!(before, Some(b'=' | b'!' | b'<' | b'>' | b':'))
-        || matches!(after, Some(b'=' | b'>' | b':'))
-}
-
-/// Whether the name before the separator at `at` (past spaces and a closing quote) ends
-/// in a letter an ending ends in.
-fn ends_in_a_last_letter(bytes: &[u8], at: usize) -> bool {
-    bytes[..at]
-        .iter()
-        .rev()
-        .find(|&&byte| !matches!(byte, b' ' | b'\t' | b'"' | b'\''))
-        .is_some_and(|last| LAST_LETTERS.contains(last))
-}
-
-/// The name before a separator (past spaces and one closing quote), and where it
-/// starts in `head`.
-fn name_before(head: &str) -> (usize, &str) {
-    let head = head.trim_end_matches([' ', '\t']);
-    let head = head.strip_suffix(['"', '\'']).unwrap_or(head);
-    let start = head
-        .bytes()
-        .rposition(|byte| !(is_word_byte(byte) || byte == b'-'))
-        .map_or(0, |index| index + 1);
-    (start, &head[start..])
-}
-
-/// The literal after a separator on its line, or nothing where a variable, a template
-/// or a call is set.
-fn value_after(tail: &str) -> &str {
-    let tail = tail.trim_start_matches([' ', '\t']);
-    let tail = tail.strip_prefix(['"', '\'']).unwrap_or(tail);
-    if tail.starts_with(['$', '{', '<', '%']) {
-        return "";
-    }
-    let value = secret_run(tail);
-    if tail[value.len()..].starts_with('(') {
-        return "";
-    }
-    value
-}
-
-/// A key ID set by name: AWS's 20 characters or R2's 32 hex digits.
-fn is_key_id(value: &str) -> bool {
-    let aws = value.len() == AWS_KEY_ID_CHARS
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit());
-    let r2 = value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit());
-    (aws || r2) && !is_placeholder(value)
 }
 
 /// Long enough, mixed enough, and no placeholder: what a generated secret looks like.
-fn is_secret(value: &str) -> bool {
-    if value.len() < MIN_SECRET_CHARS {
-        return false;
-    }
-    let mut seen = [false; 128];
-    for byte in value.bytes() {
-        seen[usize::from(byte & 0x7f)] = true;
-    }
-    let distinct = seen.iter().filter(|&&was| was).count();
-    distinct >= 10
+pub(super) fn is_secret(value: &str, min_chars: usize) -> bool {
+    value.len() >= min_chars
+        && distinct_bytes(value) >= min_chars / 2
         && value.bytes().any(|byte| byte.is_ascii_digit())
         && value.bytes().any(|byte| byte.is_ascii_alphabetic())
         && !is_placeholder(value)
 }
 
-/// A value of one repeated character, or with a word that marks a stand-in.
+pub(super) fn distinct_bytes(value: &str) -> usize {
+    let mut seen = [false; 256];
+    for byte in value.bytes() {
+        seen[usize::from(byte)] = true;
+    }
+    seen.iter().filter(|&&was| was).count()
+}
+
+/// A value of one repeated character, or one that starts or ends like a stand-in.
 pub(super) fn is_placeholder(value: &str) -> bool {
-    let first = value.bytes().next();
     let lower = value.to_ascii_lowercase();
+    is_one_character(value)
+        || PLACEHOLDER_STARTS
+            .iter()
+            .any(|start| lower.starts_with(start))
+        || PLACEHOLDER_ENDS.iter().any(|end| lower.ends_with(end))
+}
+
+fn is_one_character(value: &str) -> bool {
+    let first = value.bytes().next();
     value.bytes().all(|byte| Some(byte) == first)
-        || PLACEHOLDER_WORDS.iter().any(|word| lower.contains(word))
 }
 
 fn token_run(text: &str) -> &str {
@@ -333,7 +292,7 @@ fn token_run(text: &str) -> &str {
     &text[..end]
 }
 
-fn secret_run(text: &str) -> &str {
+pub(super) fn secret_run(text: &str) -> &str {
     let end = text
         .bytes()
         .position(|byte| {
@@ -343,7 +302,7 @@ fn secret_run(text: &str) -> &str {
     &text[..end]
 }
 
-fn ends_with_ignoring_case(name: &str, ending: &str) -> bool {
+pub(super) fn ends_with_ignoring_case(name: &str, ending: &str) -> bool {
     name.len() >= ending.len()
         && name.as_bytes()[name.len() - ending.len()..].eq_ignore_ascii_case(ending.as_bytes())
 }
