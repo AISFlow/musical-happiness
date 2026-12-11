@@ -4,7 +4,8 @@
 
 use fvoci_model::{AuditAction, OrgRole};
 use fvoci_store::{
-    ApiKeyChange, AuditPlace, OrgAiChange, OrgAiSettings, Paging, StoreError, Tenant,
+    ApiKeyChange, AuditPlace, OrgAiChange, OrgAiSettings, OrgAiWriteOutcome, Paging, StoreError,
+    Tenant,
 };
 
 use crate::common::{self, TestStore};
@@ -304,7 +305,7 @@ async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
         .await
         .expect("make admin");
 
-    assert!(
+    assert_eq!(
         other
             .put_org_ai_settings(
                 &OrgAiChange {
@@ -317,8 +318,9 @@ async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
                 &other_admin,
             )
             .await
-            .is_err(),
-        "unapproved org refused by DB trigger"
+            .expect("refused, not failed"),
+        OrgAiWriteOutcome::ProviderNotAllowed,
+        "unapproved org refused"
     );
     assert!(
         other
@@ -396,15 +398,16 @@ async fn opencode_approvals_enforce_expiry_and_atomic_withdrawal() {
         expired,
         OpencodeApprovalOutcome::Updated(ref view) if !view.allowed
     ));
-    assert!(
+    assert_eq!(
         other
             .put_org_ai_settings(
                 &opencode_change(OpencodePlan::PayAsYouGo, "gpt-5", None),
                 &other_admin
             )
             .await
-            .is_err(),
-        "expired approval refused by DB trigger"
+            .expect("refused, not failed"),
+        OrgAiWriteOutcome::ProviderNotAllowed,
+        "expired approval refused"
     );
 
     let active = test
@@ -637,14 +640,14 @@ async fn the_instance_exemption_is_not_passed_on_when_its_organization_is_erased
         .expect("read")
         .expect("a live shared organization");
     assert!(!view.is_instance_org && !view.allowed, "{view:?}");
-    assert!(
+    assert_eq!(
         next.put_org_ai_settings(
             &opencode_change(OpencodePlan::Go, "glm-5", Some("v1.sealed-next")),
             &next_admin
         )
         .await
-        .is_err(),
-        "the organization after the instance's may not use OpenCode"
+        .expect("refused, not failed"),
+        OrgAiWriteOutcome::ProviderNotAllowed
     );
     // The schema draws the same line for a write that goes past the store.
     next.put_org_ai_settings(&with_key("v1.sealed-anthropic"), &next_admin)
@@ -659,5 +662,54 @@ async fn the_instance_exemption_is_not_passed_on_when_its_organization_is_erased
         .await
         .is_err(),
         "the trigger refuses the organization after the instance's"
+    );
+}
+
+#[tokio::test]
+async fn a_save_after_a_withdrawal_is_refused_and_each_request_checks_again() {
+    use fvoci_model::ai::OpencodePlan;
+
+    let test = common::setup().await;
+    let operator_id = member(&test, "op_admin", OrgRole::Admin).await;
+    let (org_id, org, admin) = customer(&test, "Racing Co", "race_admin").await;
+    assert!(!org.opencode_dispatch_allowed().await.expect("read"));
+    approve(&test, &operator_id, &org_id).await;
+    org.put_org_ai_settings(
+        &opencode_change(OpencodePlan::Go, "glm-5", Some("v1.sealed-oc")),
+        &admin,
+    )
+    .await
+    .expect("saved")
+    .into_saved()
+    .expect("an approved organization saves OpenCode");
+    assert!(org.opencode_dispatch_allowed().await.expect("read"));
+
+    // A plan is not a destination: the key stays with another plan of OpenCode.
+    let replanned = org
+        .put_org_ai_settings(
+            &opencode_change(OpencodePlan::PayAsYouGo, "glm-5", None),
+            &admin,
+        )
+        .await
+        .expect("saved")
+        .into_saved()
+        .expect("the plan changes");
+    assert!(replanned.sealed_api_key.is_some());
+
+    test.withdraw_opencode_approval(
+        &org_id,
+        &opencode_audit(&operator_id, &org_id, "withdraw_opencode_approval"),
+    )
+    .await
+    .expect("withdrawn");
+    assert!(!org.opencode_dispatch_allowed().await.expect("read"));
+    assert_eq!(
+        org.put_org_ai_settings(
+            &opencode_change(OpencodePlan::Go, "glm-5", Some("v1.sealed-again")),
+            &admin
+        )
+        .await
+        .expect("refused, not failed"),
+        OrgAiWriteOutcome::ProviderNotAllowed
     );
 }

@@ -174,6 +174,9 @@ pub enum OrgAiWriteOutcome {
     /// Provider or base URL changed while a sealed key is stored, without a replacement
     /// key or explicit clear.
     KeyRequiredForDestinationChange,
+    /// `OpenCode` was asked for, and the organization may not use it: neither the
+    /// instance's own organization nor holding an active approval, as of the write.
+    ProviderNotAllowed,
 }
 
 impl OrgAiWriteOutcome {
@@ -182,7 +185,7 @@ impl OrgAiWriteOutcome {
     pub fn into_saved(self) -> Option<OrgAiSettings> {
         match self {
             Self::Saved(settings) => Some(settings),
-            Self::KeyRequiredForDestinationChange => None,
+            Self::KeyRequiredForDestinationChange | Self::ProviderNotAllowed => None,
         }
     }
 }
@@ -207,7 +210,10 @@ impl Store {
     /// settings are read and written, so that two changes are made one after the
     /// other. If a key is stored and `provider` or `base_url` changes with
     /// [`ApiKeyChange::Keep`], returns [`OrgAiWriteOutcome::KeyRequiredForDestinationChange`]
-    /// so a sealed key is never silently carried to a new destination.
+    /// so a sealed key is never silently carried to a new destination. `OpenCode` is
+    /// checked under the same hold as an operator's withdrawal: a write that names it
+    /// for an organization that may not use it returns
+    /// [`OrgAiWriteOutcome::ProviderNotAllowed`].
     ///
     /// # Errors
     ///
@@ -221,6 +227,9 @@ impl Store {
     ) -> Result<OrgAiWriteOutcome, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
+            if change.provider.is_opencode() && !opencode_approval::opencode_allowed(scope).await? {
+                return Ok(OrgAiWriteOutcome::ProviderNotAllowed);
+            }
             let before = read(scope).await?.unwrap_or_default();
             let destination_changed =
                 before.provider != change.provider || before.base_url != change.base_url;

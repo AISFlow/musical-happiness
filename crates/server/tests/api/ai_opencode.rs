@@ -2,7 +2,9 @@
 //! 403 handling, membership-only enforcement (guests/public-link/open-wiki/diary blocked),
 //! and atomic withdrawal tests.
 
-use fvoci_model::ai::{OpencodePlan, OperatorOpencodeApproval};
+use fvoci_model::ai::{
+    BoardAiAutofillResult, BoardAiAutofillStatus, OpencodePlan, OperatorOpencodeApproval,
+};
 use fvoci_model::{
     AiAssistResult, AiProvider, AiTestOutcome, OrgAiSettingsView, OrgAiTestResult, UserWorkspace,
 };
@@ -528,6 +530,106 @@ async fn malformed_operator_writes_are_audited_as_refused() {
     }
     let state: OperatorOpencodeApproval = op.get(&path).await.ok_json();
     assert!(!state.allowed && state.approval.is_none(), "{state:?}");
+
+    ts.stop().await.expect("stop");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn cards_waiting_in_an_autofill_ask_nothing_after_a_withdrawal() {
+    let fake = FakeOpenAi::start().await;
+    let (ts, _) = start_opencode_server(&fake).await;
+    let (cust, cust_org_id, cust_ws) = create_second_org(&ts, "queued", "Queued Co").await;
+    let op = operator(&ts, &ts.client).await;
+    let path = format!("/operator/orgs/{cust_org_id}/opencode-approval");
+    op.put(
+        &path,
+        &json!({
+            "reference": "OpenCode Letter #2026-9",
+            "approvedOn": "2026-01-01",
+            "reason": "Verified signed approval from OpenCode",
+        }),
+    )
+    .await
+    .check_ok();
+    cust.put(
+        &format!("/org/{cust_org_id}/ai"),
+        &json!({
+            "enabled": true,
+            "provider": "opencode",
+            "opencodePlan": "go",
+            "model": "gpt-5",
+            "apiKey": OPENCODE_SERVICE_KEY,
+        }),
+    )
+    .await
+    .check_ok();
+    let board: Value = cust
+        .post(
+            &format!("{cust_ws}/boards"),
+            &json!({
+                "title": "Queue",
+                "visibility": "private",
+                "cardProperties": [{"id": "prop-summary", "name": "Summary", "type": "text"}],
+            }),
+        )
+        .await
+        .created_json();
+    let board_id = board["id"].as_str().expect("a board id").to_owned();
+    let mut card_ids = Vec::new();
+    for n in 0..5 {
+        let card: Value = cust
+            .post(
+                &format!("{cust_ws}/boards/{board_id}/cards"),
+                &json!({"title": format!("Card {n}"), "bodyMarkdown": "Something to sum up."}),
+            )
+            .await
+            .created_json();
+        card_ids.push(card["id"].as_str().expect("a card id").to_owned());
+    }
+
+    // Four cards are asked at once and held; the fifth waits for a place.
+    fake.hold();
+    let asked = cust.post(
+        &format!("{cust_ws}/boards/{board_id}/ai-autofill"),
+        &json!({"cardIds": card_ids, "propertyId": "prop-summary", "preset": "summary"}),
+    );
+    let withdrawn = async {
+        let since = std::time::Instant::now();
+        while fake.count() < 4 {
+            assert!(
+                since.elapsed() < std::time::Duration::from_secs(30),
+                "{}",
+                fake.count()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        op.delete_json(&path, &json!({"reason": "The letter was revoked"}))
+            .await
+            .check_ok();
+        fake.release();
+    };
+    let (answered, ()) = tokio::join!(asked, withdrawn);
+    let result: BoardAiAutofillResult = answered.ok_json();
+    let statuses: Vec<_> = result
+        .items
+        .iter()
+        .map(|item| (item.status, item.reason.as_deref()))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            (BoardAiAutofillStatus::Updated, None),
+            (BoardAiAutofillStatus::Updated, None),
+            (BoardAiAutofillStatus::Updated, None),
+            (BoardAiAutofillStatus::Updated, None),
+            (
+                BoardAiAutofillStatus::Failed,
+                Some("ai_provider_not_allowed")
+            ),
+        ]
+    );
+    assert_eq!(fake.count(), 4, "the fifth card asked nothing");
 
     ts.stop().await.expect("stop");
     fake.stop();

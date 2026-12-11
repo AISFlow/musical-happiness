@@ -5,6 +5,7 @@
 //! and stream errors.
 
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -14,6 +15,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 pub(crate) const OPENAI_OPERATOR_KEY: &str = "sk-openai-operator-0123456789abcdef";
@@ -59,6 +61,8 @@ struct State {
     forbidden_models: Mutex<Vec<String>>,
     unknown_models: Mutex<Vec<String>>,
     serve_error: Mutex<Option<String>>,
+    holding: AtomicBool,
+    released: Notify,
 }
 
 pub(crate) struct FakeOpenAi {
@@ -138,6 +142,26 @@ impl FakeOpenAi {
             .push(key.to_owned());
     }
 
+    /// Keeps every request that arrives from now on unanswered, once recorded, until
+    /// [`FakeOpenAi::release`].
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
+    pub(crate) fn hold(&self) {
+        self.state.holding.store(true, Ordering::SeqCst);
+    }
+
+    /// Answers the requests [`FakeOpenAi::hold`] kept, and those after.
+    #[allow(
+        dead_code,
+        reason = "used by api integration tests, shared with ai_secret_log"
+    )]
+    pub(crate) fn release(&self) {
+        self.state.holding.store(false, Ordering::SeqCst);
+        self.state.released.notify_waiters();
+    }
+
     #[allow(
         dead_code,
         reason = "used by api integration tests, shared with ai_secret_log"
@@ -207,6 +231,11 @@ async fn answer(
         body: parsed.clone(),
     };
     state.recorded.lock().expect("lock").push(recorded);
+    // Made before the check, so a release between the two still wakes it.
+    let released = state.released.notified();
+    if state.holding.load(Ordering::SeqCst) {
+        released.await;
+    }
 
     if bearer
         .as_ref()

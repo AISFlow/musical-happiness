@@ -293,12 +293,18 @@ impl App {
     }
 
     /// Asks the resolved provider for one completion of at most `max_tokens`, to be read.
+    /// Each request to `OpenCode` checks again that the organization may still use it:
+    /// a request resolved before a withdrawal, as the cards of an autofill are, is not
+    /// sent after it (403 `ai_provider_not_allowed`).
     async fn assisting(
         &self,
         resolved: &ResolvedAi,
         prompt: &Prompt,
         max_tokens: u32,
     ) -> Result<Assisting, AppError> {
+        if resolved.provider.is_opencode() && !self.store().opencode_dispatch_allowed().await? {
+            return Err(ai_provider_not_allowed());
+        }
         let answering = self
             .inner
             .assistant

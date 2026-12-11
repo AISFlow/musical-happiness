@@ -149,6 +149,7 @@ impl App {
                 );
                 return Err(refused.into());
             }
+            OrgAiWriteOutcome::ProviderNotAllowed => return Err(ai_provider_not_allowed()),
         };
         Ok(self.view_of(org_id, &stored, opencode))
     }

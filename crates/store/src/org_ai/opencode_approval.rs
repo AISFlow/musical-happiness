@@ -69,6 +69,21 @@ async fn instance_own_org_id(scope: &mut Scope<'_>) -> Result<Option<String>, St
     scope.first(sql).await
 }
 
+/// The condition that organization `o` may use `OpenCode` today: it is the instance's
+/// own organization, or its written approval is active (UTC dates).
+const OPENCODE_ALLOWED: &str = " AND (EXISTS (SELECT 1 FROM instance AS i \
+     WHERE i.id = 1 AND i.own_org_id = o.id) \
+     OR EXISTS (SELECT 1 FROM org_opencode_approvals AS a WHERE a.org_id = o.id \
+     AND a.approved_on <= (now() AT TIME ZONE 'UTC')::date \
+     AND (a.expires_on IS NULL OR a.expires_on >= (now() AT TIME ZONE 'UTC')::date)))";
+
+/// Whether the scope's organization may use `OpenCode` today ([`OPENCODE_ALLOWED`]).
+pub(super) async fn opencode_allowed(scope: &mut Scope<'_>) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("SELECT 1 FROM organizations AS o WHERE o.id = ");
+    sql.bind(scope.org()?).push(OPENCODE_ALLOWED);
+    Ok(scope.fetch_optional(sql).await?.is_some())
+}
+
 fn approval_snapshot(record: Option<&OpencodeApprovalRecord>) -> serde_json::Value {
     match record {
         Some(r) => json!({
@@ -110,6 +125,35 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql("SELECT 1 FROM instance WHERE id = 1 AND own_org_id = ");
             sql.bind(scope.org()?);
+            Ok(scope.fetch_optional(sql).await?.is_some())
+        })
+        .await
+    }
+
+    /// Whether the handle's organization may send one more request to `OpenCode` now:
+    /// its settings still name `OpenCode` with its own key, and it is the instance's own
+    /// organization or holds an active approval. The organization's row is held as a
+    /// withdrawal holds it, so a request asked for after a withdrawal is refused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if a statement fails.
+    pub async fn opencode_dispatch_allowed(&self) -> Result<bool, StoreError> {
+        self.transaction(async |scope| {
+            let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            let mut lock_org = scope.sql("SELECT 1 FROM organizations WHERE id = ");
+            lock_org.bind(Id(&org_id));
+            scope
+                .hold(LockRank::Organization, &org_id, lock_org, RowLock::KeyShare)
+                .await?;
+            let mut sql = scope.sql(
+                "SELECT 1 FROM org_ai_settings AS s JOIN organizations AS o ON o.id = s.org_id \
+                 WHERE s.enabled AND s.api_key_sealed IS NOT NULL AND s.org_id = ",
+            );
+            sql.bind(Id(&org_id))
+                .push_bind(" AND s.provider = ", AiProvider::Opencode.as_str())
+                .push(OPENCODE_ALLOWED);
             Ok(scope.fetch_optional(sql).await?.is_some())
         })
         .await
