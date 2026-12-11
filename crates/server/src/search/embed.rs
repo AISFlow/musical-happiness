@@ -148,6 +148,17 @@ impl Embedder {
         &self.service
     }
 
+    /// Resets the query-lane circuit breaker and index-lane pause streak for `org_id`
+    /// after its embedding settings are updated.
+    pub(crate) fn reset_org(&self, org_id: &str) {
+        self.breakers
+            .succeeded(&breaker::Whose::Org(org_id.to_owned()));
+        self.pauses
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(org_id);
+    }
+
     /// The vector of what was typed, `text`, by `route`'s query lane, by `by` and within
     /// the lane's own second; why not, where it is not: the caller goes on by the words.
     /// Holds one of the lane's calls at once while it waits for the answer, and gives it

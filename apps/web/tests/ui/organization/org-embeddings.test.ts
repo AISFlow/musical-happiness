@@ -9,7 +9,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OrgEmbeddings from '$lib/features/organization/OrgEmbeddings.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/backend.ts';
+import { MemoryOrgEmbeddings } from '$lib/state/memory/org-embeddings.ts';
 import type {
   OrgEmbeddingsChange,
   OrgEmbeddingsSettings,
@@ -153,5 +155,77 @@ describe('the embeddings of the organization', () => {
     await fireEvent.click(test);
     expect(await screen.findByTestId('org-embeddings-problem')).toHaveTextContent(/in time/);
     expect(tried).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears a pending key and model when destination changes, allows 128-char model, hides expired pause, caps progress with +, and maps test errors distinctly', async () => {
+    const { saved } = mount(
+      {
+        ...HOSTED,
+        provider: 'openai',
+        model: 'text-embedding-3-small',
+        pausedUntil: Date.now() - 60_000,
+        pauseReason: 'provider_error',
+        progress: { embeddedChunks: 100_000, owed: 0, failed: 0, backfilling: false, cap: 100_000 },
+      },
+      (change) => Promise.resolve({ ...HOSTED, provider: change.provider }),
+      () => Promise.reject(new BackendError(500, { detail: 'boom' })),
+    );
+    // Expired pause banner must not render.
+    await screen.findByTestId('org-embeddings-serving');
+    expect(screen.queryByTestId('org-embeddings-paused')).toBeNull();
+    // Progress at cap shows '+'.
+    expect(screen.getByTestId('org-embeddings-state')).toHaveTextContent('100,000+');
+    // Model maxlength matches backend 128 chars.
+    const modelInput = screen.getByTestId<HTMLInputElement>('org-embeddings-model');
+    expect(modelInput.maxLength).toBe(128);
+
+    // Type key under OpenAI, then switch to Custom + enter endpoint: key and old model must be cleared!
+    await fireEvent.input(screen.getByTestId('org-embeddings-key'), {
+      target: { value: KEY },
+    });
+    await choose('custom');
+    expect(screen.getByTestId<HTMLInputElement>('org-embeddings-key').value).toBe('');
+    expect(screen.getByTestId<HTMLInputElement>('org-embeddings-model').value).toBe('');
+    await fireEvent.input(screen.getByTestId('org-embeddings-endpoint'), {
+      target: { value: 'https://embed-a.example.org/v1/embeddings' },
+    });
+    await fireEvent.input(screen.getByTestId('org-embeddings-key'), {
+      target: { value: KEY },
+    });
+    // Changing custom endpoint clears pending key too.
+    await fireEvent.input(screen.getByTestId('org-embeddings-endpoint'), {
+      target: { value: 'https://embed-b.example.org/v1/embeddings' },
+    });
+    expect(screen.getByTestId<HTMLInputElement>('org-embeddings-key').value).toBe('');
+    await fireEvent.click(screen.getByTestId('org-embeddings-save'));
+    await waitFor(() => {
+      expect(saved).toHaveBeenCalledWith({
+        provider: 'custom',
+        endpoint: 'https://embed-b.example.org/v1/embeddings',
+        privateOnly: false,
+      });
+    });
+
+    // Test failure (500) must show test-failed message, not save-failed message.
+    await fireEvent.click(screen.getByTestId('org-embeddings-test'));
+    expect(await screen.findByTestId('org-embeddings-problem')).toHaveTextContent(
+      m.org_embeddings_test_failed(),
+    );
+  });
+
+  it('MemoryOrgEmbeddings restores activeModel after privateOnly toggle and masks short keys', async () => {
+    const mem = new MemoryOrgEmbeddings(() => 1_700_000_000_000);
+    const off = await mem.save('org', { provider: 'hosted', privateOnly: true });
+    expect(off.activeModel).toBeNull();
+    const backOn = await mem.save('org', { provider: 'hosted', privateOnly: false });
+    expect(backOn.activeModel).toBeTruthy();
+    const custom = await mem.save('org', {
+      provider: 'custom',
+      endpoint: 'https://embed.example.org/v1/embeddings',
+      model: 'my-model',
+      apiKey: 'abcd',
+    });
+    expect(custom.keyHint).toBe('…');
+    expect(custom.activeModel).toBe('custom:my-model@1024');
   });
 });

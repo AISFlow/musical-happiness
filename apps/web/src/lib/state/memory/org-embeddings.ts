@@ -16,6 +16,25 @@ import { BackendError } from '../problems.ts';
 /** The model the memory platform's service makes its vectors with. */
 const PLATFORM_MODEL = 'hosted:multilingual-e5-large@1024';
 
+/** Default model names mirrored from the server for the memory backend. */
+const DEFAULT_MODELS: Record<Exclude<EmbeddingsProvider, 'hosted'>, string> = {
+  openai: 'text-embedding-3-large',
+  gemini: 'gemini-embedding-001',
+  voyage: 'voyage-3.5',
+  custom: 'BAAI/bge-m3',
+};
+
+/** Masks a key like the server's `EmbedKey::hint`: ellipsis alone when shorter than 16 chars. */
+function keyHint(key: string): string {
+  return key.length < 16 ? '…' : `…${key.slice(-4)}`;
+}
+
+/** Active model label for a saved configuration when serving. */
+function activeModelOf(provider: EmbeddingsProvider, model: string): string {
+  if (provider === 'hosted') return PLATFORM_MODEL;
+  return `${provider}:${model || DEFAULT_MODELS[provider]}@1024`;
+}
+
 /** Every provider: the memory organization's plan lets it choose any. */
 const PROVIDERS: EmbeddingsProvider[] = ['hosted', 'openai', 'gemini', 'voyage', 'custom'];
 
@@ -75,7 +94,7 @@ export class MemoryOrgEmbeddings implements OrgEmbeddings {
         ? { hasApiKey: before.hasApiKey, keyHint: before.keyHint }
         : { hasApiKey: false, keyHint: '' };
     const keyed = key
-      ? { hasApiKey: true, keyHint: `…${key.slice(-4)}` }
+      ? { hasApiKey: true, keyHint: keyHint(key) }
       : change.clearApiKey
         ? { hasApiKey: false, keyHint: '' }
         : kept;
@@ -93,7 +112,7 @@ export class MemoryOrgEmbeddings implements OrgEmbeddings {
       ...next,
       serving: why ? 'none' : change.provider === 'hosted' ? 'platform' : 'own',
       whyNone: why ?? null,
-      activeModel: why ? null : before.activeModel,
+      activeModel: why ? null : activeModelOf(next.provider, next.model),
     };
     return Promise.resolve(this.#settings);
   }

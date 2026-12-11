@@ -63,6 +63,9 @@ impl App {
         let entitlements = self.entitlements().await?;
         let (serving, why_none) = serving_of(&self.embedding_route(&org).await?);
         let settings = org.settings;
+        let now = self.store().now_millis();
+        let paused_until = settings.paused_until.filter(|&until| until > now);
+        let pause_reason = paused_until.and(settings.pause_reason);
         let progress = self
             .store()
             .embedding_progress(settings.active.as_ref())
@@ -89,8 +92,8 @@ impl App {
                 backfilling: progress.backfilling,
                 cap: PROGRESS_COUNT_CAP,
             },
-            paused_until: settings.paused_until,
-            pause_reason: settings.pause_reason,
+            paused_until,
+            pause_reason,
             updated_at: settings.updated_at,
         })
     }
@@ -116,6 +119,7 @@ impl App {
             .put_org_embeddings(&stored, actor_id)
             .await
             .or_missing("organization")?;
+        self.search().embedder().reset_org(&org.org_id);
         self.org_embeddings_view().await
     }
 
@@ -145,7 +149,11 @@ impl App {
         let model = chosen_model(provider, change.model.as_deref())?;
         let endpoint = match (
             provider,
-            change.endpoint.as_deref().filter(|raw| !raw.is_empty()),
+            change
+                .endpoint
+                .as_deref()
+                .map(str::trim)
+                .filter(|raw| !raw.is_empty()),
         ) {
             (Provider::Custom, Some(raw)) => {
                 let model = model_of(provider, model.as_ref(), self.search().embedder().service());

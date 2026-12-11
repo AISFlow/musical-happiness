@@ -173,12 +173,37 @@
     });
   }
 
+  function testProblemOf(error: unknown): string {
+    if (isBackendError(error)) {
+      if (error.status === 429) return m.org_embeddings_test_busy();
+      if (error.status === 404) return m.org_missing();
+    }
+    return m.org_embeddings_test_failed();
+  }
+
+  function onProviderChange(): void {
+    // Changing destination clears any unsaved key so credentials are never rebound silently.
+    apiKey = '';
+    clearKey = false;
+    model = provider === settings?.provider ? settings.model : '';
+  }
+
+  function onEndpointInput(): void {
+    // Changing a custom endpoint clears any unsaved key bound to the prior destination.
+    apiKey = '';
+    clearKey = false;
+  }
+
+  function formatCount(value: number, cap: number): string {
+    return value >= cap ? `${count.format(cap)}+` : count.format(value);
+  }
+
   function tryIt(): void {
     void run(async () => {
       const result = await test();
       if (result.outcome === 'ok') notice = tested(result);
       else problem = tested(result);
-    });
+    }, testProblemOf);
   }
 
   const count = $derived(new Intl.NumberFormat(getLocale()));
@@ -203,16 +228,16 @@
         <p class="text-xs text-muted-foreground">
           {m.org_embeddings_progress({
             model: settings.activeModel,
-            chunks: count.format(settings.progress.embeddedChunks),
-            owed: count.format(settings.progress.owed),
-            failed: count.format(settings.progress.failed),
+            chunks: formatCount(settings.progress.embeddedChunks, settings.progress.cap),
+            owed: formatCount(settings.progress.owed, settings.progress.cap),
+            failed: formatCount(settings.progress.failed, settings.progress.cap),
           })}
         </p>
       {/if}
       {#if settings.progress.backfilling}
         <p class="text-xs text-muted-foreground">{m.org_embeddings_backfilling()}</p>
       {/if}
-      {#if settings.pausedUntil}
+      {#if typeof settings.pausedUntil === 'number' && settings.pausedUntil > Date.now()}
         <p class="text-xs text-muted-foreground" data-testid="org-embeddings-paused">
           {m.org_embeddings_paused({
             time: new Date(settings.pausedUntil).toLocaleString(getLocale()),
@@ -227,6 +252,7 @@
           id="{uid}-provider"
           class="min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm"
           bind:value={provider}
+          onchange={onProviderChange}
           disabled={busy}
           data-testid="org-embeddings-provider"
         >
@@ -241,7 +267,7 @@
           <Input
             id="{uid}-model"
             bind:value={model}
-            maxlength={100}
+            maxlength={128}
             autocomplete="off"
             spellcheck={false}
             placeholder={m.org_embeddings_model_placeholder()}
@@ -258,6 +284,7 @@
             id="{uid}-endpoint"
             type="url"
             bind:value={endpoint}
+            oninput={onEndpointInput}
             maxlength={512}
             autocomplete="off"
             spellcheck={false}

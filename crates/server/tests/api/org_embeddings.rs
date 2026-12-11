@@ -76,9 +76,9 @@ async fn the_settings_say_where_the_text_goes_and_keep_a_key_only_for_where_it_w
     assert_eq!(view["canEnforcePrivate"], true);
     assert_eq!(view["hasApiKey"], false);
 
-    let given = json!({"provider": "custom", "endpoint": ENDPOINT, "apiKey": "sk-own-key-7a1f"});
+    let given = json!({"provider": "custom", "endpoint": ENDPOINT, "apiKey": "sk-own-test-key-7a1f"});
     let answer = ts.client.put(&path, &given).await;
-    assert!(!answer.text().contains("sk-own-key"), "{}", answer.text());
+    assert!(!answer.text().contains("sk-own-test-key"), "{}", answer.text());
     let view: Value = answer.ok_json();
     assert_eq!(
         (&view["hasApiKey"], &view["keyHint"], &view["serving"]),
@@ -335,5 +335,89 @@ async fn a_change_is_resolved_at_the_next_run_of_the_job() {
         (&view["activeModel"], &view["serving"], &view["whyNone"]),
         (&Value::Null, &json!("none"), &json!("private_only")),
         "{view}"
+    );
+}
+
+#[tokio::test]
+async fn expired_pause_hidden_whitespace_endpoint_trimmed_short_key_masked_and_save_resets_breaker()
+{
+    let fake = FakeEmbedder::start().await;
+    let ts = started(&fake, Plans::Open).await;
+    let org_id = org_of(&ts).await;
+    let path = format!("/org/{org_id}/embeddings");
+    let test = format!("{path}/test");
+
+    // 1. Short custom key hint is only "…" (never discloses the key); expanded Unicode URL > 512 is 400.
+    let short = put(
+        &ts.client,
+        &path,
+        &json!({"provider": "custom", "endpoint": ENDPOINT, "apiKey": "abcd"}),
+    )
+    .await;
+    assert_eq!(
+        short["keyHint"], "…",
+        "short key must not leak in hint: {short}"
+    );
+    let unicode_long = format!("https://embed.invalid/{}", "가".repeat(60));
+    let bad_url = ts
+        .client
+        .put(
+            &path,
+            &json!({"provider": "custom", "endpoint": unicode_long}),
+        )
+        .await;
+    assert_eq!(bad_url.status, StatusCode::BAD_REQUEST);
+
+    // 2. Whitespace-only endpoint on non-custom provider is treated as unset.
+    let trimmed = put(
+        &ts.client,
+        &path,
+        &json!({"provider": "openai", "endpoint": "   "}),
+    )
+    .await;
+    assert_eq!(trimmed["provider"], "openai", "{trimmed}");
+
+    // 3. Expired pause in DB is omitted from GET /org/{orgId}/embeddings.
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE org_embeddings SET paused_until = now() - interval '1 minute', \
+             pause_reason = 'provider_error' WHERE org_id = '{org_id}'"
+        ))
+        .await
+        .expect("expired pause");
+    let view: Value = ts.client.get(&path).await.ok_json();
+    assert_eq!(
+        (&view["pausedUntil"], &view["pauseReason"]),
+        (&Value::Null, &Value::Null),
+        "expired pause must not be returned: {view}"
+    );
+
+    // 4. Tripping the org query-lane breaker is reset immediately upon PUT save.
+    put(
+        &ts.client,
+        &path,
+        &json!({"provider": "custom", "endpoint": ENDPOINT}),
+    )
+    .await;
+    for _ in 0..3 {
+        let tried: Value = ts.client.post(&test, &json!({})).await.ok_json();
+        assert_eq!(tried["outcome"], "provider_failed", "{tried}");
+    }
+    let open: Value = ts.client.post(&test, &json!({})).await.ok_json();
+    assert_eq!(open["outcome"], "breaker_open", "breaker opened: {open}");
+
+    // Save a new custom endpoint: breaker must reset so the next test actually attempts the call.
+    put(
+        &ts.client,
+        &path,
+        &json!({"provider": "custom", "endpoint": "https://other.invalid/v1/embeddings"}),
+    )
+    .await;
+    let after_save: Value = ts.client.post(&test, &json!({})).await.ok_json();
+    assert_ne!(
+        after_save["outcome"], "breaker_open",
+        "saving settings must reset the org breaker: {after_save}"
     );
 }
