@@ -176,8 +176,12 @@ impl WebRoot {
             StatusCode::OK | StatusCode::PARTIAL_CONTENT | StatusCode::NOT_MODIFIED
         );
         if cacheable {
+            // The parts the file was opened by: empty and `.` parts name no directory.
             let decoded = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
-            let policy = if decoded.trim_start_matches('/') == "version.json" {
+            let mut parts = decoded
+                .split('/')
+                .filter(|part| !part.is_empty() && *part != ".");
+            let policy = if parts.next() == Some("version.json") && parts.next().is_none() {
                 "no-store"
             } else if has_content_hash(file_name) {
                 "public, max-age=31536000, immutable"

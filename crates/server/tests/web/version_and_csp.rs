@@ -17,7 +17,13 @@ async fn version_json_is_served_with_no_store_on_every_path_and_revalidation() {
     )
     .expect("editor-frame.html written");
 
-    for path in ["version.json", "version%2Ejson"] {
+    for path in [
+        "version.json",
+        "version%2Ejson",
+        "./version.json",
+        ".%2Fversion.json",
+        "/./version.json",
+    ] {
         let response = fixture.get(path, &[]).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         assert_eq!(header(&response, &CACHE_CONTROL), "no-store", "{path}");
@@ -32,29 +38,44 @@ async fn version_json_is_served_with_no_store_on_every_path_and_revalidation() {
         assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED, "{path}");
         assert_eq!(header(&revalidated, &CACHE_CONTROL), "no-store", "{path}");
     }
+
+    // A file of that name in a folder is another file, revalidated as any.
+    std::fs::create_dir_all(fixture.dir.join("static/sub")).expect("a folder");
+    std::fs::write(fixture.dir.join("static/sub/version.json"), "{}\n").expect("written");
+    let other = fixture.get("sub/version.json", &[]).await;
+    assert_eq!(other.status(), StatusCode::OK);
+    assert_eq!(header(&other, &CACHE_CONTROL), "no-cache");
 }
 
-/// Extracts the inline `<script>` body from the real `apps/web/index.html` and verifies
-/// full-router parity: `script-src 'self' 'sha256-...'`, `worker-src 'self' blob:` on the
-/// app shell alone (never on sandboxed frames or API answers), and `Cache-Control: no-store`
-/// on `/static/version.json`.
-#[tokio::test]
-async fn router_aligns_built_page_csp_hashes_worker_src_and_version_json_no_store() {
+/// The inline `<script>` of a page.
+fn inline_script(html: &str) -> &str {
+    let open = html.find("<script>").expect("an inline script") + "<script>".len();
+    let end = html[open..].find("</script>").expect("its end") + open;
+    &html[open..end]
+}
+
+/// The `script-src` source that allows `script` to run.
+fn hash_source(script: &str) -> String {
     use base64::Engine as _;
     use sha2::{Digest as _, Sha256};
 
+    let digest = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script));
+    format!("'sha256-{digest}'")
+}
+
+/// The router serves `apps/web/index.html` with the policy of its `csp.json`: a page's
+/// `script-src` allows the very script the page is served with, hashed from the answer;
+/// `worker-src 'self' blob:` is on the app shell alone (never on sandboxed frames or API
+/// answers), and `/static/version.json` is never stored. That the build writes the hash
+/// of the script it ships is checked where the built app runs against the server, by the
+/// live end-to-end tests that watch for refusals (`e2e-live/policy.spec.ts`).
+#[tokio::test]
+async fn router_serves_each_page_with_a_policy_that_allows_its_own_inline_script() {
     let real_index = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/index.html"),
     )
     .expect("apps/web/index.html exists");
-    let script_open = real_index.find("<script>").expect("inline boot script") + "<script>".len();
-    let script_end = real_index[script_open..]
-        .find("</script>")
-        .expect("closing inline script")
-        + script_open;
-    let inline_body = &real_index[script_open..script_end];
-    let digest = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(inline_body));
-    let hash_token = format!("'sha256-{digest}'");
+    let hash_token = hash_source(inline_script(&real_index));
 
     let fixture = Fixture::new("https://fvoci.example");
     std::fs::write(fixture.dir.join("index.html"), &real_index).expect("index.html written");
@@ -98,10 +119,16 @@ async fn router_aligns_built_page_csp_hashes_worker_src_and_version_json_no_stor
             .await
             .expect("res");
         assert_eq!(res.status(), StatusCode::OK, "{app_route}");
-        let csp = header(&res, &CONTENT_SECURITY_POLICY);
+        let csp = header(&res, &CONTENT_SECURITY_POLICY).to_owned();
         assert_eq!(csp, expected_csp, "{app_route}");
         assert!(!csp.contains("unsafe-eval"), "{app_route}: {csp}");
         assert!(!csp.contains("script-src 'unsafe-inline'"), "{app_route}");
+        let page = body_text(res).await;
+        let allowed = hash_source(inline_script(&page));
+        assert!(
+            csp.contains(&allowed),
+            "{app_route}: {allowed} not in {csp}"
+        );
     }
 
     only_the_shell_names_workers(&router).await;
