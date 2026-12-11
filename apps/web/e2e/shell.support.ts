@@ -106,6 +106,13 @@ export const searchPlace = (page: Page, section: 'jumps' | 'more', title: string
     has: page.locator('[data-place-title]', { hasText: title }),
   });
 
+/**
+ * Whether `target` is the element the document has the focus on. `toBeFocused` asks
+ * that the window has the focus too, which a WebKit beside others does not always have.
+ */
+export const holdsFocus = (target: Locator): Promise<boolean> =>
+  target.evaluate((node) => node === document.activeElement);
+
 /** A category of the list, by its name: the box with its heading and its boards. */
 export function category(page: Page, name: string): Locator {
   const exactly = new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`);

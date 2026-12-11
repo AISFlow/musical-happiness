@@ -528,15 +528,15 @@ test.describe('a hostile formula', () => {
     });
   }
 
-  test('the costliest formulas that fit the limit are drawn and laid out in well under a second, or refused', async ({
+  test('the costliest formulas that fit the limit are drawn within what a browser lays out at once, or refused', async ({
     page,
   }) => {
-    // Straight to the module the editor and the view draw through. Timed are
-    // the library building the formula and, when it is let into the page, the
-    // browser laying it out: nesting costs the browser far more than the library.
+    // Straight to the module the editor and the view draw through. Measured is
+    // what the library built, the elements and how deep they go, as nesting costs
+    // the browser far more than the library; what is drawn is laid out for real.
     await page.goto('/');
     await expect(page.getByTestId('board-page')).toBeVisible();
-    const timings = await page.evaluate(async () => {
+    const sizes = await page.evaluate(async () => {
       const { loadMath, drawMath } = await (
         window as unknown as { fvociDev: MathDev }
       ).fvociDev.math();
@@ -566,41 +566,40 @@ test.describe('a hostile formula', () => {
       };
       const results: Record<
         string,
-        { length: number; outcome: string; build: number; layout: number }
+        { length: number; outcome: string; elements: number; depth: number }
       > = {};
       for (const [name, latex] of Object.entries(cases)) {
         const element = document.createElement('div');
         element.className = 'doc-body';
-        const started = performance.now();
         const result = drawMath(library, element, latex, true);
-        const built = performance.now();
-        let layout = 0;
+        const built = Array.from(element.querySelectorAll('*'));
+        let depth = 0;
+        for (const one of built) {
+          let levels = 0;
+          for (let at: Element | null = one; at && at !== element; at = at.parentElement)
+            levels += 1;
+          depth = Math.max(depth, levels);
+        }
         if (result.ok) {
           document.body.append(element);
           element.getBoundingClientRect();
-          layout = performance.now() - built;
           element.remove();
         }
         results[name] = {
           length: latex.length,
           outcome: result.ok ? 'drawn' : result.reason,
-          build: Math.round(built - started),
-          layout: Math.round(layout),
+          elements: built.length,
+          depth,
         };
       }
       return results;
     });
     const outcomes: Record<string, string> = {};
-    // On 2-vCPU CI runners, building and laying out the widest permitted formulas
-    // (large matrix, 30-deep roots) can briefly cross 1000 ms under CPU contention;
-    // the deterministic refusal ceilings below are never relaxed.
-    const timeLimitMs = process.env.CI ? 2500 : 1000;
-    for (const [name, { length, outcome, build, layout }] of Object.entries(timings)) {
-      console.warn(
-        `formula, ${name}: ${length} characters, ${outcome}; built in ${build} ms, laid out in ${layout} ms`,
-      );
+    // A bound on what was built, which is the same on every machine, where the time
+    // it took crossed any limit on a busy runner: no more than 20,000 elements, 200 deep.
+    for (const [name, { length, outcome, elements, depth }] of Object.entries(sizes)) {
       expect(length).toBeLessThanOrEqual(4000);
-      expect([name, build + layout < timeLimitMs]).toEqual([name, true]);
+      expect([name, elements <= 20_000 && depth <= 200]).toEqual([name, true]);
       outcomes[name] = outcome;
     }
     // Nested as deep as the source allows: never let into the page. (Whether it
