@@ -10,7 +10,8 @@ use serde::Deserialize;
 
 use fvoci_ocr_lane::hanja::{HanjaSignals, should_flag_hanja};
 use fvoci_ocr_lane::language::{
-    ProbeSample, RecLineOutput, RecognizerFamily, decide_from_probes, finalize_language,
+    ProbeSample, RecLineOutput, RecognizerFamily, ScriptCounts, decide_from_probes,
+    finalize_language,
 };
 use fvoci_ocr_lane::layout::PageOrientation;
 use fvoci_ocr_lane::types::{Language, LanguageSource};
@@ -126,7 +127,12 @@ fn recorded_pages_are_read_with_their_languages_recognizer_without_a_hint() {
                 "{}: a header line alone decides nothing",
                 page.id
             );
-            let language = finalize_language(&decision, "", PageOrientation::MostlyVertical, None);
+            let language = finalize_language(
+                &decision,
+                ScriptCounts::default(),
+                PageOrientation::MostlyVertical,
+                None,
+            );
             assert_eq!(
                 language.code,
                 Language::Ja,
@@ -168,7 +174,12 @@ fn a_wrong_hint_never_overrules_a_page_that_shows_its_script() {
         let hint = Some(wrong_hint(truth(&page)));
         let decision = decide_from_probes(&samples(&page), hint);
         if page.id == VERTICAL_PAGE {
-            let language = finalize_language(&decision, "", PageOrientation::MostlyVertical, hint);
+            let language = finalize_language(
+                &decision,
+                ScriptCounts::default(),
+                PageOrientation::MostlyVertical,
+                hint,
+            );
             assert_eq!(
                 language.code,
                 Language::Ja,

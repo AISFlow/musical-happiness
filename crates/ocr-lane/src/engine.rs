@@ -16,7 +16,9 @@ use crate::assign::{
 use crate::crop::DET_MAX_SIDE_LEN;
 use crate::ctc::{CtcDecoder, DEFAULT_TEXT_SCORE};
 use crate::hanja::{HanjaSignals, compute_hanja_signals, should_flag_hanja};
-use crate::language::{ProbeSample, RecognizerFamily, finalize_language};
+use crate::language::{
+    ProbeSample, RecLineOutput, RecognizerFamily, ScriptCounts, finalize_language,
+};
 use crate::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation,
     page_orientation, postprocess_layout,
@@ -327,21 +329,29 @@ fn build_detailed_result(
         HanjaFlag::None
     };
 
-    let recognized: Vec<RecognizedLine> = lines
+    // Every line read and kept is in the answer (a line the lane does not read has no
+    // output), so the answer's script evidence is that of these lines' confident glyphs.
+    let kept: Vec<(usize, &RecLineOutput)> = probe_run
+        .line_outputs
         .iter()
         .enumerate()
-        .filter_map(|(idx, &quad)| {
-            let output = probe_run.line_outputs[idx].as_ref()?;
-            let trimmed = output.text.trim();
-            if trimmed.is_empty() || output.mean_conf < DEFAULT_TEXT_SCORE {
-                return None;
-            }
-            Some(RecognizedLine {
-                quad,
-                text: trimmed.to_owned(),
-                confidence: output.mean_conf,
-                region_index: assignments[idx],
-            })
+        .filter_map(|(idx, output)| {
+            let output = output.as_ref()?;
+            let keep = !output.text.trim().is_empty() && output.mean_conf >= DEFAULT_TEXT_SCORE;
+            keep.then_some((idx, output))
+        })
+        .collect();
+    let evidence: ScriptCounts = kept
+        .iter()
+        .map(|&(_, output)| ScriptCounts::confident(output))
+        .sum();
+    let recognized: Vec<RecognizedLine> = kept
+        .iter()
+        .map(|&(idx, output)| RecognizedLine {
+            quad: lines[idx],
+            text: output.text.trim().to_owned(),
+            confidence: output.mean_conf,
+            region_index: assignments[idx],
         })
         .collect();
 
@@ -353,7 +363,7 @@ fn build_detailed_result(
     );
     let language = match choice {
         LanguageChoice::Detect(hint) => {
-            finalize_language(&probe_run.decision, &page_text, orientation, hint)
+            finalize_language(&probe_run.decision, evidence, orientation, hint)
         }
         LanguageChoice::Forced(_) => probe_run.decision.guess.clone(),
     };

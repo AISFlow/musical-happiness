@@ -78,17 +78,41 @@ impl ScriptCounts {
     pub fn from_text(text: &str) -> Self {
         let mut counts = Self::default();
         for ch in text.chars() {
-            if is_hangul(ch) {
-                counts.hangul += 1;
-            } else if is_kana(ch) {
-                counts.kana += 1;
-            } else if is_han(ch) {
-                counts.han += 1;
-            } else if ch.is_ascii_alphanumeric() {
-                counts.latin_or_digit += 1;
+            counts.add(ch);
+        }
+        counts
+    }
+
+    /// Counts the scripts of the glyphs of `line` read with at least
+    /// [`MIN_EVIDENCE_CHAR_CONF`]: only those are evidence of a script. A line without
+    /// per-glyph scores counts whole when its mean reaches the bar.
+    pub fn confident(line: &RecLineOutput) -> Self {
+        if line.char_confs.is_empty() {
+            return if line.mean_conf >= MIN_EVIDENCE_CHAR_CONF {
+                Self::from_text(&line.text)
+            } else {
+                Self::default()
+            };
+        }
+        let mut counts = Self::default();
+        for (ch, &conf) in line.text.chars().zip(&line.char_confs) {
+            if conf >= MIN_EVIDENCE_CHAR_CONF {
+                counts.add(ch);
             }
         }
         counts
+    }
+
+    fn add(&mut self, ch: char) {
+        if is_hangul(ch) {
+            self.hangul += 1;
+        } else if is_kana(ch) {
+            self.kana += 1;
+        } else if is_han(ch) {
+            self.han += 1;
+        } else if ch.is_ascii_alphanumeric() {
+            self.latin_or_digit += 1;
+        }
     }
 
     /// Total non-ASCII CJK/Kana characters.
@@ -97,37 +121,97 @@ impl ScriptCounts {
     }
 }
 
+impl std::ops::Add for ScriptCounts {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            hangul: self.hangul + other.hangul,
+            kana: self.kana + other.kana,
+            han: self.han + other.han,
+            latin_or_digit: self.latin_or_digit + other.latin_or_digit,
+        }
+    }
+}
+
+impl std::iter::Sum for ScriptCounts {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        iter.fold(Self::default(), |total, counts| total + counts)
+    }
+}
+
 /// Returns true if the probe samples contain enough confidently read native-script
 /// (Hangul/Kana/Han) characters to decide script visually without a fallback pass.
 pub fn has_native_script_evidence(samples: &[ProbeSample]) -> bool {
-    let (ko_evidence, cjk_evidence) = native_evidence(samples);
-    ko_evidence.max(cjk_evidence) >= MIN_NATIVE_CHARS_FOR_DECISION
+    let tally = ProbeTally::of(samples);
+    tally.ko_chars.max(tally.cjk_chars) >= MIN_NATIVE_CHARS_FOR_DECISION
 }
 
-/// Confidently read Hangul from `PP-OCRv5` Korean and Kana/Han from `PP-OCRv6` small.
-fn native_evidence(samples: &[ProbeSample]) -> (usize, usize) {
-    samples.iter().fold((0, 0), |(ko, cjk), sample| {
-        (
-            ko + confident_count(&sample.ko, is_hangul),
-            cjk + confident_count(&sample.cjk, |ch| is_kana(ch) || is_han(ch)),
-        )
-    })
+/// What the probe lines show of their script, from the glyphs read with at least
+/// [`MIN_EVIDENCE_CHAR_CONF`] only: a glyph guessed under it is no evidence.
+#[derive(Debug, Default)]
+struct ProbeTally {
+    /// Confident Hangul from `PP-OCRv5` Korean, and the sum of their scores.
+    ko_chars: usize,
+    ko_conf_sum: f32,
+    /// Confident Kana and Han from `PP-OCRv6` small, and the sum of their scores.
+    cjk_chars: usize,
+    cjk_conf_sum: f32,
+    /// The confident Kana and Han apart.
+    kana: usize,
+    han: usize,
+    /// The Korean recognizer's line-score lead, summed over lines weighted by their
+    /// confident native glyphs, and the sum of the weights.
+    ko_lead: f32,
+    weight: f32,
 }
 
-/// Counts the characters of `line` that `pred` accepts and that were read with at least
-/// [`MIN_EVIDENCE_CHAR_CONF`].
-fn confident_count(line: &RecLineOutput, pred: impl Fn(char) -> bool) -> usize {
-    if line.char_confs.is_empty() {
-        if line.mean_conf < MIN_EVIDENCE_CHAR_CONF {
-            return 0;
+impl ProbeTally {
+    fn of(samples: &[ProbeSample]) -> Self {
+        let mut tally = Self::default();
+        for sample in samples {
+            let ko = ScriptCounts::confident(&sample.ko);
+            let cjk = ScriptCounts::confident(&sample.cjk);
+            tally.ko_chars += ko.hangul;
+            tally.ko_conf_sum += confident_conf_sum(&sample.ko, is_hangul);
+            tally.cjk_chars += cjk.cjk_total();
+            tally.cjk_conf_sum += confident_conf_sum(&sample.cjk, |ch| is_kana(ch) || is_han(ch));
+            tally.kana += cjk.kana;
+            tally.han += cjk.han;
+            let line_native = ko.hangul.max(cjk.cjk_total());
+            if line_native > 0 {
+                let weight = usize_to_f32(line_native);
+                tally.ko_lead += (sample.ko.mean_conf - sample.cjk.mean_conf) * weight;
+                tally.weight += weight;
+            }
         }
-        return line.text.chars().filter(|&ch| pred(ch)).count();
+        tally
     }
-    line.text
-        .chars()
-        .zip(&line.char_confs)
-        .filter(|&(ch, &conf)| conf >= MIN_EVIDENCE_CHAR_CONF && pred(ch))
-        .count()
+
+    fn ko_mean(&self) -> f32 {
+        mean(self.ko_conf_sum, self.ko_chars)
+    }
+
+    fn cjk_mean(&self) -> f32 {
+        mean(self.cjk_conf_sum, self.cjk_chars)
+    }
+
+    /// The Korean recognizer's mean line-score lead over the lines with native glyphs.
+    fn pair_margin(&self) -> f32 {
+        if self.weight > 0.0 {
+            self.ko_lead / self.weight
+        } else {
+            0.0
+        }
+    }
+}
+
+fn mean(sum: f32, count: usize) -> f32 {
+    if count > 0 {
+        sum / usize_to_f32(count)
+    } else {
+        0.0
+    }
 }
 
 /// Decides whether to recognize the page with `PP-OCRv5` Korean or `PP-OCRv6` small from
@@ -137,54 +221,12 @@ fn confident_count(line: &RecLineOutput, pred: impl Fn(char) -> bool) -> usize {
 /// (`HINT_CONFIDENCE_PRIOR`), and decides alone only when the probe lines hold fewer than
 /// three confidently read native-script characters (Latin, digits, or an unreadable page).
 pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> ProbeDecision {
-    let mut ko_weighted_conf = 0.0_f32;
-    let mut ko_native_chars = 0_usize;
-    let mut cjk_weighted_conf = 0.0_f32;
-    let mut cjk_native_chars = 0_usize;
-    let mut total_kana = 0_usize;
-    let mut total_han = 0_usize;
-    let mut informative_ko_advantage = 0.0_f32;
-    let mut informative_weight = 0.0_f32;
-
-    for sample in samples {
-        let ko_counts = ScriptCounts::from_text(&sample.ko.text);
-        let cjk_counts = ScriptCounts::from_text(&sample.cjk.text);
-        total_kana += cjk_counts.kana;
-        total_han += cjk_counts.han;
-
-        let line_ko_native = ko_counts.hangul;
-        let line_cjk_native = cjk_counts.cjk_total();
-        if line_ko_native > 0 {
-            ko_native_chars += line_ko_native;
-            ko_weighted_conf += native_char_conf_sum(&sample.ko, is_hangul);
-        }
-        if line_cjk_native > 0 {
-            cjk_native_chars += line_cjk_native;
-            cjk_weighted_conf += native_char_conf_sum(&sample.cjk, |ch| is_kana(ch) || is_han(ch));
-        }
-        let line_native = line_ko_native.max(line_cjk_native);
-        if line_native > 0 {
-            let weight = usize_to_f32(line_native);
-            informative_ko_advantage += (sample.ko.mean_conf - sample.cjk.mean_conf) * weight;
-            informative_weight += weight;
-        }
+    let tally = ProbeTally::of(samples);
+    if tally.ko_chars.max(tally.cjk_chars) < MIN_NATIVE_CHARS_FOR_DECISION {
+        return decide_when_script_ambiguous(hint, tally.kana, tally.han);
     }
-
-    let ko_mean = if ko_native_chars > 0 {
-        ko_weighted_conf / usize_to_f32(ko_native_chars)
-    } else {
-        0.0
-    };
-    let cjk_mean = if cjk_native_chars > 0 {
-        cjk_weighted_conf / usize_to_f32(cjk_native_chars)
-    } else {
-        0.0
-    };
-
-    let (ko_evidence, cjk_evidence) = native_evidence(samples);
-    if ko_evidence.max(cjk_evidence) < MIN_NATIVE_CHARS_FOR_DECISION {
-        return decide_when_script_ambiguous(hint, total_kana, total_han);
-    }
+    let ko_mean = tally.ko_mean();
+    let cjk_mean = tally.cjk_mean();
 
     let hint_delta = match hint {
         Some(Language::Ko) => HINT_CONFIDENCE_PRIOR,
@@ -193,18 +235,13 @@ pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> Pr
     };
 
     // Combine direct native-script character confidence with paired line confidence margin.
-    let pair_margin = if informative_weight > 0.0 {
-        informative_ko_advantage / informative_weight
-    } else {
-        0.0
-    };
-    let score_delta = (ko_mean - cjk_mean) * 0.5 + pair_margin * 0.5 + hint_delta;
+    let score_delta = (ko_mean - cjk_mean) * 0.5 + tally.pair_margin() * 0.5 + hint_delta;
 
     // A script with enough confident evidence decides outright when the other has too
     // little to be one; only when both do, the confidence margin, with the hint's prior,
     // decides.
-    let ko_is_script = ko_evidence >= MIN_NATIVE_CHARS_FOR_DECISION;
-    let cjk_is_script = cjk_evidence >= MIN_NATIVE_CHARS_FOR_DECISION;
+    let ko_is_script = tally.ko_chars >= MIN_NATIVE_CHARS_FOR_DECISION;
+    let cjk_is_script = tally.cjk_chars >= MIN_NATIVE_CHARS_FOR_DECISION;
     let pick_ko = match (ko_is_script, cjk_is_script) {
         (true, false) => true,
         (false, true) => false,
@@ -222,7 +259,7 @@ pub fn decide_from_probes(samples: &[ProbeSample], hint: Option<Language>) -> Pr
             },
         }
     } else {
-        let code = classify_cjk_script(total_kana, total_han, hint);
+        let code = classify_cjk_script(tally.kana, tally.han, hint);
         let conf = cjk_mean.clamp(0.5, 1.0);
         ProbeDecision {
             family: RecognizerFamily::CjkLatin,
@@ -252,14 +289,15 @@ pub const fn forced_decision(code: Language) -> ProbeDecision {
     }
 }
 
-/// Refines the page-level [`LanguageGuess`] using the complete recognized page text.
+/// Refines the page-level [`LanguageGuess`] from `counts`, the scripts of the glyphs the
+/// page's answer holds that were read with at least [`MIN_EVIDENCE_CHAR_CONF`]
+/// ([`ScriptCounts::confident`] summed over its lines).
 pub fn finalize_language(
     probe: &ProbeDecision,
-    page_text: &str,
+    counts: ScriptCounts,
     orientation: PageOrientation,
     hint: Option<Language>,
 ) -> LanguageGuess {
-    let counts = ScriptCounts::from_text(page_text);
     if orientation == PageOrientation::MostlyVertical
         && counts.hangul < MIN_NATIVE_CHARS_FOR_DECISION
     {
@@ -321,10 +359,19 @@ pub fn finalize_language(
                     source: LanguageSource::Detected,
                 }
             } else if counts.latin_or_digit >= MIN_NATIVE_CHARS_FOR_DECISION {
-                LanguageGuess {
-                    code: Language::Latin,
-                    confidence: probe.guess.confidence,
-                    source: LanguageSource::Detected,
+                match hint {
+                    // As a Korean hint on the Korean side: a page that shows no script of
+                    // its own keeps the language its caller named.
+                    Some(code @ (Language::Ja | Language::Zh)) => LanguageGuess {
+                        code,
+                        confidence: probe.guess.confidence,
+                        source: LanguageSource::HintTiebreak,
+                    },
+                    _ => LanguageGuess {
+                        code: Language::Latin,
+                        confidence: probe.guess.confidence,
+                        source: LanguageSource::Detected,
+                    },
                 }
             } else {
                 probe.guess.clone()
@@ -396,15 +443,20 @@ fn classify_cjk_script(kana: usize, han: usize, hint: Option<Language>) -> Langu
     }
 }
 
-fn native_char_conf_sum(line: &RecLineOutput, pred: impl Fn(char) -> bool) -> f32 {
+/// The summed scores of the glyphs of `line` that `pred` accepts and that were read with
+/// at least [`MIN_EVIDENCE_CHAR_CONF`].
+fn confident_conf_sum(line: &RecLineOutput, pred: impl Fn(char) -> bool) -> f32 {
     if line.char_confs.is_empty() {
+        if line.mean_conf < MIN_EVIDENCE_CHAR_CONF {
+            return 0.0;
+        }
         let count = line.text.chars().filter(|&ch| pred(ch)).count();
         return line.mean_conf * usize_to_f32(count);
     }
     line.text
         .chars()
         .zip(&line.char_confs)
-        .filter(|&(ch, _)| pred(ch))
+        .filter(|&(ch, &conf)| conf >= MIN_EVIDENCE_CHAR_CONF && pred(ch))
         .map(|(_, &conf)| conf)
         .sum()
 }

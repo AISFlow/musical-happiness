@@ -13,7 +13,8 @@ use fvoci_ocr_lane::ctc::CtcDecoder;
 use fvoci_ocr_lane::dbnet::{DbConfig, extract_line_quads};
 use fvoci_ocr_lane::geometry::{min_area_rect, order_points_clockwise};
 use fvoci_ocr_lane::language::{
-    ProbeSample, RecLineOutput, RecognizerFamily, decide_from_probes, finalize_language,
+    ProbeSample, RecLineOutput, RecognizerFamily, ScriptCounts, decide_from_probes,
+    finalize_language,
 };
 use fvoci_ocr_lane::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation, RawLayoutBox,
@@ -305,7 +306,12 @@ fn language_probe_breaks_latin_tie_with_hint_and_classifies_vertical_page_as_ja(
         "Latin-only page with no hint defaults to Latin"
     );
 
-    let vert_lang = finalize_language(&default_latin, "", PageOrientation::MostlyVertical, None);
+    let vert_lang = finalize_language(
+        &default_latin,
+        ScriptCounts::default(),
+        PageOrientation::MostlyVertical,
+        None,
+    );
     assert_eq!(
         vert_lang.code,
         Language::Ja,
@@ -314,7 +320,7 @@ fn language_probe_breaks_latin_tie_with_hint_and_classifies_vertical_page_as_ja(
 
     let vert_header_lang = finalize_language(
         &default_latin,
-        "竹風和歌抄",
+        ScriptCounts::from_text("竹風和歌抄"),
         PageOrientation::MostlyVertical,
         None,
     );
@@ -612,4 +618,99 @@ fn a_line_crop_is_the_size_known_from_its_quad_and_at_most_256_across() {
         (800, 40),
         "an ordinary line keeps its resolution"
     );
+}
+
+/// A line whose glyphs were read with these confidences, one for each character.
+fn rec_read_as(text: &str, char_confs: &[f32]) -> RecLineOutput {
+    assert_eq!(text.chars().count(), char_confs.len(), "one score a glyph");
+    let mean_conf =
+        char_confs.iter().sum::<f32>() / f32::from(u8::try_from(char_confs.len()).expect("short"));
+    RecLineOutput {
+        text: text.to_owned(),
+        mean_conf,
+        char_confs: char_confs.to_vec(),
+    }
+}
+
+#[test]
+fn kana_guessed_under_the_bar_do_not_make_a_chinese_line_japanese() {
+    // Three Han read at 0.99 and three Kana guessed at 0.40: the line's mean (0.695) keeps
+    // it, but only the Han are evidence, and three Han are Chinese.
+    let samples = [ProbeSample {
+        ko: make_rec("", 0.0),
+        cjk: rec_read_as("中文字あいう", &[0.99, 0.99, 0.99, 0.40, 0.40, 0.40]),
+    }];
+    for hint in [None, Some(Language::Zh)] {
+        let decision = decide_from_probes(&samples, hint);
+        assert_eq!(decision.family, RecognizerFamily::CjkLatin, "hint {hint:?}");
+        assert_eq!(decision.guess.code, Language::Zh, "hint {hint:?}");
+        // The page's answer holds the same line: its guessed Kana count for nothing there
+        // either (counted from the text, the three Kana made the page Japanese).
+        let page = finalize_language(
+            &decision,
+            ScriptCounts::confident(&samples[0].cjk),
+            PageOrientation::Horizontal,
+            hint,
+        );
+        assert_eq!(page.code, Language::Zh, "the page, hint {hint:?}");
+    }
+}
+
+#[test]
+fn a_page_of_digits_keeps_the_language_its_caller_named() {
+    // "123" shows no script: the hint decides the probe, and the page's Latin-only text
+    // does not turn the hint's Chinese or Japanese into Latin (as it never turned Korean).
+    let samples = [ProbeSample {
+        ko: make_rec("123", 0.99),
+        cjk: make_rec("123", 0.99),
+    }];
+    for hint in [Language::Zh, Language::Ja, Language::Ko] {
+        let decision = decide_from_probes(&samples, Some(hint));
+        assert_eq!(
+            decision.guess.source,
+            LanguageSource::HintTiebreak,
+            "{hint:?}"
+        );
+        let page = finalize_language(
+            &decision,
+            ScriptCounts::from_text("123"),
+            PageOrientation::Horizontal,
+            Some(hint),
+        );
+        assert_eq!(page.code, hint, "the page keeps {hint:?}");
+        assert_eq!(page.source, LanguageSource::HintTiebreak, "{hint:?}");
+    }
+    let decision = decide_from_probes(&samples, None);
+    let page = finalize_language(
+        &decision,
+        ScriptCounts::from_text("123"),
+        PageOrientation::Horizontal,
+        None,
+    );
+    assert_eq!(
+        page.code,
+        Language::Latin,
+        "without a hint, digits are Latin"
+    );
+}
+
+#[test]
+fn hangul_guessed_under_the_bar_do_not_outweigh_hangul_read_clearly() {
+    // Line 1: the Korean recognizer reads three Hangul at 0.95, the CJK one three Han at
+    // 0.85. Line 2 is no Korean: the Korean recognizer guesses thirty Hangul at 0.10 where
+    // the CJK one reads thirty ASCII letters at 0.99. Line 2 holds no confident native glyph
+    // on either side, so it weighs nothing, and line 1 is Korean.
+    let samples = [
+        ProbeSample {
+            ko: make_rec("가나다", 0.95),
+            cjk: make_rec("中文文", 0.85),
+        },
+        ProbeSample {
+            ko: make_rec(&"가".repeat(30), 0.10),
+            cjk: make_rec(&"a".repeat(30), 0.99),
+        },
+    ];
+    let decision = decide_from_probes(&samples, None);
+    assert_eq!(decision.family, RecognizerFamily::Korean);
+    assert_eq!(decision.guess.code, Language::Ko);
 }
