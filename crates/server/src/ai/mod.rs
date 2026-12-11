@@ -11,6 +11,8 @@ mod events;
 #[cfg(test)]
 mod guard_tests;
 mod limits;
+#[cfg(test)]
+mod loopback_http;
 mod openai;
 #[cfg(test)]
 mod openai_tests;

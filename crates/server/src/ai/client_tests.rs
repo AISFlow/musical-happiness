@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use fvoci_model::AiTestOutcome;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
+use super::loopback_http::{find_header, http_json, read_request, write_response};
 use super::prompt::Prompt;
 use super::stream::{
     CUT_SHORT, Endpoint, Failure, MAX_ANSWER_BYTES, Piece, TOO_LARGE, Target, TokenLimitField,
@@ -108,47 +108,6 @@ impl MockProvider {
     }
 }
 
-pub(super) fn find_header(head: &str, wanted: &str) -> Option<String> {
-    head.lines().skip(1).find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.trim()
-            .eq_ignore_ascii_case(wanted)
-            .then(|| value.trim().to_owned())
-    })
-}
-
-pub(super) async fn read_request(
-    socket: &mut tokio::net::TcpStream,
-) -> std::io::Result<Option<(String, Vec<u8>)>> {
-    let mut raw = Vec::new();
-    let mut buf = [0u8; 4096];
-    let body_at = loop {
-        let n = socket.read(&mut buf).await?;
-        if n == 0 {
-            return Ok(None);
-        }
-        raw.extend_from_slice(&buf[..n]);
-        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
-        }
-    };
-    let head = String::from_utf8_lossy(&raw[..body_at]).into_owned();
-    let content_len = find_header(&head, "content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
-    while raw.len() < body_at + content_len {
-        let n = socket.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        raw.extend_from_slice(&buf[..n]);
-    }
-    Ok(Some((
-        head,
-        raw[body_at..raw.len().min(body_at + content_len)].to_vec(),
-    )))
-}
-
 async fn serve_one(socket: &mut tokio::net::TcpStream, state: &MockState) -> std::io::Result<()> {
     let Some((head, body)) = read_request(socket).await? else {
         return Ok(());
@@ -167,37 +126,6 @@ async fn serve_one(socket: &mut tokio::net::TcpStream, state: &MockState) -> std
     let mode = *state.mode.lock().expect("lock");
     let response = build_http_response(state.dialect, &method, &parsed_body, mode);
     write_response(socket, &response).await
-}
-
-/// Writes `response`; a client that closed the connection before reading all of it is
-/// what a test of an answer cut off by the client expects, not a failure of the mock.
-pub(super) async fn write_response(
-    socket: &mut tokio::net::TcpStream,
-    response: &str,
-) -> std::io::Result<()> {
-    let written = async {
-        socket.write_all(response.as_bytes()).await?;
-        socket.flush().await
-    };
-    match written.await {
-        Err(err)
-            if matches!(
-                err.kind(),
-                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-            ) =>
-        {
-            Ok(())
-        }
-        other => other,
-    }
-}
-
-pub(super) fn http_json(status: &str, extra_headers: &str, payload: &str) -> String {
-    format!(
-        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra_headers}\
-         content-length: {}\r\nconnection: close\r\n\r\n{payload}",
-        payload.len()
-    )
 }
 
 fn build_http_response(dialect: Dialect, method: &str, body: &Value, mode: MockMode) -> String {
