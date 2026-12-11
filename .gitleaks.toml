@@ -172,7 +172,7 @@ targetRules = [
 ]
 regexTarget = "secret"
 regexes = [
-  '''(?i)^(?:example|test|sample|synthetic|placeholder|change[-_]?me|replace|dummy|your|my[-_]|fake|redacted|secret|password|xxx|todo|none|null|\.\.\.)''',
+  '''(?i)^(?:example|test|sample|placeholder|change[-_]?me|replace|dummy|your|my[-_]|fake|redacted|secret|password|xxx|todo|none|null|\.\.\.)''',
   '''(?i)(?:example|placeholder|changeme|xxx|\.\.\.)$''',
   '''^[$<{%@]''',
   '''\$\{|\{\{''',
@@ -188,311 +188,274 @@ targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)apps/web/tests/ui/account/org\-sso\-domains\.test\.ts$''']
 regexes = ['''^fvoci\-sso\-verify''']
-
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)apps/web/tools/fake\-accounting\.ts$''']
+regexes = ['''^synthetic\-live\-a''']
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/model/src/file_version\.rs$''']
 regexes = ['''^CONFIDENTIAL_DIF''']
-
 [[allowlists]]
 targetRules = ["configured-secret"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/ai/anthropic/tests\.rs$''']
 regexes = ['''^sk\-ant\-test\-0123''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/ai/anthropic/tests\.rs$''']
 regexes = ['''^sk\-ant\-test\-0123''']
-
 [[allowlists]]
 targetRules = ["private-key"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail/provider/http_signature\.rs$''']
 regexes = ['''KEY-----(?:\\n|\s)+MIICXgIBAAKBgQDC''', '''^\-\-\-\-\-BEGIN\ ENCRYPTED\ PRIVATE\ KEY\-\-\-\-\-\\nMIIC\\n\-\-\-\-\-END\ ENCRYPTED\ PRIVATE\ KEY\-\-\-\-\-\\n",\
 \ \ \ \ \ \ \ \ \ \ \ \ "\-\-\-\-\-BEGIN\ RSA\ PRIVATE\ KEY\-\-\-\-\-$''']
-
 [[allowlists]]
 targetRules = ["private-key"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail/provider/testdata/oci\-test\-key\-pkcs1\.pem$''']
 regexes = ['''KEY-----(?:\\n|\s)+MIIEpAIBAAKCAQEA''']
-
 [[allowlists]]
 targetRules = ["private-key"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail/provider/testdata/oci\-test\-key\-pkcs8\.pem$''']
 regexes = ['''KEY-----(?:\\n|\s)+MIIEvgIBADANBgkq''']
-
 [[allowlists]]
 targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail_events/testdata/aws/test\-subscription\-confirmation\.json$''']
 regexes = ['''^2336412f37fb687f''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail_events/testdata/aws/test\-subscription\-confirmation\.json$''']
 regexes = ['''^2336412f37fb687f''']
-
 [[allowlists]]
 targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail_events/testdata/sns\-v1\-subscription\.json$''']
 regexes = ['''^2336412f37fb687f''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/app/mail_events/testdata/sns\-v1\-subscription\.json$''']
 regexes = ['''^2336412f37fb687f''']
-
 [[allowlists]]
 targetRules = ["object-storage-key-id"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/auth/sigv4\.rs$''']
 regexes = ['''^AKIAIOSFODNN7EXA''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/auth/sigv4\.rs$''']
 regexes = ['''^wJalrXUtnFEMI/K7''']
-
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/accounting_data\.rs$''']
+regexes = ['''^synthetic\-bridge''']
 [[allowlists]]
 targetRules = ["configured-secret"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/config/ai/tests\.rs$''']
 regexes = ['''^sk\-openai\-operat''', '''^sk\-opencode\-key$''', '''^sk\-operator\-loca''']
-
 [[allowlists]]
 targetRules = ["configured-secret"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/config/geo\.rs$''']
 regexes = ['''^AIzaSySyntheticT''']
-
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/geo\.rs$''']
+regexes = ['''^AIzaSySyntheticT''']
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/config/geo\.rs$''']
 regexes = ['''^AIzaSySyntheticT''']
-
 [[allowlists]]
 targetRules = ["oci-api-key-fingerprint"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/config/mail\.rs$''']
 regexes = ['''^73:61:A2:21:67:E''', '''^73:61:a2:21:67:e''']
-
-[[allowlists]]
-targetRules = ["configured-secret"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/config/mail_events\.rs$''']
-regexes = ['''^short\-secret\-val''']
-
-[[allowlists]]
-targetRules = ["configured-secret"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/config/map_tiles/tests\.rs$''']
-regexes = ['''^maps\-ro\-secret$''']
-
-[[allowlists]]
-targetRules = ["configured-secret"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/config/scrapes\.rs$''']
-regexes = ['''^from\-the\-file$''']
-
-[[allowlists]]
-targetRules = ["configured-secret"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/config/smtp\.rs$''']
-regexes = ['''^private\-password$''']
-
-[[allowlists]]
-targetRules = ["public-ipv4"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/config/trusted_proxies\.rs$''']
-regexes = ['''^11\.0\.0\.1$''']
-
-[[allowlists]]
-targetRules = ["public-ipv6"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/egress\.rs$''']
-regexes = ['''^2a00:1450:4001[:]''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/storage/s3/requests/tests\.rs$''']
-regexes = ['''^SUPER_SECRET_S3_''']
-
-[[allowlists]]
-targetRules = ["webhook-signing-secret"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/webhook\.rs$''']
-regexes = ['''^whsec_MfKQ9r8GKY''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/ai_secret_log\.rs$''']
-regexes = ['''^fedcba9876543210$''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/ai_secret_log\.rs$''']
-regexes = ['''^super\-secret\-url''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/ai_providers\.rs$''']
-regexes = ['''^sk\-ant\-org\-01234''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/email_revert\.rs$''']
-regexes = ['''^Recovered\-passwo''']
-
-[[allowlists]]
-targetRules = ["oci-api-key-fingerprint"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/fake_provider\.rs$''']
-regexes = ['''^12:34:56:78:9a:b''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/mail_events\.rs$''']
-regexes = ['''^2336412f37fb687f''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/org_deletion\.rs$''']
-regexes = ['''^AIzaSy\-test\-org\-''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/org_embeddings\.rs$''']
-regexes = ['''^sk\-own\-test\-key\-''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/time_entries_isolation\.rs$''']
-regexes = ['''^xyzzy_unique_tim''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/sso_record\.rs$''']
-regexes = ['''^operator\-private''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)crates/store/src/file_versions/tests\.rs$''']
-regexes = ['''^TOP_SECRET_ATTAC''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)docs/fvoci\-cdn\.md$''']
-regexes = ['''^dGhlIHNhbXBsZSBu''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)vendor/rhwp\-studio/upstream\.json$''']
-regexes = ['''^[0-9a-f]{64}$''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)xtask/src/docker\.rs$''']
-regexes = ['''^AbCdEf0123456789''']
-
-[[allowlists]]
-targetRules = ["secret-set-by-name"]
-condition = "AND"
-paths = ['''(?:^|/)xtask/src/docker/oidc\.rs$''']
-regexes = ['''^an\-account\-passw''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)xtask/src/test\.rs$''']
-regexes = ['''^organization_bou''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/src/config/geo\.rs$''']
-regexes = ['''^AIzaSySyntheticT''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)crates/server/tests/api/mail_events\.rs$''']
-regexes = ['''^2336412f37fb687f''']
-
-[[allowlists]]
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(?:^|/)xtask/src/docker\.rs$''']
-regexes = ['''^AbCdEf0123456789''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/config/mail\.rs$''']
 regexes = ['''^private/ses\+secr''', '''^private\-cloudfla''']
-
+[[allowlists]]
+targetRules = ["configured-secret"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/mail_events\.rs$''']
+regexes = ['''^short\-secret\-val''']
+[[allowlists]]
+targetRules = ["configured-secret"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/map_tiles/tests\.rs$''']
+regexes = ['''^maps\-ro\-secret$''']
+[[allowlists]]
+targetRules = ["configured-secret"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/scrapes\.rs$''']
+regexes = ['''^from\-the\-file$''']
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/src/config/scrapes\.rs$''']
 regexes = ['''^s3cr3t\-T0ken_of\.''']
-
+[[allowlists]]
+targetRules = ["configured-secret"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/smtp\.rs$''']
+regexes = ['''^private\-password$''']
+[[allowlists]]
+targetRules = ["public-ipv4"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/config/trusted_proxies\.rs$''']
+regexes = ['''^11\.0\.0\.1$''']
+[[allowlists]]
+targetRules = ["public-ipv6"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/egress\.rs$''']
+regexes = ['''^2a00:1450:4001[:]''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/storage/s3/requests/tests\.rs$''']
+regexes = ['''^SUPER_SECRET_S3_''']
+[[allowlists]]
+targetRules = ["webhook-signing-secret"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/src/webhook\.rs$''']
+regexes = ['''^whsec_MfKQ9r8GKY''']
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/ai_secret_log\.rs$''']
+regexes = ['''^fedcba9876543210$''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/ai_secret_log\.rs$''']
+regexes = ['''^super\-secret\-url''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/ai_providers\.rs$''']
+regexes = ['''^sk\-ant\-org\-01234''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/email_revert\.rs$''']
+regexes = ['''^Recovered\-passwo''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/fake_accounting\.rs$''']
+regexes = ['''^synthetic\-accoun''']
+[[allowlists]]
+targetRules = ["oci-api-key-fingerprint"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/fake_provider\.rs$''']
+regexes = ['''^12:34:56:78:9a:b''']
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/mail_events\.rs$''']
+regexes = ['''^2336412f37fb687f''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/mail_events\.rs$''']
+regexes = ['''^2336412f37fb687f''']
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/tests/api/mail_events\.rs$''']
 regexes = ['''^the\-relay\-secret''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/tests/api/metrics\.rs$''']
 regexes = ['''^a\-token\-for\-the\-''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/tests/api/metrics_listener\.rs$''']
 regexes = ['''^independent\-revi''']
-
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/org_deletion\.rs$''']
+regexes = ['''^AIzaSy\-test\-org\-''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/org_embeddings\.rs$''']
+regexes = ['''^sk\-own\-test\-key\-''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/api/time_entries_isolation\.rs$''']
+regexes = ['''^xyzzy_unique_tim''']
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/tests/calendar_feed_token_log\.rs$''']
 regexes = ['''^probe_unknown_ca''']
-
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/server/tests/regression/harness/tests\.rs$''']
 regexes = ['''^Zb7Qx2LmP9sT4vW1''', '''^qM4nYvE7m0kXc1D_''']
-
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/server/tests/sso_record\.rs$''']
+regexes = ['''^operator\-private''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)crates/store/src/file_versions/tests\.rs$''']
+regexes = ['''^TOP_SECRET_ATTAC''']
 [[allowlists]]
 targetRules = ["secret-set-by-name"]
 condition = "AND"
 paths = ['''(?:^|/)crates/store/tests/store/trash_published\.rs$''']
 regexes = ['''^a\-form\-token\-tha''']
-
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)docs/fvoci\-cdn\.md$''']
+regexes = ['''^dGhlIHNhbXBsZSBu''']
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)vendor/rhwp\-studio/upstream\.json$''']
+regexes = ['''^[0-9a-f]{64}$''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)xtask/src/docker/oidc\.rs$''']
+regexes = ['''^an\-account\-passw''']
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)xtask/src/docker\.rs$''']
+regexes = ['''^AbCdEf0123456789''']
+[[allowlists]]
+targetRules = ["secret-set-by-name"]
+condition = "AND"
+paths = ['''(?:^|/)xtask/src/docker\.rs$''']
+regexes = ['''^AbCdEf0123456789''']
+[[allowlists]]
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(?:^|/)xtask/src/test\.rs$''']
+regexes = ['''^organization_bou''']

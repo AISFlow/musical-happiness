@@ -74,11 +74,10 @@ const MIN_BEARER_CHARS: usize = 20;
 
 /// How a value that stands for a secret starts, or ends, in lowercase. Only there: a
 /// generated secret may hold any of these words inside it.
-const PLACEHOLDER_STARTS: [&str; 23] = [
+const PLACEHOLDER_STARTS: [&str; 22] = [
     "example",
     "test",
     "sample",
-    "synthetic",
     "placeholder",
     "changeme",
     "change-me",
