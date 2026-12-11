@@ -74,6 +74,7 @@
   import NotificationSettings from './NotificationSettings.svelte';
   import SettingChoice from './SettingChoice.svelte';
   import SettingPicker from './SettingPicker.svelte';
+  import type { PasswordChangeActions } from './password-change.ts';
   import SettingsAccountSection from './SettingsAccountSection.svelte';
   import {
     AUTO,
@@ -96,8 +97,8 @@
     onChooseLanguage?: (setting: string) => void;
     /** Signs the reader out. Without it there is no account to leave (the backend in memory). */
     onSignOut?: () => void;
-    /** Changes the password. Without it there is no account (the backend in memory). */
-    onChangePassword?: (oldPassword: string, newPassword: string) => Promise<void>;
+    /** Changes the password and reads active WebDAV device count. Without it there is no account. */
+    passwordChange?: PasswordChangeActions | undefined;
     /** What else is the account's, below the password: the app's to fill. */
     account?: Snippet;
     /** Instance operator compliance console link (`/admin`), shown only when `me.isAdmin === true`. */
@@ -122,7 +123,7 @@
     autoLocale,
     onChooseLanguage,
     onSignOut,
-    onChangePassword,
+    passwordChange,
     account,
     adminHref,
     onOpenOperatorAdmin,
@@ -161,7 +162,7 @@
   const hasData = $derived(Boolean(workspace.info) || Boolean(onOpenRecords));
   /** The account group: the name, and where there are accounts, the password and signing out. */
   const hasAccount = $derived(
-    [workspace.me, onChangePassword, account, onSignOut].some((one) => one !== undefined),
+    [workspace.me, passwordChange, account, onSignOut].some((one) => one !== undefined),
   );
   /** How the name of a group of settings looks. */
   const GROUP = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase';
@@ -435,7 +436,7 @@
       {#if hasAccount}
         <SettingsAccountSection
           {workspace}
-          {onChangePassword}
+          {passwordChange}
           {account}
           {adminHref}
           {onOpenOperatorAdmin}

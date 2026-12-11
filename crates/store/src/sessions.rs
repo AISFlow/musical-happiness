@@ -12,6 +12,7 @@ use sqlx::types::Uuid;
 
 use crate::Store;
 use crate::api_tokens;
+use crate::dav;
 use crate::db::{Id, LockRank, OptId, Param, PgTime, RowLock, Scope, Sql, Time, checked_select};
 use crate::error::StoreError;
 use crate::oidc::Identity;
@@ -352,18 +353,34 @@ fn delete_sessions_where_user(scope: &Scope<'_>, user_id: &str) -> Sql {
     sql
 }
 
-/// Deletes every session of a user, and takes back every token of theirs: what ends
-/// their sessions ends what their sessions made.
-pub(crate) async fn delete_sessions_of_user(
+/// Which interactive session survives when a user's sign-ins end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeptSession<'a> {
+    None,
+    Only(&'a str),
+}
+
+/// Ends an account's sign-ins and revokes every personal API token and WebDAV device
+/// token across all organizations in the caller's transaction.
+pub(crate) async fn end_sign_ins_of_user(
     scope: &mut Scope<'_>,
     user_id: &str,
+    kept: KeptSession<'_>,
 ) -> Result<SessionsEnded, StoreError> {
-    let sql = delete_sessions_where_user(scope, user_id);
+    let mut sql = delete_sessions_where_user(scope, user_id);
+    if let KeptSession::Only(id) = kept {
+        sql.push_bind(" AND id <> ", Id(id));
+    }
     scope.execute(sql).await?;
     api_tokens::revoke_of_user(scope, user_id).await?;
-    Ok(SessionsEnded::new(EndedSessionScope::User(
-        user_id.to_owned(),
-    )))
+    dav::revoke_of_user(scope, user_id).await?;
+    Ok(SessionsEnded::new(match kept {
+        KeptSession::None => EndedSessionScope::User(user_id.to_owned()),
+        KeptSession::Only(id) => EndedSessionScope::UserExcept {
+            user_id: user_id.to_owned(),
+            kept_session_id: id.to_owned(),
+        },
+    }))
 }
 
 /// Ends every interactive session of a user whose processing was suspended while keeping
@@ -390,23 +407,6 @@ pub(crate) async fn replace_token_digest(
         .push_bind(" WHERE id = ", Id(session_id));
     scope.execute(sql).await?;
     Ok(())
-}
-
-/// Deletes every session of a user but one, and takes back every token of theirs: a
-/// token is not the session that stays.
-pub(crate) async fn delete_other_sessions_of_user(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-    kept_session_id: &str,
-) -> Result<SessionsEnded, StoreError> {
-    let mut sql = delete_sessions_where_user(scope, user_id);
-    sql.push_bind(" AND id <> ", Id(kept_session_id));
-    scope.execute(sql).await?;
-    api_tokens::revoke_of_user(scope, user_id).await?;
-    Ok(SessionsEnded::new(EndedSessionScope::UserExcept {
-        user_id: user_id.to_owned(),
-        kept_session_id: kept_session_id.to_owned(),
-    }))
 }
 
 /// Ends the sessions made through a provider of the organization `org_id` under

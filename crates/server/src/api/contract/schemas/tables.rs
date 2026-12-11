@@ -28,4 +28,21 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(boards::BOARDS)
         .chain(sites::SITES)
         .chain(synced_blocks::SYNCED_BLOCKS)
+        .chain(SIGNED_UPLOADS)
 }
+
+/// The schemas of the uploads the browser sends to the bucket itself.
+const SIGNED_UPLOADS: &[(&str, Members)] = &[
+    // What the server answers with.
+    ("OpenedSignedUpload", Members::All),
+    ("SignedPut", Members::All),
+    ("SignedPuts", Members::All),
+    ("SignedFile", Members::All),
+    // What the server takes.
+    (
+        "NewSignedUpload",
+        Members::Only(&["containerId", "name", "size"]),
+    ),
+    ("SignParts", Members::Only(&[])),
+    ("CommitSignedUpload", Members::Only(&[])),
+];

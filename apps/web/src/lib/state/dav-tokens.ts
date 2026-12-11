@@ -7,6 +7,9 @@
 /** Capabilities granted by a WebDAV device token. */
 export type DavTokenScope = 'dav' | 'library_sync';
 
+/** Whether a WebDAV device token may write or only read under `/dav/…`. */
+export type DavTokenAccess = 'read_only' | 'read_write';
+
 /** Active device token metadata returned by `GET /api/v1/users/me/dav-tokens`. */
 export interface DavToken {
   id: string;
@@ -18,6 +21,7 @@ export interface DavToken {
   name: string;
   tokenPrefix: string;
   scopes: DavTokenScope[];
+  access: DavTokenAccess;
   createdAt: number;
   expiresAt?: number | undefined;
   lastUsedAt?: number | undefined;
@@ -29,6 +33,7 @@ export interface NewDavToken {
   orgId?: string | undefined;
   workspaceId?: string | undefined;
   scopes: DavTokenScope[];
+  access?: DavTokenAccess | undefined;
   expiresInDays?: number | undefined;
 }
 

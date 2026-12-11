@@ -617,6 +617,12 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("public_links", "public_links_of_no_diary"),
     // Nor that a site is a board or a wiki of a shared organization.
     ("public_sites", "public_sites_of_shared_containers"),
+    // No key says the board of a signed upload is of its organization: the board's Trash
+    // leaves the row alone, as it does an upload's.
+    (
+        "signed_uploads",
+        "signed_uploads_target_of_its_organization",
+    ),
     // No key says a synced block, or a block that embeds one, is of its workspace and of
     // no diary.
     ("synced_blocks", "synced_blocks_no_diary"),

@@ -103,6 +103,8 @@ mod dav_basic;
 mod dav_client;
 mod dav_clients;
 mod dav_locks;
+mod dav_read_only;
+mod dav_revocation;
 mod deleted_cards;
 mod deleted_containers_listed;
 mod diaries;
@@ -294,6 +296,7 @@ mod shared_course;
 mod shared_wiki;
 mod sidebar;
 mod sidebar_messages;
+mod signed_uploads;
 #[cfg(unix)]
 mod socket_path;
 mod sso;

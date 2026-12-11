@@ -9,6 +9,7 @@ mod commit;
 mod dav_commit;
 mod patch;
 mod reap;
+mod signed;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -27,6 +28,8 @@ use crate::metrics::UploadAbortReason;
 pub(crate) use patch::TusPatchAt;
 pub use patch::{CompletedTusFile, TusPatchOutcome};
 pub use reap::CleanedUp;
+pub(crate) use signed::extraction_without_capture;
+pub use signed::{MAX_SIGNED_PARTS_PER_REQUEST, OpenedSignedUpload, SignedUrls};
 
 /// TUS protocol version implemented by this server.
 pub const TUS_RESUMABLE: &str = "1.0.0";
@@ -144,11 +147,7 @@ impl App {
     ) -> Result<Upload, AppError> {
         let storage_cap = match req.purpose {
             UploadPurpose::File | UploadPurpose::Dav => {
-                let limits = self.file_limits().await?;
-                if req.size > limits.largest_file {
-                    return Err(limits.file_too_large());
-                }
-                Some(limits.max_storage_bytes)
+                Some(self.file_storage_cap(req.size).await?)
             }
             UploadPurpose::Import => {
                 let max_import = self.settings().largest_import().get();
