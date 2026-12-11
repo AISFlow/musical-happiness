@@ -64,6 +64,7 @@ pub(super) async fn exercise(case: &mut Case, board: &str, card: &str) {
     );
     versions(case, board, &file, &payload).await;
     tus_uploads(case, board).await;
+    signed_uploads(case, board).await;
     archives(case, board).await;
 }
 
@@ -126,6 +127,52 @@ async fn tus_uploads(case: &mut Case, board: &str) {
         .request("tusTerminate", &[("uploadId", &abandoned)])
         .header("Tus-Resumable", "1.0.0");
     case.send("tusTerminate", term_req).await;
+}
+
+/// A file sent to the bucket on the `PUT` the server signs, signed again, committed and
+/// read in the founder's own workspace; another opened and given up.
+async fn signed_uploads(case: &mut Case, board: &str) {
+    let payload = format!("{} signed file", case.label).into_bytes();
+    let new = |name: &str, size: usize| json!({ "containerId": board, "name": name, "size": size, "contentType": "text/plain" });
+    let opened = case
+        .run("openSignedUpload", &[], new("signed.txt", payload.len()))
+        .await
+        .value();
+    let upload = case.remember(&opened, "id");
+    let upload_at = &[("uploadId", upload.as_str())];
+    let signed = case
+        .run("signSignedUpload", upload_at, json!({}))
+        .await
+        .value();
+    let put = &signed["requests"][0];
+    let mut request = reqwest::Client::new()
+        .put(put["url"].as_str().expect("a signed URL"))
+        .body(payload.clone());
+    for (name, value) in put["headers"].as_object().expect("its headers") {
+        request = request.header(name, value.as_str().expect("a value"));
+    }
+    let sent = request.send().await.expect("the bucket answers");
+    assert!(sent.status().is_success(), "the bucket takes the file");
+    let committed = case
+        .run("commitSignedUpload", upload_at, json!({}))
+        .await
+        .value();
+    let file = case.remember(&committed, "fileId");
+    let received = case
+        .run(
+            "getFile",
+            &[("boardId", board), ("fileId", &file)],
+            json!({}),
+        )
+        .await;
+    assert_eq!(received.body, payload, "the file sent is the board's");
+    let given_up = case
+        .run("openSignedUpload", &[], new("given-up.txt", 1))
+        .await
+        .value();
+    let given_up = case.remember(&given_up, "id");
+    case.run("cancelSignedUpload", &[("uploadId", &given_up)], json!({}))
+        .await;
 }
 
 /// The versions of the file: another upload becomes its second, the first is read and

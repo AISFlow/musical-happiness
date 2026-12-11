@@ -7,7 +7,10 @@
 pub(crate) const NO_LAYER: &[&str] = &[
     "anyhow",
     "argon2",
+    // AWS's signer and the key it signs with (`fvoci_server::auth::sigv4`).
+    "aws_credential_types",
     "aws_lc_rs",
+    "aws_sigv4",
     "base64",
     "bytes",
     "clap",

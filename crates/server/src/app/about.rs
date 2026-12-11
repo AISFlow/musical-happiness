@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::App;
 use crate::config::LegalUrl;
 use crate::error::AppError;
+use crate::storage::S3Files;
 
 /// What `ping` reports about the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -49,6 +50,7 @@ impl App {
             form_badge_url: self.settings().form_badge_url().as_str().to_owned(),
             map_base_path: self.settings().map_tiles().base_path.clone(),
             map_basemap_available: self.settings().map_tiles().basemap_available(),
+            signed_uploads: self.files().multipart().is_some_and(S3Files::signs_uploads),
         }
     }
 

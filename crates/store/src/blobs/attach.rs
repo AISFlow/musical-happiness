@@ -6,9 +6,10 @@ use fvoci_model::{BlobRef, FileRecord, Sha256Digest};
 
 use super::CompleteTusUpload;
 use crate::catalogs::{self, HeldCover};
-use crate::db::Scope;
+use crate::db::{Scope, Time};
 use crate::error::StoreError;
 use crate::files;
+use crate::loose_objects::LooseState;
 use crate::uploads;
 
 /// What a committed blob is recorded as, in the transaction that commits it.
@@ -23,6 +24,22 @@ pub enum BlobAttach<'a> {
         /// Optional TUS upload session to fence and mark completed.
         complete_upload: Option<CompleteTusUpload<'a>>,
     },
+    /// A `files` row, and the signed upload it completes (`signed_uploads`), fenced by
+    /// the commit's lease and closed in the same transaction.
+    SignedFile {
+        /// File metadata to record, as for [`Self::File`].
+        file: &'a FileRecord,
+        /// The signed upload the file is made of.
+        upload_id: &'a str,
+        /// The lease of the commit that holds the upload.
+        commit_lease: &'a str,
+        /// When the upload is closed, and until when its closed row is kept.
+        closed: (i64, i64),
+        /// When the object the upload sent may be removed, if the organization holds
+        /// its content already and the file takes that blob: not while a URL of the
+        /// upload is good, which would put an object back at the key.
+        discard_after: i64,
+    },
     /// The cover photo of a catalog entry, which replaces and gives back the cover it had.
     CatalogCover(&'a CatalogCoverTarget),
 }
@@ -33,6 +50,9 @@ pub(crate) enum Held<'a> {
     Nothing,
     /// A `files` row, its upload's lease checked.
     File(&'a FileRecord, Option<CompleteTusUpload<'a>>),
+    /// A `files` row, its signed upload's lease checked: the upload, the lease, and the
+    /// times it is closed, kept until, and its own object removed after.
+    SignedFile(&'a FileRecord, &'a str, &'a str, (i64, i64, i64)),
     /// A cover, its entry and the blobs of its old and new photo held.
     Cover(&'a CatalogCoverTarget, HeldCover),
 }
@@ -55,7 +75,7 @@ impl Held<'_> {
                 Some(blob) => PrelockedBlob::Hit(blob),
                 None => PrelockedBlob::Miss,
             },
-            Self::Nothing | Self::File(..) => PrelockedBlob::NotLocked,
+            Self::Nothing | Self::File(..) | Self::SignedFile(..) => PrelockedBlob::NotLocked,
         }
     }
 }
@@ -78,6 +98,17 @@ pub(crate) async fn hold<'a>(
             }
             Ok(Held::File(file, complete_upload))
         }
+        Some(BlobAttach::SignedFile {
+            file,
+            upload_id,
+            commit_lease,
+            closed: (closed_at, keep_until),
+            discard_after,
+        }) => {
+            uploads::lock_and_verify_signed_lease_in_tx(scope, upload_id, commit_lease).await?;
+            let times = (closed_at, keep_until, discard_after);
+            Ok(Held::SignedFile(file, upload_id, commit_lease, times))
+        }
         Some(BlobAttach::CatalogCover(target)) => {
             let held = catalogs::hold_cover_target(scope, target, sha256).await?;
             Ok(Held::Cover(target, held))
@@ -98,6 +129,28 @@ pub(crate) async fn attach_in_tx(
             commit_attached_file_in_tx(scope, blob, file, complete).await?;
             Ok(0)
         }
+        Held::SignedFile(file, upload_id, lease, (closed_at, keep_until, discard_after)) => {
+            if blob.path() != file.path {
+                // The blob is one the organization held: the object sent was doomed as
+                // due now (`dedup_or_insert_in_tx`), and waits for its URLs to end.
+                let mut wait = scope.sql("UPDATE loose_objects SET retry_at = ");
+                wait.bind(Time(discard_after))
+                    .push_bind(" WHERE path = ", &file.path)
+                    .push_bind(" AND state = ", LooseState::Doomed.as_str());
+                scope.execute(wait).await?;
+            }
+            let stored_name = save_attached_file_in_tx(scope, blob, file).await?;
+            let closed = (closed_at, keep_until);
+            uploads::mark_signed_upload_completed_in_tx(
+                scope,
+                upload_id,
+                lease,
+                &stored_name,
+                closed,
+            )
+            .await?;
+            Ok(0)
+        }
         Held::Cover(target, held) => catalogs::attach_cover_in_tx(scope, target, held, blob).await,
     }
 }
@@ -110,14 +163,24 @@ async fn commit_attached_file_in_tx(
     file: &FileRecord,
     complete_upload: Option<CompleteTusUpload<'_>>,
 ) -> Result<(), StoreError> {
+    let stored_name = save_attached_file_in_tx(scope, blob, file).await?;
+    if let Some(complete) = complete_upload {
+        uploads::mark_tus_upload_completed_in_tx(scope, complete, &stored_name).await?;
+    }
+    Ok(())
+}
+
+/// Inserts the attached `files` row bound to `blob`, and returns its stored name.
+async fn save_attached_file_in_tx(
+    scope: &mut Scope<'_>,
+    blob: &BlobRef,
+    file: &FileRecord,
+) -> Result<String, StoreError> {
     let mut record = file.clone();
     record.path = blob.path();
     record.size = blob.size;
     record.blob_id = Some(blob.blob_id.clone());
     files::check_new_path(&record.path)?;
     files::save_file_record(scope, &record).await?;
-    if let Some(complete) = complete_upload {
-        uploads::mark_tus_upload_completed_in_tx(scope, complete, &record.stored_name).await?;
-    }
-    Ok(())
+    Ok(record.stored_name)
 }

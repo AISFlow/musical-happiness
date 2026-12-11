@@ -84,6 +84,12 @@ pub(super) const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // embedding, as of files.
     ("search_blocks", "search_blocks_owe_embedding"),
     ("search_blocks", "search_blocks_text_owes_embedding"),
+    // No key says the board of a signed upload is of its organization: the board's Trash
+    // leaves the row alone, as it does an upload's.
+    (
+        "signed_uploads",
+        "signed_uploads_target_of_its_organization",
+    ),
     // No key says a synced block, or a block that embeds one, is of its workspace and of
     // no diary.
     ("synced_blocks", "synced_blocks_no_diary"),
