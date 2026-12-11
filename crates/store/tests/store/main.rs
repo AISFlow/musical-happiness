@@ -139,6 +139,7 @@ mod restored_dependencies;
 mod revision_sources;
 mod revisions;
 mod routines;
+mod sealed_file_versions;
 mod search_golden;
 mod search_index;
 mod secret_modules;

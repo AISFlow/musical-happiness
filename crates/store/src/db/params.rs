@@ -44,6 +44,9 @@ pub(crate) enum Param {
     OptTime(Option<i64>),
     /// Identifiers bound to one `uuid[]`, for `= ANY(...)`. Made by [`Ids`].
     Ids(Vec<Uuid>),
+    /// Integers bound to one `bigint[]`, beside an [`Self::Ids`] of the same length in
+    /// `unnest(...)`, which pairs them.
+    Ints(Vec<i64>),
 }
 
 /// An identifier as a query parameter.

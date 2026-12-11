@@ -35,6 +35,7 @@ macro_rules! bind_params {
                 Param::Time(value) => query.bind(PgTime(value)),
                 Param::OptTime(value) => query.bind(value.map(PgTime)),
                 Param::Ids(value) => query.bind(value),
+                Param::Ints(value) => query.bind(value),
             };
         }
         query

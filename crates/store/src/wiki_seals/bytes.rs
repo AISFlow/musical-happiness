@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use fvoci_model::wiki_seal::SealedAttachment;
 
 use super::SealedBytes;
-use crate::db::{Id, Ids, Param, Scope};
+use crate::db::{Id, Ids, Param, Scope, Sql};
 use crate::error::StoreError;
 
 /// Whether every file version `attachments` names is still kept in `wiki_id`: as the
@@ -19,15 +19,18 @@ pub(super) async fn attachments_kept(
         return Ok(true);
     }
     let org = scope.org()?;
-    let file_ids: Vec<&str> = attachments.iter().map(|a| a.file_id.as_str()).collect();
-    let mut sql = scope.sql("SELECT id, version, blob_id FROM files WHERE org_id = ");
-    sql.bind(org.clone())
-        .push_bind(" AND container_id = ", Id(wiki_id))
-        .push_bind(" AND id = ANY(", Ids(&file_ids))
-        .push(") UNION ALL SELECT file_id, version, blob_id FROM file_versions WHERE org_id = ")
-        .bind(org)
-        .push_bind(" AND file_id = ANY(", Ids(&file_ids))
-        .push(")");
+    let sealed: Vec<&SealedAttachment> = attachments.iter().collect();
+    let mut sql = scope.sql("SELECT f.id, f.version, f.blob_id FROM ");
+    push_sealed_versions(&mut sql, &sealed);
+    sql.push_bind(" JOIN files AS f ON f.org_id = ", org.clone())
+        .push_bind(" AND f.container_id = ", Id(wiki_id))
+        .push(
+            " AND f.id = w.file_id AND f.version = w.version \
+             UNION ALL SELECT v.file_id, v.version, v.blob_id FROM ",
+        );
+    push_sealed_versions(&mut sql, &sealed);
+    sql.push_bind(" JOIN file_versions AS v ON v.org_id = ", org)
+        .push(" AND v.file_id = w.file_id AND v.version = w.version");
     let mut kept = HashSet::new();
     for row in scope.fetch_all(sql).await? {
         kept.insert((row.id(0)?, row.int(1)?, row.opt_id(2)?));
@@ -47,14 +50,14 @@ pub(super) async fn resolve_sealed_bytes_batch(
 ) -> Result<Vec<SealedBytes>, StoreError> {
     let org = scope.org()?;
     let mut blob_digests: Vec<Vec<u8>> = Vec::new();
-    let mut loose_ids: Vec<&str> = Vec::new();
+    let mut loose: Vec<&SealedAttachment> = Vec::new();
     for att in attachments {
         if att.blob_id.is_some() {
             if let Some(bytes) = sha256_bytes(&att.sha256) {
                 blob_digests.push(bytes);
             }
         } else {
-            loose_ids.push(att.file_id.as_str());
+            loose.push(att);
         }
     }
     let mut live_blobs: HashSet<Vec<u8>> = HashSet::new();
@@ -69,18 +72,18 @@ pub(super) async fn resolve_sealed_bytes_batch(
         }
     }
     let mut loose_paths: HashMap<(String, i64), String> = HashMap::new();
-    if !loose_ids.is_empty() {
-        let mut sql = scope.sql("SELECT file_id, version, path FROM file_versions WHERE org_id = ");
-        sql.bind(org.clone())
-            .push_bind(" AND file_id = ANY(", Ids(&loose_ids))
-            .push(") UNION ALL SELECT id, version, path FROM files WHERE org_id = ")
-            .bind(org)
-            .push_bind(" AND id = ANY(", Ids(&loose_ids))
-            .push(")");
+    if !loose.is_empty() {
+        // The path a version of the file keeps before that of the file, if both have it.
+        let mut sql = scope.sql("SELECT w.file_id, w.version, COALESCE(v.path, f.path) FROM ");
+        push_sealed_versions(&mut sql, &loose);
+        sql.push_bind(" LEFT JOIN file_versions AS v ON v.org_id = ", org.clone())
+            .push(" AND v.file_id = w.file_id AND v.version = w.version")
+            .push_bind(" LEFT JOIN files AS f ON f.org_id = ", org)
+            .push(" AND f.id = w.file_id AND f.version = w.version");
         for row in scope.fetch_all(sql).await? {
-            loose_paths
-                .entry((row.id(0)?, row.int(1)?))
-                .or_insert(row.text(2)?);
+            if let Some(path) = row.opt_text(2)? {
+                loose_paths.insert((row.id(0)?, row.int(1)?), path);
+            }
         }
     }
     Ok(attachments
@@ -100,6 +103,17 @@ pub(super) async fn resolve_sealed_bytes_batch(
             }
         })
         .collect())
+}
+
+/// Pushes the file versions `attachments` seal as the rows `w (file_id, version)`: two
+/// arrays that `unnest` pairs, so a statement reads those versions alone, one
+/// placeholder each however many there are.
+fn push_sealed_versions(sql: &mut Sql, attachments: &[&SealedAttachment]) {
+    let ids: Vec<&str> = attachments.iter().map(|a| a.file_id.as_str()).collect();
+    let versions = attachments.iter().map(|a| a.file_version).collect();
+    sql.push_bind("unnest(", Ids(&ids))
+        .push_bind(", ", Param::Ints(versions))
+        .push(") AS w (file_id, version)");
 }
 
 /// The 32 bytes a lowercase hex SHA-256 spells, if it spells them.
