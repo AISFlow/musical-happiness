@@ -16,6 +16,7 @@ use fvoci_store::TextSearch;
 use fvoci_store::dav::{CopyDavParams, CopyMoveOutcome, DavRestoreOutcome, DavTrashTarget};
 use fvoci_store::embeddings::{EmbeddingSource, VectorFound, VectorQuery};
 use fvoci_store::paper::{PaperSearchInput, prepare_pages_for_storage};
+use sqlx::Row as _;
 
 use fvoci_store::embeddings::{TakenJob, Written};
 
@@ -899,16 +900,56 @@ async fn five_chunks_get_their_full_top_k_past_the_20000_scan_cap() {
         }
     }
 
-    assert_explain_plans_at_25k(&test, &big_org, &big_workspace, &q_text).await;
+    let (by_index, exactly) =
+        assert_explain_plans_at_25k(&test, &big_org, &big_workspace, &q_text).await;
+    eprintln!("past-cap plan of the big workspace, by the index:\n{by_index}");
+    eprintln!("past-cap plan of the small workspace, read exactly:\n{exactly}");
+    let first_read = small_workspace_first_read(&test, &big_org, &beside, &q_text).await;
+    eprintln!("past-cap plan of the small workspace's first read, by the index:\n{first_read}");
     test.teardown().await;
 }
 
+/// The plan of `workspace_search_nearest`'s first read for the small workspace `beside`
+/// of `big_org`, under the function's own settings: an index scan short of its blocks.
+async fn small_workspace_first_read(
+    test: &TestStore,
+    big_org: &str,
+    beside: &str,
+    q_text: &str,
+) -> String {
+    let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN; \
+         SET LOCAL hnsw.iterative_scan = 'relaxed_order'; \
+         SET LOCAL hnsw.ef_search = 100; \
+         SET LOCAL hnsw.max_scan_tuples = 20000; \
+         EXPLAIN (ANALYZE, BUFFERS) \
+         SELECT v.block_id, (v.embedding <=> '{q_text}'::halfvec(1024))::double precision AS d \
+         FROM block_vectors AS v \
+         JOIN blocks AS b ON b.org_id = v.org_id AND b.id = v.block_id \
+         JOIN containers AS c ON c.org_id = b.org_id AND c.id = b.container_id \
+         WHERE v.org_id = '{big_org}' AND c.workspace_id = '{beside}' \
+           AND v.provider = 'hosted' AND v.model = 'BAAI/bge-m3' AND v.dimensions = 1024 \
+         ORDER BY v.embedding <=> '{q_text}'::halfvec(1024) LIMIT 40; \
+         COMMIT;"
+    )))
+    .fetch_all(&mut conn)
+    .await
+    .expect("the plan");
+    let plan: Vec<String> = rows
+        .iter()
+        .map(|row| row.try_get::<String, _>(0).expect("a line of the plan"))
+        .collect();
+    plan.join("\n")
+}
+
+/// The asserted plans of the big workspace's read by the index and the small one's exact.
 async fn assert_explain_plans_at_25k(
     test: &TestStore,
     big_org: &str,
     big_workspace: &str,
     q_text: &str,
-) {
+) -> (String, String) {
     let explain_hnsw: Vec<String> = test
         .system()
         .texts_unchecked(&format!(
@@ -924,7 +965,6 @@ async fn assert_explain_plans_at_25k(
         .await
         .expect("explain hnsw");
     let hnsw_plan = explain_hnsw.join("\n");
-    eprintln!("past-cap plan of the big workspace, by the index:\n{hnsw_plan}");
     assert!(
         hnsw_plan.contains("block_vectors_embedding_idx"),
         "big workspace must use HNSW index:\n{hnsw_plan}"
@@ -946,10 +986,14 @@ async fn assert_explain_plans_at_25k(
         .await
         .expect("explain exact");
     let exact_plan = explain_exact.join("\n");
-    eprintln!("past-cap plan of the small workspace, read exactly:\n{exact_plan}");
+    // Through a key of its organization (its blocks' or its model's, as the statistics
+    // make the planner choose): never the index of every organization, nor a scan.
     assert!(
-        exact_plan.contains("block_vectors_pkey")
+        (exact_plan.contains("block_vectors_pkey")
+            || exact_plan.contains("block_vectors_model_idx"))
+            && !exact_plan.contains("block_vectors_embedding_idx")
             && !exact_plan.contains("Seq Scan on block_vectors"),
-        "small-tenant fallback must reach vectors via block_vectors_pkey:\n{exact_plan}"
+        "the small workspace's vectors are read through a key of its organization:\n{exact_plan}"
     );
+    (hnsw_plan, exact_plan)
 }
