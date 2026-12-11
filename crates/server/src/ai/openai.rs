@@ -243,7 +243,7 @@ impl OpenAiCompatible {
         if status.is_success() {
             return AiTestOutcome::Unreachable;
         }
-        if status == reqwest::StatusCode::FORBIDDEN && endpoint.opencode_session.is_some() {
+        if status.as_u16() == 403 && endpoint.opencode_session.is_some() {
             return AiTestOutcome::ModelNotAllowed;
         }
         test_outcome_of(&failure_of(status.as_u16(), parse_retry_after(&response)))
