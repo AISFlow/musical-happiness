@@ -64,12 +64,12 @@ impl Default for OrgAiSettings {
 }
 
 impl std::fmt::Debug for OrgAiSettings {
-    /// Leaves out the sealed key, saying only whether there is one.
+    /// Leaves out the sealed key and raw base URL, saying only whether each is present.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OrgAiSettings")
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
-            .field("base_url", &self.base_url)
+            .field("has_base_url", &self.base_url.is_some())
             .field("model", &self.model)
             .field("has_api_key", &self.sealed_api_key.is_some())
             .field("updated_at", &self.updated_at)

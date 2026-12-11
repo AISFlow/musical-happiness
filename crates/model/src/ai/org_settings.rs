@@ -53,11 +53,6 @@ pub struct OrgAiSettingsView {
     pub updated_at: i64,
 }
 
-/// Redacts a base URL in `Debug` output if it might contain credentials.
-fn shown_base_url(url: Option<&str>) -> Option<&str> {
-    url.map(|u| if u.contains('@') { "<hidden>" } else { u })
-}
-
 /// Validates an optional API key member into `refused`.
 fn validate_api_key(api_key: Option<&str>, refused: &mut Refusals) {
     let Some(key) = api_key else {
@@ -203,12 +198,15 @@ impl OrgAiSettingsChange {
 }
 
 impl fmt::Debug for OrgAiSettingsChange {
-    /// Leaves out the key (and any URL credentials), saying only whether a key is given.
+    /// Leaves out the key and raw base URL, saying only whether each is given.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OrgAiSettingsChange")
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
-            .field("base_url", &shown_base_url(self.base_url.as_deref()))
+            .field(
+                "has_base_url",
+                &self.base_url.as_deref().is_some_and(|u| !u.is_empty()),
+            )
             .field("model", &self.model)
             .field("sets_api_key", &self.api_key.is_some())
             .field("clear_api_key", &self.clear_api_key)
@@ -271,29 +269,29 @@ impl OrgAiTestRequest {
         }
         if let Some(model) = self.model.as_deref()
             && !model.is_empty()
+            && !is_ai_model_name(model)
+            && !is_openai_model_name(model)
         {
-            let provider = self.provider.unwrap_or(AiProvider::OpenaiCompatible);
-            if self.provider.is_some() {
-                validate_model(provider, model, ModelRequirement::Optional, &mut refused);
-            } else if !is_ai_model_name(model) && !is_openai_model_name(model) {
-                validate_model(
-                    AiProvider::OpenaiCompatible,
-                    model,
-                    ModelRequirement::Optional,
-                    &mut refused,
-                );
-            }
+            validate_model(
+                AiProvider::OpenaiCompatible,
+                model,
+                ModelRequirement::Optional,
+                &mut refused,
+            );
         }
         refused.into_result()
     }
 }
 
 impl fmt::Debug for OrgAiTestRequest {
-    /// Leaves out the key (and any URL credentials), saying only whether one is given.
+    /// Leaves out the key and raw base URL, saying only whether each is given.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OrgAiTestRequest")
             .field("provider", &self.provider)
-            .field("base_url", &shown_base_url(self.base_url.as_deref()))
+            .field(
+                "has_base_url",
+                &self.base_url.as_deref().is_some_and(|u| !u.is_empty()),
+            )
             .field("tries_api_key", &self.api_key.is_some())
             .field("model", &self.model)
             .finish()
