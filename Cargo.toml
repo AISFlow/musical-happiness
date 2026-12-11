@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "crates/analyzer", "crates/pdf-text", "xtask"]
+members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "crates/analyzer", "crates/pdf-text", "crates/confine", "crates/anki-collection", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,7 +14,9 @@ mail-parser = "1.0.2"
 mail-builder = { version = "2.0.1", default-features = false }
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 fvoci-analyzer = { path = "crates/analyzer" }
+fvoci-anki-collection = { path = "crates/anki-collection" }
 fvoci-collab = { path = "crates/collab" }
+fvoci-confine = { path = "crates/confine" }
 fvoci-model = { path = "crates/model" }
 fvoci-pdf-text = { path = "crates/pdf-text" }
 fvoci-store = { path = "crates/store" }
@@ -67,9 +69,9 @@ idna = "1"
 # set as their time zone is the same on every installation, whatever the host has in
 # /usr/share/zoneinfo. License: Unlicense OR MIT.
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
-# The PDF reader's child shuts itself out of every file, TCP and the signals of other
-# processes (Linux's Landlock, at the newest ABI the kernel has). Pure Rust, over the
-# kernel's system calls. License: MIT OR Apache-2.0.
+# The children of the PDF and Anki readers shut themselves out of every file, TCP and the
+# signals of other processes (Linux's Landlock where the kernel has it, at the newest
+# ABI it has; fvoci-confine). Pure Rust, over the kernel's system calls. License: MIT OR Apache-2.0.
 landlock = "0.4.8"
 # The limits of the worker processes of editing together (setrlimit, prctl), on Unix.
 # License: MIT OR Apache-2.0.
@@ -144,13 +146,32 @@ multer = "3"
 memchr = "2"
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "rustls"] }
-# The system calls of the PDF reader's child and of what holds it, safe: its limits, its
-# death with the server, no new privileges, the memory of the host (fvoci-pdf-text).
+# SQLite, for the collection of an Anki deck (`.apkg`), named by `fvoci-anki-collection`
+# alone (the layers guard of `cargo xtask check`) and run in its child process, never in
+# the server's. It is linked into the server's executable, which is the child's as well;
+# no code of the parent opens a connection. The server copies the collection out of the
+# package (at most 256 MiB) to a file under its temporary directory, removed on every
+# path, and streams it to a child (its own executable) that confines itself with
+# `fvoci-confine` (its descriptors closed, its death with the server, an address space
+# of 1 GiB and 30 s of CPU, no new process, then Landlock where the kernel has it and a
+# filter of system calls once it holds the collection) and that the server kills at the
+# import's deadline. In the child the collection is a read-only database in memory
+# (`serialize`), `query_only` and defensive, with views, triggers, extensions and
+# attached databases off, its schema untrusted, temporary storage in memory and limits
+# on values, statements, columns and depth (`limits`); a progress handler (`hooks`) ends
+# a statement past the deadline. None of that is relied on: the child answers with
+# bounded, typed records, which the server checks again as it reads them. `bundled`
+# builds the library (public domain) into the binary; `libsqlite3-sys` 0.40 is the
+# version sqlx's lock entry has already. License: MIT.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "limits", "serialize"] }
+# The system calls of the readers' children and of what holds them, safe: their limits,
+# their death with the server, no new privileges (fvoci-confine), the memory of the host
+# (fvoci-pdf-text).
 # The version in the tree already (procfs).
 # License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 rustix = { version = "0.38.44", default-features = false, features = ["std", "process", "system", "thread"] }
-# The PDF reader's child loads its filter of system calls with it (seccomp); the filter
-# is built by hand (fvoci-pdf-text's child/confine/seccomp.rs), not by its compiler.
+# The readers' children load their filter of system calls with it (seccomp); the filter
+# is built by hand (fvoci-confine's seccomp.rs), not by its compiler.
 # Pure Rust, no libseccomp. License: Apache-2.0 OR BSD-3-Clause.
 seccompiler = { version = "0.5.0", default-features = false }
 # The key of SNS's signing certificates, read by the X.509 parser rustls uses already.

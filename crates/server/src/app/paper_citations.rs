@@ -4,19 +4,21 @@
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::paper::{
     BibliographyFormat, CreateCitationRequest, ImportBibliographyResponse, PaperBacklinksResponse,
-    PaperCitationView, PaperVisibilityKind, parse_bibliography,
+    PaperCitationView, PaperVisibilityKind,
 };
 use fvoci_model::{WorkspaceRole, is_id};
 use fvoci_store::paper::NewPaperCitation;
 
 use super::App;
+use super::import::bibliography::read_bibliography;
 use super::paper_library::{LibraryItemLocator, PaperReader, require_non_guest, to_item_view};
 use crate::error::AppError;
 
 impl App {
-    /// Imports `.bib` (BibTeX) or `.ris` bibliographic records (`<= 2 MiB`, `<= 1,000`
-    /// entries, zero external network calls) atomically in one transaction, deduplicating
-    /// per owner by DOI or citekey without overwriting existing fields with `None`.
+    /// Imports `.bib` (BibTeX), `.ris`, EndNote `.enw` (`<= 2 MiB`) or EndNote XML
+    /// (`<= 16 MiB`) bibliographic records (`<= 1,000` entries, zero external network
+    /// calls) atomically in one transaction, deduplicating per owner by DOI or citekey
+    /// without overwriting existing fields with `None`.
     ///
     /// # Errors
     ///
@@ -29,10 +31,10 @@ impl App {
         visibility: PaperVisibilityKind,
     ) -> Result<ImportBibliographyResponse, AppError> {
         require_non_guest(reader)?;
-        let entries = tokio::task::spawn_blocking(move || parse_bibliography(&bytes, format))
+        let entries = tokio::task::spawn_blocking(move || read_bibliography(&bytes, format))
             .await
-            .map_err(|e| AppError::internal(format_args!("bibliography parse task failed: {e}")))?
-            .map_err(|e| AppError::bad_request(e.to_string()))?;
+            .map_err(|e| AppError::internal(format_args!("bibliography parse task failed: {e}")))??
+            .entries;
         let batch = self
             .store()
             .batch_import_bibliography_items(
@@ -50,7 +52,7 @@ impl App {
         Ok(ImportBibliographyResponse {
             imported: batch.imported,
             updated: batch.updated,
-            skipped: batch.skipped,
+            skipped: batch.skipped.saturating_add(batch.left_shared),
             items,
         })
     }

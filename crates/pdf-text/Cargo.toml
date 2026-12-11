@@ -17,6 +17,7 @@ test = false
 doc = false
 
 [dependencies]
+fvoci-confine.workspace = true
 pdf_oxide.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }

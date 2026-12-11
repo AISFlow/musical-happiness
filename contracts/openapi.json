@@ -5627,6 +5627,10 @@
             "$ref": "#/components/schemas/MigrationFormat",
             "description": "Explicit format to commit as; when omitted, auto-detected via the format sniffer."
           },
+          "keepScheduling": {
+            "description": "For an Anki deck: whether each card keeps where Anki's reviews left it (its\ninterval, reviews, lapses and ease become its FSRS stability, difficulty and due\ndate), or starts new. Kept unless `false`.",
+            "type": "boolean"
+          },
           "skipDuplicates": {
             "description": "When `true`, skips creating containers whose `(kind, title)` already exist in the\nworkspace instead of creating a duplicate copy.",
             "type": "boolean"
@@ -5976,7 +5980,8 @@
           "trello_jira_linear",
           "confluence_office",
           "evernote_keep_day_one",
-          "spreadsheet_csv"
+          "spreadsheet_csv",
+          "academic_lms"
         ],
         "type": "string"
       },
@@ -11016,6 +11021,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "flashcards": {
+            "description": "Number of the importer's own FSRS flashcards made (an Anki deck).",
+            "minimum": 0,
+            "type": "integer"
+          },
           "journalEntries": {
             "description": "Number of journal entries created (`BlockType::JournalEntry`).",
             "minimum": 0,
@@ -11028,6 +11038,11 @@
           },
           "pages": {
             "description": "Number of wiki pages created (`BlockType::Page`).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "references": {
+            "description": "Number of the importer's library items added or brought up to date (a bibliography).",
             "minimum": 0,
             "type": "integer"
           },
@@ -11049,9 +11064,11 @@
           "courses",
           "entries",
           "files",
+          "flashcards",
           "journalEntries",
           "journals",
           "pages",
+          "references",
           "units",
           "wikis"
         ],
@@ -11546,6 +11563,10 @@
         "additionalProperties": false,
         "description": "JSON request body for `POST /w/{workspaceId}/migrations/inspect` when inspecting an\nalready-uploaded TUS `purpose=import` archive session.",
         "properties": {
+          "format": {
+            "$ref": "#/components/schemas/MigrationFormat",
+            "description": "The format to read the upload as: needed for another app's export whose file\nlooks like another's (a tracker's CSV, Apple Notes, Roam). When omitted the\nformat is sniffed; when it names a format the hub sniffs, the file must be one."
+          },
           "uploadId": {
             "description": "Completed TUS upload identifier (`purpose=import`). Left open so `/migrations/commit`\ncan commit it without re-uploading.",
             "type": "string"
@@ -13793,7 +13814,26 @@
           "obsidian",
           "trello",
           "document",
-          "spreadsheet"
+          "spreadsheet",
+          "anki",
+          "bibliography",
+          "common_cartridge",
+          "ics",
+          "todoist",
+          "ticktick",
+          "ms_todo",
+          "dayone",
+          "confluence",
+          "jira",
+          "linear",
+          "github",
+          "asana",
+          "evernote",
+          "keep",
+          "bear",
+          "apple_notes",
+          "logseq",
+          "roam"
         ],
         "type": "string"
       },
@@ -13858,7 +13898,8 @@
           "diary",
           "journal",
           "reader",
-          "catalog",
+          "library",
+          "flashcards",
           "course"
         ],
         "type": "string"
@@ -58908,7 +58949,7 @@
     },
     "/api/v1/w/{workspaceId}/library/import/bibliography": {
       "post": {
-        "description": "Parses up to 2 MiB and 1,000 entries locally in pure Rust with zero outbound network\ncalls, deduplicating per owner by DOI or citekey.",
+        "description": "Parses up to 2 MiB (16 MiB of EndNote XML, without a document type) and 1,000 entries\nlocally in pure Rust with zero outbound network calls, deduplicating per owner by DOI\nor citekey.",
         "operationId": "importBibliography",
         "parameters": [
           {
@@ -58921,7 +58962,7 @@
             }
           },
           {
-            "description": "Bibliography format: `bibtex` or `ris` (auto-detected if omitted).",
+            "description": "Bibliography format: `bibtex`, `ris`, `enw` or `endnote` (EndNote XML); auto-detected if omitted.",
             "in": "query",
             "name": "format",
             "required": false,
@@ -58971,7 +59012,7 @@
             "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
           }
         },
-        "summary": "Import a batch `.bib` (BibTeX) or `.ris` bibliography",
+        "summary": "Import a batch `.bib` (BibTeX), `.ris` or EndNote (`.enw`, XML) bibliography",
         "tags": [
           "library"
         ]

@@ -14,15 +14,15 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::authors::apply_staged_authors;
 use super::commit_files::{commit_document, commit_spreadsheet};
-use super::inspect::{
-    ZipKind, classify_zip, detect_markdown_bundle_format, lowercase_extension, read_file_header,
+use super::inspect::{convert_markdown_bundle, detect_markdown_bundle_format};
+use super::left_out::unlink_left_out;
+use super::registry::{MigrationFormat, container_route_path};
+use super::sniff::{
+    ZipKind, classify_zip, export_of_file, lowercase_extension, read_file_header,
     starts_with_json_object,
 };
-use super::left_out::unlink_left_out;
-use super::registry::{
-    CommitMigrationResponse, CreatedMigrationContainer, MigrationFormat, MigrationSummary,
-    container_route_path,
-};
+use super::wire::{CommitMigrationResponse, CreatedMigrationContainer, MigrationSummary};
+use super::{academic, exports};
 use crate::app::import::ImportOptions;
 use crate::app::import::archive::open_archive;
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
@@ -39,6 +39,7 @@ pub(super) struct CommitJob {
     pub(super) requested_format: Option<MigrationFormat>,
     pub(super) author_map: HashMap<String, String>,
     pub(super) skip_duplicates: bool,
+    pub(super) keep_scheduling: bool,
     pub(super) workspace_id: String,
     pub(super) user_id: String,
     pub(super) role: WorkspaceRole,
@@ -94,6 +95,27 @@ async fn run_commit_pipeline(
                 .ok_or_else(|| AppError::internal("migration commit slot missing"))?;
             commit_spreadsheet(app, &job, slot, &existing).await?
         }
+        MigrationFormat::Bibliography => academic::commit_bibliography(app, &job).await?,
+        MigrationFormat::Anki => academic::commit_anki(app, &job).await?,
+        MigrationFormat::CommonCartridge => {
+            academic::commit_cartridge(app, &job, &existing).await?
+        }
+        MigrationFormat::Ics
+        | MigrationFormat::Todoist
+        | MigrationFormat::Ticktick
+        | MigrationFormat::MsTodo
+        | MigrationFormat::Dayone
+        | MigrationFormat::Confluence
+        | MigrationFormat::Jira
+        | MigrationFormat::Linear
+        | MigrationFormat::Github
+        | MigrationFormat::Asana
+        | MigrationFormat::Evernote
+        | MigrationFormat::Keep
+        | MigrationFormat::Bear
+        | MigrationFormat::AppleNotes
+        | MigrationFormat::Logseq
+        | MigrationFormat::Roam => exports::commit_export(app, &job, format, &existing).await?,
     };
 
     let created_containers =
@@ -127,6 +149,12 @@ async fn sniff_commit_format(
             bundle: None,
         });
     }
+    if let Some(format) = export_of_file(ext.as_deref(), &magic) {
+        return Ok(SniffedCommit {
+            format,
+            bundle: None,
+        });
+    }
     if magic.starts_with(b"PK") {
         let zip = open_archive(path).await?;
         return match classify_zip(&zip)? {
@@ -140,6 +168,18 @@ async fn sniff_commit_format(
             }),
             ZipKind::Xlsx => Ok(SniffedCommit {
                 format: MigrationFormat::Spreadsheet,
+                bundle: None,
+            }),
+            ZipKind::Anki => Ok(SniffedCommit {
+                format: MigrationFormat::Anki,
+                bundle: None,
+            }),
+            ZipKind::CommonCartridge => Ok(SniffedCommit {
+                format: MigrationFormat::CommonCartridge,
+                bundle: None,
+            }),
+            ZipKind::Export(format) => Ok(SniffedCommit {
+                format,
                 bundle: None,
             }),
             ZipKind::ExternalBundle(nesting) => {
@@ -161,6 +201,15 @@ async fn sniff_commit_format(
     if matches!(ext.as_deref(), Some("xlsx" | "csv" | "tsv")) {
         return Ok(SniffedCommit {
             format: MigrationFormat::Spreadsheet,
+            bundle: None,
+        });
+    }
+    if academic::sniff_bibliography_file(path, ext.as_deref())
+        .await?
+        .is_some()
+    {
+        return Ok(SniffedCommit {
+            format: MigrationFormat::Bibliography,
             bundle: None,
         });
     }
@@ -264,9 +313,7 @@ async fn commit_bundle(
         Some(opened) => opened,
         None => SafeBundle::open(&job.archive_path, &app.config().tmp_dir(), limits).await?,
     };
-    let mut staged =
-        crate::app::import::notion::convert_notion_bundle(&bundle, &limits, app.limits().pages)
-            .await?;
+    let mut staged = convert_markdown_bundle(app, &bundle, &limits, format).await?;
     if format == MigrationFormat::Obsidian {
         rename_default_obsidian_wiki(&mut staged.containers, &job.upload.name);
     }
@@ -309,13 +356,13 @@ fn rename_default_obsidian_wiki(containers: &mut [StagedContainer], upload_name:
         clean_stem.as_str()
     };
     for item in containers {
-        if item.container.kind == ContainerKind::Wiki && item.container.title == "Notion Import" {
+        if item.container.kind == ContainerKind::Wiki && item.container.title == "Obsidian vault" {
             fallback.clone_into(&mut item.container.title);
         }
     }
 }
 
-fn filter_duplicate_staged(
+pub(super) fn filter_duplicate_staged(
     containers: &mut Vec<StagedContainer>,
     summary: &mut ImportSummary,
     existing: &HashSet<(ContainerKind, String)>,
