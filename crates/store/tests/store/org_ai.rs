@@ -538,3 +538,74 @@ async fn destination_change_with_stored_key_refuses_keep() {
     assert_eq!(saved.provider, fvoci_model::AiProvider::Openai);
     assert_eq!(saved.sealed_api_key, None);
 }
+
+/// A second shared organization with an administrator: its id, its store, the admin.
+async fn customer(test: &TestStore, name: &str, admin: &str) -> (String, fvoci_store::Store, String) {
+    let (org_id, _) = common::organization(&test.scoped(Tenant::Unset), name).await;
+    let store = test.for_org(&org_id).expect("the organization");
+    let admin_id = common::user(&store, admin).await;
+    store
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{admin_id}'"
+        ))
+        .await
+        .expect("make admin");
+    (org_id, store, admin_id)
+}
+
+/// Records an active written approval for `org_id` as `operator_id`.
+async fn approve(test: &TestStore, operator_id: &str, org_id: &str) {
+    let outcome = test
+        .put_opencode_approval(
+            org_id,
+            &fvoci_model::ai::ValidatedOpencodeApproval {
+                reference: "OpenCode Letter #7".to_owned(),
+                approved_on: "2026-01-01".to_owned(),
+                expires_on: Some("2099-12-31".to_owned()),
+                reason: "signed letter received".to_owned(),
+            },
+            Some(operator_id),
+            &opencode_audit(operator_id, org_id, "set_opencode_approval"),
+        )
+        .await
+        .expect("approved");
+    assert!(matches!(
+        outcome,
+        fvoci_store::OpencodeApprovalOutcome::Updated(ref view) if view.allowed
+    ));
+}
+
+#[tokio::test]
+async fn erasing_an_approved_organization_erases_its_approval() {
+    let test = common::setup().await;
+    let operator_id = member(&test, "op_admin", OrgRole::Admin).await;
+    let (approved_id, approved, approved_admin) = customer(&test, "Approved Co", "ap_admin").await;
+    let (rival_id, rival, _) = customer(&test, "Rival Co", "rival_admin").await;
+    approve(&test, &operator_id, &approved_id).await;
+    approve(&test, &operator_id, &rival_id).await;
+
+    assert!(
+        rival
+            .execute_unchecked("DELETE FROM org_opencode_approvals")
+            .await
+            .is_err(),
+        "a tenant removes no approval of a live organization"
+    );
+    let erased = approved
+        .delete_organization_immediately(&approved_admin, test.now_millis())
+        .await
+        .expect("a statutory erasure is not rolled back by the approval");
+    assert!(matches!(erased, fvoci_store::OrgErasureOutcome::Erased(_)));
+    assert!(
+        test.operator_opencode_approval(&approved_id)
+            .await
+            .expect("read")
+            .is_none()
+    );
+    let kept = test
+        .operator_opencode_approval(&rival_id)
+        .await
+        .expect("read")
+        .expect("the rival is there");
+    assert!(kept.allowed && kept.approval.is_some(), "{kept:?}");
+}

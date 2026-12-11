@@ -2273,6 +2273,10 @@ CREATE FUNCTION org_opencode_approvals_of_operators() RETURNS trigger
     SET search_path FROM CURRENT
     AS $$
 BEGIN
+    -- The organization is being erased: its approval goes with it, whoever erases it.
+    IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM organizations WHERE id = OLD.org_id) THEN
+        RETURN OLD;
+    END IF;
     IF (SELECT current_setting('fvoci.system', true)) = 'on' THEN
         IF TG_OP = 'DELETE' THEN
             RETURN OLD;
