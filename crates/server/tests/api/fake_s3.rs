@@ -65,6 +65,8 @@ struct Inner {
     completed_etags: Mutex<HashMap<String, String>>,
     /// How many `PUT`s of an object are still to be taken and answered with a fault.
     put_answers_to_lose: AtomicUsize,
+    /// Whether a `PUT` whose answer is lost is followed by refusals of every request.
+    refusing_after_a_loss: AtomicBool,
     /// How many listings of open uploads were answered: each names them anew.
     listings: AtomicUsize,
     uploads: Mutex<HashMap<String, PendingUpload>>,
@@ -86,6 +88,16 @@ struct Inner {
     multipart_completes: AtomicUsize,
     multipart_aborts: AtomicUsize,
     list_multiparts: AtomicUsize,
+}
+
+/// How a `PUT` of an object fails ([`FakeS3::fail_a_put`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FailedPut {
+    /// Refused: no object is there.
+    Refused,
+    /// Taken, and answered with a fault (502): the object is there, and whoever sends
+    /// the `PUT` again is not told so.
+    Taken,
 }
 
 /// Running in-process path-style S3 server on `127.0.0.1:<ephemeral>`.
@@ -214,6 +226,9 @@ impl FakeS3 {
     /// held are answered.
     pub(crate) fn recover_requests(&self) {
         self.inner.failing.store(false, Ordering::SeqCst);
+        self.inner
+            .refusing_after_a_loss
+            .store(false, Ordering::SeqCst);
         self.inner.stalled.store(false, Ordering::SeqCst);
         self.inner.holding.store(false, Ordering::SeqCst);
     }
@@ -237,6 +252,21 @@ impl FakeS3 {
         self.inner
             .put_answers_to_lose
             .store(count, Ordering::SeqCst);
+    }
+
+    /// Refuses every request from the next `PUT` of an object on, as
+    /// [`Self::fail_requests`] does, until [`Self::recover_requests`]; that `PUT` is
+    /// refused too, or taken first, as `put` says.
+    pub(crate) fn fail_a_put(&self, put: FailedPut) {
+        match put {
+            FailedPut::Refused => self.fail_requests(),
+            FailedPut::Taken => {
+                self.inner
+                    .refusing_after_a_loss
+                    .store(true, Ordering::SeqCst);
+                self.lose_put_answers(1);
+            }
+        }
     }
 
     /// Whether the bucket holds an object at `key` (after the bucket).
@@ -653,6 +683,8 @@ fn handle_put(
             })
             .is_ok()
     {
+        let refusing = inner.refusing_after_a_loss.load(Ordering::SeqCst);
+        inner.failing.fetch_or(refusing, Ordering::SeqCst);
         return StatusCode::BAD_GATEWAY.into_response();
     }
     let etag = HeaderValue::from_str(&format!("\"{}\"", md5_hex(body))).expect("an ETag");
@@ -788,4 +820,42 @@ fn handle_delete(inner: &Inner, key: &str, query: &HashMap<String, String>) -> R
         .expect("etags lock")
         .remove(key);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Sends `body` to the bucket on the `PUT` the server signed, as a browser would.
+pub(crate) async fn send(opened: &serde_json::Value, body: &'static [u8]) -> StatusCode {
+    put_signed(&opened["put"], body.to_vec()).await.0
+}
+
+/// Sends `body` on `signed`, a request the server signed (its URL and headers), and
+/// returns the bucket's status and the `ETag` it answered.
+pub(crate) async fn put_signed(signed: &serde_json::Value, body: Vec<u8>) -> (StatusCode, String) {
+    let mut request = reqwest::Client::new()
+        .put(signed["url"].as_str().expect("a URL"))
+        .body(body);
+    for (name, value) in signed["headers"].as_object().expect("headers") {
+        request = request.header(name, value.as_str().expect("a value"));
+    }
+    // An error of the request's says its URL, which is a secret while it lasts.
+    let answer = request.send().await.map_err(reqwest::Error::without_url);
+    let answer = answer.expect("the bucket answers");
+    let etag = answer
+        .headers()
+        .get("etag")
+        .and_then(|etag| etag.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    (answer.status(), etag)
+}
+
+/// The bucket's key of the object an opened upload's `PUT` sends.
+pub(crate) fn key_of(opened: &serde_json::Value) -> String {
+    key_of_url(opened["put"]["url"].as_str().expect("a URL"))
+}
+
+/// The bucket's key of the object a signed `url` writes.
+pub(crate) fn key_of_url(url: &str) -> String {
+    let path = url.split('?').next().expect("a path");
+    let after_bucket = path.splitn(5, '/').nth(4).expect("a key after the bucket");
+    after_bucket.to_owned()
 }

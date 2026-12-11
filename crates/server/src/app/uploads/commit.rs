@@ -16,7 +16,7 @@ use crate::app::blob_sink::finish_blob_outcome;
 use crate::app::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
 };
-use crate::app::loose_objects::Written;
+use crate::app::loose_objects::{WRITE_SETTLE_MILLIS, Written};
 use crate::app::upload_limits::{remove_local_file, serialize_sha256};
 use crate::app::uploads::extraction_without_capture;
 use crate::auth::now_millis;
@@ -276,6 +276,26 @@ impl TusStreamState<'_> {
         extract_captured_upload(self.app, spill.into_captured().await).await
     }
 
+    /// Marks the upload's place as being written, for the write that completes it. A
+    /// write of an earlier request that failed left the place marked for removal an
+    /// hour on, for what the storage may have taken with its answer lost. The place is
+    /// this upload's alone, and its row keeps the housekeeping from the object, so that
+    /// mark is taken off first and the write is sent again: what the earlier one left
+    /// is then the write done, if it is what is sent
+    /// ([`crate::storage::FileBackend::put_bytes`]). Should the new mark fail, what was
+    /// left is unmarked: the comparison of the storage with the records takes it once
+    /// the upload is gone.
+    pub(super) async fn mark_place(&self) -> Result<(), AppError> {
+        let (store, now) = (self.app.store(), now_millis());
+        let left_by = now.saturating_add(WRITE_SETTLE_MILLIS);
+        store
+            .forget_doomed_object(&self.upload.path, left_by)
+            .await?;
+        let doom_at = now.saturating_add(self.app.config().uploads.expiration_millis());
+        store.mark_writing(&self.upload.path, doom_at).await?;
+        Ok(())
+    }
+
     async fn finalize_short_blob(
         &mut self,
         blob_id: &str,
@@ -292,11 +312,7 @@ impl TusStreamState<'_> {
             self.buffer.clear();
             return Ok(existing);
         }
-        let doom_at = now_millis().saturating_add(self.app.config().uploads.expiration_millis());
-        self.app
-            .store()
-            .mark_writing(&self.upload.path, doom_at)
-            .await?;
+        self.mark_place().await?;
         let payload = Bytes::from(std::mem::take(&mut self.buffer));
         if let Err(error) = self.app.files().put_bytes(&self.upload.path, payload).await {
             self.app
@@ -356,11 +372,7 @@ impl TusStreamState<'_> {
                 size,
             });
         }
-        let doom_at = now_millis().saturating_add(self.app.config().uploads.expiration_millis());
-        self.app
-            .store()
-            .mark_writing(&self.upload.path, doom_at)
-            .await?;
+        self.mark_place().await?;
         let etags: Vec<String> = self.part_etags.iter().map(|p| p.etag.clone()).collect();
         let sizes: Vec<u64> = self.part_etags.iter().map(|p| p.size).collect();
         if let Err(error) = s3
@@ -429,11 +441,7 @@ impl TusStreamState<'_> {
         {
             return Ok(existing);
         }
-        let doom_at = now_millis().saturating_add(self.app.config().uploads.expiration_millis());
-        self.app
-            .store()
-            .mark_writing(&self.upload.path, doom_at)
-            .await?;
+        self.mark_place().await?;
         let mut reader = File::open(self.app.tus_local_path(&self.upload.id))
             .await
             .map_err(|e| AppError::internal(format_args!("tus local open: {e}")))?;

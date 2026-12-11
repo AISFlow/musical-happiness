@@ -23,9 +23,10 @@ use tokio::task::JoinHandle;
 use crate::common::{
     ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
 };
-use crate::fake_s3::FakeS3;
-use crate::loose_objects::remove_doomed;
-use crate::uploads::tus_upload_file;
+use crate::dav_client::{dav_send, issue_dav_token};
+use crate::fake_s3::{FailedPut, FakeS3, key_of, key_of_url, put_signed, send};
+use crate::loose_objects::{all_listed, remove_doomed};
+use crate::uploads::{tus_checksum, tus_create_file, tus_metadata, tus_patch, tus_upload_file};
 
 /// Two hours, in milliseconds: past an upload's hour, its commit's window and what is
 /// kept for a `PUT` that lands late.
@@ -67,32 +68,6 @@ async fn commit(client: &Client, upload_id: &str) -> ApiResponse {
             &json!({"etags": []}),
         )
         .await
-}
-
-/// Sends `body` to the bucket on the `PUT` the server signed, as a browser would.
-async fn send(opened: &Value, body: &'static [u8]) -> StatusCode {
-    put_signed(&opened["put"], body.to_vec()).await.0
-}
-
-/// Sends `body` on `signed`, a request the server signed (its URL and headers), and
-/// returns the bucket's status and the `ETag` it answered.
-async fn put_signed(signed: &Value, body: Vec<u8>) -> (StatusCode, String) {
-    let mut request = reqwest::Client::new()
-        .put(signed["url"].as_str().expect("a URL"))
-        .body(body);
-    for (name, value) in signed["headers"].as_object().expect("headers") {
-        request = request.header(name, value.as_str().expect("a value"));
-    }
-    // An error of the request's says its URL, which is a secret while it lasts.
-    let answer = request.send().await.map_err(reqwest::Error::without_url);
-    let answer = answer.expect("the bucket answers");
-    let etag = answer
-        .headers()
-        .get("etag")
-        .and_then(|etag| etag.to_str().ok())
-        .unwrap_or_default()
-        .to_owned();
-    (answer.status(), etag)
 }
 
 /// An upload of two parts whose parts the bucket holds.
@@ -388,18 +363,6 @@ async fn signed_upload_sweep_removes_what_was_never_committed_and_keeps_what_was
         .await
         .check_status(StatusCode::NOT_FOUND);
     ts.teardown().await;
-}
-
-/// The bucket's key of the object an opened upload's `PUT` sends.
-fn key_of(opened: &Value) -> String {
-    key_of_url(opened["put"]["url"].as_str().expect("a URL"))
-}
-
-/// The bucket's key of the object a signed `url` writes.
-fn key_of_url(url: &str) -> String {
-    let path = url.split('?').next().expect("a path");
-    let after_bucket = path.splitn(5, '/').nth(4).expect("a key after the bucket");
-    after_bucket.to_owned()
 }
 
 /// Completes the parts of `sent` in the store and lets the upload go, as a commit does
@@ -803,22 +766,68 @@ async fn signed_upload_sweep_takes_ten_batches_at_once_and_moves_on_what_fails()
 #[tokio::test]
 async fn tus_last_patch_completes_when_the_answer_to_its_put_was_lost() {
     let (s3, ts, board) = signed_server(|_| {}).await;
-    let puts = s3.counts().puts;
+    let (puts, ws, body) = (s3.counts().puts, TEST_WORKSPACE_ID, b"the answer was lost");
     s3.lose_put_answers(1);
-    let (file_id, _) = tus_upload_file(
-        &ts.client,
-        TEST_WORKSPACE_ID,
-        &board,
-        "lost.txt",
-        b"the answer was lost",
-    )
-    .await;
+    let (file_id, _) = tus_upload_file(&ts.client, ws, &board, "lost.txt", body).await;
     assert_eq!(s3.counts().puts, puts + 2, "sent, and sent again");
     remove_doomed(&ts, now_millis() + TWO_HOURS).await;
-    assert_eq!(
-        file_bytes(&ts, &board, &file_id).await,
-        b"the answer was lost"
-    );
+    assert_eq!(file_bytes(&ts, &board, &file_id).await, body);
+    ts.teardown().await;
+}
+
+/// The bucket refused the object of a TUS upload's last `PATCH`, or took it and gave no
+/// answer: the write failed, and its place is marked for an hour, for what may land
+/// yet. The `PATCH` sent again takes that mark over and completes, by the object the
+/// first one made where there is one. The housekeeping, whether it runs between the two
+/// or after them, removes nothing of the file. So it is for the upload a WebDAV client
+/// sends by TUS, which another path completes.
+#[tokio::test]
+async fn tus_last_patch_sent_again_completes_over_the_mark_of_its_failed_write() {
+    let (s3, ts, board) = signed_server(|_| {}).await;
+    let (ws, refused, taken) = (TEST_WORKSPACE_ID, FailedPut::Refused, FailedPut::Taken);
+    for (put, swept_between) in [(refused, false), (taken, false), (taken, true)] {
+        let name = format!("{put:?}-{swept_between}.txt");
+        let body = format!("{name} was sent twice").into_bytes();
+        let created = tus_create_file(&ts.client, ws, &board, &name, body.len()).await;
+        let (id, sum) = (created.header("fvoci-upload-id"), tus_checksum(&body));
+        let patch = async || tus_patch(&ts.client, ws, &id, 0, &body, Some(&sum)).await;
+        s3.fail_a_put(put);
+        assert!(patch().await.status.is_server_error(), "{name}");
+        s3.recover_requests();
+        assert_eq!(all_listed(&ts).await.len(), 1, "{name}: marked");
+        if swept_between {
+            remove_doomed(&ts, now_millis() + TWO_HOURS).await;
+        }
+        let done = patch().await;
+        assert_eq!(done.status, StatusCode::NO_CONTENT, "{name}");
+        assert!(all_listed(&ts).await.is_empty(), "{name}: recorded");
+        remove_doomed(&ts, now_millis() + TWO_HOURS).await;
+        let file_id = done.header("fvoci-file-id");
+        assert_eq!(file_bytes(&ts, &board, &file_id).await, body, "{name}");
+    }
+
+    let issued = issue_dav_token(&ts.client, json!({"name": "a client"})).await;
+    let (at, auth) = (ts.base_url.as_str(), Some(issued.token.as_str()));
+    let dav = async |method, path: &str, headers: &[(&str, &str)], body: &[u8]| {
+        dav_send(at, method, path, auth, headers, body.to_vec()).await
+    };
+    let body = b"sent twice by WebDAV";
+    let meta = tus_metadata(&[("filename", "twice.txt")]);
+    let tus = ("tus-resumable", "1.0.0");
+    let opening = [tus, ("upload-length", "20"), ("upload-metadata", &*meta)];
+    let created = dav("POST", "/dav/personal/", &opening, b"").await;
+    let place = created.header("location").expect("a place")[at.len()..].to_owned();
+    let kind = ("content-type", "application/offset+octet-stream");
+    let sending = [tus, kind, ("upload-offset", "0")];
+    s3.fail_a_put(taken);
+    let failed = dav("PATCH", &place, &sending, body).await;
+    assert!(failed.status.is_server_error(), "{}", failed.status);
+    s3.recover_requests();
+    let done = dav("PATCH", &place, &sending, body).await;
+    assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.text());
+    remove_doomed(&ts, now_millis() + TWO_HOURS).await;
+    let read = dav("GET", "/dav/personal/twice.txt", &[], b"").await;
+    assert_eq!(read.body, body);
     ts.teardown().await;
 }
 
