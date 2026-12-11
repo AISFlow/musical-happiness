@@ -193,8 +193,9 @@ fn moves_with_file(
     new_file.is_none() && before.is_some_and(|e| e.dav_node_id.is_some() && e.visibility != *target)
 }
 
-/// The item of `meta` written over `found`: what `meta` lacks is kept from the item, and
-/// its place too if it [`moves_with_file`].
+/// The item of `meta` written over `found`: what `meta` lacks is kept from the item, its
+/// citekey always (the one its citations name; `meta`'s is offered only to an item that
+/// has none), and its place too if it [`moves_with_file`].
 fn remote_item(
     owner_id: &str,
     found: &RemotePaperMatch,
@@ -221,7 +222,7 @@ fn remote_item(
         year: meta.year.or(prev.and_then(|p| p.year)),
         doi: meta.doi.or_else(|| prev.and_then(|p| p.doi.clone())),
         venue: meta.venue.or_else(|| prev.and_then(|p| p.venue.clone())),
-        citekey: Some(meta.citekey),
+        citekey: prev.and_then(|p| p.citekey.clone()).or(Some(meta.citekey)),
         dav_node_id: pdf_node.or_else(|| prev.and_then(|p| p.dav_node_id.clone())),
     }
 }

@@ -98,8 +98,10 @@ async fn snapshot_without_people(opened: &OpenedSite) -> Result<SourceSnapshot, 
     app.write_container_bodies(id).await?;
     let mut container = app.container(id).await?;
     container.hide_people();
-    // The site shows neither the container's own description nor its properties (it has
-    // a description of its own): the copy hands out none of them.
+    // The site shows neither the container's own description nor its free-form
+    // properties (it has a description of its own): the copy hands out neither. The
+    // other settings of the container that the site does not show, as which property is
+    // the due date, go with the copy: they name no one and say nothing of the source.
     container.description.clear();
     container.show_description = false;
     container.properties.clear();

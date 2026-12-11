@@ -597,6 +597,44 @@ async fn an_ask_given_up_keeps_its_turn_spent() {
     fake.stop();
 }
 
+/// A question whose reader goes away while its sources are read ends there: the
+/// provider is never asked, and the question's turn of the hour stays spent. A reading
+/// that went on would be refused for want of a turn at the search's time, and a reading
+/// refused so gives its turn of the hour back.
+#[tokio::test]
+async fn an_ask_given_up_while_its_sources_are_read_asks_no_provider() {
+    let fake = FakeAnthropic::start().await;
+    let settings = AiSettings {
+        ai_requests_per_user_hour: 1,
+        ask_deadline: Duration::from_secs(60),
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let _ = create_card(admin, ROOT_WS, "open", "보드", "회의", "화요일 회의 안건").await;
+
+    let held = ts.app.hold_searches_of_the_database().await;
+    let question = json!({"question": "화요일 회의"});
+    let asked = tokio::time::timeout(Duration::from_millis(500), ask(admin, ROOT_WS, &question));
+    assert!(
+        asked.await.is_err(),
+        "no source is read while every search of the database is held"
+    );
+    // Past the search's time (three seconds), then free again.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    drop(held);
+    assert_eq!(fake.count(), 0, "the provider was not asked");
+
+    let again = ask(admin, ROOT_WS, &question).await;
+    again.check_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(again.error_reason(), "ai_rate_limited");
+    assert_eq!(fake.count(), 0, "nor asked again");
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
 /// Adversarial PG18 Diary Zero-Egress Proof:
 /// A Diary entry holding a unique canary token is NEVER retrieved by SQL, NEVER accepted
 /// in `scopeContainerIds`, and NEVER transmitted to the AI provider (even if personal-space

@@ -6,6 +6,17 @@ use super::super::html_parts::{
 };
 use super::{Kind, MOST_LISTS, Writer};
 
+/// How the items of a list are marked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Marks {
+    /// Evernote's checkboxes, each ticked as its item's `--en-checked` says.
+    Tasks,
+    /// Bullets.
+    Bullets,
+    /// Numbers, from this one (`<ol start>`, which may be 0).
+    Numbers(u32),
+}
+
 impl Writer<'_, '_> {
     pub(super) fn list(&mut self, node: usize, chunks: &mut Vec<Chunk>) {
         let ordered = self.page.tag(node) == "ol";
@@ -19,26 +30,24 @@ impl Writer<'_, '_> {
             .and_then(|start| start.trim().parse::<u32>().ok())
             .unwrap_or(1);
         let items: Vec<usize> = self.page.item(node).children.clone();
-        let marker = match (ordered, todo) {
-            (_, true) => None,
-            (true, false) => Some(start),
-            (false, false) => Some(0),
+        let marks = match (ordered, todo) {
+            (_, true) => Marks::Tasks,
+            (true, false) => Marks::Numbers(start),
+            (false, false) => Marks::Bullets,
         };
-        self.list_items(&items, marker, chunks);
+        self.list_items(&items, marks, chunks);
     }
 
-    /// The items of a list: numbered from `marker` when it is above 0, bulleted at 0, and
-    /// checkboxes as each item's `--en-checked` says when it is `None`.
-    pub(super) fn list_items(
-        &mut self,
-        items: &[usize],
-        marker: Option<u32>,
-        chunks: &mut Vec<Chunk>,
-    ) {
+    /// The items of a list, marked as `marks` says.
+    pub(super) fn list_items(&mut self, items: &[usize], marks: Marks, chunks: &mut Vec<Chunk>) {
         let flat = self.lists >= MOST_LISTS;
         self.lists += 1;
         let mut written = Vec::new();
-        let mut number = marker.unwrap_or(0);
+        let mut number = if let Marks::Numbers(first) = marks {
+            first
+        } else {
+            0
+        };
         let mut pad = 0;
         for &item in items {
             if matches!(self.page.item(item).kind, Kind::Text(ref text) if text.trim().is_empty()) {
@@ -66,12 +75,12 @@ impl Writer<'_, '_> {
                 continue;
             }
             let style = self.page.attr(item, "style").unwrap_or_default();
-            let mark = match marker {
-                None if has_style(style, "en-checked:true") => "- [x] ".to_owned(),
-                None => "- [ ] ".to_owned(),
+            let mark = match marks {
+                Marks::Tasks if has_style(style, "en-checked:true") => "- [x] ".to_owned(),
+                Marks::Tasks => "- [ ] ".to_owned(),
                 // Bulleted otherwise than tasks, so that a list of tasks beside stays one.
-                Some(0) => "* ".to_owned(),
-                Some(_) => {
+                Marks::Bullets => "* ".to_owned(),
+                Marks::Numbers(_) => {
                     let mark = format!("{number}. ");
                     number = number.saturating_add(1);
                     mark

@@ -114,12 +114,14 @@ export interface Diaries {
    * body is stored inside one transaction. Weather and place longer than
    * `NOTE_MAX_CHARS` are 400.
    * `keepalive`: sent as the page goes, and still sent once it has gone.
+   * `account`: sent again by the entry, which kept it when the server did not read
+   * it, as the account it was written under; refused under another.
    */
   patchEntry(
     diaryId: string,
     entryId: string,
     patch: EntryPatch,
-    options?: { keepalive?: boolean },
+    options?: { keepalive?: boolean; account?: string },
   ): Promise<DiaryEntryDetail>;
   /**
    * Removes the entry so its day takes a new one: completely empty entries

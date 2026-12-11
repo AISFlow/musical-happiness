@@ -25,6 +25,7 @@ import CanvasFiles from '$lib/features/canvas/CanvasFiles.svelte';
 import NoteQueryBlock from '$lib/features/card/knowledge/NoteQueryBlock.svelte';
 import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
 import UnlinkedMentions from '$lib/features/card/knowledge/UnlinkedMentions.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import {
   noteQueryHost,
   parseNoteQuery,
@@ -37,6 +38,7 @@ import type {
   StubPageMade,
   UnlinkedMention,
 } from '$lib/state/knowledge-types.ts';
+import { BackendError } from '$lib/state/problems.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
@@ -352,6 +354,40 @@ describe('knowledge components and stub handlers', () => {
       tags: ['person'],
       properties: [],
     });
+  });
+
+  it('PagePropertiesBar keeps a large save the server did not read, and says so plainly', async () => {
+    const putProperties = vi.fn(() =>
+      Promise.reject(
+        new BackendError(429, {
+          reason: 'large_bodies_busy',
+          detail: 'Other large bodies hold every permit of the server.',
+        }),
+      ),
+    );
+    const workspace = fakeWorkspace({
+      properties: vi.fn(() =>
+        Promise.resolve({ aliases: ['긴 별칭'], tags: ['person'], properties: [] }),
+      ),
+      putProperties,
+    });
+    render(PagePropertiesBar, {
+      props: { workspace, wikiId: 'wiki-1', pageId: 'page-1', canEdit: true },
+    });
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: /edit properties/i })).toBeTruthy();
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /edit properties/i }));
+    const names = screen.getByTestId('page-aliases-input');
+    const form = names.closest('form');
+    if (!form) throw new Error('missing properties form');
+    await fireEvent.submit(form);
+
+    await vi.waitFor(() => {
+      expect(screen.getByText(m.app_problem_large_bodies_busy())).toBeTruthy();
+    });
+    expect(screen.queryByText(/permit|server/i)).toBeNull();
+    expect(screen.getByTestId<HTMLTextAreaElement>('page-aliases-input').value).toBe('긴 별칭');
   });
 
   it('NoteQueryBlock shows property:<key> in the Sort select and allows switching back', async () => {

@@ -137,6 +137,23 @@ pub struct RekeyedItem {
     pub to: String,
 }
 
+/// An item no key could be settled for: every candidate of the key it wanted (that key,
+/// then `-b` to `-zz`) is taken among the keys its owner may not share. It keeps the key
+/// it had, if it had one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsettledItem {
+    /// Zotero library identifier (`users/<id>` or `groups/<id>`).
+    pub library_id: String,
+    /// 8-character Zotero item key.
+    pub item_key: String,
+    /// The key it wanted: the one it brought, or one made of its metadata.
+    pub wanted: String,
+    /// The key it keeps; absent for an item that has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
+}
+
 /// Character offset range inside a snippet string (`0..snippet.chars().count()`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]

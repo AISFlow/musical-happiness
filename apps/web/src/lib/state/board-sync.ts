@@ -135,7 +135,13 @@ export async function refreshBoard(internals: BoardSyncInternals): Promise<void>
     store.views = reread(store.views, views, viewsBefore, (view) => viewWrites.receive(view));
     const shown = store.cards;
     const read = cards.map((card) => lastComments.settle(card, heard));
-    store.cards = reread(shown, read, cardsBefore, (card) => cardWrites.receive(card));
+    // Each card read with what it keeps unsaved over it, as every version shown is.
+    store.cards = reread(
+      shown,
+      read.map((card) => cardWrites.over(card)),
+      cardsBefore,
+      (card) => cardWrites.receive(card),
+    );
     if (membersTold === people.told) {
       store.members = members;
       void store.workspace.learnUsers(members.map(memberId), { members: true });
@@ -157,14 +163,24 @@ export async function refreshBoard(internals: BoardSyncInternals): Promise<void>
   }
 }
 
+/**
+ * Where a card's version from the backend goes: shown now or held while a write of it
+ * is under way (`receive`), and shown with what the card keeps unsaved over it (`over`).
+ */
+interface CardsReceived {
+  receive(card: CardSummary): boolean;
+  over(card: CardSummary): CardSummary;
+}
+
 export function receiveBoardCard(
   store: BoardStore,
   lastComments: ReturnType<typeof lastCommentsOf>,
-  cardWrites: { receive(card: CardSummary): boolean },
+  cardWrites: CardsReceived,
   incoming: CardSummary,
 ): void {
-  const card = lastComments.merge(incoming, store.card(incoming.id));
-  if (!cardWrites.receive(card)) return;
+  const merged = lastComments.merge(incoming, store.card(incoming.id));
+  if (!cardWrites.receive(merged)) return;
+  const card = cardWrites.over(merged);
   void store.workspace.learnUsers(authorIds([card]));
   store.cards = take(store.cards, card);
   store.openCard?.cardChanged(card);
@@ -178,7 +194,7 @@ export function receiveBoardCard(
 export function receiveBoardCards(
   store: BoardStore,
   lastComments: ReturnType<typeof lastCommentsOf>,
-  cardWrites: { receive(card: CardSummary): boolean },
+  cardWrites: CardsReceived,
   incoming: readonly CardSummary[],
 ): void {
   const next = [...store.cards];
@@ -187,8 +203,9 @@ export function receiveBoardCards(
   for (const one of incoming) {
     const index = at.get(one.id);
     const existing = index === undefined ? undefined : next[index];
-    const card = lastComments.merge(one, existing);
-    if (!cardWrites.receive(card)) continue;
+    const merged = lastComments.merge(one, existing);
+    if (!cardWrites.receive(merged)) continue;
+    const card = cardWrites.over(merged);
     if (existing && existing.updatedAt > card.updatedAt) continue;
     if (index === undefined) {
       at.set(card.id, next.length);

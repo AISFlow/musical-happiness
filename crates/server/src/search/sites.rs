@@ -5,9 +5,11 @@
 //! container, and it holds a connection of the pool until it ends or its time runs out.
 //! The pool serves every organization, so the searches of all sites together run
 //! [`SITE_SEARCHES_AT_ONCE`] at a time; a search that gets no turn before its time is
-//! up is not asked at all. They take no turn of the members' searches of the database
-//! ([`super::DATABASE_SEARCHES_AT_ONCE`]), which readers without an account must not
-//! starve. A client address (an IPv4 address, or the /64 of an IPv6 address, as the
+//! up is not asked at all. Each takes one of the turns of the searches of the database
+//! ([`super::DATABASE_SEARCHES_AT_ONCE`]) too, by the search's time, as a member's does:
+//! the pool holds no more searches than those turns, and readers without an account
+//! hold no more than their own turns of them, so they never starve the members. A
+//! client address (an IPv4 address, or the /64 of an IPv6 address, as the
 //! login limiter counts them) searches at the rate a user does
 //! (`search_requests_per_second`).
 

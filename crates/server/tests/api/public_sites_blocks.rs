@@ -338,8 +338,8 @@ async fn a_copy_of_a_site_takes_no_synced_block_nor_a_button_that_acts_elsewhere
     th.teardown().await;
 }
 
-/// A copy of a site takes none of its container's own description, which the site
-/// never shows: a board's or a wiki's description is for its members.
+/// A copy of a site takes neither its container's own description nor its free-form
+/// properties, which the site never shows: they are for its members.
 #[tokio::test]
 async fn a_copy_of_a_site_takes_none_of_its_containers_own_description() {
     let th = Setup::local_mode()
@@ -350,11 +350,18 @@ async fn a_copy_of_a_site_takes_none_of_its_containers_own_description() {
         .await;
     let owner = &th.client;
     let mine = made(owner, TEST_WS, "private", "Described guide").await;
-    let said = json!({"description": "INTERNAL-PRICING of client X", "showDescription": true});
-    owner
+    let said = json!({"description": "INTERNAL-PRICING of client X", "showDescription": true,
+        "updatedProperties": {"margin": "INTERNAL-MARGIN of client X"}});
+    let patched = owner
         .patch(&format!("{TEST_WS}/containers/{}", mine.wiki), &said)
-        .await
-        .check_ok();
+        .await;
+    patched.check_ok();
+    assert_eq!(
+        patched.value()["properties"]["margin"],
+        "INTERNAL-MARGIN of client X",
+        "the wiki keeps the property: {}",
+        patched.text()
+    );
     owner
         .put(
             &format!("{TEST_WS}/containers/{}/public-site", mine.wiki),
@@ -379,10 +386,9 @@ async fn a_copy_of_a_site_takes_none_of_its_containers_own_description() {
     let copy = &copied.value()["container"];
     assert_eq!(copy["description"], "", "{copy}");
     assert_eq!(copy["showDescription"], false, "{copy}");
-    assert!(
-        !copied.text().contains("INTERNAL-PRICING"),
-        "{}",
-        copied.text()
-    );
+    assert_eq!(copy["properties"], json!({}), "{copy}");
+    for internal in ["INTERNAL-PRICING", "INTERNAL-MARGIN"] {
+        assert!(!copied.text().contains(internal), "{}", copied.text());
+    }
     th.teardown().await;
 }

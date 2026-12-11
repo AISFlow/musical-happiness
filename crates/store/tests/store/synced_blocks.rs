@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::common;
 
-fn doc_body(text: &str) -> Body {
+pub(crate) fn doc_body(text: &str) -> Body {
     Body::from_stored(serde_json::json!({
         "type": "doc",
         "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
@@ -24,7 +24,7 @@ fn doc_body(text: &str) -> Body {
 }
 
 /// A body that embeds the synced block `id` below a line of text.
-fn embedding(id: &str) -> Body {
+pub(crate) fn embedding(id: &str) -> Body {
     Body::from_stored(serde_json::json!({
         "type": "doc",
         "content": [
@@ -44,7 +44,7 @@ fn is_restrict_violation(err: &StoreError) -> bool {
     }
 }
 
-async fn make_container_and_block(
+pub(crate) async fn make_container_and_block(
     store: &Store,
     workspace_id: &str,
     kind: ContainerKind,
@@ -75,7 +75,7 @@ async fn make_container_and_block(
 }
 
 /// Makes a synced block owned by `source` with `body`, which must be made.
-async fn make_synced(
+pub(crate) async fn make_synced(
     store: &Store,
     source: &Container,
     body: Option<&Body>,
@@ -99,7 +99,7 @@ async fn make_synced(
 }
 
 /// Gives the block `block_id` the body `body`.
-async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
+pub(crate) async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
     let patch = BlockPatch {
         body: BodyChange::Set(body),
         ..BlockPatch::default()
@@ -111,7 +111,11 @@ async fn write_body(store: &Store, block_id: &str, body: Body, user_id: &str) {
 }
 
 /// The blocks, sorted, that the store says embed `synced_block_id`.
-async fn embedders(store: &Store, workspace_id: &str, synced_block_id: &str) -> Vec<String> {
+pub(crate) async fn embedders(
+    store: &Store,
+    workspace_id: &str,
+    synced_block_id: &str,
+) -> Vec<String> {
     let mut ids: Vec<String> = store
         .get_synced_block(workspace_id, synced_block_id)
         .await
@@ -517,6 +521,45 @@ async fn a_host_in_the_trash_keeps_its_synced_block_through_a_restore_of_its_sou
         embedders(&test, &ws, &synced).await,
         sorted(&[&page.id]),
         "the page in the trash kept it: it embeds it again"
+    );
+}
+
+#[tokio::test]
+async fn a_body_that_came_to_embed_a_synced_block_while_its_source_was_in_the_trash_keeps_it() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "sync-host-later").await;
+    let ws = test.workspace_id.clone();
+    let (board, _) =
+        make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let (_, page) =
+        make_container_and_block(&test, &ws, ContainerKind::Wiki, BlockType::Page, &user_id).await;
+    let synced = make_synced(&test, &board, Some(&doc_body("Later")), &user_id)
+        .await
+        .id;
+    test.delete_container(&board.id, &user_id)
+        .await
+        .expect("source trashed");
+    write_body(&test, &page.id, embedding(&synced), &user_id).await;
+    test.undelete_container(&board.id, &user_id)
+        .await
+        .expect("source restored");
+    assert_eq!(
+        embedders(&test, &ws, &synced).await,
+        sorted(&[&page.id]),
+        "the page that came to embed it while it was away embeds it"
+    );
+    test.execute_unchecked(&format!(
+        "UPDATE synced_blocks SET updated_at = updated_at - interval '2 hours' \
+         WHERE id = '{synced}'"
+    ))
+    .await
+    .expect("aged");
+    assert_eq!(
+        test.delete_unused_synced_block(&ws, &synced)
+            .await
+            .expect("asked"),
+        None,
+        "so it is not removed as unused"
     );
 }
 

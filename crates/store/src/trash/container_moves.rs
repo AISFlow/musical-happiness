@@ -1,11 +1,13 @@
 //! Moving a board into the trash with its blocks, memberships, file records, places in
-//! the sidebar, synced blocks and card templates, and bringing it back with them.
+//! the sidebar, synced blocks, card templates, forms, site and public link, and bringing
+//! it back with them (the forms, the site and the link turned off).
 
 use fvoci_model::{
     Container, ContainerKind, ContainerMember, ContainerVisibility, FileRecord, new_id,
 };
 
 use super::block_moves::put_blocks_in_trash;
+use super::published;
 use super::stored::{KnownUsers, StoredFiles, StoredPlace};
 use super::{container_not_in_trash, from_json, take_blocks_out_of_trash};
 use crate::blocks;
@@ -15,6 +17,7 @@ use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::files;
 use crate::members;
+use crate::synced_blocks::KeptSyncedBlocks;
 
 pub(crate) async fn delete_container(
     scope: &mut Scope<'_>,
@@ -72,6 +75,7 @@ pub(crate) async fn delete_container(
     scope.execute(sql).await?;
     crate::card_numbers::keep_with_trashed(scope, container_id).await?;
     crate::board_templates::keep_with_trashed(scope, container_id).await?;
+    published::keep_with_trashed(scope, container_id).await?;
 
     crate::container_team_trash::keep(scope, container_id).await?;
 
@@ -109,11 +113,11 @@ pub(crate) async fn undelete_container(
     let deletion_id = row.id(3)?;
     let places: Vec<StoredPlace> = from_json(&row, 4, "places")?;
     let mut trip_snapshot = decode_trip_snapshot(&row, 5)?;
-    let synced_blocks =
-        crate::synced_blocks::KeptSyncedBlocks::from_stored(row.json(6, "synced_blocks")?)?;
+    // With their turns, before anything of the board is written: see `taken`.
+    let synced_blocks = KeptSyncedBlocks::taken(scope, row.json(6, "synced_blocks")?).await?;
 
     let now = scope.now_millis();
-    container.deleted_at = None;
+    let trashed_at = container.deleted_at.take();
     container.updated_at = now;
     user_id.clone_into(&mut container.modified_by);
     let mut known_users = KnownUsers::default();
@@ -129,6 +133,7 @@ pub(crate) async fn undelete_container(
     }
     crate::card_numbers::bring_back(scope, container_id).await?;
     crate::board_templates::bring_back(scope, container_id, now).await?;
+    published::bring_back(scope, container_id, now).await?;
 
     for member in &members {
         // A membership of a user whose row is gone since does not come back.
@@ -165,8 +170,10 @@ pub(crate) async fn undelete_container(
         files::save_file_record(scope, &file).await?;
     }
     take_blocks_out_of_trash(scope, &deletion_id, user_id, now, |_| {}).await?;
+    // After its cards: its forms are those of the cards sent through them again.
+    published::link_consents_again(scope, container_id).await?;
     // After its blocks: those of them that embedded its synced blocks embed them again.
-    crate::synced_blocks::bring_back(scope, &container, synced_blocks).await?;
+    crate::synced_blocks::bring_back(scope, &container, synced_blocks, trashed_at).await?;
     // The trash kept no marks: a file that no block of the board shows is counted from
     // now, as at a file's upload, and one that a block shows has none.
     let mut sql = scope.sql("UPDATE files SET unreferenced_at = NULL WHERE container_id = ");
