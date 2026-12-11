@@ -1,7 +1,7 @@
 //! Development tasks of the fvoci workspace, run as `cargo xtask <command>`.
 //!
-//! * `cargo xtask check` — formatting, lints, unit tests, documentation, names, layers,
-//!   lengths, the contract and licenses. Starts no external service.
+//! * `cargo xtask check` — formatting, lints, unit tests, documentation, names, secrets,
+//!   layers, lengths, the contract and licenses. Starts no external service.
 //! * `cargo xtask test` — every test on PostgreSQL, and the S3 storage test, in units of
 //!   which none stops the others. Prepares the containers the tests need. `--part` and
 //!   `--unit` choose fewer, `--s3` the S3 storage test alone.
@@ -63,8 +63,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Formatting, lints, unit tests, documentation, names, layers, lengths, the
-    /// contract and licenses. Starts no external service.
+    /// Formatting, lints, unit tests, documentation, names, secrets, layers, lengths,
+    /// the contract and licenses. Starts no external service.
     Check {
         /// Leaves out the dependency check (`cargo deny`), which reads the advisory
         /// database from the network.
