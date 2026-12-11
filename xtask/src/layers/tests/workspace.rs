@@ -30,7 +30,7 @@ fn planted_workspace(name: &str) -> std::path::PathBuf {
             "use fvoci_model::Board;",
         );
     }
-    for member in ["model", "analyzer", "pdf-text"] {
+    for member in ["model", "analyzer", "pdf-text", "ocr-lane"] {
         write(&root, &format!("crates/{member}/src/lib.rs"), "");
     }
     // The modules of the kernel's files and of SQLite are in the table, as a server's
@@ -95,6 +95,7 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
         ("pdf-text", "pdf_oxide.workspace = true"),
         ("anki-collection", "rusqlite.workspace = true"),
         ("confine", "seccompiler.workspace = true"),
+        ("ocr-lane", "ort.workspace = true\nimage.workspace = true"),
     ] {
         write(
             &root,

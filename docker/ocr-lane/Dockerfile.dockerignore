@@ -1,0 +1,12 @@
+# Build context filter for docker/ocr-lane/Dockerfile (context is repository root).
+*
+!Cargo.toml
+!Cargo.lock
+!clippy.toml
+!crates/
+!xtask/
+
+**/target
+**/.env
+**/.env.*
+**/*.log

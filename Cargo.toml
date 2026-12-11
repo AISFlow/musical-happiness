@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "crates/analyzer", "crates/pdf-text", "crates/confine", "crates/anki-collection", "xtask"]
+members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "crates/analyzer", "crates/pdf-text", "crates/confine", "crates/anki-collection", "crates/ocr-lane", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -65,6 +65,13 @@ html5ever = "0.40"
 # (`crates/model/src/edu.rs`). Already in the dependency graph through `url`.
 # License: MIT OR Apache-2.0.
 idna = "1"
+# Image header inspection and PNG/JPEG decoding for the OCR lane (`crates/ocr-lane`),
+# without rayon or other formats. License: MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# ONNX Runtime dynamic bindings for the OCR lane (`crates/ocr-lane`). Loaded at runtime
+# from a pinned Microsoft ONNX Runtime shared library (`load-dynamic`), so builds and CI
+# neither download binaries nor link C++. License: MIT OR Apache-2.0; libloading ISC.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "tracing", "api-31"] }
 # The names of the IANA time zones, compiled in (`tzdb-bundle-always`): what a user may
 # set as their time zone is the same on every installation, whatever the host has in
 # /usr/share/zoneinfo. License: Unlicense OR MIT.
