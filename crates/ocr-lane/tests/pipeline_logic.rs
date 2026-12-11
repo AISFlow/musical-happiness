@@ -13,12 +13,12 @@ use fvoci_ocr_lane::geometry::{min_area_rect, order_points_clockwise};
 use fvoci_ocr_lane::hanja::{HanjaSignals, count_confident_han_in_probes, should_flag_hanja};
 use fvoci_ocr_lane::language::{
     ProbeSample, RecLineOutput, RecognizerFamily, decide_from_probes, finalize_language,
-    select_probe_indices,
 };
 use fvoci_ocr_lane::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation, RawLayoutBox,
     merge_adjacent_tables, page_orientation, postprocess_layout,
 };
+use fvoci_ocr_lane::probe::select_probe_indices;
 use fvoci_ocr_lane::types::{ImageSize, Language, LanguageSource, Need, PixelBox, RegionSource};
 
 fn make_quad(x1: f32, y1: f32, x2: f32, y2: f32) -> LineQuad {

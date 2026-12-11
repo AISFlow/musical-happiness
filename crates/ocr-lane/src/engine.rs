@@ -16,18 +16,13 @@ use crate::assign::{
 use crate::crop::{DET_MAX_SIDE_LEN, crop_line_quad};
 use crate::ctc::{CtcDecoder, DEFAULT_TEXT_SCORE};
 use crate::hanja::{HanjaSignals, compute_hanja_signals, should_flag_hanja};
-use crate::language::{
-    FALLBACK_PROBE_LINES, MAX_PROBE_LINES, ProbeDecision, ProbeSample, RecLineOutput,
-    RecognizerFamily, decide_from_probes, finalize_language, has_native_script_evidence,
-    select_fallback_probe_indices, select_probe_indices,
-};
+use crate::language::{RecognizerFamily, finalize_language};
 use crate::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation,
     page_orientation, postprocess_layout,
 };
-use crate::onnx_ops::{
-    DualProbeBatch, build_session, read_decoder, run_det, run_dual_probe, run_layout, run_rec_batch,
-};
+use crate::onnx_ops::{build_session, read_decoder, run_det, run_layout};
+use crate::probe::{ProbeRun, probe_and_seed, recognize_remaining};
 use crate::types::{ImageSize, Language, Need, PageResponse, TimingsMs};
 
 /// Failure returned by a [`PageRecognizer`].
@@ -110,14 +105,15 @@ pub struct DetailedPageResult {
     pub hanja_signals: Option<HanjaSignals>,
 }
 
-struct ModelSessions {
+/// The four ONNX Runtime sessions and the two recognizers' dictionaries, used one page at a time.
+pub(crate) struct ModelSessions {
     _env: Environment,
     layout: Session,
     det: Session,
-    rec_ko: Session,
-    rec_cjk: Session,
-    dec_ko: CtcDecoder,
-    dec_cjk: CtcDecoder,
+    pub(crate) rec_ko: Session,
+    pub(crate) rec_cjk: Session,
+    pub(crate) dec_ko: CtcDecoder,
+    pub(crate) dec_cjk: CtcDecoder,
 }
 
 /// ONNX Runtime Tier 1 OCR engine holding all four sessions in memory.
@@ -288,108 +284,6 @@ impl PageRecognizer for OnnxEngine {
         self.recognize_page_detailed(image, hint, cancelled)
             .map(|detailed| detailed.response)
     }
-}
-
-struct ProbeRun {
-    decision: ProbeDecision,
-    samples: Vec<ProbeSample>,
-    line_outputs: Vec<Option<RecLineOutput>>,
-}
-
-fn probe_and_seed(
-    sessions: &mut ModelSessions,
-    lines: &[LineQuad],
-    assignments: &[Option<usize>],
-    layout_regions: &[LayoutRegion],
-    crops: &[Option<RgbImage>],
-    hint: Option<Language>,
-    cancelled: &AtomicBool,
-) -> Result<ProbeRun, RecognizeError> {
-    let mut probe_indices: Vec<usize> =
-        select_probe_indices(lines, assignments, layout_regions, MAX_PROBE_LINES)
-            .into_iter()
-            .filter(|&idx| crops[idx].is_some())
-            .collect();
-    let mut batch: DualProbeBatch = run_dual_probe(
-        &mut sessions.rec_ko,
-        &sessions.dec_ko,
-        &mut sessions.rec_cjk,
-        &sessions.dec_cjk,
-        crops,
-        &probe_indices,
-        cancelled,
-    )?;
-    if !has_native_script_evidence(&batch.samples) {
-        let extra: Vec<usize> = select_fallback_probe_indices(
-            lines,
-            assignments,
-            layout_regions,
-            &probe_indices,
-            FALLBACK_PROBE_LINES,
-        )
-        .into_iter()
-        .filter(|&idx| crops[idx].is_some())
-        .collect();
-        if !extra.is_empty() {
-            let more = run_dual_probe(
-                &mut sessions.rec_ko,
-                &sessions.dec_ko,
-                &mut sessions.rec_cjk,
-                &sessions.dec_cjk,
-                crops,
-                &extra,
-                cancelled,
-            )?;
-            probe_indices.extend(extra);
-            batch.ko.extend(more.ko);
-            batch.cjk.extend(more.cjk);
-            batch.samples.extend(more.samples);
-        }
-    }
-    let decision = decide_from_probes(&batch.samples, hint);
-    let mut line_outputs: Vec<Option<RecLineOutput>> = vec![None; lines.len()];
-    let chosen = match decision.family {
-        RecognizerFamily::Korean => batch.ko,
-        RecognizerFamily::CjkLatin => batch.cjk,
-    };
-    for (&idx, output) in probe_indices.iter().zip(chosen) {
-        line_outputs[idx] = Some(output);
-    }
-    Ok(ProbeRun {
-        decision,
-        samples: batch.samples,
-        line_outputs,
-    })
-}
-
-fn recognize_remaining(
-    sessions: &mut ModelSessions,
-    family: RecognizerFamily,
-    crops: &[Option<RgbImage>],
-    line_outputs: &mut [Option<RecLineOutput>],
-    cancelled: &AtomicBool,
-) -> Result<(), RecognizeError> {
-    let indices: Vec<usize> = crops
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, crop)| (crop.is_some() && line_outputs[idx].is_none()).then_some(idx))
-        .collect();
-    let imgs: Vec<&RgbImage> = indices
-        .iter()
-        .filter_map(|&idx| crops[idx].as_ref())
-        .collect();
-    let out = match family {
-        RecognizerFamily::Korean => {
-            run_rec_batch(&mut sessions.rec_ko, &sessions.dec_ko, &imgs, cancelled)?
-        }
-        RecognizerFamily::CjkLatin => {
-            run_rec_batch(&mut sessions.rec_cjk, &sessions.dec_cjk, &imgs, cancelled)?
-        }
-    };
-    for (idx, output) in indices.into_iter().zip(out) {
-        line_outputs[idx] = Some(output);
-    }
-    Ok(())
 }
 
 #[expect(

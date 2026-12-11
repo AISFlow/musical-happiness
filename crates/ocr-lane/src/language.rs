@@ -1,14 +1,7 @@
 //! Per-page language selection (with hint as a soft prior) and Korean+Hanja flagging.
 
-use crate::assign::LineQuad;
-use crate::layout::{LayoutRegion, PageOrientation};
+use crate::layout::PageOrientation;
 use crate::types::{Language, LanguageGuess, LanguageSource};
-
-/// Number of lines probed in pass 1 with both recognizers (1 single ONNX batch of 6).
-pub const MAX_PROBE_LINES: usize = 6;
-
-/// Number of additional lines probed in pass 2 if pass 1 saw only digits/Latin.
-pub const FALLBACK_PROBE_LINES: usize = 6;
 
 /// Soft confidence bonus given to a hinted recognizer family (never overrides strong evidence).
 const HINT_CONFIDENCE_PRIOR: f32 = 0.03;
@@ -96,101 +89,6 @@ impl ScriptCounts {
     pub const fn cjk_total(self) -> usize {
         self.kana + self.han
     }
-}
-
-/// Selects up to `max_probes` line indices spread across the page for dual-model probing.
-pub fn select_probe_indices(
-    lines: &[LineQuad],
-    assignments: &[Option<usize>],
-    regions: &[LayoutRegion],
-    max_probes: usize,
-) -> Vec<usize> {
-    if lines.is_empty() || max_probes == 0 {
-        return Vec::new();
-    }
-    let mut eligible: Vec<(usize, f32)> = lines
-        .iter()
-        .enumerate()
-        .filter(|&(idx, line)| {
-            is_probe_active(idx, assignments, regions)
-                && line.width() >= 48.0
-                && line.width() / line.height().max(1.0) >= 2.0
-        })
-        .map(|(idx, line)| (idx, line.width()))
-        .collect();
-    if eligible.is_empty() {
-        eligible = lines
-            .iter()
-            .enumerate()
-            .filter(|&(idx, _)| is_probe_active(idx, assignments, regions))
-            .map(|(idx, line)| (idx, line.width()))
-            .collect();
-    }
-    if eligible.len() <= max_probes {
-        return eligible.into_iter().map(|(idx, _)| idx).collect();
-    }
-    let total = eligible.len();
-    (0..max_probes)
-        .filter_map(|slot| {
-            let start = (slot * total) / max_probes;
-            let end = (((slot + 1) * total) / max_probes)
-                .max(start + 1)
-                .min(total);
-            eligible[start..end]
-                .iter()
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|&(idx, _)| idx)
-        })
-        .collect()
-}
-
-/// Selects up to `max_probes` additional lines (not in `already_probed`) when pass 1
-/// contained only digits/Latin, preferring top-of-page headers and left-side stub labels.
-pub fn select_fallback_probe_indices(
-    lines: &[LineQuad],
-    assignments: &[Option<usize>],
-    regions: &[LayoutRegion],
-    already_probed: &[usize],
-    max_probes: usize,
-) -> Vec<usize> {
-    if lines.is_empty() || max_probes == 0 {
-        return Vec::new();
-    }
-    let mut cands: Vec<(usize, f32, f32)> = lines
-        .iter()
-        .enumerate()
-        .filter(|&(idx, line)| {
-            !already_probed.contains(&idx)
-                && is_probe_active(idx, assignments, regions)
-                && line.width() >= 24.0
-        })
-        .map(|(idx, line)| {
-            let [x1, y1, _, _] = line.aabb();
-            (idx, y1, x1)
-        })
-        .collect();
-    let mut picked = Vec::with_capacity(max_probes);
-    cands.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
-    picked.extend(cands.iter().take(max_probes / 2).map(|&(idx, _, _)| idx));
-    cands.sort_by(|a, b| a.2.total_cmp(&b.2).then_with(|| a.1.total_cmp(&b.1)));
-    for &(idx, _, _) in &cands {
-        if picked.len() >= max_probes {
-            break;
-        }
-        if !picked.contains(&idx) {
-            picked.push(idx);
-        }
-    }
-    picked
-}
-
-fn is_probe_active(idx: usize, assignments: &[Option<usize>], regions: &[LayoutRegion]) -> bool {
-    assignments
-        .get(idx)
-        .copied()
-        .flatten()
-        .and_then(|reg_idx| regions.get(reg_idx))
-        .is_none_or(|reg| !reg.is_vertical() && !reg.is_skipped_image())
 }
 
 /// Returns true if the probe samples contain enough native-script (Hangul/Kana/Han)

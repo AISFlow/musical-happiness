@@ -17,4 +17,5 @@ pub mod image_guard;
 pub mod language;
 pub mod layout;
 mod onnx_ops;
+pub mod probe;
 pub mod types;
