@@ -49,6 +49,7 @@ fvoci의 의미 검색이 쓰는 벡터를 만드는 서버 한 대다. 모델�
 5. 확인한다:
 
    ```sh
+   EMBED_API_KEY=$(sed -n 's/^EMBED_API_KEY=//p' .env)   # Compose가 읽은 값은 셸에 없다
    curl -fsS https://embed.example.com/health
    curl -fsS https://embed.example.com:8443/v1/embeddings \
      -H "Authorization: Bearer $EMBED_API_KEY" -H 'Content-Type: application/json' \

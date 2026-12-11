@@ -266,15 +266,19 @@ async fn an_edit_takes_the_vectors_in_its_transaction_and_a_vector_read_before_i
         again.generation > read.generation,
         "owed by the second edit"
     );
-    assert_eq!(
-        embed(&test, &test.org_id, &again, &active, &[9]).await,
-        Written::Written
-    );
+    // Asked while its job is still owed: the model alone refuses the write, and the job
+    // is kept for the organization's own.
     let other = model("other-model");
     assert_eq!(
         embed(&test, &test.org_id, &again, &other, &[9]).await,
         Written::Stale,
         "of a model no more the organization's, nothing is written"
+    );
+    assert_eq!(rows(&test, "block_vectors").await, 0);
+    assert_eq!(
+        embed(&test, &test.org_id, &again, &active, &[9]).await,
+        Written::Written,
+        "the job refused for its model is still owed"
     );
     test.teardown().await;
 }
