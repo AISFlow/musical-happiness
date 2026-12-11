@@ -129,11 +129,6 @@ interface BlockWays<T, P> {
   kept?: Pick<KeptSaves, 'keep' | 'saved'>;
 }
 
-/** Whether a patch is written over a version of the block (`readAt`): one that is not kept. */
-function guarded(patch: object): boolean {
-  return (patch as { readAt?: unknown }).readAt !== undefined;
-}
-
 /**
  * The writes of a board's cards, or of its views: by identifier, as `BoardWrites` for the
  * board. A write the server did not read for room or pace (`keepsWhatWasWritten`) is not
@@ -184,10 +179,14 @@ export class BlockWrites<T extends { id: string; updatedAt: number }, P extends 
   /**
    * The write begun at `order` was refused with `error`: true if it is kept, the
    * server having not read it (`keepsWhatWasWritten`), each value unless a write
-   * begun later stored or kept its field; it is then sent again by itself.
+   * begun later stored or kept its field; it is then sent again by itself. A patch written
+   * over a version of the block (`readAt`) is not kept.
    */
   refused(id: string, patch: P, order: number, error: unknown, quiet = false): boolean {
-    const keeps = keepsWhatWasWritten(error) && this.#ways.kept !== undefined && !guarded(patch);
+    const keeps =
+      keepsWhatWasWritten(error) &&
+      this.#ways.kept !== undefined &&
+      (patch as { readAt?: unknown }).readAt === undefined;
     const values = keeps ? this.#values.read(patch as Record<string, unknown>) : undefined;
     this.#fields.ended(id, this.#names(patch), order, values, quiet);
     this.#settled(id, keeps ? error : undefined);
@@ -357,7 +356,7 @@ async function answeredOrStored<T>(
   }
 }
 
-export function patchBoardOrStored(
+function patchBoardOrStored(
   store: BoardStore,
   patch: ContainerPatch,
   own: (key: string) => boolean,
@@ -379,7 +378,7 @@ export function patchBoardOrStored(
   );
 }
 
-export function patchCardOrStored(
+function patchCardOrStored(
   store: BoardStore,
   cardId: string,
   patch: CardPatch,
@@ -417,7 +416,7 @@ export function patchCardOrStored(
   );
 }
 
-export function patchViewOrStored(
+function patchViewOrStored(
   store: BoardStore,
   viewId: string,
   patch: BlockPatch,

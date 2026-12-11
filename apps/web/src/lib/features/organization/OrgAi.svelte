@@ -127,17 +127,21 @@
     );
   });
 
+  /** Where requests go: the provider, with the base URL or the OpenCode plan it takes. */
+  const route = $derived<Pick<OrgAiChange, 'provider' | 'baseUrl' | 'opencodePlan'>>({
+    provider,
+    ...(provider === 'openai_compatible' ? { baseUrl: baseUrl.trim() } : {}),
+    ...(provider === 'opencode' ? { opencodePlan } : {}),
+  });
+
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     const key = apiKey.trim();
-    const trimmedUrl = baseUrl.trim();
     void run(async () => {
       accept(
         await save({
           enabled,
-          provider,
-          ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
-          ...(provider === 'opencode' ? { opencodePlan } : {}),
+          ...route,
           model: model.trim(),
           ...(key ? { apiKey: key } : {}),
           ...(clearKey && !key ? { clearApiKey: true } : {}),
@@ -169,35 +173,32 @@
   function tryKey(): void {
     if (!settings) return;
     const key = apiKey.trim();
-    const trimmedUrl = baseUrl.trim();
     const trimmedModel = model.trim();
     const sameRouting =
       provider === settings.provider &&
-      (provider !== 'openai_compatible' || trimmedUrl === (settings.baseUrl ?? '')) &&
+      (provider !== 'openai_compatible' || route.baseUrl === (settings.baseUrl ?? '')) &&
       (provider !== 'opencode' || opencodePlan === settings.opencodePlan) &&
       trimmedModel === settings.model &&
       key === '' &&
       !clearKey;
-    if (!sameRouting) {
-      if (provider === 'openai_compatible' && !trimmedUrl) {
-        notice = '';
-        problem = m.org_ai_refused_url();
-        return;
-      }
-      if (provider !== 'anthropic' && !trimmedModel) {
-        notice = '';
-        problem = m.org_ai_refused_model();
-        return;
-      }
+    // What another route lacks is said before it is tried.
+    const lacking = sameRouting
+      ? undefined
+      : provider === 'openai_compatible' && !route.baseUrl
+        ? m.org_ai_refused_url()
+        : provider !== 'anthropic' && !trimmedModel
+          ? m.org_ai_refused_model()
+          : undefined;
+    if (lacking) {
+      [notice, problem] = ['', lacking];
+      return;
     }
     void run(async () => {
       const result = await test(
         sameRouting
           ? {}
           : {
-              provider,
-              ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
-              ...(provider === 'opencode' ? { opencodePlan } : {}),
+              ...route,
               ...(key ? { apiKey: key } : {}),
               ...(trimmedModel ? { model: trimmedModel } : {}),
             },
@@ -211,7 +212,6 @@
     settings?.opencodeAllowed ? AI_PROVIDERS : AI_PROVIDERS.filter((each) => each !== 'opencode'),
   );
 
-  const needsBaseUrl = $derived(provider === 'openai_compatible');
   const isOpencode = $derived(provider === 'opencode');
 
   const anthropicDefaultModel = $derived(
@@ -263,7 +263,7 @@
           {/each}
         </select>
       </div>
-      {#if needsBaseUrl}
+      {#if provider === 'openai_compatible'}
         <div class="grid gap-1">
           <label for="{uid}-base-url" class="text-sm">{m.org_ai_base_url()}</label>
           <p class="text-xs text-muted-foreground">{m.org_ai_base_url_hint()}</p>

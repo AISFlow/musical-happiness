@@ -191,7 +191,7 @@ export interface BodyWrite {
   readAt: number;
 }
 
-export interface UploadProgress {
+interface UploadProgress {
   sentBytes: number;
   totalBytes: number;
 }

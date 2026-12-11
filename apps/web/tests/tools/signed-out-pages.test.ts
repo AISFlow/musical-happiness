@@ -72,6 +72,25 @@ describe('the guard of the pages a signed-out reader opens', () => {
     ]);
   });
 
+  it('fails a pre-auth page, not the signed-in router, on what it names on demand', () => {
+    const after = 'static/i18n-0000000000000057.js';
+    const later = 'static/Later-0000000000000058.js';
+    const app = { fileName: 'static/App-0000000000000059.js', imports: [], moduleIds: [] };
+    const naming = (page: string): ChunkGraphNode[] => [
+      ...[...linkPageChunks(0x40), app].map((node) =>
+        node.fileName.startsWith(`static/${page}-`) ? { ...node, dynamicImports: [later] } : node,
+      ),
+      { fileName: later, imports: [after], moduleIds: [] },
+      { fileName: after, imports: [], moduleIds: [] },
+    ];
+    const about = (graph: ChunkGraphNode[]) =>
+      verifyChunkIsolation(graph).filter((problem) => problem.includes(after));
+    expect(about(naming('FormEntry'))).toEqual([
+      `pre-auth chunk "FormEntry" names on demand forbidden chunk "${after}"`,
+    ]);
+    expect(about(naming('App'))).toEqual([]);
+  });
+
   it('finds a page by its source module, in whatever chunk holds it, and fails without it', () => {
     const after = 'static/i18n-0000000000000054.js';
     const merged = importing(['SiteArticle'], after).map((node) =>

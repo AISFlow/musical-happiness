@@ -13,7 +13,7 @@ import type { OrgRole } from './workspace-types.ts';
 export type { OrgRole };
 
 /** What somebody is in a workspace, as the organization lists it. */
-export type OrgWorkspaceRole = 'admin' | 'member' | 'guest';
+type OrgWorkspaceRole = 'admin' | 'member' | 'guest';
 
 export interface Organization {
   id: string;

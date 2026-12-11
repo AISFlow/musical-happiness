@@ -26,7 +26,7 @@ import { ServerEntryVersions } from './body-versions.ts';
 import { bodyOf, containerOf, wireBody, type Schemas } from './convert.ts';
 import type { WikiRequest } from './wikis.ts';
 
-export function entryDetailOf(entry: Schemas['DiaryEntry']): DiaryEntryDetail {
+function entryDetailOf(entry: Schemas['DiaryEntry']): DiaryEntryDetail {
   return {
     id: entry.id,
     diaryId: entry.diaryId,

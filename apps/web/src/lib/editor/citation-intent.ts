@@ -89,12 +89,12 @@ export function caretText(doc: Document): TextPoint | undefined {
 }
 
 /** Whether the text of `point` may hold a citation. */
-export function mayCite(point: TextPoint | undefined): point is TextPoint {
+function mayCite(point: TextPoint | undefined): point is TextPoint {
   return point?.node.data.includes('[@') ?? false;
 }
 
 /** The keys that open the preview of a citation drawn as a button (citation-keys.ts). */
-export const OPENING_KEYS: readonly string[] = ['Enter', ' ', 'ArrowDown'];
+const OPENING_KEYS: readonly string[] = ['Enter', ' ', 'ArrowDown'];
 
 /** The citation drawn as a button that a plain opening key was pressed on, if any. */
 export function openedCitation(event: KeyboardEvent): HTMLElement | undefined {
