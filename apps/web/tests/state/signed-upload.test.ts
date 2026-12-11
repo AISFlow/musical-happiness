@@ -175,6 +175,18 @@ describe('signed uploads', () => {
     });
   });
 
+  it('a PUT the bucket answers 429 is sent again, and the 412 after it is the file there', async () => {
+    vi.useFakeTimers();
+    // R2 takes one write of a key a second: a PUT sent again at once may meet a 429.
+    const answers = [429, 412];
+    const calls = servers(true, () => new Response(null, { status: answers.shift() ?? 500 }));
+    const uploading = serverBackend('').upload('b1', notes());
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(uploading).resolves.toMatchObject({ fileId: 'f1.txt' });
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2);
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
   it('a commit that fails for a moment is sent again as it was, and nothing sent is given up', async () => {
     vi.useFakeTimers();
     const answers = [

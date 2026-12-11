@@ -87,8 +87,9 @@ async function sign(
 
 /**
  * Sends `body` with `request`, signed again (`resign`) after an answer that may
- * pass: no answer, or a URL that ended. A `412` is the object there already, from a
- * `PUT` whose answer was lost: the commit reads it.
+ * pass: no answer, a URL that ended, or a `429` (R2 takes one write of a key a second,
+ * and a `PUT` sent again at once may come too soon). A `412` is the object there
+ * already, from a `PUT` whose answer was lost: the commit reads it.
  */
 async function sendPart(
   request: SignedPut,
@@ -102,9 +103,8 @@ async function sendPart(
     const { status, etag } = await sendToBucket(current, body, signal);
     if (status >= 200 && status < 300) return etag;
     if (status === 412 && current.partNumber === 0) return null;
-    if (tries >= PART_TRIES || !(status === 0 || status === 403 || status >= 500)) {
-      throw refused(status);
-    }
+    const mayPass = status === 0 || status === 403 || status === 429 || status >= 500;
+    if (tries >= PART_TRIES || !mayPass) throw refused(status);
     await pause(PART_PAUSE * tries, signal);
     if (status === 403 || current.expiresAt <= Date.now()) current = await resign();
   }
