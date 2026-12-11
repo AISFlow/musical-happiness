@@ -140,7 +140,7 @@
     // The server reads the dates in UTC: one not yet begun is not one that ended.
     const todayUtc = new Date().toISOString().slice(0, 10);
     return approval.approval.approvedOn > todayUtc
-      ? m.operator_opencode_status_pending()
+      ? m.operator_opencode_status_pending({ date: approval.approval.approvedOn })
       : m.operator_opencode_status_expired();
   });
 

@@ -140,7 +140,7 @@ describe('OpencodeApprovalForm', () => {
     expect(await screen.findByTestId('operator-opencode-notice')).toHaveTextContent(/withdrawn/i);
   });
 
-  it('shows an approval that starts later as not yet started, and a past one as expired', () => {
+  it('shows an approval that starts later with its start, and a past one as expired', () => {
     const status = (approvedOn: string, expiresOn: string): string => {
       render(OpencodeApprovalForm, {
         props: {
@@ -164,11 +164,11 @@ describe('OpencodeApprovalForm', () => {
           withdraw: vi.fn(),
         },
       });
-      const text = screen.getByTestId('operator-opencode-status').textContent ?? '';
+      const text = screen.getByTestId('operator-opencode-status').textContent;
       cleanup();
       return text;
     };
-    expect(status('2999-01-01', '2999-12-31')).toMatch(/Not yet started/);
+    expect(status('2999-01-01', '2999-12-31')).toMatch(/Starts 2999-01-01/);
     expect(status('2020-01-01', '2020-12-31')).toMatch(/Expired/);
   });
 });
