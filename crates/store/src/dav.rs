@@ -19,12 +19,12 @@ pub(crate) mod tree;
 
 use fvoci_model::OrgKind;
 use fvoci_model::dav::{
-    DavLockRecord, DavNode, DavNodeKind, DavProp, DavRootKind, DavToken, DavTokenScope,
-    DavTokenScopes,
+    DavLockRecord, DavNode, DavNodeKind, DavProp, DavRootKind, DavToken, DavTokenAccess,
+    DavTokenScope, DavTokenScopes,
 };
 
 use crate::Store;
-use crate::db::{FromRow, Id, Param, Row, Time};
+use crate::db::{FromRow, Id, Param, Row, Scope, Time};
 use crate::error::StoreError;
 
 pub use acquire::{DavLockOutcome, DavLockPlace, NewDavLock};
@@ -61,6 +61,8 @@ pub struct LiveDavToken {
     pub token_hash: [u8; 32],
     /// Granted capability scopes (`dav`, `library_sync`).
     pub scopes: DavTokenScopes,
+    /// Read-write or read-only access on `/dav/…`.
+    pub access: DavTokenAccess,
     /// Optional expiration timestamp (ms since Unix epoch).
     pub expires_at: Option<i64>,
     /// Revocation timestamp (ms since Unix epoch), if revoked.
@@ -158,8 +160,17 @@ pub(crate) fn decode_scopes(row: &Row, index: usize) -> Result<DavTokenScopes, S
     })
 }
 
+pub(crate) fn decode_access(row: &Row, index: usize) -> Result<DavTokenAccess, StoreError> {
+    let raw = row.text(index)?;
+    raw.parse().map_err(|_| StoreError::Corrupt {
+        column: "access",
+        reason: format!("unknown dav token access {raw:?}"),
+    })
+}
+
 pub(crate) fn decode_dav_token_row(row: &Row) -> Result<DavToken, StoreError> {
     let scopes = decode_scopes(row, 8)?;
+    let access = decode_access(row, 9)?;
     Ok(DavToken {
         id: row.id(0)?,
         org_id: row.id(1)?,
@@ -170,10 +181,31 @@ pub(crate) fn decode_dav_token_row(row: &Row) -> Result<DavToken, StoreError> {
         name: row.text(6)?,
         token_prefix: row.text(7)?,
         scopes: scopes.to_vec(),
-        created_at: row.time(9)?,
-        last_used_at: row.opt_time(10)?,
-        expires_at: row.opt_time(11)?,
+        access,
+        created_at: row.time(10)?,
+        last_used_at: row.opt_time(11)?,
+        expires_at: row.opt_time(12)?,
     })
+}
+
+/// Revokes every live WebDAV device token owned by `user_id` across all organizations,
+/// inside the caller's transaction.
+///
+/// Opens `fvoci.system` only for this `UPDATE` and restores the previous wall state
+/// immediately afterward, matching [`Store::revoke_user_dav_token`] without widening
+/// `org_wall`.
+pub(crate) async fn revoke_of_user(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
+    let wall = crate::directory::open_wall(scope).await?;
+    let mut sql = scope.sql("UPDATE dav_tokens SET revoked_at = ");
+    sql.bind(Time(scope.now_millis()))
+        .push_bind(" WHERE user_id = ", Id(user_id))
+        .push(" AND revoked_at IS NULL");
+    let result = scope.execute(sql).await;
+    let closed = crate::directory::close_wall(scope, wall).await;
+    match (result, closed) {
+        (Ok(_), Ok(())) => Ok(()),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+    }
 }
 
 impl Store {
@@ -196,7 +228,7 @@ impl Store {
             .with_conn(async |scope| {
                 let mut sql = scope.sql(
                     "SELECT t.id, t.org_id, o.kind, o.deleted_at IS NOT NULL, t.user_id, \
-                     t.workspace_id, t.token_hash, t.scopes, t.expires_at, t.revoked_at, \
+                     t.workspace_id, t.token_hash, t.scopes, t.access, t.expires_at, t.revoked_at, \
                      t.last_used_at, u.processing_suspended_at IS NOT NULL \
                      FROM dav_tokens AS t \
                      JOIN organizations AS o ON o.id = t.org_id \
@@ -228,10 +260,11 @@ impl Store {
                     workspace_id: row.opt_id(5)?,
                     token_hash,
                     scopes: decode_scopes(&row, 7)?,
-                    expires_at: row.opt_time(8)?,
-                    revoked_at: row.opt_time(9)?,
-                    last_used_at: row.opt_time(10)?,
-                    processing_suspended: row.bool(11)?,
+                    access: decode_access(&row, 8)?,
+                    expires_at: row.opt_time(9)?,
+                    revoked_at: row.opt_time(10)?,
+                    last_used_at: row.opt_time(11)?,
+                    processing_suspended: row.bool(12)?,
                 }))
             })
             .await
@@ -256,7 +289,8 @@ impl Store {
             .with_conn(async |scope| {
                 let mut sql = scope.sql(
                     "SELECT t.id, t.org_id, o.name, t.user_id, t.workspace_id, w.name, \
-                     t.name, t.token_prefix, t.scopes, t.created_at, t.last_used_at, t.expires_at \
+                     t.name, t.token_prefix, t.scopes, t.access, t.created_at, t.last_used_at, \
+                     t.expires_at \
                      FROM dav_tokens AS t \
                      JOIN organizations AS o ON o.id = t.org_id \
                      LEFT JOIN workspaces AS w ON w.org_id = t.org_id AND w.id = t.workspace_id \

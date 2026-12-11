@@ -295,6 +295,60 @@ pub(super) fn parse_dav_route(
     }
 }
 
+/// Builds a [`Href`] from a base path, namespace prefix, and relative segments.
+pub(super) fn href_for_prefix(
+    base_path: &str,
+    namespace_prefix: &[String],
+    rel_segments: &[String],
+    kind: fvoci_model::dav::DavNodeKind,
+) -> Result<fvoci_webdav::Href, super::DavReject> {
+    let mut all: Vec<&str> = Vec::new();
+    for seg in base_path.split('/').filter(|s| !s.is_empty()) {
+        all.push(seg);
+    }
+    for seg in namespace_prefix {
+        all.push(seg.as_str());
+    }
+    for seg in rel_segments {
+        all.push(seg.as_str());
+    }
+    let res = match kind {
+        fvoci_model::dav::DavNodeKind::Collection => fvoci_webdav::Href::collection(all),
+        fvoci_model::dav::DavNodeKind::Resource => fvoci_webdav::Href::resource(all),
+    };
+    res.map_err(|_| {
+        super::reject(axum::response::IntoResponse::into_response(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        ))
+    })
+}
+
+/// Builds a map of ancestor node IDs (plus optional target node) to their canonical [`Href`].
+pub(super) fn ancestor_href_map_for_prefix(
+    base_path: &str,
+    namespace_prefix: &[String],
+    segments: &[String],
+    ancestor_ids: &[String],
+    target: Option<(&fvoci_model::dav::DavNode, &fvoci_webdav::Href)>,
+) -> std::collections::BTreeMap<String, fvoci_webdav::Href> {
+    let mut map = std::collections::BTreeMap::new();
+    for (idx, id) in ancestor_ids.iter().enumerate() {
+        let prefix = &segments[..idx.min(segments.len())];
+        if let Ok(href) = href_for_prefix(
+            base_path,
+            namespace_prefix,
+            prefix,
+            fvoci_model::dav::DavNodeKind::Collection,
+        ) {
+            map.insert(id.clone(), href);
+        }
+    }
+    if let Some((node, href)) = target {
+        map.insert(node.id.clone(), href.clone());
+    }
+    map
+}
+
 fn first_forwarded_token(headers: &HeaderMap, name: &str) -> Option<String> {
     let raw = headers.get(name)?.to_str().ok()?;
     let first = raw.split(',').next()?.trim();

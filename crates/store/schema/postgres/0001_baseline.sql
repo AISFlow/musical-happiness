@@ -4019,6 +4019,7 @@ CREATE TABLE dav_tokens (
     token_prefix text NOT NULL,
     token_hash bytea NOT NULL,
     scopes jsonb NOT NULL,
+    access text NOT NULL DEFAULT 'read_write',
     created_at timestamptz NOT NULL,
     last_used_at timestamptz,
     expires_at timestamptz,
@@ -4031,6 +4032,7 @@ CREATE TABLE dav_tokens (
     CONSTRAINT dav_tokens_scopes_check CHECK (
         jsonb_typeof(scopes) = 'array' AND jsonb_array_length(scopes) > 0
         AND scopes <@ '["dav", "library_sync"]'::jsonb),
+    CONSTRAINT dav_tokens_access_check CHECK (access IN ('read_only', 'read_write')),
     CONSTRAINT dav_tokens_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT dav_tokens_user_id_fkey
