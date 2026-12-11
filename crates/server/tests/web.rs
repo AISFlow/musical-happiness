@@ -615,13 +615,13 @@ async fn only_the_shell_names_workers(router: &axum::Router) {
     let api_res = router
         .clone()
         .oneshot(
-            Request::get("/api/v1/clientConfig")
+            Request::get("/api/v1/client-config")
                 .body(Body::empty())
                 .expect("req"),
         )
         .await
         .expect("res");
-    assert_eq!(api_res.status(), StatusCode::OK, "clientConfig");
+    assert_eq!(api_res.status(), StatusCode::OK, "client-config");
     assert!(
         api_res
             .headers()
