@@ -12,19 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chunkReload from '$lib/chunk-reload.svelte.ts';
 import { isOverlayEntry } from '$lib/layout/back.svelte.ts';
 
+import { resetStaleBuild } from '../../support/stale-build.ts';
 import { makeDialogControl } from './dialog-control.svelte.ts';
 import LazyDialogHarness from './LazyDialogHarness.svelte';
 import LazySampleDialog from './LazySampleDialog.svelte';
 import type LazySampleView from './LazySampleView.svelte';
 import LazyViewHarness from './LazyViewHarness.svelte';
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
+function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
   let reject: (reason?: unknown) => void = () => undefined;
   const promise = new Promise<T>((res, rej) => {
@@ -37,13 +32,13 @@ function deferred<T>(): Deferred<T> {
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
 beforeEach(() => {
-  chunkReload.staleBuild.resetForTests();
+  resetStaleBuild();
   history.replaceState(null, '', '/w/t/boards/b/v');
 });
 
 afterEach(async () => {
   cleanup();
-  chunkReload.staleBuild.resetForTests();
+  resetStaleBuild();
   vi.restoreAllMocks();
   await settle();
 });
@@ -133,10 +128,14 @@ describe('LazyDialog', () => {
 
   it('keeps focus across Retry -> Reload and triggers reload from both LazyDialog and LazyView', async () => {
     const reloadCalls: number[] = [];
-    const register = chunkReload.registerActiveBodySettler(async () => {
-      await Promise.resolve();
-      reloadCalls.push(1);
-    });
+    const register = chunkReload.registerActiveBodySettler(
+      async () => {
+        await Promise.resolve();
+        reloadCalls.push(1);
+        return true;
+      },
+      () => false,
+    );
     const originalLocation = window.location;
     const reloadSpy = vi.fn();
     Object.defineProperty(window, 'location', {

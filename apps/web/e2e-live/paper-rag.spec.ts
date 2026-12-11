@@ -2,7 +2,7 @@
  * Wave 25B live end-to-end verification against the real PostgreSQL 18 server,
  * 5-layer sandboxed PDF child extractor, and production web bundle:
  *
- * 1. Plain board route downloads ZERO library or `i18n-library` chunks.
+ * 1. Plain board route downloads ZERO library chunks, and none of the library's own words.
  * 2. Real WebDAV PDF upload triggers background extraction into `library_pages`;
  *    Library search returns the exact page number (`p.2`) with highlighted NFC snippet.
  * 3. `.bib` import is private by default (second member sees 0); owner visibility
@@ -14,6 +14,7 @@
  */
 import { expect, test, type APIRequestContext } from '@playwright/test';
 
+import { featureOnlyTexts, textsIn, watchScripts } from './feature-words.support.ts';
 import {
   boardPath,
   makeBoard,
@@ -126,10 +127,13 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
   const libraryChunkRequests: string[] = [];
   page.on('request', (req) => {
     const url = req.url();
-    if (/LibraryPage|LibraryScreen|CardCitationsDialog|i18n-library|library-[0-9a-f]/i.test(url)) {
+    if (/LibraryPage|LibraryScreen|CardCitationsDialog|library-[0-9a-f]/i.test(url)) {
       libraryChunkRequests.push(url);
     }
   });
+  // A chunk of strings is named by its hash: what loads is read for the library's own words.
+  const libraryWords = featureOnlyTexts('lib/features/library');
+  const scripts = watchScripts(page);
 
   try {
     const workspaces = await getJson<Schemas['UserWorkspace'][]>(
@@ -166,6 +170,8 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
     await signInOnPage(page, alice);
     await expect(page.getByTestId('board-page')).toBeVisible();
     expect(libraryChunkRequests).toEqual([]);
+    const onBoard = scripts.length;
+    expect(await textsIn(page.request, scripts, libraryWords)).toEqual([]);
 
     // 2. Upload a real 2-page PDF to Alice's personal WebDAV and wait for live extraction.
     const davTok = await postJson<{ token: string }>(aliceApi, '/api/v1/users/me/dav-tokens', {
@@ -223,6 +229,9 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
     await page.getByTestId('open-library').click();
     await expect(page.getByTestId('library-screen')).toBeVisible();
     expect(libraryChunkRequests.length).toBeGreaterThan(0);
+    // Its words come with the scripts it loads.
+    const opened = scripts.slice(onBoard);
+    expect((await textsIn(page.request, opened, libraryWords)).length).toBeGreaterThan(0);
 
     // P1-3: clicking an indexed library_items row loads its pages cleanly (no 400).
     const indexedRow = page.getByTestId('library-item-row').first();

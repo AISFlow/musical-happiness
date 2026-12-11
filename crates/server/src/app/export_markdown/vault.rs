@@ -19,7 +19,7 @@ use super::names::{name_of, yaml_text};
 use super::{file_places, kind_name};
 use crate::app::App;
 use crate::app::body_markdown::{Exported, MarkdownReader};
-use crate::app::export::{ArchiveWriter, ExportedArchive, utc};
+use crate::app::export::{ExportedArchive, utc};
 use crate::error::AppError;
 use crate::metrics::ContainerWork;
 
@@ -60,8 +60,7 @@ impl App {
         places.wiki_links = true;
         let places = Arc::new(places);
 
-        let path = self.new_export_file("zip").await?;
-        let mut writer = ArchiveWriter::create(path.path()).await?;
+        let mut writer = self.new_archive("zip").await?;
         for one in &entries {
             let exported = Exported {
                 from: one.folder.clone(),
@@ -87,7 +86,7 @@ impl App {
             }
         }
         writer.finish().await?;
-        let archive = ExportedArchive::open(path).await?;
+        let archive = writer.open().await?;
         self.metrics().container_copied(
             ContainerWork::Export,
             super::super::container_copies::counted_as(container.kind),

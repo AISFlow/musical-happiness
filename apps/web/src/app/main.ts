@@ -1,7 +1,7 @@
 import { mount, type Component } from 'svelte';
 
 import '../styles/app.css';
-import { noteChunkFailure, reloadForNewVersion } from '$lib/chunk-reload.svelte.ts';
+import { noteChunkFailure, staleBuild } from '$lib/chunk-reload.svelte.ts';
 import { watchDisplay } from '$lib/display.svelte.ts';
 import { startCodeLines } from '$lib/editor/code-lines.svelte.ts';
 import { loadFontFaces } from '$lib/fonts.js';
@@ -29,6 +29,7 @@ loadFontFaces(locale);
 
 const router = new Router(readBasePath(document));
 router.listen();
+staleBuild.watch();
 
 /** Kept inline so an offline or failed entry chunk needs no second network request to tell the reader. */
 const ENTRY_FAILURE_TEXT = {
@@ -92,11 +93,8 @@ async function mountEntry(appTarget: HTMLElement): Promise<Record<string, unknow
   try {
     Entry = await loadEntryComponent();
   } catch {
-    if (await noteChunkFailure()) {
-      await reloadForNewVersion();
-      return {};
-    }
-    renderEntryFailure(appTarget);
+    // A newer build is why, and the page is loaded anew for it: nothing to say meanwhile.
+    if (!(await noteChunkFailure())) renderEntryFailure(appTarget);
     return {};
   }
   return mount(Entry, { target: appTarget, props: { router } });

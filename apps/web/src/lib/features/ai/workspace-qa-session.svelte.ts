@@ -11,6 +11,7 @@ import {
   type Assistant,
   type WorkspaceAiAskResult,
   type WorkspaceAiKind,
+  newConversationId,
 } from '$lib/state/assistant.ts';
 
 import { assistProblem } from './ai-problem.ts';
@@ -26,6 +27,7 @@ export class WorkspaceQaSession {
   activeCitation = $state<number | undefined>(undefined);
   expandedSources = $state<Record<number, boolean>>({});
   readonly #workspaceId: string | undefined;
+  #conversationId = newConversationId();
   #askSeq = 0;
   #disposed = false;
 
@@ -80,6 +82,7 @@ export class WorkspaceQaSession {
 
   clear(): void {
     this.stop();
+    this.#conversationId = newConversationId();
     this.question = '';
     this.result = undefined;
     this.problem = '';
@@ -119,6 +122,7 @@ export class WorkspaceQaSession {
             : {}),
           ...(this.selectedKinds.length > 0 ? { includeKinds: this.selectedKinds } : {}),
           language,
+          conversationId: this.#conversationId,
         },
         control.signal,
       );

@@ -7,14 +7,18 @@
  *   (c) pre-authentication entries (`App`, `SignInPage`, `InvitePage`, `AccountLeaving`, and
  *       the pages a mailed link or the sign-in form opens: `ResetPasswordApp`,
  *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`, and an intake form's
- *       `FormEntry`) statically reach
- *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs,file-versions}`, or
+ *       `FormEntry`) statically reach `WorkspaceShellHost`, `BoardPage`, `OperatorAdminHost`,
+ *       or a chunk of the strings after sign-in (`i18n-<hash>`, `i18n-rnr`), or a page a
+ *       signed-out reader opens past the entry (`SIGNED_OUT_PAGES`: a booking page, a public
+ *       link's readers, a published site's article), found by its source module, does, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures, or
  *   (e) a lazy feature's folder (`LAZY_FEATURES`), or a module of it kept
  *       elsewhere, has a module in the boot's, a pre-auth entry's or
  *       `WorkspaceShellHost`'s closure, or one other than what opens it in
- *       `BoardPage`'s, `WikiPage`'s, `FileViewer`'s or `OrgHost`'s.
+ *       `BoardPage`'s, `WikiPage`'s, `FileViewer`'s or `OrgHost`'s, or
+ *   (f) one of those closures holds a string that only lazy code it leaves out names
+ *       (`lazy-strings.ts`), given the web root to read the sources from.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,10 +29,14 @@ import {
   EXPECTED_BOOT_PRELOADS,
   FORBIDDEN_IN_PREAUTH,
   FORBIDDEN_PREAUTH_MODULES,
+  forbiddenWithoutSession,
   LAZY_FEATURES,
   LAZY_SPLIT_MODULES,
   PREAUTH_ENTRIES,
+  SESSIONLESS_PAGES,
+  SIGNED_OUT_PAGES,
 } from './chunk-isolation-rules.ts';
+import { lazyStrings, MESSAGES, type LazyString } from './lazy-strings.ts';
 
 export {
   EXPECTED_BOOT_PRELOADS,
@@ -36,6 +44,8 @@ export {
   LAZY_FEATURES,
   LAZY_SPLIT_MODULES,
   PREAUTH_ENTRIES,
+  SESSIONLESS_PAGES,
+  SIGNED_OUT_PAGES,
 };
 
 export interface ChunkGraphNode {
@@ -162,15 +172,60 @@ const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost', 'Kanban
 /** The chunk stems whose closures hold only what opens a lazy feature. */
 const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer', 'OrgHost'] as const;
 
-/** Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`). */
+/** The chunk stems whose closures hold no lazy-split module (`LAZY_SPLIT_MODULES`). */
+const SPLIT_HOSTS = ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const;
+
+/**
+ * Where a closure holds a string that only lazy code it leaves out names (`lazyStrings`):
+ * a lazy feature's, left out of the boot's, a pre-auth entry's, `WorkspaceShellHost`'s,
+ * `Kanban`'s and the pages that open features; a lazy-split module's, out of `SPLIT_HOSTS`'.
+ */
+export function lazyStringLeaks(
+  chunks: readonly ChunkGraphNode[],
+  byFile: ReadonlyMap<string, ChunkGraphNode>,
+  lazy: ReadonlyMap<string, LazyString>,
+): string[] {
+  const problems: string[] = [];
+  if (lazy.size === 0) return problems;
+  const isFeature = new Set(LAZY_FEATURES.map(({ directory }) => directory));
+  const hosts = [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES];
+  for (const stem of hosts) {
+    const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
+    const splitHost = (SPLIT_HOSTS as readonly string[]).includes(stem);
+    for (const reached of staticClosure(roots, byFile)) {
+      for (const rawId of reached.moduleIds) {
+        const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
+        const at = norm.indexOf(MESSAGES);
+        const string = at < 0 ? undefined : lazy.get(norm.slice(at));
+        if (!string?.units.every((unit) => isFeature.has(unit) || splitHost)) continue;
+        problems.push(
+          `"${stem}" static closure holds "${norm.slice(at)}", named only by ${string.units.join(', ')}, via "${reached.fileName}"`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`):
+ * those of its folder, and those kept outside it (`elsewhere`). For an entry before
+ * sign-in the closure is what it names as well, the chunks it lists to preload for what
+ * it imports on demand: a value the memory backend imports from a feature lands in no
+ * static closure of such an entry, but puts its chunk's name in the backend's list, which
+ * every entry before sign-in loads.
+ */
 export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
   const problems: string[] = [];
   const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
-  const stems = [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES];
-  for (const stem of stems) {
+  const kept = LAZY_FEATURES.flatMap((feature) => feature.elsewhere ?? []);
+  for (const stem of [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES]) {
     const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
     const opening = (OPENING_LAZY_FEATURES as readonly string[]).includes(stem);
-    for (const reached of staticClosure(roots, byFile)) {
+    const statically = new Set(staticClosure(roots, byFile));
+    const preAuth = (PREAUTH_ENTRIES as readonly string[]).includes(stem);
+    for (const reached of preAuth ? namedClosure(roots, byFile) : statically) {
+      const closure = statically.has(reached) ? 'static closure' : 'closure';
       for (const rawId of reached.moduleIds) {
         const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
         for (const { directory, opens } of LAZY_FEATURES) {
@@ -179,38 +234,9 @@ export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
           const inside = norm.slice(at + directory.length);
           if (opening && opens.includes(inside)) continue;
           problems.push(
-            `"${stem}" static closure leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
+            `"${stem}" ${closure} leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
           );
         }
-      }
-    }
-  }
-  problems.push(...keptElsewhereLeaks(chunks, byFile));
-  return problems;
-}
-
-/**
- * Where a module of a lazy feature kept outside its folder (`elsewhere`) is in a
- * closure it must stay out of: as the folder, and for a pre-auth entry also among
- * the chunks it names to preload for what it imports on demand. A value of the
- * webhooks' state imported by the memory backend lands in no pre-auth closure, but
- * puts its chunk's name in the backend's list, which every entry before sign-in
- * loads.
- */
-function keptElsewhereLeaks(
-  chunks: readonly ChunkGraphNode[],
-  byFile: ReadonlyMap<string, ChunkGraphNode>,
-): string[] {
-  const problems: string[] = [];
-  const kept = LAZY_FEATURES.flatMap((feature) => feature.elsewhere ?? []);
-  if (kept.length === 0) return problems;
-  for (const stem of [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES]) {
-    const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
-    const preAuth = (PREAUTH_ENTRIES as readonly string[]).includes(stem);
-    const reachedAll = preAuth ? namedClosure(roots, byFile) : staticClosure(roots, byFile);
-    for (const reached of reachedAll) {
-      for (const rawId of reached.moduleIds) {
-        const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
         const module = kept.find((one) => norm.endsWith(one));
         if (module === undefined) continue;
         problems.push(
@@ -222,10 +248,43 @@ function keptElsewhereLeaks(
   return problems;
 }
 
+/**
+ * Where a page a signed-out reader opens past the entry (`SIGNED_OUT_PAGES`) statically
+ * reaches a chunk `forbiddenWithoutSession` forbids: a signed-in host, the strings after
+ * sign-in, or those only lazy code names.
+ * Its chunk is the one that holds its source module; none holding it fails closed.
+ */
+function signedOutLeaks(
+  chunks: readonly ChunkGraphNode[],
+  byFile: ReadonlyMap<string, ChunkGraphNode>,
+): string[] {
+  const problems: string[] = [];
+  for (const page of SIGNED_OUT_PAGES) {
+    const roots = chunks.filter((chunk) =>
+      chunk.moduleIds.some((id) =>
+        id.replaceAll('\\', '/').split('?')[0]?.endsWith(`/${page.source}`),
+      ),
+    );
+    if (roots.length === 0) {
+      problems.push(`missing the chunk of signed-out page "${page.name}" (${page.source})`);
+      continue;
+    }
+    for (const reached of staticClosure(roots, byFile)) {
+      if (forbiddenWithoutSession(chunkStem(reached.fileName))) {
+        problems.push(
+          `signed-out page "${page.name}" statically imports forbidden chunk "${reached.fileName}"`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** Verifies chunk cycles, `index.html` preloads, pre-auth closures, and lazy-split boundaries. */
 export function verifyChunkIsolation(
   chunks: readonly ChunkGraphNode[],
   indexHtml?: string,
+  lazy: ReadonlyMap<string, LazyString> = new Map(),
 ): string[] {
   const problems: string[] = [];
   const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
@@ -258,7 +317,7 @@ export function verifyChunkIsolation(
     }
     for (const reached of staticClosure(roots, byFile)) {
       const stem = chunkStem(reached.fileName);
-      if (FORBIDDEN_IN_PREAUTH.has(stem)) {
+      if (forbiddenWithoutSession(stem)) {
         problems.push(
           `pre-auth chunk "${entryStem}" statically imports forbidden chunk "${reached.fileName}"`,
         );
@@ -274,9 +333,12 @@ export function verifyChunkIsolation(
     }
   }
 
+  problems.push(...signedOutLeaks(chunks, byFile));
   problems.push(...lazyFeatureLeaks(chunks));
 
-  for (const hostStem of ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const) {
+  problems.push(...lazyStringLeaks(chunks, byFile, lazy));
+
+  for (const hostStem of SPLIT_HOSTS) {
     const roots = byStem.get(hostStem) ?? [];
     if (roots.length === 0) {
       problems.push(`missing expected host chunk stem "${hostStem}"`);
@@ -300,8 +362,11 @@ export function verifyChunkIsolation(
 }
 
 /** Vite build plugin enforcing Tarjan SCC cycle-freeness, boot preload bounds, and lazy-chunk isolation. */
-export function checkChunkIsolation(): Plugin {
+export function checkChunkIsolation(webRoot?: string): Plugin {
   const chunks: ChunkGraphNode[] = [];
+  let lazy: Map<string, LazyString> | undefined;
+  const lazyOf = (): Map<string, LazyString> =>
+    (lazy ??= webRoot ? lazyStrings(webRoot) : new Map<string, LazyString>());
   return {
     name: 'fvoci:check-chunk-isolation',
     apply: 'build',
@@ -317,7 +382,7 @@ export function checkChunkIsolation(): Plugin {
           });
         }
       }
-      const problems = verifyChunkIsolation(chunks);
+      const problems = verifyChunkIsolation(chunks, undefined, lazyOf());
       if (problems.length > 0) {
         chunks.length = 0;
         this.error(`chunk isolation check failed:\n  ${problems.join('\n  ')}`);
@@ -336,7 +401,7 @@ export function checkChunkIsolation(): Plugin {
           `chunk isolation check failed: could not read ${htmlPath} to verify modulepreload entries (${message})`,
         );
       }
-      const problems = verifyChunkIsolation(chunks, indexHtml);
+      const problems = verifyChunkIsolation(chunks, indexHtml, lazyOf());
       if (problems.length > 0) {
         this.error(`chunk isolation check failed:\n  ${problems.join('\n  ')}`);
       }

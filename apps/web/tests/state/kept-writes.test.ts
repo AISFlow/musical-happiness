@@ -1,0 +1,187 @@
+/**
+ * A block's writes the server did not read (`BlockWrites`), kept field by field
+ * and sent again by themselves: never folded into a later write, never taken
+ * back by another's refusal, sent a field a request as quiet as their write was,
+ * not while a write of their field begun later is under way, and asked for
+ * before the page is left until the server has stored them.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+import { BackendError } from '$lib/state/backend.ts';
+import { BlockWrites } from '$lib/state/board-writes.ts';
+
+interface Block {
+  id: string;
+  updatedAt: number;
+  title: string;
+  properties: Record<string, unknown>;
+}
+
+interface Patch {
+  title?: string;
+  updatedProperties?: Record<string, unknown>;
+  deletedProperties?: string[];
+  readAt?: number;
+}
+
+function apply(block: Block, patch: Patch): Block {
+  const properties = { ...block.properties, ...patch.updatedProperties };
+  for (const id of patch.deletedProperties ?? []) Reflect.deleteProperty(properties, id);
+  return { ...block, ...(patch.title === undefined ? {} : { title: patch.title }), properties };
+}
+
+const BUSY = (): BackendError => new BackendError(429, { reason: 'large_bodies_busy' });
+/** What the server did not read (the size is the server's to judge, not the writes'). */
+const LONG = 'a long note';
+
+type Send = (id: string, patch: Patch, own: unknown, quiet: boolean) => Promise<Block>;
+
+/** A card's writes, sent by `send`, with what keeps them recorded (`kept.keep`). */
+function writes(send: Send) {
+  let shown: Block = { id: 'c', updatedAt: 1, title: 'Card', properties: {} };
+  const kept = { keep: vi.fn(), saved: vi.fn() };
+  const blocks = new BlockWrites<Block, Patch>('updatedProperties', 'deletedProperties', {
+    shown: () => shown,
+    apply,
+    show: (block) => {
+      shown = block;
+    },
+    answered: (block) => {
+      shown = block;
+    },
+    send: (id, patch, own, quiet) => send(id, patch, own, quiet),
+    kept,
+  });
+  /** What keeps the card's save: how it sends it again, and whether it is still there. */
+  const keeper = (): { again: () => Promise<void>; there: () => boolean } => {
+    const [, how, there] = kept.keep.mock.calls.at(-1) as [string, unknown, unknown];
+    return typeof how === 'function'
+      ? { again: how as () => Promise<void>, there: there as () => boolean }
+      : (how as { again: () => Promise<void>; there: () => boolean });
+  };
+  return { blocks, kept, keeper, shown: () => shown };
+}
+
+/** A send that stores what it is given over the block as shown when it was sent. */
+function storing(sent: { patch: Patch; quiet: boolean }[], refusals: Error[] = []): Send {
+  let version = 1;
+  let stored: Block = { id: 'c', updatedAt: 1, title: 'Card', properties: {} };
+  return (_id, patch, _own, quiet) => {
+    // As the request goes: an empty list of values cleared says nothing.
+    const { deletedProperties, ...rest } = structuredClone(patch);
+    const named = deletedProperties?.length ? { ...rest, deletedProperties } : rest;
+    sent.push({ patch: named, quiet });
+    const refusal = refusals.shift();
+    if (refusal) return Promise.reject(refusal);
+    version += 1;
+    stored = { ...apply(stored, patch), updatedAt: version };
+    return Promise.resolve(stored);
+  };
+}
+
+describe('a value kept unsaved', () => {
+  it('is not folded into a later write, which goes as it was made, its version guard included', async () => {
+    const sent: { patch: Patch; quiet: boolean }[] = [];
+    const { blocks } = writes(storing(sent, [BUSY()]));
+    await blocks
+      .write('c', { updatedProperties: { note: LONG } }, { deletedProperties: ['note'] })
+      .catch(() => undefined);
+    await blocks.write(
+      'c',
+      { updatedProperties: { status: 'done' }, readAt: 5 },
+      {
+        updatedProperties: { status: 'open' },
+      },
+    );
+    expect(sent.at(-1)?.patch).toEqual({ updatedProperties: { status: 'done' }, readAt: 5 });
+  });
+
+  it('stays kept and shown when a later write of its card is refused for another reason', async () => {
+    const sent: { patch: Patch; quiet: boolean }[] = [];
+    const invalid = new BackendError(400, { reason: 'invalid' });
+    const { blocks, kept, keeper, shown } = writes(storing(sent, [BUSY(), invalid]));
+    await blocks
+      .write('c', { updatedProperties: { note: LONG } }, { deletedProperties: ['note'] })
+      .catch(() => undefined);
+    await blocks.write('c', { title: 'Renamed' }, { title: 'Card' }).catch(() => undefined);
+    expect([shown().title, shown().properties.note]).toEqual(['Card', LONG]);
+    expect(kept.saved).not.toHaveBeenCalled();
+    expect(keeper().there()).toBe(true);
+  });
+
+  it('is sent again a field a request, as quiet as its write was', async () => {
+    const sent: { patch: Patch; quiet: boolean }[] = [];
+    const { blocks, keeper } = writes(storing(sent, [BUSY()]));
+    const both = { title: 'Long', updatedProperties: { note: LONG } };
+    await blocks
+      .write('c', both, { title: 'Card', deletedProperties: ['note'] })
+      .catch(() => undefined);
+    await keeper().again();
+    expect(sent.slice(1)).toEqual([
+      { patch: { title: 'Long' }, quiet: false },
+      { patch: { updatedProperties: { note: LONG } }, quiet: false },
+    ]);
+  });
+
+  it('is not sent again while a write of its field begun later is under way, nor once that is stored', async () => {
+    const sent: { patch: Patch; quiet: boolean }[] = [];
+    const store = storing(sent, [BUSY()]);
+    let later = (): void => undefined;
+    const send: Send = (id, patch, own, quiet) => {
+      if (patch.updatedProperties?.note !== 'short') return store(id, patch, own, quiet);
+      // The later write waits in the card's turn until let go.
+      return new Promise((resolve) => {
+        later = () => {
+          resolve(store(id, patch, own, quiet));
+        };
+      });
+    };
+    const { blocks, keeper, kept } = writes(send);
+    await blocks
+      .write('c', { updatedProperties: { note: LONG } }, { deletedProperties: ['note'] })
+      .catch(() => undefined);
+    const keeping = keeper();
+    const writing = blocks.write(
+      'c',
+      { updatedProperties: { note: 'short' } },
+      {
+        updatedProperties: { note: LONG },
+      },
+    );
+    await keeping.again();
+    later();
+    await writing;
+    await keeping.again();
+    expect(sent.map(({ patch }) => patch.updatedProperties?.note)).toEqual([LONG, 'short']);
+    expect(kept.saved).toHaveBeenCalled();
+  });
+
+  it('is asked for before the page is left while it is sent again, until it is stored', async () => {
+    const sent: { patch: Patch; quiet: boolean }[] = [];
+    const store = storing(sent, [BUSY()]);
+    let stored = (): void => undefined;
+    let first = true;
+    const send: Send = (id, patch, own, quiet) => {
+      if (first) {
+        first = false;
+        return store(id, patch, own, quiet);
+      }
+      return new Promise((resolve) => {
+        stored = () => {
+          resolve(store(id, patch, own, quiet));
+        };
+      });
+    };
+    const { blocks, keeper, kept } = writes(send);
+    await blocks
+      .write('c', { updatedProperties: { note: LONG } }, { deletedProperties: ['note'] })
+      .catch(() => undefined);
+    const keeping = keeper();
+    const again = keeping.again();
+    await Promise.resolve();
+    expect([keeping.there(), kept.saved.mock.calls.length]).toEqual([true, 0]);
+    stored();
+    await again;
+    expect(kept.saved).toHaveBeenCalledWith('c');
+  });
+});

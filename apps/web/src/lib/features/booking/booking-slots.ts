@@ -1,7 +1,9 @@
 /**
- * What booking pages of office hours need besides their calls: the settings a
- * new page starts with, whether its weekly hours hold together, its slots by
- * the day they fall on for the reader, and what a refusal tells.
+ * What booking pages of office hours need besides their calls: whether a page's
+ * weekly hours hold together, its slots by the day they fall on for the reader,
+ * and what a refusal tells its guest. A guest's page loads this module signed
+ * out; what only the host's side names (a new page's settings, what a refused
+ * change tells the host) is in `booking-host.ts`, so that page loads none of it.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
@@ -22,19 +24,6 @@ export const BOOKING_LIMITS = {
 
 /** The days of the week, as a window names them: 1 for Monday to 7 for Sunday. */
 export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
-
-/** A new page: weekday afternoons in the host's zone, half an hour a slot, two weeks ahead, offered. */
-export function newPageSettings(timeZone: string): BookingPageSettings {
-  return {
-    title: m.booking_default_title(),
-    description: '',
-    timeZone,
-    windows: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, start: '14:00', end: '16:00' })),
-    slotMinutes: 30,
-    daysAhead: 14,
-    enabled: true,
-  };
-}
 
 /**
  * The settings of a page and nothing else of it: what a change sends, which the
@@ -73,20 +62,6 @@ export function slotsByDay(
     else days.push({ day, slots: [slot] });
   }
   return days;
-}
-
-/** What a host is told when a change of a page is refused. */
-export function hostProblem(error: unknown): string {
-  if (!isBackendError(error)) return m.booking_failed();
-  if (error.reason === 'public_links_off' || error.reason === 'sharing_disabled') {
-    return m.booking_public_off();
-  }
-  const places = error.errors.flatMap(({ pointer }) =>
-    pointer ? [pointer.replace(/^\//, '').split('/')[0] ?? ''] : [],
-  );
-  return places.length > 0
-    ? m.booking_refused_at({ places: [...new Set(places)].join(', ') })
-    : m.booking_failed();
 }
 
 /** Why a slot was not booked, as its guest is told; `stale` where the page is to be read again. */

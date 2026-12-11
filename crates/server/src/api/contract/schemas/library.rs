@@ -36,6 +36,8 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
     ),
     ("BatchVisibilityResponse", Members::All),
     ("RekeyedItem", Members::All),
+    // `kept` is left out for an item that had no key.
+    ("UnsettledItem", Members::AllBut(&["kept"])),
     ("SnippetHighlight", Members::All),
     (
         "PaperSearchHit",
@@ -53,7 +55,9 @@ pub(super) const LIBRARY: &[(&str, Members)] = &[
             "pieceKind",
         ]),
     ),
-    ("PaperSearchResponse", Members::All),
+    ("PaperSearchResponse", Members::AllBut(&["vectors"])),
+    ("VectorsUsed", Members::AsWritten),
+    ("SimilarPapers", Members::All),
     ("PaperPageView", Members::All),
     (
         "PaperPagesResponse",

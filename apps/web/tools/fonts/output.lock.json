@@ -1,0 +1,32 @@
+{
+  "cutWith": {
+    "subset-font": "2.9.0",
+    "harfbuzzjs": "1.6.4",
+    "fontverter": "2.0.0",
+    "wawoff2": "2.0.1"
+  },
+  "files": {
+    "d2coding-bold-common.woff2": "256e06d7e316885bd08279da19d42f57a01620389a12c6a0b783634efb64d38a",
+    "d2coding-bold-rest.woff2": "4976fae81d959d755d2dd635b82a67d2ce95f826a81ac39734891472f6701c6e",
+    "d2coding-regular-common.woff2": "470c28ac3f46d181b568931cf2f86f4e4cd098b7dd867c4611c509b8ee310add",
+    "d2coding-regular-rest.woff2": "64ff70d95d15600d7829c1519f61aee4c378dab7ce8dabc9db40e0f4759910c5",
+    "faces-d2coding.css": "20191e56eb43ac1a1d95960ba8709ec5a228c90691047072bd1ee177809cad9f",
+    "faces-noto-sans-jp.css": "e9d44681ddf5f2a0c71dc49e63234eab7eb3f679b34ba5612a3ebe1d78b9c3fb",
+    "faces-noto-sans-kr.css": "9700ca0ff730a4cd8355f7d91bf16fc48f86ffdf32522ce38df4982636296437",
+    "faces-noto-sans-sc.css": "355aa94dd0e5084ad66e02786a674361a61c7ee033ae98badea0e3304fcaf2da",
+    "faces-noto-sans-tc.css": "46034056bb1fb83c1dec58a5d87ac6ebdce1794c665337d14481c413f0143e85",
+    "faces-noto-sans.css": "6d446ee40312cf345c9f6bbafd6a18c698db5eec9855de69fd8de31b56025ce4",
+    "licenses.json": "3042d94e6c4aece4403fa389a8c8cf85ef6de522605996e8ccbddb2bcf278efc",
+    "noto-sans-common.woff2": "2e6b86740bf687b856481f7cb4f367314aaf980189a0998808fcaa46d2138e7b",
+    "noto-sans-jp-common.woff2": "51449f3f2ac46d3db25e28f2b4cfe3efd6b7aac75bfb434d3df0debef2a33e0b",
+    "noto-sans-jp-rest.woff2": "cbe02d58c9e72b3f0ef1aa2ffa3944cee8a27a6c7961920ef1bbda7ef25ee00e",
+    "noto-sans-kr-common.woff2": "d1ff9b006a33cab21c6a35bb757c9ba9705140fd2635c980b2d6a6d99ffce6a6",
+    "noto-sans-kr-rest.woff2": "6b0d3c3130664152203391f6d1228003a557f4022be06329ca6dae63c4e33451",
+    "noto-sans-kr-syllables.woff2": "b80cdffedc1b89e9bd6413e7d2717ad032484deec98efa03e53b8a796354dd5b",
+    "noto-sans-rest.woff2": "30c8544d25bd9c89d5669ec0212f3131e36ad12d5faa30b91844692504ad7a21",
+    "noto-sans-sc-common.woff2": "af7730ef90f7292b1aad750f2fad5420f0270446b47936c876a41466c131f729",
+    "noto-sans-sc-rest.woff2": "30678fab40fe1cb31f6da4331038bd7c22faffab244c4def2c12f2e2afefa243",
+    "noto-sans-tc-common.woff2": "a7b036cd2276d0daffd0737b46914787134160c9d2534666b0c0a61d175e2f97",
+    "noto-sans-tc-rest.woff2": "8fad5dec869fac09be9e0cf9be9c0420e2db3c107d9b1fb3f58b72c4e5b1bda7"
+  }
+}

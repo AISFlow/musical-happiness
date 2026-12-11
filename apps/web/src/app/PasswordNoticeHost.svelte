@@ -33,9 +33,11 @@
     account: Account;
     /** Sends the browser through the organization's provider, back to this page. */
     onProvider: (orgId: string) => Promise<void>;
+    /** Bumped when Settings closes so live device token count stays current. */
+    davTokensRefreshKey?: number | undefined;
   }
 
-  let { workspace, account, onProvider }: Props = $props();
+  let { workspace, account, onProvider, davTokensRefreshKey }: Props = $props();
 
   /** The entry of the client state that says the notice was closed for good. */
   const DISMISSED = 'passwordNoticeDismissed';
@@ -120,6 +122,9 @@
               username={workspace.me?.username ?? ''}
               email={workspace.me?.email}
               onSet={(password: string) => setPassword(password)}
+              readDavTokenCount={() =>
+                account.davTokens().then((api) => api.list().then((list) => list.length))}
+              {davTokensRefreshKey}
               onSignInAgain={signInAgain}
               onDismiss={() => {
                 dismiss(DISMISSED);

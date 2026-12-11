@@ -16,7 +16,7 @@ import { firstKanban } from '$lib/state/workspace-entry.ts';
 import type { SitePage, SiteReader, SiteShell } from '$lib/state/site-reader.ts';
 
 import { parseRoute, routePath } from '../../src/app/route-path.ts';
-import { setup, SMALL } from './support.ts';
+import { serverBackend, setup, SMALL } from './support.ts';
 
 interface Sent {
   url: string;
@@ -97,6 +97,24 @@ describe('the address of a site', () => {
 });
 
 describe('the reader of a site', () => {
+  it('keeps when the settings of a site last changed, read, and sends it with none of them', async () => {
+    const SITE = '/api/v1/w/w1/containers/b1/public-site';
+    const settings = {
+      slug: '',
+      enabled: false,
+      siteTitle: '',
+      siteDescription: '',
+      allowSearch: true,
+      allowTemplateClone: false,
+      allowIndexing: false,
+    };
+    const sent = serve({ [SITE]: { body: { ...settings, updatedAt: 1_700_000_000_000 } } });
+    const backend = serverBackend('');
+    expect((await backend.publicSite('b1')).updatedAt).toBe(1_700_000_000_000);
+    await backend.setPublicSite('b1', { ...settings, updatedAt: 1 });
+    expect(sent.find(({ method }) => method === 'PUT')?.body).toEqual(settings);
+  });
+
   it('reads and searches without cookies, and copies with the session', async () => {
     const sent = serve({
       '/api/v1/public/sites/handbook': { body: { slug: 'handbook' } },
@@ -275,7 +293,11 @@ describe('a site in the memory backend', () => {
     if (!first || !second) throw new Error('the seed has fewer than two boards');
     expect(await backend.publicSite(first.id)).toEqual(NO_SITE);
     const site = { ...NO_SITE, slug: 'our-handbook', enabled: true };
-    expect(await backend.setPublicSite(first.id, site)).toEqual(site);
+    // Stored as given, with when it was (`updatedAt`), as the server answers.
+    expect(await backend.setPublicSite(first.id, site)).toEqual({
+      ...site,
+      updatedAt: expect.any(Number) as number,
+    });
     const taken = await backend.setPublicSite(second.id, site).catch((error: unknown) => error);
     expect(isBackendError(taken) && taken.status === 409 && taken.reason).toBe('slug_taken');
     const kept = await backend

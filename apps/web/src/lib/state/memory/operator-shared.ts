@@ -10,6 +10,8 @@ import {
   type OperatorAuditEntry,
   type OperatorOverview,
   type OperatorRegisterQuery,
+  type OperatorUserSummary,
+  type User,
 } from '../backend.ts';
 
 import { sharedOrgsOf } from './privacy.ts';
@@ -301,4 +303,63 @@ export function overviewOf(world: World): OperatorOverview {
     signupValve: world.signupValve.valve,
     waitlistCount: world.signupWaitlist.length,
   };
+}
+
+export function userSummaryOf(world: World, user: User): OperatorUserSummary {
+  return {
+    id: user.id,
+    username: user.username,
+    email: user.email,
+    displayName: user.displayName,
+    isAdmin: user.isAdmin === true,
+    emailVerifiedAt: world.userEmailVerifiedAt.get(user.id) ?? null,
+    createdAt: user.createdAt,
+    deletedAt: user.deletedAt ?? null,
+    deleteAfter: world.userDeleteAfter.get(user.id) ?? null,
+    processingSuspendedAt: user.processingSuspendedAt ?? null,
+    processingSuspendedReason: world.userSuspensionReason.get(user.id) ?? null,
+    termsVersion: user.termsVersion ?? null,
+    privacyVersion: user.privacyVersion ?? null,
+    sharedOrganizations: sharedOrgsOf(world, user.id).map((org) => ({
+      orgId: org.id,
+      name: org.name,
+      role: org.role,
+    })),
+  };
+}
+
+const STEP_UP_WINDOW_MS = 15 * 60 * 1000;
+
+export function requireOperatorStepUp(world: World, userId: string): User {
+  const user = world.users.get(userId);
+  if (!user || isGone(user)) {
+    throw new BackendError(401, { detail: 'no session' });
+  }
+  if (user.processingSuspendedAt !== undefined) {
+    throw new BackendError(403, {
+      reason: 'processing_suspended',
+      detail: 'processing is suspended for this account',
+    });
+  }
+  if (user.isAdmin !== true) {
+    throw new BackendError(403, {
+      reason: 'admin_required',
+      detail: 'only an administrator of the instance may do this',
+    });
+  }
+  const confirmedAt = world.passwordConfirmedAt.get(userId);
+  if (confirmedAt === undefined || world.now() - confirmedAt > STEP_UP_WINDOW_MS) {
+    throw new BackendError(403, {
+      reason: 'password_confirmation_required',
+      detail: 'recent password confirmation is required for operator endpoints',
+    });
+  }
+  return user;
+}
+
+export function deleteMemoryFeedback(world: World, feedbackId: string): boolean {
+  const idx = world.feedbackSubmissions.findIndex((e) => e.id === feedbackId);
+  if (idx < 0) return false;
+  world.feedbackSubmissions.splice(idx, 1);
+  return true;
 }

@@ -116,6 +116,9 @@ reasons! {
     LargeBodiesBusy => "large_bodies_busy", "Too many large request bodies at once";
     /// A JSON body over 64 KiB stopped coming, or came slower than it must.
     RequestTooSlow => "request_too_slow", "The request body came too slowly";
+    /// A write a page sends again names the account it was first refused under
+    /// (`X-Fvoci-Account`), and the session is now another account's.
+    AnotherAccount => "another_account", "Signed in as another account";
     /// A version of a file was written from a version that is the file's newest no more.
     FileVersionStale => "file_version_stale", "The file has a newer version";
     /// A lease of a file was asked for while another is held: somebody edits it.
@@ -370,6 +373,15 @@ reasons! {
     /// The person, or the organization's members together, asked the AI assistant as
     /// often in the last hour as they may.
     AiRateLimited => "ai_rate_limited", "Too many requests to the AI assistant";
+    /// The base URL given for an organization's OpenAI-compatible AI provider is not an
+    /// allowed public HTTPS endpoint.
+    AiUrlRefused => "ai_url_refused", "AI provider address refused";
+    /// The chosen AI provider (such as `OpenCode`) is not allowed for this organization.
+    AiProviderNotAllowed => "ai_provider_not_allowed", "AI provider not allowed";
+    /// Only members of the organization may use this AI provider.
+    AiMemberRequired => "ai_member_required", "Organization membership required";
+    /// The selected AI model cannot be used from here (for example `OpenCode` free-tier models).
+    AiModelNotAllowed => "ai_model_not_allowed", "AI model not allowed from here";
     /// External Google Maps proxy requests are turned off for this trip or organization.
     ExternalGeoDisabled => "external_geo_disabled", "External geo proxy disabled";
     /// Neither the organization nor the server operator configured a Google Maps API key.

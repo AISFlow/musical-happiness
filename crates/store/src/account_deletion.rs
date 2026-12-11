@@ -198,7 +198,9 @@ impl Store {
                 if let Some(space) = &standing.own_space {
                     scope.invalidate_visibility_of(&space.id)?;
                 }
-                let ended = sessions::delete_sessions_of_user(scope, user_id).await?;
+                let ended =
+                    sessions::end_sign_ins_of_user(scope, user_id, sessions::KeptSession::None)
+                        .await?;
                 password_reset::end_links_of_user(scope, user_id).await?;
                 Ok(DeletionAsking::Asked(
                     Leaving {

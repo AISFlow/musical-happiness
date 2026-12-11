@@ -6,7 +6,9 @@
  * A card's writes are sent in turn (`BlockTurns`), so that two quick ones do
  * not pass each other on the way. A batch takes its turn on every card it
  * names: it is sent once the writes of those cards sent before it have
- * ended, and a write of one of them sent after it waits for its answer.
+ * ended, and a write of one of them sent after it waits for its answer. A
+ * refusal for room or pace ends the turns at once (`RequestOptions.resends`):
+ * what the cards keep of it is sent again by their writer (`BlockWrites`).
  */
 import type { BlockTurns } from '../state/write.ts';
 import type {
@@ -80,6 +82,8 @@ export class ServerBulk {
           method: 'POST',
           json: request,
           query: { disableNotify: telling?.quiet ? 'true' : undefined },
+          // In the cards' turns: a refusal for room or pace ends them at once (`resends`).
+          resends: false,
         },
       );
       return cards.map(cardOf);
@@ -117,6 +121,7 @@ export class ServerBulk {
           method: 'POST',
           json: request,
           query: { disableNotify: telling?.quiet ? 'true' : undefined },
+          resends: false,
         },
       );
       return {

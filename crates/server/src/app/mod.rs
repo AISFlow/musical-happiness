@@ -163,7 +163,7 @@ pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
 pub use webhook_drain::tend as tend_webhooks;
 pub use {about::ServerMetadata, accept_language::Device};
 pub use {card_reverts::REVERT_CARDS_DENIED, comments::is_comment_on};
-pub use {edu::AuditExportCursor, reader::Refreshing};
+pub use {edu::AuditExportCursor, export::ArchiveStep, export::Release, reader::Refreshing};
 mod form_submissions;
 mod public_links;
 mod public_sites;
@@ -379,7 +379,7 @@ struct Inner {
     paper_http: reqwest::Client,
     paper_upkeep: paper_ingest::Upkeep,
     #[cfg(feature = "test-util")]
-    paper_remote_override: std::sync::Mutex<Option<paper_remote::PaperRemoteOverride>>,
+    paper_remote_tests: paper_remote::RemoteTests,
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
 }

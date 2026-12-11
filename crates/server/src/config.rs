@@ -276,7 +276,7 @@ pub struct Configuration {
     /// `mail_soft_bounce_*`).
     #[serde(flatten)]
     pub mail_events: mail_events::MailEventSettings,
-    /// How a search of the database is held (no key: the tests set it).
+    /// How a search is held, and the keys `embed_*` (the platform's embedding service).
     #[serde(flatten)]
     pub search: search::SearchSettings,
     /// The keys `wiki_*` (the limits of a wiki's tree).
@@ -405,6 +405,7 @@ impl Configuration {
             &geo::SECRET_KEYS,
             &accounting_data::SECRET_KEYS,
             &map_tiles::SECRET_KEYS,
+            &search::SECRET_KEYS,
         ];
         outbound::check_secrets_are_text(&keys, &secrets.concat())?;
         let secret_key = secret_key::read(&keys, &env, is_unset)?;

@@ -35,7 +35,14 @@ async function shown({ own = true, hasPassword = false, made = true, kept = {} }
     return Promise.resolve();
   });
   const loginOptions = vi.fn(() => Promise.resolve({ registrationOpen: false, mailEnabled: true }));
-  const account = { setPassword, loginOptions } as Partial<Account> as Account;
+  const davTokens = vi.fn(() =>
+    Promise.resolve({
+      list: () => Promise.resolve([]),
+      issue: () => Promise.reject(new Error('not used')),
+      revoke: () => Promise.reject(new Error('not used')),
+    }),
+  );
+  const account = { setPassword, loginOptions, davTokens } as Partial<Account> as Account;
   const onProvider = vi.fn(() => Promise.resolve());
   render(PasswordNoticeHost, { props: { workspace, account, onProvider } });
   await settle();

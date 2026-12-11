@@ -16,52 +16,70 @@ pub(crate) async fn hold_library_item_row_in_tx(
     scope: &mut Scope<'_>,
     item: &UpsertLibraryItem,
 ) -> Result<(), StoreError> {
-    let (vis_str, ws_id) = visibility_columns(&item.visibility);
-    let authors_param = Param::opt_jsonb(item.authors.as_ref())?;
-    let library_id = item.library_id.to_string();
     for _ in 0..3 {
-        let now = scope.now_millis();
-        let mut insert = scope.sql(
-            "INSERT INTO library_items \
-             (owner_id, library_id, item_key, visibility, workspace_id, title, authors, \
-              year, doi, venue, dav_node_id, created_at, updated_at) VALUES (",
-        );
-        insert
-            .bind(Id(&item.owner_id))
-            .push_bind(", ", library_id.as_str())
-            .push_bind(", ", item.item_key.as_str())
-            .push_bind(", ", vis_str)
-            .push_bind(", ", OptId(ws_id))
-            .push_bind(", ", Param::OptText(item.title.clone()))
-            .push_bind(", ", authors_param.clone())
-            .push_bind(", ", Param::OptInt(item.year.map(i64::from)))
-            .push_bind(", ", Param::OptText(item.doi.clone()))
-            .push_bind(", ", Param::OptText(item.venue.clone()))
-            .push_bind(", ", OptId(item.dav_node_id.as_deref().unwrap_or_default()))
-            .push_bind(", ", Time(now))
-            .push_bind(", ", Time(now))
-            .push(
-                ") ON CONFLICT (org_id, owner_id, library_id, item_key) DO NOTHING \
-                 RETURNING item_key",
-            );
-        let inserted: Option<String> = scope
-            .first(insert)
-            .await
-            .map_err(|e| e.missing_reference("library_item_target"))?;
-        if inserted.is_some() {
-            return Ok(());
-        }
-        let lock_key = item_lock_key(&item.owner_id, item.library_id, item.item_key.as_str());
-        let mut lock = scope.sql("SELECT 1 FROM library_items WHERE owner_id = ");
-        lock.bind(Id(&item.owner_id))
-            .push_bind(" AND library_id = ", library_id.as_str())
-            .push_bind(" AND item_key = ", item.item_key.as_str())
-            .push_lock(scope.row_lock(LockRank::LibraryItem, &lock_key, RowLock::Update));
-        if scope.exists(lock).await? {
+        if put_library_item_row_in_tx(scope, item).await?
+            || lock_library_item_row_in_tx(scope, item).await?.is_some()
+        {
             return Ok(());
         }
     }
     Err(StoreError::NoRows)
+}
+
+/// Puts the row of `item` down without a key, held, if its key is no item's: whether it did.
+pub(crate) async fn put_library_item_row_in_tx(
+    scope: &mut Scope<'_>,
+    item: &UpsertLibraryItem,
+) -> Result<bool, StoreError> {
+    let (vis_str, ws_id) = visibility_columns(&item.visibility);
+    let now = scope.now_millis();
+    let mut insert = scope.sql(
+        "INSERT INTO library_items \
+         (owner_id, library_id, item_key, visibility, workspace_id, title, authors, \
+          year, doi, venue, dav_node_id, created_at, updated_at) VALUES (",
+    );
+    insert
+        .bind(Id(&item.owner_id))
+        .push_bind(", ", item.library_id.to_string())
+        .push_bind(", ", item.item_key.as_str())
+        .push_bind(", ", vis_str)
+        .push_bind(", ", OptId(ws_id))
+        .push_bind(", ", Param::OptText(item.title.clone()))
+        .push_bind(", ", Param::opt_jsonb(item.authors.as_ref())?)
+        .push_bind(", ", Param::OptInt(item.year.map(i64::from)))
+        .push_bind(", ", Param::OptText(item.doi.clone()))
+        .push_bind(", ", Param::OptText(item.venue.clone()))
+        .push_bind(", ", OptId(item.dav_node_id.as_deref().unwrap_or_default()))
+        .push_bind(", ", Time(now))
+        .push_bind(", ", Time(now))
+        .push(
+            ") ON CONFLICT (org_id, owner_id, library_id, item_key) DO NOTHING \
+             RETURNING item_key",
+        );
+    let inserted: Option<String> = scope
+        .first(insert)
+        .await
+        .map_err(|e| e.missing_reference("library_item_target"))?;
+    Ok(inserted.is_some())
+}
+
+/// Holds the row at the key of `item` for the rest of the transaction, and returns it as
+/// it is, if there is one.
+pub(crate) async fn lock_library_item_row_in_tx(
+    scope: &mut Scope<'_>,
+    item: &UpsertLibraryItem,
+) -> Result<Option<LibraryItem>, StoreError> {
+    let lock_key = item_lock_key(&item.owner_id, item.library_id, item.item_key.as_str());
+    let mut lock = scope.sql([
+        "SELECT ",
+        LIBRARY_ITEM_COLUMNS,
+        " FROM library_items WHERE owner_id = ",
+    ]);
+    lock.bind(Id(&item.owner_id))
+        .push_bind(" AND library_id = ", item.library_id.to_string())
+        .push_bind(" AND item_key = ", item.item_key.as_str())
+        .push_lock(scope.row_lock(LockRank::LibraryItem, &lock_key, RowLock::Update));
+    scope.first(lock).await
 }
 
 /// Holds the rows of `upserts`, in their order, then takes the turns of their keys
@@ -145,7 +163,14 @@ async fn write_row_in_tx(
         .map_err(|e| e.missing_reference("library_item_target"))?
         .ok_or(StoreError::NoRows)?;
     let stored = LibraryItem::from_row(&row)?;
-    crate::paper::upsert_item_search_in_tx(scope, &stored, analyzed).await?;
+    let again = crate::paper::analyzed_again(item, stored.citekey.as_deref());
+    crate::paper::upsert_item_search_in_tx(
+        scope,
+        &stored.owner_id,
+        (stored.library_id, &stored.item_key),
+        again.as_ref().unwrap_or(analyzed),
+    )
+    .await?;
     Ok(stored)
 }
 

@@ -22,6 +22,7 @@
     settingsDialogChunk,
     templatePickerChunk,
   } from './dialog-chunks.ts';
+  import type { PasswordChangeActions } from './password-change.ts';
   import { shownSpaceName } from './space-names.ts';
   import ShortcutsDialog from './ShortcutsDialog.svelte';
   import Transfers from './Transfers.svelte';
@@ -38,7 +39,7 @@
     autoLocale?: string | undefined;
     onChooseLanguage?: ((setting: string) => void) | undefined;
     onSignOut?: (() => void) | undefined;
-    onChangePassword?: ((oldPassword: string, newPassword: string) => Promise<void>) | undefined;
+    passwordChange?: PasswordChangeActions | undefined;
     accountSettings?: Snippet | undefined;
     adminHref?: string | undefined;
     onOpenOperatorAdmin?: (() => void) | undefined;
@@ -61,7 +62,7 @@
     autoLocale,
     onChooseLanguage,
     onSignOut,
-    onChangePassword,
+    passwordChange,
     accountSettings,
     adminHref,
     onOpenOperatorAdmin,
@@ -103,7 +104,7 @@
       {autoLocale}
       {onChooseLanguage}
       {onSignOut}
-      {onChangePassword}
+      {passwordChange}
       account={accountSettings}
       {adminHref}
       {onOpenOperatorAdmin}

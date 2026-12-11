@@ -1,8 +1,8 @@
 /**
  * The inline citations (`[@key]`, citations.ts) of a body that is only read, each
  * a place the keyboard reaches. Such a body has no caret to put in a citation, so
- * each is drawn as a button of its own: Tab reaches it, and Enter, Space or
- * ArrowDown opens its preview and moves into it
+ * each is drawn as a button of its own: Tab reaches it, and Enter, Space, ArrowDown
+ * or a click opens its preview and moves into it
  * (features/library/CitationPreviewHost.svelte). Where the body is written, the
  * caret in a citation opens it and Alt+ArrowDown moves in. Only decorations:
  * nothing of it is in the document. Drawn only while the previews are
@@ -33,6 +33,8 @@ const AS_BUTTON = {
   tabindex: '0',
   role: 'button',
   'aria-haspopup': 'dialog',
+  // The host of the previews tells which is open (CitationPreviewHost.svelte).
+  'aria-expanded': 'false',
   [CITATION_ATTRIBUTE]: '',
 };
 

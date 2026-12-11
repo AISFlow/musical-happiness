@@ -21,7 +21,7 @@ pub use self::rows::{
     CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
 use self::rows::{SYNCED_BLOCK_COLUMNS, decode_synced_block, load_usages};
-pub(crate) use self::trash::{KeptSyncedBlocks, bring_back, keep_for_trash};
+pub(crate) use self::trash::{KeptSyncedBlocks, Turn, bring_back, keep_for_trash, take_turns};
 use crate::Store;
 use crate::block_derived::Refreshing;
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, SqlFragment, Time};
@@ -350,6 +350,9 @@ pub(crate) async fn refresh_usages(
     if embedded.is_empty() {
         return Ok(());
     }
+    // Shared, after any restore of them under way: one that commits first is seen here.
+    let ids: Vec<&str> = embedded.iter().copied().collect();
+    take_turns(scope, &ids, Turn::Shared).await?;
     let now = scope.now_millis();
     let mut new = scope.sql(
         "INSERT INTO synced_block_usages (org_id, synced_block_id, block_id, embedded_at) \

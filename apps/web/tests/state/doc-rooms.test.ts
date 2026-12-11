@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 import { LiveChanges } from '$lib/api/live.ts';
+import * as chunkReload from '$lib/chunk-reload.svelte.ts';
 import {
   decodeCaretFrame,
   decodeDocFrame,
@@ -507,6 +508,43 @@ describe('a room on the page connection', () => {
     expect(again).toHaveLength(1);
     expect(again[0]).toMatchObject({ doc: 2, epoch: 2 });
     body.close();
+  });
+
+  it('tells the page it may go only once the server has all that was written', async () => {
+    const registered = vi.spyOn(chunkReload, 'registerActiveBodySettler');
+    const { live, socket } = server();
+    const body = openRoom(live.rooms.line('w1', 'c1'), listener());
+    const [settled, holdsWriting] = registered.mock.calls.at(-1) ?? [];
+    if (!settled || !holdsWriting) throw new Error('the room registered no settler');
+    socket().open();
+    socket().message({
+      type: 'docJoined',
+      workspaceId: 'w1',
+      cardId: 'c1',
+      doc: 5,
+      epoch: 2,
+      mode: 'write',
+    });
+    socket().binary(encodeDocFrame({ doc: 5, epoch: 2, sync: SYNC_STEP_2, payload: whole() }));
+    const doc = body.state.doc;
+    if (!doc) throw new Error('no document');
+    append(doc, 'mine');
+    // Sent, and no answer within the wait: the server has not taken it.
+    const unanswered = settled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await unanswered).toBe(false);
+    const answered = settled();
+    socket().message({ type: 'docAck', doc: 5, epoch: 2, seq: 1 });
+    expect(await answered).toBe(true);
+    expect(holdsWriting()).toBe(false);
+    // Written since it answered: no answer given says so, the room does now.
+    append(doc, 'more');
+    expect(holdsWriting()).toBe(true);
+    // Left as soon as it was written: sent as the room closes, and not answered.
+    const left = settled();
+    body.close();
+    expect(await left).toBe(false);
+    registered.mockRestore();
   });
 
   it('sends all it holds when the state vector of the server cannot be read', () => {

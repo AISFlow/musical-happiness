@@ -11,7 +11,9 @@ import type {
   DeletedItem,
   EmptyTrashResult,
   Paging,
+  PublicLink,
 } from '../backend.ts';
+import type { PublicSite } from '../public-site.ts';
 
 import { categoriesIn, tellCategories } from './categories.ts';
 import { checkCardRestore } from './card-hierarchy.ts';
@@ -240,11 +242,27 @@ export function takeContainerBack(world: World, userId: string, containerId: str
   world.deletedContainers.delete(containerId);
   world.containers.set(containerId, deleted.container);
   world.members.set(containerId, deleted.members);
+  bringBackPublished(world, containerId, deleted);
   for (const block of deleted.blocks) world.blocks.set(block.id, block);
   for (const person of putBack(world, deleted.container, deleted.places)) {
     tellCategories(world, person, deleted.container.workspaceId);
   }
   return deleted.container;
+}
+
+/**
+ * As the server's (`trash::published`): a site and a public link come back off, the
+ * link without its token and the site without an address another site took meanwhile.
+ */
+function bringBackPublished(
+  world: World,
+  containerId: string,
+  { site, link }: { site: PublicSite | undefined; link: PublicLink | undefined },
+): void {
+  if (link) world.publicLinks.set(containerId, { ...link, enabled: false, token: '' });
+  if (!site) return;
+  const taken = [...world.publicSites.values()].some((other) => other.slug === site.slug);
+  world.publicSites.set(containerId, { ...site, enabled: false, slug: taken ? '' : site.slug });
 }
 
 /** Permanently purges one trashed container accessible to `userId`. */

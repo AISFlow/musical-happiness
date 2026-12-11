@@ -3,7 +3,7 @@
 //! Backlinks on item reads), `paper_ingest_identifier` (`write`, gated by
 //! `can_ingest_doi_arxiv`), and of Wave 28A `paper_resolve_citations` and
 //! `paper_export_bibliography` (`read`): what `[@key]` names for the caller, and items as
-//! BibTeX or RIS.
+//! BibTeX or RIS; and of Wave 26B `paper_similar` (`read`): the papers likest one.
 
 use fvoci_model::paper::inline_citation::CitekeyResolutionResponse;
 use fvoci_model::paper::{
@@ -59,6 +59,26 @@ pub(super) struct PaperReadPagesArguments {
     pub(super) from_page: u32,
     /// Inclusive 1-based ending page number (at most 10 pages per call, total capped at 32 KiB).
     pub(super) to_page: u32,
+}
+
+/// Arguments for `paper_similar`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PaperSimilarArguments {
+    /// The workspace, as `list_workspaces` names it.
+    pub(super) workspace_id: String,
+    /// 8-character uppercase Zotero item key (provide either `itemKey` or `davNodeId`).
+    #[serde(default)]
+    pub(super) item_key: Option<String>,
+    /// Optional owning member user UUID when disambiguating shared library items.
+    #[serde(default)]
+    pub(super) owner_id: Option<String>,
+    /// Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.
+    #[serde(default)]
+    pub(super) library_id: Option<String>,
+    /// WebDAV file UUID (provide either `itemKey` or `davNodeId`).
+    #[serde(default)]
+    pub(super) dav_node_id: Option<String>,
 }
 
 /// Arguments for `paper_ingest_identifier`.
@@ -163,6 +183,66 @@ pub(super) async fn paper_read_pages(
         dav_node_id: args.dav_node_id.as_deref(),
     };
     let res = ws.app.read_library_pages(reader, locator, range).await?;
+    Ok(to_json(&res)?)
+}
+
+pub(super) async fn paper_similar(
+    app: &App,
+    caller: &Caller,
+    args: PaperSimilarArguments,
+) -> Result<Value, ToolError> {
+    let ws = enter(
+        app,
+        caller,
+        &args.workspace_id,
+        ApiTokenScope::Read,
+        ContainerKinds::LINKED,
+    )
+    .await?
+    .require_no_guest()?;
+    let item_key = args
+        .item_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let library_id = args
+        .library_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let owner_id = args
+        .owner_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let dav_node_id = args
+        .dav_node_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if item_key.is_none() && dav_node_id.is_none() {
+        return Err(ToolError::arguments(
+            "either itemKey or davNodeId must be provided",
+        ));
+    }
+    for (id, name) in [(owner_id, "ownerId"), (dav_node_id, "davNodeId")] {
+        if id.is_some_and(|id| !is_id(id)) {
+            return Err(ToolError::arguments(&format!("{name} must be a UUID")));
+        }
+    }
+    let reader = PaperReader {
+        user_id: &ws.caller.user_id,
+        workspace_id: &ws.workspace_id,
+        role: ws.role,
+        org_kind: ws.kind,
+    };
+    let locator = LibraryItemLocator {
+        item_key,
+        owner_id,
+        library_id,
+        dav_node_id,
+    };
+    let res = Box::pin(ws.app.similar_papers(reader, locator)).await?;
     Ok(to_json(&res)?)
 }
 
@@ -287,11 +367,17 @@ pub(super) async fn paper_export_bibliography(
         org_kind: ws.kind,
     };
     let _slot = ws.app.start_export(&ws.caller.user_id)?;
+    let mut shadowed = Vec::new();
     let rows = match args.keys {
         Some(keys) if keys.is_empty() => {
             return Err(ToolError::arguments("keys must name at least one key"));
         }
-        Some(keys) => ws.app.cited_items_by_keys(reader, &keys).await?,
+        Some(keys) => {
+            // One read of what the keys name: the notice is of the entries written.
+            let rows = ws.app.cited_items_by_keys(reader, &keys).await?;
+            shadowed = ws.app.shadowed_of(reader, &rows).await?;
+            rows
+        }
         None => {
             let scope = args
                 .scope
@@ -310,6 +396,10 @@ pub(super) async fn paper_export_bibliography(
         "total": rows.len(),
         "truncated": truncated,
         "text": text,
+        "shadowed": shadowed
+            .iter()
+            .map(|(key, yours)| serde_json::json!({"key": key, "yours": yours}))
+            .collect::<Vec<_>>(),
     }))
 }
 
