@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use sqlx::postgres::PgConnectOptions;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -64,12 +65,20 @@ impl CommitProxy {
         self.port
     }
 
-    /// `url`, a PostgreSQL URL, through the proxy listening on `port`.
+    /// `url`, a PostgreSQL URL, through the proxy listening on `port`, in plain text:
+    /// the proxy reads the messages, so the connection asks for no TLS.
     pub(crate) fn through(port: u16, url: &str) -> String {
         let (scheme, rest) = url.split_once("://").expect("a URL");
         let (user, rest) = rest.split_once('@').expect("a user");
         let (_, path) = rest.split_once('/').expect("a database");
-        format!("{scheme}://{user}@127.0.0.1:{port}/{path}")
+        let (database, query) = path.split_once('?').unwrap_or((path, ""));
+        let mut parameters: Vec<&str> = query
+            .split('&')
+            .filter(|parameter| !parameter.is_empty() && !parameter.starts_with("sslmode="))
+            .collect();
+        parameters.push("sslmode=disable");
+        let parameters = parameters.join("&");
+        format!("{scheme}://{user}@127.0.0.1:{port}/{database}?{parameters}")
     }
 
     /// Loses the next `COMMIT` of a transaction that ran a statement holding `text`.
@@ -89,10 +98,11 @@ impl Drop for CommitProxy {
     }
 }
 
-/// `host:port` of a PostgreSQL URL.
+/// `host:port` of a PostgreSQL URL: the port PostgreSQL listens on (5432) where it
+/// names none.
 pub(crate) fn host_of(url: &str) -> String {
-    let (_, rest) = url.split_once('@').expect("a user");
-    rest.split_once('/').expect("a database").0.to_owned()
+    let options: PgConnectOptions = url.parse().expect("a PostgreSQL URL");
+    format!("{}:{}", options.get_host(), options.get_port())
 }
 
 /// Relays one connection, the startup as it is and then message by message.
@@ -109,8 +119,8 @@ async fn relay(mut client: TcpStream, mut server: TcpStream, armed: Armed) {
     }
 }
 
-/// The startup's messages have no type byte: relays them, and the one-byte refusal of
-/// TLS, until the client's startup itself.
+/// The startup's messages have no type byte: refuses TLS itself (`N`), since it reads
+/// the messages after, and relays the client's startup.
 async fn relay_startup(client: &mut TcpStream, server: &mut TcpStream) -> std::io::Result<()> {
     const SSL_REQUEST: u32 = 80_877_103;
     loop {
@@ -121,14 +131,13 @@ async fn relay_startup(client: &mut TcpStream, server: &mut TcpStream) -> std::i
         let code = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
         let mut rest = vec![0_u8; length.saturating_sub(8)];
         client.read_exact(&mut rest).await?;
+        if code == SSL_REQUEST {
+            client.write_all(b"N").await?;
+            continue;
+        }
         server.write_all(&head).await?;
         server.write_all(&rest).await?;
-        if code != SSL_REQUEST {
-            return Ok(());
-        }
-        let mut refusal = [0_u8; 1];
-        server.read_exact(&mut refusal).await?;
-        client.write_all(&refusal).await?;
+        return Ok(());
     }
 }
 
@@ -219,4 +228,23 @@ async fn to_client(mut from: OwnedReadHalf, mut to: OwnedWriteHalf, swallowing: 
             return;
         }
     }
+}
+
+#[test]
+fn an_address_without_a_port_is_postgresqls_and_the_proxy_asks_for_no_tls() {
+    assert_eq!(
+        host_of("postgres://u:p@127.0.0.1/db?sslmode=disable"),
+        "127.0.0.1:5432"
+    );
+    assert_eq!(
+        host_of("postgres://u:p@127.0.0.1:17070/db"),
+        "127.0.0.1:17070"
+    );
+    assert_eq!(
+        CommitProxy::through(
+            9,
+            "postgres://u:p@db.example/fvoci?sslmode=require&application_name=t"
+        ),
+        "postgres://u:p@127.0.0.1:9/fvoci?application_name=t&sslmode=disable"
+    );
 }
