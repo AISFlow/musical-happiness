@@ -12,6 +12,7 @@
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
+import { featureOnlyTexts, textsIn, watchScripts } from './feature-words.support.ts';
 import { person, register, signedIn, signInOnPage, watchErrors, type Schemas } from './support.ts';
 
 test.use({ locale: 'en-US', timezoneId: 'UTC' });
@@ -93,17 +94,22 @@ test('catalog: lazy page, an entry with a place and a photo, gallery, list, reca
   const errors = watchErrors(page);
   const fetched: string[] = [];
   page.on('request', (request) => fetched.push(request.url()));
+  // A chunk of strings is named by its hash: what loads is read for the catalog's own words.
+  const catalogWords = featureOnlyTexts('lib/features/catalog');
+  const scripts = watchScripts(page);
 
   await page.goto('/');
   await signInOnPage(page, taster);
   await page.goto(`/w/${ws}`);
   await expect(page.getByTestId('app-shell')).toBeVisible();
   expect(fetched.filter((url) => /CatalogHub|CatalogPage|maplibre/.test(url))).toEqual([]);
+  expect(await textsIn(page.request, scripts, catalogWords)).toEqual([]);
 
   await page.getByTestId('open-catalog').click();
   await expect(page).toHaveURL(new RegExp(`/w/${ws}/catalog$`));
   await expect(page.getByTestId('catalog-first')).toBeVisible();
   expect(fetched.some((url) => url.includes('CatalogPage'))).toBe(true);
+  expect((await textsIn(page.request, scripts, catalogWords)).length).toBeGreaterThan(0);
 
   // A catalog, made in its drawer.
   await page.getByTestId('catalog-first').getByTestId('catalog-new').click();

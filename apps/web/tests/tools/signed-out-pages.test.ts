@@ -1,0 +1,162 @@
+/**
+ * The pages a signed-out reader opens past the entry: the build pins the strings their
+ * own modules name by the pages that name them, and its guard fails a build where such a
+ * page reaches a signed-in host or the strings after sign-in.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import type { Rolldown } from 'vite';
+import { afterAll, describe, expect, it } from 'vitest';
+
+import { verifyChunkIsolation, type ChunkGraphNode } from '../../tools/build/chunk-isolation.ts';
+import {
+  namedBy,
+  placeSignedOutStrings,
+  signedOutStrings,
+} from '../../tools/build/signed-out-strings.ts';
+
+import { linkPageChunks } from './link-pages.ts';
+
+/** What the guard says of the signed-out pages alone. */
+const signedOutProblems = (graph: readonly ChunkGraphNode[]): string[] =>
+  verifyChunkIsolation(graph).filter((problem) => problem.includes('signed-out page'));
+
+/** The pages' graph, with the chunk of each of `pages` importing `imported` as well. */
+function importing(pages: readonly string[], ...imported: string[]): ChunkGraphNode[] {
+  return [
+    ...linkPageChunks(0x40).map((node) =>
+      pages.some((page) => node.fileName.startsWith(`static/${page}-`))
+        ? { ...node, imports: [...node.imports, ...imported] }
+        : node,
+    ),
+    ...imported.map((fileName) => ({ fileName, imports: [], moduleIds: [] })),
+  ];
+}
+
+describe('the guard of the pages a signed-out reader opens', () => {
+  it('passes the pages on their own strings', () => {
+    expect(signedOutProblems(linkPageChunks(0x40))).toEqual([]);
+    const own = 'static/i18n-open-0a1b2c-0000000000000050.js';
+    expect(signedOutProblems(importing(['SharedJournalPage'], own))).toEqual([]);
+  });
+
+  it('fails the readers of the first graph, on a chunk of the strings after sign-in', () => {
+    const after = 'static/i18n-0000000000000051.js';
+    const readers = ['BookEntry', 'SharedJournalPage', 'SiteArticle'];
+    expect(signedOutProblems(importing(readers, after))).toEqual(
+      readers.map(
+        (page) => `signed-out page "${page}" statically imports forbidden chunk "${after}"`,
+      ),
+    );
+  });
+
+  it('fails a reader on the R&R strings, or on a signed-in host it loads on demand', () => {
+    const rnr = 'static/i18n-rnr-0000000000000052.js';
+    const board = 'static/BoardPage-0000000000000053.js';
+    expect(signedOutProblems(importing(['SharedApp'], rnr, board))).toEqual([
+      `signed-out page "SharedApp" statically imports forbidden chunk "${rnr}"`,
+      `signed-out page "SharedApp" statically imports forbidden chunk "${board}"`,
+    ]);
+  });
+
+  it('finds a page by its source module, in whatever chunk holds it, and fails without it', () => {
+    const after = 'static/i18n-0000000000000054.js';
+    const merged = importing(['SiteArticle'], after).map((node) =>
+      node.fileName.startsWith('static/SiteArticle-')
+        ? { ...node, fileName: 'static/BodyView-0000000000000055.js' }
+        : node,
+    );
+    expect(signedOutProblems(merged)).toEqual([
+      `signed-out page "SiteArticle" statically imports forbidden chunk "${after}"`,
+    ]);
+    const without = linkPageChunks(0x40).filter(
+      (node) => !node.fileName.startsWith('static/SiteArticle-'),
+    );
+    expect(verifyChunkIsolation(without)).toContain(
+      'missing the chunk of signed-out page "SiteArticle" (src/lib/features/public-site/SiteArticle.svelte)',
+    );
+  });
+});
+
+describe('the strings of the pages a signed-out reader opens', () => {
+  const webRoot = mkdtempSync(path.join(tmpdir(), 'signed-out-strings-'));
+  afterAll(() => {
+    rmSync(webRoot, { recursive: true, force: true });
+  });
+  const messages = path.join(webRoot, 'src/lib/i18n/paraglide/messages');
+  const sourceOf = (file: string, text: string): string => {
+    const at = path.join(webRoot, file);
+    mkdirSync(path.dirname(at), { recursive: true });
+    writeFileSync(at, text);
+    return at;
+  };
+  // Page A names `a` and, through a helper it imports, `both`; page B names `both` and
+  // `b`; the host's module names `host`, and no page imports it.
+  const pageA = sourceOf('src/a/PageA.svelte', "{m.a()} {m['Dotted.key']()}");
+  const helper = sourceOf('src/a/helper.ts', 'export const said = () => m.both();');
+  const pageB = sourceOf('src/b/PageB.svelte', '{m.both()} {m.b()} <!-- {m.host()} -->');
+  const host = sourceOf('src/b/host.ts', 'export const told = () => m.host();');
+  const barrel = path.join(webRoot, 'src/lib/i18n/paraglide/messages.js');
+  const message = (key: string): string => path.join(messages, `${key}.js`);
+  const exportsOf: Record<string, string[]> = {
+    [message('a')]: ['a'],
+    [message('both')]: ['both'],
+    [message('b')]: ['b'],
+    [message('host')]: ['host'],
+    [message('dotted_key')]: ['dotted_key', 'Dotted.key'],
+  };
+  const imports: Record<string, string[]> = {
+    [pageA]: [helper, barrel],
+    [helper]: [barrel],
+    [pageB]: [barrel],
+    [host]: [barrel],
+    [path.join(messages, '_index.js')]: Object.keys(exportsOf),
+  };
+  const ctx = {
+    getModuleInfo: (id: string) =>
+      id in imports || id in exportsOf
+        ? ({ id, importedIds: imports[id] ?? [], exports: exportsOf[id] ?? [] } as never)
+        : null,
+  } satisfies Rolldown.ChunkingContext;
+  const pages = [
+    { name: 'PageA', source: 'src/a/PageA.svelte' },
+    { name: 'PageB', source: 'src/b/PageB.svelte' },
+  ];
+
+  it('puts each message in the chunk of the set of pages whose modules name it', () => {
+    const { chunkOf, keysOf } = placeSignedOutStrings(webRoot, ctx, pages);
+    expect([...(keysOf.get('PageA')?.keys() ?? [])].sort()).toEqual(['Dotted.key', 'a', 'both']);
+    expect(keysOf.get('PageA')?.get('both')).toBe(helper);
+    expect([...(keysOf.get('PageB')?.keys() ?? [])].sort()).toEqual(['b', 'both']);
+    const onlyA = chunkOf.get(message('a'));
+    expect(onlyA).toMatch(/^i18n-open-[0-9a-f]{6}$/);
+    expect(chunkOf.get(message('dotted_key'))).toBe(onlyA);
+    const shared = chunkOf.get(message('both'));
+    const onlyB = chunkOf.get(message('b'));
+    expect(new Set([onlyA, shared, onlyB]).size).toBe(3);
+    expect(chunkOf.has(message('host'))).toBe(false);
+  });
+
+  it('leaves a message no page names to the groups after it, and fails on a page not in the graph', () => {
+    const name = signedOutStrings(webRoot, pages);
+    expect(name(message('host'), ctx)).toBeNull();
+    expect(name(message('b'), ctx)).toBe(
+      placeSignedOutStrings(webRoot, ctx, pages).chunkOf.get(message('b')),
+    );
+    const gone = [...pages, { name: 'PageC', source: 'src/c/PageC.svelte' }];
+    expect(() => placeSignedOutStrings(webRoot, ctx, gone)).toThrow(
+      'signed-out strings: no module src/c/PageC.svelte for page "PageC"',
+    );
+  });
+
+  it('keeps in a group the messages a page without a session names, and leaves the rest', () => {
+    const name = namedBy(webRoot, 'i18n-auth', pages);
+    for (const key of ['a', 'both', 'b', 'dotted_key']) {
+      expect(name(message(key), ctx)).toBe('i18n-auth');
+    }
+    expect(name(message('host'), ctx)).toBeNull();
+    expect(namedBy(webRoot, 'i18n-auth', pages.slice(1))(message('a'), ctx)).toBeNull();
+  });
+});

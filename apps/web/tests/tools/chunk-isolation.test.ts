@@ -30,17 +30,19 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     const singleOutput = Array.isArray(output) ? output[0] : output;
     const splitting = singleOutput?.codeSplitting;
     const groups = typeof splitting === 'object' ? (splitting.groups ?? []) : [];
+    // The pre-auth strings a page without a session names, and the strings of the pages a
+    // signed-out reader opens, are named by the pages that name them
+    // (`signed-out-pages.test.ts`); the rest go by the entries that use them, by hash.
     expect(groups.map((group) => group.name)).toEqual([
       'svelte',
       'leaf-constants',
       'i18n-boot',
-      'i18n-auth',
+      expect.any(Function),
       'i18n-forms',
-      'i18n-site',
+      expect.any(Function),
       'i18n-rnr',
       'i18n',
     ]);
-    // The other strings go by the entries that use them, in chunks named by their hash.
     expect(groups.at(-1)).toMatchObject({ entriesAware: true });
     const names = singleOutput?.chunkFileNames;
     if (typeof names !== 'function') throw new Error('chunkFileNames is a function');

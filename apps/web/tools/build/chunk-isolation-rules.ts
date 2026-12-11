@@ -39,6 +39,53 @@ export const PREAUTH_ENTRIES = [
   'PublicSitePage',
 ] as const;
 
+/** A page a signed-out reader opens, by its name and its source module (from `apps/web`). */
+export interface SignedOutPage {
+  readonly name: string;
+  readonly source: string;
+}
+
+/**
+ * The pages a signed-out reader opens past the entry: a booking page, a public link and
+ * the readers it picks once its token resolves, a published site and its article, and what
+ * draws their maps and code. A public link's board is `BoardPage`, the signed-in board,
+ * and its files `FileViewer`: those it loads on demand as they are. The strings these
+ * pages' own modules name are pinned by the pages that name them (`signed-out-strings.ts`),
+ * and each page's static closure reaches nothing `FORBIDDEN_IN_PREAUTH` names.
+ */
+export const SIGNED_OUT_PAGES: readonly SignedOutPage[] = [
+  { name: 'BookEntry', source: 'src/app/BookEntry.svelte' },
+  { name: 'SharedApp', source: 'src/app/SharedApp.svelte' },
+  { name: 'SharedTreeReader', source: 'src/app/SharedTreeReader.svelte' },
+  { name: 'SharedTripPage', source: 'src/app/SharedTripPage.svelte' },
+  { name: 'SharedJournalPage', source: 'src/app/SharedJournalPage.svelte' },
+  { name: 'PublicSitePage', source: 'src/app/PublicSitePage.svelte' },
+  { name: 'SiteArticle', source: 'src/lib/features/public-site/SiteArticle.svelte' },
+  { name: 'VectorMap', source: 'src/lib/components/vector-map/VectorMap.svelte' },
+  { name: 'code-view', source: 'src/lib/editor/code-view.ts' },
+];
+
+/** The source module of each pre-authentication entry (from `apps/web`), where its strings are read. */
+export const PREAUTH_SOURCES: Readonly<Record<(typeof PREAUTH_ENTRIES)[number], string>> = {
+  index: 'src/app/main.ts',
+  App: 'src/app/App.svelte',
+  SignInPage: 'src/lib/features/account/SignInPage.svelte',
+  InvitePage: 'src/lib/features/account/InvitePage.svelte',
+  AccountLeaving: 'src/lib/features/account/AccountLeaving.svelte',
+  ResetPasswordApp: 'src/app/ResetPasswordApp.svelte',
+  VerifyEmailApp: 'src/app/VerifyEmailApp.svelte',
+  RevertEmailApp: 'src/app/RevertEmailApp.svelte',
+  ConfirmEmailApp: 'src/app/ConfirmEmailApp.svelte',
+  FormEntry: 'src/app/FormEntry.svelte',
+  PublicSitePage: 'src/app/PublicSitePage.svelte',
+};
+
+/** Every page read without a session: the pre-authentication entries, then the signed-out readers', each once. */
+export const SESSIONLESS_PAGES: readonly SignedOutPage[] = [
+  ...PREAUTH_ENTRIES.map((name) => ({ name, source: PREAUTH_SOURCES[name] })),
+  ...SIGNED_OUT_PAGES.filter((page) => !(PREAUTH_ENTRIES as readonly string[]).includes(page.name)),
+];
+
 /** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
 export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'WorkspaceShellHost',

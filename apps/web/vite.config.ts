@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config';
 import { checkChunkIsolation } from './tools/build/chunk-isolation.ts';
 import { cspHashes } from './tools/build/inline-scripts.ts';
 import { checkHashedNames, precompress } from './tools/build/output.ts';
+import { namedBy, signedOutStrings } from './tools/build/signed-out-strings.ts';
 import { pdfjsData } from './tools/build/pdfjs-data.ts';
 import { rhwpWasm } from './tools/build/rhwp-wasm.ts';
 import { studioVersion } from './tools/build/rhwp-studio.ts';
@@ -173,15 +174,18 @@ export default defineConfig(({ command }) => ({
             },
             {
               // Boot, error, and generic UI strings needed before sign-in or shell mount (the
-              // shell's problem line says the two import lines).
+              // shell's problem line says the two import lines), with the name a space of one's
+              // own is shown by (`workspace-name.ts`), which the boot and a public link name.
               name: 'i18n-boot',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:app|error|problem|ui|shared|centerpanel)_|boardpage_newversion|people_deleted_user|shell_workspace_unnamed|import_problem_(?:server_)?busy\.)/i,
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:app|error|problem|ui|shared|centerpanel)_|boardpage_newversion|people_deleted_user|shell_workspace_unnamed|own_space_name\.|import_problem_(?:server_)?busy\.)/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },
             {
-              // Pre-authentication, account, invitation, password-reset, legal, and lock-gate strings.
-              name: 'i18n-auth',
+              // Pre-authentication, account, invitation, password-reset, legal, and lock-gate
+              // strings that a page read without a session names (`SESSIONLESS_PAGES`); the
+              // rest, an account's own settings, go with the strings after sign-in.
+              name: namedBy(import.meta.dirname, 'i18n-auth'),
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:account|auth|login|sign_in|register|reset|invite|verify|password|email|oidc|sso|own_space|terms|legal)_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
@@ -195,10 +199,12 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
-              // The strings of a published site's page (`/s/...`), which is read before
-              // signing in.
-              name: 'i18n-site',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]site_/i,
+              // The strings of the pages a signed-out reader opens past the entry (a booking
+              // page, a public link's readers, a published site: `SIGNED_OUT_PAGES`), in chunks
+              // by the set of those pages whose own modules name them, `i18n-open-*`: such a
+              // page loads its own strings and none of the strings after sign-in.
+              name: signedOutStrings(import.meta.dirname),
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },
@@ -214,14 +220,15 @@ export default defineConfig(({ command }) => ({
               // Every other string goes by the entries that use it (Rolldown's own graph, after
               // linking: the messages' one barrel hides from `getModuleInfo` which entry uses
               // which), so a signed-in page loads the strings of what it draws and few more.
-              // A set under 40 KiB joins its nearest neighbour: smaller sets mean more chunks,
-              // and a longer list of them to preload in every chunk before them (`App`'s too).
-              // No page before sign-in loads one of these (`FORBIDDEN_IN_PREAUTH`).
+              // A set under 16 KiB joins its nearest neighbour: smaller sets mean more chunks,
+              // and a longer list of them to preload in every chunk before them (`App`'s too),
+              // larger ones more strings a page does not draw. No page before sign-in, and no
+              // page a signed-out reader opens, loads one of these (`FORBIDDEN_IN_PREAUTH`).
               name: 'i18n',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
               minShareCount: 2,
               entriesAware: true,
-              entriesAwareMergeThreshold: 40 * 1024,
+              entriesAwareMergeThreshold: 16 * 1024,
               includeDependenciesRecursively: false,
             },
           ],

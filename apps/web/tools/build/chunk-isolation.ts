@@ -8,7 +8,9 @@
  *       the pages a mailed link or the sign-in form opens: `ResetPasswordApp`,
  *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`, and an intake form's
  *       `FormEntry`) statically reach `WorkspaceShellHost`, `BoardPage`, `OperatorAdminHost`,
- *       or a chunk of the strings after sign-in (`i18n-<hash>`, `i18n-rnr`), or
+ *       or a chunk of the strings after sign-in (`i18n-<hash>`, `i18n-rnr`), or a page a
+ *       signed-out reader opens past the entry (`SIGNED_OUT_PAGES`: a booking page, a public
+ *       link's readers, a published site's article), found by its source module, does, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures, or
  *   (e) a lazy feature's folder (`LAZY_FEATURES`), or a module of it kept
@@ -28,6 +30,8 @@ import {
   LAZY_FEATURES,
   LAZY_SPLIT_MODULES,
   PREAUTH_ENTRIES,
+  SESSIONLESS_PAGES,
+  SIGNED_OUT_PAGES,
 } from './chunk-isolation-rules.ts';
 
 export {
@@ -36,6 +40,8 @@ export {
   LAZY_FEATURES,
   LAZY_SPLIT_MODULES,
   PREAUTH_ENTRIES,
+  SESSIONLESS_PAGES,
+  SIGNED_OUT_PAGES,
 };
 
 export interface ChunkGraphNode {
@@ -222,6 +228,37 @@ function keptElsewhereLeaks(
   return problems;
 }
 
+/**
+ * Where a page a signed-out reader opens past the entry (`SIGNED_OUT_PAGES`) statically
+ * reaches a chunk `FORBIDDEN_IN_PREAUTH` names: a signed-in host, or the strings after sign-in.
+ * Its chunk is the one that holds its source module; none holding it fails closed.
+ */
+function signedOutLeaks(
+  chunks: readonly ChunkGraphNode[],
+  byFile: ReadonlyMap<string, ChunkGraphNode>,
+): string[] {
+  const problems: string[] = [];
+  for (const page of SIGNED_OUT_PAGES) {
+    const roots = chunks.filter((chunk) =>
+      chunk.moduleIds.some((id) =>
+        id.replaceAll('\\', '/').split('?')[0]?.endsWith(`/${page.source}`),
+      ),
+    );
+    if (roots.length === 0) {
+      problems.push(`missing the chunk of signed-out page "${page.name}" (${page.source})`);
+      continue;
+    }
+    for (const reached of staticClosure(roots, byFile)) {
+      if (FORBIDDEN_IN_PREAUTH.has(chunkStem(reached.fileName))) {
+        problems.push(
+          `signed-out page "${page.name}" statically imports forbidden chunk "${reached.fileName}"`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** Verifies chunk cycles, `index.html` preloads, pre-auth closures, and lazy-split boundaries. */
 export function verifyChunkIsolation(
   chunks: readonly ChunkGraphNode[],
@@ -274,6 +311,7 @@ export function verifyChunkIsolation(
     }
   }
 
+  problems.push(...signedOutLeaks(chunks, byFile));
   problems.push(...lazyFeatureLeaks(chunks));
 
   for (const hostStem of ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const) {

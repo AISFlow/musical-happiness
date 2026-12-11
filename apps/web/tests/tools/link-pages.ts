@@ -1,20 +1,27 @@
 /**
- * The pages a link opens before a session, as the build's tests draw them into a graph
- * of chunks or a bundle.
+ * The pages a link opens before a session, and those a signed-out reader opens past
+ * them, as the build's tests draw them into a graph of chunks or a bundle.
  */
 import path from 'node:path';
 
-import { PREAUTH_ENTRIES, type ChunkGraphNode } from '../../tools/build/chunk-isolation.ts';
+import {
+  PREAUTH_ENTRIES,
+  SESSIONLESS_PAGES,
+  type ChunkGraphNode,
+} from '../../tools/build/chunk-isolation.ts';
 
-/** The pre-auth pages a link opens (mail, a form's, a site's), each a chunk of its own: those of `PREAUTH_ENTRIES` from the first on. */
-const LINK_PAGES = PREAUTH_ENTRIES.slice(PREAUTH_ENTRIES.indexOf('ResetPasswordApp'));
+/**
+ * The pre-auth pages a link opens (mail, a form's, a site's), each a chunk of its own: those
+ * of `PREAUTH_ENTRIES` from the first on, then the pages a signed-out reader opens past them.
+ */
+const LINK_PAGES = SESSIONLESS_PAGES.slice(PREAUTH_ENTRIES.indexOf('ResetPasswordApp'));
 
 /** Those pages as chunks of a graph, numbered from `first` on. */
 export function linkPageChunks(first: number): ChunkGraphNode[] {
-  return LINK_PAGES.map((stem, at) => ({
-    fileName: `static/${stem}-${(first + at).toString(16).padStart(16, '0')}.js`,
+  return LINK_PAGES.map(({ name, source }, at) => ({
+    fileName: `static/${name}-${(first + at).toString(16).padStart(16, '0')}.js`,
     imports: [],
-    moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`],
+    moduleIds: [`/repo/apps/web/${source}`],
   }));
 }
 

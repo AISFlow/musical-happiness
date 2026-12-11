@@ -3599,6 +3599,7 @@
   "trip_note_day": "노트의 날짜",
   "trip_note_delete": "이 노트 지우기",
   "trip_note_delete_info": "“{title}” 노트와 그 댓글이 여행의 모두에게서 지워집니다.",
+  "trip_note_delete_confirm": "삭제",
   "trip_tab_notes": "노트",
   "trip_tab_map": "지도",
   "trip_tab_money": "경비",
