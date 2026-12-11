@@ -23,6 +23,7 @@ pub(super) fn all_env_keys() -> impl Iterator<Item = (&'static str, EnvKind)> {
         &geo::ENV_KEYS,
         &accounting_data::ENV_KEYS,
         &map_tiles::ENV_KEYS,
+        &search::ENV_KEYS,
         &webhooks::ENV_KEYS,
         &edu::ENV_KEYS,
     ];

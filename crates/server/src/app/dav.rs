@@ -87,7 +87,7 @@ impl App {
             .await?;
         Ok(DavRootAccess {
             root,
-            can_write: true,
+            can_write: verified.access.allows_write(),
             lock_override: LockOverride::None,
         })
     }
@@ -138,7 +138,7 @@ impl App {
             .await?;
         Ok(DavRootAccess {
             root,
-            can_write: true,
+            can_write: verified.access.allows_write(),
             lock_override: if role == WorkspaceRole::Admin {
                 LockOverride::Any
             } else {

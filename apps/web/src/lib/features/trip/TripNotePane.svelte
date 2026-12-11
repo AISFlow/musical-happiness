@@ -98,7 +98,7 @@
         bind:open={deleting}
         title={m.trip_note_delete()}
         description={m.trip_note_delete_info({ title: note.title })}
-        confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
+        confirmLabel={m.trip_note_delete_confirm()}
         destructive
         onConfirm={onDelete}
       />

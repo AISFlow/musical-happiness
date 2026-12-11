@@ -97,6 +97,8 @@ export class AccountRequests {
 
   constructor(http: Http) {
     this.#http = http;
+    // A request the server did not read is sent again as the account it was refused under.
+    http.account = () => this.#userId;
   }
 
   /** Clears the cached signed-in user ID on sign-in or sign-out (§1.3.5). */

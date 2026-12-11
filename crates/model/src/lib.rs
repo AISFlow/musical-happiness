@@ -131,9 +131,9 @@ pub use account_deletion::{
 pub use ai::{
     AI_KEY_HINT_CHARS, AI_MAX_API_KEY_CHARS, AI_MAX_ATTACHMENTS_BYTES, AI_MAX_CONTEXT_CHARS,
     AI_MAX_LANGUAGE_CHARS, AI_MAX_MODEL_CHARS, AI_MAX_OUTPUT_TOKENS, AI_MAX_PROMPT_CHARS, AiAction,
-    AiAssistRequest, AiAssistResult, AiKeySource, AiStatus, AiTestOutcome, AiUsage,
+    AiAssistRequest, AiAssistResult, AiKeySource, AiProvider, AiStatus, AiTestOutcome, AiUsage,
     DEFAULT_AI_MODEL, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest, OrgAiTestResult,
-    ai_key_hint, is_ai_api_key, is_ai_model_name,
+    ai_key_hint, is_ai_api_key, is_ai_model_name, is_model_name_for, is_openai_model_name,
 };
 pub use allowlist::{
     NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,

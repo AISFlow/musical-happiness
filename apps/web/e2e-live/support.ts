@@ -28,6 +28,8 @@ import { screensDir } from '../e2e/screens.ts';
 
 import type { components } from '../src/lib/api/contract.ts';
 
+import { watchErrors } from './errors.support.ts';
+
 export type Schemas = components['schemas'];
 
 export interface Person {
@@ -239,12 +241,7 @@ export async function koreanShots(
   await context.close();
 }
 
-/** Fails the test on anything the page throws. Call before the page loads. */
-export function watchErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
-  return errors;
-}
+export { watchErrors };
 
 /**
  * What a test board is made of: a select property "Status", a text property

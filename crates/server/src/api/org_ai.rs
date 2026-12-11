@@ -1,5 +1,5 @@
 //! The AI assistant of an organization, for its administrators: its settings, and the
-//! try of a key. A key is never answered: whether the organization has one, and the last
+//! try of a key; and the embeddings of its search ([`embeddings`]). A key is never answered: whether the organization has one, and the last
 //! characters it is shown by.
 
 use axum::body::Bytes;
@@ -14,10 +14,13 @@ use super::{ApiResult, decode_object, json_response};
 use crate::app::App;
 use crate::error::AppError;
 
+mod embeddings;
+
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_org_ai, handle_put_org_ai))
         .routes(routes!(handle_test_org_ai))
+        .merge(embeddings::routes())
 }
 
 /// Decodes a body that may carry a key: what is wrong with it is said without it.
@@ -57,12 +60,17 @@ async fn handle_get_org_ai(org: OrgAdmin) -> ApiResult {
 /// Set the AI assistant of an organization
 ///
 /// `enabled` turns the assistant on or off for every member; while it is off nothing of
-/// the organization is sent to the provider. `model` empty asks for the server's
-/// default. `apiKey` stores a key of the organization's own, sealed with the server's
-/// key (409 `secret_key_required` without one) and never answered; left out, the stored
-/// key stays; `clearApiKey` true removes it, and the operator's is used if there is one.
-/// What changed is written to the organization's audit log (`org_ai_updated`), by name,
-/// never the key.
+/// the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
+/// `gemini`, `openrouter`, `openai_compatible` (which requires a public HTTPS `baseUrl`;
+/// non-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused
+/// with 400 `ai_url_refused`), or `opencode` (with `opencodePlan`: `pay_as_you_go` or
+/// `go`, allowed only for the instance organization or organizations with an active
+/// written approval; refused with 403 `ai_provider_not_allowed` otherwise). `model` empty
+/// asks for the server's default (Anthropic only). `apiKey` stores a key of the
+/// organization's own, sealed with the server's key (409 `secret_key_required` without
+/// one) and never answered; left out, the stored key stays; `clearApiKey` true removes
+/// it, and the operator's default is used if there is one. What changed is written to the
+/// organization's audit log (`org_ai_updated`), by name, never the key.
 #[utoipa::path(
     put,
     path = "/org/{orgId}/ai",
@@ -85,11 +93,14 @@ async fn handle_put_org_ai(org: OrgAdmin, body: Bytes) -> ApiResult {
 
 /// Try a key of the AI assistant
 ///
-/// Asks the provider for the model with a key, which costs no tokens: `apiKey` to try
-/// one before it is stored, or, left out, the one a request would use now. `model`
-/// left out tries the organization's. `outcome` says how it went; the key is not in the
-/// answer. A try counts against the hourly limits of the assistant, as a request of the
-/// administrator in the organization (429 `ai_rate_limited`).
+/// Asks the provider for the model with a key, which costs no tokens for Anthropic:
+/// `provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if
+/// not a public HTTPS address), `opencodePlan` (for `opencode`; refused with 403
+/// `ai_provider_not_allowed` when the organization is not allowed to use `OpenCode`),
+/// `apiKey` to try one before it is stored, or, left out, the one a request would use
+/// now. `model` left out tries the organization's. `outcome` says how it went; the key is
+/// not in the answer. A try counts against the hourly limits of the assistant, as a
+/// request of the administrator in the organization (429 `ai_rate_limited`).
 #[utoipa::path(
     post,
     path = "/org/{orgId}/ai/test",

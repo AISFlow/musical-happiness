@@ -122,7 +122,9 @@ impl Store {
                 passkeys::remove_made_after(scope, &link.user_id, link.created_at).await?;
             password_reset::end_links_of_user(scope, &link.user_id).await?;
             users::lock_password(scope, &link.user_id, now).await?;
-            let ended = sessions::delete_sessions_of_user(scope, &link.user_id).await?;
+            let ended =
+                sessions::end_sign_ins_of_user(scope, &link.user_id, sessions::KeptSession::None)
+                    .await?;
             let reverted = EmailReverted {
                 user_id: link.user_id,
                 username,

@@ -1,0 +1,47 @@
+# The proxy in front of the two llama-servers: TLS for EMBED_DOMAIN (a certificate
+# from Let's Encrypt, through port 80), the bearer token EMBED_API_KEY, a body of
+# 256 KiB at most, and two paths alone: POST /v1/embeddings and GET /health. Port 443
+# is the query lane (embed-query), 8443 the index lane (embed-index). It logs no
+# request, only its own errors.
+{
+	admin off
+	log {
+		level ERROR
+	}
+}
+
+(lane) {
+	request_body {
+		max_size 256KB
+	}
+	@health {
+		method GET
+		path /health
+	}
+	handle @health {
+		reverse_proxy {args[0]}:8080
+	}
+	@embeddings {
+		method POST
+		path /v1/embeddings
+		header Authorization "Bearer {$EMBED_API_KEY}"
+	}
+	handle @embeddings {
+		reverse_proxy {args[0]}:8080 {
+			transport http {
+				response_header_timeout 60s
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$EMBED_DOMAIN} {
+	import lane embed-query
+}
+
+{$EMBED_DOMAIN}:8443 {
+	import lane embed-index
+}

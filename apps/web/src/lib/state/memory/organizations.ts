@@ -3,8 +3,9 @@
  * sweeps of the `/org/<orgId>` administration screen without a server.
  */
 import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
-import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
+import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from '../assistant.ts';
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
+import type { OrgEmbeddings } from '../org-embeddings.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '../oidc.ts';
 import type { OrgUsage } from '../plan-types.ts';
@@ -20,6 +21,7 @@ import type {
 import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
+import { MemoryOrgEmbeddings } from './org-embeddings.ts';
 import { MemoryOrgWebhooks } from './org-webhooks.ts';
 import { usageOf } from './plans.ts';
 import type { World } from './world.ts';
@@ -42,6 +44,7 @@ export class MemoryOrganizations implements Organizations {
   readonly ai: OrgAi;
   readonly geo: OrgGeo;
   readonly webhooks: OrgWebhooks;
+  readonly embeddings: () => Promise<OrgEmbeddings>;
 
   constructor(world: World, readerId: string) {
     this.#world = world;
@@ -92,11 +95,13 @@ export class MemoryOrganizations implements Organizations {
     this.#aiSettings = {
       enabled: false,
       provider: 'anthropic',
+      opencodeAllowed: false,
       model: '',
       defaultModel: 'claude-sonnet-4-5',
       hasOrgApiKey: false,
       keyHint: '',
       operatorKeyAvailable: false,
+      operatorProvider: 'anthropic',
       effectiveSource: 'none',
       updatedAt: now,
     };
@@ -105,6 +110,8 @@ export class MemoryOrganizations implements Organizations {
     this.ai = this.#buildAi();
     this.geo = this.#buildGeo();
     this.webhooks = new MemoryOrgWebhooks(world);
+    const embeddings = new MemoryOrgEmbeddings(() => world.now());
+    this.embeddings = () => Promise.resolve(embeddings);
   }
 
   #initialRecords(world: World, readerId: string, now: number): AuditRecord[] {
@@ -152,20 +159,28 @@ export class MemoryOrganizations implements Organizations {
       },
       save: (orgId: string, change: OrgAiChange) => {
         this.#requireOrg(orgId);
+        const { baseUrl: _prevUrl, opencodePlan: _prevPlan, ...rest } = this.#aiSettings;
         this.#aiSettings = {
-          ...this.#aiSettings,
+          ...rest,
           enabled: change.enabled,
+          provider: change.provider,
+          ...(change.provider === 'openai_compatible' && change.baseUrl
+            ? { baseUrl: change.baseUrl }
+            : {}),
+          ...(change.provider === 'opencode' && change.opencodePlan
+            ? { opencodePlan: change.opencodePlan }
+            : {}),
           model: change.model,
           updatedAt: this.#world.now(),
         };
         return Promise.resolve({ ...this.#aiSettings });
       },
-      test: (orgId: string, _apiKey?: string, model?: string): Promise<OrgAiTest> => {
+      test: (orgId: string, input?: OrgAiTestInput): Promise<OrgAiTest> => {
         this.#requireOrg(orgId);
         return Promise.resolve({
           outcome: 'no_key',
           source: 'none',
-          model: model || this.#aiSettings.defaultModel,
+          model: input?.model || this.#aiSettings.defaultModel,
         });
       },
     };

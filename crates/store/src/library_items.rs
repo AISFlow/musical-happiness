@@ -17,11 +17,13 @@ use crate::dav::tree;
 use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope};
 use crate::error::StoreError;
 
+mod remote;
 mod write;
 
+pub use remote::{RemotePaper, RemotePaperMatch, RemotePaperWrite, WrittenPaper};
 pub(crate) use write::{
-    hold_library_item_row_in_tx, hold_library_item_rows_in_tx, write_bib_item_row_in_tx,
-    write_library_item_row_in_tx,
+    hold_library_item_row_in_tx, hold_library_item_rows_in_tx, lock_library_item_row_in_tx,
+    put_library_item_row_in_tx, write_bib_item_row_in_tx, write_library_item_row_in_tx,
 };
 
 pub(crate) const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visibility, \

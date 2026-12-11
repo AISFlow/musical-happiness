@@ -13,7 +13,9 @@ pub mod search;
 pub mod snippet;
 pub mod visibility;
 
-use fvoci_model::dav::library_item::{LibraryAuthor, LibraryItem, UpsertLibraryItem};
+use fvoci_model::dav::library_item::{
+    LibraryAuthor, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+};
 use fvoci_model::dav::{DavNode, DavNodeKind};
 use fvoci_model::new_id;
 use fvoci_model::paper::{IngestStatus, SkipReason};
@@ -91,6 +93,32 @@ pub(crate) fn analyze_item_metadata(item: &UpsertLibraryItem) -> AnalyzedMetadat
     )
 }
 
+/// The analysis of `item` once its key is settled as `key`: `None` where that is the key
+/// it brought, which [`analyze_item_metadata`] analyzed before the transaction, else made
+/// again with `key`: an item given another key, or one of its metadata, or keeping its
+/// own. Its row of the search is found by the key it has.
+#[must_use]
+pub(crate) fn analyzed_again(
+    item: &UpsertLibraryItem,
+    key: Option<&str>,
+) -> Option<AnalyzedMetadata> {
+    let brought = item
+        .citekey
+        .as_deref()
+        .map(str::trim)
+        .filter(|brought| !brought.is_empty());
+    (brought != key).then(|| {
+        analyze_metadata_fields(
+            item.title.as_deref(),
+            item.authors.as_deref(),
+            item.venue.as_deref(),
+            item.doi.as_deref(),
+            key,
+            item.year,
+        )
+    })
+}
+
 /// Concatenates and analyzes raw bibliographic fields into an [`AnalyzedMetadata`] payload.
 #[must_use]
 pub(crate) fn analyze_metadata_fields(
@@ -147,15 +175,17 @@ pub(crate) fn analyze_metadata_fields(
     }
 }
 
-/// Upserts `library_item_search` for `stored` using pre-analyzed `meta` inside an open
-/// transaction.
+/// Upserts the `library_item_search` row of `owner_id`'s item `item_key` of `library_id`
+/// using pre-analyzed `meta` inside an open transaction: what every write of an item's
+/// metadata does, the single upsert, the `.bib` import and the Zotero plugin's batch.
 ///
 /// # Errors
 ///
 /// Returns [`StoreError::Database`] if the upsert fails.
 pub(crate) async fn upsert_item_search_in_tx(
     scope: &mut Scope<'_>,
-    stored: &LibraryItem,
+    owner_id: &str,
+    (library_id, item_key): (ZoteroLibraryId, &ZoteroItemKey),
     meta: &AnalyzedMetadata,
 ) -> Result<(), StoreError> {
     let now = scope.now_millis();
@@ -164,9 +194,9 @@ pub(crate) async fn upsert_item_search_in_tx(
          (owner_id, library_id, item_key, search_text, search_vector, analyzer_version, updated_at) \
          VALUES (",
     );
-    sql.bind(Id(&stored.owner_id))
-        .push_bind(", ", stored.library_id.to_string())
-        .push_bind(", ", stored.item_key.as_str())
+    sql.bind(Id(owner_id))
+        .push_bind(", ", library_id.to_string())
+        .push_bind(", ", item_key.as_str())
         .push_bind(", ", &meta.search_text)
         .push_bind(", setweight(to_tsvector('simple', ", &meta.best_lexemes)
         .push_bind(

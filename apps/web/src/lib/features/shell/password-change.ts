@@ -16,6 +16,11 @@ export interface PasswordProblem {
   field: 'current' | 'next' | undefined;
 }
 
+export interface PasswordChangeActions {
+  change: (oldPassword: string, newPassword: string) => Promise<void>;
+  readDavTokenCount?: (() => Promise<number>) | undefined;
+}
+
 export function passwordProblemOf(error: unknown, next: string): PasswordProblem {
   if (!isBackendError(error)) return { text: m.account_failed(), field: undefined };
   if (error.reason === 'invalid_credentials') {

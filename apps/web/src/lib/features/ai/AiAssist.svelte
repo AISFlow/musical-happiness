@@ -28,6 +28,7 @@
     type AiSuggestion,
     type AiTarget,
     type Assistant,
+    newConversationId,
   } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Popover from '$lib/ui/popover/index.js';
@@ -140,6 +141,7 @@
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
   let asking = $state.raw<AbortController>();
   let askGeneration = 0;
+  const conversationId = newConversationId();
 
   function stop(): void {
     asking?.abort();
@@ -169,7 +171,7 @@
     try {
       const answer = await assistant.suggest(
         workspaceId,
-        { target, action, prompt, includeAttachments },
+        { target, action, prompt, includeAttachments, conversationId },
         (piece: string) => {
           if (asking === control) text += piece;
         },

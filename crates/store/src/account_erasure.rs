@@ -538,7 +538,7 @@ async fn mark(
     if scope.execute(sql).await? == 0 {
         return Ok(None);
     }
-    let ended = sessions::delete_sessions_of_user(scope, user_id).await?;
+    let ended = sessions::end_sign_ins_of_user(scope, user_id, sessions::KeptSession::None).await?;
     password_reset::end_links_of_user(scope, user_id).await?;
     email_revert::end_of_user(scope, user_id).await?;
     Ok(Some(ended))

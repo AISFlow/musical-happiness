@@ -39,6 +39,18 @@ export interface AiAsk {
   language?: string;
   /** Whether extracted text of files currently attached to the block is sent with it (defaults to true). */
   includeAttachments?: boolean;
+  /** Conversation ID shared across turns of one assistant conversation. */
+  conversationId?: string;
+}
+
+/**
+ * A new conversation id (the server's `is_ai_conversation_id`: 1–64 of `[A-Za-z0-9_-]`),
+ * made with `getRandomValues` alone: a page served over plain HTTP is no secure context
+ * and has no `crypto.randomUUID`.
+ */
+export function newConversationId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** The most characters of the reader's own words a request takes. */
@@ -62,6 +74,7 @@ export interface WorkspaceAiAskInput {
   scopeContainerIds?: readonly string[];
   includeKinds?: readonly WorkspaceAiKind[];
   language?: string;
+  conversationId?: string;
 }
 
 export interface WorkspaceAiCitation {
@@ -177,17 +190,71 @@ export interface AssistantOfBackend {
 /** Whose key a request of the organization uses. */
 export type AiKeySource = 'org' | 'operator' | 'none';
 
+/** Providers an organization may select for its AI assistant. */
+export type AiProvider =
+  'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'openai_compatible' | 'opencode';
+
+export const AI_PROVIDERS: readonly AiProvider[] = [
+  'anthropic',
+  'openai',
+  'gemini',
+  'openrouter',
+  'openai_compatible',
+  'opencode',
+];
+
+/** OpenCode billing plan endpoints. */
+export type OpencodePlan = 'pay_as_you_go' | 'go';
+
+export const OPENCODE_PLANS: readonly OpencodePlan[] = ['pay_as_you_go', 'go'];
+
+/** Written OpenCode approval recorded by the operator for a shared organization. */
+export interface OpencodeApprovalRecord {
+  reference: string;
+  approvedOn: string;
+  expiresOn?: string;
+  recordedBy?: string;
+  recordedAt: number;
+  active: boolean;
+}
+
+/** Operator view of an organization's OpenCode written approval state. */
+export interface OperatorOpencodeApproval {
+  orgId: string;
+  name: string;
+  isInstanceOrg: boolean;
+  allowed: boolean;
+  approval?: OpencodeApprovalRecord;
+}
+
+/** Request payload to record or update an organization's written OpenCode approval. */
+export interface OperatorOpencodeApprovalRequest {
+  reference: string;
+  approvedOn: string;
+  expiresOn?: string;
+  reason: string;
+}
+
 /** The organization's settings of the assistant, as its administrators read them. */
 export interface OrgAiSettings {
   enabled: boolean;
-  provider: string;
-  /** Empty: the server's default (`defaultModel`). */
+  provider: AiProvider;
+  /** Base URL when `provider` is `openai_compatible`. */
+  baseUrl?: string;
+  /** Plan when `provider` is `opencode`. */
+  opencodePlan?: OpencodePlan;
+  /** Whether the server allows this organization to choose OpenCode. */
+  opencodeAllowed: boolean;
+  /** Written approval summary when applicable. */
+  opencodeApproval?: OpencodeApprovalRecord;
+  /** Empty: the server's default (`defaultModel`, Anthropic only). */
   model: string;
   defaultModel: string;
   hasOrgApiKey: boolean;
   /** The last characters of the organization's key (`…abcd`); empty without one. */
   keyHint: string;
   operatorKeyAvailable: boolean;
+  operatorProvider: AiProvider;
   effectiveSource: AiKeySource;
   updatedAt: number;
 }
@@ -195,13 +262,31 @@ export interface OrgAiSettings {
 /** A change of the settings: `apiKey` stores a new key, `clearApiKey` removes the stored one. */
 export interface OrgAiChange {
   enabled: boolean;
+  provider: AiProvider;
+  baseUrl?: string;
+  opencodePlan?: OpencodePlan;
   model: string;
   apiKey?: string;
   clearApiKey?: boolean;
 }
 
+/** Parameters tried before saving (or empty to try the currently effective configuration). */
+export interface OrgAiTestInput {
+  provider?: AiProvider;
+  baseUrl?: string;
+  opencodePlan?: OpencodePlan;
+  apiKey?: string;
+  model?: string;
+}
+
 export type AiTestOutcome =
-  'ok' | 'key_rejected' | 'model_not_found' | 'rate_limited' | 'unreachable' | 'no_key';
+  | 'ok'
+  | 'key_rejected'
+  | 'model_not_found'
+  | 'model_not_allowed'
+  | 'rate_limited'
+  | 'unreachable'
+  | 'no_key';
 
 export interface OrgAiTest {
   outcome: AiTestOutcome;
@@ -214,6 +299,6 @@ export interface OrgAi {
   settings(orgId: string): Promise<OrgAiSettings>;
   /** 409 `secret_key_required` for a key on a server that cannot seal it. */
   save(orgId: string, change: OrgAiChange): Promise<OrgAiSettings>;
-  /** Tries `apiKey`, or without it the key a request would use now. */
-  test(orgId: string, apiKey?: string, model?: string): Promise<OrgAiTest>;
+  /** Tries the given settings (or, omitted, the configuration requests would use now). */
+  test(orgId: string, input?: OrgAiTestInput): Promise<OrgAiTest>;
 }

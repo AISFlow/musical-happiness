@@ -4,6 +4,7 @@
  * records. It belongs to the `OperatorAdminStore`, which handles step-up, sign-out and
  * a missing admin role for it. Like that store, only the operator console imports it.
  */
+import type { OperatorOpencodeApproval, OperatorOpencodeApprovalRequest } from './assistant.ts';
 import type { OperatorAdminApi } from './backend.ts';
 import type {
   EntitlementGrantRequest,
@@ -29,6 +30,8 @@ export class OperatorPlansStore {
 
   /** The plan read or set last, of the organization named last. */
   plan = $state.raw<OperatorOrgEntitlements | undefined>(undefined);
+  /** Its OpenCode approval state, read with the plan. */
+  opencode = $state.raw<OperatorOpencodeApproval | undefined>(undefined);
   /** Its secret modules, read with the plan; undefined while they are not. */
   secret = $state.raw<OperatorSecretModules | undefined>(undefined);
   loading = $state(false);
@@ -58,15 +61,23 @@ export class OperatorPlansStore {
   async load(orgId: string): Promise<void> {
     const gen = ++this.#gen;
     this.plan = undefined;
+    this.opencode = undefined;
     this.secret = undefined;
     this.loading = true;
     this.error = undefined;
     try {
-      const [plan, secret] = await Promise.all([
+      const [plan, secret, opencode] = await Promise.all([
         this.#api.orgEntitlements(orgId),
         this.#api.orgSecretModules(orgId),
+        this.#api.orgOpencodeApproval
+          ? this.#api.orgOpencodeApproval(orgId)
+          : Promise.resolve(undefined),
       ]);
-      if (gen === this.#gen) [this.plan, this.secret] = [plan, secret];
+      if (gen === this.#gen) {
+        this.plan = plan;
+        this.secret = secret;
+        this.opencode = opencode;
+      }
     } catch (error) {
       if (gen === this.#gen && !this.#hooks.intercept(error)) this.error = error;
     } finally {
@@ -78,9 +89,48 @@ export class OperatorPlansStore {
   forget(): void {
     this.#gen++;
     this.plan = undefined;
+    this.opencode = undefined;
     this.secret = undefined;
     this.loading = false;
     this.error = undefined;
+  }
+
+  /** Records or updates the organization's written OpenCode approval. */
+  async setOpencodeApproval(
+    request: OperatorOpencodeApprovalRequest,
+  ): Promise<OperatorOpencodeApproval | undefined> {
+    const shown = this.opencode;
+    if (!shown || !this.#api.setOrgOpencodeApproval) return undefined;
+    const gen = this.#gen;
+    let set: OperatorOpencodeApproval;
+    try {
+      set = await this.#api.setOrgOpencodeApproval(shown.orgId, request);
+    } catch (error) {
+      if (this.#hooks.intercept(error)) return undefined;
+      throw error;
+    }
+    if (gen !== this.#gen) return undefined;
+    this.opencode = set;
+    await this.#hooks.changed();
+    return set;
+  }
+
+  /** Withdraws the organization's written OpenCode approval and disables OpenCode. */
+  async withdrawOpencodeApproval(reason: string): Promise<OperatorOpencodeApproval | undefined> {
+    const shown = this.opencode;
+    if (!shown || !this.#api.withdrawOrgOpencodeApproval) return undefined;
+    const gen = this.#gen;
+    let set: OperatorOpencodeApproval;
+    try {
+      set = await this.#api.withdrawOrgOpencodeApproval(shown.orgId, reason);
+    } catch (error) {
+      if (this.#hooks.intercept(error)) return undefined;
+      throw error;
+    }
+    if (gen !== this.#gen) return undefined;
+    this.opencode = set;
+    await this.#hooks.changed();
+    return set;
   }
 
   /**

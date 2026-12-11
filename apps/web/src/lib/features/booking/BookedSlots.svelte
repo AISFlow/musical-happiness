@@ -13,7 +13,7 @@
   import type { BookedSlot, Bookings } from '$lib/state/booking-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { hostProblem } from './booking-slots.ts';
+  import { hostProblem } from './booking-host.ts';
 
   interface Props {
     calls: () => Promise<Bookings>;

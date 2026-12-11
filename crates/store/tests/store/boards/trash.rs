@@ -226,7 +226,7 @@ async fn delete_container_ends_sharing_category_filing_and_subscriptions() {
         .await
         .expect("the board is deleted");
 
-    full.assert_sharing_gone_and_watchers(&test, &[]).await;
+    full.assert_unshared_and_watchers(&test, &[]).await;
     assert_eq!(
         full.filed_by_editor(&test).await,
         Vec::<String>::new(),
@@ -316,10 +316,10 @@ async fn undelete_container_brings_back_the_board_its_blocks_files_and_members()
     test.teardown().await;
 }
 
-/// The places in the sidebars and the subscriptions to its blocks come back with the board;
-/// its sharing does not.
+/// The places in the sidebars and the subscriptions to its blocks come back with the board,
+/// and its public link turned off, without its token (`trash::published`).
 #[tokio::test]
-async fn undelete_container_brings_back_category_filing_and_subscriptions_but_not_sharing() {
+async fn undelete_container_brings_back_category_filing_subscriptions_and_its_link_turned_off() {
     let test = common::setup().await;
     let full = FullBoard::store(&test).await;
 
@@ -333,7 +333,15 @@ async fn undelete_container_brings_back_category_filing_and_subscriptions_but_no
     test.get_block(&full.card_id)
         .await
         .expect("the card is back");
-    full.assert_sharing_gone_and_watchers(&test, &[&full.admin_id, &full.editor_id])
+    let link = test
+        .get_public_link(&full.board.id)
+        .await
+        .expect("the link is back");
+    assert!(
+        !link.enabled && link.token.is_empty(),
+        "turned off, the old token forgotten: {link:?}"
+    );
+    full.assert_unshared_and_watchers(&test, &[&full.admin_id, &full.editor_id])
         .await;
     assert_eq!(
         full.filed_by_editor(&test).await,

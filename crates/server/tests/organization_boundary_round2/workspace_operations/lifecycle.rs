@@ -82,6 +82,25 @@ async fn deletion(case: &mut Case, server: &TestServer) {
     case.run("getOrgPasskeyPolicy", at_org, json!({})).await;
     case.run("putOrgPasskeyPolicy", at_org, json!({"required": false}))
         .await;
+    send_operator_case(case, "operatorGetOrgOpencodeApproval", at_org, &json!({})).await;
+    send_operator_case(
+        case,
+        "operatorSetOrgOpencodeApproval",
+        at_org,
+        &json!({
+            "reference": "OC-2026-001",
+            "approvedOn": "2026-01-01",
+            "reason": "parity approval"
+        }),
+    )
+    .await;
+    send_operator_case(
+        case,
+        "operatorWithdrawOrgOpencodeApproval",
+        at_org,
+        &json!({"reason": "parity withdraw"}),
+    )
+    .await;
     case.run("getOrgDeletion", at_org, json!({})).await;
     let asked = json!({"organizationName": name});
     case.run("scheduleOrgDeletion", at_org, asked.clone()).await;

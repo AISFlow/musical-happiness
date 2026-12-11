@@ -48,6 +48,9 @@ pub(crate) use objects::REMOVAL_ERRORS;
 pub(crate) use ready::ReadyCheck;
 pub(crate) use requests::{ABANDONED, OTHER_METHOD, OTHER_PROBLEM, RequestMetrics, UNMATCHED};
 pub(crate) use search::SearchAsked;
+/// The search's tests hold its words of the vectors to the label's values.
+#[cfg(test)]
+pub(crate) use search::VECTORS_USED;
 pub(crate) use storage::{ContainerWork, Module, OpenUploads, Pool, UploadAbortReason};
 pub(crate) use websocket::Disconnect;
 

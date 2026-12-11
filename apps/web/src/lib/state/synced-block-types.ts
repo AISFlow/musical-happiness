@@ -55,10 +55,16 @@ export interface UpdateSyncedBlockInput {
 export interface SyncedBlocks {
   create(workspaceId: string, input: CreateSyncedBlockInput): Promise<SyncedBlockView>;
   get(workspaceId: string, syncedBlockId: string): Promise<SyncedBlockView>;
+  /**
+   * Saves a synced block's body. `account`: sent again by the view that kept it when
+   * the server did not read it, as the account it was written under; refused under
+   * another.
+   */
   update(
     workspaceId: string,
     syncedBlockId: string,
     input: UpdateSyncedBlockInput,
+    account?: string,
   ): Promise<SyncedBlockView>;
   remove(workspaceId: string, syncedBlockId: string): Promise<void>;
 }

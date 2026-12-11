@@ -1,7 +1,8 @@
 <!--
   The top row of an open card: how to leave it, where it belongs (the board
   and the view it was opened from, and its number there), how the saving of
-  its body stands, whether the reader watches it (`WatchToggle`), and its
+  its body stands, a value of it the server did not read and that is kept
+  unsaved (`KeptMark`), whether the reader watches it (`WatchToggle`), and its
   menu. Deleting from the menu is not asked: undo, and the trash, take it
   back.
 
@@ -44,6 +45,7 @@
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
   import { markdownReader } from '$lib/state/markdown-types.ts';
 
+  import KeptMark from './KeptMark.svelte';
   import WatchToggle from './WatchToggle.svelte';
 
   import type { SaveState } from './save-state.ts';
@@ -253,6 +255,7 @@
         ? m.markdown_copied()
         : SAVE_TEXT[saveState]()}
   </span>
+  <KeptMark keptSaves={workspace.keptSaves} keptKey={card.cardId} />
   {#if actions.length > 0}
     <ActionMenu bind:open={menuOpen} title={m.card_menu()} subtitle={cardTitle} {actions}>
       {#snippet trigger(props: Record<string, unknown>)}

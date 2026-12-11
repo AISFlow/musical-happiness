@@ -18,15 +18,23 @@ use crate::Store;
 use crate::dav::tree;
 use crate::db::{Id, Ids, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
+use crate::paper::{AnalyzedMetadata, analyze_metadata_fields};
 
 /// Resolved `<KEY>.zip` WebDAV node map keyed by `(item visibility, attachment key)`.
 pub(super) type DavAttachmentMap = HashMap<(LibraryVisibility, String), String>;
+
+/// An item of the batch to write, and its metadata analyzed for the library's search
+/// before the transaction, as the single upsert analyzes it.
+pub(super) struct PlannedItem<'a> {
+    pub(super) input: &'a SyncLibraryItemInput,
+    pub(super) analyzed: AnalyzedMetadata,
+}
 
 /// Deduped, sorted batch plan ready for deadlock-free execution.
 pub(super) struct SortedBatch<'a> {
     pub(super) del_items: BTreeSet<&'a ZoteroItemKey>,
     pub(super) del_anns: Vec<&'a ZoteroItemKey>,
-    pub(super) items: BTreeMap<&'a ZoteroItemKey, &'a SyncLibraryItemInput>,
+    pub(super) items: BTreeMap<&'a ZoteroItemKey, PlannedItem<'a>>,
     pub(super) anns: Vec<&'a SyncAnnotationInput>,
     pub(super) all_item_keys: Vec<&'a ZoteroItemKey>,
 }
@@ -58,6 +66,20 @@ impl<'a> SortedBatch<'a> {
                 }
             }
         }
+        let items: BTreeMap<&'a ZoteroItemKey, PlannedItem<'a>> = items
+            .into_iter()
+            .map(|(key, input)| {
+                let analyzed = analyze_metadata_fields(
+                    input.title.as_deref(),
+                    input.authors.as_deref(),
+                    input.venue.as_deref(),
+                    input.doi.as_deref(),
+                    input.citekey.as_deref(),
+                    input.year,
+                );
+                (key, PlannedItem { input, analyzed })
+            })
+            .collect();
         let anns: Vec<&'a SyncAnnotationInput> = ann_map.into_values().collect();
         let all_item_keys: Vec<&'a ZoteroItemKey> = del_items
             .iter()
@@ -78,7 +100,8 @@ impl<'a> SortedBatch<'a> {
 
 impl Store {
     /// Atomically applies one bounded incremental Zotero sync batch inside a single
-    /// transaction behind `org_wall`.
+    /// transaction behind `org_wall`. Each item written has its row of the library's
+    /// search written with it, its metadata analyzed before the transaction.
     ///
     /// # Errors
     ///
@@ -93,7 +116,7 @@ impl Store {
         self.transaction(async |scope| {
             let now = scope.now_millis();
             let dav_map = lock_and_resolve_dav_attachments_in_tx(scope, owner_id, &plan).await?;
-            let (deleted_items, upserted_items, linked_dav_nodes, rekeyed) =
+            let (deleted_items, upserted_items, linked_dav_nodes, keys) =
                 apply_items_in_tx(scope, owner_id, batch.library_id, &plan, &dav_map, now).await?;
             let (deleted_annotations, upserted_annotations) = apply_annotations_in_tx(
                 scope,
@@ -115,7 +138,8 @@ impl Store {
                 deleted_items,
                 deleted_annotations,
                 linked_dav_nodes,
-                rekeyed,
+                rekeyed: keys.rekeyed,
+                unsettled: keys.unsettled,
             })
         })
         .await
@@ -136,7 +160,7 @@ async fn lock_and_resolve_dav_attachments_in_tx(
     let filenames: Vec<String> = plan
         .items
         .values()
-        .filter_map(|item| item.attachment_key.as_ref())
+        .filter_map(|item| item.input.attachment_key.as_ref())
         .map(|k| format!("{}.zip", k.as_str()))
         .collect::<BTreeSet<_>>()
         .into_iter()

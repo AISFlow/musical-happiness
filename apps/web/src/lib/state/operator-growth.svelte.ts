@@ -3,8 +3,6 @@
  * paginated waitlist entries with PIPA erasure, and paginated native feedback submissions.
  * Owned by `OperatorAdminStore`, which intercepts step-up, sign-out, and admin-role errors.
  */
-import { SvelteSet } from 'svelte/reactivity';
-
 import type { FeedbackEntry, OperatorAdminApi, SignupValve, WaitlistEntry } from './backend.ts';
 
 const PAGE_SIZE = 50;
@@ -41,7 +39,14 @@ export class OperatorGrowthStore {
 
   #growthGen = 0;
   /** What this store erased: a read begun before the erasure does not bring it back. */
-  readonly #gone = new SvelteSet<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read only by the reads' answers, not rendered
+  readonly #gone = new Set<string>();
+  /**
+   * How many waitlist entries this store has erased. A read out while an entry was
+   * erased counted it or not, as the server read its total before or after the erasure:
+   * its total is not taken, and the erasure reads the total again (`#readTotal`).
+   */
+  #waitlistErased = 0;
 
   constructor(api: OperatorAdminApi, hooks: OperatorGrowthHooks) {
     this.#api = api;
@@ -56,6 +61,7 @@ export class OperatorGrowthStore {
     this.waitlistLoadingMore = false;
     this.feedbackLoadingMore = false;
     this.error = undefined;
+    const erased = this.#waitlistErased;
     try {
       const [wl, fb] = await Promise.all([
         this.#api.listWaitlist?.({ limit: PAGE_SIZE }),
@@ -64,7 +70,7 @@ export class OperatorGrowthStore {
       if (gen !== this.#growthGen) return false;
       if (wl) {
         this.waitlistEntries = this.#kept(wl.entries);
-        this.waitlistTotal = wl.total;
+        if (erased === this.#waitlistErased) this.waitlistTotal = wl.total;
         this.waitlistNextBefore = wl.nextBefore ?? undefined;
       }
       if (fb) {
@@ -92,11 +98,12 @@ export class OperatorGrowthStore {
     const gen = this.#growthGen;
     this.waitlistLoadingMore = true;
     this.error = undefined;
+    const erased = this.#waitlistErased;
     try {
       const page = await this.#api.listWaitlist({ limit: PAGE_SIZE, before });
       if (gen !== this.#growthGen) return false;
       this.waitlistEntries = appendUnique(this.waitlistEntries, this.#kept(page.entries));
-      this.waitlistTotal = page.total;
+      if (erased === this.#waitlistErased) this.waitlistTotal = page.total;
       this.waitlistNextBefore = page.nextBefore ?? undefined;
       return true;
     } catch (error) {
@@ -148,8 +155,11 @@ export class OperatorGrowthStore {
     try {
       await this.#api.eraseWaitlistEntry(entryId, reason);
       this.#gone.add(entryId);
+      this.#waitlistErased += 1;
       this.waitlistEntries = this.waitlistEntries.filter((e) => e.id !== entryId);
+      // Shown until the server's total, read after the erasure, comes.
       this.waitlistTotal = Math.max(0, this.waitlistTotal - 1);
+      void this.#readTotal();
       await this.#hooks.changed();
     } catch (error) {
       if (!this.#hooks.intercept(error)) throw error;
@@ -164,6 +174,21 @@ export class OperatorGrowthStore {
       this.feedbackEntries = this.feedbackEntries.filter((e) => e.id !== feedbackId);
     } catch (error) {
       if (!this.#hooks.intercept(error)) throw error;
+    }
+  }
+
+  /**
+   * Reads the waitlist's total again, after an erasure: taken as the server counted it,
+   * unless another erasure was made while it was out, which reads it again itself.
+   */
+  async #readTotal(): Promise<void> {
+    if (!this.#api.listWaitlist) return;
+    const erased = this.#waitlistErased;
+    try {
+      const page = await this.#api.listWaitlist({ limit: 1 });
+      if (erased === this.#waitlistErased) this.waitlistTotal = page.total;
+    } catch (error) {
+      if (!this.#hooks.intercept(error)) this.error = error;
     }
   }
 

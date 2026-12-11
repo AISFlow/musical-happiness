@@ -315,16 +315,16 @@ pub(crate) enum LockRank {
     /// The plan of an organization (`org_entitlements`), held by what is counted against
     /// it last, after the account, the session and the links that let a member in.
     OrgPlan,
-    /// A catalog of a workspace (`catalogs`), held under the workspace and the member who
-    /// writes it, before its entries.
+    /// A workspace's catalog (`catalogs`), under the workspace and its writer, before its entries.
     Catalog,
     /// An entry of a catalog (`catalog_entries`), held before the blob of its cover.
     CatalogEntry,
     /// An upload (`uploads`, `signed_uploads`), held before WebDAV nodes, blobs or storage.
     Upload,
-    /// The root of a WebDAV tree (`dav_nodes` with no parent), held by every change of
-    /// the tree before it reads the tree, the roots of two trees in the order of their
-    /// identifiers (`dav::tree`).
+    /// The turn of a name of a fetched paper's work (`library_items::remote`), in their order.
+    RemotePaper,
+    /// The root of a WebDAV tree (`dav_nodes` with no parent), held by every change of the tree
+    /// before it reads it; the roots of two trees in the order of their ids (`dav::tree`).
     DavTree,
     /// WebDAV tree node (`dav_nodes`), locked in sorted `id` order before `DavLock` and `Blob`.
     DavNode,

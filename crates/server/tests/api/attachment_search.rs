@@ -1,12 +1,14 @@
 //! End-to-end API integration tests for pure-Rust attachment text extraction (`.hwp`,
 //! `.hwpx`, `.docx`, `.doc`, and all attachment filenames), parent-document unified search
 //! in the database, `[filename] …` snippets, version updates/restores, attachment
-//! removal, and tenant/private/diary isolation.
+//! removal, and tenant/private/diary isolation; and a PDF the reader of PDFs could not
+//! read now is left to be read again, not taken for one with no text.
 
 use fvoci_model::search::HitKind;
 use fvoci_model::{
     Block, Card, Container, ContainerVisibility, OrgKind, SearchHit, Unit, UserWorkspace,
 };
+use fvoci_server::collab::worker::WorkerCommand;
 use fvoci_server::config::search::SearchSettings;
 use fvoci_server::file_text::fixtures::{
     DocPiece, DocProtection, DocTable, build_doc, build_docx, build_hwp, build_simple_docx,
@@ -783,5 +785,41 @@ async fn db_search_matches_macos_nfd_uploaded_attachment_filename_and_body() {
             "snippet uses NFC filename for {query:?}: {snip:?}"
         );
     }
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn a_pdf_the_reader_of_pdfs_could_not_read_now_is_left_to_be_read_again() {
+    // No reader of PDFs can be started: each reading is turned away, as a busy one is.
+    let th = Setup::native()
+        .configure(|config| {
+            config.collab.worker_command = Some(WorkerCommand::of_executable(
+                "/nonexistent/fvoci-pdf-reader".into(),
+            ));
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board: Container = th
+        .client
+        .create_board(&new_board(
+            TEST_WORKSPACE_ID,
+            ContainerVisibility::Open,
+            "Unread",
+        ))
+        .await
+        .created_json();
+    let pdf = upload_ok(&th.client, &board.id, "unread.pdf", b"%PDF-1.7\nbinary").await;
+    let org_id = crate::oidc::org_of(&th).await;
+    let store = th.app.store().for_org(&org_id).expect("the organization");
+    let record = store
+        .get_file_record(&board.id, &pdf)
+        .await
+        .expect("the record");
+    assert!(
+        !record.search_text_extracted,
+        "not taken for a file with no text: {record:?}"
+    );
     th.teardown().await;
 }

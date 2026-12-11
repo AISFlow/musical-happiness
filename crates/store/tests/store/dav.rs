@@ -4,15 +4,12 @@
 use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::dav::{
-    DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavTokenScope, DavTokenScopes, DavWriteGuard,
-};
+use fvoci_model::dav::{DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavWriteGuard};
 use fvoci_model::{BlobKey, Block, BlockType, Sha256Digest, Workspace, WorkspaceRole, new_id};
 use fvoci_store::dav::props::DavLivePropPatch;
 use fvoci_store::dav::{
     CommitDavShortHit, CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavLockOutcome,
-    DavLockPlace, DavPropOp, DavTokenIssuance, MoveDavParams, NewDavLock, NewDavTokenRow,
-    PutEmptyDav,
+    DavLockPlace, DavPropOp, MoveDavParams, NewDavLock, PutEmptyDav,
 };
 use fvoci_store::paper::{IngestJobKind, NewPaperCitation, prepare_pages_for_storage};
 use fvoci_store::{Departure, LooseState, Store, StoreError, WorkspaceTrashing};
@@ -35,33 +32,8 @@ pub(crate) async fn seed_for_tenancy(
     user_id: &str,
     username: &str,
 ) {
-    let token_id = new_id();
-    let mut hash = [0_u8; 32];
-    for (i, b) in username.as_bytes().iter().take(32).enumerate() {
-        hash[i] = *b;
-    }
-    hash[31] = token_id.as_bytes()[0];
-    let scopes =
-        DavTokenScopes::try_new([DavTokenScope::Dav, DavTokenScope::LibrarySync]).expect("scopes");
-    let issued = store
-        .create_dav_token(
-            NewDavTokenRow {
-                id: &token_id,
-                user_id,
-                workspace_id: Some(workspace_id),
-                name: &format!("dav-{username}"),
-                token_prefix: "fvoci_dav_abcdef",
-                token_hash: &hash,
-                scopes: &scopes,
-                created_at: 10,
-                expires_at: None,
-            },
-            None,
-        )
-        .await
-        .expect("dav token stored");
-    let issued = matches!(issued, DavTokenIssuance::Issued(_));
-    assert!(issued, "the token is issued");
+    crate::dav_credentials::seed_dav_token_for_tenancy(store, workspace_id, user_id, username)
+        .await;
 
     let root = store
         .ensure_workspace_root(workspace_id, user_id)

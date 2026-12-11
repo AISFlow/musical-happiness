@@ -1,5 +1,7 @@
 //! What a search of the bodies answers with.
 
+pub mod embedding;
+
 use std::fmt;
 use std::str::FromStr;
 

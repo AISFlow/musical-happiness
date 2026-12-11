@@ -476,6 +476,35 @@ describe('formatCode queue, worker lifecycle, input limit, and AbortSignal', () 
     expect(await next).toEqual({ ok: true, text: '{ "a": 1 }' });
   });
 
+  it.each([
+    [
+      'throws at once',
+      (): Promise<new () => Worker> => {
+        throw new Error('no worker here');
+      },
+    ],
+    ['rejects', (): Promise<new () => Worker> => Promise.reject(new Error('no worker here'))],
+  ])('a loader that %s ends the boot, and the next call boots again', async (_how, fails) => {
+    vi.useFakeTimers();
+    let attempt = 0;
+    const formatter = createWorkerTidyFormatter({
+      initTimeoutMs: 100,
+      loadWorker: () => {
+        attempt += 1;
+        return attempt === 1 ? fails() : Promise.resolve(FakeWorker as unknown as new () => Worker);
+      },
+    });
+    const first = formatter.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    // Before the deadline: no boot is left waiting on what will never come.
+    await expect(Promise.race([first, Promise.resolve('waiting')])).resolves.toBe(false);
+    const second = formatter.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempt).toBe(2);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await second).toBe(false);
+  });
+
   it('immediately resolves ready(false) when stop() runs during boot and isolates replacement workers', async () => {
     vi.useFakeTimers();
     const workers: FakeWorker[] = [];

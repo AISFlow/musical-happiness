@@ -9,10 +9,10 @@ import {
   fileUnderCategory,
   firstOrganization,
   invitedColleague,
-  observe,
   restoreBoard,
   startOrganization,
 } from './organizations.support.ts';
+import { observe } from './observe.ts';
 import {
   apiClient,
   makeBoard,

@@ -138,6 +138,9 @@ interface DeletedContainer {
   deletedBy: string;
   /** Where each person had filed it. */
   places: ContainerPlace[];
+  /** Its site and its public link, which come back off, as the server's (`trash::published`). */
+  site: PublicSite | undefined;
+  link: PublicLink | undefined;
 }
 
 interface Watcher {
