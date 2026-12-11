@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config';
 import { checkChunkIsolation } from './tools/build/chunk-isolation.ts';
 import { cspHashes } from './tools/build/inline-scripts.ts';
 import { checkHashedNames, precompress } from './tools/build/output.ts';
+import { lazyStringChunks } from './tools/build/lazy-strings.ts';
 import { namedBy, signedOutStrings } from './tools/build/signed-out-strings.ts';
 import { pdfjsData } from './tools/build/pdfjs-data.ts';
 import { rhwpWasm } from './tools/build/rhwp-wasm.ts';
@@ -93,7 +94,7 @@ export default defineConfig(({ command }) => ({
     tidyWasm(),
     pptxRenderer(),
     thirdPartyNotices(),
-    checkChunkIsolation(),
+    checkChunkIsolation(import.meta.dirname),
     checkHashedNames(),
     precompress(),
     cspHashes(),
@@ -202,7 +203,9 @@ export default defineConfig(({ command }) => ({
               // The strings of the pages a signed-out reader opens past the entry (a booking
               // page, a public link's readers, a published site: `SIGNED_OUT_PAGES`), in chunks
               // by the set of those pages whose own modules name them, `i18n-open-*`: such a
-              // page loads its own strings and none of the strings after sign-in.
+              // page loads its own strings and none of the strings after sign-in. Those the
+              // shell names as well (untitled names, references) have one chunk of their own,
+              // which the shell loads in place of the readers' sets.
               name: signedOutStrings(import.meta.dirname),
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
               minShareCount: 2,
@@ -213,6 +216,15 @@ export default defineConfig(({ command }) => ({
               // makes an R&R board: kept whole, as merged sets of others would grow the studio.
               name: 'i18n-rnr',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]rnr_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // The strings only lazy code names (a lazy feature, a lazy-split module), in a
+              // chunk for each family of such code that shares strings: merged into a set
+              // after sign-in, a few would ride in a chunk the shell or the board loads.
+              name: lazyStringChunks(import.meta.dirname),
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

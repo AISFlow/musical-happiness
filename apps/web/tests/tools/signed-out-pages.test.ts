@@ -126,7 +126,7 @@ describe('the strings of the pages a signed-out reader opens', () => {
   ];
 
   it('puts each message in the chunk of the set of pages whose modules name it', () => {
-    const { chunkOf, keysOf } = placeSignedOutStrings(webRoot, ctx, pages);
+    const { chunkOf, keysOf } = placeSignedOutStrings(webRoot, ctx, pages, null);
     expect([...(keysOf.get('PageA')?.keys() ?? [])].sort()).toEqual(['Dotted.key', 'a', 'both']);
     expect(keysOf.get('PageA')?.get('both')).toBe(helper);
     expect([...(keysOf.get('PageB')?.keys() ?? [])].sort()).toEqual(['b', 'both']);
@@ -140,13 +140,13 @@ describe('the strings of the pages a signed-out reader opens', () => {
   });
 
   it('leaves a message no page names to the groups after it, and fails on a page not in the graph', () => {
-    const name = signedOutStrings(webRoot, pages);
+    const name = signedOutStrings(webRoot, pages, null);
     expect(name(message('host'), ctx)).toBeNull();
     expect(name(message('b'), ctx)).toBe(
-      placeSignedOutStrings(webRoot, ctx, pages).chunkOf.get(message('b')),
+      placeSignedOutStrings(webRoot, ctx, pages, null).chunkOf.get(message('b')),
     );
     const gone = [...pages, { name: 'PageC', source: 'src/c/PageC.svelte' }];
-    expect(() => placeSignedOutStrings(webRoot, ctx, gone)).toThrow(
+    expect(() => placeSignedOutStrings(webRoot, ctx, gone, null)).toThrow(
       'signed-out strings: no module src/c/PageC.svelte for page "PageC"',
     );
   });
@@ -158,5 +158,23 @@ describe('the strings of the pages a signed-out reader opens', () => {
     }
     expect(name(message('host'), ctx)).toBeNull();
     expect(namedBy(webRoot, 'i18n-auth', pages.slice(1))(message('a'), ctx)).toBeNull();
+  });
+
+  it('puts what the shell names as well in a chunk of its own, the same for every page', () => {
+    // The shell is the host's module, which names `host`, here named by page B too.
+    const shell = { name: 'Shell', source: 'src/b/host.ts' };
+    const withHost = [
+      pages[0] ?? { name: '', source: '' },
+      { name: 'PageB', source: 'src/b/PageHost.svelte' },
+    ];
+    sourceOf('src/b/PageHost.svelte', '{m.both()} {m.b()} {m.host()}');
+    imports[path.join(webRoot, 'src/b/PageHost.svelte')] = [barrel];
+    const { chunkOf } = placeSignedOutStrings(webRoot, ctx, withHost, shell);
+    const shells = chunkOf.get(message('host'));
+    expect(shells).toMatch(/^i18n-open-[0-9a-f]{6}$/);
+    expect(placeSignedOutStrings(webRoot, ctx, withHost, null).chunkOf.get(message('host'))).toBe(
+      placeSignedOutStrings(webRoot, ctx, withHost, null).chunkOf.get(message('b')),
+    );
+    expect(new Set([shells, chunkOf.get(message('b')), chunkOf.get(message('both'))]).size).toBe(3);
   });
 });

@@ -7,9 +7,10 @@
  * page's strings. Each message module a signed-out reader's page (`SIGNED_OUT_PAGES`)
  * names goes in the chunk of the set of those pages that name it, so such a page loads the
  * strings its own modules name, no other page's, and none of the strings after sign-in
- * (`signedOutStrings`). A group of strings loaded before a session keeps those that a page
- * without one (`SESSIONLESS_PAGES`) names (`namedBy`). A message left (`null`) goes to the
- * groups after.
+ * (`signedOutStrings`). Those the signed-in shell (`SHELL_PAGE`) names as well, untitled
+ * names and references, go in one chunk of their own: the shell loads it, and no reader's
+ * set. A group of strings loaded before a session keeps those that a page without one
+ * (`SESSIONLESS_PAGES`) names (`namedBy`). A message left (`null`) goes to the groups after.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -68,6 +69,12 @@ function keysNamedBy(id: string, read: Map<string, readonly string[]>): readonly
   return keys;
 }
 
+/** The signed-in shell, by its source module: every page after sign-in loads its closure. */
+export const SHELL_PAGE: SignedOutPage = {
+  name: 'WorkspaceShellHost',
+  source: 'src/app/WorkspaceShellHost.svelte',
+};
+
 /** `i18n-open-` and six hex digits of the set of pages: the same set, the same name. */
 function chunkName(pages: readonly string[]): string {
   const digest = createHash('sha256').update(pages.join('\n')).digest('hex');
@@ -106,19 +113,27 @@ function messageModules(
   return index.importedIds.map((message) => [message, ctx.getModuleInfo(message)?.exports ?? []]);
 }
 
-/** Where each message module that a signed-out page names goes. Throws when a page or the messages are not in the graph. */
+/**
+ * Where each message module that a signed-out page names goes: the chunk of the set of pages
+ * that name it, or the shell's own (`shell`, none for `null`) when the shell names it too.
+ * Throws when a page or the messages are not in the graph.
+ */
 export function placeSignedOutStrings(
   webRoot: string,
   ctx: Rolldown.ChunkingContext,
   pages: readonly SignedOutPage[] = SIGNED_OUT_PAGES,
+  shell: SignedOutPage | null = SHELL_PAGE,
 ): SignedOutStrings {
-  const keysOf = pageStrings(webRoot, ctx, pages);
+  const keysOf = pageStrings(webRoot, ctx, shell ? [...pages, shell] : pages);
+  const shellKeys = shell ? keysOf.get(shell.name) : undefined;
   const chunkOf = new Map<string, string>();
   for (const [message, exported] of messageModules(webRoot, ctx)) {
     const naming = pages
       .filter((page) => exported.some((key) => keysOf.get(page.name)?.has(key)))
       .map((page) => page.name);
-    if (naming.length > 0) chunkOf.set(message, chunkName(naming));
+    if (naming.length === 0) continue;
+    const shared = shell && exported.some((key) => shellKeys?.has(key));
+    chunkOf.set(message, chunkName(shared ? [shell.name] : naming));
   }
   return { chunkOf, keysOf };
 }
@@ -145,8 +160,9 @@ function perBuild(
 export function signedOutStrings(
   webRoot: string,
   pages: readonly SignedOutPage[] = SIGNED_OUT_PAGES,
+  shell: SignedOutPage | null = SHELL_PAGE,
 ): Rolldown.CodeSplittingNameFunction {
-  return perBuild((ctx) => placeSignedOutStrings(webRoot, ctx, pages).chunkOf);
+  return perBuild((ctx) => placeSignedOutStrings(webRoot, ctx, pages, shell).chunkOf);
 }
 
 /**

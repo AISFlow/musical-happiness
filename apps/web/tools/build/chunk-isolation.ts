@@ -16,7 +16,9 @@
  *   (e) a lazy feature's folder (`LAZY_FEATURES`), or a module of it kept
  *       elsewhere, has a module in the boot's, a pre-auth entry's or
  *       `WorkspaceShellHost`'s closure, or one other than what opens it in
- *       `BoardPage`'s, `WikiPage`'s, `FileViewer`'s or `OrgHost`'s.
+ *       `BoardPage`'s, `WikiPage`'s, `FileViewer`'s or `OrgHost`'s, or
+ *   (f) one of those closures holds a string that only lazy code it leaves out names
+ *       (`lazy-strings.ts`), given the web root to read the sources from.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -33,6 +35,7 @@ import {
   SESSIONLESS_PAGES,
   SIGNED_OUT_PAGES,
 } from './chunk-isolation-rules.ts';
+import { lazyStrings, MESSAGES, type LazyString } from './lazy-strings.ts';
 
 export {
   EXPECTED_BOOT_PRELOADS,
@@ -168,6 +171,41 @@ const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost', 'Kanban
 /** The chunk stems whose closures hold only what opens a lazy feature. */
 const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer', 'OrgHost'] as const;
 
+/** The chunk stems whose closures hold no lazy-split module (`LAZY_SPLIT_MODULES`). */
+const SPLIT_HOSTS = ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const;
+
+/**
+ * Where a closure holds a string that only lazy code it leaves out names (`lazyStrings`):
+ * a lazy feature's, left out of the boot's, a pre-auth entry's, `WorkspaceShellHost`'s,
+ * `Kanban`'s and the pages that open features; a lazy-split module's, out of `SPLIT_HOSTS`'.
+ */
+export function lazyStringLeaks(
+  chunks: readonly ChunkGraphNode[],
+  byFile: ReadonlyMap<string, ChunkGraphNode>,
+  lazy: ReadonlyMap<string, LazyString>,
+): string[] {
+  const problems: string[] = [];
+  if (lazy.size === 0) return problems;
+  const isFeature = new Set(LAZY_FEATURES.map(({ directory }) => directory));
+  const hosts = [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES];
+  for (const stem of hosts) {
+    const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
+    const splitHost = (SPLIT_HOSTS as readonly string[]).includes(stem);
+    for (const reached of staticClosure(roots, byFile)) {
+      for (const rawId of reached.moduleIds) {
+        const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
+        const at = norm.indexOf(MESSAGES);
+        const string = at < 0 ? undefined : lazy.get(norm.slice(at));
+        if (!string?.units.every((unit) => isFeature.has(unit) || splitHost)) continue;
+        problems.push(
+          `"${stem}" static closure holds "${norm.slice(at)}", named only by ${string.units.join(', ')}, via "${reached.fileName}"`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 /** Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`). */
 export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
   const problems: string[] = [];
@@ -263,6 +301,7 @@ function signedOutLeaks(
 export function verifyChunkIsolation(
   chunks: readonly ChunkGraphNode[],
   indexHtml?: string,
+  lazy: ReadonlyMap<string, LazyString> = new Map(),
 ): string[] {
   const problems: string[] = [];
   const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
@@ -314,7 +353,9 @@ export function verifyChunkIsolation(
   problems.push(...signedOutLeaks(chunks, byFile));
   problems.push(...lazyFeatureLeaks(chunks));
 
-  for (const hostStem of ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const) {
+  problems.push(...lazyStringLeaks(chunks, byFile, lazy));
+
+  for (const hostStem of SPLIT_HOSTS) {
     const roots = byStem.get(hostStem) ?? [];
     if (roots.length === 0) {
       problems.push(`missing expected host chunk stem "${hostStem}"`);
@@ -338,8 +379,11 @@ export function verifyChunkIsolation(
 }
 
 /** Vite build plugin enforcing Tarjan SCC cycle-freeness, boot preload bounds, and lazy-chunk isolation. */
-export function checkChunkIsolation(): Plugin {
+export function checkChunkIsolation(webRoot?: string): Plugin {
   const chunks: ChunkGraphNode[] = [];
+  let lazy: Map<string, LazyString> | undefined;
+  const lazyOf = (): Map<string, LazyString> =>
+    (lazy ??= webRoot ? lazyStrings(webRoot) : new Map<string, LazyString>());
   return {
     name: 'fvoci:check-chunk-isolation',
     apply: 'build',
@@ -355,7 +399,7 @@ export function checkChunkIsolation(): Plugin {
           });
         }
       }
-      const problems = verifyChunkIsolation(chunks);
+      const problems = verifyChunkIsolation(chunks, undefined, lazyOf());
       if (problems.length > 0) {
         chunks.length = 0;
         this.error(`chunk isolation check failed:\n  ${problems.join('\n  ')}`);
@@ -374,7 +418,7 @@ export function checkChunkIsolation(): Plugin {
           `chunk isolation check failed: could not read ${htmlPath} to verify modulepreload entries (${message})`,
         );
       }
-      const problems = verifyChunkIsolation(chunks, indexHtml);
+      const problems = verifyChunkIsolation(chunks, indexHtml, lazyOf());
       if (problems.length > 0) {
         this.error(`chunk isolation check failed:\n  ${problems.join('\n  ')}`);
       }
