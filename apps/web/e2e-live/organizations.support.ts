@@ -20,6 +20,7 @@ import {
   sidebar,
 } from '../e2e/shell.support.ts';
 
+import { observe } from './observe.ts';
 import { apiClient, person, placeOf, watchErrors, type Person, type Schemas } from './support.ts';
 
 export async function firstOrganization(base: string): Promise<string[]> {
@@ -79,42 +80,6 @@ export async function startOrganization(page: Page, owner: Person): Promise<void
     'aria-current',
     'page',
   );
-}
-
-export function observe(page: Page) {
-  const bodies: Promise<string>[] = [];
-  const frames: string[] = [];
-  const screens: string[] = [];
-  page.on('response', (response) => {
-    if (
-      response.url().includes('/api/v1/') &&
-      response.headers()['content-type']?.includes('json')
-    ) {
-      bodies.push(
-        response
-          .text()
-          .catch(
-            (error: unknown) =>
-              `<unreadable response> ${response.status()} ${response.url()}: ${String(error)}`,
-          ),
-      );
-    }
-  });
-  page.on('websocket', (socket) =>
-    socket.on('framereceived', ({ payload }) => frames.push(String(payload))),
-  );
-  return {
-    frames,
-    async screen() {
-      screens.push(await page.locator('body').innerText());
-    },
-    async assertIsolated(forbidden: string[]) {
-      for (const contents of [...(await Promise.all(bodies)), ...frames, ...screens]) {
-        expect(contents).not.toContain('<unreadable response>');
-        for (const secret of forbidden) expect(contents).not.toContain(secret);
-      }
-    },
-  };
 }
 
 export async function fileUnderCategory(
