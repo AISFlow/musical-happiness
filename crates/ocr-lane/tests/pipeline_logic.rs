@@ -4,7 +4,7 @@ use image::{Rgb, RgbImage};
 
 use fvoci_ocr_lane::assign::{
     HanjaFlag, LineQuad, RecognizedLine, assemble_regions, assign_lines_to_regions,
-    split_cross_column_lines,
+    sort_region_lines, split_cross_column_lines,
 };
 use fvoci_ocr_lane::crop::{crop_line_quad, pack_rec_batch};
 use fvoci_ocr_lane::ctc::CtcDecoder;
@@ -477,4 +477,36 @@ fn one_stray_glyph_of_the_other_script_leaves_no_room_for_a_wrong_hint() {
             "Kana are Japanese, hint {hint:?}"
         );
     }
+}
+
+#[test]
+fn nearby_rows_never_chain_into_one() {
+    let line = |text: &str, x: f32, top: f32, height: f32| RecognizedLine {
+        quad: make_quad(x, top, x + 80.0, top + height),
+        text: text.to_owned(),
+        confidence: 0.95,
+        region_index: Some(0),
+    };
+    let order = |lines: &[RecognizedLine]| {
+        let mut refs: Vec<&RecognizedLine> = lines.iter().collect();
+        sort_region_lines(&mut refs);
+        refs.iter()
+            .map(|line| line.text.clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Three short rows 8 px apart, each starting farther left than the one above.
+    let rows = [
+        line("first", 300.0, 10.0, 7.0),
+        line("second", 200.0, 18.0, 7.0),
+        line("third", 100.0, 26.0, 7.0),
+    ];
+    assert_eq!(order(&rows), ["first", "second", "third"], "top to bottom");
+
+    // Two lines of one row, the right one detected 4 px higher, read left to right.
+    let row = [
+        line("right", 300.0, 10.0, 30.0),
+        line("left", 100.0, 14.0, 30.0),
+    ];
+    assert_eq!(order(&row), ["left", "right"], "one row, left to right");
 }
