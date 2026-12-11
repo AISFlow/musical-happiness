@@ -306,8 +306,8 @@ impl Store {
         .await
     }
 
-    /// Finds an existing library item owned by `owner_id` with matching normalized DOI
-    /// (case-insensitive) or citekey, for `.bib`/`.ris` and DOI/arXiv deduplication.
+    /// Finds an item of `owner_id` by its normalized DOI (case-insensitive) or by the citekey
+    /// its source gave it (`citekey_origin = 'source'`): a key fvoci generated names no work.
     ///
     /// # Errors
     ///
@@ -331,14 +331,15 @@ impl Store {
             match (doi, citekey) {
                 (Some(d), Some(c)) => {
                     sql.push_bind("lower(doi) = lower(", d)
-                        .push_bind(") OR (doi IS NULL AND citekey = ", c)
+                        .push(") OR (doi IS NULL AND citekey_origin = 'source'")
+                        .push_bind(" AND citekey = ", c)
                         .push(")");
                 }
                 (Some(d), None) => {
                     sql.push_bind("lower(doi) = lower(", d).push(")");
                 }
                 (None, Some(c)) => {
-                    sql.push_bind("citekey = ", c);
+                    sql.push_bind("citekey_origin = 'source' AND citekey = ", c);
                 }
                 (None, None) => unreachable!(),
             }

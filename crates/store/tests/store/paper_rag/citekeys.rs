@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::paper::PaperVisibilityKind;
 use fvoci_model::paper::citekey::Citekey;
+use fvoci_model::paper::{CitekeyOrigin, PaperVisibilityKind, ParsedBibEntry};
 
 use crate::common;
 
@@ -287,5 +287,109 @@ async fn every_key_a_body_may_cite_is_resolved() {
         .await
         .expect("resolved");
     assert_eq!(rows.len(), 150, "past the first 100 too");
+    test.teardown().await;
+}
+
+/// `find_owner_library_item_by_doi_or_citekey` matches a citekey only when its source
+/// gave it (`citekey_origin = 'source'`), never one fvoci generated; a DOI match is
+/// unaffected by `citekey_origin`.
+#[tokio::test]
+async fn lookup_by_citekey_matches_only_source_keys_while_doi_matches_any() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_lookup_origin").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+
+    // 1. An item whose citekey fvoci generated (no DOI).
+    let generated = attention(&alice, "GENA2345", None);
+    let generated_key = key_of(&test, &generated).await;
+    assert_eq!(generated_key, "vaswani2017attention");
+
+    // 2. An item with a DOI whose citekey fvoci generated.
+    let mut with_doi = attention(&alice, "GENB2345", None);
+    with_doi.doi = Some("10.1000/vaswani-2017".to_owned());
+    let doi_key = key_of(&test, &with_doi).await;
+    assert_eq!(doi_key, "vaswani2017attention-b");
+
+    // 3. An item imported with a source-provided citekey (no DOI).
+    let source_entry = ParsedBibEntry {
+        item_key: ZoteroItemKey::parse("SRCA2345").expect("an item key"),
+        title: Some("Source Keyed Paper".to_owned()),
+        authors: None,
+        year: Some(2024),
+        doi: None,
+        venue: None,
+        citekey: Some("source2024paper".to_owned()),
+        citekey_origin: CitekeyOrigin::Source,
+    };
+    let imported = test
+        .batch_import_bibliography_items(
+            &alice,
+            &test.workspace_id,
+            PaperVisibilityKind::Owner,
+            &[source_entry],
+        )
+        .await
+        .expect("imported");
+    assert_eq!(imported.imported, 1);
+
+    // A generated key that equals an incoming source key must not match (citekey-only
+    // and DOI+citekey branches).
+    let by_generated_only = test
+        .find_owner_library_item_by_doi_or_citekey(&alice, None, Some(&generated_key))
+        .await
+        .expect("lookup");
+    assert!(
+        by_generated_only.is_none(),
+        "generated citekey must not match: {by_generated_only:?}"
+    );
+    let by_generated_with_other_doi = test
+        .find_owner_library_item_by_doi_or_citekey(
+            &alice,
+            Some("10.1000/unmatched"),
+            Some(&generated_key),
+        )
+        .await
+        .expect("lookup");
+    assert!(
+        by_generated_with_other_doi.is_none(),
+        "generated citekey must not match with unmatched DOI: {by_generated_with_other_doi:?}"
+    );
+
+    // A source key matches in both branches.
+    let by_source_only = test
+        .find_owner_library_item_by_doi_or_citekey(&alice, None, Some("source2024paper"))
+        .await
+        .expect("lookup")
+        .expect("source citekey matches");
+    assert_eq!(by_source_only.item_key.as_str(), "SRCA2345");
+    let by_source_with_other_doi = test
+        .find_owner_library_item_by_doi_or_citekey(
+            &alice,
+            Some("10.1000/unmatched"),
+            Some("source2024paper"),
+        )
+        .await
+        .expect("lookup")
+        .expect("source citekey matches when DOI misses");
+    assert_eq!(by_source_with_other_doi.item_key.as_str(), "SRCA2345");
+
+    // DOI lookup still matches case-insensitively even when citekey_origin is generated.
+    let by_doi_only = test
+        .find_owner_library_item_by_doi_or_citekey(&alice, Some("10.1000/VASWANI-2017"), None)
+        .await
+        .expect("lookup")
+        .expect("DOI matches generated-citekey item");
+    assert_eq!(by_doi_only.item_key.as_str(), "GENB2345");
+    let by_doi_and_key = test
+        .find_owner_library_item_by_doi_or_citekey(
+            &alice,
+            Some("10.1000/VASWANI-2017"),
+            Some("other-key"),
+        )
+        .await
+        .expect("lookup")
+        .expect("DOI matches in combined lookup");
+    assert_eq!(by_doi_and_key.item_key.as_str(), "GENB2345");
+
     test.teardown().await;
 }

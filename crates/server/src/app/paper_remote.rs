@@ -226,24 +226,25 @@ impl App {
         let cfg = self.paper_remote_config();
         let client = self.paper_http_client(&cfg)?;
         let meta = resolve_identifier_metadata(&client, &cfg, &ident).await?;
-        let existing = self
-            .store()
-            .find_owner_library_item_by_doi_or_citekey(
-                caller_id,
-                meta.doi.as_deref(),
-                Some(&meta.citekey),
-            )
+        // Known again by its DOI, else by the key of its identifier: never by its citekey,
+        // which is generated here, and so names no work.
+        let key = deterministic_item_key(&ident.canonical_seed());
+        let store = self.store();
+        let mut existing = store
+            .find_owner_library_item_by_doi_or_citekey(caller_id, meta.doi.as_deref(), None)
             .await?;
+        if existing.is_none() {
+            existing = store
+                .find_owner_library_item_by_key(caller_id, &key)
+                .await?;
+        }
         // An item is in one workspace at most: one shared in another stays there.
         if let Some(LibraryVisibility::Workspace(ws)) = existing.as_ref().map(|e| &e.visibility)
             && ws != workspace_id
         {
             return Err(AppError::conflict("the paper is in another workspace"));
         }
-        let item_key = existing.as_ref().map_or_else(
-            || deterministic_item_key(&ident.canonical_seed()),
-            |e| e.item_key.clone(),
-        );
+        let item_key = existing.as_ref().map_or(key, |e| e.item_key.clone());
         let pdf_fetch = match meta.oa_pdf_url.as_deref() {
             Some(pdf_url) => match self
                 .stream_oa_pdf_into_dav(
