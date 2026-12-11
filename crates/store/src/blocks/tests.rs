@@ -81,5 +81,8 @@ fn the_lists_of_block_kinds_are_the_index_s_and_the_model_s() {
         .iter()
         .map(|kind| format!("'{}'", kind.as_str()))
         .collect();
-    assert_eq!(DOCUMENT_BLOCK_TYPES_SQL, format!("({})", with_room.join(", ")));
+    assert_eq!(
+        DOCUMENT_BLOCK_TYPES_SQL,
+        format!("({})", with_room.join(", "))
+    );
 }

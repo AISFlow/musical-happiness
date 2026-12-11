@@ -68,16 +68,13 @@ async fn resolve_target_kind_in_tx(
     sql.bind(scope.org()?)
         .push_bind(" AND c.id = ", Id(container_id))
         .push_bind(" AND b.id = ", Id(block_id));
-    let row = scope
-        .fetch_optional(sql)
-        .await?
-        .ok_or_else(|| StoreError::not_found("block"))?;
-    let (container_kind, block_type) = (row.text(0)?, row.text(1)?);
-    if container_kind == ContainerKind::Board.as_str() && block_type == BlockType::Card.as_str() {
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Err(StoreError::not_found("block"));
+    };
+    let (c_kind, b_type) = (row.text(0)?, row.text(1)?);
+    if c_kind == ContainerKind::Board.as_str() && b_type == BlockType::Card.as_str() {
         Ok(CitationTargetKind::Card)
-    } else if container_kind == ContainerKind::Wiki.as_str()
-        && block_type == BlockType::Page.as_str()
-    {
+    } else if c_kind == ContainerKind::Wiki.as_str() && b_type == BlockType::Page.as_str() {
         Ok(CitationTargetKind::WikiPage)
     } else {
         Err(StoreError::InvalidInput(
@@ -162,22 +159,20 @@ async fn resolve_source_snapshot_in_tx(
         )
         .push("))");
     }
-    let row = scope
-        .fetch_optional(sql)
-        .await?
-        .ok_or_else(|| StoreError::not_found("dav_node"))?;
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Err(StoreError::not_found("dav_node"));
+    };
     let (name, content_type) = (row.text(0)?, row.text(1)?);
     if !is_extractable_dav_resource(&name, &content_type) {
         return Err(StoreError::not_found("dav_node"));
     }
-    let title = if name.trim().is_empty() {
-        "Untitled file".to_owned()
-    } else {
-        name
-    };
     Ok(CitationSnapshot {
         dav_node_id: Some(dav_node_id.to_owned()),
-        title,
+        title: if name.trim().is_empty() {
+            "Untitled file".to_owned()
+        } else {
+            name
+        },
         ..CitationSnapshot::default()
     })
 }
@@ -245,6 +240,7 @@ impl Store {
         {
             return Err(StoreError::InvalidInput("page_number out of bounds"));
         }
+        let page = input.page_number.and_then(|p| i32::try_from(p).ok());
         let clean_quote = input
             .quote
             .map(|q| q.trim().nfc().collect::<String>())
@@ -280,10 +276,7 @@ impl Store {
                 .push_bind(", ", Param::OptText(snap.item_library_id.clone()))
                 .push_bind(", ", Param::OptText(snap.item_key.clone()))
                 .push_bind(", ", OptId(snap.dav_node_id.as_deref().unwrap_or_default()))
-                .push_bind(
-                    ", ",
-                    Param::OptInt32(input.page_number.and_then(|p| i32::try_from(p).ok())),
-                )
+                .push_bind(", ", Param::OptInt32(page))
                 .push_bind(", ", Param::OptText(clean_quote.clone()))
                 .push_bind(", ", &snap.title)
                 .push_bind(", ", Param::opt_jsonb(snap.authors.as_ref())?)
@@ -443,12 +436,11 @@ impl Store {
                  JOIN containers AS c ON c.org_id = pc.org_id AND c.id = pc.container_id \
                  JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
                  JOIN blocks AS b ON b.org_id = pc.org_id AND b.id = pc.block_id \
-                 WHERE pc.org_id = ",
+                 WHERE w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') AND pc.container_id IN (",
             );
-            sql.bind(scope.org()?)
-                .push(" AND w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') AND pc.container_id IN (")
-                .bind_list(readable_container_ids.iter().map(|id| Id(id)))
-                .push(") AND (");
+            sql.bind_list(readable_container_ids.iter().map(|id| Id(id)))
+                .push_bind(") AND pc.org_id = ", scope.org()?)
+                .push(" AND (");
             if let Some((owner_id, lib_id, item_key)) = item_ref {
                 sql.push_bind("(pc.item_owner_id = ", Id(owner_id))
                     .push_bind(" AND pc.item_library_id = ", lib_id.to_string())
@@ -485,15 +477,12 @@ impl Store {
                  JOIN containers AS c ON c.org_id = pc.org_id AND c.id = pc.container_id \
                  JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
                  JOIN blocks AS b ON b.org_id = pc.org_id AND b.id = pc.block_id \
-                 WHERE pc.org_id = ",
+                 WHERE w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') \
+                 AND pc.item_key IS NOT NULL AND pc.container_id IN (",
             );
-            sql.bind(scope.org()?)
-                .push(
-                    " AND w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') \
-                       AND pc.item_key IS NOT NULL AND pc.container_id IN (",
-                )
-                .bind_list(readable_container_ids.iter().map(|id| Id(id)))
-                .push(") GROUP BY pc.item_owner_id, pc.item_library_id, pc.item_key");
+            sql.bind_list(readable_container_ids.iter().map(|id| Id(id)))
+                .push_bind(") AND pc.org_id = ", scope.org()?)
+                .push(" GROUP BY pc.item_owner_id, pc.item_library_id, pc.item_key");
             scope
                 .fetch_all(sql)
                 .await?

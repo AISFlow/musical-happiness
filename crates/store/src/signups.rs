@@ -11,9 +11,7 @@ use std::collections::BTreeSet;
 use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind, User};
 
 use crate::accounts::{self, Founding, FoundingPolicy};
-use crate::db::{
-    FromRow, Id, LockRank, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked,
-};
+use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked};
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
@@ -489,9 +487,8 @@ impl Store {
 
 /// Holds account names across `users` and `signups` until the transaction ends.
 pub(crate) async fn claim_account_names(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    scope
-        .wait_for_turn(LockRank::AccountNames, "account_names", ACCOUNT_NAMES_LOCK)
-        .await
+    let rank = crate::db::LockRank::AccountNames;
+    scope.wait_for_turn(rank, "names", ACCOUNT_NAMES_LOCK).await
 }
 
 /// Which of the name and address an unexpired registration holds at `now`.
