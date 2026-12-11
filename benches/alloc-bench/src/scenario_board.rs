@@ -40,19 +40,23 @@ pub fn run(workers: usize, iters_per_worker: usize) -> Result<BoardJsonResult> {
     drop(snapshot);
 
     let json_bytes = payload.len();
-    let start_barrier = Arc::new(Barrier::new(workers));
+    // The workers and this thread: the clock starts once every worker has warmed up.
+    let start_barrier = Arc::new(Barrier::new(workers + 1));
     let mut handles = Vec::with_capacity(workers);
 
     for _ in 0..workers {
         let data = Arc::clone(&payload);
         let barrier = Arc::clone(&start_barrier);
         handles.push(std::thread::spawn(move || -> Result<Vec<u64>> {
-            for _ in 0..WARMUP_ITERS {
+            let warmed = (0..WARMUP_ITERS).try_for_each(|_| -> Result<()> {
                 let snap: BoardSnapshot = serde_json::from_slice(&data)?;
                 let out = serde_json::to_vec(&snap)?;
                 black_box(out.len());
-            }
+                Ok(())
+            });
+            // Reached even when warming up failed, so that the others are released.
             barrier.wait();
+            warmed?;
             let mut latencies = Vec::with_capacity(iters_per_worker);
             for _ in 0..iters_per_worker {
                 let t0 = Instant::now();
@@ -67,15 +71,18 @@ pub fn run(workers: usize, iters_per_worker: usize) -> Result<BoardJsonResult> {
         }));
     }
 
+    start_barrier.wait();
     let wall_start = Instant::now();
-    let mut all_latencies = Vec::with_capacity(workers * iters_per_worker);
+    let mut per_worker = Vec::with_capacity(workers);
     for handle in handles {
-        let worker_lats = handle
-            .join()
-            .map_err(|_| anyhow::anyhow!("board_json worker thread panicked"))??;
-        all_latencies.extend(worker_lats);
+        per_worker.push(
+            handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("board_json worker thread panicked"))??,
+        );
     }
     let wall_ms = wall_start.elapsed().as_secs_f64() * 1_000.0;
+    let mut all_latencies: Vec<u64> = per_worker.into_iter().flatten().collect();
     all_latencies.sort_unstable();
 
     let total_ops = all_latencies.len();
