@@ -105,32 +105,7 @@ impl App {
         verified: &VerifiedDavToken,
         workspace_id: &str,
     ) -> Result<DavRootAccess, AppError> {
-        if let Some(pinned) = verified.workspace_id.as_deref()
-            && pinned != workspace_id
-        {
-            return Err(AppError::forbidden(
-                "this WebDAV token is restricted to a different workspace",
-            ));
-        }
-        if !fvoci_model::is_id(workspace_id) {
-            return Err(AppError::not_found("workspace"));
-        }
-        let Some(role_text) = verified
-            .app
-            .store()
-            .dav_workspace_member_role(workspace_id, &verified.user_id)
-            .await?
-        else {
-            return Err(AppError::not_found("workspace"));
-        };
-        let role: WorkspaceRole = role_text
-            .parse()
-            .map_err(|_| AppError::internal("unknown workspace member role"))?;
-        // A guest of the workspace sees the boards it was invited to and nothing else of
-        // it: its drive is as absent for them as for one who is no member.
-        if role == WorkspaceRole::Guest {
-            return Err(AppError::not_found("workspace"));
-        }
+        let role = dav_member_role(verified, workspace_id).await?;
         let root = verified
             .app
             .store()
@@ -463,4 +438,39 @@ impl App {
             self.record_webdav_daily_activity().await;
         }
     }
+}
+
+/// The role in `workspace_id` of the user `verified` is of: `403` for a token pinned to
+/// another workspace, `404` for what is no workspace of theirs. A guest of the workspace
+/// sees the boards it was invited to and nothing else of it: for them it is as absent as
+/// for one who is no member.
+async fn dav_member_role(
+    verified: &VerifiedDavToken,
+    workspace_id: &str,
+) -> Result<WorkspaceRole, AppError> {
+    if let Some(pinned) = verified.workspace_id.as_deref()
+        && pinned != workspace_id
+    {
+        return Err(AppError::forbidden(
+            "this WebDAV token is restricted to a different workspace",
+        ));
+    }
+    if !fvoci_model::is_id(workspace_id) {
+        return Err(AppError::not_found("workspace"));
+    }
+    let Some(role_text) = verified
+        .app
+        .store()
+        .dav_workspace_member_role(workspace_id, &verified.user_id)
+        .await?
+    else {
+        return Err(AppError::not_found("workspace"));
+    };
+    let role: WorkspaceRole = role_text
+        .parse()
+        .map_err(|_| AppError::internal("unknown workspace member role"))?;
+    if role == WorkspaceRole::Guest {
+        return Err(AppError::not_found("workspace"));
+    }
+    Ok(role)
 }

@@ -28,6 +28,17 @@ use crate::collab::Appender;
 use crate::error::{AppError, Reason};
 pub(crate) use write::{Names, body_to_markdown};
 
+/// The longest run of `of` in `text`: a fence or code span of more is not closed by any
+/// of it.
+pub(crate) fn longest_run(text: &str, of: char) -> usize {
+    let (mut longest, mut run) = (0, 0);
+    for letter in text.chars() {
+        run = if letter == of { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
 /// The scheme a file of the body's board is named by.
 const FILE_SCHEME: &str = "fvoci-file://";
 

@@ -28,14 +28,17 @@ pub(crate) const JOURNAL_TRASH_DENIED: &str = "access denied to the trash of the
 /// Refusal when caller cannot restore a journal entry.
 pub(crate) const UNDELETE_JOURNAL_ENTRY_DENIED: &str = "access denied to undelete journal entry";
 
-fn writing_entry<'on>(
+/// Checks that the caller may write in the journal or diary `on` reached, refusing in
+/// `denial`, and that `entry`, which the request found by its identifier, is an entry of
+/// it: a block of the type `kind`.
+pub(super) fn writing_entry<'on>(
     on: &'on Reached,
-    entry: &Block,
+    (entry, kind): (&Block, BlockType),
     denial: &str,
 ) -> Result<&'on Container, AppError> {
-    let journal = on.require(ContainerPermission::ManageCards, denial)?;
-    if on.holds(entry) && entry.block_type == BlockType::JournalEntry {
-        Ok(journal)
+    let container = on.require(ContainerPermission::ManageCards, denial)?;
+    if on.holds(entry) && entry.block_type == kind {
+        Ok(container)
     } else {
         Err(AppError::not_found("entry"))
     }
@@ -139,7 +142,11 @@ impl App {
         notification: ChangeNotification,
         agent: Option<ByAgent<'_>>,
     ) -> Result<Block, AppError> {
-        let container = writing_entry(on, entry, PATCH_JOURNAL_ENTRY_DENIED)?;
+        let container = writing_entry(
+            on,
+            (entry, BlockType::JournalEntry),
+            PATCH_JOURNAL_ENTRY_DENIED,
+        )?;
         let (journal_id, entry_id, modified_by) =
             (on.container_id(), entry.id.as_str(), on.user_id());
         if let Some(body) = patch.body.new_body() {
@@ -215,9 +222,13 @@ impl App {
         entry: &Block,
         notification: ChangeNotification,
     ) -> Result<(), AppError> {
-        let workspace_id = writing_entry(on, entry, DELETE_JOURNAL_ENTRY_DENIED)?
-            .workspace_id
-            .clone();
+        let workspace_id = writing_entry(
+            on,
+            (entry, BlockType::JournalEntry),
+            DELETE_JOURNAL_ENTRY_DENIED,
+        )?
+        .workspace_id
+        .clone();
         let entry_id = entry.id.as_str();
         let (journal_id, removed, by) = (
             on.container_id().to_owned(),
@@ -308,7 +319,12 @@ impl App {
     }
 }
 
-fn map_entry_patch_error(error: fvoci_store::StoreError, body_field: &'static str) -> AppError {
+/// Maps `BodyFileNotOfContainer` to `body_field` (`"body"` or `"appendBody"`), for a
+/// journal's entry and a diary's alike.
+pub(super) fn map_entry_patch_error(
+    error: fvoci_store::StoreError,
+    body_field: &'static str,
+) -> AppError {
     if matches!(
         &error,
         fvoci_store::StoreError::InvalidBlock {

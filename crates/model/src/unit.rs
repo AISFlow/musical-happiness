@@ -156,16 +156,7 @@ pub struct UnitNode {
 
 impl From<Block> for UnitNode {
     fn from(block: Block) -> Self {
-        let kind = UnitKind::of_block(&block.block_type).unwrap_or_default();
-        let (amount, amount_unit, scheduled_date) = if kind == UnitKind::Unit {
-            (
-                unit_amount(&block.fields),
-                unit_amount_unit(&block.fields),
-                unit_scheduled_date(&block.fields),
-            )
-        } else {
-            (None, None, None)
-        };
+        let (kind, amount, amount_unit, scheduled_date) = unit_plan(&block);
         Self {
             kind,
             order: text_field(&block.fields, PAGE_ORDER_FIELD),
@@ -179,6 +170,18 @@ impl From<Block> for UnitNode {
             updated_at: block.updated_at,
         }
     }
+}
+
+/// What `block` is of a course, and the study amount, its unit and the scheduled date
+/// of a unit (none of a chapter).
+fn unit_plan(block: &Block) -> (UnitKind, Option<u32>, Option<AmountUnit>, Option<String>) {
+    let kind = UnitKind::of_block(&block.block_type).unwrap_or_default();
+    if kind != UnitKind::Unit {
+        return (kind, None, None, None);
+    }
+    let fields = &block.fields;
+    let (amount, amount_unit) = (unit_amount(fields), unit_amount_unit(fields));
+    (kind, amount, amount_unit, unit_scheduled_date(fields))
 }
 
 /// Puts course nodes in the order their outline lists them in: by [`UnitNode::order`],
@@ -244,16 +247,7 @@ pub struct Unit {
 
 impl From<Block> for Unit {
     fn from(block: Block) -> Self {
-        let kind = UnitKind::of_block(&block.block_type).unwrap_or_default();
-        let (amount, amount_unit, scheduled_date) = if kind == UnitKind::Unit {
-            (
-                unit_amount(&block.fields),
-                unit_amount_unit(&block.fields),
-                unit_scheduled_date(&block.fields),
-            )
-        } else {
-            (None, None, None)
-        };
+        let (kind, amount, amount_unit, scheduled_date) = unit_plan(&block);
         Self {
             kind,
             order: text_field(&block.fields, PAGE_ORDER_FIELD),

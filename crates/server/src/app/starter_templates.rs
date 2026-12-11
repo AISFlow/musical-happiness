@@ -148,6 +148,11 @@ pub(super) fn board_view(
         "groupCalculations": {},
         "defaultTemplateId": "",
     });
+    view(board_id, title, fields)
+}
+
+/// A view of the board `board_id` called `title`, with `fields`.
+fn view(board_id: &str, title: &str, fields: Value) -> Block {
     Block {
         id: new_id(),
         container_id: board_id.to_owned(),
@@ -175,17 +180,7 @@ pub(super) fn table_view(board_id: &str, title: &str, shown: &[String]) -> Block
         "groupCalculations": {},
         "defaultTemplateId": "",
     });
-    Block {
-        id: new_id(),
-        container_id: board_id.to_owned(),
-        block_type: BlockType::View,
-        title: title.to_owned(),
-        fields: match fields {
-            Value::Object(m) => m,
-            _ => JsonMap::new(),
-        },
-        ..Block::default()
-    }
+    view(board_id, title, fields)
 }
 
 pub(super) fn make_card(

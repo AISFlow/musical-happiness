@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 
 use crate::app::import::summary::ImportWarningCode;
-use crate::app::import::trackers::text::{escape_markdown, markdown_table};
+use crate::app::import::trackers::text::{escape_markdown, longest_run, markdown_table};
 use crate::app::reader::{Kind, Page};
 
 /// How deep lists, quotes, callouts and toggles nest before what is deeper is written
@@ -442,16 +442,6 @@ fn code_span(text: &str) -> String {
     let text = text.replace('\n', " ");
     let ticks = "`".repeat(longest_run(&text, '`') + 1);
     format!("{ticks} {text} {ticks}")
-}
-
-fn longest_run(text: &str, letter: char) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for found in text.chars() {
-        run = if found == letter { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    longest
 }
 
 /// A cell of a table: one line, each `|` not escaped yet escaped.
