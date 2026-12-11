@@ -3,15 +3,16 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::os::unix::process::ExitStatusExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use crate::child::CHILD_ARGUMENT;
-use crate::error::{Death, ExtractError, ProtocolError};
+use fvoci_confine::Death;
+
+use crate::error::{ExtractError, ProtocolError};
 use crate::limits::Limits;
 use crate::page::{Extraction, Truncation};
 use crate::wire::{self, Answer, Refusal, Request};
@@ -37,11 +38,7 @@ impl ChildCommand {
     ///
     /// Returns why the path of the running executable is not known.
     pub fn this_executable() -> io::Result<Self> {
-        let running = Path::new("/proc/self/exe");
-        if cfg!(target_os = "linux") && running.exists() {
-            return Ok(Self::of_executable(running.to_owned()));
-        }
-        Ok(Self::of_executable(std::env::current_exe()?))
+        fvoci_confine::this_executable().map(Self::of_executable)
     }
 
     /// The executable at `program`, as the child: the server's in the tests of the
@@ -200,16 +197,11 @@ fn judge(
     status: ExitStatus,
     limits: &Limits,
 ) -> Result<Extraction, ExtractError> {
-    let death = match (status.code(), status.signal()) {
-        (Some(0), _) => None,
-        (Some(code), _) => Some(Death::of_code(code)),
-        (None, Some(signal)) => Some(Death::of_signal(signal)),
-        (None, None) => {
-            return Err(ExtractError::Unavailable(io::Error::other(format!(
-                "the child ended with {status}, neither a code nor a signal"
-            ))));
-        }
-    };
+    let death = Death::of_status(status).map_err(|status| {
+        ExtractError::Unavailable(io::Error::other(format!(
+            "the child ended with {status}, neither a code nor a signal"
+        )))
+    })?;
     if let Some(death) = death {
         return salvage(
             answer,

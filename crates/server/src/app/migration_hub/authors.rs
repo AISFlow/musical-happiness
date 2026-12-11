@@ -6,9 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use fvoci_model::{Block, BlockType, Body, OrgRole, WorkspaceMember, is_id};
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::registry::{
-    DetectedMigrationAuthor, MAX_AUTHOR_KEY_CHARS, MAX_AUTHOR_MAP_ENTRIES, MAX_DETECTED_AUTHORS,
-};
+use super::registry::{MAX_AUTHOR_KEY_CHARS, MAX_AUTHOR_MAP_ENTRIES, MAX_DETECTED_AUTHORS};
+use super::wire::DetectedMigrationAuthor;
 use crate::app::App;
 use crate::app::import::markdown::{blocks_to_body, text_paragraph};
 use crate::app::import::staged::StagedArchive;
