@@ -3664,9 +3664,11 @@ export interface paths {
          *     secret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients
          *     (macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.
          *     Optional `workspaceId` restricts the token to a single workspace root; omitting both
-         *     `orgId` and `workspaceId` binds the token to the caller's personal space. An account
-         *     holds at most 25 live device tokens in an organization (fewer if its plan says so),
-         *     counted apart from its API tokens.
+         *     `orgId` and `workspaceId` binds the token to the caller's personal space. `access`
+         *     defaults to `read_write`; set `read_only` to restrict `/dav/…` requests to read
+         *     methods (`OPTIONS`, `GET`, `HEAD`, `PROPFIND`). Omitting `expiresInDays` issues a
+         *     non-expiring device token (no expiry). An account holds at most 25 live device tokens
+         *     in an organization (fewer if its plan says so), counted apart from its API tokens.
          */
         post: operations["createDavToken"];
         delete?: never;
@@ -17479,6 +17481,8 @@ export interface components {
         DavNodeKind: "collection" | "resource";
         /** @description A WebDAV device token as listed in user settings (never carries the raw secret). */
         DavToken: {
+            /** @description Read-write (default) or read-only access on `/dav/…`. */
+            access: components["schemas"]["DavTokenAccess"];
             /**
              * Format: int64
              * @description Creation time in milliseconds since Unix epoch.
@@ -17516,6 +17520,11 @@ export interface components {
             /** @description Display name of the restricted workspace, when `workspace_id` is set. */
             workspaceName?: string | null;
         };
+        /**
+         * @description Access level a `DavToken` grants on `/dav/…` routes.
+         * @enum {string}
+         */
+        DavTokenAccess: "read_only" | "read_write";
         /**
          * @description Capabilities a `DavToken` grants.
          * @enum {string}
@@ -20822,6 +20831,8 @@ export interface components {
         };
         /** @description Request body for `POST /api/v1/users/me/dav-tokens`. */
         NewDavToken: {
+            /** @description Read-write (default) or read-only access on `/dav/…`. */
+            access?: components["schemas"]["DavTokenAccess"];
             /**
              * Format: int32
              * @description Optional lifetime in days (1–365); omit for a non-expiring device token.

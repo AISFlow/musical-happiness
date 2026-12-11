@@ -7,7 +7,12 @@
   import { tick } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { DavTokenScope, IssuedDavToken, NewDavToken } from '$lib/state/dav-tokens.ts';
+  import type {
+    DavTokenAccess,
+    DavTokenScope,
+    IssuedDavToken,
+    NewDavToken,
+  } from '$lib/state/dav-tokens.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Checkbox } from '$lib/ui/checkbox/index.js';
   import { Input } from '$lib/ui/input/index.js';
@@ -19,7 +24,7 @@
   interface Props {
     workspaces: readonly TokenWorkspace[];
     hasOwnSpace: boolean;
-    issue: (token: NewDavToken) => Promise<IssuedDavToken>;
+    issue: (token: NewDavToken) => Promise<IssuedDavToken | undefined>;
     onIssued: (issued: IssuedDavToken) => void;
   }
 
@@ -30,7 +35,8 @@
   let target = $state('personal');
   let allowDav = $state(true);
   let allowLibrarySync = $state(false);
-  let expiry = $state<'none' | '90' | '365'>('none');
+  let access = $state<DavTokenAccess>('read_write');
+  let expiry = $state<'none' | '90' | '365'>('365');
   let working = $state(false);
   let problem = $state.raw<DavTokenProblem | undefined>(undefined);
   let nameField = $state<HTMLInputElement | null>(null);
@@ -56,14 +62,14 @@
     try {
       const workspaceId = resolvedTarget === 'personal' ? undefined : resolvedTarget;
       const expiresInDays = expiry === 'none' ? undefined : Number(expiry);
-      onIssued(
-        await issue({
-          name: name.trim(),
-          workspaceId,
-          scopes: selectedScopes,
-          expiresInDays,
-        }),
-      );
+      const created = await issue({
+        name: name.trim(),
+        workspaceId,
+        scopes: selectedScopes,
+        access: allowDav ? access : 'read_write',
+        expiresInDays,
+      });
+      if (created) onIssued(created);
     } catch (error) {
       problem = davTokenProblemOf(error);
       await tick();
@@ -131,6 +137,32 @@
     </label>
   </fieldset>
 
+  {#if allowDav}
+    <fieldset class="grid gap-2" data-setting="davTokenAccess">
+      <legend class="mb-1 text-sm font-medium">{m.account_dav_tokens_access()}</legend>
+      <label class="flex min-h-8 items-center gap-2 roomy:min-h-touch">
+        <input
+          type="radio"
+          name="{uid}-access"
+          value="read_write"
+          bind:group={access}
+          class="size-4"
+        />
+        <span class="text-sm">{m.account_dav_tokens_access_read_write()}</span>
+      </label>
+      <label class="flex min-h-8 items-center gap-2 roomy:min-h-touch">
+        <input
+          type="radio"
+          name="{uid}-access"
+          value="read_only"
+          bind:group={access}
+          class="size-4"
+        />
+        <span class="text-sm">{m.account_dav_tokens_access_read_only()}</span>
+      </label>
+    </fieldset>
+  {/if}
+
   <div class="grid gap-1.5">
     <Label for="{uid}-expiry">{m.account_dav_tokens_expiry()}</Label>
     <select
@@ -138,9 +170,9 @@
       bind:value={expiry}
       class="h-9 rounded-md border bg-background px-3 text-sm roomy:h-touch roomy:text-base"
     >
-      <option value="none">{m.account_dav_tokens_expiry_none()}</option>
-      <option value="90">{m.account_dav_tokens_expiry_days({ days: '90' })}</option>
       <option value="365">{m.account_dav_tokens_expiry_days({ days: '365' })}</option>
+      <option value="90">{m.account_dav_tokens_expiry_days({ days: '90' })}</option>
+      <option value="none">{m.account_dav_tokens_expiry_none()}</option>
     </select>
   </div>
 

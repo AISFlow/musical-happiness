@@ -1,6 +1,6 @@
 //! Organization-scoped WebDAV device token issuance (`dav_tokens`).
 
-use fvoci_model::dav::{DAV_TOKEN_MAX_LIVE, DavToken, DavTokenScopes};
+use fvoci_model::dav::{DAV_TOKEN_MAX_LIVE, DavToken, DavTokenAccess, DavTokenScopes};
 
 use crate::Store;
 use crate::dav::decode_dav_token_row;
@@ -14,6 +14,10 @@ pub struct NewDavTokenRow<'a> {
     pub id: &'a str,
     /// Owning user UUID.
     pub user_id: &'a str,
+    /// Issuing browser/app session UUID, revalidated under the account lock.
+    pub session_id: &'a str,
+    /// Digest of the presented session token, so a rotated session credential cannot issue.
+    pub session_token_digest: &'a str,
     /// Optional single-workspace restriction inside the scoped organization.
     pub workspace_id: Option<&'a str>,
     /// User-chosen label (1–80 chars after trimming).
@@ -24,6 +28,8 @@ pub struct NewDavTokenRow<'a> {
     pub token_hash: &'a [u8; 32],
     /// Granted scope set.
     pub scopes: &'a DavTokenScopes,
+    /// Read-write or read-only access on `/dav/…`.
+    pub access: DavTokenAccess,
     /// Creation timestamp (ms since Unix epoch).
     pub created_at: i64,
     /// Optional expiration timestamp (ms since Unix epoch).
@@ -35,6 +41,8 @@ pub struct NewDavTokenRow<'a> {
 pub enum DavTokenIssuance {
     /// Token created and persisted.
     Issued(Box<DavToken>),
+    /// The issuing session ended (or rotated its credential) or the account was deleted.
+    SessionEnded,
     /// User already holds `limit` live DAV tokens in this organization.
     LimitReached {
         /// Effective ceiling that blocked issuance.
@@ -74,9 +82,32 @@ impl Store {
             .map_or(DAV_TOKEN_MAX_LIVE, |cap| cap.min(DAV_TOKEN_MAX_LIVE));
         self.transaction(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            // Two issuances for one account count its tokens one after the other, under
-            // its row held for update: the plan's row may be missing, and hold nothing.
-            crate::users::hold_user_for_cleanup(scope, row.user_id).await?;
+            // Hold the live account row (`FOR UPDATE`, matching sign-in-ending paths) so
+            // concurrent password changes, resets, deletions, and parallel token issuances
+            // serialize around it.
+            let mut lock_user =
+                scope.sql("SELECT id FROM users WHERE deleted_at IS NULL AND id = ");
+            lock_user.bind(Id(row.user_id)).push_lock(scope.row_lock(
+                LockRank::Users,
+                row.user_id,
+                RowLock::Update,
+            ));
+            if !scope.exists(lock_user).await? {
+                return Ok(DavTokenIssuance::SessionEnded);
+            }
+            // Under the account lock, require the issuing session to still exist with the
+            // exact presented credential digest so both deleted sessions and a retained
+            // session whose token rotated during a password change are refused.
+            let mut lock_session = scope.sql("SELECT id FROM sessions WHERE id = ");
+            lock_session
+                .bind(Id(row.session_id))
+                .push_bind(" AND user_id = ", Id(row.user_id))
+                .push_bind(" AND token_hash = ", row.session_token_digest)
+                .push_bind(" AND expires_at > ", Time(row.created_at))
+                .push_lock(scope.row_lock(LockRank::Session, row.session_id, RowLock::Share));
+            if !scope.exists(lock_session).await? {
+                return Ok(DavTokenIssuance::SessionEnded);
+            }
             let mut lock_plan = scope.sql("SELECT org_id FROM org_entitlements WHERE org_id = ");
             lock_plan.bind(Id(&org_id)).push_lock(scope.row_lock(
                 LockRank::OrgPlan,
@@ -95,7 +126,7 @@ impl Store {
             let scopes_json = Param::jsonb(&row.scopes.as_strings())?;
             let mut ins = scope.sql(
                 "INSERT INTO dav_tokens \
-                 (id, user_id, workspace_id, name, token_prefix, token_hash, scopes, \
+                 (id, user_id, workspace_id, name, token_prefix, token_hash, scopes, access, \
                   created_at, expires_at) VALUES (",
             );
             ins.bind(Id(row.id))
@@ -105,6 +136,7 @@ impl Store {
                 .push_bind(", ", row.token_prefix)
                 .push_bind(", ", Param::Bytes(row.token_hash.to_vec()))
                 .push_bind(", ", scopes_json)
+                .push_bind(", ", row.access.as_str())
                 .push_bind(", ", Time(row.created_at))
                 .push_bind(", ", OptTime(row.expires_at))
                 .push(")");
@@ -115,7 +147,8 @@ impl Store {
 
             let mut sel = scope.sql(
                 "SELECT t.id, t.org_id, o.name, t.user_id, t.workspace_id, w.name, \
-                 t.name, t.token_prefix, t.scopes, t.created_at, t.last_used_at, t.expires_at \
+                 t.name, t.token_prefix, t.scopes, t.access, t.created_at, t.last_used_at, \
+                 t.expires_at \
                  FROM dav_tokens AS t \
                  JOIN organizations AS o ON o.id = t.org_id \
                  LEFT JOIN workspaces AS w ON w.org_id = t.org_id AND w.id = t.workspace_id \

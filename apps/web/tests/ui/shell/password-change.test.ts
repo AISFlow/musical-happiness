@@ -207,4 +207,82 @@ describe('a refused change of the password', () => {
     expect(confirm).toHaveValue('');
     expect(screen.queryByTestId('problem-password-confirm')).toBeNull();
   });
+
+  it('warns before submit when WebDAV device tokens are active, and hides the warning when none are', async () => {
+    void setLocale('ko', { reload: false });
+    const readDavTokenCount = vi.fn<() => Promise<number>>().mockResolvedValueOnce(2);
+    render(PasswordChange, {
+      props: {
+        onChange: vi.fn(() => Promise.resolve()),
+        readDavTokenCount,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: '비밀번호 바꾸기' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+        'WebDAV로 연결된 기기 2개의 연결도 끊깁니다. 새 토큰을 발급해 다시 연결해야 합니다.',
+      );
+    });
+
+    cleanup();
+    void setLocale('en', { reload: false });
+    const zeroCount = vi.fn<() => Promise<number>>().mockResolvedValueOnce(0);
+    render(PasswordChange, {
+      props: {
+        onChange: vi.fn(() => Promise.resolve()),
+        readDavTokenCount: zeroCount,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    await waitFor(() => {
+      expect(zeroCount).toHaveBeenCalledOnce();
+      expect(screen.queryByTestId('password-dav-revoke-warning')).toBeNull();
+    });
+  });
+
+  it('shows a generic WebDAV revocation warning while count is pending or after it fails', async () => {
+    void setLocale('en', { reload: false });
+    let resolvePending: ((count: number) => void) | undefined;
+    const pendingCount = vi.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+    render(PasswordChange, {
+      props: {
+        onChange: vi.fn(() => Promise.resolve()),
+        readDavTokenCount: pendingCount,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+      'Any WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+    );
+
+    resolvePending?.(0);
+    await waitFor(() => {
+      expect(screen.queryByTestId('password-dav-revoke-warning')).toBeNull();
+    });
+
+    cleanup();
+    const failedCount = vi.fn(() => Promise.reject(new Error('network')));
+    render(PasswordChange, {
+      props: {
+        onChange: vi.fn(() => Promise.resolve()),
+        readDavTokenCount: failedCount,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    await waitFor(() => {
+      expect(failedCount).toHaveBeenCalledOnce();
+    });
+    expect(screen.getByTestId('password-dav-revoke-warning')).toHaveTextContent(
+      'Any WebDAV-connected devices will also be disconnected. Issue a new token to reconnect them.',
+    );
+  });
 });

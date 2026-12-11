@@ -45,7 +45,7 @@ mod xml;
 pub use condition::{IfHeader, ResourceState, ResourceTag};
 pub use header::{Depth, Header, HeaderError, Overwrite, Timeout};
 pub use href::{Href, HrefError};
-pub use method::{Method, UnknownMethod};
+pub use method::{Method, MethodAccess, UnknownMethod};
 pub use path::{DavSegment, PathError, PathMode, parse_relative_path};
 pub use token::{EntityTag, EntityTagError, LockToken, StateToken};
 pub use xml::{

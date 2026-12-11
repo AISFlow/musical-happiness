@@ -7761,6 +7761,10 @@
       "DavToken": {
         "description": "A WebDAV device token as listed in user settings (never carries the raw secret).",
         "properties": {
+          "access": {
+            "$ref": "#/components/schemas/DavTokenAccess",
+            "description": "Read-write (default) or read-only access on `/dav/…`."
+          },
           "createdAt": {
             "description": "Creation time in milliseconds since Unix epoch.",
             "format": "int64",
@@ -7829,6 +7833,7 @@
           }
         },
         "required": [
+          "access",
           "createdAt",
           "id",
           "name",
@@ -7839,6 +7844,14 @@
           "userId"
         ],
         "type": "object"
+      },
+      "DavTokenAccess": {
+        "description": "Access level a `DavToken` grants on `/dav/…` routes.",
+        "enum": [
+          "read_only",
+          "read_write"
+        ],
+        "type": "string"
       },
       "DavTokenScope": {
         "description": "Capabilities a `DavToken` grants.",
@@ -14645,6 +14658,10 @@
         "additionalProperties": false,
         "description": "Request body for `POST /api/v1/users/me/dav-tokens`.",
         "properties": {
+          "access": {
+            "$ref": "#/components/schemas/DavTokenAccess",
+            "description": "Read-write (default) or read-only access on `/dav/…`."
+          },
           "expiresInDays": {
             "description": "Optional lifetime in days (1–365); omit for a non-expiring device token.",
             "format": "int32",
@@ -37778,7 +37795,7 @@
         ]
       },
       "post": {
-        "description": "Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw\nsecret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients\n(macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.\nOptional `workspaceId` restricts the token to a single workspace root; omitting both\n`orgId` and `workspaceId` binds the token to the caller's personal space. An account\nholds at most 25 live device tokens in an organization (fewer if its plan says so),\ncounted apart from its API tokens.",
+        "description": "Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw\nsecret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients\n(macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.\nOptional `workspaceId` restricts the token to a single workspace root; omitting both\n`orgId` and `workspaceId` binds the token to the caller's personal space. `access`\ndefaults to `read_write`; set `read_only` to restrict `/dav/…` requests to read\nmethods (`OPTIONS`, `GET`, `HEAD`, `PROPFIND`). Omitting `expiresInDays` issues a\nnon-expiring device token (no expiry). An account holds at most 25 live device tokens\nin an organization (fewer if its plan says so), counted apart from its API tokens.",
         "operationId": "createDavToken",
         "requestBody": {
           "content": {
