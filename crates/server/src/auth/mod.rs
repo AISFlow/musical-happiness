@@ -8,6 +8,7 @@ pub mod oidc;
 pub mod password;
 pub mod sealed;
 pub mod secret;
+pub(crate) mod sigv4;
 pub mod token;
 pub mod webauthn;
 
