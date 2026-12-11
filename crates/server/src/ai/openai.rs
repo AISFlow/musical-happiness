@@ -113,6 +113,9 @@ impl OpenAiCompatible {
             return Err(UrlRefusal::InvalidUrl);
         }
         let parsed = reqwest::Url::parse(trimmed).map_err(|_| UrlRefusal::InvalidUrl)?;
+        if parsed.as_str().trim_end_matches('/').len() > AI_MAX_BASE_URL_CHARS {
+            return Err(UrlRefusal::InvalidUrl);
+        }
         if parsed.query().is_some() || parsed.fragment().is_some() {
             return Err(UrlRefusal::InvalidUrl);
         }

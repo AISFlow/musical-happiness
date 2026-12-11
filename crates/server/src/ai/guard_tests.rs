@@ -167,3 +167,26 @@ async fn public_address_guard_refuses_dns_names_resolving_to_private_addresses()
         Ok("https://llm.example.test/v1".to_owned())
     );
 }
+
+#[tokio::test]
+async fn normalized_base_url_enforces_byte_limit_after_percent_encoding() {
+    let client = public_client_with(CheckedResolver::answering(Addresses::PublicOnly, |_| {
+        vec!["93.184.216.34".parse::<IpAddr>().expect("public")]
+    }));
+    // "https://api.example.com/" (24 bytes) + 81 * "%C3%A9" (486 bytes) = 510 bytes <= 512.
+    let fits = format!("https://api.example.com/{}", "é".repeat(81));
+    assert!(fits.len() < 512);
+    let normalized = client
+        .check_org_base_url(&fits)
+        .await
+        .expect("510-byte normalized URL fits");
+    assert_eq!(normalized.len(), 510);
+
+    // 82 * "%C3%A9" (492 bytes) + 24 bytes = 516 bytes > 512: must be refused before save.
+    let overflows = format!("https://api.example.com/{}", "é".repeat(82));
+    assert!(overflows.len() < 512);
+    assert_eq!(
+        client.check_org_base_url(&overflows).await,
+        Err(UrlRefusal::InvalidUrl)
+    );
+}

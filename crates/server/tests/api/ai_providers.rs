@@ -451,3 +451,33 @@ async fn a_stored_key_never_follows_a_new_provider_or_base_url() {
     fake.stop();
     attacker.stop();
 }
+
+#[tokio::test]
+async fn a_base_url_longer_than_the_cap_once_encoded_is_refused_at_save() {
+    let fake = FakeOpenAi::start().await;
+    let (ts, org_id) = org_with_stored_compatible_key(&fake).await;
+    let admin = &ts.client;
+
+    // 85 times "é" is 170 bytes as typed and 510 once percent-encoded: past 512 bytes.
+    let refused = admin
+        .put(
+            &format!("/org/{org_id}/ai"),
+            &json!({
+                "enabled": true,
+                "provider": "openai_compatible",
+                "baseUrl": format!("{}/{}", fake.url, "é".repeat(85)),
+                "model": "gpt-4o",
+                "apiKey": OPENAI_ORG_KEY,
+            }),
+        )
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    let intact: OrgAiSettingsView = admin.get(&format!("/org/{org_id}/ai")).await.ok_json();
+    assert_eq!(
+        intact.base_url.as_deref(),
+        Some(format!("{}/org/v1", fake.url).as_str())
+    );
+
+    ts.stop().await.expect("stop");
+    fake.stop();
+}
