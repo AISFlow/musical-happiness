@@ -1,12 +1,11 @@
 //! Binary entrypoint for the self-hosted Tier 1 OCR lane HTTP service.
 
-use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use clap::Parser;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
@@ -81,7 +80,8 @@ struct Cli {
     )]
     retry_after_secs: u64,
 
-    /// Probe `GET /health` on `127.0.0.1:<port>` and exit 0 if healthy (for container HEALTHCHECK).
+    /// Probe `GET /health` on the bound address (loopback for a wildcard) and exit 0 if
+    /// healthy (for container HEALTHCHECK).
     #[arg(long)]
     check_ready: bool,
 }
@@ -90,7 +90,7 @@ struct Cli {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     if cli.check_ready {
-        return check_ready(cli.bind.port());
+        return fvoci_ocr_lane::ready::check_ready(cli.bind);
     }
 
     init_tracing();
@@ -175,25 +175,4 @@ async fn shutdown_signal() {
         () = ctrl_c => {},
         () = terminate => {},
     }
-}
-
-/// Minimal HTTP/1.1 probe against `127.0.0.1:<port>/health` for container `HEALTHCHECK`.
-fn check_ready(port: u16) -> Result<()> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let timeout = Duration::from_secs(3);
-    let mut stream =
-        TcpStream::connect_timeout(&addr, timeout).with_context(|| format!("connecting {addr}"))?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
-    stream.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
-    let mut buf = [0_u8; 512];
-    let n = stream.read(&mut buf)?;
-    let head = std::str::from_utf8(&buf[..n]).context("non-UTF-8 health response")?;
-    if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200") {
-        return Ok(());
-    }
-    bail!(
-        "health check returned unexpected status: {}",
-        head.lines().next().unwrap_or("")
-    )
 }
