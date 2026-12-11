@@ -383,6 +383,20 @@ describe('a page on its way to another', () => {
     expect(await staleBuild.check()).toBe(true);
   });
 
+  it('is leaving still when an element takes the focus: only the window’s own is a sign', async () => {
+    runBuild(OWN);
+    const { asked } = serverHas(NEWER);
+    watchedLocation();
+    const field = document.createElement('input');
+    document.body.append(field);
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    field.dispatchEvent(new FocusEvent('focus'));
+    expect(await staleBuild.check()).toBe(false);
+    expect(asked).toEqual([]);
+    window.dispatchEvent(new FocusEvent('focus'));
+    expect(await staleBuild.check()).toBe(true);
+  });
+
   it('is taken to stay 1,500 ms after a `beforeunload` that nothing followed', async () => {
     runBuild(OWN);
     const { asked } = serverHas(NEWER);

@@ -96,9 +96,11 @@ if (typeof window !== 'undefined') {
     leaving = true;
     clearTimeout(grace);
   });
-  for (const seen of ['pageshow', 'focus', 'pointerdown', 'keydown']) {
+  for (const seen of ['pageshow', 'pointerdown', 'keydown']) {
     addEventListener(seen, stay, true);
   }
+  // The window's own focus: an element's focus, heard in the capture phase, is no sign.
+  addEventListener('focus', stay);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') stay();
   });
