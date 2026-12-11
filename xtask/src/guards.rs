@@ -91,6 +91,29 @@ pub(crate) const CODE_GUARDS: [Entry; 8] = [
     (crate::map_endpoints::GUARD, crate::map_endpoints::places),
 ];
 
+/// The guards of the web app's sources that wait for its own cleanup (Wave 29-1B) to be
+/// on master: run in the step "layers" after [`CODE_GUARDS`], each off until then.
+pub(crate) const WEB_GUARDS: [Entry; 3] = [
+    (crate::swallowed::VALUES, crate::swallowed::value_places),
+    (
+        crate::web_sources::raw_state::GUARD,
+        crate::web_sources::raw_state::places,
+    ),
+    (
+        crate::web_sources::palette::GUARD,
+        crate::web_sources::palette::places,
+    ),
+];
+
+/// `cargo xtask guards` of [`WEB_GUARDS`]: every place of each.
+///
+/// # Errors
+///
+/// Fails as [`run`] does.
+pub(crate) fn list_web(root: &Path) -> Result<()> {
+    run(&Workspace::new(root), &WEB_GUARDS, Listing::Every)
+}
+
 /// Runs `guards` on one reading of the workspace. Every guard runs, also after one
 /// failed.
 ///

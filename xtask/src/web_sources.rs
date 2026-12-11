@@ -13,6 +13,8 @@ use anyhow::{Context as _, Result};
 
 use crate::names;
 
+pub(crate) mod palette;
+pub(crate) mod raw_state;
 mod regex;
 
 use self::regex::{Before, is_name, regex_end};
@@ -46,6 +48,33 @@ impl WebSource {
             .into_iter()
             .map(|body| (line_of(&self.text, body.start), &self.text[body]))
             .collect()
+    }
+
+    /// The bodies of a component's `<style>` blocks, as byte ranges; none of a script.
+    pub(crate) fn styles(&self) -> Vec<std::ops::Range<usize>> {
+        if !self.file.ends_with(".svelte") {
+            return Vec::new();
+        }
+        self.bodies("style")
+    }
+
+    /// A component's markup: what is outside its `<script>` and `<style>` blocks, as byte
+    /// ranges; none of a script.
+    pub(crate) fn markup(&self) -> Vec<std::ops::Range<usize>> {
+        if !self.file.ends_with(".svelte") {
+            return Vec::new();
+        }
+        let mut code = self.bodies("script");
+        code.extend(self.bodies("style"));
+        code.sort_by_key(|range| range.start);
+        let mut markup = Vec::new();
+        let mut from = 0;
+        for range in code {
+            markup.push(from..range.start);
+            from = range.end;
+        }
+        markup.push(from..self.text.len());
+        markup
     }
 
     /// The bodies of the file's `<tag …>…</tag>` elements, as byte ranges.

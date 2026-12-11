@@ -83,7 +83,8 @@ pub(crate) fn run(root: &Path, licenses: Licenses) -> Result<()> {
             let layers = crate::layers::run(root);
             let locks = crate::locks::run(root);
             let code = guards::run(&workspace, &guards::CODE_GUARDS, Listing::Short);
-            layers.and(locks).and(code)
+            let web = guards::run(&workspace, &guards::WEB_GUARDS, Listing::Short);
+            layers.and(locks).and(code).and(web)
         }),
         Step::new("lengths", || crate::lengths::run(root)),
         Step::new("lengths ratchet", || crate::lengths::ratchet::run(root)),

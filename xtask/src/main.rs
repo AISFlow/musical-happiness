@@ -195,7 +195,7 @@ fn main() -> ExitCode {
             zotero_plugin::run(&root, mode)
         }
         Command::R2Simulator => r2_simulator::run(&root),
-        Command::Guards => guards::list(&root),
+        Command::Guards => guards::list(&root).and(guards::list_web(&root)),
         Command::Docker { push_plan: true } => docker::print_push_plan(&root),
         Command::Docker { push_plan: false } => docker::run(&root),
     };
