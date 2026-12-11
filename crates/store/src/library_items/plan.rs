@@ -18,16 +18,15 @@ pub(crate) struct HeldItem {
 }
 
 /// What a batch of entries does to the owner's items: how many it adds, updates and
-/// leaves out, the rows to write, and where each row's citekey came from.
+/// leaves out, and the rows to write paired with where each row's citekey came from.
 #[derive(Debug)]
 pub(crate) struct BibPlan {
     pub(crate) imported: u32,
     pub(crate) updated: u32,
     pub(crate) left: u32,
-    pub(crate) upserts: Vec<UpsertLibraryItem>,
-    /// One for each of `upserts`: [`CitekeyOrigin::Source`] only for a key an entry's
-    /// source gave, or one an item had from its source and keeps.
-    pub(crate) origins: Vec<CitekeyOrigin>,
+    /// Each planned upsert paired with its citekey origin ([`CitekeyOrigin::Source`]
+    /// only for a key an entry's source gave, or one an item had from its source and keeps).
+    pub(crate) entries: Vec<(UpsertLibraryItem, CitekeyOrigin)>,
 }
 
 /// The citekey of `entry` merged into `prev`, and where it came from: the entry's own
@@ -199,13 +198,11 @@ pub(crate) fn plan_bib_upserts(
             (merged, origin),
         );
     }
-    let (upserts, origins) = planned.into_values().unzip();
     Ok(BibPlan {
         imported,
         updated,
         left,
-        upserts,
-        origins,
+        entries: planned.into_values().collect(),
     })
 }
 
@@ -263,7 +260,7 @@ mod tests {
         )
         .expect("planned");
         assert_eq!((plan.imported, plan.updated, plan.left), (0, 0, 1));
-        assert!(plan.upserts.is_empty(), "the shared item is left as it is");
+        assert!(plan.entries.is_empty(), "the shared item is left as it is");
         let plan = plan_bib_upserts("me", &shared, &[&entry], vec![held(shared.clone())])
             .expect("planned");
         assert_eq!(
@@ -271,7 +268,10 @@ mod tests {
             (1, 0),
             "shared, it merges as ever"
         );
-        assert_eq!(plan.upserts[0].title.as_deref(), Some("Imported privately"));
+        assert_eq!(
+            plan.entries[0].0.title.as_deref(),
+            Some("Imported privately")
+        );
         let plan = plan_bib_upserts(
             "me",
             &LibraryVisibility::Owner,
@@ -308,12 +308,11 @@ mod tests {
 
     /// The items `plan` writes, as the store would hold them, each with its key's origin.
     fn pool_of(plan: &BibPlan) -> Vec<HeldItem> {
-        plan.upserts
+        plan.entries
             .iter()
-            .zip(&plan.origins)
-            .map(|(row, &origin)| HeldItem {
+            .map(|(row, origin)| HeldItem {
                 item: stored(row),
-                origin,
+                origin: *origin,
             })
             .collect()
     }
@@ -334,7 +333,7 @@ mod tests {
             let both: Vec<&ParsedBibEntry> = parsed.iter().collect();
             let all = plan_bib_upserts("me", &owner, &both, Vec::new()).expect("planned");
             assert_eq!(
-                (all.imported, all.updated, all.upserts.len()),
+                (all.imported, all.updated, all.entries.len()),
                 (2, 0, 2),
                 "{format:?}: one file"
             );
@@ -366,8 +365,8 @@ mod tests {
         let parsed =
             parse_bibliography(deep.as_bytes(), Some(BibliographyFormat::Ris)).expect("one work");
         let first = plan_bib_upserts("me", &owner, &[&parsed[0]], Vec::new()).expect("planned");
-        assert_eq!(first.upserts[0].citekey.as_deref(), Some("lecun2015deep"));
-        assert_eq!(first.origins, [CitekeyOrigin::Generated]);
+        assert_eq!(first.entries[0].0.citekey.as_deref(), Some("lecun2015deep"));
+        assert_eq!(first.entries[0].1, CitekeyOrigin::Generated);
         // Another work that gives that key as its own, in each format that can.
         for (format, text) in [
             (
@@ -400,16 +399,16 @@ mod tests {
                 "{format:?}: an item of its own"
             );
             assert_ne!(
-                second.upserts[0].item_key, first.upserts[0].item_key,
+                second.entries[0].0.item_key, first.entries[0].0.item_key,
                 "{format:?}: the first work's item is not written"
             );
-            assert_eq!(second.origins, [CitekeyOrigin::Source], "{format:?}");
+            assert_eq!(second.entries[0].1, CitekeyOrigin::Source, "{format:?}");
             // The same file again merges into the item it made, by its item key.
             let mut pool = pool_of(&first);
             pool.extend(pool_of(&second));
             let again = plan_bib_upserts("me", &owner, &[&given[0]], pool).expect("planned");
             assert_eq!((again.imported, again.updated), (0, 1), "{format:?}: again");
-            assert_eq!(again.upserts[0].item_key, second.upserts[0].item_key);
+            assert_eq!(again.entries[0].0.item_key, second.entries[0].0.item_key);
             // With the DOI of the generated key's item, it is that work, and merges.
             let mut with_doi = given[0].clone();
             with_doi.doi = Some("10.1038/nature14539".to_owned());
@@ -428,7 +427,7 @@ mod tests {
         let parsed =
             parse_bibliography(bib.as_bytes(), Some(BibliographyFormat::BibTex)).expect("one work");
         let first = plan_bib_upserts("me", &owner, &[&parsed[0]], Vec::new()).expect("planned");
-        assert_eq!(first.origins, [CitekeyOrigin::Source]);
+        assert_eq!(first.entries[0].1, CitekeyOrigin::Source);
         // The same work from RIS, with no `ID`: its key is generated.
         let ris = "TY  - JOUR\nAU  - Kim, Jisu\nTI  - Deep retrieval, revised\nPY  - 2025\n\
                    DO  - 10.1000/kim2025\nER  -\n";
@@ -442,10 +441,10 @@ mod tests {
             (0, 1),
             "one DOI, one work"
         );
-        assert_eq!(merged.upserts[0].citekey.as_deref(), Some("kim2025"));
-        assert_eq!(merged.origins, [CitekeyOrigin::Source]);
+        assert_eq!(merged.entries[0].0.citekey.as_deref(), Some("kim2025"));
+        assert_eq!(merged.entries[0].1, CitekeyOrigin::Source);
         assert_eq!(
-            merged.upserts[0].title.as_deref(),
+            merged.entries[0].0.title.as_deref(),
             Some("Deep retrieval, revised")
         );
     }

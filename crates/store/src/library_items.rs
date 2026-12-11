@@ -24,12 +24,12 @@ pub(crate) use write::{
     write_library_item_row_in_tx,
 };
 
-const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visibility, \
-    workspace_id, title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
+pub(crate) const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visibility, \
+    workspace_id, title, authors, year, doi, venue, citekey, dav_node_id, created_at, \
     updated_at";
 
 const LIBRARY_ITEM_LIVE_COLUMNS: &str = "li.org_id, li.owner_id, li.library_id, li.item_key, \
-    li.visibility, li.workspace_id, li.title, li.authors, li.year::bigint, li.doi, li.venue, \
+    li.visibility, li.workspace_id, li.title, li.authors, li.year, li.doi, li.venue, \
     li.citekey, dn.id, li.created_at, li.updated_at";
 
 const LIBRARY_ITEM_LIVE_FROM: &str = " FROM library_items AS li \
@@ -57,21 +57,8 @@ impl FromRow for LibraryItem {
                 ));
             }
         };
-        let authors_json = row.json(7, "authors")?;
-        let authors: Option<Vec<LibraryAuthor>> = if authors_json.is_null() {
-            None
-        } else {
-            Some(
-                serde_json::from_value(authors_json)
-                    .map_err(|e| corrupt("authors", e.to_string()))?,
-            )
-        };
-        let year = row
-            .opt_int(8)?
-            .map(|y| {
-                i32::try_from(y).map_err(|_| corrupt("year", format!("year out of range: {y}")))
-            })
-            .transpose()?;
+        let authors: Option<Vec<LibraryAuthor>> = row.opt_json_as(7, "authors")?;
+        let year = row.opt_int32(8)?;
         Ok(Self {
             org_id: row.id(0)?,
             owner_id: row.id(1)?,
@@ -290,9 +277,10 @@ impl Store {
                 "SELECT ",
                 LIBRARY_ITEM_LIVE_COLUMNS,
                 LIBRARY_ITEM_LIVE_FROM,
-                "WHERE li.owner_id = ",
+                "WHERE li.org_id = ",
             ]);
-            sql.bind(Id(owner_id))
+            sql.bind(scope.org()?)
+                .push_bind(" AND li.owner_id = ", Id(owner_id))
                 .push_bind(" AND li.library_id = ", library_id.to_string())
                 .push_bind(" AND li.item_key = ", item_key.as_str());
             scope.first(sql).await
@@ -314,9 +302,10 @@ impl Store {
                 "SELECT ",
                 LIBRARY_ITEM_LIVE_COLUMNS,
                 LIBRARY_ITEM_LIVE_FROM,
-                "WHERE li.owner_id = ",
+                "WHERE li.org_id = ",
             ]);
-            sql.bind(Id(owner_id))
+            sql.bind(scope.org()?)
+                .push_bind(" AND li.owner_id = ", Id(owner_id))
                 .push(" ORDER BY li.updated_at DESC, li.library_id, li.item_key");
             scope.all(sql).await
         })
@@ -338,9 +327,13 @@ impl Store {
                 "SELECT ",
                 LIBRARY_ITEM_LIVE_COLUMNS,
                 LIBRARY_ITEM_LIVE_FROM,
-                "WHERE li.visibility = 'workspace' AND li.workspace_id = ",
+                "WHERE li.org_id = ",
             ]);
-            sql.bind(Id(workspace_id))
+            sql.bind(scope.org()?)
+                .push_bind(
+                    " AND li.visibility = 'workspace' AND li.workspace_id = ",
+                    Id(workspace_id),
+                )
                 .push(" ORDER BY li.updated_at DESC, li.library_id, li.item_key");
             scope.all(sql).await
         })

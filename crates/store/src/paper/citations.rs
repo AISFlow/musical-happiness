@@ -63,18 +63,21 @@ async fn resolve_target_kind_in_tx(
 ) -> Result<CitationTargetKind, StoreError> {
     let mut sql = scope.sql(
         "SELECT c.kind, b.type FROM containers AS c \
-         JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id \
-         WHERE c.id = ",
+         JOIN blocks AS b ON b.org_id = c.org_id AND b.container_id = c.id WHERE c.org_id = ",
     );
-    sql.bind(Id(container_id))
+    sql.bind(scope.org()?)
+        .push_bind(" AND c.id = ", Id(container_id))
         .push_bind(" AND b.id = ", Id(block_id));
-    let Some(row) = scope.fetch_optional(sql).await? else {
-        return Err(StoreError::not_found("block"));
-    };
-    let (c_kind, b_type) = (row.text(0)?, row.text(1)?);
-    if c_kind == ContainerKind::Board.as_str() && b_type == BlockType::Card.as_str() {
+    let row = scope
+        .fetch_optional(sql)
+        .await?
+        .ok_or_else(|| StoreError::not_found("block"))?;
+    let (container_kind, block_type) = (row.text(0)?, row.text(1)?);
+    if container_kind == ContainerKind::Board.as_str() && block_type == BlockType::Card.as_str() {
         Ok(CitationTargetKind::Card)
-    } else if c_kind == ContainerKind::Wiki.as_str() && b_type == BlockType::Page.as_str() {
+    } else if container_kind == ContainerKind::Wiki.as_str()
+        && block_type == BlockType::Page.as_str()
+    {
         Ok(CitationTargetKind::WikiPage)
     } else {
         Err(StoreError::InvalidInput(
@@ -91,12 +94,13 @@ async fn resolve_item_snapshot_in_tx(
     input: &NewPaperCitation<'_>,
 ) -> Result<CitationSnapshot, StoreError> {
     let mut sql = scope.sql(
-        "SELECT li.title, li.authors, li.year::bigint, li.doi, li.venue, li.citekey, \
+        "SELECT li.title, li.authors, li.year, li.doi, li.venue, li.citekey, \
          n.id, n.name FROM library_items AS li \
          LEFT JOIN dav_nodes AS n ON n.org_id = li.org_id AND n.id = li.dav_node_id \
-         AND n.deleted_at IS NULL WHERE li.owner_id = ",
+         AND n.deleted_at IS NULL WHERE li.org_id = ",
     );
-    sql.bind(Id(owner_id))
+    sql.bind(scope.org()?)
+        .push_bind(" AND li.owner_id = ", Id(owner_id))
         .push_bind(" AND li.library_id = ", lib_id.to_string())
         .push_bind(" AND li.item_key = ", item_key.as_str());
     if input.actor_role == WorkspaceRole::Guest {
@@ -124,7 +128,7 @@ async fn resolve_item_snapshot_in_tx(
         dav_node_id: row.opt_id(6)?,
         title,
         authors,
-        year: row.opt_int(2)?.and_then(|y| i32::try_from(y).ok()),
+        year: row.opt_int32(2)?,
         doi: row.opt_text(3)?,
         venue: row.opt_text(4)?,
         citekey,
@@ -141,9 +145,9 @@ async fn resolve_source_snapshot_in_tx(
     let dav_node_id = input.dav_node_id.ok_or(StoreError::InvalidInput(
         "citation must reference either a library item or a DAV file",
     ))?;
-    let mut sql =
-        scope.sql("SELECT name, content_type FROM dav_nodes WHERE deleted_at IS NULL AND id = ");
-    sql.bind(Id(dav_node_id))
+    let mut sql = scope.sql("SELECT name, content_type FROM dav_nodes WHERE org_id = ");
+    sql.bind(scope.org()?)
+        .push_bind(" AND deleted_at IS NULL AND id = ", Id(dav_node_id))
         .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
         .push_bind(
             "(root_kind = 'personal' AND owner_id = ",
@@ -158,20 +162,22 @@ async fn resolve_source_snapshot_in_tx(
         )
         .push("))");
     }
-    let Some(row) = scope.fetch_optional(sql).await? else {
-        return Err(StoreError::not_found("dav_node"));
-    };
+    let row = scope
+        .fetch_optional(sql)
+        .await?
+        .ok_or_else(|| StoreError::not_found("dav_node"))?;
     let (name, content_type) = (row.text(0)?, row.text(1)?);
     if !is_extractable_dav_resource(&name, &content_type) {
         return Err(StoreError::not_found("dav_node"));
     }
+    let title = if name.trim().is_empty() {
+        "Untitled file".to_owned()
+    } else {
+        name
+    };
     Ok(CitationSnapshot {
         dav_node_id: Some(dav_node_id.to_owned()),
-        title: if name.trim().is_empty() {
-            "Untitled file".to_owned()
-        } else {
-            name
-        },
+        title,
         ..CitationSnapshot::default()
     })
 }
@@ -204,7 +210,7 @@ fn decode_citation_view(row: &Row) -> Result<PaperCitationView, StoreError> {
         library_id,
         item_key,
         dav_node_id,
-        page: row.opt_int(8)?.and_then(|p| u32::try_from(p).ok()),
+        page: row.opt_int32(8)?.and_then(|p| u32::try_from(p).ok()),
         quote: row.opt_text(9)?,
         // The name of a file cited alone is the file's: told only to who may open it.
         title: if can_open_file || row.opt_text(6)?.is_some() {
@@ -213,7 +219,7 @@ fn decode_citation_view(row: &Row) -> Result<PaperCitationView, StoreError> {
             None
         },
         authors: parse_opt_authors(row, 11, "snapshot_authors")?,
-        year: row.opt_int(12)?.and_then(|y| i32::try_from(y).ok()),
+        year: row.opt_int32(12)?,
         doi: row.opt_text(13)?,
         venue: row.opt_text(14)?,
         citekey: row.opt_text(15)?,
@@ -274,11 +280,14 @@ impl Store {
                 .push_bind(", ", Param::OptText(snap.item_library_id.clone()))
                 .push_bind(", ", Param::OptText(snap.item_key.clone()))
                 .push_bind(", ", OptId(snap.dav_node_id.as_deref().unwrap_or_default()))
-                .push_bind(", ", Param::OptInt(input.page_number.map(i64::from)))
+                .push_bind(
+                    ", ",
+                    Param::OptInt32(input.page_number.and_then(|p| i32::try_from(p).ok())),
+                )
                 .push_bind(", ", Param::OptText(clean_quote.clone()))
                 .push_bind(", ", &snap.title)
                 .push_bind(", ", Param::opt_jsonb(snap.authors.as_ref())?)
-                .push_bind(", ", Param::OptInt(snap.year.map(i64::from)))
+                .push_bind(", ", Param::OptInt32(snap.year))
                 .push_bind(", ", Param::OptText(snap.doi.clone()))
                 .push_bind(", ", Param::OptText(snap.venue.clone()))
                 .push_bind(", ", Param::OptText(snap.citekey.clone()))
@@ -344,8 +353,8 @@ impl Store {
             let mut sql = scope.sql(
                 "SELECT pc.id, pc.container_id, pc.block_id, pc.target_kind, \
                  pc.item_owner_id, pc.item_library_id, pc.item_key, \
-                 COALESCE(li.dav_node_id, pc.dav_node_id), pc.page_number::bigint, pc.quote, \
-                 pc.snapshot_title, pc.snapshot_authors, pc.snapshot_year::bigint, \
+                 COALESCE(li.dav_node_id, pc.dav_node_id), pc.page_number, pc.quote, \
+                 pc.snapshot_title, pc.snapshot_authors, pc.snapshot_year, \
                  pc.snapshot_doi, pc.snapshot_venue, pc.snapshot_citekey, pc.created_at, ",
             );
             if viewer_role == WorkspaceRole::Guest {
@@ -374,9 +383,10 @@ impl Store {
                  LEFT JOIN dav_nodes AS dn ON dn.org_id = pc.org_id \
                    AND dn.id = COALESCE(li.dav_node_id, pc.dav_node_id) \
                    AND dn.deleted_at IS NULL \
-                 WHERE pc.container_id = ",
+                 WHERE pc.org_id = ",
             )
-            .bind(Id(container_id))
+            .bind(scope.org()?)
+            .push_bind(" AND pc.container_id = ", Id(container_id))
             .push_bind(" AND pc.block_id = ", Id(block_id))
             .push(" ORDER BY pc.created_at ASC, pc.id ASC");
             scope
@@ -401,8 +411,9 @@ impl Store {
         citation_id: &str,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("DELETE FROM paper_citations WHERE id = ");
-            sql.bind(Id(citation_id))
+            let mut sql = scope.sql("DELETE FROM paper_citations WHERE org_id = ");
+            sql.bind(scope.org()?)
+                .push_bind(" AND id = ", Id(citation_id))
                 .push_bind(" AND container_id = ", Id(container_id))
                 .push_bind(" AND block_id = ", Id(block_id));
             Ok(scope.execute(sql).await? > 0)
@@ -432,9 +443,11 @@ impl Store {
                  JOIN containers AS c ON c.org_id = pc.org_id AND c.id = pc.container_id \
                  JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
                  JOIN blocks AS b ON b.org_id = pc.org_id AND b.id = pc.block_id \
-                 WHERE w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') AND pc.container_id IN (",
+                 WHERE pc.org_id = ",
             );
-            sql.bind_list(readable_container_ids.iter().map(|id| Id(id)))
+            sql.bind(scope.org()?)
+                .push(" AND w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') AND pc.container_id IN (")
+                .bind_list(readable_container_ids.iter().map(|id| Id(id)))
                 .push(") AND (");
             if let Some((owner_id, lib_id, item_key)) = item_ref {
                 sql.push_bind("(pc.item_owner_id = ", Id(owner_id))
@@ -472,10 +485,14 @@ impl Store {
                  JOIN containers AS c ON c.org_id = pc.org_id AND c.id = pc.container_id \
                  JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
                  JOIN blocks AS b ON b.org_id = pc.org_id AND b.id = pc.block_id \
-                 WHERE w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') \
-                 AND pc.item_key IS NOT NULL AND pc.container_id IN (",
+                 WHERE pc.org_id = ",
             );
-            sql.bind_list(readable_container_ids.iter().map(|id| Id(id)))
+            sql.bind(scope.org()?)
+                .push(
+                    " AND w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') \
+                       AND pc.item_key IS NOT NULL AND pc.container_id IN (",
+                )
+                .bind_list(readable_container_ids.iter().map(|id| Id(id)))
                 .push(") GROUP BY pc.item_owner_id, pc.item_library_id, pc.item_key");
             scope
                 .fetch_all(sql)

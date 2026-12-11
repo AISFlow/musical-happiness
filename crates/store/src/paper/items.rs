@@ -16,8 +16,8 @@ use crate::dav::DAV_NODE_COLUMNS;
 use crate::db::{FromRow as _, Id, Row, Sql};
 use crate::error::StoreError;
 use crate::library_items::{
-    bib_matches_in_tx, hold_library_item_rows_in_tx, lock_existing_bib_matches_in_tx,
-    plan_bib_upserts, write_bib_item_row_in_tx,
+    LIBRARY_ITEM_COLUMNS, bib_matches_in_tx, hold_library_item_rows_in_tx,
+    lock_existing_bib_matches_in_tx, plan_bib_upserts, write_bib_item_row_in_tx,
 };
 
 pub(super) fn parse_opt_authors(
@@ -25,16 +25,7 @@ pub(super) fn parse_opt_authors(
     idx: usize,
     col: &'static str,
 ) -> Result<Option<Vec<fvoci_model::dav::library_item::LibraryAuthor>>, StoreError> {
-    let val = row.json(idx, col)?;
-    if val.is_null() {
-        return Ok(None);
-    }
-    serde_json::from_value(val)
-        .map(Some)
-        .map_err(|e| StoreError::Corrupt {
-            column: col,
-            reason: e.to_string(),
-        })
+    row.opt_json_as(idx, col)
 }
 
 pub(super) fn decode_backlink_row(
@@ -88,7 +79,7 @@ pub struct VisibleLibraryItemRow {
 }
 
 pub(crate) const VISIBLE_SELECT: &str = "SELECT li.org_id, li.owner_id, li.library_id, \
-    li.item_key, li.visibility, li.workspace_id, li.title, li.authors, li.year::bigint, li.doi, \
+    li.item_key, li.visibility, li.workspace_id, li.title, li.authors, li.year, li.doi, \
     li.venue, li.citekey, n.id, li.created_at, li.updated_at, n.name, j.status, \
     j.skip_reason, COALESCE(j.page_count, (SELECT count(*) FROM library_pages AS p \
     WHERE p.org_id = li.org_id AND p.dav_node_id = n.id))::bigint, j.piece_kind \
@@ -97,35 +88,42 @@ pub(crate) const VISIBLE_SELECT: &str = "SELECT li.org_id, li.owner_id, li.libra
     AND n.deleted_at IS NULL \
     LEFT JOIN library_ingest_jobs AS j ON j.org_id = li.org_id AND j.dav_node_id = n.id ";
 
+fn parse_col<T>(s: &str, column: &'static str) -> Result<T, StoreError>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    s.parse().map_err(|reason: T::Err| StoreError::Corrupt {
+        column,
+        reason: reason.to_string(),
+    })
+}
+
+impl crate::db::FromRow for VisibleLibraryItemRow {
+    fn from_row(row: &Row) -> Result<Self, StoreError> {
+        decode_visible_item_row(row)
+    }
+}
+
 pub(crate) fn decode_visible_item_row(row: &Row) -> Result<VisibleLibraryItemRow, StoreError> {
     let item = LibraryItem::from_row(row)?;
-    let file_name = row.opt_text(15)?;
     let ingest_status = row
         .opt_text(16)?
-        .map(|s| {
-            s.parse::<IngestStatus>().map_err(|_| StoreError::Corrupt {
-                column: "status",
-                reason: format!("unknown ingest status {s:?}"),
-            })
-        })
+        .as_deref()
+        .map(|s| parse_col(s, "status"))
         .transpose()?
         .unwrap_or(IngestStatus::None);
     let skip_reason = row
         .opt_text(17)?
-        .map(|s| {
-            s.parse::<SkipReason>().map_err(|_| StoreError::Corrupt {
-                column: "skip_reason",
-                reason: format!("unknown skip reason {s:?}"),
-            })
-        })
+        .as_deref()
+        .map(|s| parse_col(s, "skip_reason"))
         .transpose()?;
-    let page_count = u32::try_from(row.int(18)?.max(0)).unwrap_or(u32::MAX);
     Ok(VisibleLibraryItemRow {
         item,
-        file_name,
+        file_name: row.opt_text(15)?,
         ingest_status,
         skip_reason,
-        page_count,
+        page_count: u32::try_from(row.int(18)?.max(0)).unwrap_or(u32::MAX),
         piece_kind: super::jobs::decode_piece_kind(row.opt_text(19)?)?,
     })
 }
@@ -179,24 +177,22 @@ impl Store {
         offset: i64,
     ) -> Result<(Vec<VisibleLibraryItemRow>, i64), StoreError> {
         self.with_conn(async |scope| {
+            let org = scope.org()?;
             let mut count_sql =
-                scope.sql("SELECT count(*)::bigint FROM library_items AS li WHERE ");
+                scope.sql("SELECT count(*)::bigint FROM library_items AS li WHERE li.org_id = ");
+            count_sql.bind(org.clone()).push(" AND ");
             push_scope_where(&mut count_sql, caller_id, workspace_id, scope_filter);
             let total: i64 = scope.first(count_sql).await?.unwrap_or(0);
 
-            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE "]);
+            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.org_id = "]);
+            sql.bind(org).push(" AND ");
             push_scope_where(&mut sql, caller_id, workspace_id, scope_filter);
             sql.push_bind(
                 " ORDER BY li.updated_at DESC, li.library_id, li.item_key LIMIT ",
                 limit.clamp(1, 200),
             )
             .push_bind(" OFFSET ", offset.max(0));
-            let rows = scope
-                .fetch_all(sql)
-                .await?
-                .iter()
-                .map(decode_visible_item_row)
-                .collect::<Result<Vec<_>, _>>()?;
+            let rows = scope.all(sql).await?;
             Ok((rows, total))
         })
         .await
@@ -217,26 +213,14 @@ impl Store {
         item_key: &ZoteroItemKey,
     ) -> Result<Option<VisibleLibraryItemRow>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.owner_id = "]);
-            sql.bind(Id(owner_id))
+            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.org_id = "]);
+            sql.bind(scope.org()?)
+                .push_bind(" AND li.owner_id = ", Id(owner_id))
                 .push_bind(" AND li.library_id = ", library_id.to_string())
                 .push_bind(" AND li.item_key = ", item_key.as_str())
-                .push_bind(" AND ((li.owner_id = ", Id(caller_id))
-                .push_bind(
-                    " AND (li.visibility = 'owner' OR li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push_bind(
-                    ")) OR (li.visibility = 'workspace' AND li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push("))");
-            scope
-                .fetch_optional(sql)
-                .await?
-                .as_ref()
-                .map(decode_visible_item_row)
-                .transpose()
+                .push(" AND ");
+            push_item_visible_sql(&mut sql, caller_id, workspace_id);
+            scope.first(sql).await
         })
         .await
     }
@@ -255,28 +239,17 @@ impl Store {
         item_key: &ZoteroItemKey,
     ) -> Result<Option<VisibleLibraryItemRow>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.item_key = "]);
-            sql.bind(item_key.as_str());
+            let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.org_id = "]);
+            sql.bind(scope.org()?)
+                .push_bind(" AND li.item_key = ", item_key.as_str());
             if let Some(lib_id) = library_id {
                 sql.push_bind(" AND li.library_id = ", lib_id.to_string());
             }
-            sql.push_bind(" AND ((li.owner_id = ", Id(caller_id))
-                .push_bind(
-                    " AND (li.visibility = 'owner' OR li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push_bind(
-                    ")) OR (li.visibility = 'workspace' AND li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push_bind(")) ORDER BY (li.owner_id = ", Id(caller_id))
+            sql.push(" AND ");
+            push_item_visible_sql(&mut sql, caller_id, workspace_id);
+            sql.push_bind(" ORDER BY (li.owner_id = ", Id(caller_id))
                 .push(") DESC, li.updated_at DESC LIMIT 1");
-            scope
-                .fetch_optional(sql)
-                .await?
-                .as_ref()
-                .map(decode_visible_item_row)
-                .transpose()
+            scope.first(sql).await
         })
         .await
     }
@@ -293,12 +266,13 @@ impl Store {
         item_key: &ZoteroItemKey,
     ) -> Result<Option<LibraryItem>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
-                 title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
-                 updated_at FROM library_items WHERE owner_id = ",
-            );
-            sql.bind(Id(owner_id))
+            let mut sql = scope.sql([
+                "SELECT ",
+                LIBRARY_ITEM_COLUMNS,
+                " FROM library_items WHERE org_id = ",
+            ]);
+            sql.bind(scope.org()?)
+                .push_bind(" AND owner_id = ", Id(owner_id))
                 .push_bind(" AND item_key = ", item_key.as_str())
                 .push(" ORDER BY (library_id = 'users/1') DESC, updated_at DESC LIMIT 1");
             scope.first(sql).await
@@ -322,12 +296,14 @@ impl Store {
             return Ok(None);
         }
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
-                 title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
-                 updated_at FROM library_items WHERE owner_id = ",
-            );
-            sql.bind(Id(owner_id)).push(" AND (");
+            let mut sql = scope.sql([
+                "SELECT ",
+                LIBRARY_ITEM_COLUMNS,
+                " FROM library_items WHERE org_id = ",
+            ]);
+            sql.bind(scope.org()?)
+                .push_bind(" AND owner_id = ", Id(owner_id))
+                .push(" AND (");
             match (doi, citekey) {
                 (Some(d), Some(c)) => {
                     sql.push_bind("lower(doi) = lower(", d)
@@ -361,12 +337,14 @@ impl Store {
         dav_node_id: &str,
     ) -> Result<Option<DavNode>, StoreError> {
         self.with_conn(async |scope| {
+            let org = scope.org()?;
             let mut sql = scope.sql([
                 "SELECT ",
                 DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE deleted_at IS NULL AND id = ",
+                " FROM dav_nodes WHERE org_id = ",
             ]);
-            sql.bind(Id(dav_node_id))
+            sql.bind(org.clone())
+                .push_bind(" AND deleted_at IS NULL AND id = ", Id(dav_node_id))
                 .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
                 .push_bind("(root_kind = 'personal' AND owner_id = ", Id(caller_id))
                 .push_bind(
@@ -384,8 +362,11 @@ impl Store {
                     // `library_items` row (e.g. `Shared Library/<key>-<key>.zip`), while
                     // continuing to refuse arbitrary unlinked workspace files (`salary.csv`).
                     let mut linked =
-                        scope.sql("SELECT 1 FROM library_items AS li WHERE li.dav_node_id = ");
-                    linked.bind(Id(&node.id)).push(" AND ");
+                        scope.sql("SELECT 1 FROM library_items AS li WHERE li.org_id = ");
+                    linked
+                        .bind(org)
+                        .push_bind(" AND li.dav_node_id = ", Id(&node.id))
+                        .push(" AND ");
                     push_item_visible_sql(&mut linked, caller_id, workspace_id);
                     linked.push(" LIMIT 1");
                     if scope.fetch_optional(linked).await?.is_some() {
@@ -439,10 +420,10 @@ impl Store {
         let unheld = self
             .with_conn(async |scope| bib_matches_in_tx(scope, owner_id, &valid).await)
             .await?;
-        let planned = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?.upserts;
+        let planned = plan_bib_upserts(owner_id, &default_vis, &valid, unheld)?.entries;
         let analyses: Vec<_> = planned
             .into_iter()
-            .map(|upsert| {
+            .map(|(upsert, _)| {
                 let analyzed = crate::paper::analyze_item_metadata(&upsert);
                 (upsert, analyzed)
             })
@@ -464,9 +445,10 @@ impl Store {
             }
             let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
             let plan = plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
-            hold_library_item_rows_in_tx(scope, owner_id, &plan.upserts).await?;
+            let to_hold: Vec<_> = plan.entries.iter().map(|(u, _)| u.clone()).collect();
+            hold_library_item_rows_in_tx(scope, owner_id, &to_hold).await?;
             let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
-            for (at, (upsert, origin)) in plan.upserts.into_iter().zip(plan.origins).enumerate() {
+            for (at, (upsert, origin)) in plan.entries.into_iter().enumerate() {
                 let analyzed = match analyses.get(at) {
                     Some((planned, analyzed)) if *planned == upsert => analyzed.clone(),
                     _ => crate::paper::analyze_item_metadata(&upsert),
@@ -476,16 +458,7 @@ impl Store {
                     view_keys.push((stored.library_id, stored.item_key));
                 }
             }
-            let mut items = Vec::with_capacity(view_keys.len());
-            for (lib_id, key) in view_keys {
-                let mut sel = scope.sql([VISIBLE_SELECT, "WHERE li.owner_id = "]);
-                sel.bind(Id(owner_id))
-                    .push_bind(" AND li.library_id = ", lib_id.to_string())
-                    .push_bind(" AND li.item_key = ", key.as_str());
-                if let Some(row) = scope.fetch_optional(sel).await? {
-                    items.push(decode_visible_item_row(&row)?);
-                }
-            }
+            let items = fetch_imported_views_in_tx(scope, owner_id, &view_keys).await?;
             Ok(BatchImportBibliographyResult {
                 imported: plan.imported,
                 updated: plan.updated,
@@ -496,4 +469,31 @@ impl Store {
         })
         .await
     }
+}
+
+async fn fetch_imported_views_in_tx(
+    scope: &mut crate::db::Scope<'_>,
+    owner_id: &str,
+    keys: &[(ZoteroLibraryId, ZoteroItemKey)],
+) -> Result<Vec<VisibleLibraryItemRow>, StoreError> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sel = scope.sql([VISIBLE_SELECT, "WHERE li.org_id = "]);
+    sel.bind(scope.org()?)
+        .push_bind(" AND li.owner_id = ", Id(owner_id))
+        .push(" AND (li.library_id, li.item_key) IN (");
+    for (idx, (lib_id, key)) in keys.iter().enumerate() {
+        sel.push(if idx == 0 { "(" } else { ", (" })
+            .bind(lib_id.to_string())
+            .push_bind(", ", key.as_str())
+            .push(")");
+    }
+    sel.push(")");
+    let mut by_key = std::collections::HashMap::with_capacity(keys.len());
+    for row in scope.fetch_all(sel).await? {
+        let view = decode_visible_item_row(&row)?;
+        by_key.insert((view.item.library_id, view.item.item_key.clone()), view);
+    }
+    Ok(keys.iter().filter_map(|k| by_key.remove(k)).collect())
 }
