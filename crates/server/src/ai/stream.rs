@@ -1,6 +1,6 @@
 //! Provider-neutral types shared across the Anthropic and OpenAI-compatible clients.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fvoci_model::AiTestOutcome;
 
@@ -133,7 +133,9 @@ pub(crate) fn parse_retry_after_value(raw: &str, now: SystemTime) -> Option<Dura
     let target = jiff::fmt::rfc2822::DateTimeParser::new()
         .parse_timestamp(trimmed)
         .ok()?;
-    let wait = SystemTime::from(target).duration_since(now).ok()?;
+    // An HTTP-date has whole seconds; one before 1970 is past.
+    let at = UNIX_EPOCH + Duration::from_secs(u64::try_from(target.as_second()).ok()?);
+    let wait = at.duration_since(now).ok()?;
     let secs = wait
         .as_secs()
         .saturating_add(u64::from(wait.subsec_nanos() > 0));
