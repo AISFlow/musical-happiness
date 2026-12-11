@@ -25,7 +25,7 @@ use serde_json::Value;
 use self::front_matter::Yaml;
 use self::links::VaultIndex;
 use super::bundle::SafeBundle;
-use super::bundle_stream::{blocking_before, check_parse_deadline};
+use super::bundle_stream::{parse_timeout_error, remaining_timeout};
 use super::markdown_nodes::BodyBudget;
 use super::notion::{
     AssetLookup, LogicalEntry, PlannedPage, build_asset_lookup, build_wiki_plan,
@@ -51,6 +51,20 @@ pub(crate) async fn convert_bundle(
     } else {
         super::notion::convert_notion_bundle(bundle, limits, page_limits).await
     }
+}
+
+/// Runs CPU-bound parsing off the async runtime within the bundle's parse deadline.
+async fn run_blocking_before<T: Send + 'static>(
+    deadline: Instant,
+    limits: &BundleLimits,
+    task: &'static str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    let timeout = remaining_timeout(deadline, limits.parse_timeout)?;
+    tokio::time::timeout(timeout, tokio::task::spawn_blocking(work))
+        .await
+        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
+        .map_err(|error| AppError::internal(format_args!("{task} task failed: {error}")))
 }
 
 /// What a note's front matter gives its page.
@@ -183,7 +197,7 @@ async fn notes_named(
             .await?;
         let path = note.logical_path.clone();
         let (meta, warnings) =
-            blocking_before(deadline, limits.parse_timeout, "front matter parsing", move || {
+            run_blocking_before(deadline, limits, "front matter parsing", move || {
                 note_meta(&text, &path)
             })
             .await?;
@@ -236,23 +250,26 @@ impl Converted {
         let rewrite_base = base_dir.clone();
         let index = Arc::clone(index);
         let markdown =
-            blocking_before(self.deadline, limits.parse_timeout, "vault link rewrite", move || {
+            run_blocking_before(self.deadline, limits, "vault link rewrite", move || {
                 let (_, rest) = front_matter::split(&text);
                 let rest = without_title_heading(rest, &title);
                 links::rewrite(rest, &rewrite_base, &index)
             })
             .await?;
-        // Waited for whole, as the work of `blocking_before` is, then held to the deadline.
-        let (body, notices, placeholders, files) = convert_markdown_off_thread(
-            markdown,
-            base_dir,
-            limits.max_markdown_depth,
-            Arc::clone(lookup),
-            std::mem::take(&mut self.placeholders),
-            std::mem::take(&mut self.files),
+        let timeout = remaining_timeout(self.deadline, limits.parse_timeout)?;
+        let (body, notices, placeholders, files) = tokio::time::timeout(
+            timeout,
+            convert_markdown_off_thread(
+                markdown,
+                base_dir,
+                limits.max_markdown_depth,
+                Arc::clone(lookup),
+                std::mem::take(&mut self.placeholders),
+                std::mem::take(&mut self.files),
+            ),
         )
-        .await?;
-        check_parse_deadline(self.deadline, limits.parse_timeout)?;
+        .await
+        .map_err(|_| parse_timeout_error(limits.parse_timeout))??;
         self.budget.charge(body.as_ref())?;
         self.placeholders = placeholders;
         self.files = files;

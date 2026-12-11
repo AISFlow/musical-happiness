@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use fvoci_model::{CleanFilename, OrgRole, UploadPurpose, WorkspaceRole};
 
-use crate::app::doomed::Doomed;
 use crate::app::background::start_claimed;
+use crate::app::doomed::Doomed;
 use crate::app::{App, Claim};
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
