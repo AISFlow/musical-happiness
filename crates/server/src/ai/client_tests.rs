@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use super::prompt::Prompt;
-use super::stream::{CUT_SHORT, Failure, Piece, Target};
+use super::stream::{CUT_SHORT, Endpoint, Failure, Piece, Target, TokenLimitField};
 use super::{Assistant, Finished};
 use crate::config::ai::{AiSettings, ApiKey};
 use crate::egress::Addresses;
@@ -494,10 +494,11 @@ async fn run_neutral_contract(dialect: Dialect) {
     let (target, model) = match dialect {
         Dialect::Anthropic => (Target::Anthropic, "claude-opus-5-5"),
         Dialect::OpenAi => (
-            Target::OpenAiCompatible {
+            Target::OpenAiCompatible(Endpoint {
                 base_url: format!("{}/v1", mock.url),
                 addresses: Addresses::Any,
-            },
+                token_limit: TokenLimitField::MaxTokens,
+            }),
             "openai/gpt-4o",
         ),
     };

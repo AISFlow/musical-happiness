@@ -11,11 +11,13 @@ use std::time::Duration;
 
 use fvoci_model::AiTestOutcome;
 use fvoci_model::ai::AI_MAX_BASE_URL_CHARS;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::prompt::Prompt;
-use super::stream::{CHECK_TIMEOUT, Failure, failure_of, parse_retry_after, test_outcome_of};
+use super::stream::{
+    CHECK_TIMEOUT, Endpoint, Failure, failure_of, parse_retry_after, test_outcome_of,
+};
 use crate::config::ai::{AiService, ApiKey, is_opencode_host};
 use crate::egress::{
     Addresses, CheckedResolver, Refusal, RefusedAddress, check_target, guarded_client_with,
@@ -32,6 +34,9 @@ const SAVE_DNS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Smallest token budget for the key-check completion probe.
 const CHECK_MAX_TOKENS: u32 = 16;
+
+/// Maximum JSON response size accepted for a non-streaming key-check completion probe.
+const MAX_CHECK_BODY_BYTES: usize = 64 * 1024;
 
 /// Why an organization-supplied `openai_compatible` base URL is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -144,7 +149,7 @@ impl OpenAiCompatible {
         Ok(parsed.as_str().trim_end_matches('/').to_owned())
     }
 
-    /// Streams a chat completion from `<base_url>/chat/completions`.
+    /// Streams a chat completion from `<base_url>/chat/completions` of `endpoint`.
     ///
     /// # Errors
     ///
@@ -152,27 +157,29 @@ impl OpenAiCompatible {
     /// provider returns a non-200 status.
     pub(crate) async fn ask(
         &self,
-        base_url: &str,
+        endpoint: &Endpoint,
         key: &ApiKey,
         model: &str,
         prompt: &Prompt,
         max_tokens: u32,
     ) -> Result<Answering, Failure> {
-        let parsed = self.check_url(base_url).map_err(|_| Failure::Unreachable)?;
-        let endpoint = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
+        let parsed = self
+            .check_url(&endpoint.base_url)
+            .map_err(|_| Failure::Unreachable)?;
+        let url = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
         let mut messages = Vec::with_capacity(2);
         if !prompt.system.is_empty() {
             messages.push(json!({"role": "system", "content": prompt.system}));
         }
         messages.push(json!({"role": "user", "content": prompt.user}));
-        let body = json!({
+        let mut body = json!({
             "model": model,
-            "max_tokens": max_tokens,
             "messages": messages,
             "stream": true,
             "stream_options": {"include_usage": true},
         });
-        let request = self.http.post(endpoint).bearer_auth(key.expose());
+        body[endpoint.token_limit.member()] = max_tokens.into();
+        let request = self.http.post(url).bearer_auth(key.expose());
         let deadline = Instant::now() + self.idle_timeout;
         let sent = tokio::time::timeout_at(deadline, request.json(&body).send()).await;
         let Ok(Ok(response)) = sent else {
@@ -184,37 +191,73 @@ impl OpenAiCompatible {
         }
     }
 
-    /// Checks a key and model ID against `<base_url>/chat/completions` with a tiny
-    /// non-streaming request.
-    pub(crate) async fn check(&self, base_url: &str, key: &ApiKey, model: &str) -> AiTestOutcome {
+    /// Checks a key and model ID against `<base_url>/chat/completions` of `endpoint` with
+    /// a tiny non-streaming request: only a Chat Completions answer passes.
+    pub(crate) async fn check(
+        &self,
+        endpoint: &Endpoint,
+        key: &ApiKey,
+        model: &str,
+    ) -> AiTestOutcome {
         if !fvoci_model::is_openai_model_name(model) {
             return AiTestOutcome::ModelNotFound;
         }
-        let Ok(parsed) = self.check_url(base_url) else {
+        let Ok(parsed) = self.check_url(&endpoint.base_url) else {
             return AiTestOutcome::Unreachable;
         };
-        let endpoint = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
-        let body = json!({
+        let url = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
+        let mut body = json!({
             "model": model,
-            "max_tokens": CHECK_MAX_TOKENS,
             "messages": [{"role": "user", "content": "Reply with OK."}],
             "stream": false,
         });
+        body[endpoint.token_limit.member()] = CHECK_MAX_TOKENS.into();
+        let deadline = Instant::now() + CHECK_TIMEOUT;
         let request = self
             .http
-            .post(endpoint)
+            .post(url)
             .bearer_auth(key.expose())
             .timeout(CHECK_TIMEOUT)
             .json(&body);
-        let Ok(response) = request.send().await else {
+        let Ok(Ok(response)) = tokio::time::timeout_at(deadline, request.send()).await else {
             return AiTestOutcome::Unreachable;
         };
-        if response.status().is_success() {
-            return AiTestOutcome::Ok;
+        let status = response.status();
+        if status == reqwest::StatusCode::OK {
+            return if valid_check_response(response, deadline).await {
+                AiTestOutcome::Ok
+            } else {
+                AiTestOutcome::Unreachable
+            };
         }
-        test_outcome_of(&failure_of(
-            response.status().as_u16(),
-            parse_retry_after(&response),
-        ))
+        if status.is_success() {
+            return AiTestOutcome::Unreachable;
+        }
+        test_outcome_of(&failure_of(status.as_u16(), parse_retry_after(&response)))
     }
+}
+
+/// Reads at most [`MAX_CHECK_BODY_BYTES`] within `deadline` and checks that it is a valid
+/// Chat Completions JSON object with a non-empty `choices` array.
+async fn valid_check_response(mut response: reqwest::Response, deadline: Instant) -> bool {
+    let mut bytes = Vec::new();
+    loop {
+        match tokio::time::timeout_at(deadline, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_CHECK_BODY_BYTES {
+                    return false;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) | Err(_) => return false,
+        }
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    value
+        .get("choices")
+        .and_then(Value::as_array)
+        .is_some_and(|choices| choices.first().is_some_and(Value::is_object))
 }

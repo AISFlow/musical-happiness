@@ -12,6 +12,8 @@ mod events;
 mod guard_tests;
 mod limits;
 mod openai;
+#[cfg(test)]
+mod openai_tests;
 mod prompt;
 mod sse;
 mod stream;
@@ -30,6 +32,7 @@ use fvoci_model::{AiProvider, AiTestOutcome};
 
 use crate::config::ai::{AiService, ApiKey, OperatorProvider};
 use crate::egress::Addresses;
+use stream::{Endpoint, TokenLimitField};
 
 /// A provider-neutral streamed answer: read piece by piece with [`Answering::next`].
 #[derive(Debug)]
@@ -112,25 +115,35 @@ impl Assistant {
         match provider {
             AiProvider::Anthropic => Some(Target::Anthropic),
             AiProvider::Openai | AiProvider::Gemini | AiProvider::Openrouter => {
+                let token_limit = if provider == AiProvider::Openai {
+                    TokenLimitField::MaxCompletionTokens
+                } else {
+                    TokenLimitField::MaxTokens
+                };
                 let preset = provider.preset_base_url()?;
                 if let Some(origin) = &self.service.preset_origin {
                     let parsed = reqwest::Url::parse(preset).ok()?;
                     let rewritten = format!("{}{}", origin.trim_end_matches('/'), parsed.path());
-                    return Some(Target::OpenAiCompatible {
+                    return Some(Target::OpenAiCompatible(Endpoint {
                         base_url: rewritten,
                         addresses: Addresses::Any,
-                    });
+                        token_limit,
+                    }));
                 }
-                Some(Target::OpenAiCompatible {
+                Some(Target::OpenAiCompatible(Endpoint {
                     base_url: preset.to_owned(),
                     addresses: Addresses::PublicOnly,
-                })
+                    token_limit,
+                }))
             }
             AiProvider::OpenaiCompatible => {
                 let url = base_url?.trim();
-                (!url.is_empty()).then(|| Target::OpenAiCompatible {
-                    base_url: url.trim_end_matches('/').to_owned(),
-                    addresses: self.service.org_addresses,
+                (!url.is_empty()).then(|| {
+                    Target::OpenAiCompatible(Endpoint {
+                        base_url: url.trim_end_matches('/').to_owned(),
+                        addresses: self.service.org_addresses,
+                        token_limit: TokenLimitField::MaxTokens,
+                    })
                 })
             }
         }
@@ -140,12 +153,13 @@ impl Assistant {
     pub(crate) fn operator_target(&self) -> Option<Target> {
         match &self.service.operator {
             OperatorProvider::Anthropic { .. } => Some(Target::Anthropic),
-            OperatorProvider::OpenAiCompatible { url, .. } => {
-                (!url.is_empty()).then(|| Target::OpenAiCompatible {
+            OperatorProvider::OpenAiCompatible { url, .. } => (!url.is_empty()).then(|| {
+                Target::OpenAiCompatible(Endpoint {
                     base_url: url.clone(),
                     addresses: Addresses::Any,
+                    token_limit: TokenLimitField::MaxTokens,
                 })
-            }
+            }),
         }
     }
 
@@ -169,12 +183,9 @@ impl Assistant {
                 .ask(key, model, prompt, max_tokens)
                 .await
                 .map(Answering::Anthropic),
-            Target::OpenAiCompatible {
-                base_url,
-                addresses,
-            } => self
-                .openai_client(*addresses)
-                .ask(base_url, key, model, prompt, max_tokens)
+            Target::OpenAiCompatible(endpoint) => self
+                .openai_client(endpoint.addresses)
+                .ask(endpoint, key, model, prompt, max_tokens)
                 .await
                 .map(Answering::OpenAi),
         }
@@ -184,12 +195,9 @@ impl Assistant {
     pub(crate) async fn check(&self, target: &Target, key: &ApiKey, model: &str) -> AiTestOutcome {
         match target {
             Target::Anthropic => self.anthropic.check(key, model).await,
-            Target::OpenAiCompatible {
-                base_url,
-                addresses,
-            } => {
-                self.openai_client(*addresses)
-                    .check(base_url, key, model)
+            Target::OpenAiCompatible(endpoint) => {
+                self.openai_client(endpoint.addresses)
+                    .check(endpoint, key, model)
                     .await
             }
         }

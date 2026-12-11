@@ -1,6 +1,6 @@
 //! Provider-neutral types shared across the Anthropic and OpenAI-compatible clients.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use fvoci_model::AiTestOutcome;
 
@@ -15,16 +15,43 @@ pub(crate) const CUT_SHORT: &str = "stream_cut_short";
 /// Upper bound on a provider-supplied `Retry-After` duration (1 hour).
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
+/// The member of a Chat Completions request that carries its token limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenLimitField {
+    /// `max_tokens`, which compatible servers take.
+    MaxTokens,
+    /// `max_completion_tokens`, which `OpenAI` takes and its reasoning models require.
+    MaxCompletionTokens,
+}
+
+impl TokenLimitField {
+    /// The name of the member in the request body.
+    pub(crate) fn member(self) -> &'static str {
+        match self {
+            Self::MaxTokens => "max_tokens",
+            Self::MaxCompletionTokens => "max_completion_tokens",
+        }
+    }
+}
+
+/// An `OpenAI` Chat Completions endpoint, and how a request to it is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Endpoint {
+    /// The API root, to which `/chat/completions` is added.
+    pub(crate) base_url: String,
+    /// What the connection may reach.
+    pub(crate) addresses: Addresses,
+    /// The member a request names its token limit with.
+    pub(crate) token_limit: TokenLimitField,
+}
+
 /// Which wire client and endpoint a request goes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     /// Native Anthropic Messages API (at the configured `anthropic_api_url`).
     Anthropic,
-    /// `OpenAI` Chat Completions API at `base_url`, with the egress policy `addresses`.
-    OpenAiCompatible {
-        base_url: String,
-        addresses: Addresses,
-    },
+    /// `OpenAI` Chat Completions API at an [`Endpoint`].
+    OpenAiCompatible(Endpoint),
 }
 
 /// Why the provider gave no answer, or not a whole one.
@@ -80,12 +107,26 @@ pub(crate) fn test_outcome_of(failure: &Failure) -> AiTestOutcome {
     }
 }
 
-/// Parses a numeric `Retry-After` header in seconds from `response`, clamped to
-/// [`MAX_RETRY_AFTER`]. Non-numeric or zero values return `None`.
+/// Parses a `Retry-After` header (integer seconds or HTTP-date) from `response`, clamped
+/// to [`MAX_RETRY_AFTER`]. Past, zero, or invalid values return `None`.
 pub(crate) fn parse_retry_after(response: &reqwest::Response) -> Option<Duration> {
-    let raw = response.headers().get("retry-after")?.to_str().ok()?.trim();
-    let seconds = raw.parse::<u64>().ok()?;
-    (seconds > 0).then(|| Duration::from_secs(seconds).min(MAX_RETRY_AFTER))
+    let raw = response.headers().get("retry-after")?.to_str().ok()?;
+    parse_retry_after_value(raw, SystemTime::now())
+}
+
+/// The wait a `Retry-After` value `raw` asks for at `now`: whole seconds, or until an
+/// HTTP-date (rounded up to the second), clamped to [`MAX_RETRY_AFTER`].
+pub(crate) fn parse_retry_after_value(raw: &str, now: SystemTime) -> Option<Duration> {
+    let trimmed = raw.trim();
+    if let Ok(seconds) = trimmed.parse::<u64>() {
+        return (seconds > 0).then(|| Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
+    }
+    let target = httpdate::parse_http_date(trimmed).ok()?;
+    let wait = target.duration_since(now).ok()?;
+    let secs = wait
+        .as_secs()
+        .saturating_add(u64::from(wait.subsec_nanos() > 0));
+    (secs > 0).then(|| Duration::from_secs(secs).min(MAX_RETRY_AFTER))
 }
 
 /// A piece of an answer as it comes.

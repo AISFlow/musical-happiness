@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 
 use super::client_tests::{test_key, test_prompt};
 use super::openai::{OpenAiCompatible, UrlRefusal};
-use super::stream::Failure;
+use super::stream::{Endpoint, Failure, TokenLimitField};
 use crate::egress::{Addresses, CheckedResolver};
 
 fn public_client_with(resolver: CheckedResolver) -> OpenAiCompatible {
@@ -115,16 +115,21 @@ async fn public_address_guard_refuses_dns_names_resolving_to_private_addresses()
         guarded.check_org_base_url(&url).await,
         Err(UrlRefusal::NotPublic)
     );
+    let endpoint = Endpoint {
+        base_url: url,
+        addresses: Addresses::PublicOnly,
+        token_limit: TokenLimitField::MaxTokens,
+    };
     let before_requests = lookups.load(Ordering::SeqCst);
     assert_eq!(
         guarded
-            .ask(&url, &test_key(), "gpt-4o", &test_prompt(), 64)
+            .ask(&endpoint, &test_key(), "gpt-4o", &test_prompt(), 64)
             .await
             .expect_err("connect-time DNS check refuses loopback"),
         Failure::Unreachable
     );
     assert_eq!(
-        guarded.check(&url, &test_key(), "gpt-4o").await,
+        guarded.check(&endpoint, &test_key(), "gpt-4o").await,
         AiTestOutcome::Unreachable
     );
     assert!(
