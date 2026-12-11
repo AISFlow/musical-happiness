@@ -125,9 +125,30 @@ export interface PaperSearchHit {
   canOpenFile: boolean;
 }
 
+/** What became of a search's vectors: `on`, or why it went by its words alone. */
+export type VectorsUsed =
+  | 'on'
+  | 'vectors_off'
+  | 'indexing'
+  | 'busy'
+  | 'breaker_open'
+  | 'timeout'
+  | 'rate_limited'
+  | 'provider_failed';
+
 export interface PaperSearchResponse {
   hits: PaperSearchHit[];
   queryCut: boolean;
+  vectors?: VectorsUsed | null;
+}
+
+/**
+ * The papers likest one (`GET /library/similar`), by the vectors already made of their
+ * pages: none where `vectors` is not `on`.
+ */
+export interface SimilarPapers {
+  hits: PaperSearchHit[];
+  vectors: VectorsUsed;
 }
 
 export interface PaperPageView {
@@ -290,6 +311,16 @@ export interface LibraryApi {
     },
     signal?: AbortSignal,
   ): Promise<PaperBacklinksResponse>;
+  similarPapers(
+    workspaceId: string,
+    query: {
+      ownerId?: string | undefined;
+      libraryId?: string | undefined;
+      itemKey?: string | undefined;
+      davNodeId?: string | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<SimilarPapers>;
   listCardCitations(
     workspaceId: string,
     cardId: string,

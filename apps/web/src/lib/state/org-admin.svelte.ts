@@ -4,10 +4,15 @@
  * which the server answers for. A refusal is kept to be told (`refusal`); the
  * lists stay as they were.
  */
-import type { OrgAiChange, OrgAiSettings, OrgAiTest } from './assistant.ts';
+import type { OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from './assistant.ts';
 import type { OrgUsage } from './plan-types.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
 import type { MemberApiToken } from './api-tokens.ts';
+import type {
+  OrgEmbeddingsChange,
+  OrgEmbeddingsSettings,
+  OrgEmbeddingsTest,
+} from './org-embeddings.ts';
 import type { OrgWebhooks } from './org-webhooks.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
 import { noteCopyOut } from './copy-out.svelte.ts';
@@ -392,9 +397,28 @@ export class OrgAdmin {
     }
   }
 
-  /** Tries `apiKey` with the provider, or without it the key a request would use now. */
-  testAi(apiKey?: string, model?: string): Promise<OrgAiTest> {
-    return this.#api.ai.test(this.orgId, apiKey, model);
+  /** Tries settings with the provider, or without them the configuration requests would use now. */
+  testAi(input?: OrgAiTestInput): Promise<OrgAiTest> {
+    return this.#api.ai.test(this.orgId, input);
+  }
+
+  /** The embeddings of the organization's search: who makes them, and where its text goes now. */
+  async embeddingsSettings(): Promise<OrgEmbeddingsSettings> {
+    return (await this.#api.embeddings()).settings(this.orgId);
+  }
+
+  /** Changes the embeddings; the records are read again, which name what changed. */
+  async saveEmbeddings(change: OrgEmbeddingsChange): Promise<OrgEmbeddingsSettings> {
+    try {
+      return await (await this.#api.embeddings()).save(this.orgId, change);
+    } finally {
+      await this.load();
+    }
+  }
+
+  /** Tries where the organization's text goes now. */
+  async testEmbeddings(): Promise<OrgEmbeddingsTest> {
+    return (await this.#api.embeddings()).test(this.orgId);
   }
 
   /** The organization's map service for trips: whether it is on, and whose key it uses. */

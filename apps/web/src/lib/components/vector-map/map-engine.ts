@@ -208,9 +208,3 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     ),
   });
 }
-
-/** Resets cached engine loader state (for deterministic unit tests only). */
-export function resetMapEngineForTests(): void {
-  enginePromise = undefined;
-  protocolInstance = undefined;
-}

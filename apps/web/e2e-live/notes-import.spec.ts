@@ -109,9 +109,15 @@ test('Evernote and Roam exports become wikis, grouped by month when asked', asyn
   await expect(summary.getByTestId('import-created-link')).toContainText('Roam Research');
   const pages = await wikiPages(api, seed.workspaceId, 'Roam Research');
   const byTitle = new Map(pages.map((one) => [one.title, one]));
-  expect(byTitle.get('Topic')?.parentId).toBe(byTitle.get('2020-09')?.id);
-  expect(byTitle.get('2024-01-31')?.parentId).toBe(byTitle.get('2024-01')?.id);
-  expect(byTitle.get('2024')?.parentId).toBe(byTitle.get('일간 노트 / Journals')?.id);
+  // Each page is there: two that are not would have the same parent, none.
+  const named = (title: string): Schemas['PageNode'] => {
+    const found = byTitle.get(title);
+    if (!found) throw new Error(`no page ${title} among ${[...byTitle.keys()].join(', ')}`);
+    return found;
+  };
+  expect(named('Topic').parentId).toBe(named('2020-09').id);
+  expect(named('2024-01-31').parentId).toBe(named('2024-01').id);
+  expect(named('2024').parentId).toBe(named('일간 노트 / Journals').id);
 
   await summary.getByTestId('import-created-link').filter({ hasText: 'Roam Research' }).click();
   await expect(settings).toBeHidden();

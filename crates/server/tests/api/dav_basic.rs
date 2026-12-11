@@ -163,9 +163,10 @@ async fn verify_workspace_scope_revocation_and_rate_limit(
     .await;
     assert_eq!(revoked.status, StatusCode::UNAUTHORIZED, "revoked -> 401");
 
-    // Failed Basic auth guesses rate-limit per IP with 429 + Retry-After
-    // (`revoked` above already counted as guess #1 out of 8).
-    for _ in 0..7 {
+    // Failed Basic auth guesses of unknown credentials rate-limit per IP with 429 +
+    // Retry-After (revoked known tokens use their own per-token budget instead of the IP
+    // unknown-guess budget).
+    for _ in 0..8 {
         let bad = dav_send(
             &ts.base_url,
             "OPTIONS",

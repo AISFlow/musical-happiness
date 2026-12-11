@@ -289,6 +289,10 @@ pub enum StoreError {
     /// blocking work: it is shutting down.
     #[error("the analysis of a text for the search was stopped")]
     AnalysisStopped,
+
+    /// The analysis of a text for the search panicked: that row fails, and no other.
+    #[error("the analysis of a text for the search failed")]
+    AnalysisFailed,
 }
 
 /// What of a user is another user's already.

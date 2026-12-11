@@ -7,6 +7,9 @@
   not loaded here.
 */
 :root {
+  /* A page and what is written on it, in either theme: the document's own colours are drawn on white. */
+  --paper: white;
+  --ink: black;
   --page-shadow: 0 1px 3px color-mix(in srgb, CanvasText 25%, transparent);
   --slide-hidden-edge: color-mix(in srgb, CanvasText 55%, transparent);
   color-scheme: light;
@@ -35,7 +38,7 @@ body {
 
 .page {
   position: relative;
-  background: white;
+  background: var(--paper);
   box-shadow: var(--page-shadow);
   flex: none;
 }
@@ -71,8 +74,8 @@ body {
   z-index: 1;
   padding: 2px 8px;
   border-radius: 4px;
-  background: black;
-  color: white;
+  background: var(--ink);
+  color: var(--paper);
   font:
     600 13px/1.4 'Noto Sans KR',
     sans-serif;
@@ -141,7 +144,7 @@ body {
   padding: 8px 6%;
   overflow: hidden;
   container-type: size;
-  color: color-mix(in srgb, black 75%, white);
+  color: color-mix(in srgb, var(--ink) 75%, var(--paper));
   font-size: 14px;
   line-height: 1.5;
   text-align: center;
@@ -161,16 +164,16 @@ body {
   margin-top: 12px;
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid color-mix(in srgb, black 17%, white);
+  border: 1px solid color-mix(in srgb, var(--ink) 17%, var(--paper));
   border-radius: 6px;
-  background: white;
-  color: black;
+  background: var(--paper);
+  color: var(--ink);
   font: inherit;
   cursor: pointer;
 }
 
 .page-notice button:hover {
-  background: color-mix(in srgb, black 4%, white);
+  background: color-mix(in srgb, var(--ink) 4%, var(--paper));
 }
 
 .page-notice button:focus-visible {
@@ -286,7 +289,7 @@ body {
   --xlsx-ruler-background: color-mix(in srgb, CanvasText 5%, Canvas);
   --xlsx-ruler-text: color-mix(in srgb, CanvasText 70%, Canvas);
   --xlsx-ruler-line: color-mix(in srgb, CanvasText 17%, Canvas);
-  --xlsx-grid: color-mix(in srgb, black 12%, white);
+  --xlsx-grid: color-mix(in srgb, var(--ink) 12%, var(--paper));
   --xlsx-divider: color-mix(in srgb, CanvasText 40%, Canvas);
 }
 
@@ -295,8 +298,8 @@ body {
   top: 0;
   left: 0;
   overflow: hidden;
-  background: white;
-  color: black;
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .xlsx-pane,
@@ -350,7 +353,7 @@ body {
 
 /* A merged range hides the grid lines within it. */
 .xlsx-merged {
-  background: white;
+  background: var(--paper);
 }
 
 .xlsx-text {

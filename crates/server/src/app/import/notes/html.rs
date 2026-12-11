@@ -220,8 +220,10 @@ impl Writer<'_, '_> {
                 }
             }
             // An item outside a list: a task where Evernote marks it one, else a bullet.
-            "li" if has_style(style, "en-checked:") => self.list_items(&[node], None, chunks),
-            "li" => self.list_items(&[node], Some(0), chunks),
+            "li" if has_style(style, "en-checked:") => {
+                self.list_items(&[node], lists::Marks::Tasks, chunks);
+            }
+            "li" => self.list_items(&[node], lists::Marks::Bullets, chunks),
             _ => chunks.extend(self.blocks(node)),
         }
     }

@@ -4,8 +4,9 @@
 use fvoci_model::Sha256Digest;
 use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::dav::library_sync::{
-    AnnotationColor, AnnotationPosition, AnnotationType, LibraryCollection, LibrarySyncBatch,
-    LibraryTag, SyncAnnotationInput, SyncLibraryItemInput, ZoteroVersion,
+    AnnotationColor, AnnotationPosition, AnnotationType, LIBRARY_SYNC_MAX_WORKSPACES,
+    LibraryCollection, LibrarySyncBatch, LibraryTag, SyncAnnotationInput, SyncLibraryItemInput,
+    ZoteroVersion,
 };
 use fvoci_store::Store;
 use fvoci_store::dav::library_sync::UpsertLibraryItemSync;
@@ -242,6 +243,78 @@ async fn a_file_deleted_through_zotero_waits_in_the_trash_and_a_purge_is_final()
     test.teardown().await;
 }
 
+/// The papers `user`'s search of the library finds for `query`, by their item keys.
+async fn found(store: &Store, user: &str, workspace_id: &str, query: &str) -> Vec<String> {
+    let hits = crate::paper_rag::search_hits(store, user, workspace_id, query).await;
+    hits.into_iter().filter_map(|hit| hit.item_key).collect()
+}
+
+/// A paper only the plugin brought is found by its metadata, as one the library wrote
+/// is: the batch writes the paper's row of the search with it. What a later batch says
+/// of it is what is found, and a batch older than the paper stored changes nothing.
+#[tokio::test]
+async fn a_paper_only_the_plugin_brought_is_found_by_its_metadata() {
+    let test = common::setup().await;
+    let user = common::user(&test, "zotero_search").await;
+    let ws = test.workspace_id.clone();
+    let titled = |at: i64, title: &str| {
+        let mut batch = the_paper_at(at);
+        batch.items[0].title = Some(title.to_owned());
+        batch
+    };
+    let first = titled(1, "Quantum annealing of sparse graphs");
+    test.apply_library_sync_batch(&user, &first)
+        .await
+        .expect("synced");
+    let paper = vec!["PAPR2345".to_owned()];
+    assert_eq!(found(&test, &user, &ws, "annealing").await, paper);
+
+    let renamed = titled(2, "Graph colouring by tabu search");
+    test.apply_library_sync_batch(&user, &renamed)
+        .await
+        .expect("synced again");
+    assert_eq!(found(&test, &user, &ws, "tabu").await, paper);
+    assert_eq!(
+        found(&test, &user, &ws, "annealing").await,
+        Vec::<String>::new()
+    );
+
+    test.apply_library_sync_batch(&user, &first)
+        .await
+        .expect("an older batch");
+    assert_eq!(
+        found(&test, &user, &ws, "tabu").await,
+        paper,
+        "the older batch wrote nothing"
+    );
+    test.teardown().await;
+}
+
+/// A paper of the plugin's is found by the key it has once the batch settled it, not by
+/// what it brought: one that brought none is given one of its metadata, found by it.
+#[tokio::test]
+async fn a_synced_paper_is_found_by_the_key_the_batch_gave_it() {
+    let test = common::setup().await;
+    let user = common::user(&test, "zotero_keys").await;
+    let ws = test.workspace_id.clone();
+    test.apply_library_sync_batch(&user, &the_paper_at(1))
+        .await
+        .expect("synced");
+    let given = test
+        .system()
+        .texts_unchecked("SELECT citekey FROM library_items WHERE item_key = 'PAPR2345'")
+        .await
+        .expect("read")
+        .pop()
+        .expect("the paper is given a key");
+    assert_eq!(
+        found(&test, &user, &ws, &given).await,
+        ["PAPR2345"],
+        "found by the key {given}"
+    );
+    test.teardown().await;
+}
+
 /// A member who leaves takes the plugin's rows along: the cursors, and through their
 /// papers the items' sync state and the annotations.
 #[tokio::test]
@@ -273,5 +346,46 @@ async fn a_member_who_leaves_takes_the_plugins_rows_along() {
         let left = test.texts_unchecked(&count).await.expect("counted");
         assert_eq!(left, ["0"], "{table}");
     }
+    test.teardown().await;
+}
+
+/// The plugin is offered at most [`LIBRARY_SYNC_MAX_WORKSPACES`] workspaces to sync
+/// into, the newest of its owner's, so that one just made is among them: the oldest past
+/// the bound are left out, and a token pinned to one of them still finds it.
+#[tokio::test]
+async fn the_plugin_is_offered_no_more_workspaces_than_the_bound() {
+    let test = common::setup().await;
+    let ann = common::user(&test, "ann").await;
+    let mut made = Vec::new();
+    for _ in 0..=LIBRARY_SYNC_MAX_WORKSPACES {
+        made.push(common::workspace_of(&test, &[&ann]).await);
+    }
+
+    let offered: Vec<String> = test
+        .list_library_sync_workspaces(&ann, None)
+        .await
+        .expect("listed")
+        .into_iter()
+        .map(|workspace| workspace.id)
+        .collect();
+    assert_eq!(offered.len(), LIBRARY_SYNC_MAX_WORKSPACES);
+    let (oldest, newest) = (&made[0], made.last().expect("made"));
+    assert_eq!(offered.first(), Some(newest), "the newest first");
+    assert!(
+        !offered.contains(oldest),
+        "the oldest past the bound left out"
+    );
+    let pinned = test
+        .list_library_sync_workspaces(&ann, Some(oldest))
+        .await
+        .expect("listed");
+    assert_eq!(
+        pinned
+            .iter()
+            .map(|workspace| &workspace.id)
+            .collect::<Vec<_>>(),
+        [oldest],
+        "a token pinned to one left out still finds it"
+    );
     test.teardown().await;
 }

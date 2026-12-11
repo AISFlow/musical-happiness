@@ -146,6 +146,11 @@ export interface CardTelling {
    * tells nobody whom it gives the card to, nor makes them a watcher.
    */
   quiet?: boolean;
+  /**
+   * Sent again by its writer, which kept it when the server did not read it: as this
+   * account, the one it was written under. The server refuses it under another.
+   */
+  account?: string;
 }
 
 export interface CardPatch extends RecurrenceChange {

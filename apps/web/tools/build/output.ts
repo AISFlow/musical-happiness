@@ -52,12 +52,16 @@ export function hasContentHash(fileName: string): boolean {
     .some((part) => part.length >= 8 && /^[0-9a-fA-F]+$/.test(part) && /[0-9]/.test(part));
 }
 
-/** Files that are meant to be revalidated on every request, by name: `favicon.svg` is linked by its name. */
+/**
+ * Files that are meant to be revalidated on every request, by name: `favicon.svg` is linked by
+ * its name, and `version.json` is what a tab asks for to learn of a newer build (`version.ts`).
+ */
 const UNHASHED_ON_PURPOSE = new Set([
   'THIRD_PARTY_NOTICES.txt',
   'favicon.svg',
   'viewer-frame.html',
   'editor-frame.html',
+  'version.json',
 ]);
 
 /** Already compressed formats; compressing them again gains nothing. */

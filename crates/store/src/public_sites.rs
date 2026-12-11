@@ -96,13 +96,18 @@ impl Store {
     }
 
     /// Takes the site of a board or a wiki down and forgets it, its address with it:
-    /// whether it had one.
+    /// whether it had one. Under the lock of the container, as the trash keeps the site
+    /// of a board it takes: a site taken down while its board goes to the trash is not
+    /// kept there to come back with it.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the statement fails.
+    /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn delete_public_site(&self, container_id: &str) -> Result<bool, StoreError> {
-        self.with_conn(async |scope| {
+        self.transaction(async |scope| {
+            if !containers::lock_container(scope, container_id).await? {
+                return Ok(false);
+            }
             let mut sql = scope.sql("DELETE FROM public_sites WHERE container_id = ");
             sql.bind(Id(container_id));
             Ok(scope.execute(sql).await? > 0)
@@ -294,7 +299,8 @@ async fn find_site(
 pub(crate) fn site_of_row(row: &Row, first: usize) -> Result<PublicSite, StoreError> {
     Ok(PublicSite {
         container_id: row.id(first)?,
-        slug: row.text(first + 1)?,
+        // None for a site whose address was taken while it was in the trash.
+        slug: row.opt_text(first + 1)?.unwrap_or_default(),
         enabled: row.bool(first + 2)?,
         site_title: row.text(first + 3)?,
         site_description: row.text(first + 4)?,

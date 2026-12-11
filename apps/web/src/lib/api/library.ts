@@ -31,6 +31,7 @@ import type {
   PaperSearchResponse,
   ReadLibraryPagesQuery,
   SearchLibraryPapersQuery,
+  SimilarPapers,
   SnippetHighlight,
 } from '../state/library-types.ts';
 
@@ -63,6 +64,7 @@ export type LibraryTypesAgree = All<
     Same<PaperBacklinksResponse, Schemas['PaperBacklinksResponse']>,
     Same<CitekeyResolution, Schemas['CitekeyResolution']>,
     Same<CitekeyResolutionResponse, Schemas['CitekeyResolutionResponse']>,
+    Same<SimilarPapers, Schemas['SimilarPapers']>,
   ]
 >;
 
@@ -219,6 +221,31 @@ export class ServerLibrary implements LibraryApi {
   ): Promise<PaperBacklinksResponse> {
     return this.#ask<Schemas['PaperBacklinksResponse']>(
       '/library/backlinks',
+      { workspaceId },
+      {
+        query: {
+          ownerId: query.ownerId,
+          libraryId: query.libraryId,
+          itemKey: query.itemKey,
+          davNodeId: query.davNodeId,
+        },
+        ...(signal ? { signal } : {}),
+      },
+    );
+  }
+
+  similarPapers(
+    workspaceId: string,
+    query: {
+      ownerId?: string | undefined;
+      libraryId?: string | undefined;
+      itemKey?: string | undefined;
+      davNodeId?: string | undefined;
+    },
+    signal?: AbortSignal,
+  ): Promise<SimilarPapers> {
+    return this.#ask<Schemas['SimilarPapers']>(
+      '/library/similar',
       { workspaceId },
       {
         query: {

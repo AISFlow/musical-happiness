@@ -3,7 +3,8 @@
  * site's description is kept as a space, since the server keeps no control character;
  * a title or a description the server refuses is marked at its field; a copy being
  * made can be neither closed away nor asked twice; and a search typed but not yet asked
- * finds nothing yet, rather than nothing at all.
+ * finds nothing yet, rather than nothing at all. A site brought back from the trash is
+ * off, and says so when another site took its address meanwhile.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import SiteSearchDialog from '$lib/features/public-site/SiteSearchDialog.svelte'
 import { SiteView } from '$lib/features/public-site/site-view.svelte.ts';
 import PublicSiteSettingsSection from '$lib/features/shell/PublicSiteSettingsSection.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { NO_SITE } from '$lib/state/public-site.ts';
 import { BackendError } from '$lib/state/problems.ts';
 import type { SiteReader } from '$lib/state/site-reader.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
@@ -72,6 +74,63 @@ describe('the settings of a site', () => {
     });
     expect(screen.getByTestId('share-site-description').hasAttribute('aria-invalid')).toBe(false);
     expect(report).not.toHaveBeenCalled();
+  });
+});
+
+describe('a site brought back from the trash', () => {
+  /** A board of the shared workspace published at `handbook`, then put in the trash. */
+  async function trashedSite() {
+    const made = setup();
+    const workspaces = await made.backend.workspaces();
+    const shared = workspaces.find((one) => one.kind !== 'personal');
+    if (!shared) throw new Error('no shared workspace');
+    await made.workspace.load(shared.id);
+    const views = firstKanban([], 'Board');
+    const { board } = await made.backend.createBoard(shared.id, { title: 'Handbook' }, views);
+    const site = { ...NO_SITE, slug: 'handbook', enabled: true, siteTitle: 'Our handbook' };
+    await made.backend.setPublicSite(board.id, site);
+    await made.backend.setPublicLink(board.id, { enabled: true });
+    await made.backend.deleteContainer(board.id);
+    return { ...made, shared, board };
+  }
+
+  async function section(made: Awaited<ReturnType<typeof trashedSite>>) {
+    render(PublicSiteSettingsSection, {
+      props: { workspace: made.workspace, container: made.board, openVersion: 0 },
+    });
+    const enabled = await screen.findByTestId('share-site-enabled');
+    await waitFor(() => {
+      expect(enabled.hasAttribute('disabled')).toBe(false);
+    });
+    return enabled;
+  }
+
+  it('is off, with its address and its words, and its link off without its token', async () => {
+    const made = await trashedSite();
+    await made.backend.restoreContainer(made.board.id);
+    const enabled = await section(made);
+    expect(enabled.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByTestId('share-site-slug-lost')).toBeNull();
+    const kept = await made.backend.publicSite(made.board.id);
+    expect([kept.slug, kept.siteTitle, kept.enabled]).toEqual(['handbook', 'Our handbook', false]);
+    expect(await made.backend.publicLink(made.board.id)).toEqual({ enabled: false, token: '' });
+  });
+
+  it('says so when another site took its address meanwhile', async () => {
+    const made = await trashedSite();
+    const views = firstKanban([], 'Board');
+    const other = await made.backend.createBoard(made.shared.id, { title: 'Other' }, views);
+    await made.backend.setPublicSite(other.board.id, { ...NO_SITE, slug: 'handbook' });
+    await made.backend.restoreContainer(made.board.id);
+    const enabled = await section(made);
+    expect(enabled.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('share-site-slug-lost').textContent).toContain(
+      m.share_site_slug_lost(),
+    );
+    // Its title's address is the one taken: turned on, the field is left for a new one.
+    await fireEvent.click(enabled);
+    expect((await screen.findByTestId<HTMLInputElement>('share-site-slug')).value).toBe('');
+    expect((await made.backend.publicSite(made.board.id)).slug).toBe('');
   });
 });
 

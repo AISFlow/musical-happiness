@@ -124,6 +124,8 @@ struct EnexReader {
     decoded: u64,
     /// How many notes and attachments were read.
     items: u64,
+    /// Whether the root, `en-export`, has opened: an XML document has one.
+    rooted: bool,
 }
 
 impl EnexReader {
@@ -149,6 +151,7 @@ impl EnexReader {
             exported: Exported::new(ImportFormat::Evernote),
             decoded: 0,
             items: 0,
+            rooted: false,
         }
     }
 
@@ -208,7 +211,12 @@ impl EnexReader {
         let parent = self.open.last().map(Vec::as_slice);
         self.field = None;
         match (parent, name.as_slice()) {
-            (None, b"en-export") => {}
+            (None, b"en-export") if !self.rooted => self.rooted = true,
+            (None, b"en-export") => {
+                return Err(AppError::bad_request(
+                    "the .enex goes on past the end of its export",
+                ));
+            }
             (None, _) => {
                 return Err(AppError::bad_request("the file is not an Evernote export"));
             }

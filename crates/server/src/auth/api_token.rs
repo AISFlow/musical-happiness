@@ -200,6 +200,7 @@ impl From<LiveApiToken> for Delegation {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Counted {
     Token(String),
+    RevokedToken(String),
     Organization(String),
     /// The tokens that stood for nobody, by the address they came from.
     Guesses(AddressKey),
@@ -273,6 +274,19 @@ impl TokenLimits {
         };
         // The request is answered 401 whatever this says; the next one is refused.
         let _counted = self.admit(Counted::Guesses(AddressKey::from(address)), limit, now);
+    }
+
+    /// Counts a retry of a known inactive token against its own per-token budget so
+    /// bulk-revoked retries do not block valid credentials from the same IP.
+    ///
+    /// # Errors
+    ///
+    /// Returns 429 with how long to wait if this inactive token exceeded the retry budget.
+    pub fn admit_revoked_token(&self, token_id: &str, now: Instant) -> Result<(), AppError> {
+        let Some(limit) = self.guesses_per_minute else {
+            return Ok(());
+        };
+        self.admit(Counted::RevokedToken(token_id.to_owned()), limit, now)
     }
 
     /// Counts a request of the token at `now`.
