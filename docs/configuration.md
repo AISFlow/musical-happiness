@@ -129,8 +129,9 @@ services:
 | `file_storage_s3.region` | `FVOCI_FILE_STORAGE_S3_REGION` | 문자열 | `""` | 버킷의 리전. 비우면 S3 클라이언트의 기본값이다 |
 | `file_storage_s3.endpoint` | `FVOCI_FILE_STORAGE_S3_ENDPOINT` | 문자열 | `""` | AWS가 아닌 S3 호환 저장소의 호스트(포트 포함, 스킴 없이). 있으면 경로 방식(`호스트/버킷/키`)으로 부른다. 비우면 AWS다 |
 | `file_storage_s3.https` | `FVOCI_FILE_STORAGE_S3_HTTPS` | 참·거짓 | `false` | `endpoint`에 HTTPS로 닿는지. 거짓이면 HTTP도 허락한다 |
-| `file_storage_s3.server_side_encryption` | `FVOCI_FILE_STORAGE_S3_SERVER_SIDE_ENCRYPTION` | 참·거짓 | `false` | 참이면 저장하는 객체에 서버 쪽 암호화(SSE-S3, `AES256`)를 청한다 |
+| `file_storage_s3.server_side_encryption` | `FVOCI_FILE_STORAGE_S3_SERVER_SIDE_ENCRYPTION` | 참·거짓 | `false` | 참이면 저장하는 객체에 서버 쪽 암호화(SSE-S3, `AES256`)를 청한다(서명한 업로드도 그 헤더를 서명한다). R2는 이 헤더를 받지 않고 모든 객체를 스스로 암호화하니 R2에서는 거짓으로 둔다 |
 | `file_storage_s3.timeout_ms` | `FVOCI_FILE_STORAGE_S3_TIMEOUT_MS` | 정수(밀리초) | `0` | S3 요청 하나의 시간 제한(연결부터 답의 마지막 바이트까지). 0 이하면 답의 첫 바이트와 이어지는 바이트를 30초씩 기다리고, 요청 하나는 한 시간까지 간다(움직이는 긴 내려받기는 끊지 않는다). 어느 쪽이든 연결은 5초, 실패한 요청은 두 번까지 다시 보내되 처음 보낸 뒤 10초가 지나면 다시 보내지 않는다. 4초 넘게 답이 없는 요청은 준비 검사가 버킷을 다시 확인하게 한다 |
+| `file_storage_s3.public_url` | `FVOCI_FILE_STORAGE_S3_PUBLIC_URL` | 문자열(URL) | `""` | 브라우저가 버킷에 닿는 주소. 객체의 키가 그 아래 경로가 된다(R2는 S3 API의 주소 `https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<버킷>`: 서명한 URL은 사용자 지정 도메인에서 받지 않는다). 있으면 웹 앱이 파일을 서버를 거치지 않고 버킷에 바로 올린다(아래 "서명한 업로드"). `https`(이 기기의 저장소면 `http`)의 절대 URL이어야 하고 사용자·쿼리·조각을 담을 수 없다. 비우면 모든 업로드가 서버를 거친다 |
 
 **S3의 예.** MinIO 같은 호환 저장소에 HTTP로 닿는다.
 
@@ -162,7 +163,25 @@ aws s3api put-bucket-lifecycle-configuration --bucket 버킷 --lifecycle-configu
   '{"Rules":[{"ID":"abort-incomplete-uploads","Status":"Enabled","Filter":{},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":2}}]}'
 ```
 
-Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저장소는 그 문서를 본다.
+Cloudflare R2는 같은 규칙이 기본으로 7일이다(버킷의 Settings → Object lifecycle rules에서 보고 고친다. `wrangler r2 bucket lifecycle add`의 `--abort-multipart-days`도 같다). 객체를 읽고 쓰는 R2 토큰은 이 규칙을 읽지 못하므로(403) 서버는 규칙이 있는지 보지 않는다: 버킷을 가진 계정으로 확인한다. 다른 S3 호환 저장소는 그 문서를 본다.
+
+**서명한 업로드.** `file_storage`가 `s3`이고 `public_url`이 있으면 웹 앱은 파일의 바이트를 서버 대신 버킷에 바로 보낸다(아니면 위의 `createUpload`로 서버를 거친다. WebDAV, Zotero 플러그인, 가져오기는 언제나 서버를 거친다). 서버는 `createUpload`와 같은 검사(쓰기 권한, 파일 크기, 조직의 저장 용량, 열린 업로드의 수와 크기)를 한 뒤 새 키 하나에 쓰는 요청 하나에 서명해 URL로 준다. 서명은 `host`, `content-length`, `content-type`, `if-none-match: *`를 덮고 5분 뒤 끝난다: 다른 길이나 형식의 본문, 같은 키의 두 번째 `PUT`, 끝난 뒤의 `PUT`은 버킷이 거절한다. 10 MiB가 넘는 파일은 서버가 연 멀티파트 업로드의 부분마다 URL을 하나씩 받고, 완료는 서버가 한다. 서명하는 키는 서버에만 있다(브라우저나 기기로 가는 키는 없다). 올린 뒤 서버가 객체의 길이를 보고 내용을 한 번 읽어(SHA-256 다이제스트와, `createUpload`가 읽는 것과 같은 검색할 글) 파일로 만든다. 형식은 읽어서 정하지 않는다: 올릴 때 말한 `Content-Type`은 서명에 들어가 버킷이 그 `PUT`에서 맞춰 볼 뿐이다. 부분으로 올린 파일은 첫 커밋이 말한 부분의 `ETag`들이 그 업로드의 것으로 정해진다. 완료의 답을 잃은 뒤에 다시 온 커밋은 객체의 `ETag`가 그 부분들이 만드는 것(부분 MD5들의 MD5에 `-`와 부분 수)일 때만 그 객체를 받고, 부분의 `ETag`가 MD5가 아닌 저장소에서는 받지 않는다. 같은 업로드의 다른 커밋이 일하는 동안 온 커밋과, 서버가 함께 받는 수(읽는 것 4개, 기다리는 것까지 16개)를 넘은 커밋은 429 `uploads_busy`와 `Retry-After`를 받는다: 웹 앱은 같은 커밋을 3분까지 다시 보낸다. 받지 않는 객체는 지운다. 웹 앱이 그만둔 업로드(`cancelSignedUpload`)와 한 시간 안에 파일이 되지 않은 업로드의 객체도 지운다(URL이 끝나기 전에 시작해 늦게 닿는 `PUT`이 있으므로 URL이 끝나고 한 시간 뒤에). 그런 업로드의 멀티파트 업로드는 서버가 적어 둔 업로드 ID로 중단한다. R2는 열린 멀티파트 업로드를 나열할 때 처음에 준 것과 다른 ID를 매번 새로 답하므로, 서버는 나열된 업로드가 제 것인지를 키로만 가린다: 어느 업로드의 키도 아닌 것은 시작한 지 24시간이 지나면 나열된 ID로 중단한다. 그러고도 남는 것(서버가 오래 멈춘 동안의 것, 중단하지 못한 것)은 위의 수명 주기 규칙이 끝내므로, 서명한 업로드를 켠 버킷에는 그 규칙이 있어야 한다. 앱 페이지의 `connect-src`에는 `public_url`의 출처 하나만 더해진다.
+
+버킷에는 앱의 출처에서 오는 `PUT`만 허락하는 CORS 규칙을 둔다. 출처에 와일드카드를 두지 않는다. R2 대시보드에서 버킷의 Settings → CORS Policy → JSON 탭에 다음을 넣는다(`AllowedOrigins`는 `server_url`의 출처 그대로):
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://fvoci.dev"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type", "if-none-match"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+`AllowedHeaders`는 웹 앱이 서명대로 보내는 헤더다(`Content-Length`는 브라우저가 쓴다). `ExposeHeaders`의 `ETag`는 웹 앱이 부분마다 읽어 서버에 넘기고, 서버가 그것으로 멀티파트 업로드를 완료한다. 걸린 규칙은 `npx wrangler r2 bucket cors list <버킷>`으로 본다([출처](https://developers.cloudflare.com/r2/buckets/cors/), 2026-12-08 판).
 
 ## 키: 세션
 
