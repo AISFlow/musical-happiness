@@ -51,6 +51,12 @@ pub struct ImportCounts {
     pub comments: usize,
     /// Number of files stored.
     pub files: usize,
+    /// Number of the importer's own FSRS flashcards made (an Anki deck).
+    #[serde(default)]
+    pub flashcards: usize,
+    /// Number of the importer's library items added or brought up to date (a bibliography).
+    #[serde(default)]
+    pub references: usize,
 }
 
 /// Stable machine-readable category for a skipped or degraded import item.

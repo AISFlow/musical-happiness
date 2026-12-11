@@ -8,7 +8,9 @@
 use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
-use fvoci_model::paper::{IngestStatus, PaperScope, PaperVisibilityKind, ParsedBibEntry};
+use fvoci_model::paper::{
+    CitekeyOrigin, IngestStatus, PaperScope, PaperVisibilityKind, ParsedBibEntry,
+};
 use fvoci_model::{DiaryMaking, NewDiaryEntry, Workspace, WorkspaceRole, new_id};
 use fvoci_store::StoreError;
 use fvoci_store::dav::{CopyDavParams, CopyMoveOutcome, MoveDavParams};
@@ -659,6 +661,7 @@ async fn batch_import_bibliography_is_atomic_non_destructive_and_uses_parsed_ite
         doi: Some("10.1000/non-destructive".to_owned()),
         venue: Some("ACL".to_owned()),
         citekey: Some("kim2025".to_owned()),
+        citekey_origin: CitekeyOrigin::Source,
     };
     let r1 = test
         .batch_import_bibliography_items(
@@ -698,6 +701,7 @@ async fn batch_import_bibliography_is_atomic_non_destructive_and_uses_parsed_ite
         doi: Some("10.1000/non-destructive".to_owned()),
         venue: None,
         citekey: None,
+        citekey_origin: CitekeyOrigin::Source,
     };
     let r2 = test
         .batch_import_bibliography_items(

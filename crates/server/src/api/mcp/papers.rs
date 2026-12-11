@@ -330,8 +330,11 @@ const MAX_EXPORT_TEXT_BYTES: usize = 64 * 1024;
 /// `text`, a bibliography of `format`, cut after its last whole entry within
 /// [`MAX_EXPORT_TEXT_BYTES`]; and how many entries it keeps, and whether it was cut.
 fn within_answer(mut text: String, format: BibliographyFormat) -> (String, usize, bool) {
+    // EndNote's formats are never written: their text is BibTeX's ([`write_bibliography`]).
     let end = match format {
-        BibliographyFormat::BibTex => "\n}\n\n",
+        BibliographyFormat::BibTex | BibliographyFormat::Enw | BibliographyFormat::EndNoteXml => {
+            "\n}\n\n"
+        }
         BibliographyFormat::Ris => "ER  - \r\n\r\n",
     };
     let cut = text.len() > MAX_EXPORT_TEXT_BYTES;

@@ -19,6 +19,7 @@ use fvoci_model::{
 use super::App;
 use crate::error::AppError;
 use crate::permissions;
+pub(crate) use anki::ANKI_WORK_PREFIX;
 pub(crate) use archive::verify_native_header;
 use archive::{entry_name, entry_path, open_archive, too_many_entries};
 pub(crate) use files::check_native_unpacked_budget;
@@ -258,14 +259,19 @@ fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks)
     }
 }
 
+pub(crate) mod anki;
 pub(crate) mod archive;
+pub(crate) mod bibliography;
 pub(crate) mod bundle;
 mod bundle_path;
 mod bundle_stream;
+pub(crate) mod cartridge;
 pub(crate) mod coldstart;
 mod confluence;
 pub(crate) mod document;
+mod endnote_xml;
 mod entry;
+pub(crate) mod exports;
 #[cfg(test)]
 mod external_tests;
 mod files;
@@ -279,7 +285,7 @@ mod native_stream_write;
 pub(super) mod notes;
 pub(crate) mod notion;
 pub(crate) mod notion_csv;
-mod obsidian;
+pub(crate) mod obsidian;
 pub(crate) mod personal;
 pub(crate) mod places;
 mod pointing;
@@ -293,6 +299,7 @@ mod tests;
 mod trackers;
 pub(crate) mod trello;
 pub(crate) mod trello_wire;
+mod xml_walk;
 pub(crate) mod zip_name;
 
 pub use notes::NoteImport;

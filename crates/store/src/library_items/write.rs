@@ -4,6 +4,7 @@
 //! two writes of one item never wait for each other's turn (`40P01`).
 
 use fvoci_model::dav::library_item::{LibraryItem, LibraryVisibility, UpsertLibraryItem};
+use fvoci_model::paper::CitekeyOrigin;
 
 use super::{LIBRARY_ITEM_COLUMNS, item_lock_key};
 use crate::db::{FromRow as _, Id, LockRank, OptId, Param, RowLock, Scope, Time};
@@ -78,15 +79,38 @@ pub(crate) async fn hold_library_item_rows_in_tx(
 }
 
 /// Writes `item` over its row, held by [`hold_library_item_row_in_tx`], with the key
-/// settled for it under the turn of keys.
+/// settled for it under the turn of keys. Its writer does not say where the key came
+/// from: a key it leaves as it was keeps its origin, and one it changes is generated.
 pub(crate) async fn write_library_item_row_in_tx(
     scope: &mut Scope<'_>,
     item: &UpsertLibraryItem,
     analyzed: &crate::paper::AnalyzedMetadata,
 ) -> Result<LibraryItem, StoreError> {
+    write_row_in_tx(scope, item, analyzed, None).await
+}
+
+/// [`write_library_item_row_in_tx`] for an entry of a bibliography whose citekey came
+/// from `origin`: the row's key is its source's only if the source gave it and it is
+/// stored as given (a taken key is settled to another, which no source gave).
+pub(crate) async fn write_bib_item_row_in_tx(
+    scope: &mut Scope<'_>,
+    item: &UpsertLibraryItem,
+    analyzed: &crate::paper::AnalyzedMetadata,
+    origin: CitekeyOrigin,
+) -> Result<LibraryItem, StoreError> {
+    write_row_in_tx(scope, item, analyzed, Some(origin)).await
+}
+
+async fn write_row_in_tx(
+    scope: &mut Scope<'_>,
+    item: &UpsertLibraryItem,
+    analyzed: &crate::paper::AnalyzedMetadata,
+    origin: Option<CitekeyOrigin>,
+) -> Result<LibraryItem, StoreError> {
     let (vis_str, ws_id) = visibility_columns(&item.visibility);
     let authors_param = Param::opt_jsonb(item.authors.as_ref())?;
     let citekey = crate::paper::citekeys::settle_in_tx(scope, item).await?;
+    let given = item.citekey.as_deref().map(str::trim) == Some(citekey.as_str());
     let now = scope.now_millis();
     let mut sql = scope.sql("UPDATE library_items SET visibility = ");
     sql.bind(vis_str)
@@ -96,17 +120,25 @@ pub(crate) async fn write_library_item_row_in_tx(
         .push_bind(", year = ", Param::OptInt(item.year.map(i64::from)))
         .push_bind(", doi = ", Param::OptText(item.doi.clone()))
         .push_bind(", venue = ", Param::OptText(item.venue.clone()))
-        .push_bind(", citekey = ", citekey)
-        .push_bind(
-            ", dav_node_id = ",
-            OptId(item.dav_node_id.as_deref().unwrap_or_default()),
-        )
-        .push_bind(", updated_at = ", Time(now))
-        .push_bind(" WHERE owner_id = ", Id(&item.owner_id))
-        .push_bind(" AND library_id = ", item.library_id.to_string())
-        .push_bind(" AND item_key = ", item.item_key.as_str())
-        .push(" RETURNING ")
-        .push(LIBRARY_ITEM_COLUMNS);
+        .push_bind(", citekey = ", citekey.as_str());
+    // `citekey` on the right of `SET` is the row's key before this write.
+    match origin {
+        Some(CitekeyOrigin::Source) if given => sql.push(", citekey_origin = 'source'"),
+        Some(_) => sql.push(", citekey_origin = 'generated'"),
+        None => sql
+            .push_bind(", citekey_origin = CASE WHEN citekey = ", citekey.as_str())
+            .push(" THEN citekey_origin ELSE 'generated' END"),
+    };
+    sql.push_bind(
+        ", dav_node_id = ",
+        OptId(item.dav_node_id.as_deref().unwrap_or_default()),
+    )
+    .push_bind(", updated_at = ", Time(now))
+    .push_bind(" WHERE owner_id = ", Id(&item.owner_id))
+    .push_bind(" AND library_id = ", item.library_id.to_string())
+    .push_bind(" AND item_key = ", item.item_key.as_str())
+    .push(" RETURNING ")
+    .push(LIBRARY_ITEM_COLUMNS);
     let row = scope
         .fetch_optional(sql)
         .await

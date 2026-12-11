@@ -20,9 +20,11 @@
     members: readonly MigrationWorkspaceMember[];
     authorMap: Readonly<Record<string, string>>;
     skipDuplicates: boolean;
+    keepScheduling: boolean;
     committing: boolean;
     onAuthorChange: (externalKey: string, memberId: string) => void;
     onSkipDuplicatesChange: (next: boolean) => void;
+    onKeepSchedulingChange: (next: boolean) => void;
     onChangeFile: () => void;
     onCommit: () => void;
   }
@@ -33,9 +35,11 @@
     members,
     authorMap,
     skipDuplicates,
+    keepScheduling,
     committing,
     onAuthorChange,
     onSkipDuplicatesChange,
+    onKeepSchedulingChange,
     onChangeFile,
     onCommit,
   }: Props = $props();
@@ -131,6 +135,26 @@
     />
     <span>{m.migrate_skip_duplicates()}</span>
   </label>
+
+  {#if inspection.detectedFormat === 'anki'}
+    <label
+      for="{uid}-keep-scheduling"
+      class="inline-flex min-h-touch cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-2 text-xs text-foreground"
+    >
+      <input
+        id="{uid}-keep-scheduling"
+        type="checkbox"
+        class="accent-primary"
+        checked={keepScheduling}
+        disabled={committing}
+        data-testid="migration-keep-scheduling"
+        onchange={(event) => {
+          onKeepSchedulingChange(event.currentTarget.checked);
+        }}
+      />
+      <span>{m.migrate_keep_scheduling()}</span>
+    </label>
+  {/if}
 
   {#if inspection.warnings.length > 0}
     <details

@@ -422,6 +422,8 @@ export function summarizeImport(
     journalEntries: 0,
     comments: 0,
     files: 0,
+    flashcards: 0,
+    references: 0,
   };
   for (const container of created) {
     const { kind } = container;

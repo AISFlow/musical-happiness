@@ -90,13 +90,17 @@ pub fn write_bibliography(
     written(&entries, format)
 }
 
+/// The bibliography of `entries` in `format`. EndNote's two formats are read, never
+/// written: no export asks for them (`format_of`), and one would be written as BibTeX.
 fn written(entries: &[ExportEntry<'_>], format: BibliographyFormat) -> WrittenBibliography {
     match format {
-        BibliographyFormat::BibTex => WrittenBibliography {
-            text: write_bibtex(entries),
-            extension: "bib",
-            content_type: "application/x-bibtex; charset=utf-8",
-        },
+        BibliographyFormat::BibTex | BibliographyFormat::Enw | BibliographyFormat::EndNoteXml => {
+            WrittenBibliography {
+                text: write_bibtex(entries),
+                extension: "bib",
+                content_type: "application/x-bibtex; charset=utf-8",
+            }
+        }
         BibliographyFormat::Ris => WrittenBibliography {
             text: write_ris(entries),
             extension: "ris",
