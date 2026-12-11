@@ -13,11 +13,12 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import NameFields from './NameFields.svelte';
+  import type { PasswordChangeActions } from './password-change.ts';
   import PasswordChange from './PasswordChange.svelte';
 
   interface Props {
     workspace: Workspace;
-    onChangePassword?: ((oldPassword: string, newPassword: string) => Promise<void>) | undefined;
+    passwordChange?: PasswordChangeActions | undefined;
     account?: Snippet | undefined;
     adminHref?: string | undefined;
     onOpenOperatorAdmin?: (() => void) | undefined;
@@ -27,7 +28,7 @@
 
   let {
     workspace,
-    onChangePassword,
+    passwordChange,
     account,
     adminHref,
     onOpenOperatorAdmin,
@@ -51,9 +52,10 @@
     </div>
   {/if}
 
-  {#if onChangePassword}
+  {#if passwordChange}
     <PasswordChange
-      onChange={onChangePassword}
+      onChange={passwordChange.change}
+      readDavTokenCount={passwordChange.readDavTokenCount}
       username={workspace.me?.username}
       email={workspace.me?.email}
     />

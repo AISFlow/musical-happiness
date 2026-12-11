@@ -42,6 +42,7 @@
   import { DrawerHandoff, otherOverlayOpen } from './drawer-handoff.ts';
   import { shellLayout } from './layout.ts';
   import { makeNew } from './new-container.ts';
+  import type { PasswordChangeActions } from './password-change.ts';
   import ShellDialogs from './ShellDialogs.svelte';
   import { providePeopleOpener } from './people-opener.svelte.ts';
   import { provideSearchOpener } from './search-opener.svelte.ts';
@@ -81,7 +82,7 @@
     autoLocale?: string;
     onChooseLanguage?: (setting: string) => void;
     onSignOut?: () => void;
-    onChangePassword?: (oldPassword: string, newPassword: string) => Promise<void>;
+    passwordChange?: PasswordChangeActions | undefined;
     accountSettings?: Snippet;
     settingsOpen?: boolean;
     shortcutsOpen?: boolean;
@@ -124,7 +125,7 @@
     autoLocale,
     onChooseLanguage,
     onSignOut,
-    onChangePassword,
+    passwordChange,
     accountSettings,
     settingsOpen = $bindable(false),
     shortcutsOpen = $bindable(false),
@@ -485,7 +486,7 @@
   {autoLocale}
   {onChooseLanguage}
   {onSignOut}
-  {onChangePassword}
+  {passwordChange}
   {accountSettings}
   {adminHref}
   {onOpenOperatorAdmin}

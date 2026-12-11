@@ -32,6 +32,15 @@ pub enum Method {
     Unlock,
 }
 
+/// Whether a WebDAV method only reads resources/metadata or mutates them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MethodAccess {
+    /// Safe/read-only methods allowed for read-only credentials (`OPTIONS`, `GET`, `HEAD`, `PROPFIND`).
+    Read,
+    /// Mutating or lock-modifying methods that require read-write access.
+    Write,
+}
+
 impl Method {
     /// Every method served, in the order `Allow` lists them.
     pub const ALL: [Method; 12] = [
@@ -48,6 +57,22 @@ impl Method {
         Method::Lock,
         Method::Unlock,
     ];
+
+    /// Whether this method is read-only or requires write access.
+    #[must_use]
+    pub const fn access(self) -> MethodAccess {
+        match self {
+            Method::Options | Method::Get | Method::Head | Method::Propfind => MethodAccess::Read,
+            Method::Put
+            | Method::Delete
+            | Method::Proppatch
+            | Method::Mkcol
+            | Method::Copy
+            | Method::Move
+            | Method::Lock
+            | Method::Unlock => MethodAccess::Write,
+        }
+    }
 
     /// The method as a request line writes it.
     pub const fn as_str(self) -> &'static str {
@@ -108,5 +133,34 @@ mod tests {
         for text in ["propfind", "Get", "PATCH", "POST", "", "GET "] {
             assert_eq!(text.parse::<Method>(), Err(UnknownMethod), "{text:?}");
         }
+    }
+
+    #[test]
+    fn read_and_write_methods_are_classified_exhaustively() {
+        let read: Vec<Method> = Method::ALL
+            .into_iter()
+            .filter(|m| m.access() == MethodAccess::Read)
+            .collect();
+        let write: Vec<Method> = Method::ALL
+            .into_iter()
+            .filter(|m| m.access() == MethodAccess::Write)
+            .collect();
+        assert_eq!(
+            read,
+            [Method::Options, Method::Get, Method::Head, Method::Propfind]
+        );
+        assert_eq!(
+            write,
+            [
+                Method::Put,
+                Method::Delete,
+                Method::Proppatch,
+                Method::Mkcol,
+                Method::Copy,
+                Method::Move,
+                Method::Lock,
+                Method::Unlock,
+            ]
+        );
     }
 }
