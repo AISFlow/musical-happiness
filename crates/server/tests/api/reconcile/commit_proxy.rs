@@ -67,15 +67,28 @@ impl CommitProxy {
 
     /// `url`, a PostgreSQL URL, through the proxy listening on `port`, in plain text:
     /// the proxy reads the messages, so the connection asks for no TLS.
+    ///
+    /// # Panics
+    ///
+    /// Where `url` demands TLS (`sslmode` `require`, `verify-ca` or `verify-full`): it
+    /// is not reached in plain text. The lost-commit tests need a database that takes a
+    /// connection without TLS, as the one `cargo xtask test` starts does.
     pub(crate) fn through(port: u16, url: &str) -> String {
         let (scheme, rest) = url.split_once("://").expect("a URL");
         let (user, rest) = rest.split_once('@').expect("a user");
         let (_, path) = rest.split_once('/').expect("a database");
         let (database, query) = path.split_once('?').unwrap_or((path, ""));
-        let mut parameters: Vec<&str> = query
-            .split('&')
-            .filter(|parameter| !parameter.is_empty() && !parameter.starts_with("sslmode="))
-            .collect();
+        let mut parameters = Vec::new();
+        for parameter in query.split('&').filter(|parameter| !parameter.is_empty()) {
+            match parameter.strip_prefix("sslmode=") {
+                Some(mode @ ("require" | "verify-ca" | "verify-full")) => panic!(
+                    "the test database demands TLS (sslmode={mode}): the commit proxy reads \
+                     the protocol, so these tests need one reached without it"
+                ),
+                Some(_) => {}
+                None => parameters.push(parameter),
+            }
+        }
         parameters.push("sslmode=disable");
         let parameters = parameters.join("&");
         format!("{scheme}://{user}@127.0.0.1:{port}/{database}?{parameters}")
@@ -243,8 +256,14 @@ fn an_address_without_a_port_is_postgresqls_and_the_proxy_asks_for_no_tls() {
     assert_eq!(
         CommitProxy::through(
             9,
-            "postgres://u:p@db.example/fvoci?sslmode=require&application_name=t"
+            "postgres://u:p@db.example/fvoci?sslmode=prefer&application_name=t"
         ),
         "postgres://u:p@127.0.0.1:9/fvoci?application_name=t&sslmode=disable"
     );
+}
+
+#[test]
+#[should_panic(expected = "demands TLS (sslmode=verify-full)")]
+fn a_database_that_demands_tls_is_not_reached_through_the_proxy_in_plain_text() {
+    let _ = CommitProxy::through(9, "postgres://u:p@db.example/fvoci?sslmode=verify-full");
 }
