@@ -41,12 +41,29 @@ pub(super) fn plain(text: &str, limit: usize) -> String {
 /// The Markdown of the nodes `roots` of `page`, whose links are read against `base`, of
 /// at most `most_chars` characters: the blocks that fit, whole, or the first one cut.
 pub(super) fn render(page: &Page, roots: &[usize], base: &Url, most_chars: usize) -> String {
+    render_with(page, roots, base, most_chars, None)
+}
+
+/// What a writer asks of a link or an image's address before it reads it against its
+/// base: the destination to write for an address it knows (a file of an imported
+/// bundle), or `None`.
+pub(crate) type LocalTarget<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// [`render`], asking `local` first of each link's and image's address.
+pub(super) fn render_with(
+    page: &Page,
+    roots: &[usize],
+    base: &Url,
+    most_chars: usize,
+    local: Option<LocalTarget<'_>>,
+) -> String {
     if most_chars == 0 {
         return String::new();
     }
     let mut writer = Writer {
         page,
         base,
+        local,
         budget: most_chars.saturating_add(1),
         nesting: 0,
     };
@@ -133,6 +150,8 @@ pub(super) fn is_hidden(page: &Page, index: usize) -> bool {
 struct Writer<'a> {
     page: &'a Page,
     base: &'a Url,
+    /// Asked first of a link's or an image's address ([`render_with`]).
+    local: Option<LocalTarget<'a>>,
     /// Remaining character budget across emitted blocks; once 0, rendering stops.
     budget: usize,
     /// Current nesting depth of lists and blockquotes.
@@ -313,7 +332,7 @@ impl Writer<'_> {
         let href = self.page.attr(index, "href");
         let target = href
             .filter(|_| !context.in_link)
-            .and_then(|href| destination(self.base, href));
+            .and_then(|href| self.target(href));
         match target {
             Some(target) if !text.is_empty() => line.markup(&format!("[{text}]({target})")),
             _ => line.markup(&text),
@@ -325,12 +344,20 @@ impl Writer<'_> {
             .page
             .attr(index, "src")
             .or_else(|| self.page.attr(index, "data-src"));
-        let Some(target) = source.and_then(|source| destination(self.base, source)) else {
+        let Some(target) = source.and_then(|source| self.target(source)) else {
             return;
         };
         let mut alt = Line::limited(line.remaining());
         alt.text(self.page.attr(index, "alt").unwrap_or_default());
         line.markup(&format!("![{}]({target})", alt.into_text()));
+    }
+
+    /// The destination written for an address: what [`Writer::local`] says of it, or
+    /// the address read against the base.
+    fn target(&self, raw: &str) -> Option<String> {
+        self.local
+            .and_then(|local| local(raw))
+            .or_else(|| destination(self.base, raw))
     }
 
     fn list(&mut self, index: usize, out: &mut Vec<String>) {

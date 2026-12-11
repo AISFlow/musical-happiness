@@ -55,7 +55,8 @@ impl Store {
                 });
             }
             check_card_cap(scope, workspace_id, user_id, org.clone(), 1).await?;
-            let card = insert_card_row(scope, workspace_id, user_id, org.clone(), new, now).await?;
+            let card = insert_card_row(scope, (workspace_id, user_id), org.clone(), new, None, now)
+                .await?;
             let mut sql = scope.sql("UPDATE reader_highlights SET fsrs_card_id = ");
             sql.changing_no_access()
                 .bind(Id(&card.id))

@@ -1,7 +1,8 @@
 <!--
   Source-to-fvoci Concept & Terminology Bridge ("쓰시던 서비스에서는 이렇게 부르던 기능입니다").
-  Shows 6 selectable source pills, a 1:1 concept mapping table, and 1-line export
-  instructions before the user even uploads an archive.
+  Shows 7 selectable source pills, a 1:1 concept mapping table, and 1-line export
+  instructions before the user even uploads an archive; for academic & LMS sources, a
+  card per format with the one a quick-import link or the dry run named marked.
 -->
 <script lang="ts">
   import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
@@ -9,14 +10,17 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { BridgeSourcePillKey } from '$lib/state/migration-types.ts';
 
+  import AcademicFormatCards from './AcademicFormatCards.svelte';
   import { bridgeGuideOf, SOURCE_PILL_ORDER } from './concept-bridge.ts';
+  import type { AcademicFormat } from './migration-focus.ts';
 
   interface Props {
     selected: BridgeSourcePillKey;
+    focus?: AcademicFormat | undefined;
     onSelect: (next: BridgeSourcePillKey) => void;
   }
 
-  let { selected, onSelect }: Props = $props();
+  let { selected, focus, onSelect }: Props = $props();
 
   const uid = $props.id();
   const activeGuide = $derived(bridgeGuideOf(selected));
@@ -84,4 +88,8 @@
     <span class="font-medium text-foreground">{m.migrate_bridge_export_label()}</span>
     <p class="break-words text-muted-foreground">{activeGuide.exportHint}</p>
   </div>
+
+  {#if selected === 'academic_lms'}
+    <AcademicFormatCards {focus} />
+  {/if}
 </section>

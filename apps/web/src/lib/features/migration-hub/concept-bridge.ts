@@ -30,6 +30,7 @@ export const SOURCE_PILL_ORDER: readonly BridgeSourcePillKey[] = [
   'confluence_office',
   'evernote_keep_day_one',
   'spreadsheet_csv',
+  'academic_lms',
 ];
 
 export function bridgeGuideOf(key: BridgeSourcePillKey): SourceBridgeGuide {
@@ -106,6 +107,18 @@ export function bridgeGuideOf(key: BridgeSourcePillKey): SourceBridgeGuide {
         exportHint: m.migrate_spreadsheet_export(),
         supportsFolder: false,
       };
+    case 'academic_lms':
+      return {
+        key,
+        label: m.migrate_pill_academic(),
+        pairs: [
+          { source: m.migrate_academic_s1(), target: m.migrate_academic_t1() },
+          { source: m.migrate_academic_s2(), target: m.migrate_academic_t2() },
+          { source: m.migrate_academic_s3(), target: m.migrate_academic_t3() },
+        ],
+        exportHint: m.migrate_academic_export(),
+        supportsFolder: false,
+      };
   }
 }
 
@@ -128,8 +141,10 @@ export function moduleLabelOf(mod: MigrationTargetModule): string {
       return m.migrate_module_journal();
     case 'reader':
       return m.migrate_module_reader();
-    case 'catalog':
-      return m.migrate_module_catalog();
+    case 'library':
+      return m.migrate_module_library();
+    case 'flashcards':
+      return m.migrate_module_flashcards();
     case 'course':
       return m.migrate_module_course();
   }
@@ -176,6 +191,18 @@ export function summaryCountBadges(
   }
   if (counts.files > 0) {
     items.push({ key: 'files', label: m.shell_import_count_files({ count: counts.files }) });
+  }
+  if ((counts.flashcards ?? 0) > 0) {
+    items.push({
+      key: 'flashcards',
+      label: m.shell_import_count_flashcards({ count: counts.flashcards ?? 0 }),
+    });
+  }
+  if ((counts.references ?? 0) > 0) {
+    items.push({
+      key: 'references',
+      label: m.shell_import_count_references({ count: counts.references ?? 0 }),
+    });
   }
   return items;
 }

@@ -5,7 +5,7 @@
   and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
 
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -37,9 +37,11 @@
     workspaceId: string;
     loadApi: () => Promise<LibraryApi>;
     onOpenBacklink: (backlink: PaperBacklinkView) => void;
+    /** Beside the import button: the Migration Hub's link for an EndNote library. */
+    quickImport?: Snippet | undefined;
   }
 
-  let { workspace, workspaceId, loadApi, onOpenBacklink }: Props = $props();
+  let { workspace, workspaceId, loadApi, onOpenBacklink, quickImport }: Props = $props();
 
   const store = $derived.by(() => new LibraryStore(workspaceId, loadApi));
   let searchInput = $state('');
@@ -154,6 +156,7 @@
             <span>{format === 'ris' ? m.library_export_ris() : m.library_export_bibtex()}</span>
           </Button>
         {/each}
+        {@render quickImport?.()}
         <Button
           type="button"
           variant="outline"

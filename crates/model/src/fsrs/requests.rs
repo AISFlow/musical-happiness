@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices};
-use super::engine::FsrsRating;
+use super::engine::{FsrsRating, FsrsSnapshot};
 use super::{
     FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind, FsrsCardView,
     FsrsReviewLog, FsrsSourceAnchor, FsrsSourceKind, has_disallowed_control,
@@ -93,6 +93,16 @@ pub struct NewFsrsCard {
     pub tags: Vec<String>,
     /// Validated optional source anchor.
     pub source: Option<FsrsSourceAnchor>,
+}
+
+/// A validated new flashcard with the schedule it starts from: an imported deck's card
+/// keeps where its reviews left it, `None` starts new.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeededFsrsCard {
+    /// The card.
+    pub card: NewFsrsCard,
+    /// The state it starts from, or `None` for a new card.
+    pub schedule: Option<FsrsSnapshot>,
 }
 
 impl CreateFsrsCard {
