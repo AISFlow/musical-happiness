@@ -62,7 +62,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 )]
 async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
     let ws = ws.require_no_guest()?;
-    let status = ws.app.ai_status(ws.kind).await?;
+    let status = ws.app.ai_status(&ws.caller.user_id, ws.kind).await?;
     Ok(json_response(&status))
 }
 

@@ -24,6 +24,7 @@ mod admins;
 mod ai;
 mod ai_attachments;
 mod ai_autofill;
+mod ai_opencode;
 mod ai_providers;
 mod ai_workspace;
 mod alone;

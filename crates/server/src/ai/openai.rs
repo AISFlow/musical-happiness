@@ -157,6 +157,7 @@ impl OpenAiCompatible {
         model: &str,
         prompt: &Prompt,
         max_tokens: u32,
+        opencode_session: Option<&str>,
     ) -> Result<Answering, Failure> {
         let parsed = self.check_url(base_url).map_err(|_| Failure::Unreachable)?;
         let endpoint = format!("{}/chat/completions", parsed.as_str().trim_end_matches('/'));
@@ -172,7 +173,10 @@ impl OpenAiCompatible {
             "stream": true,
             "stream_options": {"include_usage": true},
         });
-        let request = self.http.post(endpoint).bearer_auth(key.expose());
+        let mut request = self.http.post(endpoint).bearer_auth(key.expose());
+        if let Some(session_id) = opencode_session {
+            request = request.header("x-opencode-session", format!("ses_{session_id}"));
+        }
         let deadline = Instant::now() + self.idle_timeout;
         let sent = tokio::time::timeout_at(deadline, request.json(&body).send()).await;
         let Ok(Ok(response)) = sent else {
@@ -180,13 +184,20 @@ impl OpenAiCompatible {
         };
         match response.status().as_u16() {
             200 => Ok(Answering::new(response, deadline, self.idle_timeout)),
+            403 if opencode_session.is_some() => Err(Failure::ModelNotAllowed),
             status => Err(failure_of(status, parse_retry_after(&response))),
         }
     }
 
     /// Checks a key and model ID against `<base_url>/chat/completions` with a tiny
     /// non-streaming request.
-    pub(crate) async fn check(&self, base_url: &str, key: &ApiKey, model: &str) -> AiTestOutcome {
+    pub(crate) async fn check(
+        &self,
+        base_url: &str,
+        key: &ApiKey,
+        model: &str,
+        opencode_session: Option<&str>,
+    ) -> AiTestOutcome {
         if !fvoci_model::is_openai_model_name(model) {
             return AiTestOutcome::ModelNotFound;
         }
@@ -200,22 +211,25 @@ impl OpenAiCompatible {
             "messages": [{"role": "user", "content": "Reply with OK."}],
             "stream": false,
         });
-        let request = self
+        let mut request = self
             .http
             .post(endpoint)
             .bearer_auth(key.expose())
-            .timeout(CHECK_TIMEOUT)
-            .json(&body);
-        let Ok(response) = request.send().await else {
+            .timeout(CHECK_TIMEOUT);
+        if let Some(session_id) = opencode_session {
+            request = request.header("x-opencode-session", format!("ses_{session_id}"));
+        }
+        let Ok(response) = request.json(&body).send().await else {
             return AiTestOutcome::Unreachable;
         };
         if response.status().is_success() {
             return AiTestOutcome::Ok;
         }
-        test_outcome_of(&failure_of(
-            response.status().as_u16(),
-            parse_retry_after(&response),
-        ))
+        let status = response.status().as_u16();
+        if status == 403 && opencode_session.is_some() {
+            return AiTestOutcome::ModelNotAllowed;
+        }
+        test_outcome_of(&failure_of(status, parse_retry_after(&response)))
     }
 }
 

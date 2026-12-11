@@ -19,8 +19,8 @@ pub use assisting::{Assisting, Suggesting};
 
 use fvoci_model::{
     AI_MAX_ATTACHMENTS_BYTES, AI_MAX_OUTPUT_TOKENS, AiAction, AiAssistRequest, AiAssistResult,
-    AiKeySource, AiProvider, AiStatus, Block, BlockType, OrgKind, RefusalReason, Refusals,
-    is_model_name_for,
+    AiKeySource, AiProvider, AiStatus, Block, BlockType, OpencodeApprovalRecord, OrgKind,
+    RefusalReason, Refusals, is_model_name_for,
 };
 use fvoci_store::OrgAiSettings;
 
@@ -68,6 +68,13 @@ impl Effective {
     }
 }
 
+/// Whether an organization is currently allowed to use `OpenCode`, and any stored written
+/// approval record.
+pub(super) struct OpencodeEligibility {
+    pub(super) allowed: bool,
+    pub(super) approval: Option<OpencodeApprovalRecord>,
+}
+
 /// Resolved provider target, provider identity, key, and model ID for one AI call.
 pub(super) struct ResolvedAi {
     pub(super) target: Target,
@@ -93,6 +100,19 @@ pub(super) fn ai_key_unreadable() -> AppError {
     .with_reason(Reason::AiKeyUnreadable)
 }
 
+pub(super) fn ai_provider_not_allowed() -> AppError {
+    AppError::forbidden(
+        "OpenCode is only allowed for the instance organization or organizations with an active \
+         written approval",
+    )
+    .with_reason(Reason::AiProviderNotAllowed)
+}
+
+fn ai_member_required() -> AppError {
+    AppError::forbidden("only members of this organization may use OpenCode")
+        .with_reason(Reason::AiMemberRequired)
+}
+
 /// The error of a request the provider gave no whole answer to: logged by its name.
 pub(super) fn ai_failure(failure: &Failure) -> AppError {
     tracing::warn!(failure = failure.kind(), "the AI provider gave no answer");
@@ -100,6 +120,8 @@ pub(super) fn ai_failure(failure: &Failure) -> AppError {
         Failure::Refused => {
             AppError::conflict("the model declined to answer").with_reason(Reason::AiRefused)
         }
+        Failure::ModelNotAllowed => AppError::forbidden("this model cannot be used from here")
+            .with_reason(Reason::AiModelNotAllowed),
         Failure::RateLimited(Some(wait)) => {
             AppError::service_unavailable("the AI assistant did not answer; try again later")
                 .with_reason(Reason::AiUnavailable)
@@ -174,9 +196,32 @@ impl App {
             .give_back(user_id, org_id, taken);
     }
 
+    /// Returns `OpenCode` eligibility for `org_id`: allowed for the instance organization
+    /// (with `approval = None`) or when an active written approval holds today.
+    pub(super) async fn opencode_eligibility(
+        &self,
+        org_id: &str,
+    ) -> Result<OpencodeEligibility, AppError> {
+        if self.store().instance_organization().await?.as_deref() == Some(org_id) {
+            return Ok(OpencodeEligibility {
+                allowed: true,
+                approval: None,
+            });
+        }
+        let approval = self.store().org_opencode_approval().await?;
+        let allowed = approval.as_ref().is_some_and(|record| record.active);
+        Ok(OpencodeEligibility { allowed, approval })
+    }
+
     /// Resolves the provider target, key, and model for the handle's organization (`kind`).
-    /// Returns 403 (`ai_disabled`) for disabled or personal orgs, 503 for missing/unreadable keys.
-    pub(super) async fn resolve_ai(&self, kind: OrgKind) -> Result<ResolvedAi, AppError> {
+    /// Returns 403 (`ai_disabled`, `ai_provider_not_allowed`, `ai_member_required`) or 503
+    /// (`ai_not_configured`, `ai_key_unreadable`).
+    pub(super) async fn resolve_ai(
+        &self,
+        user_id: &str,
+        kind: OrgKind,
+        conversation_id: Option<&str>,
+    ) -> Result<ResolvedAi, AppError> {
         if kind == OrgKind::Personal {
             return Err(ai_disabled());
         }
@@ -184,13 +229,27 @@ impl App {
         if !stored.enabled {
             return Err(ai_disabled());
         }
+        let org_id = self.handle_org_id()?;
         let service = self.inner.assistant.service();
-        match self.effective_key(&self.handle_org_id()?, &stored) {
+        match self.effective_key(&org_id, &stored) {
             Effective::Org(key) => {
+                if stored.provider.is_opencode() {
+                    if !self.opencode_eligibility(&org_id).await?.allowed {
+                        return Err(ai_provider_not_allowed());
+                    }
+                    if !self.store().is_org_member(user_id).await? {
+                        return Err(ai_member_required());
+                    }
+                }
                 let target = self
                     .inner
                     .assistant
-                    .org_target(stored.provider, stored.base_url.as_deref())
+                    .org_target(
+                        stored.provider,
+                        stored.base_url.as_deref(),
+                        stored.opencode_plan,
+                        conversation_id,
+                    )
                     .ok_or_else(ai_not_configured)?;
                 let model = if !stored.model.is_empty() {
                     stored.model
@@ -294,13 +353,15 @@ impl App {
     /// # Errors
     ///
     /// Returns the store's error.
-    pub async fn ai_status(&self, kind: OrgKind) -> Result<AiStatus, AppError> {
+    pub async fn ai_status(&self, user_id: &str, kind: OrgKind) -> Result<AiStatus, AppError> {
         let unavailable = [
             Reason::AiDisabled,
             Reason::AiNotConfigured,
             Reason::AiKeyUnreadable,
+            Reason::AiProviderNotAllowed,
+            Reason::AiMemberRequired,
         ];
-        let available = match self.resolve_ai(kind).await {
+        let available = match self.resolve_ai(user_id, kind, None).await {
             Ok(_) => true,
             Err(error)
                 if error
@@ -354,7 +415,9 @@ impl App {
             );
             return Err(refused.into());
         }
-        let resolved = self.resolve_ai(kind).await?;
+        let resolved = self
+            .resolve_ai(user_id, kind, request.conversation_id.as_deref())
+            .await?;
         self.collab()
             .write_bodies(self, std::slice::from_ref(&block.id))
             .await?;

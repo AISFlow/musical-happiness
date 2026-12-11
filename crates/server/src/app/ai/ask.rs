@@ -64,7 +64,9 @@ impl App {
         let by = Instant::now() + self.inner.assistant.service().ask_deadline;
         request.validate()?;
         self.search().count(user_id)?;
-        let resolved = self.resolve_ai(kind).await?;
+        let resolved = self
+            .resolve_ai(user_id, kind, request.conversation_id.as_deref())
+            .await?;
         let scoped_ids = self
             .verify_qa_scope(user_id, &request.scope_container_ids)
             .await?;

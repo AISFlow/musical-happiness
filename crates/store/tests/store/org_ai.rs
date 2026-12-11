@@ -183,6 +183,7 @@ async fn every_provider_and_base_url_check_constraint_is_enforced() {
                 sealed: "v1.sealed-provider".to_owned(),
                 hint: "…1234".to_owned(),
             },
+            ..OrgAiChange::default()
         };
         let stored = test
             .put_org_ai_settings(&change, &admin)
@@ -210,4 +211,240 @@ async fn every_provider_and_base_url_check_constraint_is_enforced() {
         .execute_unchecked("UPDATE org_ai_settings SET provider = 'unknown', base_url = NULL")
         .await;
     assert!(unknown.is_err(), "unknown provider refused");
+}
+
+fn opencode_audit<'a>(
+    actor: &'a str,
+    target_org_id: &'a str,
+    action: &'static str,
+) -> fvoci_store::NewOperatorAudit<'a> {
+    fvoci_store::NewOperatorAudit {
+        actor_user_id: Some(actor),
+        actor_channel: fvoci_model::OperatorAuditChannel::WebAdmin,
+        client_ip: "127.0.0.1",
+        user_agent: "test",
+        action,
+        subject_user_id: None,
+        target_org_id: Some(target_org_id),
+        reason: "written approval check",
+        outcome: fvoci_model::OperatorAuditOutcome::Succeeded,
+        detail: serde_json::json!({}),
+        created_at: 1_800_000_000_000,
+    }
+}
+
+#[tokio::test]
+async fn opencode_trigger_allows_instance_org_and_refuses_unapproved_org() {
+    use fvoci_model::{AiProvider, OpencodePlan};
+    use fvoci_store::SYSTEM_ORG_ID;
+
+    let test = common::setup().await;
+    let instance_admin = member(&test, "inst_admin", OrgRole::Admin).await;
+    let instance_org_id = test.tenant().org_id().expect("instance org");
+    assert_eq!(
+        test.instance_organization()
+            .await
+            .expect("instance")
+            .as_deref(),
+        Some(instance_org_id.as_str())
+    );
+
+    let op_view = test
+        .operator_opencode_approval(&instance_org_id)
+        .await
+        .expect("read")
+        .expect("instance org exists");
+    assert!(op_view.is_instance_org && op_view.allowed && op_view.approval.is_none());
+
+    let stored = test
+        .put_org_ai_settings(
+            &OrgAiChange {
+                enabled: true,
+                provider: AiProvider::Opencode,
+                opencode_plan: Some(OpencodePlan::Go),
+                model: "glm-5".to_owned(),
+                api_key: ApiKeyChange::Set {
+                    sealed: "v1.sealed-inst-oc".to_owned(),
+                    hint: "…9999".to_owned(),
+                },
+                ..OrgAiChange::default()
+            },
+            &instance_admin,
+        )
+        .await
+        .expect("instance org may use opencode");
+    assert_eq!(stored.provider, AiProvider::Opencode);
+    assert_eq!(stored.opencode_plan, Some(OpencodePlan::Go));
+    assert!(
+        test.execute_unchecked("UPDATE org_ai_settings SET opencode_plan = NULL")
+            .await
+            .is_err(),
+        "opencode requires opencode_plan"
+    );
+
+    let unset = test.scoped(Tenant::Unset);
+    let (other_org_id, _) = common::organization(&unset, "Customer Org").await;
+    let other = test.for_org(&other_org_id).expect("other org");
+    let other_admin = common::user(&other, "other_admin").await;
+    other
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{other_admin}'"
+        ))
+        .await
+        .expect("make admin");
+
+    assert!(
+        other
+            .put_org_ai_settings(
+                &OrgAiChange {
+                    enabled: true,
+                    provider: AiProvider::Opencode,
+                    opencode_plan: Some(OpencodePlan::PayAsYouGo),
+                    model: "gpt-5".to_owned(),
+                    ..OrgAiChange::default()
+                },
+                &other_admin,
+            )
+            .await
+            .is_err(),
+        "unapproved org refused by DB trigger"
+    );
+    assert!(
+        other
+            .execute_unchecked(
+                "INSERT INTO org_opencode_approvals (reference, approved_on, recorded_at) \
+                 VALUES ('forged', CURRENT_DATE, now())",
+            )
+            .await
+            .is_err(),
+        "only operator system path writes approvals"
+    );
+    assert!(
+        test.operator_opencode_approval(SYSTEM_ORG_ID)
+            .await
+            .expect("read")
+            .is_none()
+    );
+}
+
+fn opencode_change(
+    plan: fvoci_model::OpencodePlan,
+    model: &str,
+    sealed: Option<&str>,
+) -> OrgAiChange {
+    OrgAiChange {
+        enabled: true,
+        provider: fvoci_model::AiProvider::Opencode,
+        opencode_plan: Some(plan),
+        model: model.to_owned(),
+        api_key: match sealed {
+            Some(s) => ApiKeyChange::Set {
+                sealed: s.to_owned(),
+                hint: "…7777".to_owned(),
+            },
+            None => ApiKeyChange::Keep,
+        },
+        ..OrgAiChange::default()
+    }
+}
+
+#[tokio::test]
+async fn opencode_approvals_enforce_expiry_and_atomic_withdrawal() {
+    use fvoci_model::{AiProvider, OpencodePlan, ValidatedOpencodeApproval};
+    use fvoci_store::OpencodeApprovalOutcome;
+
+    let test = common::setup().await;
+    let operator_id = member(&test, "op_admin", OrgRole::Admin).await;
+    let unset = test.scoped(Tenant::Unset);
+    let (other_org_id, _) = common::organization(&unset, "Customer Org").await;
+    let other = test.for_org(&other_org_id).expect("other org");
+    let other_admin = common::user(&other, "other_admin").await;
+    other
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{other_admin}'"
+        ))
+        .await
+        .expect("make admin");
+
+    let expired = test
+        .put_opencode_approval(
+            &other_org_id,
+            &ValidatedOpencodeApproval {
+                reference: "Old letter #1".to_owned(),
+                approved_on: "2020-01-01".to_owned(),
+                expires_on: Some("2020-12-31".to_owned()),
+                reason: "backdated expired approval".to_owned(),
+            },
+            Some(&operator_id),
+            &opencode_audit(&operator_id, &other_org_id, "set_opencode_approval"),
+        )
+        .await
+        .expect("stored expired approval");
+    assert!(matches!(
+        expired,
+        OpencodeApprovalOutcome::Updated(ref view) if !view.allowed
+    ));
+    assert!(
+        other
+            .put_org_ai_settings(
+                &opencode_change(OpencodePlan::PayAsYouGo, "gpt-5", None),
+                &other_admin
+            )
+            .await
+            .is_err(),
+        "expired approval refused by DB trigger"
+    );
+
+    let active = test
+        .put_opencode_approval(
+            &other_org_id,
+            &ValidatedOpencodeApproval {
+                reference: "OpenCode Written Approval #2026-99".to_owned(),
+                approved_on: "2026-01-01".to_owned(),
+                expires_on: Some("2099-12-31".to_owned()),
+                reason: "signed letter received".to_owned(),
+            },
+            Some(&operator_id),
+            &opencode_audit(&operator_id, &other_org_id, "set_opencode_approval"),
+        )
+        .await
+        .expect("stored active approval");
+    assert!(matches!(
+        active,
+        OpencodeApprovalOutcome::Updated(ref view) if view.allowed
+    ));
+    let own_row = other
+        .org_opencode_approval()
+        .await
+        .expect("read")
+        .expect("row present");
+    assert_eq!(own_row.reference, "OpenCode Written Approval #2026-99");
+    assert!(own_row.active);
+
+    other
+        .put_org_ai_settings(
+            &opencode_change(
+                OpencodePlan::PayAsYouGo,
+                "gpt-5",
+                Some("v1.sealed-approved-oc"),
+            ),
+            &other_admin,
+        )
+        .await
+        .expect("approved org saves opencode");
+
+    let withdrawn = test
+        .withdraw_opencode_approval(
+            &other_org_id,
+            &opencode_audit(&operator_id, &other_org_id, "withdraw_opencode_approval"),
+        )
+        .await
+        .expect("withdrawn");
+    assert!(matches!(
+        withdrawn,
+        OpencodeApprovalOutcome::Updated(ref view) if !view.allowed && view.approval.is_none()
+    ));
+    let after_ai = other.org_ai_settings().await.expect("read ai");
+    assert!(!after_ai.enabled && after_ai.provider == AiProvider::Anthropic);
+    assert!(after_ai.opencode_plan.is_none() && after_ai.sealed_api_key.is_none());
 }

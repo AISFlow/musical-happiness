@@ -78,6 +78,7 @@ mod oidc_held;
 mod onboarding;
 mod operator;
 mod operator_mail;
+mod operator_opencode;
 mod operator_secret_modules;
 mod org;
 mod org_admin;
@@ -198,6 +199,7 @@ fn routes() -> Routes {
         .merge(operator_mail::routes())
         .merge(operator_secret_modules::routes())
         .merge(plans::routes())
+        .merge(operator_opencode::routes())
         .merge(api_tokens::routes())
         .merge(dav_tokens::routes())
         .merge(calendar_feed::routes())

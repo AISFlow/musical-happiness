@@ -140,6 +140,7 @@
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
   let asking = $state.raw<AbortController>();
   let askGeneration = 0;
+  const conversationId = crypto.randomUUID();
 
   function stop(): void {
     asking?.abort();
@@ -169,7 +170,7 @@
     try {
       const answer = await assistant.suggest(
         workspaceId,
-        { target, action, prompt, includeAttachments },
+        { target, action, prompt, includeAttachments, conversationId },
         (piece: string) => {
           if (asking === control) text += piece;
         },

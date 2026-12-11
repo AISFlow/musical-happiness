@@ -293,6 +293,7 @@ describe('the settings of an organization', () => {
     const view = {
       enabled: true,
       provider: 'anthropic',
+      opencodeAllowed: false,
       model: '',
       defaultModel: 'claude-opus-5-5',
       hasOrgApiKey: true,

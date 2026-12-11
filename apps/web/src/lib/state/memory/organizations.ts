@@ -92,6 +92,7 @@ export class MemoryOrganizations implements Organizations {
     this.#aiSettings = {
       enabled: false,
       provider: 'anthropic',
+      opencodeAllowed: false,
       model: '',
       defaultModel: 'claude-sonnet-4-5',
       hasOrgApiKey: false,
@@ -153,13 +154,16 @@ export class MemoryOrganizations implements Organizations {
       },
       save: (orgId: string, change: OrgAiChange) => {
         this.#requireOrg(orgId);
-        const { baseUrl: _prev, ...rest } = this.#aiSettings;
+        const { baseUrl: _prevUrl, opencodePlan: _prevPlan, ...rest } = this.#aiSettings;
         this.#aiSettings = {
           ...rest,
           enabled: change.enabled,
           provider: change.provider,
           ...(change.provider === 'openai_compatible' && change.baseUrl
             ? { baseUrl: change.baseUrl }
+            : {}),
+          ...(change.provider === 'opencode' && change.opencodePlan
+            ? { opencodePlan: change.opencodePlan }
             : {}),
           model: change.model,
           updatedAt: this.#world.now(),

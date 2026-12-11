@@ -24,6 +24,9 @@ pub(crate) enum Target {
     OpenAiCompatible {
         base_url: String,
         addresses: Addresses,
+        /// When set (for `OpenCode`), sent as `x-opencode-session: ses_<id>` and maps
+        /// HTTP 403 to [`Failure::ModelNotAllowed`].
+        opencode_session: Option<String>,
     },
 }
 
@@ -34,6 +37,8 @@ pub(crate) enum Failure {
     KeyRejected,
     /// The provider knows no such model (404).
     ModelNotFound,
+    /// The provider refused the model from this client (`OpenCode` 403 on free-tier models).
+    ModelNotAllowed,
     /// The provider asks to try later (429), with optional `Retry-After`.
     RateLimited(Option<Duration>),
     /// The provider could not be reached, did not answer in time, or failed (5xx, 529).
@@ -51,6 +56,7 @@ impl Failure {
         match self {
             Self::KeyRejected => "key_rejected",
             Self::ModelNotFound => "model_not_found",
+            Self::ModelNotAllowed => "model_not_allowed",
             Self::RateLimited(_) => "rate_limited",
             Self::Unreachable => "unreachable",
             Self::Refused => "refused",
@@ -75,6 +81,7 @@ pub(crate) fn test_outcome_of(failure: &Failure) -> AiTestOutcome {
     match failure {
         Failure::KeyRejected => AiTestOutcome::KeyRejected,
         Failure::ModelNotFound => AiTestOutcome::ModelNotFound,
+        Failure::ModelNotAllowed => AiTestOutcome::ModelNotAllowed,
         Failure::RateLimited(_) => AiTestOutcome::RateLimited,
         _ => AiTestOutcome::Unreachable,
     }

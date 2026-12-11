@@ -5,6 +5,7 @@
 //! An API key is never in what the server answers: an organization's settings say
 //! whether it has one, and the last characters it is shown by.
 
+mod opencode;
 mod org_settings;
 mod provider;
 mod workspace;
@@ -12,6 +13,11 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
+pub use opencode::{
+    OPENCODE_APPROVAL_REFERENCE_MAX_CHARS, OPENCODE_GO_PATH, OPENCODE_PAY_AS_YOU_GO_PATH,
+    OpencodeApprovalRecord, OpencodePlan, OperatorOpencodeApproval,
+    OperatorOpencodeApprovalRequest, ParseOpencodePlanError, ValidatedOpencodeApproval,
+};
 pub use org_settings::{
     AiKeySource, AiTestOutcome, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest,
     OrgAiTestResult,
@@ -57,6 +63,9 @@ pub const AI_MAX_PROMPT_CHARS: usize = 2000;
 /// The longest language tag taken (BCP 47 as browsers give it), in characters.
 pub const AI_MAX_LANGUAGE_CHARS: usize = 35;
 
+/// Maximum characters of a client conversation identifier (`x-opencode-session: ses_<id>`).
+pub const AI_MAX_CONVERSATION_ID_CHARS: usize = 64;
+
 /// How many characters of a card's, a page's, or a course unit's title and body together
 /// are sent to the model at most; a longer body is cut there. About 15,000 tokens of
 /// English text.
@@ -85,6 +94,17 @@ pub fn is_ai_language_tag(text: &str) -> bool {
         && text.len() <= AI_MAX_LANGUAGE_CHARS
         && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         && text.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+}
+
+/// Whether `text` is a valid conversation identifier (1 to [`AI_MAX_CONVERSATION_ID_CHARS`]
+/// ASCII letters, digits, `-`, or `_`).
+#[must_use]
+pub fn is_ai_conversation_id(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= AI_MAX_CONVERSATION_ID_CHARS
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 /// Whether a member may use the AI assistant in a workspace.
@@ -135,6 +155,11 @@ pub struct AiAssistRequest {
     /// the document. Left out, `true`.
     #[serde(default = "default_true")]
     pub include_attachments: bool,
+    /// Optional conversation identifier shared across turns of one assistant conversation
+    /// (forwarded as `x-opencode-session: ses_<id>` for `OpenCode`).
+    #[serde(default)]
+    #[schema(nullable = false, max_length = 64)]
+    pub conversation_id: Option<String>,
 }
 
 impl AiAssistRequest {
@@ -178,6 +203,15 @@ impl AiAssistRequest {
                 "language must be a language tag such as ko or en-US",
             );
         }
+        if let Some(conversation_id) = &self.conversation_id
+            && !is_ai_conversation_id(conversation_id)
+        {
+            refused.refuse(
+                "conversationId",
+                RefusalReason::InvalidFormat,
+                "conversationId must be 1 to 64 ASCII letters, digits, '-' or '_'",
+            );
+        }
         refused.into_result()
     }
 }
@@ -195,6 +229,7 @@ impl fmt::Debug for AiAssistRequest {
             )
             .field("language", &self.language)
             .field("include_attachments", &self.include_attachments)
+            .field("conversation_id", &self.conversation_id)
             .finish()
     }
 }

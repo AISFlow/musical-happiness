@@ -24,7 +24,7 @@ pub(crate) use prompt::{Ask, Attachment, Prompt, check_context_length};
 pub(crate) use stream::{CUT_SHORT, Failure, Finished, Piece, Target};
 pub(crate) use workspace_prompt::{WORKSPACE_ANSWER_MAX_TOKENS, WorkspaceAsk, WorkspaceSource};
 
-use fvoci_model::{AiProvider, AiTestOutcome};
+use fvoci_model::{AiProvider, AiTestOutcome, OpencodePlan, new_id};
 
 use crate::config::ai::{AiService, ApiKey, OperatorProvider};
 use crate::egress::Addresses;
@@ -100,12 +100,15 @@ impl Assistant {
         self.openai_org.check_org_base_url(raw).await
     }
 
-    /// Builds the outbound [`Target`] for an organization's chosen `provider` and optional
-    /// `base_url` (used only for `openai_compatible`).
+    /// Builds the outbound [`Target`] for an organization's chosen `provider`, optional
+    /// `base_url` (used only for `openai_compatible`), optional `opencode_plan` (used
+    /// only for `opencode`), and optional `conversation_id` (used for `x-opencode-session`).
     pub(crate) fn org_target(
         &self,
         provider: AiProvider,
         base_url: Option<&str>,
+        opencode_plan: Option<OpencodePlan>,
+        conversation_id: Option<&str>,
     ) -> Option<Target> {
         match provider {
             AiProvider::Anthropic => Some(Target::Anthropic),
@@ -117,11 +120,13 @@ impl Assistant {
                     return Some(Target::OpenAiCompatible {
                         base_url: rewritten,
                         addresses: Addresses::Any,
+                        opencode_session: None,
                     });
                 }
                 Some(Target::OpenAiCompatible {
                     base_url: preset.to_owned(),
                     addresses: Addresses::PublicOnly,
+                    opencode_session: None,
                 })
             }
             AiProvider::OpenaiCompatible => {
@@ -129,6 +134,18 @@ impl Assistant {
                 (!url.is_empty()).then(|| Target::OpenAiCompatible {
                     base_url: url.trim_end_matches('/').to_owned(),
                     addresses: self.service.org_addresses,
+                    opencode_session: None,
+                })
+            }
+            AiProvider::Opencode => {
+                let plan = opencode_plan?;
+                let session = conversation_id
+                    .filter(|id| !id.is_empty())
+                    .map_or_else(new_id, str::to_owned);
+                Some(Target::OpenAiCompatible {
+                    base_url: format!("{}{}", self.service.opencode_url, plan.path_suffix()),
+                    addresses: self.service.opencode_addresses,
+                    opencode_session: Some(session),
                 })
             }
         }
@@ -142,6 +159,7 @@ impl Assistant {
                 (!url.is_empty()).then(|| Target::OpenAiCompatible {
                     base_url: url.clone(),
                     addresses: Addresses::Any,
+                    opencode_session: None,
                 })
             }
         }
@@ -170,9 +188,17 @@ impl Assistant {
             Target::OpenAiCompatible {
                 base_url,
                 addresses,
+                opencode_session,
             } => self
                 .openai_client(*addresses)
-                .ask(base_url, key, model, prompt, max_tokens)
+                .ask(
+                    base_url,
+                    key,
+                    model,
+                    prompt,
+                    max_tokens,
+                    opencode_session.as_deref(),
+                )
                 .await
                 .map(Answering::OpenAi),
         }
@@ -185,9 +211,10 @@ impl Assistant {
             Target::OpenAiCompatible {
                 base_url,
                 addresses,
+                opencode_session,
             } => {
                 self.openai_client(*addresses)
-                    .check(base_url, key, model)
+                    .check(base_url, key, model, opencode_session.as_deref())
                     .await
             }
         }

@@ -380,6 +380,7 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `ai_api_url` | `FVOCI_AI_API_URL` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 쓰는 기본 주소(`https://` 또는 `http://`, 경로 포함 가능, 자격·질의·조각 없이). 사설 주소(자체 호스팅 vLLM·llama-server 등)를 허용하되 `opencode.ai` 호스트는 거부한다 |
 | `ai_api_key` | `FVOCI_AI_API_KEY` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 운영자의 API 키. 비우면 조직의 키만 쓴다. 공백 없는 ASCII 512자까지 |
 | `ai_default_model` | `FVOCI_AI_DEFAULT_MODEL` | 문자열 | `""` | `ai_provider`가 `"openai_compatible"`일 때 기본 모델 ID |
+| `opencode_api_url` | `FVOCI_OPENCODE_API_URL` | 문자열 | `"https://opencode.ai"` | `OpenCode` API의 호스트 주소(`https://호스트[:포트]`, 경로·질의·자격 없이; `http`는 루프백 IP만 허용). 인스턴스 조직과 서면 승인을 받은 조직의 `opencode` 제공자에서만 쓴다 |
 | `anthropic_api_key` | `FVOCI_ANTHROPIC_API_KEY` | 문자열 | `""` | 운영자의 Anthropic API 키. 키를 저장하지 않은 조직이 켜면 이것을 쓴다. 비우면 조직의 키만 쓴다. 공백 없는 ASCII 512자까지. Docker에서는 `FVOCI_ANTHROPIC_API_KEY_FILE`(secret)로 준다 |
 | `anthropic_api_url` | `FVOCI_ANTHROPIC_API_URL` | 문자열 | `"https://api.anthropic.com"` | API의 주소(`https://호스트[:포트]`, 경로·질의·자격 없이). `http`는 루프백 IP로 쓴 주소(`127.0.0.1`, `[::1]`)만 받는다 |
 | `anthropic_default_model` | `FVOCI_ANTHROPIC_DEFAULT_MODEL` | 문자열 | `""` | 조직이 모델을 고르지 않았을 때 쓰는 모델. 비우면 `claude-opus-5-5` |

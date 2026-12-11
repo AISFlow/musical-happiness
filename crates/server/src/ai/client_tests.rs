@@ -453,6 +453,7 @@ async fn run_neutral_contract(dialect: Dialect) {
             Target::OpenAiCompatible {
                 base_url: format!("{}/v1", mock.url),
                 addresses: Addresses::Any,
+                opencode_session: None,
             },
             "openai/gpt-4o",
         ),
@@ -562,13 +563,13 @@ async fn public_address_guard_refuses_dns_names_resolving_to_private_addresses()
     );
     assert_eq!(
         guarded
-            .ask(&url, &test_key(), "gpt-4o", &test_prompt(), 64)
+            .ask(&url, &test_key(), "gpt-4o", &test_prompt(), 64, None)
             .await
             .expect_err("connect-time DNS check refuses loopback"),
         Failure::Unreachable
     );
     assert_eq!(
-        guarded.check(&url, &test_key(), "gpt-4o").await,
+        guarded.check(&url, &test_key(), "gpt-4o", None).await,
         AiTestOutcome::Unreachable
     );
 

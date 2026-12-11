@@ -267,6 +267,37 @@ fn the_default_model_is_a_models_name() {
 }
 
 #[test]
+fn opencode_api_url_defaults_and_accepts_https_or_loopback_http() {
+    let default_svc = AiSettings::default().service().expect("default");
+    assert_eq!(default_svc.opencode_url, "https://opencode.ai");
+    assert_eq!(default_svc.opencode_addresses, Addresses::PublicOnly);
+
+    let local_svc = AiSettings {
+        opencode_api_url: "http://127.0.0.1:27050/".to_owned(),
+        ..AiSettings::default()
+    }
+    .service()
+    .expect("loopback http");
+    assert_eq!(local_svc.opencode_url, "http://127.0.0.1:27050");
+    assert_eq!(local_svc.opencode_addresses, Addresses::Any);
+
+    for bad in [
+        "http://opencode.ai",
+        "https://opencode.ai/inference",
+        "https://user:pass@opencode.ai",
+    ] {
+        let err = AiSettings {
+            opencode_api_url: bad.to_owned(),
+            ..AiSettings::default()
+        }
+        .service()
+        .expect_err(bad)
+        .to_string();
+        assert!(err.contains("opencode_api_url"), "{err}");
+    }
+}
+
+#[test]
 fn a_secret_of_another_type_is_refused_without_its_value() {
     for secret_key in ["anthropic_api_key", "ai_api_key"] {
         let mut keys = Map::new();

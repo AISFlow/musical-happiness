@@ -125,7 +125,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 28] = [
+    const ALLOWED: [&str; 29] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -146,6 +146,8 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         // The operator's switch of secret modules: the flag's trigger wants the system.
         "store/src/entitlements/secret_modules.rs",
         "store/src/edu.rs",
+        // The operator's OpenCode written approvals: the table's trigger requires system scope.
+        "store/src/org_ai/opencode_approval.rs",
         "store/src/operator_compliance.rs",
         "store/src/operator_records.rs",
         "store/src/product_stats.rs",

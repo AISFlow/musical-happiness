@@ -777,6 +777,11 @@
             "maxLength": 36,
             "type": "string"
           },
+          "conversationId": {
+            "description": "Optional conversation identifier shared across turns of one assistant conversation\n(forwarded as `x-opencode-session: ses_<id>` for `OpenCode`).",
+            "maxLength": 64,
+            "type": "string"
+          },
           "includeAttachments": {
             "description": "Whether the extracted text of files currently attached to the block is sent with\nthe document. Left out, `true`.",
             "type": "boolean"
@@ -850,7 +855,8 @@
           "openai",
           "gemini",
           "openrouter",
-          "openai_compatible"
+          "openai_compatible",
+          "opencode"
         ],
         "type": "string"
       },
@@ -873,6 +879,7 @@
           "ok",
           "key_rejected",
           "model_not_found",
+          "model_not_allowed",
           "rate_limited",
           "unreachable",
           "no_key"
@@ -15954,6 +15961,51 @@
         ],
         "type": "object"
       },
+      "OpencodeApprovalRecord": {
+        "description": "A recorded written `OpenCode` approval for one shared organization.",
+        "properties": {
+          "active": {
+            "description": "Whether this approval holds on the current UTC calendar day.",
+            "type": "boolean"
+          },
+          "approvedOn": {
+            "description": "Calendar day the written approval was given (`YYYY-MM-DD`).",
+            "type": "string"
+          },
+          "expiresOn": {
+            "description": "Optional last calendar day the approval holds (`YYYY-MM-DD`); omitted when open-ended.",
+            "type": "string"
+          },
+          "recordedAt": {
+            "description": "When the approval was last recorded, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "recordedBy": {
+            "description": "Operator user ID who last recorded the approval; omitted if that account was erased.",
+            "type": "string"
+          },
+          "reference": {
+            "description": "Short reference identifying `OpenCode`'s written approval (1–200 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "approvedOn",
+          "recordedAt",
+          "reference"
+        ],
+        "type": "object"
+      },
+      "OpencodePlan": {
+        "description": "Which `OpenCode` billing plan endpoint an organization uses.",
+        "enum": [
+          "pay_as_you_go",
+          "go"
+        ],
+        "type": "string"
+      },
       "OperatorAuditChannel": {
         "description": "Channel through which an action recorded in `operator_audit_log` was invoked.",
         "enum": [
@@ -16121,6 +16173,70 @@
         },
         "required": [
           "entries"
+        ],
+        "type": "object"
+      },
+      "OperatorOpencodeApproval": {
+        "description": "Operator view of an organization's `OpenCode` approval state.",
+        "properties": {
+          "allowed": {
+            "description": "`true` when this organization may currently choose and use `OpenCode`.",
+            "type": "boolean"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/OpencodeApprovalRecord",
+            "description": "The recorded written approval, if stored (omitted for the instance organization)."
+          },
+          "isInstanceOrg": {
+            "description": "`true` for the instance's own organization, which needs no written approval.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Target organization display name.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "Target organization ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "allowed",
+          "isInstanceOrg",
+          "name",
+          "orgId"
+        ],
+        "type": "object"
+      },
+      "OperatorOpencodeApprovalRequest": {
+        "additionalProperties": false,
+        "description": "Request body for recording or updating an organization's `OpenCode` written approval.",
+        "properties": {
+          "approvedOn": {
+            "description": "Calendar day the approval was given (`YYYY-MM-DD`).",
+            "type": "string"
+          },
+          "expiresOn": {
+            "description": "Optional last calendar day the approval holds (`YYYY-MM-DD`, on or after `approvedOn`).",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Audited operator reason (1–500 characters).",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reference": {
+            "description": "Short reference describing the written approval (1–200 characters).",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "approvedOn",
+          "reason"
         ],
         "type": "object"
       },
@@ -16647,6 +16763,10 @@
             "maxLength": 100,
             "type": "string"
           },
+          "opencodePlan": {
+            "$ref": "#/components/schemas/OpencodePlan",
+            "description": "`OpenCode` plan (`pay_as_you_go` or `go`); required when `provider` is `opencode`,\nomitted for all other providers."
+          },
           "provider": {
             "$ref": "#/components/schemas/AiProvider",
             "description": "The provider to use; defaults to `anthropic`."
@@ -16688,6 +16808,18 @@
             "description": "The model the organization asks for; empty for `defaultModel` (Anthropic).",
             "type": "string"
           },
+          "opencodeAllowed": {
+            "description": "Whether this organization is allowed to select `OpenCode` (instance org or active approval).",
+            "type": "boolean"
+          },
+          "opencodeApproval": {
+            "$ref": "#/components/schemas/OpencodeApprovalRecord",
+            "description": "Active or stored written approval for `OpenCode`, when applicable."
+          },
+          "opencodePlan": {
+            "$ref": "#/components/schemas/OpencodePlan",
+            "description": "`OpenCode` plan (`pay_as_you_go` or `go`); omitted for all other providers."
+          },
           "operatorKeyAvailable": {
             "description": "Whether the server's operator gives a key the organization may use without one.",
             "type": "boolean"
@@ -16713,6 +16845,7 @@
           "hasOrgApiKey",
           "keyHint",
           "model",
+          "opencodeAllowed",
           "operatorKeyAvailable",
           "operatorProvider",
           "provider",
@@ -16738,6 +16871,10 @@
             "description": "A model to try in place of the organization's.",
             "maxLength": 100,
             "type": "string"
+          },
+          "opencodePlan": {
+            "$ref": "#/components/schemas/OpencodePlan",
+            "description": "An `OpenCode` plan to try when testing `opencode`."
           },
           "provider": {
             "$ref": "#/components/schemas/AiProvider",
@@ -20660,6 +20797,21 @@
             "reason": "ai_url_refused",
             "title": "AI provider address refused",
             "type": "/problems/ai-url-refused"
+          },
+          {
+            "reason": "ai_provider_not_allowed",
+            "title": "AI provider not allowed",
+            "type": "/problems/ai-provider-not-allowed"
+          },
+          {
+            "reason": "ai_member_required",
+            "title": "Organization membership required",
+            "type": "/problems/ai-member-required"
+          },
+          {
+            "reason": "ai_model_not_allowed",
+            "title": "AI model not allowed from here",
+            "type": "/problems/ai-model-not-allowed"
           },
           {
             "reason": "external_geo_disabled",
@@ -29026,6 +29178,11 @@
         "additionalProperties": false,
         "description": "Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`).",
         "properties": {
+          "conversationId": {
+            "description": "Optional conversation identifier shared across turns of one assistant conversation.",
+            "maxLength": 64,
+            "type": "string"
+          },
           "includeKinds": {
             "description": "Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all).",
             "items": {
@@ -32180,6 +32337,151 @@
           }
         },
         "summary": "Set an organization's plan",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/orgs/{orgId}/opencode-approval": {
+      "delete": {
+        "description": "Deletes the written approval, turns `OpenCode` off for the organization and removes its\nsealed API key in the same transaction, and records the action in `operator_audit_log`\nwith the required `reason` (1–500 characters) whether it succeeds or fails.",
+        "operationId": "operatorWithdrawOrgOpencodeApproval",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOpencodeApproval"
+                }
+              }
+            },
+            "description": "The updated OpenCode approval state after withdrawal."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Withdraw an organization's `OpenCode` written approval",
+        "tags": [
+          "operator"
+        ]
+      },
+      "get": {
+        "description": "Returns whether the shared organization is allowed to use `OpenCode`: `isInstanceOrg`\nis `true` for the instance's own organization (which needs no approval row), and\n`approval` holds the recorded written approval (reference, approved day, optional expiry,\nrecorder, and whether it holds today UTC) for any other live shared organization. System\nand personal organizations return 404.",
+        "operationId": "operatorGetOrgOpencodeApproval",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOpencodeApproval"
+                }
+              }
+            },
+            "description": "The organization's OpenCode approval state."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "An organization's `OpenCode` written approval state",
+        "tags": [
+          "operator"
+        ]
+      },
+      "put": {
+        "description": "Records a written `OpenCode` approval (`reference`, `approvedOn`, optional `expiresOn`)\nfor a live shared organization with an audited `reason` (1–500 characters) recorded in\n`operator_audit_log` whether the call succeeds or fails. System and personal spaces\nreturn 404; the instance's own organization returns 409 because it needs no approval.",
+        "operationId": "operatorSetOrgOpencodeApproval",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorOpencodeApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOpencodeApproval"
+                }
+              }
+            },
+            "description": "The recorded OpenCode approval state."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Record or update an organization's `OpenCode` written approval",
         "tags": [
           "operator"
         ]

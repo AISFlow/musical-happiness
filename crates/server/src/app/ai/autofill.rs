@@ -121,7 +121,8 @@ impl App {
         let initial_cards = self.cards_of_board(board_id, &request.card_ids).await?;
         ensure_no_template_cards(&initial_cards)?;
 
-        let resolved = self.resolve_ai(kind).await?;
+        let batch_session = fvoci_model::new_id();
+        let resolved = self.resolve_ai(user_id, kind, Some(&batch_session)).await?;
         let org_id = self.handle_org_id()?;
 
         self.collab().write_bodies(self, &request.card_ids).await?;

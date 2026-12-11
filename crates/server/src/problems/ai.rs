@@ -52,6 +52,21 @@ pub(super) fn describe_ai(reason: Reason) -> Option<&'static str> {
              credentials, query, or fragment, points to a non-public address, or points to \
              a disallowed host. Nothing was stored or sent."
         }
+        Reason::AiProviderNotAllowed => {
+            "Status 403 from `putOrgAiSettings`, `testOrgAi`, `aiAssist`, `aiAskWorkspace`, \
+             or `aiAutofillBoard`: the `opencode` provider is only allowed for the instance \
+             organization or organizations holding an active written approval from OpenCode. \
+             Nothing was stored or sent."
+        }
+        Reason::AiMemberRequired => {
+            "Status 403 from `aiAssist`, `aiAskWorkspace`, or `aiAutofillBoard`: only \
+             members of the organization may use the organization's `opencode` provider."
+        }
+        Reason::AiModelNotAllowed => {
+            "Status 403 from `aiAssist`, `aiAskWorkspace`, or `aiAutofillBoard`: the \
+             provider refused the model from this client (for example `OpenCode` free-tier \
+             models that only answer inside OpenCode itself)."
+        }
         _ => return None,
     })
 }

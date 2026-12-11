@@ -17,11 +17,12 @@ use serde::Deserialize;
 use super::outbound;
 use crate::egress::Addresses;
 
-pub(super) const ENV_KEYS: [(&str, super::EnvKind); 9] = [
+pub(super) const ENV_KEYS: [(&str, super::EnvKind); 10] = [
     ("ai_provider", super::EnvKind::Text),
     ("ai_api_url", super::EnvKind::Text),
     ("ai_api_key", super::EnvKind::Text),
     ("ai_default_model", super::EnvKind::Text),
+    ("opencode_api_url", super::EnvKind::Text),
     ("anthropic_api_key", super::EnvKind::Text),
     ("anthropic_api_url", super::EnvKind::Text),
     ("anthropic_default_model", super::EnvKind::Text),
@@ -35,6 +36,9 @@ pub(super) const SECRET_KEYS: [&str; 2] = ["anthropic_api_key", "ai_api_key"];
 
 /// The Anthropic API's own address.
 pub const DEFAULT_ANTHROPIC_API_URL: &str = "https://api.anthropic.com";
+
+/// Default host origin for `OpenCode` inference endpoints.
+pub const DEFAULT_OPENCODE_API_URL: &str = "https://opencode.ai";
 
 /// Default operator provider name (`anthropic`).
 pub const DEFAULT_AI_PROVIDER: &str = "anthropic";
@@ -116,6 +120,9 @@ pub struct AiSettings {
     pub ai_api_key: String,
     /// Default model ID for `ai_provider = "openai_compatible"`.
     pub ai_default_model: String,
+    /// Host origin (`https://host[:port]`, or `http` loopback for tests) for `OpenCode`
+    /// inference endpoints; default [`DEFAULT_OPENCODE_API_URL`].
+    pub opencode_api_url: String,
     /// The operator's Anthropic API key, for the organizations that store none of
     /// their own; empty for none. Omitted from debug output.
     pub anthropic_api_key: String,
@@ -163,6 +170,7 @@ impl Default for AiSettings {
             ai_api_url: String::new(),
             ai_api_key: String::new(),
             ai_default_model: String::new(),
+            opencode_api_url: DEFAULT_OPENCODE_API_URL.to_owned(),
             anthropic_api_key: String::new(),
             anthropic_api_url: DEFAULT_ANTHROPIC_API_URL.to_owned(),
             anthropic_default_model: String::new(),
@@ -186,6 +194,10 @@ impl fmt::Debug for AiSettings {
             .field("ai_api_url", &outbound::shown_address(&self.ai_api_url))
             .field("has_ai_api_key", &!self.ai_api_key.is_empty())
             .field("ai_default_model", &self.ai_default_model)
+            .field(
+                "opencode_api_url",
+                &outbound::shown_address(&self.opencode_api_url),
+            )
             .field("has_anthropic_api_key", &!self.anthropic_api_key.is_empty())
             .field(
                 "anthropic_api_url",
@@ -252,6 +264,11 @@ pub enum OperatorProvider {
 pub struct AiService {
     /// `scheme://host[:port]` of the Anthropic API, without a trailing slash.
     pub anthropic_url: String,
+    /// `scheme://host[:port]` of the `OpenCode` API, without a trailing slash.
+    pub opencode_url: String,
+    /// Address policy for `OpenCode` (`Addresses::Any` when `opencode_url` is a loopback
+    /// test address, `Addresses::PublicOnly` otherwise).
+    pub opencode_addresses: Addresses,
     /// Default model for Anthropic when an organization names none.
     pub anthropic_default_model: String,
     /// The operator's default provider configuration.
@@ -401,9 +418,17 @@ impl AiSettings {
             ),
         };
 
+        let (opencode_url, opencode_loopback) =
+            outbound::checked_address("opencode_api_url", self.opencode_api_url.trim())?;
         let idle_timeout = self.idle_timeout.min(self.timeout);
         Ok(AiService {
             anthropic_url,
+            opencode_url,
+            opencode_addresses: if opencode_loopback {
+                Addresses::Any
+            } else {
+                Addresses::PublicOnly
+            },
             anthropic_default_model,
             operator,
             per_user_hour: (self.ai_requests_per_user_hour > 0)

@@ -2213,6 +2213,7 @@ CREATE TABLE org_ai_settings (
     enabled boolean NOT NULL DEFAULT false,
     provider text NOT NULL DEFAULT 'anthropic',
     base_url text,
+    opencode_plan text,
     model text NOT NULL DEFAULT '',
     api_key_sealed text,
     key_hint text NOT NULL DEFAULT '',
@@ -2220,10 +2221,14 @@ CREATE TABLE org_ai_settings (
     updated_by uuid,
     CONSTRAINT org_ai_settings_pkey PRIMARY KEY (org_id),
     CONSTRAINT org_ai_settings_provider_check
-        CHECK (provider IN ('anthropic', 'openai', 'gemini', 'openrouter', 'openai_compatible')),
+        CHECK (provider IN ('anthropic', 'openai', 'gemini', 'openrouter', 'openai_compatible', 'opencode')),
     CONSTRAINT org_ai_settings_base_url_check CHECK (
         (provider = 'openai_compatible' AND base_url IS NOT NULL AND base_url <> '')
         OR (provider <> 'openai_compatible' AND base_url IS NULL)
+    ),
+    CONSTRAINT org_ai_settings_opencode_plan_check CHECK (
+        (provider = 'opencode' AND opencode_plan IS NOT NULL AND opencode_plan IN ('pay_as_you_go', 'go'))
+        OR (provider <> 'opencode' AND opencode_plan IS NULL)
     ),
     CONSTRAINT org_ai_settings_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
@@ -2237,6 +2242,111 @@ ALTER TABLE org_ai_settings FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON org_ai_settings USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE org_opencode_approvals (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    reference text NOT NULL,
+    approved_on date NOT NULL,
+    expires_on date,
+    recorded_by uuid,
+    recorded_at timestamptz NOT NULL,
+    CONSTRAINT org_opencode_approvals_pkey PRIMARY KEY (org_id),
+    CONSTRAINT org_opencode_approvals_reference_check
+        CHECK (char_length(btrim(reference)) BETWEEN 1 AND 200),
+    CONSTRAINT org_opencode_approvals_dates_check
+        CHECK (expires_on IS NULL OR expires_on >= approved_on),
+    CONSTRAINT org_opencode_approvals_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT org_opencode_approvals_recorded_by_fkey
+        FOREIGN KEY (recorded_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX org_opencode_approvals_recorded_by_idx ON org_opencode_approvals (recorded_by)
+    WHERE recorded_by IS NOT NULL;
+ALTER TABLE org_opencode_approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_opencode_approvals FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_opencode_approvals USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE FUNCTION org_opencode_approvals_of_operators() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF (SELECT current_setting('fvoci.system', true)) = 'on' THEN
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM organizations AS o
+            WHERE o.id = NEW.org_id
+              AND (o.is_system OR o.kind <> 'shared' OR o.deleted_at IS NOT NULL)
+        ) THEN
+            RAISE EXCEPTION 'only live shared organizations may hold an OpenCode approval'
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'only the operator manages OpenCode approvals'
+        USING ERRCODE = 'insufficient_privilege';
+END $$;
+REVOKE ALL ON FUNCTION org_opencode_approvals_of_operators() FROM PUBLIC;
+
+CREATE TRIGGER org_opencode_approvals_operator_only
+    BEFORE INSERT OR UPDATE OR DELETE ON org_opencode_approvals
+    FOR EACH ROW EXECUTE FUNCTION org_opencode_approvals_of_operators();
+
+CREATE FUNCTION org_ai_settings_opencode_allowed() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    today_utc date := (now() AT TIME ZONE 'UTC')::date;
+    prev_system text;
+    instance_org_id uuid;
+BEGIN
+    IF NEW.provider <> 'opencode' THEN
+        RETURN NEW;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM organizations AS o
+        WHERE o.id = NEW.org_id
+          AND o.is_system = false
+          AND o.kind = 'shared'
+          AND o.deleted_at IS NULL
+    ) THEN
+        RAISE EXCEPTION 'opencode is only allowed for live shared organizations'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM org_opencode_approvals AS a
+        WHERE a.org_id = NEW.org_id
+          AND a.approved_on <= today_utc
+          AND (a.expires_on IS NULL OR a.expires_on >= today_utc)
+    ) THEN
+        RETURN NEW;
+    END IF;
+    prev_system := current_setting('fvoci.system', true);
+    PERFORM set_config('fvoci.system', 'on', true);
+    SELECT o.id INTO instance_org_id
+    FROM organizations AS o
+    WHERE o.is_system = false
+      AND o.kind = 'shared'
+      AND o.deleted_at IS NULL
+    ORDER BY o.created_at, o.id
+    LIMIT 1;
+    PERFORM set_config('fvoci.system', COALESCE(prev_system, ''), true);
+    IF instance_org_id IS NOT NULL AND instance_org_id = NEW.org_id THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'opencode requires the instance organization or an active written approval'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION org_ai_settings_opencode_allowed() FROM PUBLIC;
+
+CREATE TRIGGER org_ai_settings_opencode_guard
+    BEFORE INSERT OR UPDATE ON org_ai_settings
+    FOR EACH ROW EXECUTE FUNCTION org_ai_settings_opencode_allowed();
 
 CREATE TABLE org_geo_settings (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,

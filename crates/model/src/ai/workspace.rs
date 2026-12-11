@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::container::ContainerKind;
 use crate::refusal::{RefusalReason, Refusals};
 
-use super::{AiUsage, is_ai_language_tag};
+use super::{AiUsage, is_ai_conversation_id, is_ai_language_tag};
 
 /// Maximum characters allowed in a workspace AI question.
 pub const AI_WORKSPACE_QUESTION_MAX_CHARS: usize = 1_000;
@@ -115,6 +115,10 @@ pub struct WorkspaceAiAskRequest {
     #[serde(default)]
     #[schema(nullable = false, max_length = 35)]
     pub language: Option<String>,
+    /// Optional conversation identifier shared across turns of one assistant conversation.
+    #[serde(default)]
+    #[schema(nullable = false, max_length = 64)]
+    pub conversation_id: Option<String>,
 }
 
 impl WorkspaceAiAskRequest {
@@ -168,6 +172,15 @@ impl WorkspaceAiAskRequest {
                 "language must be a language tag such as ko or en-US",
             );
         }
+        if let Some(conversation_id) = &self.conversation_id
+            && !is_ai_conversation_id(conversation_id)
+        {
+            refused.refuse(
+                "conversationId",
+                RefusalReason::InvalidFormat,
+                "conversationId must be 1 to 64 ASCII letters, digits, '-' or '_'",
+            );
+        }
         refused.into_result()
     }
 
@@ -195,6 +208,7 @@ impl fmt::Debug for WorkspaceAiAskRequest {
             .field("scope_container_count", &self.scope_container_ids.len())
             .field("include_kinds", &self.include_kinds)
             .field("language", &self.language)
+            .field("conversation_id", &self.conversation_id)
             .finish()
     }
 }

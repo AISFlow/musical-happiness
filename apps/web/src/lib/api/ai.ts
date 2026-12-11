@@ -131,6 +131,7 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
     ...(prompt ? { prompt } : {}),
     ...(ask.language ? { language: ask.language } : {}),
     ...(ask.includeAttachments !== undefined ? { includeAttachments: ask.includeAttachments } : {}),
+    ...(ask.conversationId ? { conversationId: ask.conversationId } : {}),
   };
 }
 
@@ -218,6 +219,7 @@ export class ServerAssistant implements Assistant {
         ? { includeKinds: [...input.includeKinds] }
         : {}),
       ...(input.language ? { language: input.language } : {}),
+      ...(input.conversationId ? { conversationId: input.conversationId } : {}),
     };
     const answered = await this.#http.request<Schemas['WorkspaceAiAskResult']>(
       '/api/v1/w/{workspaceId}/ai/ask',
@@ -290,6 +292,7 @@ export class ServerOrgAi implements OrgAi {
     const json: Schemas['OrgAiTestRequest'] = {
       ...(input?.provider ? { provider: input.provider } : {}),
       ...(input?.baseUrl ? { baseUrl: input.baseUrl } : {}),
+      ...(input?.opencodePlan ? { opencodePlan: input.opencodePlan } : {}),
       ...(input?.apiKey ? { apiKey: input.apiKey } : {}),
       ...(input?.model ? { model: input.model } : {}),
     };

@@ -155,6 +155,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "org_daily_activity",
     "org_entitlements",
     "org_geo_settings",
+    "org_opencode_approvals",
     "org_storage",
     "org_usage",
     "org_verified_domains",

@@ -6,11 +6,13 @@
 //! itself, only what the server sealed and the hint it shows of it.
 
 mod autofill;
+mod opencode_approval;
 mod workspace_qa;
 
+pub use opencode_approval::OpencodeApprovalOutcome;
 pub use workspace_qa::{WorkspaceAiQuery, WorkspaceAiSnippet};
 
-use fvoci_model::{AiProvider, AuditAction};
+use fvoci_model::{AiProvider, AuditAction, OpencodePlan};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
@@ -19,8 +21,8 @@ use crate::error::StoreError;
 use crate::org_admin::held_by_admin;
 
 /// The columns of the settings, in the order [`OrgAiSettings::from_row`] reads them.
-const COLUMNS: &str =
-    "enabled, provider, base_url, model, api_key_sealed, key_hint, updated_at, updated_by";
+const COLUMNS: &str = "enabled, provider, base_url, opencode_plan, model, api_key_sealed, \
+                       key_hint, updated_at, updated_by";
 
 /// An organization's settings of the AI assistant, as they are stored.
 #[derive(Clone, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub struct OrgAiSettings {
     pub provider: AiProvider,
     /// The base URL for `openai_compatible`; `None` for all other providers.
     pub base_url: Option<String>,
+    /// The `OpenCode` billing plan; `None` for all other providers.
+    pub opencode_plan: Option<OpencodePlan>,
     /// The model the organization asks for; empty for the server's default (Anthropic).
     pub model: String,
     /// The organization's own API key as the server sealed it for the organization;
@@ -54,6 +58,7 @@ impl Default for OrgAiSettings {
             enabled: false,
             provider: AiProvider::Anthropic,
             base_url: None,
+            opencode_plan: None,
             model: String::new(),
             sealed_api_key: None,
             key_hint: String::new(),
@@ -70,6 +75,7 @@ impl std::fmt::Debug for OrgAiSettings {
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
             .field("base_url", &self.base_url)
+            .field("opencode_plan", &self.opencode_plan)
             .field("model", &self.model)
             .field("has_api_key", &self.sealed_api_key.is_some())
             .field("updated_at", &self.updated_at)
@@ -86,15 +92,28 @@ impl FromRow for OrgAiSettings {
                 column: "provider",
                 reason: error.to_string(),
             })?;
-        let updated_by = row.id(7)?;
+        let opencode_plan = match row.opt_text(3)? {
+            Some(raw) => {
+                Some(
+                    raw.parse::<OpencodePlan>()
+                        .map_err(|error| StoreError::Corrupt {
+                            column: "opencode_plan",
+                            reason: error.to_string(),
+                        })?,
+                )
+            }
+            None => None,
+        };
+        let updated_by = row.id(8)?;
         Ok(Self {
             enabled: row.bool(0)?,
             provider,
             base_url: row.opt_text(2)?,
-            model: row.text(3)?,
-            sealed_api_key: row.opt_text(4)?,
-            key_hint: row.text(5)?,
-            updated_at: row.time(6)?,
+            opencode_plan,
+            model: row.text(4)?,
+            sealed_api_key: row.opt_text(5)?,
+            key_hint: row.text(6)?,
+            updated_at: row.time(7)?,
             updated_by: (!updated_by.is_empty()).then_some(updated_by),
         })
     }
@@ -138,6 +157,8 @@ pub struct OrgAiChange {
     pub provider: AiProvider,
     /// The base URL for `openai_compatible`; `None` for all other providers.
     pub base_url: Option<String>,
+    /// The `OpenCode` plan; `None` for all other providers.
+    pub opencode_plan: Option<OpencodePlan>,
     /// The model; empty for the server's default (Anthropic).
     pub model: String,
     /// What becomes of the organization's own key.
@@ -196,6 +217,10 @@ impl Store {
                 .push_bind(", ", change.enabled)
                 .push_bind(", ", change.provider.as_str())
                 .push_bind(", ", Param::OptText(change.base_url.clone()))
+                .push_bind(
+                    ", ",
+                    Param::OptText(change.opencode_plan.map(|p| p.as_str().to_owned())),
+                )
                 .push_bind(", ", &change.model)
                 .push_bind(", ", Param::OptText(sealed))
                 .push_bind(", ", hint)
@@ -204,9 +229,9 @@ impl Store {
                 .push(
                     ") ON CONFLICT (org_id) DO UPDATE SET enabled = excluded.enabled, \
                      provider = excluded.provider, base_url = excluded.base_url, \
-                     model = excluded.model, api_key_sealed = excluded.api_key_sealed, \
-                     key_hint = excluded.key_hint, updated_at = excluded.updated_at, \
-                     updated_by = excluded.updated_by RETURNING ",
+                     opencode_plan = excluded.opencode_plan, model = excluded.model, \
+                     api_key_sealed = excluded.api_key_sealed, key_hint = excluded.key_hint, \
+                     updated_at = excluded.updated_at, updated_by = excluded.updated_by RETURNING ",
                 )
                 .push(COLUMNS);
             let stored: OrgAiSettings = scope
@@ -244,6 +269,9 @@ fn changed_names(before: &OrgAiSettings, change: &OrgAiChange) -> Vec<&'static s
     }
     if before.base_url != change.base_url {
         changed.push("base_url");
+    }
+    if before.opencode_plan != change.opencode_plan {
+        changed.push("opencode_plan");
     }
     if before.model != change.model {
         changed.push("model");
@@ -288,6 +316,7 @@ mod tests {
             base_url: Some("https://llm.example.com/v1".to_owned()),
             model: "gpt-4o".to_owned(),
             api_key: set.clone(),
+            ..OrgAiChange::default()
         };
         assert_eq!(
             changed_names(&before, &on),

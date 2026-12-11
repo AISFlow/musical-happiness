@@ -79,6 +79,7 @@ fn a_request_to_the_assistant_names_a_block_and_says_little_of_its_own() {
         prompt,
         language: language.map(str::to_owned),
         include_attachments: true,
+        conversation_id: None,
     };
     request(Some("한국어로 짧게".to_owned()), Some("ko"))
         .validate()
@@ -144,6 +145,7 @@ fn workspace_ask_request_validates_bounds_and_redacts_debug() {
         scope_container_ids: vec![crate::new_id()],
         include_kinds: vec![WorkspaceAiKind::Wiki, WorkspaceAiKind::Board],
         language: Some("ko".to_owned()),
+        conversation_id: None,
     };
     valid.validate().expect("valid request");
     let debug = format!("{valid:?}");
@@ -186,6 +188,99 @@ fn workspace_ask_request_validates_bounds_and_redacts_debug() {
         WorkspaceAiKind::from_container_kind(crate::ContainerKind::Diary),
         None
     );
+}
+
+#[test]
+fn opencode_provider_plans_approvals_and_conversation_ids_validate() {
+    assert_eq!(
+        "opencode".parse::<AiProvider>().expect("parse"),
+        AiProvider::Opencode
+    );
+    assert_eq!(OpencodePlan::PayAsYouGo.as_str(), "pay_as_you_go");
+    assert_eq!(
+        OpencodePlan::PayAsYouGo.path_suffix(),
+        "/inference/openai/v1"
+    );
+    assert_eq!(OpencodePlan::Go.as_str(), "go");
+    assert_eq!(OpencodePlan::Go.path_suffix(), "/inference/go/openai/v1");
+
+    // OrgAiSettingsChange with opencode requires opencodePlan and model, forbids baseUrl.
+    OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::Opencode,
+        opencode_plan: Some(OpencodePlan::Go),
+        base_url: None,
+        model: "glm-5".to_owned(),
+        api_key: Some("oc-service-key-1234".to_owned()),
+        clear_api_key: false,
+    }
+    .validate()
+    .expect("valid opencode change");
+
+    let missing_plan = OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::Opencode,
+        opencode_plan: None,
+        base_url: None,
+        model: "glm-5".to_owned(),
+        api_key: None,
+        clear_api_key: false,
+    }
+    .validate()
+    .expect_err("opencode requires opencodePlan");
+    assert!(format!("{missing_plan:?}").contains("opencodePlan"));
+
+    let extra_plan = OrgAiSettingsChange {
+        enabled: true,
+        provider: AiProvider::Openai,
+        opencode_plan: Some(OpencodePlan::PayAsYouGo),
+        base_url: None,
+        model: "gpt-4o".to_owned(),
+        api_key: None,
+        clear_api_key: false,
+    }
+    .validate()
+    .expect_err("non-opencode forbids opencodePlan");
+    assert!(format!("{extra_plan:?}").contains("opencodePlan"));
+
+    // Approval request validation.
+    OperatorOpencodeApprovalRequest {
+        reference: "OpenCode written approval #2026-42".to_owned(),
+        approved_on: "2026-12-01".to_owned(),
+        expires_on: Some("2027-12-01".to_owned()),
+        reason: "Customer provided signed letter".to_owned(),
+    }
+    .validate()
+    .expect("valid approval");
+
+    let bad_dates = OperatorOpencodeApprovalRequest {
+        reference: "Ref".to_owned(),
+        approved_on: "2026-12-10".to_owned(),
+        expires_on: Some("2026-12-01".to_owned()),
+        reason: "Testing".to_owned(),
+    }
+    .validate()
+    .expect_err("expires before approved");
+    assert!(format!("{bad_dates:?}").contains("expiresOn"));
+
+    let long_ref = OperatorOpencodeApprovalRequest {
+        reference: "x".repeat(OPENCODE_APPROVAL_REFERENCE_MAX_CHARS + 1),
+        approved_on: "2026-12-01".to_owned(),
+        expires_on: None,
+        reason: "Testing".to_owned(),
+    }
+    .validate()
+    .expect_err("reference too long");
+    assert!(format!("{long_ref:?}").contains("reference"));
+
+    // Conversation IDs for x-opencode-session.
+    assert!(is_ai_conversation_id("abc_123-XYZ"));
+    for bad in ["", "bad space", "bad/slash", "bad\nline"] {
+        assert!(!is_ai_conversation_id(bad), "{bad:?}");
+    }
+    assert!(!is_ai_conversation_id(
+        &"a".repeat(AI_MAX_CONVERSATION_ID_CHARS + 1)
+    ));
 }
 
 #[test]
@@ -249,6 +344,7 @@ fn openai_model_names_and_providers_follow_their_rules() {
         model: "Qwen/Qwen2.5-72B-Instruct".to_owned(),
         api_key: Some("sk-custom-12345".to_owned()),
         clear_api_key: false,
+        ..OrgAiSettingsChange::default()
     }
     .validate()
     .expect("valid openai_compatible change");
@@ -260,6 +356,7 @@ fn openai_model_names_and_providers_follow_their_rules() {
         model: "gpt-4o".to_owned(),
         api_key: None,
         clear_api_key: false,
+        ..OrgAiSettingsChange::default()
     }
     .validate()
     .expect_err("openai_compatible requires baseUrl");
@@ -272,6 +369,7 @@ fn openai_model_names_and_providers_follow_their_rules() {
         model: "gpt-4o".to_owned(),
         api_key: None,
         clear_api_key: false,
+        ..OrgAiSettingsChange::default()
     }
     .validate()
     .expect_err("preset provider forbids baseUrl");
@@ -284,6 +382,7 @@ fn openai_model_names_and_providers_follow_their_rules() {
         model: String::new(),
         api_key: None,
         clear_api_key: false,
+        ..OrgAiSettingsChange::default()
     }
     .validate()
     .expect_err("non-Anthropic requires model");

@@ -2,14 +2,14 @@
 //! `test_org_ai`) for organization administrators.
 
 use fvoci_model::{
-    AiKeySource, AiProvider, AiTestOutcome, OrgAiSettingsChange, OrgAiSettingsView,
+    AiKeySource, AiProvider, AiTestOutcome, OpencodePlan, OrgAiSettingsChange, OrgAiSettingsView,
     OrgAiTestRequest, OrgAiTestResult, RefusalReason, Refusals, ai_key_hint, is_model_name_for,
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 
 use super::{
-    App, Effective, ai_key_context, ai_key_unreadable, ai_not_configured, refuse_base_url,
-    refuse_model,
+    App, Effective, OpencodeEligibility, ai_key_context, ai_key_unreadable, ai_not_configured,
+    ai_provider_not_allowed, refuse_base_url, refuse_model,
 };
 use crate::ai::Target;
 use crate::config::ai::ApiKey;
@@ -24,12 +24,20 @@ struct TestPlan {
 }
 
 impl App {
-    pub(super) fn view_of(&self, org_id: &str, stored: &OrgAiSettings) -> OrgAiSettingsView {
+    pub(super) fn view_of(
+        &self,
+        org_id: &str,
+        stored: &OrgAiSettings,
+        opencode: OpencodeEligibility,
+    ) -> OrgAiSettingsView {
         let service = self.inner.assistant.service();
         OrgAiSettingsView {
             enabled: stored.enabled,
             provider: stored.provider,
             base_url: stored.base_url.clone(),
+            opencode_plan: stored.opencode_plan,
+            opencode_allowed: opencode.allowed,
+            opencode_approval: opencode.approval,
             model: stored.model.clone(),
             default_model: service.default_model().to_owned(),
             has_org_api_key: stored.sealed_api_key.is_some(),
@@ -48,15 +56,17 @@ impl App {
     /// Returns the store's error.
     pub async fn org_ai_settings(&self, org_id: &str) -> Result<OrgAiSettingsView, AppError> {
         let stored = self.store().org_ai_settings().await?;
-        Ok(self.view_of(org_id, &stored))
+        let opencode = self.opencode_eligibility(org_id).await?;
+        Ok(self.view_of(org_id, &stored, opencode))
     }
 
     /// Stores the organization's AI settings as administrator `actor_id`.
     ///
     /// # Errors
     ///
-    /// Returns 400 for refused members (`ai_url_refused` for disallowed `baseUrl`), 409
-    /// (`secret_key_required`), 404 if missing, or store errors.
+    /// Returns 400 for refused members (`ai_url_refused` for disallowed `baseUrl`), 403
+    /// (`ai_provider_not_allowed` for unapproved `OpenCode`), 409 (`secret_key_required`),
+    /// 404 if missing, or store errors.
     pub async fn put_org_ai_settings(
         &self,
         org_id: &str,
@@ -64,6 +74,10 @@ impl App {
         change: &OrgAiSettingsChange,
     ) -> Result<OrgAiSettingsView, AppError> {
         change.validate()?;
+        let opencode = self.opencode_eligibility(org_id).await?;
+        if change.provider.is_opencode() && !opencode.allowed {
+            return Err(ai_provider_not_allowed());
+        }
         let base_url = if change.provider.requires_base_url() {
             let raw = change.base_url.as_deref().unwrap_or_default();
             let normalized = self
@@ -73,6 +87,11 @@ impl App {
                 .await
                 .map_err(refuse_base_url)?;
             Some(normalized)
+        } else {
+            None
+        };
+        let opencode_plan = if change.provider.is_opencode() {
+            change.opencode_plan
         } else {
             None
         };
@@ -99,6 +118,7 @@ impl App {
                     enabled: change.enabled,
                     provider: change.provider,
                     base_url,
+                    opencode_plan,
                     model: change.model.clone(),
                     api_key,
                 },
@@ -106,7 +126,7 @@ impl App {
             )
             .await
             .or_missing("organization")?;
-        Ok(self.view_of(org_id, &stored))
+        Ok(self.view_of(org_id, &stored, opencode))
     }
 
     /// Resolves and validates the optional base URL for a `test_org_ai` request.
@@ -160,6 +180,44 @@ impl App {
         Ok(None)
     }
 
+    fn resolve_test_opencode_plan(
+        provider: AiProvider,
+        request: &OrgAiTestRequest,
+        stored: &OrgAiSettings,
+    ) -> Result<Option<OpencodePlan>, AppError> {
+        if provider.is_opencode() {
+            let plan = request
+                .opencode_plan
+                .or_else(|| {
+                    stored
+                        .provider
+                        .is_opencode()
+                        .then_some(stored.opencode_plan)
+                        .flatten()
+                })
+                .ok_or_else(|| {
+                    let mut refused = Refusals::new();
+                    refused.refuse(
+                        "opencodePlan",
+                        RefusalReason::Required,
+                        "opencodePlan is required for opencode",
+                    );
+                    AppError::from(refused)
+                })?;
+            return Ok(Some(plan));
+        }
+        if request.opencode_plan.is_some() {
+            let mut refused = Refusals::new();
+            refused.refuse(
+                "opencodePlan",
+                RefusalReason::Invalid,
+                "opencodePlan is only allowed for opencode",
+            );
+            return Err(refused.into());
+        }
+        Ok(None)
+    }
+
     /// Resolves the key, target, and effective provider for `test_org_ai`.
     /// Never sends an existing org or operator key to a different provider or URL.
     fn resolve_test_plan(
@@ -167,6 +225,7 @@ impl App {
         org_id: &str,
         requested_provider: AiProvider,
         normalized_url: Option<&str>,
+        opencode_plan: Option<OpencodePlan>,
         request: &OrgAiTestRequest,
         stored: &OrgAiSettings,
     ) -> Result<TestPlan, AppError> {
@@ -174,7 +233,7 @@ impl App {
             let target = self
                 .inner
                 .assistant
-                .org_target(requested_provider, normalized_url)
+                .org_target(requested_provider, normalized_url, opencode_plan, None)
                 .ok_or_else(ai_not_configured)?;
             return Ok(TestPlan {
                 source: AiKeySource::Org,
@@ -184,7 +243,8 @@ impl App {
             });
         }
         let same_as_stored = request.provider.is_none_or(|p| p == stored.provider)
-            && normalized_url == stored.base_url.as_deref();
+            && normalized_url == stored.base_url.as_deref()
+            && opencode_plan == stored.opencode_plan;
         if !same_as_stored {
             return Ok(TestPlan {
                 source: AiKeySource::None,
@@ -198,10 +258,12 @@ impl App {
             Effective::Org(key) => Ok(TestPlan {
                 source: AiKeySource::Org,
                 key: Some(key),
-                target: self
-                    .inner
-                    .assistant
-                    .org_target(stored.provider, stored.base_url.as_deref()),
+                target: self.inner.assistant.org_target(
+                    stored.provider,
+                    stored.base_url.as_deref(),
+                    stored.opencode_plan,
+                    None,
+                ),
                 effective_provider: stored.provider,
             }),
             Effective::Operator(key) => Ok(TestPlan {
@@ -220,12 +282,13 @@ impl App {
         }
     }
 
-    /// Tries a provider/URL/key/model for an administrator of `org_id` without saving.
+    /// Tries a provider/URL/plan/key/model for an administrator of `org_id` without saving.
     ///
     /// # Errors
     ///
-    /// Returns 400 for refused members (`ai_url_refused` for disallowed `baseUrl`), 429
-    /// (`ai_rate_limited`), 503 (`ai_key_unreadable`), or store errors.
+    /// Returns 400 for refused members (`ai_url_refused`), 403 (`ai_provider_not_allowed`
+    /// for unapproved `OpenCode`), 429 (`ai_rate_limited`), 503 (`ai_key_unreadable`), or
+    /// store errors.
     pub async fn test_org_ai(
         &self,
         org_id: &str,
@@ -235,13 +298,18 @@ impl App {
         request.validate()?;
         let stored = self.store().org_ai_settings().await?;
         let requested_provider = request.provider.unwrap_or(stored.provider);
+        if requested_provider.is_opencode() && !self.opencode_eligibility(org_id).await?.allowed {
+            return Err(ai_provider_not_allowed());
+        }
         let normalized_url = self
             .resolve_test_base_url(requested_provider, request, &stored)
             .await?;
+        let opencode_plan = Self::resolve_test_opencode_plan(requested_provider, request, &stored)?;
         let plan = self.resolve_test_plan(
             org_id,
             requested_provider,
             normalized_url.as_deref(),
+            opencode_plan,
             request,
             &stored,
         )?;

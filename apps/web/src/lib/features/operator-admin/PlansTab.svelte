@@ -8,6 +8,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/file-size.ts';
+  import type { OperatorOpencodeApprovalRequest } from '$lib/state/assistant.ts';
   import { isBackendError } from '$lib/state/backend.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import type {
@@ -27,6 +28,7 @@
   import { Label } from '$lib/ui/label/index.js';
 
   import { formatOperatorTimestamp, operatorErrorMessage } from './operator-export.ts';
+  import OpencodeApprovalForm from './OpencodeApprovalForm.svelte';
   import PlanForm from './PlanForm.svelte';
   import SecretModulesForm from './SecretModulesForm.svelte';
 
@@ -111,6 +113,9 @@
   }
 
   const grant = (request: EntitlementGrantRequest) => plans.grant(request);
+  const saveOpencode = (request: OperatorOpencodeApprovalRequest) =>
+    plans.setOpencodeApproval(request);
+  const withdrawOpencode = (reason: string) => plans.withdrawOpencodeApproval(reason);
   const switchSecret = (request: OperatorSecretModulesRequest) => plans.switchSecret(request);
 </script>
 
@@ -199,6 +204,17 @@
         <PlanForm {plan} {grant} />
       {/key}
     </section>
+  {/if}
+  {#if plans.opencode}
+    {#key plans.opencode.orgId}
+      <OpencodeApprovalForm
+        approval={plans.opencode}
+        {locale}
+        {timeZone}
+        save={saveOpencode}
+        withdraw={withdrawOpencode}
+      />
+    {/key}
   {/if}
   {#if plans.secret}
     {#key plans.secret.orgId}

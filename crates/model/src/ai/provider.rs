@@ -38,6 +38,9 @@ pub enum AiProvider {
     Openrouter,
     /// Any HTTPS `OpenAI` Chat Completions endpoint supplied by the organization.
     OpenaiCompatible,
+    /// `OpenCode` Console (`pay_as_you_go` or `go`), restricted to the instance
+    /// organization and organizations holding written approval.
+    Opencode,
 }
 
 impl AiProvider {
@@ -48,6 +51,7 @@ impl AiProvider {
         Self::Gemini,
         Self::Openrouter,
         Self::OpenaiCompatible,
+        Self::Opencode,
     ];
 
     /// Wire and database name of this provider.
@@ -59,18 +63,20 @@ impl AiProvider {
             Self::Gemini => "gemini",
             Self::Openrouter => "openrouter",
             Self::OpenaiCompatible => "openai_compatible",
+            Self::Opencode => "opencode",
         }
     }
 
     /// Fixed base URL for preset OpenAI-compatible providers; `None` for `anthropic`
-    /// (configured by the server) and `openai_compatible` (typed by the organization).
+    /// (configured by the server), `openai_compatible` (typed by the organization), and
+    /// `opencode` (built from `opencode_api_url` and `opencode_plan`).
     #[must_use]
     pub const fn preset_base_url(self) -> Option<&'static str> {
         match self {
             Self::Openai => Some(OPENAI_API_URL),
             Self::Gemini => Some(GEMINI_API_URL),
             Self::Openrouter => Some(OPENROUTER_API_URL),
-            Self::Anthropic | Self::OpenaiCompatible => None,
+            Self::Anthropic | Self::OpenaiCompatible | Self::Opencode => None,
         }
     }
 
@@ -84,6 +90,12 @@ impl AiProvider {
     #[must_use]
     pub const fn requires_base_url(self) -> bool {
         matches!(self, Self::OpenaiCompatible)
+    }
+
+    /// Whether this provider is `OpenCode` (requiring a plan and approval or instance org).
+    #[must_use]
+    pub const fn is_opencode(self) -> bool {
+        matches!(self, Self::Opencode)
     }
 }
 
@@ -108,6 +120,7 @@ impl FromStr for AiProvider {
             "gemini" => Ok(Self::Gemini),
             "openrouter" => Ok(Self::Openrouter),
             "openai_compatible" => Ok(Self::OpenaiCompatible),
+            "opencode" => Ok(Self::Opencode),
             other => Err(ParseAiProviderError(other.to_owned())),
         }
     }

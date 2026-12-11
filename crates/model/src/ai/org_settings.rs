@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::opencode::{OpencodeApprovalRecord, OpencodePlan};
 use super::provider::{
     AI_MAX_BASE_URL_CHARS, AiProvider, is_ai_api_key, is_ai_model_name, is_model_name_for,
     is_openai_model_name,
@@ -26,6 +27,10 @@ pub enum AiKeySource {
 /// An organization's settings of the AI assistant, as its administrators read them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each boolean is an independent JSON wire field of OrgAiSettingsView"
+)]
 pub struct OrgAiSettingsView {
     /// Whether the members may use the assistant.
     pub enabled: bool,
@@ -35,6 +40,16 @@ pub struct OrgAiSettingsView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub base_url: Option<String>,
+    /// `OpenCode` plan (`pay_as_you_go` or `go`); omitted for all other providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub opencode_plan: Option<OpencodePlan>,
+    /// Whether this organization is allowed to select `OpenCode` (instance org or active approval).
+    pub opencode_allowed: bool,
+    /// Active or stored written approval for `OpenCode`, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub opencode_approval: Option<OpencodeApprovalRecord>,
     /// The model the organization asks for; empty for `defaultModel` (Anthropic).
     pub model: String,
     /// The server's default model when the organization names none.
@@ -137,6 +152,11 @@ pub struct OrgAiSettingsChange {
     #[serde(default)]
     #[schema(nullable = false, max_length = 512)]
     pub base_url: Option<String>,
+    /// `OpenCode` plan (`pay_as_you_go` or `go`); required when `provider` is `opencode`,
+    /// omitted for all other providers.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub opencode_plan: Option<OpencodePlan>,
     /// The model to ask for; empty for the server's default (Anthropic only).
     #[serde(default)]
     #[schema(max_length = 100)]
@@ -190,6 +210,21 @@ impl OrgAiSettingsChange {
                 "baseUrl is only allowed for openai_compatible",
             );
         }
+        if self.provider.is_opencode() {
+            if self.opencode_plan.is_none() {
+                refused.refuse(
+                    "opencodePlan",
+                    RefusalReason::Required,
+                    "opencodePlan is required for opencode",
+                );
+            }
+        } else if self.opencode_plan.is_some() {
+            refused.refuse(
+                "opencodePlan",
+                RefusalReason::Invalid,
+                "opencodePlan is only allowed for opencode",
+            );
+        }
         validate_api_key(self.api_key.as_deref(), &mut refused);
         if self.api_key.is_some() && self.clear_api_key {
             refused.refuse(
@@ -209,6 +244,7 @@ impl fmt::Debug for OrgAiSettingsChange {
             .field("enabled", &self.enabled)
             .field("provider", &self.provider)
             .field("base_url", &shown_base_url(self.base_url.as_deref()))
+            .field("opencode_plan", &self.opencode_plan)
             .field("model", &self.model)
             .field("sets_api_key", &self.api_key.is_some())
             .field("clear_api_key", &self.clear_api_key)
@@ -228,6 +264,10 @@ pub struct OrgAiTestRequest {
     #[serde(default)]
     #[schema(nullable = false, max_length = 512)]
     pub base_url: Option<String>,
+    /// An `OpenCode` plan to try when testing `opencode`.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub opencode_plan: Option<OpencodePlan>,
     /// A key to try in place of the one a request would use now.
     #[serde(default)]
     #[schema(nullable = false, max_length = 512)]
@@ -269,6 +309,13 @@ impl OrgAiTestRequest {
                 );
             }
         }
+        if self.provider.is_some_and(|p| !p.is_opencode()) && self.opencode_plan.is_some() {
+            refused.refuse(
+                "opencodePlan",
+                RefusalReason::Invalid,
+                "opencodePlan is only allowed for opencode",
+            );
+        }
         if let Some(model) = self.model.as_deref()
             && !model.is_empty()
         {
@@ -294,6 +341,7 @@ impl fmt::Debug for OrgAiTestRequest {
         f.debug_struct("OrgAiTestRequest")
             .field("provider", &self.provider)
             .field("base_url", &shown_base_url(self.base_url.as_deref()))
+            .field("opencode_plan", &self.opencode_plan)
             .field("tries_api_key", &self.api_key.is_some())
             .field("model", &self.model)
             .finish()
@@ -310,6 +358,8 @@ pub enum AiTestOutcome {
     KeyRejected,
     /// The provider took the key, but knows no such model.
     ModelNotFound,
+    /// The provider refused the model from this client (for example `OpenCode` free-tier models).
+    ModelNotAllowed,
     /// The provider asks to try later.
     RateLimited,
     /// The provider could not be reached, or answered with an error of its own.

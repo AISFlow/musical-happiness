@@ -640,6 +640,17 @@ pub(crate) async fn ai_settings_set(store: &Store, user_id: &str, username: &str
         .put_org_ai_settings(&change, user_id)
         .await
         .expect("the settings are stored");
+    let org_id = store.tenant().org_id().expect("org handle");
+    store
+        .system()
+        .execute_unchecked(&format!(
+            "INSERT INTO org_opencode_approvals (org_id, reference, approved_on, recorded_by, recorded_at) \
+             VALUES ('{org_id}', 'tenancy-ref-{username}', '2026-01-01', '{user_id}', {}) \
+             ON CONFLICT (org_id) DO NOTHING",
+            fvoci_store::testing::time_sql(1_000)
+        ))
+        .await
+        .expect("opencode approval seeded for tenancy");
 }
 
 /// An endpoint of the organization hearing of everything, and a test noted for it.

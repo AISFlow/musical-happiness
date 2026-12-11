@@ -61,6 +61,7 @@
     enabled: m.audit_ai_enabled,
     provider: m.audit_ai_provider,
     base_url: m.audit_ai_base_url,
+    opencode_plan: m.audit_ai_opencode_plan,
     model: m.audit_ai_model,
     key_set: m.audit_ai_key_set,
     key_cleared: m.audit_ai_key_cleared,

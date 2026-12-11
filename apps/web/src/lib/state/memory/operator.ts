@@ -5,6 +5,11 @@
  */
 import { isGone } from '../../logic/users.ts';
 import type {
+  OpencodeApprovalRecord,
+  OperatorOpencodeApproval,
+  OperatorOpencodeApprovalRequest,
+} from '../assistant.ts';
+import type {
   AdminPrivilegePage,
   FeedbackPage,
   MailSuppression,
@@ -21,7 +26,6 @@ import type {
   OperatorRegisterQuery,
   OperatorSuspensionResult,
   OperatorUserSearchResponse,
-  OperatorUserSummary,
   PersonalDataPackage,
   PrivacyDestructionPage,
   SignupValve,
@@ -38,6 +42,11 @@ import type {
   OperatorSecretModulesRequest,
 } from '../plan-types.ts';
 import {
+  opencodeApprovalOf,
+  setOpencodeApproval,
+  withdrawOpencodeApproval,
+} from './opencode-approval.ts';
+import {
   liftSuppression,
   lookUpSuppression,
   suppressByHand,
@@ -45,16 +54,19 @@ import {
 } from './operator-mail.ts';
 import {
   checkTextField,
+  deleteMemoryFeedback,
   digestRef,
   eraseMemoryWaitlistEntry,
   overviewOf,
   paginateByCursor,
   REASON_MAX_CHARS,
   recordMemoryAudit,
+  requireOperatorStepUp,
+  userSummaryOf,
   type MemoryAuditOptions,
 } from './operator-shared.ts';
 import { secretModulesOf, switchSecretModules } from './secret-modules.ts';
-import { buildPersonalDataPackage, sharedOrgsOf } from './privacy.ts';
+import { buildPersonalDataPackage } from './privacy.ts';
 import { grantPlan, grantRequestOf, operatorPlan, productStatsOf, sharedOrgOf } from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
@@ -63,13 +75,13 @@ import type { World } from './world.ts';
 
 export { ensureSeedComplianceLogs } from './operator-shared.ts';
 
-const STEP_UP_WINDOW_MS = 15 * 60 * 1000;
 const POLICY_MAX_CHARS = 64;
 const QUERY_MAX_CHARS = 254;
 
 export class MemoryOperatorAdmin implements OperatorAdminApi {
   readonly #world: World;
   readonly #userId: string;
+  readonly #opencodeApprovals = new Map<string, OpencodeApprovalRecord>();
 
   constructor(world: World, userId: string) {
     this.#world = world;
@@ -77,28 +89,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   #requireStepUp(): User {
-    const user = this.#world.users.get(this.#userId);
-    if (!user || isGone(user)) fail(401, 'no session');
-    if (user.processingSuspendedAt !== undefined) {
-      throw new BackendError(403, {
-        reason: 'processing_suspended',
-        detail: 'processing is suspended for this account',
-      });
-    }
-    if (user.isAdmin !== true) {
-      throw new BackendError(403, {
-        reason: 'admin_required',
-        detail: 'only an administrator of the instance may do this',
-      });
-    }
-    const confirmedAt = this.#world.passwordConfirmedAt.get(this.#userId);
-    if (confirmedAt === undefined || this.#world.now() - confirmedAt > STEP_UP_WINDOW_MS) {
-      throw new BackendError(403, {
-        reason: 'password_confirmation_required',
-        detail: 'recent password confirmation is required for operator endpoints',
-      });
-    }
-    return user;
+    return requireOperatorStepUp(this.#world, this.#userId);
   }
 
   #recordAudit(
@@ -107,29 +98,6 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     options: MemoryAuditOptions = {},
   ): OperatorAuditEntry {
     return recordMemoryAudit(this.#world, this.#userId, action, reason, options);
-  }
-
-  #summaryOf(user: User): OperatorUserSummary {
-    return {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      displayName: user.displayName,
-      isAdmin: user.isAdmin === true,
-      emailVerifiedAt: this.#world.userEmailVerifiedAt.get(user.id) ?? null,
-      createdAt: user.createdAt,
-      deletedAt: user.deletedAt ?? null,
-      deleteAfter: this.#world.userDeleteAfter.get(user.id) ?? null,
-      processingSuspendedAt: user.processingSuspendedAt ?? null,
-      processingSuspendedReason: this.#world.userSuspensionReason.get(user.id) ?? null,
-      termsVersion: user.termsVersion ?? null,
-      privacyVersion: user.privacyVersion ?? null,
-      sharedOrganizations: sharedOrgsOf(this.#world, user.id).map((org) => ({
-        orgId: org.id,
-        name: org.name,
-        role: org.role,
-      })),
-    };
   }
 
   async overview(): Promise<OperatorOverview> {
@@ -169,7 +137,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
             user.displayName.toLowerCase().includes(needle)),
       )
       .slice(0, 50)
-      .map((user) => this.#summaryOf(user));
+      .map((user) => userSummaryOf(this.#world, user));
     this.#recordAudit('search_users', validReason, { detail: { resultCount: matches.length } });
     return Promise.resolve({ users: copy(matches) });
   }
@@ -320,6 +288,44 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     const detail = { tier: set.tier, alphaEarlyAdopter: set.alphaEarlyAdopter };
     this.#recordAudit('grant_entitlements', reason, { targetOrgId: org.id, detail });
     return Promise.resolve(set);
+  }
+
+  async orgOpencodeApproval(orgId: string): Promise<OperatorOpencodeApproval> {
+    this.#requireStepUp();
+    return Promise.resolve(
+      opencodeApprovalOf(this.#opencodeApprovals, sharedOrgOf(this.#world, orgId)),
+    );
+  }
+
+  async setOrgOpencodeApproval(
+    orgId: string,
+    request: OperatorOpencodeApprovalRequest,
+  ): Promise<OperatorOpencodeApproval> {
+    this.#requireStepUp();
+    const org = sharedOrgOf(this.#world, orgId);
+    const set = setOpencodeApproval(
+      this.#opencodeApprovals,
+      this.#world,
+      org,
+      this.#userId,
+      request,
+    );
+    this.#recordAudit('set_opencode_approval', set.reason, {
+      targetOrgId: org.id,
+      detail: set.detail,
+    });
+    return Promise.resolve(set.view);
+  }
+
+  async withdrawOrgOpencodeApproval(
+    orgId: string,
+    reason: string,
+  ): Promise<OperatorOpencodeApproval> {
+    this.#requireStepUp();
+    const org = sharedOrgOf(this.#world, orgId);
+    const withdrawn = withdrawOpencodeApproval(this.#opencodeApprovals, org, reason);
+    this.#recordAudit('withdraw_opencode_approval', withdrawn.reason, { targetOrgId: org.id });
+    return Promise.resolve(withdrawn.view);
   }
 
   async orgSecretModules(orgId: string): Promise<OperatorSecretModules> {
@@ -473,9 +479,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
     this.#requireStepUp();
     const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
-    const idx = this.#world.feedbackSubmissions.findIndex((e) => e.id === feedbackId);
-    if (idx < 0) fail(404, 'no such feedback');
-    this.#world.feedbackSubmissions.splice(idx, 1);
+    if (!deleteMemoryFeedback(this.#world, feedbackId)) fail(404, 'no such feedback');
     this.#recordAudit('delete_feedback', validReason, { detail: { feedbackId } });
     return Promise.resolve();
   }

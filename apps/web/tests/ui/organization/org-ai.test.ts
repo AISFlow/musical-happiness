@@ -22,6 +22,7 @@ afterEach(cleanup);
 const NONE: OrgAiSettings = {
   enabled: false,
   provider: 'anthropic',
+  opencodeAllowed: false,
   model: '',
   defaultModel: 'claude-opus-5-5',
   hasOrgApiKey: false,
@@ -213,6 +214,66 @@ describe('the AI assistant of the organization', () => {
       provider: 'anthropic',
       apiKey: KEY,
       model: 'claude-sonnet-5-5',
+    });
+  });
+
+  it('offers OpenCode only when allowed, shows plan/service-account/members copy, and reports model_not_allowed', async () => {
+    const allowed: OrgAiSettings = { ...NONE, opencodeAllowed: true };
+    const { saved, tried } = mount(
+      allowed,
+      (change) =>
+        Promise.resolve({
+          ...allowed,
+          enabled: change.enabled,
+          provider: change.provider,
+          ...(change.opencodePlan ? { opencodePlan: change.opencodePlan } : {}),
+          model: change.model,
+          hasOrgApiKey: true,
+          keyHint: '…wxyz',
+          effectiveSource: 'org',
+        }),
+      () =>
+        Promise.resolve({
+          outcome: 'model_not_allowed',
+          source: 'org',
+          model: 'free-model',
+        }),
+    );
+    const select = await screen.findByTestId<HTMLSelectElement>('org-ai-provider');
+    expect([...select.options].map((o) => o.value)).toContain('opencode');
+
+    await fireEvent.change(select, { target: { value: 'opencode' } });
+    expect(screen.getByTestId('org-ai-opencode-members-note')).toHaveTextContent(/own members/);
+    expect(screen.getByTestId('org-ai-opencode-key-note')).toHaveTextContent(/service account key/);
+
+    await fireEvent.change(screen.getByTestId('org-ai-opencode-plan'), {
+      target: { value: 'go' },
+    });
+    await fireEvent.input(screen.getByTestId('org-ai-model'), {
+      target: { value: 'free-model' },
+    });
+    await fireEvent.input(screen.getByTestId('org-ai-key'), { target: { value: KEY } });
+
+    await fireEvent.click(screen.getByTestId('org-ai-test'));
+    expect(await screen.findByTestId('org-ai-problem')).toHaveTextContent(
+      /cannot be used from here/,
+    );
+    expect(tried).toHaveBeenLastCalledWith({
+      provider: 'opencode',
+      opencodePlan: 'go',
+      apiKey: KEY,
+      model: 'free-model',
+    });
+
+    await fireEvent.click(screen.getByTestId('org-ai-save'));
+    await waitFor(() => {
+      expect(saved).toHaveBeenCalledWith({
+        enabled: false,
+        provider: 'opencode',
+        opencodePlan: 'go',
+        model: 'free-model',
+        apiKey: KEY,
+      });
     });
   });
 });
