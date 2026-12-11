@@ -369,6 +369,42 @@ describe("fvoci Zotero plugin", () => {
     await assert.rejects(() => syncMod.syncLibrary(mock.env), /token revoked/);
     assert.equal(mock.errors.length, 2, "every failure is logged");
     assert.equal(mock.alerts.length, 1, "repeated identical failure alerts member once");
+    assert.equal(mock.alerts[0].msg, l10nMod.formatMessageSync(mock.env, "fvoci-error-token"));
+  });
+
+  it("alerts a refusal in the reader's words and logs the server's detail", async () => {
+    syncMod.resetErrorNoticeState();
+    const detail = "too many large request bodies are being read at once; retry later";
+    const mock = createMockEnv({
+      fetchImpl: async () => new Response(JSON.stringify({ detail }), { status: 400 }),
+    });
+    await credentialsMod.saveConnection(mock.env, {
+      serverUrl: "https://fvoci.example.com",
+      token: "fvoci_dav_refused_token",
+    });
+
+    await assert.rejects(() => syncMod.syncLibrary(mock.env), (error) => error.message === detail);
+    assert.equal(mock.errors[0].message, detail, "the log keeps what the server said");
+    assert.equal(mock.alerts.length, 1);
+    assert.equal(mock.alerts[0].msg, "That did not work with fvoci.");
+    assert.ok(!mock.alerts[0].msg.includes(detail));
+  });
+
+  it("alerts each different failure once, though the reader's words for them are the same", () => {
+    syncMod.resetErrorNoticeState();
+    const mock = createMockEnv({ fetchImpl: async () => new Response(null, { status: 204 }) });
+    const sharing = l10nMod.formatMessageSync(mock.env, "fvoci-error-sharing-title");
+    const citation = l10nMod.formatMessageSync(mock.env, "fvoci-error-citation-title");
+    const refused = (detail) => new apiMod.FvociApiError(detail, { status: 400 });
+    assert.equal(syncMod.reportSyncErrorOnce(mock.env, refused("not visible"), sharing), true);
+    assert.equal(syncMod.reportSyncErrorOnce(mock.env, refused("not visible"), sharing), false);
+    assert.equal(syncMod.reportSyncErrorOnce(mock.env, refused("no such card"), citation), true);
+    assert.equal(syncMod.reportSyncErrorOnce(mock.env, refused("card is locked"), citation), true);
+    assert.deepEqual(
+      mock.alerts.map((alert) => alert.title),
+      [sharing, citation, citation],
+    );
+    assert.ok(mock.alerts.every((alert) => alert.msg === "That did not work with fvoci."));
   });
 
   it("toggles collection sharing via collectionTreeRows and cites via card search picker", async () => {

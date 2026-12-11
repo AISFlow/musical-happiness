@@ -217,8 +217,11 @@ export interface PersonalDataPackage {
 export interface PersonalPrivacy {
   /** Exports the caller's PIPA Article 35 personal data package (`GET /users/me/personal-data`). */
   personalData(): Promise<PersonalDataPackage>;
-  /** Streams the caller's PIPA Article 35 portable ZIP archive (`GET /users/me/personal-data/export`). */
-  exportPersonalArchive?(): Promise<Blob>;
+  /**
+   * Streams the caller's PIPA Article 35 portable ZIP archive (`GET /users/me/personal-data/export`),
+   * or its part of the workspace `workspaceId` alone.
+   */
+  exportPersonalArchive?(workspaceId?: string): Promise<Blob>;
   /** Records explicit re-consent (`POST /users/me/consent`) and returns the updated `Me`. */
   reconsent(request: ReconsentRequest): Promise<User>;
   /** Active terms/privacy links and version tags (`getClientConfig`). */

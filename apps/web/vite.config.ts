@@ -169,9 +169,10 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
-              // Boot, error, and generic UI strings needed before sign-in or shell mount.
+              // Boot, error, and generic UI strings needed before sign-in or shell mount (the
+              // shell's problem line says the two import lines).
               name: 'i18n-boot',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:app|error|problem|ui|shared|centerpanel)_|boardpage_newversion|people_deleted_user|shell_workspace_unnamed)/i,
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:app|error|problem|ui|shared|centerpanel)_|boardpage_newversion|people_deleted_user|shell_workspace_unnamed|import_problem_(?:server_)?busy\.)/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

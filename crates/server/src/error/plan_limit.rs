@@ -1,6 +1,8 @@
 //! What an organization's plan refuses: `403 plan_limit`, which names the capability for
 //! the organization's own people, and the `429 form_quota` whoever answers its form is
-//! told, which says nothing of its plan.
+//! told, which says nothing of its plan. Also the refusals for want of the server's room
+//! (`uploads_busy`, `large_bodies_busy`, `server_imports_busy`): each a 429 with the
+//! `Retry-After` to send the same request again after, nothing having been done.
 
 use fvoci_model::Capability;
 use fvoci_store::OverPlan;
@@ -63,6 +65,18 @@ impl AppError {
             "too many concurrent large uploads; retry later",
         )
         .with_reason(Reason::UploadsBusy);
+        error.more().retry_after = Some(retry_after_seconds.max(1));
+        error
+    }
+
+    /// A 429 error with `Retry-After` when the server runs as many imports as it may
+    /// (`max_concurrent_imports`): nothing was done, and the upload an import names stays.
+    pub(crate) fn imports_busy(retry_after_seconds: u64) -> Self {
+        let mut error = Self::new(
+            ErrorKind::RateLimited,
+            "the server runs as many imports as it may; try again later",
+        )
+        .with_reason(Reason::ServerImportsBusy);
         error.more().retry_after = Some(retry_after_seconds.max(1));
         error
     }

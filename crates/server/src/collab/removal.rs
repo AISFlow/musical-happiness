@@ -458,20 +458,18 @@ impl Collab {
     }
 
     /// [`Self::write_body`] for many cards: of those that may hold something unwritten
-    /// only, found at once, so a board of cards nobody edits costs one query.
+    /// only, found at once, so a board of cards nobody edits costs one query. Whether
+    /// any did.
     ///
     /// # Errors
     ///
     /// The errors of [`Self::write_body`], and the store's.
-    pub(crate) async fn write_bodies(
-        &self,
-        app: &App,
-        card_ids: &[String],
-    ) -> Result<(), AppError> {
-        for card_id in self.pending_among(app, card_ids).await? {
-            self.write_body(app, &card_id).await?;
+    pub(crate) async fn write_bodies(&self, app: &App, ids: &[String]) -> Result<bool, AppError> {
+        let pending = self.pending_among(app, ids).await?;
+        for card_id in &pending {
+            self.write_body(app, card_id).await?;
         }
-        Ok(())
+        Ok(!pending.is_empty())
     }
 }
 

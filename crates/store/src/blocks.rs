@@ -560,7 +560,7 @@ pub(crate) fn block_type_column(
 
 /// The block of a row read with [`BLOCK_COLUMNS`] or [`LISTED_BLOCK_COLUMNS`]: without
 /// [`Block::edited_at`].
-fn block_from_row(row: &Row) -> Result<Block, StoreError> {
+pub(crate) fn block_from_row(row: &Row) -> Result<Block, StoreError> {
     Ok(Block {
         id: row.id(0)?,
         parent_id: row.id(1)?,
