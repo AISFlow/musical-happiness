@@ -28,12 +28,22 @@
     'hangul-off': m.viewer_hangul_off,
   } as const;
 
-  /** The newest version, saved under the document's name. */
+  /** Whether the last download found the version's bytes unreadable. */
+  let unread = $state(false);
+
+  /** The newest version, saved under the document's name; said so where it cannot be read. */
   async function download(): Promise<void> {
-    const name = doc.name;
+    const { name, source } = doc;
     const current = doc.list?.current;
-    const blob = current && (await doc.source?.bytes(current.version).catch(() => undefined));
-    if (blob) saveBlob(blob, name);
+    if (!current || !source) return;
+    unread = false;
+    try {
+      const blob = await source.bytes(current.version);
+      if (blob) saveBlob(blob, name);
+      else unread = true;
+    } catch {
+      unread = true;
+    }
   }
 </script>
 
@@ -57,6 +67,11 @@
         <DownloadIcon data-icon="inline-start" aria-hidden="true" />
         {m.viewer_download()}
       </Button>
+      {#if unread}
+        <p class="text-muted-foreground" data-testid="studio-download-unread">
+          {m.documentStudio_failed_unreadable()}
+        </p>
+      {/if}
     {:else}
       <Button
         variant="outline"
