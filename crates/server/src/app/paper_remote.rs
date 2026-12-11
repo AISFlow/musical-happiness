@@ -6,6 +6,7 @@
 //! and DNS-pinned [`egress::guarded_client`], and streams any Open-Access PDF directly into
 //! [`StreamingBlobSink`] -> WebDAV -> `library_ingest_jobs`.
 
+mod hooks;
 mod parse;
 
 use std::time::Duration;
@@ -19,6 +20,8 @@ use fvoci_model::paper::{PaperIdentifier, PaperVisibilityKind, deterministic_ite
 use fvoci_model::{Capability, CleanFilename, OrgKind};
 use reqwest::Url;
 
+#[cfg(feature = "test-util")]
+pub(crate) use self::hooks::RemoteTests;
 pub use self::parse::validate_remote_paper_url;
 use self::parse::{
     PaperRemoteConfig, ResolvedRemotePaper, parse_arxiv_atom, parse_crossref_json,
@@ -163,40 +166,6 @@ enum RemotePdfOutcome {
 }
 
 impl App {
-    pub(crate) fn paper_remote_config(&self) -> PaperRemoteConfig {
-        #[cfg(feature = "test-util")]
-        if let Some(ov) = self
-            .inner
-            .paper_remote_override
-            .lock()
-            .expect("paper remote override lock poisoned")
-            .clone()
-        {
-            return PaperRemoteConfig {
-                crossref_base: ov.crossref_base,
-                arxiv_api_base: ov.arxiv_api_base,
-                arxiv_pdf_base: ov.arxiv_pdf_base,
-                allowed_hosts: ov.allowed_hosts,
-                addresses: ov.addresses,
-            };
-        }
-        PaperRemoteConfig::default()
-    }
-
-    /// Overrides the remote DOI/arXiv endpoints in integration tests (`test-util` only).
-    ///
-    /// # Panics
-    ///
-    /// Panics if the override mutex is poisoned.
-    #[cfg(feature = "test-util")]
-    pub fn set_paper_remote_override(&self, ov: Option<PaperRemoteOverride>) {
-        *self
-            .inner
-            .paper_remote_override
-            .lock()
-            .expect("paper remote override lock poisoned") = ov;
-    }
-
     fn paper_http_client(&self, cfg: &PaperRemoteConfig) -> Result<reqwest::Client, AppError> {
         if cfg.addresses == Addresses::PublicOnly {
             return Ok(self.inner.paper_http.clone());
@@ -244,6 +213,8 @@ impl App {
         {
             return Err(AppError::conflict("the paper is in another workspace"));
         }
+        #[cfg(feature = "test-util")]
+        self.paper_ingest_paused(workspace_id).await;
         let item_key = existing.as_ref().map_or(key, |e| e.item_key.clone());
         let pdf_fetch = match meta.oa_pdf_url.as_deref() {
             Some(pdf_url) => match self

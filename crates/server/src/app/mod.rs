@@ -379,7 +379,7 @@ struct Inner {
     paper_http: reqwest::Client,
     paper_upkeep: paper_ingest::Upkeep,
     #[cfg(feature = "test-util")]
-    paper_remote_override: std::sync::Mutex<Option<paper_remote::PaperRemoteOverride>>,
+    paper_remote_tests: paper_remote::RemoteTests,
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
 }
