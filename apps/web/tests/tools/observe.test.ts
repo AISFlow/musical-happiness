@@ -1,12 +1,14 @@
 /**
  * The observer of the organizations' live test (`e2e-live/observe.ts`): a body that a
- * navigation to a new document took from the browser before it was read is no failure
- * of the app, and every failure the observer is there for still fails it.
+ * navigation to a new document took from the browser before it was read, or that the
+ * page gave up before it came, is no failure of the app, and every failure the observer
+ * is there for still fails it.
  */
 import { describe, expect, it } from 'vitest';
 
 import {
   observe,
+  type ObservedFetch,
   type ObservedPage,
   type ObservedRequest,
   type ObservedResponse,
@@ -21,18 +23,40 @@ const GONE =
 const NO_DATA =
   'Error: response.text: Protocol error (Network.getResponseBody): No data found for resource with given identifier\n' +
   'Response body is not available for a response that was navigated away from. Read response.body() before triggering any navigation.';
+/** What Playwright tells of a request the page gave up (`AbortController.abort()`). */
+const ABORTED = 'net::ERR_ABORTED';
 const SECRET = 'Sealed first organization';
 
-/** A page whose events the test sends, in the order it chooses. */
-function fakePage(screen = 'Second organization') {
+/** How the server answers when the observer asks it again, as the page, for a body. */
+type Again = { status: number; text: string } | { error: string };
+
+/**
+ * A page whose events the test sends, in the order it chooses, and whose own requests
+ * (`page.request.get`) are answered with `again` and kept in `asked`.
+ */
+function fakePage(
+  screen = 'Second organization',
+  again: Again = { status: 200, text: '{"title":"Second launch draft"}' },
+) {
   const listeners = new Map<string, ((value: never) => void)[]>();
   const mainFrame = {};
+  const asked: string[] = [];
   const page = {
     on(event: string, listener: (value: never) => void) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener]);
     },
     mainFrame: () => mainFrame,
     locator: () => ({ innerText: () => Promise.resolve(screen) }),
+    request: {
+      get(url: string): Promise<ObservedFetch> {
+        asked.push(url);
+        if ('error' in again) return Promise.reject(new Error(again.error));
+        return Promise.resolve({
+          status: () => again.status,
+          text: () => Promise.resolve(again.text),
+        });
+      },
+    },
   } as ObservedPage;
   const emit = (event: string, value?: unknown) => {
     for (const listener of listeners.get(event) ?? []) listener(value as never);
@@ -41,8 +65,10 @@ function fakePage(screen = 'Second organization') {
   const commit = () => {
     const navigation: ObservedRequest = {
       url: () => 'http://localhost:18514/w/ws',
+      method: () => 'GET',
       isNavigationRequest: () => true,
       frame: () => mainFrame,
+      failure: () => null,
     };
     emit('request', navigation);
     emit('framenavigated', mainFrame);
@@ -53,13 +79,24 @@ function fakePage(screen = 'Second organization') {
   };
   return {
     page,
-    /** A request of the API, answered with `body`, or failing to be read with `error`. */
-    request(body: { text: string } | { error: string }): () => void {
+    asked,
+    /**
+     * A request of the API, answered with `body`, or failing to be read with `error`;
+     * with `failed`, the request then fails so (`requestfailed`) once its response is in.
+     */
+    request(
+      body: { text: string } | { error: string; failed?: string },
+      method = 'GET',
+    ): () => void {
       const url = 'http://localhost:18514/api/v1/w/ws/appearances/block/b';
+      const failed = 'failed' in body ? body.failed : undefined;
+      let failure: { errorText: string } | null = null;
       const request: ObservedRequest = {
         url: () => url,
+        method: () => method,
         isNavigationRequest: () => false,
         frame: () => mainFrame,
+        failure: () => failure,
       };
       emit('request', request);
       const response: ObservedResponse = {
@@ -72,6 +109,9 @@ function fakePage(screen = 'Second organization') {
       };
       return () => {
         emit('response', response);
+        if (failed === undefined) return;
+        failure = { errorText: failed };
+        emit('requestfailed', request);
       };
     },
     commit,
@@ -113,7 +153,96 @@ describe('observe', () => {
       answered();
       await observation.screen();
       await expect(observation.assertIsolated([SECRET])).resolves.toBeUndefined();
+      expect(fake.asked).toEqual([]);
     }
+  });
+
+  it('checks again a body the page gave up once its headers were in, in the same document', async () => {
+    // The order of run 48811209516: the card's banner asks for its appearance, the
+    // headers come, `goBack()` closes the card within the document and the banner aborts
+    // the request; Chromium then has no data of it to give. The observer asks for it
+    // again, as the page, and checks what the server sends.
+    for (const error of [NO_DATA, GONE]) {
+      const fake = fakePage();
+      const observation = observe(fake.page);
+      fake.newDocument();
+      fake.request({ text: '{"title":"Second organization"}' })();
+      fake.request({ error, failed: ABORTED })();
+      fake.sameDocument();
+      fake.request({ text: '{"title":"Second launch draft"}' })();
+      await observation.screen();
+      await expect(observation.assertIsolated([SECRET])).resolves.toBeUndefined();
+      expect(fake.asked).toEqual(['http://localhost:18514/api/v1/w/ws/appearances/block/b']);
+    }
+  });
+
+  it('fails on the forbidden value in the body of a given-up request asked again', async () => {
+    const fake = fakePage('Second organization', {
+      status: 200,
+      text: `{"title":"${SECRET}"}`,
+    });
+    const observation = observe(fake.page);
+    fake.newDocument();
+    fake.request({ text: '{}' })();
+    fake.request({ error: NO_DATA, failed: ABORTED })();
+    await expect(observation.assertIsolated([SECRET])).rejects.toThrow(
+      /a body of the API asked again holds "Sealed first organization"/,
+    );
+  });
+
+  it('fails on a given-up request whose second asking does not answer', async () => {
+    for (const again of [
+      { status: 404, text: '{"title":"Not found"}' },
+      { status: 500, text: '' },
+      { error: 'apiRequestContext.get: socket hang up' },
+    ]) {
+      const fake = fakePage('Second organization', again);
+      const observation = observe(fake.page);
+      fake.newDocument();
+      fake.request({ text: '{}' })();
+      fake.request({ error: NO_DATA, failed: ABORTED })();
+      await expect(observation.assertIsolated([SECRET])).rejects.toThrow(
+        /^unreadable response 200 .*\n.*\n\(given up, and asked again: (404|500|Error: apiRequestContext)/,
+      );
+    }
+  });
+
+  it('fails on a given-up request that is not a GET, without sending it again', async () => {
+    const fake = fakePage();
+    const observation = observe(fake.page);
+    fake.newDocument();
+    fake.request({ text: '{}' })();
+    fake.request({ error: NO_DATA, failed: ABORTED }, 'PATCH')();
+    await expect(observation.assertIsolated([SECRET])).rejects.toThrow(
+      /given up, and a PATCH is not sent again/,
+    );
+    expect(fake.asked).toEqual([]);
+  });
+
+  it('fails on a body lost by a request that failed but was not given up', async () => {
+    for (const failed of ['net::ERR_INCOMPLETE_CHUNKED_ENCODING', 'net::ERR_CONNECTION_RESET']) {
+      const fake = fakePage();
+      const observation = observe(fake.page);
+      fake.newDocument();
+      fake.request({ text: '{}' })();
+      fake.request({ error: NO_DATA, failed })();
+      await expect(observation.assertIsolated([SECRET])).rejects.toThrow(/unreadable response 200/);
+      expect(fake.asked).toEqual([]);
+    }
+  });
+
+  it('fails on another error of the read of a body the page gave up', async () => {
+    const fake = fakePage();
+    const observation = observe(fake.page);
+    fake.newDocument();
+    fake.request({ text: '{}' })();
+    fake.request({
+      error:
+        'Error: response.text: Protocol error (Network.getResponseBody): Target page, context or browser has been closed',
+      failed: ABORTED,
+    })();
+    await expect(observation.assertIsolated([SECRET])).rejects.toThrow(/has been closed/);
+    expect(fake.asked).toEqual([]);
   });
 
   it('fails on a body the browser lost with no new document after its request', async () => {
@@ -204,6 +333,7 @@ describe('observe', () => {
     const answered = fake.request({ error: GONE });
     fake.newDocument();
     answered();
+    fake.request({ error: NO_DATA, failed: ABORTED })();
     await expect(observation.assertIsolated([SECRET])).rejects.toThrow(/no body of the API/);
   });
 
