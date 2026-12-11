@@ -11,6 +11,9 @@
 //!
 //! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use fvoci_model::dav::library_item::{
     LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
@@ -442,10 +445,16 @@ async fn an_answer_says_it_was_cut_where_more_matched_than_were_ranked() {
 }
 
 /// A plan that changes while a file is read: the worker may have asked the old plan, and
-/// the skip it writes after the change finds the job queued again, not its own.
+/// the skip it writes after the change finds the job queued again, not its own. The
+/// store's clock is the test's: the job queued again is due when the test says, not
+/// when the wall clock has come to.
 #[tokio::test]
 async fn a_file_read_while_the_plan_changes_is_read_again() {
     let test = common::setup().await;
+    let clock = Arc::new(AtomicI64::new(test.now_millis()));
+    let hands = Arc::clone(&clock);
+    test.clock()
+        .set_source(move || hands.load(Ordering::SeqCst));
     let alice = common::user(&test, "alice_regrant").await;
     let root = test.ensure_personal_root(&alice).await.expect("a root");
     upload_dav_file(&test, &root.id, "regrant.pdf", &alice, 94).await;
@@ -455,6 +464,8 @@ async fn a_file_read_while_the_plan_changes_is_read_again() {
         .await
         .expect("claimed");
     assert_eq!(running.len(), 1);
+    // The plan changes between the first claim and the next.
+    clock.store(now + 15, Ordering::SeqCst);
     let queued = test.requeue_plan_limited_ingest_jobs().await;
     assert_eq!(queued.expect("queued again"), 1);
     let late = test
