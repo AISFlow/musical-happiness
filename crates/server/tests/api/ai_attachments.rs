@@ -595,6 +595,7 @@ async fn diary_body_and_diary_attachments_are_zero_percent_sent_to_external_ai()
                 enabled: true,
                 model: String::new(),
                 api_key: ApiKeyChange::Keep,
+                ..OrgAiChange::default()
             },
             &actor_id,
         )
@@ -877,6 +878,7 @@ async fn personal_space_course_unit_quiz_with_hwpx_is_refused_as_ai_disabled() {
                 enabled: true,
                 model: String::new(),
                 api_key: ApiKeyChange::Keep,
+                ..OrgAiChange::default()
             },
             &actor_id,
         )

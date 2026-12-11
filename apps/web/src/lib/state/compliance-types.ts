@@ -6,6 +6,7 @@ import type { LegalPolicy } from '../logic/legal-links.ts';
 import type { PersonName } from '../logic/person-names.ts';
 
 import type { ApiTokenScope } from './api-tokens.ts';
+import type { OperatorOpencodeApproval, OperatorOpencodeApprovalRequest } from './assistant.ts';
 import type {
   EntitlementGrantRequest,
   OperatorOrgEntitlements,
@@ -424,6 +425,15 @@ export interface OperatorAdminApi {
     orgId: string,
     request: EntitlementGrantRequest,
   ): Promise<OperatorOrgEntitlements>;
+  /** OpenCode written approval state of a shared organization; 404 for personal/system. */
+  orgOpencodeApproval?(orgId: string): Promise<OperatorOpencodeApproval>;
+  /** Records or updates an organization's written OpenCode approval with an audited reason. */
+  setOrgOpencodeApproval?(
+    orgId: string,
+    request: OperatorOpencodeApprovalRequest,
+  ): Promise<OperatorOpencodeApproval>;
+  /** Withdraws an organization's written OpenCode approval, turning OpenCode off atomically. */
+  withdrawOrgOpencodeApproval?(orgId: string, reason: string): Promise<OperatorOpencodeApproval>;
   /** The secret modules of a shared organization; 404 for an account's own space. */
   orgSecretModules(orgId: string): Promise<OperatorSecretModules>;
   /** Turns a secret module of a shared organization on or off, recorded with the reason. */

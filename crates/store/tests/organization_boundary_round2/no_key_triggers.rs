@@ -53,10 +53,17 @@ pub(super) const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("mail_outbox", "mail_outbox_outcome_is_kept"),
     // No key: statutory 2-year immutability + one-time inspection of operator audit rows.
     ("operator_audit_log", "operator_audit_log_is_kept"),
+    // No key says an organization is the instance org or holds an active OpenCode approval.
+    ("org_ai_settings", "org_ai_settings_opencode_guard"),
     ("organization_members", "organization_members_of_a_space"),
     // No key says a row stays what it was: an organization keeps its kind and
     // the account whose space it is.
     ("organizations", "organizations_keep_their_kind"),
+    // No key says which organization the instance pinned as its own: the first shared one.
+    (
+        "organizations",
+        "organizations_pin_the_instance_organization",
+    ),
     // No key says a secret module is the operator's alone to turn on or off.
     (
         "organizations",
@@ -69,6 +76,11 @@ pub(super) const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key: a plan written marks its own organization's embeddings to be resolved
     // again (`org_id = NEW.org_id`), and nothing of another's.
     ("org_entitlements", "org_entitlements_resolve_embeddings"),
+    // No key says an OpenCode approval is written by the operator alone.
+    (
+        "org_opencode_approvals",
+        "org_opencode_approvals_operator_only",
+    ),
     // No key says a domain claim belongs to a shared organization.
     (
         "org_verified_domains",

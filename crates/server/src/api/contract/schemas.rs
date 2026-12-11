@@ -224,7 +224,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("IssuedCalendarFeed", Members::All),
     ("OrgMember", Members::All),
     ("OrgWorkspace", Members::AllBut(&["deletedAt"])),
-    ("OrgAiSettingsView", Members::All),
     ("WebhookEndpoint", Members::All),
     ("IssuedWebhookEndpoint", Members::All),
     ("WebhookDelivery", Members::All),

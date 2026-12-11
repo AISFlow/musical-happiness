@@ -41,7 +41,7 @@
   import { saveBlob } from '$lib/save.ts';
   import { isBackendError } from '$lib/state/backend.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
-  import type { OrgAiChange } from '$lib/state/assistant.ts';
+  import type { OrgAiChange, OrgAiTestInput } from '$lib/state/assistant.ts';
   import type { OrgEmbeddingsChange } from '$lib/state/org-embeddings.ts';
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
   import { safeOidcAuthorizationUrl, type OidcSettings } from '$lib/state/oidc.ts';
@@ -324,7 +324,7 @@
       <OrgAi
         read={() => admin.aiSettings()}
         save={(change: OrgAiChange) => guarded(() => admin.saveAiSettings(change))}
-        test={(apiKey?: string, model?: string) => admin.testAi(apiKey, model)}
+        test={(input?: OrgAiTestInput) => admin.testAi(input)}
       />
     {/key}
 

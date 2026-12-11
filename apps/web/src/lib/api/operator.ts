@@ -4,6 +4,10 @@
  * an instance administrator enters `/admin`.
  */
 import type {
+  OperatorOpencodeApproval,
+  OperatorOpencodeApprovalRequest,
+} from '../state/assistant.ts';
+import type {
   AdminPrivilegePage,
   FeedbackPage,
   MailSuppression,
@@ -125,6 +129,34 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       '/api/v1/operator/orgs/{orgId}/entitlements',
       { orgId },
       { method: 'PUT', json },
+    );
+  }
+
+  orgOpencodeApproval(orgId: string): Promise<OperatorOpencodeApproval> {
+    return this.#http.request<Schemas['OperatorOpencodeApproval']>(
+      '/api/v1/operator/orgs/{orgId}/opencode-approval',
+      { orgId },
+    );
+  }
+
+  setOrgOpencodeApproval(
+    orgId: string,
+    request: OperatorOpencodeApprovalRequest,
+  ): Promise<OperatorOpencodeApproval> {
+    const json: Schemas['OperatorOpencodeApprovalRequest'] = request;
+    return this.#http.request<Schemas['OperatorOpencodeApproval']>(
+      '/api/v1/operator/orgs/{orgId}/opencode-approval',
+      { orgId },
+      { method: 'PUT', json },
+    );
+  }
+
+  withdrawOrgOpencodeApproval(orgId: string, reason: string): Promise<OperatorOpencodeApproval> {
+    const json: Schemas['OperatorReasonRequest'] = { reason };
+    return this.#http.request<Schemas['OperatorOpencodeApproval']>(
+      '/api/v1/operator/orgs/{orgId}/opencode-approval',
+      { orgId },
+      { method: 'DELETE', json },
     );
   }
 

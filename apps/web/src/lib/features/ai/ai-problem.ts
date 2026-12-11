@@ -14,6 +14,9 @@ export function assistProblem(error: unknown): string {
     ai_unavailable: m.ai_refused_unavailable,
     ai_refused: m.ai_refused_refused,
     ai_rate_limited: m.ai_refused_rate_limited,
+    ai_provider_not_allowed: m.ai_refused_provider_not_allowed,
+    ai_member_required: m.ai_refused_member_required,
+    ai_model_not_allowed: m.ai_refused_model_not_allowed,
     // Only the workspace assistant reads like a search: what it read was cut off.
     search_unavailable: m.ai_qa_search_too_large,
   };

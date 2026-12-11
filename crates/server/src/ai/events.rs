@@ -4,12 +4,7 @@
 
 use serde_json::Value;
 
-/// The most bytes of one event held while it is incomplete: an event of the stream is
-/// a few hundred bytes.
-const MOST_PENDING: usize = 1024 * 1024;
-
-/// The longest name of an error's type that is kept: Anthropic's are a few words.
-const MOST_ERROR_KIND: usize = 64;
+use super::sse::{FrameSplitter, Malformed, error_kind};
 
 /// An event of the stream, as the assistant reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,19 +39,10 @@ pub(crate) enum StreamEvent {
     Failed(String),
 }
 
-/// The stream's bytes were not events: too long, not text, or not JSON.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the stream of the provider is malformed")]
-pub(crate) struct Malformed;
-
-/// Splits the bytes of a stream into its events. A chunk may end inside an event, or
-/// inside a character: what is not a whole event yet is held for the next one.
+/// Splits the bytes of an Anthropic stream into its events.
 #[derive(Debug, Default)]
 pub(crate) struct Splitter {
-    pending: Vec<u8>,
-    /// The byte before was a CR, already pushed as an LF: one immediately following LF
-    /// is the second half of a CR LF and is skipped.
-    after_cr: bool,
+    frames: FrameSplitter,
 }
 
 impl Splitter {
@@ -64,80 +50,19 @@ impl Splitter {
     ///
     /// # Errors
     ///
-    /// Returns [`Malformed`] if an event is longer than [`MOST_PENDING`], is not UTF-8,
+    /// Returns [`Malformed`] if an event is longer than `MOST_PENDING`, is not UTF-8,
     /// or carries data that is not JSON.
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<StreamEvent>, Malformed> {
-        // A line ends in CR LF, LF, or, as the spec says, a CR alone: each ends one line,
-        // so a CR becomes an LF at once and one immediately following LF is skipped, even
-        // across a chunk boundary.
-        for &byte in chunk {
-            if std::mem::take(&mut self.after_cr) && byte == b'\n' {
-                continue;
+        let payloads = self.frames.push(chunk)?;
+        let mut events = Vec::with_capacity(payloads.len());
+        for data in payloads {
+            let value: Value = serde_json::from_str(&data).map_err(|_| Malformed)?;
+            if let Some(event) = read(&value) {
+                events.push(event);
             }
-            if byte == b'\r' {
-                self.after_cr = true;
-                self.pending.push(b'\n');
-            } else {
-                self.pending.push(byte);
-            }
-        }
-        let mut events = Vec::new();
-        let (consumed, parsed) = extract_frames(&self.pending, &mut events);
-        if consumed > 0 {
-            self.pending.drain(..consumed);
-        }
-        parsed?;
-        if self.pending.len() > MOST_PENDING {
-            return Err(Malformed);
         }
         Ok(events)
     }
-}
-
-/// Parses every complete frame in `pending`, returning how many bytes were consumed and
-/// any malformed-frame error encountered.
-fn extract_frames(pending: &[u8], events: &mut Vec<StreamEvent>) -> (usize, Result<(), Malformed>) {
-    let mut consumed = 0;
-    while let Some(end) = pending[consumed..]
-        .windows(2)
-        .position(|pair| pair == b"\n\n")
-    {
-        // A frame whole in the buffer is held to the limit of one still coming, so
-        // that a chunk of many small frames passes while one huge frame does not.
-        if end > MOST_PENDING {
-            return (consumed, Err(Malformed));
-        }
-        let frame = &pending[consumed..consumed + end];
-        consumed += end + 2;
-        let Ok(text) = std::str::from_utf8(frame) else {
-            return (consumed, Err(Malformed));
-        };
-        match event_of(text) {
-            Ok(Some(event)) => events.push(event),
-            Ok(None) => {}
-            Err(error) => return (consumed, Err(error)),
-        }
-    }
-    (consumed, Ok(()))
-}
-
-/// The event of one block of `field: value` lines; `None` for one the assistant does
-/// not need (the start and end of a content block, thinking, a comment).
-fn event_of(block: &str) -> Result<Option<StreamEvent>, Malformed> {
-    let mut data = String::new();
-    for line in block.lines() {
-        if let Some(value) = line.strip_prefix("data:") {
-            if !data.is_empty() {
-                data.push('\n');
-            }
-            data.push_str(value.strip_prefix(' ').unwrap_or(value));
-        }
-    }
-    if data.is_empty() {
-        return Ok(None);
-    }
-    let value: Value = serde_json::from_str(&data).map_err(|_| Malformed)?;
-    Ok(read(&value))
 }
 
 /// What an event's data says, by its `type`.
@@ -168,19 +93,9 @@ fn read(value: &Value) -> Option<StreamEvent> {
     }
 }
 
-/// The type of an error, if it is a name: never more of the provider's text.
-pub(crate) fn error_kind(kind: Option<&str>) -> String {
-    kind.filter(|kind| {
-        !kind.is_empty()
-            && kind.len() <= MOST_ERROR_KIND
-            && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
-    .unwrap_or("unknown")
-    .to_owned()
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::sse::MOST_PENDING;
     use super::*;
 
     const STREAM: &str = concat!(
@@ -222,24 +137,26 @@ mod tests {
 
     #[test]
     fn a_lone_cr_ends_a_line_and_a_cr_lf_split_across_chunks_ends_one() {
-        // A CR alone ends a line at once, as the spec says, so a CR-only frame completes
-        // without waiting for a following byte.
         let mut splitter = Splitter::default();
         assert_eq!(
             splitter.push(b"event: ping\rdata: {\"type\":\"ping\"}\r\r"),
             Ok(vec![StreamEvent::Ping])
         );
-        // A CR LF whose two halves come in two chunks is one line ending, not two.
         let mut splitter = Splitter::default();
         assert_eq!(splitter.push(b"event: ping\r"), Ok(Vec::new()));
-        assert!(splitter.after_cr, "an immediately following LF is skipped");
+        assert!(
+            splitter.frames.after_cr(),
+            "an immediately following LF is skipped"
+        );
         assert_eq!(
-            splitter.pending, b"event: ping\n",
+            splitter.frames.pending(),
+            b"event: ping\n",
             "the CR ends the line at once"
         );
         assert_eq!(splitter.push(b"\n"), Ok(Vec::new()));
         assert_eq!(
-            splitter.pending, b"event: ping\n",
+            splitter.frames.pending(),
+            b"event: ping\n",
             "one line ending, not two"
         );
         assert_eq!(
@@ -257,9 +174,8 @@ mod tests {
         );
         let mut splitter = Splitter::default();
         assert_eq!(splitter.push(cr_stream.as_bytes()), Ok(expected()));
-        assert_eq!(splitter.pending, b"", "no trailing bytes left");
+        assert_eq!(splitter.frames.pending(), b"", "no trailing bytes left");
 
-        // Byte-by-byte delivery emits `Stopped` on the final CR with no further bytes.
         let mut splitter = Splitter::default();
         let mut events = Vec::new();
         for byte in cr_stream.as_bytes() {
@@ -268,8 +184,6 @@ mod tests {
         assert_eq!(events, expected());
         assert_eq!(events.last(), Some(&StreamEvent::Stopped));
 
-        // A split CR LF at the end of a frame still swallows its LF and leaves nothing
-        // buffered.
         let mut splitter = Splitter::default();
         assert_eq!(splitter.push(b"event: message_stop\r"), Ok(Vec::new()));
         assert_eq!(
@@ -278,17 +192,19 @@ mod tests {
         );
         assert_eq!(splitter.push(b"\n\r"), Ok(vec![StreamEvent::Stopped]));
         assert_eq!(splitter.push(b"\n"), Ok(Vec::new()));
-        assert_eq!(splitter.pending, b"", "split CR LF leaves nothing buffered");
+        assert_eq!(
+            splitter.frames.pending(),
+            b"",
+            "split CR LF leaves nothing buffered"
+        );
     }
 
     #[test]
     fn a_frame_is_held_to_the_limit_whole_or_still_coming() {
-        // A frame that came whole in the chunk is refused like one that never ends.
         let mut frame = vec![b'x'; MOST_PENDING + 1];
         frame.extend_from_slice(b"\n\n");
         let mut splitter = Splitter::default();
         assert_eq!(splitter.push(&frame), Err(Malformed));
-        // Many small frames in one chunk are all passed, past the limit together.
         let frame = b"data: {\"type\":\"ping\"}\n\n";
         let count = MOST_PENDING / frame.len() + 2;
         let mut splitter = Splitter::default();

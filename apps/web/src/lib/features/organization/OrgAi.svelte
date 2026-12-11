@@ -1,22 +1,29 @@
 <!--
   The organization's AI assistant, for its administrators: whether its
-  members may use it, the model to ask for, and an API key of its own, which
-  is used before the server operator's. A key is typed to be stored or
-  tried and never shown again: what is shown of a stored one is its last
-  characters (`…abcd`). The section says whose key requests use now, and
-  what is sent where when the assistant is on (a diary never is).
-
-  The settings are read when the section is shown and saved together; what
-  the server has after a save is what is shown. Trying a key asks the
-  provider whether the key typed (or, with none typed, the one requests
-  would use) works with the model.
+  members may use it, the provider (Anthropic, OpenAI, Google Gemini,
+  OpenRouter, an OpenAI-compatible HTTPS endpoint, or OpenCode where the
+  server allows it), the model ID, and an API key of its own, which is used
+  before the server operator's. A key is typed to be stored or tried and
+  never shown again: what is shown of a stored one is its last characters
+  (`…abcd`). The base URL field is shown only for `openai_compatible`; the
+  OpenCode plan selector, Console service account key note, and members-only
+  notice are shown only when OpenCode is allowed and selected.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import {
+    AI_PROVIDERS,
+    OPENCODE_PLANS,
+    type AiProvider,
+    type OpencodePlan,
+    type OrgAiChange,
+    type OrgAiSettings,
+    type OrgAiTest,
+    type OrgAiTestInput,
+  } from '$lib/state/assistant.ts';
   import { isBackendError } from '$lib/state/backend.ts';
-  import type { OrgAiChange, OrgAiSettings, OrgAiTest } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
@@ -24,7 +31,7 @@
   interface Props {
     read: () => Promise<OrgAiSettings>;
     save: (change: OrgAiChange) => Promise<OrgAiSettings>;
-    test: (apiKey?: string, model?: string) => Promise<OrgAiTest>;
+    test: (input?: OrgAiTestInput) => Promise<OrgAiTest>;
   }
 
   let { read, save, test }: Props = $props();
@@ -32,6 +39,9 @@
   const uid = $props.id();
   let settings = $state.raw<OrgAiSettings>();
   let enabled = $state(false);
+  let provider = $state<AiProvider>('anthropic');
+  let baseUrl = $state('');
+  let opencodePlan = $state<OpencodePlan>('pay_as_you_go');
   let model = $state('');
   let apiKey = $state('');
   let clearKey = $state(false);
@@ -39,9 +49,35 @@
   let problem = $state('');
   let notice = $state('');
 
+  const PROVIDER_LABEL: Record<AiProvider, () => string> = {
+    anthropic: m.org_ai_provider_anthropic,
+    openai: m.org_ai_provider_openai,
+    gemini: m.org_ai_provider_gemini,
+    openrouter: m.org_ai_provider_openrouter,
+    openai_compatible: m.org_ai_provider_openai_compatible,
+    opencode: m.org_ai_provider_opencode,
+  };
+
+  const OPENCODE_PLAN_LABEL: Record<OpencodePlan, () => string> = {
+    pay_as_you_go: m.org_ai_opencode_plan_payg,
+    go: m.org_ai_opencode_plan_go,
+  };
+
+  const MODEL_EXAMPLE: Record<AiProvider, string> = {
+    anthropic: 'claude-opus-5-5',
+    openai: 'gpt-4o',
+    gemini: 'gemini-2.5-flash',
+    openrouter: 'openai/gpt-4o',
+    openai_compatible: 'gpt-4o',
+    opencode: 'claude-sonnet-4-5',
+  };
+
   function accept(value: OrgAiSettings): void {
     settings = value;
     enabled = value.enabled;
+    provider = value.provider;
+    baseUrl = value.baseUrl ?? '';
+    opencodePlan = value.opencodePlan ?? 'pay_as_you_go';
     model = value.model;
     apiKey = '';
     clearKey = false;
@@ -51,7 +87,15 @@
     if (!isBackendError(error)) return m.org_ai_failed();
     if (error.reason === 'secret_key_required') return m.org_ai_refused_secret_key();
     if (error.reason === 'ai_key_unreadable') return m.org_ai_refused_unreadable();
-    if (error.status === 400) return m.org_ai_refused_invalid();
+    if (error.reason === 'ai_url_refused') return m.org_ai_refused_url();
+    if (error.reason === 'ai_provider_not_allowed') return m.org_ai_refused_provider_not_allowed();
+    if (error.status === 400) {
+      if (error.refusalAt('/baseUrl')) return m.org_ai_refused_url();
+      if (error.refusalAt('/model')) return m.org_ai_refused_model();
+      if (error.refusalAt('/apiKey')?.reason === 'required')
+        return m.org_ai_refused_key_destination();
+      return m.org_ai_refused_invalid();
+    }
     if (error.status === 404) return m.org_missing();
     return m.org_ai_failed();
   }
@@ -86,10 +130,14 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     const key = apiKey.trim();
+    const trimmedUrl = baseUrl.trim();
     void run(async () => {
       accept(
         await save({
           enabled,
+          provider,
+          ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
+          ...(provider === 'opencode' ? { opencodePlan } : {}),
           model: model.trim(),
           ...(key ? { apiKey: key } : {}),
           ...(clearKey && !key ? { clearApiKey: true } : {}),
@@ -107,6 +155,8 @@
         return m.org_ai_test_key_rejected();
       case 'model_not_found':
         return m.org_ai_test_model_not_found({ model: result.model });
+      case 'model_not_allowed':
+        return m.org_ai_test_model_not_allowed({ model: result.model });
       case 'rate_limited':
         return m.org_ai_test_rate_limited();
       case 'unreachable':
@@ -117,13 +167,68 @@
   }
 
   function tryKey(): void {
+    if (!settings) return;
     const key = apiKey.trim();
+    const trimmedUrl = baseUrl.trim();
+    const trimmedModel = model.trim();
+    const sameRouting =
+      provider === settings.provider &&
+      (provider !== 'openai_compatible' || trimmedUrl === (settings.baseUrl ?? '')) &&
+      (provider !== 'opencode' || opencodePlan === settings.opencodePlan) &&
+      trimmedModel === settings.model &&
+      key === '' &&
+      !clearKey;
+    if (!sameRouting) {
+      if (provider === 'openai_compatible' && !trimmedUrl) {
+        notice = '';
+        problem = m.org_ai_refused_url();
+        return;
+      }
+      if (provider !== 'anthropic' && !trimmedModel) {
+        notice = '';
+        problem = m.org_ai_refused_model();
+        return;
+      }
+    }
     void run(async () => {
-      const result = await test(key || undefined, model.trim() || undefined);
+      const result = await test(
+        sameRouting
+          ? {}
+          : {
+              provider,
+              ...(provider === 'openai_compatible' ? { baseUrl: trimmedUrl } : {}),
+              ...(provider === 'opencode' ? { opencodePlan } : {}),
+              ...(key ? { apiKey: key } : {}),
+              ...(trimmedModel ? { model: trimmedModel } : {}),
+            },
+      );
       if (result.outcome === 'ok') notice = tested(result);
       else problem = tested(result);
     });
   }
+
+  const availableProviders = $derived(
+    settings?.opencodeAllowed ? AI_PROVIDERS : AI_PROVIDERS.filter((each) => each !== 'opencode'),
+  );
+
+  const needsBaseUrl = $derived(provider === 'openai_compatible');
+  const isOpencode = $derived(provider === 'opencode');
+
+  const anthropicDefaultModel = $derived(
+    settings &&
+      (settings.operatorProvider === 'anthropic' ||
+        (settings.provider === 'anthropic' && settings.effectiveSource !== 'operator'))
+      ? settings.defaultModel
+      : '',
+  );
+
+  const modelPlaceholder = $derived(
+    provider === 'anthropic'
+      ? anthropicDefaultModel
+        ? m.org_ai_model_placeholder({ model: anthropicDefaultModel })
+        : m.org_ai_model_default_placeholder()
+      : m.org_ai_model_required_placeholder({ example: MODEL_EXAMPLE[provider] }),
+  );
 
   const source = $derived(
     settings &&
@@ -145,6 +250,57 @@
         <Switch bind:checked={enabled} disabled={busy} data-testid="org-ai-enabled" />
       </label>
       <div class="grid gap-1">
+        <label for="{uid}-provider" class="text-sm">{m.org_ai_provider()}</label>
+        <select
+          id="{uid}-provider"
+          bind:value={provider}
+          disabled={busy}
+          class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
+          data-testid="org-ai-provider"
+        >
+          {#each availableProviders as each (each)}
+            <option value={each}>{PROVIDER_LABEL[each]()}</option>
+          {/each}
+        </select>
+      </div>
+      {#if needsBaseUrl}
+        <div class="grid gap-1">
+          <label for="{uid}-base-url" class="text-sm">{m.org_ai_base_url()}</label>
+          <p class="text-xs text-muted-foreground">{m.org_ai_base_url_hint()}</p>
+          <Input
+            id="{uid}-base-url"
+            type="url"
+            bind:value={baseUrl}
+            maxlength={512}
+            autocomplete="off"
+            spellcheck={false}
+            placeholder="https://api.example.com/v1"
+            disabled={busy}
+            class="text-base md:text-sm roomy:h-touch"
+            data-testid="org-ai-base-url"
+          />
+        </div>
+      {/if}
+      {#if isOpencode}
+        <div class="grid gap-1">
+          <label for="{uid}-opencode-plan" class="text-sm">{m.org_ai_opencode_plan()}</label>
+          <select
+            id="{uid}-opencode-plan"
+            bind:value={opencodePlan}
+            disabled={busy}
+            class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
+            data-testid="org-ai-opencode-plan"
+          >
+            {#each OPENCODE_PLANS as plan (plan)}
+              <option value={plan}>{OPENCODE_PLAN_LABEL[plan]()}</option>
+            {/each}
+          </select>
+          <p class="text-xs text-muted-foreground" data-testid="org-ai-opencode-members-note">
+            {m.org_ai_opencode_members_note()}
+          </p>
+        </div>
+      {/if}
+      <div class="grid gap-1">
         <label for="{uid}-model" class="text-sm">{m.org_ai_model()}</label>
         <Input
           id="{uid}-model"
@@ -152,14 +308,21 @@
           maxlength={100}
           autocomplete="off"
           spellcheck={false}
-          placeholder={m.org_ai_model_placeholder({ model: settings.defaultModel })}
+          placeholder={modelPlaceholder}
           disabled={busy}
           class="text-base md:text-sm roomy:h-touch"
           data-testid="org-ai-model"
         />
       </div>
       <div class="grid gap-1">
-        <label for="{uid}-key" class="text-sm">{m.org_ai_key()}</label>
+        <label for="{uid}-key" class="text-sm">
+          {isOpencode ? m.org_ai_opencode_key() : m.org_ai_key()}
+        </label>
+        {#if isOpencode}
+          <p class="text-xs text-muted-foreground" data-testid="org-ai-opencode-key-note">
+            {m.org_ai_opencode_key_note()}
+          </p>
+        {/if}
         <p class="text-xs text-muted-foreground" data-testid="org-ai-key-state">
           {settings.hasOrgApiKey
             ? m.org_ai_key_stored({ hint: settings.keyHint })

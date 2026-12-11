@@ -1390,6 +1390,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/orgs/{orgId}/opencode-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An organization's `OpenCode` written approval state
+         * @description Returns whether the shared organization is allowed to use `OpenCode`: `isInstanceOrg`
+         *     is `true` for the instance's own organization (which needs no approval row), and
+         *     `approval` holds the recorded written approval (reference, approved day, optional expiry,
+         *     recorder, and whether it holds today UTC) for any other live shared organization. System
+         *     and personal organizations return 404.
+         */
+        get: operations["operatorGetOrgOpencodeApproval"];
+        /**
+         * Record or update an organization's `OpenCode` written approval
+         * @description Records a written `OpenCode` approval (`reference`, `approvedOn`, optional `expiresOn`)
+         *     for a live shared organization with an audited `reason` (1–500 characters) recorded in
+         *     `operator_audit_log` whether the call succeeds or fails. System and personal spaces
+         *     return 404; the instance's own organization returns 409 because it needs no approval.
+         */
+        put: operations["operatorSetOrgOpencodeApproval"];
+        post?: never;
+        /**
+         * Withdraw an organization's `OpenCode` written approval
+         * @description Deletes the written approval, turns `OpenCode` off for the organization and removes its
+         *     sealed API key in the same transaction, and records the action in `operator_audit_log`
+         *     with the required `reason` (1–500 characters) whether it succeeds or fails.
+         */
+        delete: operations["operatorWithdrawOrgOpencodeApproval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/orgs/{orgId}/release-sso": {
         parameters: {
             query?: never;
@@ -1855,12 +1892,17 @@ export interface paths {
         /**
          * Set the AI assistant of an organization
          * @description `enabled` turns the assistant on or off for every member; while it is off nothing of
-         *     the organization is sent to the provider. `model` empty asks for the server's
-         *     default. `apiKey` stores a key of the organization's own, sealed with the server's
-         *     key (409 `secret_key_required` without one) and never answered; left out, the stored
-         *     key stays; `clearApiKey` true removes it, and the operator's is used if there is one.
-         *     What changed is written to the organization's audit log (`org_ai_updated`), by name,
-         *     never the key.
+         *     the organization is sent to the provider. `provider` selects `anthropic`, `openai`,
+         *     `gemini`, `openrouter`, `openai_compatible` (which requires a public HTTPS `baseUrl`;
+         *     non-HTTPS, private/loopback, credential-bearing, or disallowed addresses are refused
+         *     with 400 `ai_url_refused`), or `opencode` (with `opencodePlan`: `pay_as_you_go` or
+         *     `go`, allowed only for the instance organization or organizations with an active
+         *     written approval; refused with 403 `ai_provider_not_allowed` otherwise). `model` empty
+         *     asks for the server's default (Anthropic only). `apiKey` stores a key of the
+         *     organization's own, sealed with the server's key (409 `secret_key_required` without
+         *     one) and never answered; left out, the stored key stays; `clearApiKey` true removes
+         *     it, and the operator's default is used if there is one. What changed is written to the
+         *     organization's audit log (`org_ai_updated`), by name, never the key.
          */
         put: operations["putOrgAiSettings"];
         post?: never;
@@ -1881,11 +1923,14 @@ export interface paths {
         put?: never;
         /**
          * Try a key of the AI assistant
-         * @description Asks the provider for the model with a key, which costs no tokens: `apiKey` to try
-         *     one before it is stored, or, left out, the one a request would use now. `model`
-         *     left out tries the organization's. `outcome` says how it went; the key is not in the
-         *     answer. A try counts against the hourly limits of the assistant, as a request of the
-         *     administrator in the organization (429 `ai_rate_limited`).
+         * @description Asks the provider for the model with a key, which costs no tokens for Anthropic:
+         *     `provider`, `baseUrl` (for `openai_compatible`; refused with 400 `ai_url_refused` if
+         *     not a public HTTPS address), `opencodePlan` (for `opencode`; refused with 403
+         *     `ai_provider_not_allowed` when the organization is not allowed to use `OpenCode`),
+         *     `apiKey` to try one before it is stored, or, left out, the one a request would use
+         *     now. `model` left out tries the organization's. `outcome` says how it went; the key is
+         *     not in the answer. A try counts against the hourly limits of the assistant, as a
+         *     request of the administrator in the organization (429 `ai_rate_limited`).
          */
         post: operations["testOrgAi"];
         delete?: never;
@@ -4847,8 +4892,12 @@ export interface paths {
          *     another container, a block that is no card, page, or course unit, and anything of a
          *     diary (including its attachments) are not found (404), and nothing is sent; who may
          *     see a container but not read it is refused (403). Then the organization's settings are
-         *     asked: the assistant turned off is 403 (`ai_disabled`), no key to use 503
-         *     (`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a
+         *     asked: the assistant turned off is 403 (`ai_disabled`), an unapproved or expired
+         *     `opencode` provider is 403 (`ai_provider_not_allowed`), a caller who is not a member
+         *     of the organization is 403 (`ai_member_required`), a model rejected by the provider as
+         *     disallowed from this client (such as `OpenCode` free-tier models) is 403
+         *     (`ai_model_not_allowed`), no key to use 503 (`ai_not_configured`), a key that does not
+         *     open 503 (`ai_key_unreadable`). Then a
          *     block to be rewritten whole (`improve`) whose title and body together run past the
          *     60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):
          *     the title takes its share first, so a long title leaves the body less, and a body that
@@ -14348,6 +14397,11 @@ export interface components {
             /** @description The board, wiki, or course the block is in. */
             containerId: string;
             /**
+             * @description Optional conversation identifier shared across turns of one assistant conversation
+             *     (forwarded as `x-opencode-session: ses_<id>` for `OpenCode`).
+             */
+            conversationId?: string;
+            /**
              * @description Whether the extracted text of files currently attached to the block is sent with
              *     the document. Left out, `true`.
              */
@@ -14379,6 +14433,11 @@ export interface components {
          * @enum {string}
          */
         AiKeySource: "org" | "operator" | "none";
+        /**
+         * @description An AI provider an organization may choose for its assistant.
+         * @enum {string}
+         */
+        AiProvider: "anthropic" | "openai" | "gemini" | "openrouter" | "openai_compatible" | "opencode";
         /** @description Whether a member may use the AI assistant in a workspace. */
         AiStatus: {
             /** @description Whether the organization turned the assistant on and has a key to use. */
@@ -14388,7 +14447,7 @@ export interface components {
          * @description How a try of a key ended.
          * @enum {string}
          */
-        AiTestOutcome: "ok" | "key_rejected" | "model_not_found" | "rate_limited" | "unreachable" | "no_key";
+        AiTestOutcome: "ok" | "key_rejected" | "model_not_found" | "model_not_allowed" | "rate_limited" | "unreachable" | "no_key";
         /** @description How many tokens a request to the model took. */
         AiUsage: {
             /**
@@ -21682,6 +21741,29 @@ export interface components {
              */
             start: number;
         };
+        /** @description A recorded written `OpenCode` approval for one shared organization. */
+        OpencodeApprovalRecord: {
+            /** @description Whether this approval holds on the current UTC calendar day. */
+            active: boolean;
+            /** @description Calendar day the written approval was given (`YYYY-MM-DD`). */
+            approvedOn: string;
+            /** @description Optional last calendar day the approval holds (`YYYY-MM-DD`); omitted when open-ended. */
+            expiresOn?: string;
+            /**
+             * Format: int64
+             * @description When the approval was last recorded, in milliseconds since the Unix epoch.
+             */
+            recordedAt: number;
+            /** @description Operator user ID who last recorded the approval; omitted if that account was erased. */
+            recordedBy?: string;
+            /** @description Short reference identifying `OpenCode`'s written approval (1–200 characters). */
+            reference: string;
+        };
+        /**
+         * @description Which `OpenCode` billing plan endpoint an organization uses.
+         * @enum {string}
+         */
+        OpencodePlan: "pay_as_you_go" | "go";
         /** @description A signed upload as the server opened it. */
         OpenedSignedUpload: {
             /** @description The type the `PUT` of the whole file sends. */
@@ -21778,6 +21860,30 @@ export interface components {
             entries: components["schemas"]["OperatorAuditEntry"][];
             /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
             nextBefore?: string | null;
+        };
+        /** @description Operator view of an organization's `OpenCode` approval state. */
+        OperatorOpencodeApproval: {
+            /** @description `true` when this organization may currently choose and use `OpenCode`. */
+            allowed: boolean;
+            /** @description The recorded written approval, if stored (omitted for the instance organization). */
+            approval?: components["schemas"]["OpencodeApprovalRecord"];
+            /** @description `true` for the instance's own organization, which needs no written approval. */
+            isInstanceOrg: boolean;
+            /** @description Target organization display name. */
+            name: string;
+            /** @description Target organization ID. */
+            orgId: string;
+        };
+        /** @description Request body for recording or updating an organization's `OpenCode` written approval. */
+        OperatorOpencodeApprovalRequest: {
+            /** @description Calendar day the approval was given (`YYYY-MM-DD`). */
+            approvedOn: string;
+            /** @description Optional last calendar day the approval holds (`YYYY-MM-DD`, on or after `approvedOn`). */
+            expiresOn?: string;
+            /** @description Audited operator reason (1–500 characters). */
+            reason: string;
+            /** @description Short reference describing the written approval (1–200 characters). */
+            reference: string;
         };
         /** @description An organization's plan as its operator sees and sets it. */
         OperatorOrgEntitlements: {
@@ -22021,64 +22127,74 @@ export interface components {
         };
         /** @description What an administrator sets of the organization's AI assistant. */
         OrgAiSettingsChange: {
-            /**
-             * @description A new API key of the organization's own, stored sealed. Left out, the stored
-             *     one stays.
-             */
+            /** @description A new API key of the organization's own, stored sealed. Left out, the stored key stays. */
             apiKey?: string;
-            /**
-             * @description `true` removes the organization's key: the operator's is used, if there is one.
-             *     Not together with `apiKey`.
-             */
+            /** @description Base URL for `openai_compatible` (`https://...`); omitted for all other providers. */
+            baseUrl?: string;
+            /** @description `true` removes the organization's key. Not together with `apiKey`. */
             clearApiKey?: boolean;
             /** @description Whether the members may use the assistant. */
             enabled: boolean;
-            /** @description The model to ask for; empty for the server's default. */
+            /** @description The model to ask for; empty for the server's default (Anthropic only). */
             model?: string;
+            /**
+             * @description `OpenCode` plan (`pay_as_you_go` or `go`); required when `provider` is `opencode`,
+             *     omitted for all other providers.
+             */
+            opencodePlan?: components["schemas"]["OpencodePlan"];
+            /** @description The provider to use; defaults to `anthropic`. */
+            provider?: components["schemas"]["AiProvider"];
         };
         /** @description An organization's settings of the AI assistant, as its administrators read them. */
         OrgAiSettingsView: {
-            /** @description The model asked for when `model` is empty: the server's. */
+            /** @description Base URL for `openai_compatible`; omitted for all other providers. */
+            baseUrl?: string;
+            /**
+             * @description The model a request uses when the organization names none: the operator's default
+             *     with the operator's key, Anthropic's default with the organization's own Anthropic
+             *     key, and empty where a model must be named.
+             */
             defaultModel: string;
             /** @description Whose key a request uses now: the organization's before the operator's. */
             effectiveSource: components["schemas"]["AiKeySource"];
-            /**
-             * @description Whether the members may use the assistant. Off until an administrator turns it
-             *     on: nothing of the organization goes to the provider before.
-             */
+            /** @description Whether the members may use the assistant. */
             enabled: boolean;
             /** @description Whether the organization stored an API key of its own. */
             hasOrgApiKey: boolean;
             /** @description What the organization's key is shown by (`…abcd`); empty without one. */
             keyHint: string;
-            /** @description The model the organization asks for; empty for `defaultModel`. */
+            /** @description The model the organization asks for; empty for `defaultModel` (Anthropic). */
             model: string;
-            /**
-             * @description Whether the server's operator gives a key the organization may use without one
-             *     of its own.
-             */
+            /** @description Whether this organization is allowed to select `OpenCode` (instance org or active approval). */
+            opencodeAllowed: boolean;
+            /** @description Active or stored written approval for `OpenCode`, when applicable. */
+            opencodeApproval?: components["schemas"]["OpencodeApprovalRecord"];
+            /** @description `OpenCode` plan (`pay_as_you_go` or `go`); omitted for all other providers. */
+            opencodePlan?: components["schemas"]["OpencodePlan"];
+            /** @description Whether the server's operator gives a key the organization may use without one. */
             operatorKeyAvailable: boolean;
-            /** @description The provider: `anthropic`. */
-            provider: string;
+            /** @description The provider format of the operator's default (`anthropic` or `openai_compatible`). */
+            operatorProvider: components["schemas"]["AiProvider"];
+            /** @description The provider chosen by the organization. */
+            provider: components["schemas"]["AiProvider"];
             /**
              * Format: int64
-             * @description When the settings were last changed, in milliseconds since the Unix epoch; 0 if
-             *     they never were.
+             * @description When the settings were last changed, in milliseconds since the Unix epoch; 0 if never.
              */
             updatedAt: number;
         };
-        /** @description What an administrator tries: a key before it is stored, or what is stored now. */
+        /** @description What an administrator tries: a provider, URL, key and model before storing, or what is stored. */
         OrgAiTestRequest: {
-            /**
-             * @description A key to try in place of the one a request would use now. Left out, that one
-             *     is tried.
-             */
+            /** @description A key to try in place of the one a request would use now. */
             apiKey?: string;
-            /**
-             * @description A model to try in place of the organization's. Left out, the organization's
-             *     (or the server's default) is tried.
-             */
+            /** @description A base URL to try when testing `openai_compatible`. */
+            baseUrl?: string;
+            /** @description A model to try in place of the organization's. */
             model?: string;
+            /** @description An `OpenCode` plan to try when testing `opencode`. */
+            opencodePlan?: components["schemas"]["OpencodePlan"];
+            /** @description A provider to try in place of the organization's stored provider. */
+            provider?: components["schemas"]["AiProvider"];
         };
         /** @description What a try of a key found. The key is not in it. */
         OrgAiTestResult: {
@@ -22086,10 +22202,7 @@ export interface components {
             model: string;
             /** @description How it ended. */
             outcome: components["schemas"]["AiTestOutcome"];
-            /**
-             * @description Whose key was tried; `none` for `AiTestOutcome::NoKey`. A key given to try
-             *     counts as the organization's.
-             */
+            /** @description Whose key was tried; `none` for `AiTestOutcome::NoKey`. */
             source: components["schemas"]["AiKeySource"];
         };
         /** @description Where an organization stands as to its deletion, for its administrators. */
@@ -27654,6 +27767,8 @@ export interface components {
         };
         /** @description Request payload for workspace-wide cited AI Q&A (`POST /w/{workspaceId}/ai/ask`). */
         WorkspaceAiAskRequest: {
+            /** @description Optional conversation identifier shared across turns of one assistant conversation. */
+            conversationId?: string;
             /** @description Optional container kinds restricting retrieval (`board`, `wiki`, `course`; empty means all). */
             includeKinds?: components["schemas"]["WorkspaceAiKind"][];
             /** @description Optional BCP 47 language tag for the answer (`ko`, `en-US`). */
@@ -29671,6 +29786,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorOrgEntitlements"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorGetOrgOpencodeApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's OpenCode approval state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOpencodeApproval"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorSetOrgOpencodeApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorOpencodeApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The recorded OpenCode approval state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOpencodeApproval"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorWithdrawOrgOpencodeApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated OpenCode approval state after withdrawal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOpencodeApproval"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
