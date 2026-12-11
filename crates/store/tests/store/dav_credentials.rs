@@ -21,7 +21,11 @@ pub(crate) async fn seed_dav_token_for_tenancy(
 ) {
     let token_id = new_id();
     let session_digest = format!("seed-dav-session-{token_id}");
-    let session_id = make_session(store, user_id, &session_digest, "", 10).await;
+    let user = store
+        .get_user_by_id(user_id)
+        .await
+        .expect("seeded user exists");
+    let session_id = make_session(store, user_id, &session_digest, &user.password_hash, 10).await;
     let mut hash = [0_u8; 32];
     let bytes = username.as_bytes();
     hash[..bytes.len().min(32)].copy_from_slice(&bytes[..bytes.len().min(32)]);
