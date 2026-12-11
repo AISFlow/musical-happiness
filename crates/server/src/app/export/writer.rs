@@ -307,8 +307,10 @@ impl ArchiveWriter {
     /// before the file is gone.
     pub(crate) async fn discard(mut self) {
         let closing = tokio::spawn(self.left().close());
-        if tokio::time::timeout(STEP_WAIT, closing).await.is_err() {
-            tracing::warn!("a step of a discarded archive outlasted its wait");
+        match tokio::time::timeout(STEP_WAIT, closing).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "the closing of a discarded archive failed"),
+            Err(_) => tracing::warn!("a step of a discarded archive outlasted its wait"),
         }
     }
 
@@ -403,8 +405,9 @@ struct Left {
 
 impl Left {
     /// Waits for the step under way, however long it takes, so that nothing writes to
-    /// the file after; then closes the writer, removes the file and waits for that, and
-    /// lets the slot go.
+    /// the file after; then closes the writer, removes the file and waits for that, a
+    /// removal that fails tried again ([`Doomed::remove_patiently`]), and lets the slot
+    /// go.
     async fn close(mut self) {
         if let Some(step) = self.step.take() {
             match step.await {
@@ -425,7 +428,7 @@ impl Left {
             }
         }
         if let Some(path) = self.path.take() {
-            path.remove().await;
+            path.remove_patiently().await;
         }
         drop(self.slot.take());
     }

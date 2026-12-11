@@ -123,6 +123,7 @@ mod email_verification_registrant;
 mod email_verification_unseen;
 mod embedding_job;
 mod export;
+mod export_slots;
 mod fake_accounting;
 mod fake_anthropic;
 mod fake_embedder;
