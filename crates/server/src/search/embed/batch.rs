@@ -9,11 +9,12 @@
 //! more is sent, and nothing that was answered is kept.
 //!
 //! A call that fails for what was sent is made again for each of its sources alone, so
-//! that one source's text fails no other. A refusal of what was sent (a 400, 413 or 422)
-//! may be of the text (longer than the provider takes) or of the provider (a model it
-//! does not serve): where another source of the turn is answered, those refused alone
-//! are of their text, and counted; where none is, it is the provider's, and the turn
-//! stops, but the first source refused is counted all the same, so that a text the
+//! that one source's text fails no other; a call of one source's chunks alone is not
+//! made again, as it would be the same call. A refusal of what was sent (a 400, 413 or
+//! 422) may be of the text (longer than the provider takes) or of the provider (a model
+//! it does not serve): where another source of the turn is answered, those refused
+//! alone are of their text, and counted; where none is, it is the provider's, and the
+//! turn stops, but the first source refused is counted all the same, so that a text the
 //! provider refuses whatever is sent moves on to the dead letter rather than holding the
 //! queue.
 
@@ -27,13 +28,17 @@ use fvoci_store::embeddings::TakenJob;
 use super::Embedder;
 use super::call::{Blame, Failure, MAX_INPUTS, Target};
 
-/// How long past the turn's time a source begun may go on: a mixed batch in flight at
-/// the deadline (1 call), its possible per-source retries (up to [`MAX_INPUTS`] calls),
-/// and every remaining call of a [`MAX_CHUNKS`]-chunk source started with one chunk in
-/// that batch, each in the target's own time.
+/// The most calls a turn makes from the one in flight at its time on: that call (1), the
+/// calls of each of its sources alone where it fails (up to [`MAX_INPUTS`]), and every
+/// remaining call of a [`MAX_CHUNKS`]-chunk source begun with one chunk in it. Those are
+/// of that source alone, and a call of one source alone is never made again.
+pub(super) const OVERRUN_CALLS: usize =
+    1 + MAX_INPUTS + MAX_CHUNKS.saturating_sub(1).div_ceil(MAX_INPUTS);
+
+/// How long past the turn's time a source begun may go on: [`OVERRUN_CALLS`] calls,
+/// each in the target's own time.
 pub(super) fn overrun(target: &Target<'_>) -> Duration {
-    let remaining = MAX_CHUNKS.saturating_sub(1).div_ceil(MAX_INPUTS);
-    let calls = u32::try_from(1 + MAX_INPUTS + remaining).unwrap_or(u32::MAX);
+    let calls = u32::try_from(OVERRUN_CALLS).unwrap_or(u32::MAX);
     target.timeout().saturating_mul(calls)
 }
 
@@ -82,6 +87,24 @@ impl Calls {
     /// Whether `source` is still to be asked: no failure of it is known.
     fn open(&self, source: usize) -> bool {
         self.failed[source].is_none() && !self.doubtful.iter().any(|(of, _)| *of == source)
+    }
+
+    /// Keeps `failure` of a call of `source`'s chunks alone; whether the turn goes on.
+    fn failed_alone(&mut self, source: usize, failure: Failure) -> bool {
+        match failure.blame() {
+            Blame::Provider => {
+                self.stopped = Some(failure);
+                false
+            }
+            Blame::Text => {
+                self.failed[source] = Some(failure);
+                true
+            }
+            Blame::Either => {
+                self.doubtful.push((source, failure));
+                true
+            }
+        }
     }
 
     /// What became of each source of `chunked`, as the module says, and why the provider
@@ -209,8 +232,8 @@ pub(super) async fn embed_jobs(
                 calls.stopped = Some(failure);
                 break;
             }
-            Err(_) => {
-                if !each_alone(&sending, &live, &mut calls).await {
+            Err(failure) => {
+                if !each_alone(&sending, &live, failure, &mut calls).await {
                     break;
                 }
             }
@@ -223,14 +246,19 @@ pub(super) async fn embed_jobs(
 }
 
 /// Asks again for the chunks of `live` of each of its sources alone, after a call of
-/// them all failed for what was sent; whether the turn goes on.
+/// them all failed for what was sent with `failure`; whether the turn goes on. Where
+/// they are of one source, `failure` is that source's.
 async fn each_alone<S: Still>(
     sending: &Sending<'_, '_, S>,
     live: &[(usize, &str)],
+    failure: Failure,
     calls: &mut Calls,
 ) -> bool {
     let mut sources: Vec<usize> = live.iter().map(|(job, _)| *job).collect();
     sources.dedup();
+    if let &[source] = sources.as_slice() {
+        return calls.failed_alone(source, failure);
+    }
     for source in sources {
         let alone: Vec<&str> = live
             .iter()
@@ -245,14 +273,11 @@ async fn each_alone<S: Still>(
                 calls.answered = true;
                 calls.vectors[source].extend(got);
             }
-            Err(failure) => match failure.blame() {
-                Blame::Provider => {
-                    calls.stopped = Some(failure);
+            Err(failure) => {
+                if !calls.failed_alone(source, failure) {
                     return false;
                 }
-                Blame::Text => calls.failed[source] = Some(failure),
-                Blame::Either => calls.doubtful.push((source, failure)),
-            },
+            }
         }
     }
     true
