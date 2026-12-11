@@ -22,6 +22,7 @@ use crate::Store;
 use crate::block_derived::Refreshing;
 use crate::db::{Id, Scope, SqlFragment};
 use crate::error::StoreError;
+use crate::pages::front_matter::push_org;
 
 /// How long a question about the blocks citing a key may take before it is given up:
 /// the rows read are bounded by the containers asked and [`MAX_BACKLINKS`], and a slow
@@ -57,11 +58,12 @@ pub(crate) async fn refresh(
     _: Refreshing,
 ) -> Result<(), StoreError> {
     let cited = cited_by(block);
-    let org = scope.org()?;
-    let mut sql =
-        scope.sql("SELECT citekey, CAST(container_id AS TEXT) FROM body_citations WHERE org_id = ");
-    sql.bind(org.clone())
-        .push_bind(" AND source_id = ", Id(&block.id));
+    // The writer of a body may be the server's own, of no organization: the documents'
+    // upkeep writes what their editors typed.
+    let mut sql = scope
+        .sql("SELECT citekey, CAST(container_id AS TEXT) FROM body_citations WHERE source_id = ");
+    sql.bind(Id(&block.id));
+    push_org(scope, &mut sql, "org_id");
     let rows = scope.fetch_all(sql).await?;
     let mut held = BTreeMap::new();
     let mut moved = false;
@@ -76,10 +78,10 @@ pub(crate) async fn refresh(
         .map(|(_, key)| key.as_str())
         .collect();
     for batch in gone.chunks(BATCH) {
-        let mut sql = scope.sql("DELETE FROM body_citations WHERE org_id = ");
-        sql.bind(org.clone())
-            .push_bind(" AND source_id = ", Id(&block.id))
-            .push(" AND citekey IN (")
+        let mut sql = scope.sql("DELETE FROM body_citations WHERE source_id = ");
+        sql.bind(Id(&block.id));
+        push_org(scope, &mut sql, "org_id");
+        sql.push(" AND citekey IN (")
             .bind_list(batch.iter().copied())
             .push(")");
         scope.execute(sql).await?;
@@ -87,8 +89,8 @@ pub(crate) async fn refresh(
     if moved {
         let mut sql = scope.sql("UPDATE body_citations SET container_id = ");
         sql.bind(Id(&block.container_id))
-            .push_bind(" WHERE org_id = ", org)
-            .push_bind(" AND source_id = ", Id(&block.id));
+            .push_bind(" WHERE source_id = ", Id(&block.id));
+        push_org(scope, &mut sql, "org_id");
         scope.execute(sql).await?;
     }
     let new: Vec<&str> = cited
@@ -142,9 +144,7 @@ async fn insert(scope: &mut Scope<'_>, rows: &[(&Block, Vec<&str>)]) -> Result<(
 pub(crate) async fn forget_block(scope: &mut Scope<'_>, block_id: &str) -> Result<(), StoreError> {
     let mut sql = scope.sql("DELETE FROM body_citations WHERE source_id = ");
     sql.bind(Id(block_id));
-    if let Some(org) = scope.named_org() {
-        sql.push_bind(" AND org_id = ", org);
-    }
+    push_org(scope, &mut sql, "org_id");
     scope.execute(sql).await?;
     Ok(())
 }

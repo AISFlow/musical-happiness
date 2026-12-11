@@ -29,11 +29,8 @@ pub(crate) async fn read_paired_boards(
     if board_ids.is_empty() {
         return Ok(result);
     }
-    let mut sql = scope.sql("SELECT card_properties FROM containers WHERE org_id = ");
-    sql.bind(scope.org()?)
-        .push(" AND id IN (")
-        .bind_list(board_ids.iter().map(|id| Id(id)))
-        .push(")");
+    let mut sql = scope.sql("SELECT card_properties FROM containers WHERE id IN (");
+    sql.bind_list(board_ids.iter().map(|id| Id(id))).push(")");
     for row in scope.fetch_all(sql).await? {
         let defs = containers::card_properties_from_row(&row, 0)?;
         for def in defs {
