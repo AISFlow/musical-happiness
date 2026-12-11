@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream, HttpBody as _};
 use axum::extract::{Request, State};
-use axum::http::header::{CONTENT_LENGTH, EXPECT};
-use axum::http::{Extensions, HeaderMap};
+use axum::http::header::{CONNECTION, CONTENT_LENGTH, EXPECT};
+use axum::http::{Extensions, HeaderMap, HeaderValue, Version};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use bytes::{Bytes, BytesMut};
@@ -36,13 +36,14 @@ pub(crate) const UNAUTHENTICATED_BODY_LIMIT: BodyLimit = BodyLimit(64 * 1024);
 /// hundred bytes of JSON.
 pub(crate) const WEBSOCKET_MESSAGE_LIMIT: usize = 64 * 1024;
 
-/// How much of a refused body is read and thrown away before the refusal is sent.
+/// How much of a refused body is read and thrown away, before the refusal is sent or,
+/// for a refusal of the large bodies' bound, behind it ([`Refused`]).
 ///
 /// A client that is still sending its body when the answer comes, and finds the
 /// connection closed under it, may never read the answer: in the tests one request in
 /// nine over the JSON limit ended in a broken pipe instead of a 413. So the rest of the
-/// body is taken off the wire first, without keeping it, up to this much and for at
-/// most [`DISCARD_TIMEOUT`]. What is longer or slower is cut off.
+/// body is taken off the wire, without keeping it, up to this much and for at most
+/// [`DISCARD_TIMEOUT`]. What is longer or slower is cut off.
 const DISCARD_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// How long a refused body is read for before the refusal is sent regardless.
@@ -143,7 +144,7 @@ pub(super) async fn limit_account_body(
             drop(large);
             answer
         }
-        Err(error) => error.into_response(),
+        Err(refused) => refused.answer(parts.version),
     }
 }
 
@@ -253,7 +254,47 @@ pub(crate) async fn limit_request_body(
     let (parts, body) = request.into_parts();
     match read_body(&parts.headers, body, limit, None).await {
         Ok(read) => next.run(Request::from_parts(parts, Body::from(read))).await,
-        Err(error) => error.into_response(),
+        Err(refused) => refused.answer(parts.version),
+    }
+}
+
+/// A body refused while it was read, and whether the answer goes before what is left of
+/// it.
+///
+/// A refusal for its size comes after the rest is read and thrown away ([`discard`]).
+/// One of the large bodies' bound (429, 408) comes once 64 KiB have passed, while the
+/// client may have megabytes still to send: read first, the rest could outlast
+/// [`DISCARD_TIMEOUT`], and the connection would then close with what is unread, which
+/// the client can get as a reset in place of the answer. So that answer goes at once.
+/// On HTTP/1 it closes the connection after it (`Connection: close`), while what is left
+/// is read and thrown away behind it, within the same bound, so that the client reads
+/// the answer while it still sends.
+struct Refused {
+    error: AppError,
+    /// Whether the answer goes first, and the connection closes after it.
+    at_once: bool,
+}
+
+impl From<AppError> for Refused {
+    fn from(error: AppError) -> Self {
+        Self {
+            error,
+            at_once: false,
+        }
+    }
+}
+
+impl Refused {
+    /// The answer to a request of `version`. HTTP/2 closes a stream, not the connection,
+    /// and refuses a `Connection` header.
+    fn answer(self, version: Version) -> Response {
+        let mut response = self.error.into_response();
+        if self.at_once && version < Version::HTTP_2 {
+            response
+                .headers_mut()
+                .insert(CONNECTION, HeaderValue::from_static("close"));
+        }
+        response
     }
 }
 
@@ -267,28 +308,28 @@ pub(crate) async fn limit_request_body(
 /// (`large_bodies_busy`) where no permit is free, 408 (`request_too_slow`) for a body
 /// that fell behind its pace, and 400 for a body that cannot be read or whose client is
 /// gone. What is left of a body refused for its size, a permit or its pace is read and
-/// thrown away first ([`discard`]), unless the client waits to send it, and without its
-/// permit.
+/// thrown away ([`discard`]), unless the client waits to send it, and without its
+/// permit: first for its size, behind the answer for a permit or its pace ([`Refused`]).
 async fn read_body(
     headers: &HeaderMap,
     body: Body,
     limit: u64,
     mut large: Option<&mut AccountBody>,
-) -> Result<Bytes, AppError> {
+) -> Result<Bytes, Refused> {
     let declared = declared_header_length(headers);
     let mut stream = body.into_data_stream();
     if declared.is_some_and(|length| length > limit) {
         if !waits_to_send(headers) {
             discard(stream, 0).await;
         }
-        return Err(too_large(limit));
+        return Err(too_large(limit).into());
     }
     // A length a body declares buys it no memory before it has sent that much: no more
     // than a small body's until it passes the small limit (and takes its permit).
     let small = UNAUTHENTICATED_BODY_LIMIT.0;
     let room = |length: u64| usize::try_from(length.min(limit)).unwrap_or(0);
     let mut read = BytesMut::with_capacity(room(declared.unwrap_or(0).min(small)));
-    let (refused, discarded) = loop {
+    let (refused, discarded, at_once) = loop {
         let next = match large.as_deref_mut() {
             Some(large) => large.wait_for(stream.next()).await,
             None => Ok(stream.next().await),
@@ -304,18 +345,17 @@ async fn read_body(
                 }
                 return Ok(read.freeze());
             }
-            // A client still sending reads the answer only once it has sent the rest.
-            Err(Cut::Slow) => break (AppError::from(Cut::Slow), 0),
-            Err(cut @ Cut::Gone) => return Err(cut.into()),
+            Err(Cut::Slow) => break (AppError::from(Cut::Slow), 0, true),
+            Err(cut @ Cut::Gone) => return Err(AppError::from(cut).into()),
         };
         let length = byte_count(read.len()).saturating_add(byte_count(chunk.len()));
         let refused = match large.as_deref_mut() {
-            _ if length > limit => Some(too_large(limit)),
-            Some(large) => large.read_up_to(length).err(),
+            _ if length > limit => Some((too_large(limit), false)),
+            Some(large) => large.read_up_to(length).err().map(|busy| (busy, true)),
             None => None,
         };
-        if let Some(error) = refused {
-            break (error, byte_count(chunk.len()));
+        if let Some((error, at_once)) = refused {
+            break (error, byte_count(chunk.len()), at_once);
         }
         if let Some(declared) = declared.filter(|_| length > small) {
             read.reserve(room(declared).saturating_sub(read.len()));
@@ -326,8 +366,15 @@ async fn read_body(
         large.give_back();
     }
     drop(read);
-    discard(stream, discarded).await;
-    Err(refused)
+    if at_once {
+        tokio::spawn(discard(stream, discarded));
+    } else {
+        discard(stream, discarded).await;
+    }
+    Err(Refused {
+        error: refused,
+        at_once,
+    })
 }
 
 /// The refusal of a body of more than `limit` bytes.

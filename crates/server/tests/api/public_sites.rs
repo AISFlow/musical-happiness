@@ -1,7 +1,7 @@
 //! A board's or a wiki's site (`/s/{slug}`): its settings for the container's admins,
 //! what anybody reads and finds of it without a session, the head of its page, the
-//! organization's kill switch, and its copy into another organization, which holds
-//! nothing of the people it came from.
+//! organization's kill switch, its search as a search of the database, and its copy into
+//! another organization, which holds nothing of the people it came from.
 
 use fvoci_model::{OrgKind, UserWorkspace};
 use reqwest::{Method, StatusCode};
@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::common::{
     ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer, UNKNOWN_ID,
 };
+use crate::content_search::search;
 use crate::files::{upload_in, uploaded_id};
 use crate::references::made;
 
@@ -194,6 +195,80 @@ async fn an_address_that_searches_a_site_too_often_is_told_to_wait() {
     th.teardown().await;
 }
 
+/// A search of a site is a search of the database, as a member's is: while every turn
+/// of the searches of the database is taken, the server answers it 503
+/// `search_unavailable` within the search's time, as it answers a member, and searches
+/// it again once they are free.
+#[tokio::test]
+async fn a_busy_server_answers_a_search_of_a_site_503_as_it_answers_a_member() {
+    let th = Setup::local_mode()
+        .configure(|config| config.search.timeout = std::time::Duration::from_millis(300))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Handbook").await;
+    let site = json!({"slug": "handbook", "enabled": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    let anonymous = th.anonymous();
+    let path = "/public/sites/handbook/search?q=hand";
+
+    let held = th.app.hold_searches_of_the_database().await;
+    assert!(!held.is_empty(), "the server has searches of the database");
+    let reader = anonymous.get(path).await;
+    let member = search(owner, TEST_WS, "hand").await;
+    drop(held);
+    let free = anonymous.get(path).await;
+    th.teardown().await;
+
+    for (who, answer) in [("a reader", &reader), ("a member", &member)] {
+        answer.check_status(StatusCode::SERVICE_UNAVAILABLE);
+        let problem = answer.check_problem();
+        assert_eq!(problem["reason"], "search_unavailable", "{who}: {problem}");
+    }
+    free.check_ok();
+}
+
+/// A search of a site that waited its turn while the site was taken down reads nothing:
+/// whether the site is still published is read in the snapshot that reads the hits, so
+/// a page written after it was taken down is never found, and the search answers 404
+/// as an address that opens nothing does.
+#[tokio::test]
+async fn a_search_that_waited_while_its_site_was_taken_down_finds_nothing() {
+    let th = Setup::local_mode()
+        .configure(|config| config.search.timeout = std::time::Duration::from_secs(10))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let owner = &th.client;
+    let mine = made(owner, TEST_WS, "open", "Handbook").await;
+    let site = json!({"slug": "handbook", "enabled": true, "allowSearch": true});
+    publish(owner, &mine.wiki, site).await.check_ok();
+    let anonymous = th.anonymous();
+    let pages = format!("{TEST_WS}/wikis/{}/pages", mine.wiki);
+
+    let held = th.app.hold_searches_of_the_database().await;
+    let taken_down = async {
+        // The search is let in and waits for a turn of the database meanwhile.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let down = json!({"slug": "handbook", "enabled": false});
+        publish(owner, &mine.wiki, down).await.check_ok();
+        let secret = json!({"title": "Hand-off of the secret plan"});
+        owner.post(&pages, &secret).await.check_created();
+        drop(held);
+    };
+    let (answer, ()) = tokio::join!(
+        anonymous.get("/public/sites/handbook/search?q=secret"),
+        taken_down
+    );
+    th.teardown().await;
+
+    answer.check_status(StatusCode::NOT_FOUND);
+    assert!(!answer.text().contains("secret plan"), "{}", answer.text());
+}
+
 /// An address is four to sixty-four small letters, digits and hyphens, none the server
 /// keeps, and one over the server; what a site says is held to its bounds; and what is
 /// of a user's own space is not published.
@@ -260,8 +335,8 @@ async fn an_address_is_checked_and_held_by_one_site() {
 
 /// While the organization's public links are off no site of it is read, found, shown
 /// or copied, and none is enabled; a site taken down is not there either, nor is one
-/// whose container went to the trash, which takes the site with it: restored, the
-/// container is published again only by its admins, and its address was free meanwhile.
+/// whose container is in the trash: restored, the site comes back turned off at its
+/// address, and is published again only by its admins.
 #[tokio::test]
 async fn the_organizations_public_links_and_the_trash_take_a_site_down() {
     let th = Setup::local_mode().start().await.init_basic().await;
@@ -330,8 +405,13 @@ async fn the_organizations_public_links_and_the_trash_take_a_site_down() {
         .get("/public/sites/roadmap")
         .await
         .check_not_found();
-    let never = owner.get(&settings(&mine.board)).await;
-    assert_eq!(never.value()["slug"], json!(""), "{}", never.text());
+    // The site comes back with the board, turned off, at its address.
+    let back = owner.get(&settings(&mine.board)).await.value();
+    assert_eq!(
+        (&back["slug"], &back["enabled"]),
+        (&json!("roadmap"), &json!(false)),
+        "{back}"
+    );
     publish(owner, &mine.board, site).await.check_ok();
     anonymous.get("/public/sites/roadmap").await.check_ok();
     owner

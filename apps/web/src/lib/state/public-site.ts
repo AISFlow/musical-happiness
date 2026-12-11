@@ -5,7 +5,10 @@
  */
 
 export interface PublicSite {
-  /** The address: `/s/<slug>`; empty for a container never published. */
+  /**
+   * The address: `/s/<slug>`; empty for a container never published, and for a site
+   * whose address another site took while it was in the trash.
+   */
   slug: string;
   enabled: boolean;
   /** Empty for the container's title. */
@@ -14,6 +17,35 @@ export interface PublicSite {
   allowSearch: boolean;
   allowTemplateClone: boolean;
   allowIndexing: boolean;
+  /**
+   * When the settings last changed; absent for a container never published. A site
+   * kept with no address lost it while in the trash: another site took it meanwhile.
+   */
+  updatedAt?: number;
+}
+
+/**
+ * A site as the server tells it: its settings and when they last changed, which
+ * says a site kept with no address lost it while in the trash.
+ */
+export function publicSiteOf(site: PublicSite): PublicSite {
+  const settings = publicSiteSettingsOf(site);
+  return site.updatedAt === undefined ? settings : { ...settings, updatedAt: site.updatedAt };
+}
+
+/** A site's settings as a write sends them: without when they last changed, the server's to say. */
+export function publicSiteSettingsOf(site: PublicSite): PublicSite {
+  const { slug, enabled, siteTitle, siteDescription } = site;
+  const { allowSearch, allowTemplateClone, allowIndexing } = site;
+  return {
+    slug,
+    enabled,
+    siteTitle,
+    siteDescription,
+    allowSearch,
+    allowTemplateClone,
+    allowIndexing,
+  };
 }
 
 /** A container that was never published: off, searchable once it is, nothing else. */

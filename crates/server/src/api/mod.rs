@@ -53,6 +53,7 @@ mod file_leases;
 mod file_part;
 mod file_versions;
 mod files;
+mod forgery;
 mod fsrs;
 pub(crate) mod geo_tiles;
 mod goals;
@@ -130,8 +131,8 @@ mod wikis;
 mod workspace;
 mod workspace_members;
 
-use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header::CACHE_CONTROL};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -146,6 +147,7 @@ pub(crate) use body::{
     BLOCK_FIELDS, decode_json, decode_object, decode_object_with, decode_with_document, json_object,
 };
 pub(crate) use delegated::{Delegated, Read, Write};
+pub(crate) use forgery::{foreign_origin, guard_against_forgery};
 pub(crate) use limits::WEBSOCKET_MESSAGE_LIMIT;
 pub(crate) use session::{OptionalSession, RequiredSession, RightsSession};
 
@@ -154,13 +156,7 @@ use limits::{
 };
 
 use crate::app::{App, Device};
-use crate::error::{AppError, Reason};
-
-/// The header that shows a request was sent by a script of the server's own pages, and its value. A
-/// browser does not let another site's page set it, which is one half of the API's protection
-/// against cross-site request forgery; see [`guard_against_forgery`].
-const HEADER_REQUESTED_WITH: &str = "X-Requested-With";
-const HEADER_REQUESTED_WITH_XML: &str = "XMLHttpRequest";
+use crate::error::AppError;
 
 /// The result of an API handler.
 pub(crate) type ApiResult = Result<Response, AppError>;
@@ -375,53 +371,6 @@ pub fn router(app: &App) -> Router<App> {
 
 /// The administration routes, served on the local Unix socket only ([`admin::router`]).
 pub use admin::router as admin_router;
-
-/// Refuses cross-site forged state-changing requests (`Origin` + `X-Requested-With`).
-pub(crate) async fn guard_against_forgery(
-    State(app): State<App>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if is_safe(request.method()) {
-        return next.run(request).await;
-    }
-    let headers = request.headers();
-    if crate::http_credentials::foreign_origin(app.authenticator().origins(), headers).is_some() {
-        tracing::debug!("a request from another origin was refused");
-        return foreign_origin().into_response();
-    }
-    let reads_no_cookie = request
-        .extensions()
-        .get::<MatchedPath>()
-        .is_some_and(|path| {
-            path.as_str().ends_with(mcp::PATH) || mail_events::is_mail_event_path(path.as_str())
-        });
-    let sent_on_purpose = reads_no_cookie
-        || crate::http_credentials::bearer_token(headers).is_some()
-        || headers
-            .get(HEADER_REQUESTED_WITH)
-            .and_then(|value| value.to_str().ok())
-            == Some(HEADER_REQUESTED_WITH_XML);
-    if sent_on_purpose {
-        next.run(request).await
-    } else {
-        tracing::debug!("a request without the X-Requested-With header was refused");
-        AppError::forbidden("the X-Requested-With: XMLHttpRequest header is required")
-            .with_reason(Reason::Csrf)
-            .into_response()
-    }
-}
-
-/// Whether a request of this method changes nothing.
-fn is_safe(method: &Method) -> bool {
-    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
-}
-
-/// Refusal of a request or websocket handshake sent by a foreign origin.
-pub(crate) fn foreign_origin() -> AppError {
-    AppError::forbidden("requests from this origin are not accepted")
-        .with_reason(Reason::ForeignOrigin)
-}
 
 /// Cancelled once the client of a request has gone away (its connection closed): for a
 /// handler that gives up what no one waits for any more, where the rest run to completion.

@@ -1,7 +1,11 @@
 /**
- * A JSON body the server had no room for (429 `large_bodies_busy`) is sent once
- * more by itself after the wait the server asks for; refused again, the refusal
- * is the request's. Any other refusal is the request's at once.
+ * A JSON body over 64 KiB the server did not read, for room (429
+ * `large_bodies_busy`) or pace (408 `request_too_slow`), is sent again by
+ * itself after the wait the server asks for or a wait that doubles, for up to
+ * five minutes from the first refusal, the requests' own time included; only
+ * then is the refusal the request's. Any other refusal is the request's at
+ * once, and so is this one for a request whose writer sends it again itself
+ * (`resends: false`). Sent again, it says the account it was refused under.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -60,22 +64,49 @@ describe('a large body the server had no room for', () => {
     expect(server.sent()).toBe(2);
   });
 
-  it('is refused for good when the server has no room the second time either', async () => {
-    const server = answering(busy(1), busy(1), saved);
+  it('is sent again until there is room, each wait doubled where the server asks for less', async () => {
+    const server = answering(busy(1), busy(1), busy(1), saved);
+    const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    await vi.advanceTimersByTimeAsync(13_999);
+    expect(server.sent()).toBe(3);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ id: 'c1' });
+    expect(server.sent()).toBe(4);
+  });
+
+  it('is refused only once it has been sent again for five minutes', async () => {
+    const server = answering(busy(1));
     const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
     const refused = expect(answer).rejects.toMatchObject({
       status: 429,
       reason: 'large_bodies_busy',
     });
-    await vi.advanceTimersByTimeAsync(5000);
+    // Waits of 2, 4, 8, 16, 32 and then 60 seconds: the next would pass five minutes.
+    await vi.advanceTimersByTimeAsync(241_999);
+    expect(server.sent()).toBe(8);
+    await vi.advanceTimersByTimeAsync(1);
     await refused;
+    expect(server.sent()).toBe(9);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(server.sent()).toBe(9);
+  });
+
+  it('is sent again after a body that came too slowly, as one without room is', async () => {
+    const server = answering(() => refusal(408, 'request_too_slow'), saved);
+    const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toEqual({ id: 'c1' });
     expect(server.sent()).toBe(2);
   });
 
-  it('waits no longer than ten seconds, whatever the server asks', async () => {
+  it('waits as long as a minute when the server asks, and no longer', async () => {
     const server = answering(busy(3600), saved);
     const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(server.sent()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(answer).resolves.toEqual({ id: 'c1' });
     expect(server.sent()).toBe(2);
   });
@@ -94,6 +125,59 @@ describe('a large body the server had no room for', () => {
     await given;
     await vi.advanceTimersByTimeAsync(5000);
     expect(server.sent()).toBe(1);
+  });
+});
+
+describe('a large body sent again', () => {
+  it('is sent for five minutes from the first refusal, the requests’ own time included', async () => {
+    const start = Date.now();
+    const sent: number[] = [];
+    // The server takes twenty seconds to refuse each.
+    vi.stubGlobal('fetch', () => {
+      sent.push(Date.now() - start);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          resolve(busy(1)());
+        }, 20_000);
+      });
+    });
+    const answer = new Http('').request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    const refused = expect(answer).rejects.toMatchObject({ reason: 'large_bodies_busy' });
+    await vi.advanceTimersByTimeAsync(900_000);
+    await refused;
+    // Refused first at 20 s; waits of 2, 4, 8, 16, 32 and 60 seconds, each after a
+    // twenty-second request: the next send, at 342 s, would be past 320 s.
+    expect(sent).toEqual([0, 22_000, 46_000, 74_000, 110_000, 162_000, 242_000]);
+  });
+
+  it('is not sent again here when its writer sends it again itself', async () => {
+    const server = answering(busy(1), saved);
+    const answer = new Http('').request(CARD, PARAMS, {
+      method: 'PATCH',
+      json: {},
+      resends: false,
+    });
+    await expect(answer).rejects.toMatchObject({ status: 429, reason: 'large_bodies_busy' });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(server.sent()).toBe(1);
+  });
+
+  it('says, sent again, the account it was refused under, though another signed in since', async () => {
+    const accounts: (string | null)[] = [];
+    const answers = [busy(2), saved];
+    vi.stubGlobal('fetch', (_address: string, init: RequestInit) => {
+      accounts.push(new Headers(init.headers).get('X-Fvoci-Account'));
+      return Promise.resolve((answers.shift() ?? saved)());
+    });
+    const http = new Http('');
+    let account = 'ann';
+    http.account = () => account;
+    const answer = http.request(CARD, PARAMS, { method: 'PATCH', json: {} });
+    await vi.advanceTimersByTimeAsync(1_000);
+    account = 'bob';
+    await vi.advanceTimersByTimeAsync(1_000);
+    await answer;
+    expect(accounts).toEqual([null, 'ann']);
   });
 });
 

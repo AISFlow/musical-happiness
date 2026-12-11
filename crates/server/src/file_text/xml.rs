@@ -35,6 +35,58 @@ pub(crate) trait XmlHandler {
     fn on_end(&mut self, name: &str, out: &mut TextCollector);
     /// Whether character data inside the current element should be collected.
     fn text_mode(&self) -> TextMode;
+    /// Whether [`XmlHandler::on_namespace`] is to be told what each start tag declares.
+    fn reads_namespaces(&self) -> bool {
+        false
+    }
+    /// A namespace the next start tag declares: its prefix (`""` for the default one) and
+    /// its name, `""` where the name was longer than the parser keeps.
+    fn on_namespace(&mut self, _prefix: &str, _namespace: &str) {}
+}
+
+/// Maximum bytes kept of an attribute's name or of a namespace's name.
+const MAX_DECLARED: usize = 1024;
+
+/// The attribute a start tag is reading, for a handler that reads its namespaces.
+#[derive(Default)]
+struct Attribute {
+    name: Vec<u8>,
+    value: Vec<u8>,
+    named: bool,
+    cut: bool,
+}
+
+impl Attribute {
+    fn name_byte(&mut self, byte: u8) {
+        if byte == b'=' {
+            self.named = true;
+        } else if !self.named && !byte.is_ascii_whitespace() && self.name.len() < MAX_DECLARED {
+            self.name.push(byte);
+        }
+    }
+
+    fn value_byte(&mut self, byte: u8) {
+        if self.value.len() < MAX_DECLARED {
+            self.value.push(byte);
+        } else {
+            self.cut = true;
+        }
+    }
+
+    /// The value ended: tells `handler` of it if it declares a namespace, and reads the next.
+    fn end(&mut self, handler: &mut impl XmlHandler) {
+        let declared = std::mem::take(self);
+        let prefix = match declared.name.as_slice() {
+            b"xmlns" => Some(""),
+            name => name
+                .strip_prefix(b"xmlns:")
+                .and_then(|prefix| std::str::from_utf8(prefix).ok()),
+        };
+        if let Some(prefix) = prefix {
+            let namespace = std::str::from_utf8(&declared.value).unwrap_or_default();
+            handler.on_namespace(prefix, if declared.cut { "" } else { namespace });
+        }
+    }
 }
 
 /// Returns the local part of an XML qualified name (after `:`, or the whole name).
@@ -242,10 +294,16 @@ fn handle_start_tag<R: Read, H: XmlHandler>(
     if first == b'>' {
         return true;
     }
+    let mut attribute = handler.reads_namespaces().then(Attribute::default);
     while let Some(byte) = src.next_byte() {
         if let Some(q) = quote {
             if byte == q {
                 quote = None;
+                if let Some(attribute) = attribute.as_mut() {
+                    attribute.end(handler);
+                }
+            } else if let Some(attribute) = attribute.as_mut() {
+                attribute.value_byte(byte);
             }
             continue;
         }
@@ -272,6 +330,8 @@ fn handle_start_tag<R: Read, H: XmlHandler>(
             quote = Some(byte);
             last_non_ws = byte;
             continue;
+        } else if let Some(attribute) = attribute.as_mut() {
+            attribute.name_byte(byte);
         }
         if !byte.is_ascii_whitespace() {
             last_non_ws = byte;

@@ -194,3 +194,60 @@ export function isProcessingSuspended(error: unknown): error is BackendError {
 export function isAdminRequired(error: unknown): error is BackendError {
   return isBackendError(error) && error.status === 403 && error.reason === 'admin_required';
 }
+
+/** The reason of the refusal of a large body for room. */
+export const LARGE_BODIES_BUSY = 'large_bodies_busy';
+
+/** The reason of the refusal of a large body for pace. */
+export const REQUEST_TOO_SLOW = 'request_too_slow';
+
+/** The reason of the refusal of a request sent again under another account than its own. */
+export const ANOTHER_ACCOUNT = 'another_account';
+
+/** Whether `error` refused a request sent again, as another account signed in meanwhile. */
+export function anotherAccount(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { status, reason } = error as { status?: unknown; reason?: unknown };
+  return status === 412 && reason === ANOTHER_ACCOUNT;
+}
+
+/**
+ * Whether `error` is a refusal of a large body for room or pace, or of one sent
+ * again under another account: nothing was done, and the change is still the
+ * reader's, not to be taken back.
+ */
+export function keepsWhatWasWritten(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { status, reason } = error as { status?: unknown; reason?: unknown };
+  return (
+    (status === 429 && reason === LARGE_BODIES_BUSY) ||
+    (status === 408 && reason === REQUEST_TOO_SLOW) ||
+    anotherAccount(error)
+  );
+}
+
+/*
+ * The waits before a large write the server did not read is sent again
+ * (`api/large-bodies.ts`): by its writer (`KeptSaves`) or by `Http`.
+ */
+
+/** The longest wait before one more try, in seconds: the most the server asks for. */
+const LONGEST_WAIT_SECONDS = 60;
+
+/** The first wait the tries double from, in seconds, where the server asks for less. */
+const FIRST_WAIT_SECONDS = 2;
+
+/** How long a request is sent again for, from its refusal, before it is told: five minutes. */
+export const RESEND_FOR_MS = 5 * 60 * 1000;
+
+/**
+ * How long to wait before sending a refused request once more, in milliseconds,
+ * after `tries` tries: `undefined` for a refusal that is no large body's.
+ */
+export function resendWait(error: unknown, tries: number): number | undefined {
+  if (!keepsWhatWasWritten(error) || anotherAccount(error)) return undefined;
+  const doubled = FIRST_WAIT_SECONDS * 2 ** tries;
+  const refused = error as BackendError;
+  const asked = refused.status === 429 ? (refused.retryAfter ?? 1) : 0;
+  return Math.min(Math.max(asked, doubled, 1), LONGEST_WAIT_SECONDS) * 1000;
+}

@@ -331,7 +331,8 @@ struct SiteSearchQuery {
 /// not let readers search it (`allowSearch`), as for an address that opens nothing; 400
 /// for a `q` longer than 200 characters or a `limit` outside 1 to 30; 429 for a client
 /// address that searches more often than a user may (`Retry-After` says how long to
-/// wait); 503 while the searches of sites are busy, or for one that took too long.
+/// wait); 503 with the reason `search_unavailable`, as for a member's search, while the
+/// searches of sites or of the database are busy, or for one that took too long.
 #[utoipa::path(
     get,
     path = "/public/sites/{slug}/search",

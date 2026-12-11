@@ -338,7 +338,9 @@ impl App {
                 year,
                 doi,
                 venue,
-                citekey: Some(meta.citekey),
+                citekey: existing
+                    .and_then(|prev| prev.citekey.clone())
+                    .or(Some(meta.citekey)),
                 dav_node_id,
             })
             .await?;

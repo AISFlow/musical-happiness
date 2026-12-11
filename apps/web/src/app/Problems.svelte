@@ -1,6 +1,8 @@
 <!--
   Tells the reader what went wrong: a change that was refused and taken back,
-  a reading or an archive that failed. One line each, in a live region, until
+  a reading or an archive that failed; and the saves the server did not read,
+  kept where they were written, once they are no longer sent by themselves
+  (`KeptSaves.told`), with "Save again". One line each, in a live region, until
   dismissed or a while has passed. A file that did not upload is told where
   its upload is shown (features/shell/Transfers.svelte), not here.
 -->
@@ -11,6 +13,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
+  import { largeSaveRefused } from '$lib/state/refusal-lines.ts';
   import type { Problem, Workspace } from '$lib/state/workspace.svelte.ts';
 
   let { workspace }: { workspace: Workspace } = $props();
@@ -26,9 +29,11 @@
     if (error?.status === 0) return m.app_problem_network();
     // More than the organization's plan stores, not a permission (403 `plan_limit`).
     if (error?.reason === 'plan_limit') return m.app_problem_plan_limit();
-    // Refused once more after the wait the server asked for (`large-bodies.ts`).
-    if (error?.reason === 'large_bodies_busy') return m.app_problem_large_bodies_busy();
-    if (error?.reason === 'request_too_slow') return m.app_problem_request_too_slow();
+    // A large body the server did not read for room or pace, sent again for a
+    // while first (`large-bodies.ts`): the change is still where it was written,
+    // and the reader is told so, not why the server had no room.
+    const large = largeSaveRefused(error);
+    if (large !== undefined) return large;
     if (error?.status === 507 || error?.reason === 'storage_full') {
       return m.app_problem_storage_full();
     }
@@ -110,6 +115,14 @@
       for (const timer of timers) clearTimeout(timer);
     };
   });
+
+  /** The line of the saves kept unsaved and no longer sent by themselves (`KeptSaves.told`). */
+  const keptLine = $derived.by(() => {
+    const told = workspace.keptSaves.told;
+    return told === undefined
+      ? undefined
+      : (largeSaveRefused(told) ?? m.app_problem_large_bodies_busy());
+  });
 </script>
 
 <div
@@ -128,6 +141,33 @@
     >
       {m['BoardPage.newVersion']()}
     </button>
+  {/if}
+  {#if keptLine !== undefined}
+    <!-- It stays until dismissed: what is kept keeps its mark, with "Save again", where it was written. -->
+    <div
+      class="pointer-events-auto flex max-w-md items-center gap-2 rounded-lg border bg-popover py-2 pr-2 pl-3 text-popover-foreground shadow-md"
+      data-problem="kept"
+    >
+      <p class="min-w-0 flex-1">{keptLine}</p>
+      <button
+        type="button"
+        class="shrink-0 rounded-md px-2 py-1 text-sm font-medium hover:bg-muted roomy:min-h-touch"
+        data-testid="save-again"
+        onclick={() => void workspace.keptSaves.saveAgain()}
+      >
+        {m.app_problem_save_again()}
+      </button>
+      <button
+        type="button"
+        class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted roomy:size-touch"
+        aria-label={m.app_problem_dismiss()}
+        onclick={() => {
+          workspace.keptSaves.dismiss();
+        }}
+      >
+        <XIcon class="size-4" aria-hidden="true" />
+      </button>
+    </div>
   {/if}
   {#each workspace.problems as problem (problem.id)}
     <div

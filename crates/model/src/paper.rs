@@ -29,7 +29,7 @@ pub use self::wire::{
     ImportBibliographyResponse, IngestIdentifierRequest, IngestIdentifierResponse,
     LibraryItemDetailView, LibraryItemListResponse, LibraryItemView, PaperBacklinkView,
     PaperBacklinksResponse, PaperCitationView, PaperPageView, PaperPagesResponse, PaperSearchHit,
-    PaperSearchResponse, RekeyedItem, SnippetHighlight, VisibilityItemRef,
+    PaperSearchResponse, RekeyedItem, SnippetHighlight, UnsettledItem, VisibilityItemRef,
 };
 
 /// Maximum number of pages returned in a single `paper_read_pages` call.

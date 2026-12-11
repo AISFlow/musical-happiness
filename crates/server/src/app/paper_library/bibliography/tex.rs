@@ -8,6 +8,9 @@
 //!
 //! Formulas, references and mentions are written as the text they are; a link is its
 //! text with its address after it; an image is its description and its address.
+//!
+//! What TeX would stop at is written otherwise: a list or a quote nested deeper than
+//! LaTeX nests them is written as paragraphs, and a line longer than TeX reads is broken.
 
 use fvoci_model::paper::export::latex;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -27,14 +30,62 @@ pub(super) fn markdown_to_latex(markdown: &str, cite_of: CiteOf<'_>) -> String {
         inside: Inside::Text,
         links: Vec::new(),
         cells: 0,
+        nested: Vec::new(),
         cite_of,
     };
     for event in Parser::new_ext(markdown, options) {
         writer.event(event);
     }
     writer.flush();
-    writer.out
+    wrapped(&writer.out)
 }
+
+/// How long a line of the page grows before it is broken. TeX reads a line whole, into a
+/// buffer of 200,000 bytes in TeX Live, and a paragraph's text may be one line.
+const LINE_BREAK_AFTER: usize = 1_000;
+
+/// `tex` with each line longer than [`LINE_BREAK_AFTER`] bytes broken by a `%` and a new
+/// line, which TeX reads as nothing: after a space where one comes, and past twice the
+/// length between any two characters of no command, never before a space (TeX skips the
+/// spaces that begin a line).
+fn wrapped(tex: &str) -> String {
+    let mut out = String::with_capacity(tex.len() + tex.len() / LINE_BREAK_AFTER * 2);
+    let mut line = 0_usize;
+    let mut previous = '\n';
+    // Whether `previous` is a letter of the name of a command.
+    let mut in_name = false;
+    for ch in tex.chars() {
+        if ch == '\n' {
+            line = 0;
+        } else {
+            let breakable = previous != '\\' && !in_name && ch != ' ';
+            let due = (line >= LINE_BREAK_AFTER && previous == ' ') || line >= 2 * LINE_BREAK_AFTER;
+            if breakable && due {
+                out.push_str("%\n");
+                line = 0;
+            }
+            line += ch.len_utf8();
+        }
+        in_name = (previous == '\\' || in_name) && ch.is_ascii_alphabetic();
+        out.push(ch);
+        previous = ch;
+    }
+    out
+}
+
+/// A list or a quote open, as it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Nested {
+    Itemize,
+    Enumerate,
+    Quote,
+    /// One nested past what LaTeX takes, written as paragraphs.
+    Paragraphs,
+}
+
+/// How many lists and quotes LaTeX nests, and how many lists of one kind.
+const NESTED_MAX: usize = 6;
+const LISTS_OF_A_KIND_MAX: usize = 4;
 
 /// Where the writer is: where a line may be broken, and how the text is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +107,8 @@ struct Writer<'c> {
     links: Vec<String>,
     /// The cells of the row being written.
     cells: usize,
+    /// The lists and quotes open, the innermost last.
+    nested: Vec<Nested>,
     cite_of: CiteOf<'c>,
 }
 
@@ -74,10 +127,11 @@ impl Writer<'_> {
                 self.out.push_str(&escaped(&code));
                 self.out.push('}');
             }
-            Event::SoftBreak => self.text.push(if self.inside == Inside::Code {
-                '\n'
-            } else {
+            // A new line where the text has one, so that a paragraph is not one line.
+            Event::SoftBreak => self.text.push(if self.inside == Inside::Line {
                 ' '
+            } else {
+                '\n'
             }),
             Event::HardBreak => {
                 self.flush();
@@ -116,13 +170,14 @@ impl Writer<'_> {
                     _ => "\\paragraph*{",
                 }
             }
-            Tag::BlockQuote(_) => "\\begin{quote}\n",
+            Tag::BlockQuote(_) => self.open(Nested::Quote),
             Tag::CodeBlock(_) => {
                 self.inside = Inside::Code;
                 "\\begin{flushleft}\\ttfamily\n"
             }
-            Tag::List(None) => "\\begin{itemize}\n",
-            Tag::List(Some(_)) => "\\begin{enumerate}\n",
+            Tag::List(None) => self.open(Nested::Itemize),
+            Tag::List(Some(_)) => self.open(Nested::Enumerate),
+            Tag::Item if self.nested.last() == Some(&Nested::Paragraphs) => "\\par\\noindent -- ",
             // `\relax` ends the command: an item that begins with `[` is no argument of it.
             Tag::Item => "\\item\\relax ",
             Tag::Emphasis => "\\emph{",
@@ -158,13 +213,11 @@ impl Writer<'_> {
                 self.inside = Inside::Text;
                 "}\n\n"
             }
-            TagEnd::BlockQuote(_) => "\\end{quote}\n\n",
+            TagEnd::BlockQuote(_) | TagEnd::List(_) => self.close(),
             TagEnd::CodeBlock => {
                 self.inside = Inside::Text;
                 "\\end{flushleft}\n\n"
             }
-            TagEnd::List(true) => "\\end{enumerate}\n\n",
-            TagEnd::List(false) => "\\end{itemize}\n\n",
             TagEnd::Item => "\n",
             TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => "}",
             TagEnd::Link | TagEnd::Image => {
@@ -185,6 +238,33 @@ impl Writer<'_> {
             _ => "",
         };
         self.out.push_str(closing);
+    }
+
+    /// Opens a list or a quote of `kind`: as LaTeX's environment where LaTeX nests one so
+    /// deep, as paragraphs past that.
+    fn open(&mut self, kind: Nested) -> &'static str {
+        let written = |of: Nested| self.nested.iter().filter(|each| **each == of).count();
+        let deep = self.nested.len() - written(Nested::Paragraphs);
+        let fits =
+            deep < NESTED_MAX && (kind == Nested::Quote || written(kind) < LISTS_OF_A_KIND_MAX);
+        let kind = if fits { kind } else { Nested::Paragraphs };
+        self.nested.push(kind);
+        match kind {
+            Nested::Itemize => "\\begin{itemize}\n",
+            Nested::Enumerate => "\\begin{enumerate}\n",
+            Nested::Quote => "\\begin{quote}\n",
+            Nested::Paragraphs => "\\par\n",
+        }
+    }
+
+    /// Closes the innermost list or quote as it was opened.
+    fn close(&mut self) -> &'static str {
+        match self.nested.pop() {
+            Some(Nested::Itemize) => "\\end{itemize}\n\n",
+            Some(Nested::Enumerate) => "\\end{enumerate}\n\n",
+            Some(Nested::Quote) => "\\end{quote}\n\n",
+            Some(Nested::Paragraphs) | None => "\n\n",
+        }
     }
 
     /// Writes the text read: escaped, its citations as their `\cite`, a block of code line
@@ -233,7 +313,7 @@ impl Writer<'_> {
 /// `text` escaped for LaTeX, its control characters (a line break of a block of code
 /// aside) and the marks of a placeholder as spaces: TeX takes no control character in a
 /// line, and nothing but the server writes a citation.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     let plain: String = text
         .chars()
         .map(|ch| {

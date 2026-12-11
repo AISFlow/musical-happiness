@@ -70,6 +70,22 @@ const logSkipped = (env) => (field, rec, size) => {
   env.Zotero.logError(new Error(`fvoci: ${what} is too large for one sync request${size ? ` (${size} bytes)` : ""} and was not sent`));
 };
 
+// The papers the server could give no citation key of their own (`unsettled`), each by its
+// title: every key like the one each asked for is taken in the reader's fvoci library, so
+// it keeps the key it had there, or has none.
+function tellUnsettled(env, delta, unsettled) {
+  const titles = new Map(delta.items.map((rec) => [rec.itemKey, rec.title]));
+  const lines = unsettled.map((item) => {
+    const title = titles.get(item.itemKey) || item.itemKey;
+    return item.kept
+      ? formatMessageSync(env, "fvoci-keys-unsettled-kept", { title, key: item.kept })
+      : formatMessageSync(env, "fvoci-keys-unsettled-none", { title });
+  });
+  const intro = formatMessageSync(env, "fvoci-keys-unsettled-intro");
+  const heading = formatMessageSync(env, "fvoci-keys-unsettled-title");
+  env.Services.prompt?.alert?.(env.Zotero.getMainWindows?.()[0] ?? null, heading, [intro, ...lines].join("\n"));
+}
+
 async function runSync(env, { libraryID, apiClient } = {}) {
   try {
     const libID = libraryID ?? env.Zotero.Libraries.userLibraryID;
@@ -82,13 +98,20 @@ async function runSync(env, { libraryID, apiClient } = {}) {
     const finalCursor = delta.maxCloudVersion > cursor ? delta.maxCloudVersion : 0;
     const skip = logSkipped(env);
     const plan = planFromDelta(delta, { cursor, finalCursor, skip });
-    const onSent = (step, res) => recordSentBatch(lib, delta, step, res);
+    // What each batch that got through said of its keys: told even when a later batch of the
+    // sync fails, as the batches recorded sent are not sent again.
+    const unsettled = [];
+    const onSent = (step, res) => {
+      recordSentBatch(lib, delta, step, res);
+      if (Array.isArray(res.unsettled)) unsettled.push(...res.unsettled);
+    };
     let totals;
     try {
       totals = await sendSyncPlan(client, { libraryId, plan, cursor, finalCursor, onSent, skip });
     } finally {
       // An unsaved record costs only a resend next time, so it never fails the sync.
       await saveSyncRecord(env, doc).catch((err) => env.Zotero.logError(err));
+      if (unsettled.length) tellUnsettled(env, delta, unsettled);
     }
     resetErrorNoticeState();
     return { libraryId, ...totals };

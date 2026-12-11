@@ -37,14 +37,29 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
              64 KiB while its account (by its session or its personal API token) or the \
              server had as many such bodies being read and decoded as it may: two of one \
              account and eight of the server, unless the server is configured otherwise. \
-             Nothing was done. Wait `retryAfter` (`Retry-After`) seconds and send it again."
+             Nothing was done. The answer is sent at once, while the body may still be \
+             coming, and on HTTP/1.1 the connection closes after it. Wait `retryAfter` \
+             (`Retry-After`) seconds and send it again: about as long as a permit is held \
+             (the youngest in the way so far, or permits lately), 1 to 60 seconds, as a \
+             body holds its permit while it comes."
         }
         Reason::RequestTooSlow => {
-            "Status 408 from any operation that takes JSON. The request's body passed \
-             64 KiB, and then paused for more than 5 seconds, or came slower than 64 KiB a \
-             second on average once 10 seconds had passed. Nothing was done, and what the \
-             server held for the body is free again. Send it again over a faster or \
+            "Status 408 from any operation that takes JSON. The request's body stopped \
+             coming or fell behind: it paused for more than 5 seconds, did not pass 64 KiB \
+             within 11 seconds, or once past 64 KiB sent less than 64 KiB for each second \
+             after the first. Its account's grace gives one of its bodies at a time 10 \
+             seconds more, while no more than half the server's permits have one, and an \
+             account whose body needed the grace has none for 60 seconds after that body \
+             ends. Nothing was done, and what the server held for the body is free again. \
+             The answer is sent at once, while the body may still be coming, and on \
+             HTTP/1.1 the connection closes after it. Send it again over a faster or \
              steadier connection."
+        }
+        Reason::AnotherAccount => {
+            "Status 412 from any operation a session sends. The request named, in \
+             `X-Fvoci-Account`, the user whose write it sends again, and the session is \
+             another user's: someone else signed in meanwhile. Nothing was done. The page \
+             keeps what was written and sends it no more."
         }
         Reason::StorageFull => {
             "Status 507. Storing the upload, copy, or archive would take the organization's \

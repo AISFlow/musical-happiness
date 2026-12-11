@@ -31,8 +31,9 @@ pub(super) fn describe_kind(kind: ErrorKind) -> &'static str {
         }
         ErrorKind::RequestTimeout => {
             "The request did not come in time, and nothing was done. The reason says how: \
-             `request_too_slow` for a JSON body over 64 KiB that stopped coming or fell \
-             behind."
+             `request_too_slow` for a JSON body that paused for more than 5 seconds, did \
+             not pass 64 KiB within 11 seconds, or once past 64 KiB fell behind 64 KiB a \
+             second."
         }
         ErrorKind::Conflict => {
             "The request is fine, but the state of things is against it: what it would make is \

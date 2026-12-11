@@ -5,8 +5,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import SidebarDialogs from '$lib/features/shell/SidebarDialogs.svelte';
 import TrashDialog from '$lib/features/shell/TrashDialog.svelte';
-import { m } from '$lib/i18n/paraglide/messages.js';
 import type { DeletedDavItem } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
@@ -87,12 +87,30 @@ describe('TrashDialog retention display', () => {
     expect(screen.getByTestId('trash-days-left')).toHaveTextContent('12 days left');
   });
 
-  it('says what a restore leaves off, however long the trash keeps', () => {
-    for (const said of [
-      m.shell_trash_boards_retention({ days: 14 }),
-      m.shell_trash_boards_retention_indefinite(),
-    ]) {
-      expect(said).toContain('public site, share link and intake form turned off');
+  it('says what a restore leaves off, however long the trash keeps', async () => {
+    for (const retentionDays of [14, null]) {
+      const workspace = await makeWorkspace(retentionDays);
+      render(SidebarDialogs, {
+        props: {
+          workspace,
+          access: undefined,
+          peopleOpen: false,
+          trash: makeTrash(),
+          trashOpen: true,
+          naming: { mode: 'create' },
+          namingOpen: false,
+          onSubmitName: vi.fn(),
+          asked: undefined,
+          askOpen: false,
+          onConfirmDelete: vi.fn(),
+          copyingContainer: undefined,
+          copyOpen: false,
+          onCopiedToWorkspace: vi.fn(),
+        },
+      });
+      const said = await screen.findByText(/public site, share link and intake form turned off/);
+      expect(said).toBeVisible();
+      cleanup();
     }
   });
 
@@ -114,7 +132,7 @@ describe('TrashDialog retention display', () => {
   });
 });
 
-describe('WebDAV Trash scoping, Empty trash, and stale-read filtering (F-06)', () => {
+describe('the WebDAV trash: its scope, emptying it, and stale reads', () => {
   it('uses workspace scope for personal space and shared admins, personal scope for non-admins', async () => {
     const workspace = await makeWorkspace(30);
     if (!workspace.info) throw new Error('expected workspace info');

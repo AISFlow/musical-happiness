@@ -113,7 +113,14 @@ pub(crate) async fn write_library_item_row_in_tx(
         .map_err(|e| e.missing_reference("library_item_target"))?
         .ok_or(StoreError::NoRows)?;
     let stored = LibraryItem::from_row(&row)?;
-    crate::paper::upsert_item_search_in_tx(scope, &stored, analyzed).await?;
+    let again = crate::paper::analyzed_again(item, stored.citekey.as_deref());
+    crate::paper::upsert_item_search_in_tx(
+        scope,
+        &stored.owner_id,
+        (stored.library_id, &stored.item_key),
+        again.as_ref().unwrap_or(analyzed),
+    )
+    .await?;
     Ok(stored)
 }
 

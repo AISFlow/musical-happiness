@@ -4,10 +4,11 @@
 //! - a job is ended only by its latest claim, and a file cited alone keeps its name to
 //!   who may open it (the line review's Minors);
 //! - a file in the Trash of 27A is out of the papers until it is restored (merge train 3),
-//!   and an item whose file is there is not shared;
+//!   an item whose file is there is not shared, and a hit of it opens no file;
 //! - an answer says that it was cut where more matched than a helper ranks, and a
 //!   substring with no trigram is looked for nowhere (26A, R1);
-//! - a file read while its plan changes is read again (28A, the line review).
+//! - a file read while its plan changes is read again (28A, the line review);
+//! - the pages read from a file are refused when it is overwritten as they are stored.
 //!
 //! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
 
@@ -514,5 +515,109 @@ async fn an_item_whose_file_is_in_the_trash_is_not_shared() {
     let item = read().await;
     let copy = item.dav_node_id.expect("the shared item's file");
     assert_ne!(copy, file.id, "the workspace has a copy of its own");
+    test.teardown().await;
+}
+
+/// A paper whose file is in the Trash is still found by its metadata, with no file to
+/// open, as every read of the item shows it: by its words and by its letters alike. Its
+/// file restored, the hit opens it again.
+#[tokio::test]
+async fn a_paper_found_while_its_file_is_in_the_trash_opens_no_file() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_trash_hit").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test.ensure_personal_root(&alice).await.expect("a root");
+    let file = upload_dav_file(&test, &root.id, "spectral.pdf", &alice, 95).await;
+    let mut upsert = item(&alice, ZoteroLibraryId::User(1), "HITT2345", Some(&file.id));
+    upsert.title = Some("Spectral clustering of citation graphs".to_owned());
+    test.upsert_library_item(&upsert).await.expect("the item");
+    let opened = async |query: &str| -> Vec<Option<String>> {
+        let hits = search_hits(&test, &alice, &test.workspace_id, query).await;
+        hits.into_iter()
+            .filter(|hit| hit.item_key.as_deref() == Some("HITT2345"))
+            .map(|hit| hit.dav_node_id)
+            .collect()
+    };
+    let live = vec![Some(file.id.clone())];
+    assert_eq!(opened("spectral").await, live, "by its words");
+    assert_eq!(opened("pectra").await, live, "by its letters");
+
+    test.delete_dav_node(&file.id, &alice, &FREE)
+        .await
+        .expect("delete");
+    assert_eq!(opened("spectral").await, [None], "by its words, no file");
+    assert_eq!(opened("pectra").await, [None], "by its letters, no file");
+
+    let trash = DavTrashTarget::Personal(&alice);
+    let restored = test.restore_deleted_dav_node(trash, &file.id).await;
+    assert!(
+        matches!(restored, Ok(DavRestoreOutcome::Restored(_))),
+        "{restored:?}"
+    );
+    assert_eq!(opened("spectral").await, live, "restored");
+    test.teardown().await;
+}
+
+/// Whether a statement of the test's database waits for a lock.
+async fn something_waits_for_a_lock(test: &common::TestStore) -> bool {
+    let waiting = test
+        .texts_unchecked(
+            "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() \
+             AND wait_event_type = 'Lock'",
+        )
+        .await
+        .expect("the activity");
+    waiting != ["0"]
+}
+
+#[tokio::test]
+async fn pages_of_a_file_overwritten_while_they_are_stored_are_refused() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice_overwritten_meanwhile").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let root = test.ensure_personal_root(&alice).await.expect("root");
+    let file = upload_dav_file(&test, &root.id, "racing.pdf", &alice, 94).await;
+
+    // An overwrite of the file is under way: it holds the file's row, its etag changed.
+    let mut writer = common::connect_past_the_store(&test.database_connection()).await;
+    let held = format!(
+        "BEGIN; UPDATE dav_nodes SET etag = 'overwritten' WHERE id = '{}'",
+        file.id
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(held))
+        .execute(&mut writer)
+        .await
+        .expect("the file is held");
+    let store: fvoci_store::Store = (*test).clone();
+    let (id, etag) = (file.id.clone(), file.etag.clone());
+    let pages = prepare_pages_for_storage(&[(1, "the text before the overwrite".to_owned())]);
+    let storing =
+        tokio::spawn(async move { store.replace_library_pages(&id, &etag, &pages).await });
+    // Until the pages wait for the overwrite, or are stored without waiting.
+    for _ in 0..500 {
+        if storing.is_finished() || something_waits_for_a_lock(&test).await {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    sqlx::raw_sql("COMMIT")
+        .execute(&mut writer)
+        .await
+        .expect("the overwrite is done");
+
+    let stored = storing.await.expect("ran").expect("asked");
+    assert!(
+        !stored,
+        "the pages of the file before its overwrite are refused"
+    );
+    let left = test
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT count(*)::text FROM library_pages WHERE dav_node_id = '{}'",
+            file.id
+        ))
+        .await
+        .expect("counted");
+    assert_eq!(left, ["0"], "no page of the file before is left");
     test.teardown().await;
 }
