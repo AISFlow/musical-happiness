@@ -136,8 +136,11 @@
   const statusText = $derived.by(() => {
     if (approval.isInstanceOrg) return m.operator_opencode_status_instance();
     if (!approval.approval) return m.operator_opencode_status_none();
-    return approval.approval.active
-      ? m.operator_opencode_status_active()
+    if (approval.approval.active) return m.operator_opencode_status_active();
+    // The server reads the dates in UTC: one not yet begun is not one that ended.
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    return approval.approval.approvedOn > todayUtc
+      ? m.operator_opencode_status_pending()
       : m.operator_opencode_status_expired();
   });
 

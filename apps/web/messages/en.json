@@ -3222,6 +3222,7 @@
   "operator_opencode_status_instance": "Instance organization",
   "operator_opencode_status_active": "Approved",
   "operator_opencode_status_expired": "Expired",
+  "operator_opencode_status_pending": "Not yet started",
   "operator_opencode_status_none": "Not approved",
   "operator_opencode_instance_note": "This is the instance organization. Its own members may choose OpenCode without storing a written approval record.",
   "operator_opencode_recorded": "Last recorded {at} by {by}.",

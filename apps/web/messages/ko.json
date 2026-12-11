@@ -3222,6 +3222,7 @@
   "operator_opencode_status_instance": "인스턴스 조직",
   "operator_opencode_status_active": "승인됨",
   "operator_opencode_status_expired": "만료됨",
+  "operator_opencode_status_pending": "시작 전",
   "operator_opencode_status_none": "미승인",
   "operator_opencode_instance_note": "이 조직은 인스턴스 자체 조직이므로 별도의 서면 승인 기록 없이 구성원이 OpenCode를 사용할 수 있습니다.",
   "operator_opencode_recorded": "최근 기록: {at} ({by})",
