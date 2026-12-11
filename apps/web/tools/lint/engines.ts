@@ -39,7 +39,8 @@ export const ENGINES: readonly { names: readonly string[]; holds: string }[] = [
   },
 ];
 
-const escaped = (name: string): string => name.replace(/[.$]/g, '\\$&');
+/** A name as a pattern that matches it and nothing else: every character a pattern reads otherwise, the backslash too. */
+const escaped = (name: string): string => name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 const NAMES = ENGINES.flatMap((engine) => engine.names)
   .map(escaped)
   .join('|');
