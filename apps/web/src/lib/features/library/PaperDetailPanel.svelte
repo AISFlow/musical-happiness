@@ -64,7 +64,7 @@
   /** The open paper, where it has a file to be like others: a space of a person has none. */
   const similarOf = $derived(
     store.selected &&
-      (store.selected.kind === 'file' || store.selected.davNodeId) &&
+      (store.selected.kind === 'file' || Boolean(store.selected.davNodeId || item?.davNodeId)) &&
       !isOwnSpace(workspace.info)
       ? store.selected
       : undefined,

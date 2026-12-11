@@ -7,6 +7,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import PaperDetailPanel from '$lib/features/library/PaperDetailPanel.svelte';
 import SimilarPapers from '$lib/features/library/SimilarPapers.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type {
@@ -15,6 +16,7 @@ import type {
   SimilarPapers as Similar,
 } from '$lib/state/library-types.ts';
 import { LibraryStore, type SelectedPaperRef } from '$lib/state/library.svelte.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 afterEach(() => {
   cleanup();
@@ -119,5 +121,75 @@ describe('SimilarPapers', () => {
     await settled();
     expect(screen.getByText('Later')).toBeTruthy();
     expect(screen.queryByText('Earlier')).toBeNull();
+  });
+
+  it('omits the subtitle span when a hit has no authors, year, or pageNumber', async () => {
+    const asked: Asked[] = [];
+    const store = storeAsked(asked);
+    render(SimilarPapers, { store, paper: file('f1') });
+    await settled();
+    asked[0]?.answer({
+      hits: [
+        {
+          davNodeId: 'f4',
+          visibility: 'workspace',
+          title: 'Minimal Paper',
+          snippet: '',
+          highlights: [],
+          score: 0.8,
+          canOpenFile: true,
+        },
+      ],
+      vectors: 'on',
+    });
+    await settled();
+    const button = screen.getByTestId('library-similar-item');
+    expect(button.querySelectorAll('span')).toHaveLength(1);
+  });
+
+  it('loads similar papers when an item is opened without davNodeId until detail resolves it', async () => {
+    const asked: Asked[] = [];
+    const store = storeAsked(asked);
+    store.selected = {
+      kind: 'item',
+      ownerId: 'u1',
+      libraryId: 'users/1',
+      itemKey: 'CITE0001',
+    };
+    store.detailStatus = 'ready';
+    store.detail = {
+      item: {
+        ownerId: 'u1',
+        libraryId: 'users/1',
+        itemKey: 'CITE0001',
+        visibility: 'workspace',
+        title: 'Cited Paper',
+        davNodeId: 'f-cited',
+        isOwner: true,
+        canOpenFile: true,
+        pageCount: 1,
+        ingestStatus: 'done',
+        backlinkCount: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      backlinks: [],
+    };
+    const workspace = {
+      info: { id: 'w', name: 'Lab', orgKind: 'shared' },
+      containers: [],
+    } as unknown as Workspace;
+    render(PaperDetailPanel, {
+      workspace,
+      store,
+      onOpenBacklink: vi.fn(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.query).toEqual({
+      ownerId: 'u1',
+      libraryId: 'users/1',
+      itemKey: 'CITE0001',
+    });
   });
 });
