@@ -34,7 +34,7 @@ pub fn select_probe_indices(
         .iter()
         .enumerate()
         .filter(|&(idx, line)| {
-            is_probe_active(idx, assignments, regions)
+            is_readable_line(idx, assignments, regions)
                 && line.width() >= 48.0
                 && line.width() / line.height().max(1.0) >= 2.0
         })
@@ -44,7 +44,7 @@ pub fn select_probe_indices(
         eligible = lines
             .iter()
             .enumerate()
-            .filter(|&(idx, _)| is_probe_active(idx, assignments, regions))
+            .filter(|&(idx, _)| is_readable_line(idx, assignments, regions))
             .map(|(idx, line)| (idx, line.width()))
             .collect();
     }
@@ -83,7 +83,7 @@ pub fn select_fallback_probe_indices(
         .enumerate()
         .filter(|&(idx, line)| {
             !already_probed.contains(&idx)
-                && is_probe_active(idx, assignments, regions)
+                && is_readable_line(idx, assignments, regions)
                 && line.width() >= 24.0
         })
         .map(|(idx, line)| {
@@ -106,13 +106,23 @@ pub fn select_fallback_probe_indices(
     picked
 }
 
-fn is_probe_active(idx: usize, assignments: &[Option<usize>], regions: &[LayoutRegion]) -> bool {
+/// Whether a line is read at all, and so may be probed: on a page without layout regions
+/// every line; otherwise a line assigned to a region that is neither a skipped graphic nor
+/// vertical.
+pub(crate) fn is_readable_line(
+    idx: usize,
+    assignments: &[Option<usize>],
+    regions: &[LayoutRegion],
+) -> bool {
+    if regions.is_empty() {
+        return true;
+    }
     assignments
         .get(idx)
         .copied()
         .flatten()
         .and_then(|reg_idx| regions.get(reg_idx))
-        .is_none_or(|reg| !reg.is_vertical() && !reg.is_skipped_image())
+        .is_some_and(|reg| !reg.is_vertical() && !reg.is_skipped_image())
 }
 
 pub(crate) struct ProbeRun {

@@ -22,7 +22,7 @@ use crate::layout::{
     page_orientation, postprocess_layout,
 };
 use crate::onnx_ops::{build_session, check_declared_output, read_decoder, run_det, run_layout};
-use crate::probe::{ProbeRun, probe_and_seed, recognize_remaining};
+use crate::probe::{ProbeRun, is_readable_line, probe_and_seed, recognize_remaining};
 use crate::types::{ImageSize, Language, Need, PageResponse, TimingsMs};
 
 /// Failure returned by a [`PageRecognizer`].
@@ -238,7 +238,7 @@ impl OnnxEngine {
             .iter()
             .enumerate()
             .map(|(idx, &quad)| {
-                is_readable_line(assignments[idx], &layout_regions)
+                is_readable_line(idx, &assignments, &layout_regions)
                     .then(|| crop_line_quad(image, quad))
             })
             .collect();
@@ -391,18 +391,6 @@ fn build_detailed_result(
         hanja_signals,
         probe_samples: probe_run.samples,
     }
-}
-
-fn is_readable_line(assignment: Option<usize>, regions: &[LayoutRegion]) -> bool {
-    if regions.is_empty() {
-        return true;
-    }
-    let Some(idx) = assignment else {
-        return false;
-    };
-    regions
-        .get(idx)
-        .is_some_and(|reg| !reg.is_skipped_image() && !reg.is_vertical())
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), RecognizeError> {

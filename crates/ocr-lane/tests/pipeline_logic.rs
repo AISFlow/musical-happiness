@@ -537,3 +537,25 @@ fn the_detector_input_keeps_the_maximum_side_and_the_pages_aspect() {
         "the aspect is kept: {width}x{height}"
     );
 }
+
+#[test]
+fn the_probe_takes_only_lines_that_are_read() {
+    // A readable text region, and a figure's caption-like lines outside every region: wider,
+    // so a probe that ranked them would take them first.
+    let regions = vec![make_region("text", [0, 0, 600, 1000], 0.0)];
+    let mut lines = Vec::new();
+    let mut assignments = Vec::new();
+    for row in 0..6_u8 {
+        let top = f32::from(row) * 60.0;
+        lines.push(make_quad(20.0, top, 320.0, top + 30.0));
+        assignments.push(Some(0));
+        lines.push(make_quad(700.0, top, 1600.0, top + 30.0));
+        assignments.push(None);
+    }
+    let picked = select_probe_indices(&lines, &assignments, &regions, 6);
+    assert_eq!(picked.len(), 6, "six lines are probed: {picked:?}");
+    assert!(
+        picked.iter().all(|&idx| assignments[idx] == Some(0)),
+        "only lines inside a readable region: {picked:?}"
+    );
+}
