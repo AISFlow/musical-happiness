@@ -1,0 +1,184 @@
+# gitleaks for the public repository: gitleaks' own rules, and those of
+# `xtask/src/secrets.rs`, which `cargo xtask check` runs on every file and on the commits
+# a change adds (gitleaks git). The patterns are classes, never a list of our hosts.
+# Go's regular expressions (RE2) have no lookaround: a boundary is a group of its own,
+# and `secretGroup` names what is reported.
+
+title = "fvoci: secrets and infrastructure addresses"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "fvoci-issued-token"
+description = "A token this server issues: personal API token or device token"
+regex = '''\bfvoci_(?:pat|dav)_[A-Za-z0-9_-]{32,}'''
+keywords = ["fvoci_pat_", "fvoci_dav_"]
+
+[[rules]]
+id = "webhook-signing-secret"
+description = "A webhook signing secret (whsec_)"
+regex = '''\bwhsec_[A-Za-z0-9+/=_-]{24,}'''
+keywords = ["whsec_"]
+[[rules.allowlists]]
+description = "The Standard Webhooks test vector of the signature's tests"
+paths = ['''(?:^|/)crates/server/src/webhook\.rs$''']
+
+[[rules]]
+id = "secret-set-by-name"
+description = "A quoted literal secret set by a name like the server's (embed_api_key, *_token, *_secret, *_secret_access_key, *_password)"
+regex = '''(?i)[a-z0-9_.-]*(?:api_?key|secret_key|access_key|token|secret|password)["']?[ \t]*[:=][ \t]*["']([A-Za-z0-9_./+=~-]{20,})["']'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["key", "token", "secret", "password"]
+
+[[rules]]
+id = "secret-set-by-name-in-env"
+description = "A secret set in an environment file's line (EMBED_API_KEY=...)"
+regex = '''(?im)^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:API_?KEY|SECRET_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*([A-Za-z0-9_./+=~-]{20,})[ \t]*$'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["key", "token", "secret", "password"]
+
+[[rules]]
+id = "object-storage-key-id"
+description = "An object-storage access key ID set by name: AWS's 20 characters or R2's 32 hex digits"
+regex = '''(?i)access_key_id["']?[ \t]*[:=][ \t]*["']?([0-9a-f]{32}|[A-Z0-9]{20})(?:[^A-Za-z0-9]|$)'''
+secretGroup = 1
+keywords = ["access_key_id"]
+
+[[rules]]
+id = "r2-account-endpoint"
+description = "A Cloudflare R2 endpoint, which names the account"
+regex = '''(?i)(?:^|[^0-9a-z_])([0-9a-f]{32}\.r2\.cloudflarestorage\.com)'''
+secretGroup = 1
+keywords = ["r2.cloudflarestorage.com"]
+
+[[rules]]
+id = "oci-api-key-fingerprint"
+description = "An OCI API key fingerprint: sixteen hex pairs joined by colons"
+regex = '''(?:^|[^0-9A-Fa-f:])((?:[0-9A-Fa-f]{2}:){15}[0-9A-Fa-f]{2})(?:[^0-9A-Fa-f:]|$)'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "Oracle's published request-signing example and the fake provider of the API tests"
+paths = [
+  '''(?:^|/)crates/server/src/config/mail\.rs$''',
+  '''(?:^|/)crates/server/tests/api/fake_provider\.rs$''',
+]
+
+[[rules]]
+id = "private-host-name"
+description = "A host name under a suffix only a private network resolves"
+regex = '''(?i)(?:^|[^0-9a-z.-])((?:[0-9a-z-]+\.)+(?:ts\.net|home\.arpa|oraclevcn\.com|oraclecloud\.internal|compute\.internal|ec2\.internal|cluster\.local|intranet))(?:[^0-9a-z-]|$)'''
+secretGroup = 1
+keywords = [".ts.net", ".home.arpa", ".oraclevcn.com", ".internal", ".cluster.local", ".intranet"]
+
+[[rules]]
+id = "private-host-name-in-address"
+description = "A .lan or .corp host name written as an address"
+regex = '''(?i)(?:@|//)((?:[0-9a-z-]+\.)+(?:lan|corp))(?:[:/]|$)'''
+secretGroup = 1
+keywords = [".lan", ".corp"]
+
+[[rules]]
+id = "tailscale-ipv4"
+description = "A Tailscale address (100.64.0.0/10)"
+regex = '''(?:^|[^0-9.])(100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(?:[^0-9.]|$)'''
+secretGroup = 1
+keywords = ["100."]
+[[rules.allowlists]]
+description = "The boundaries the egress rules are tried with"
+paths = [
+  '''(?:^|/)crates/server/src/egress\.rs$''',
+  '''(?:^|/)crates/server/src/app/reader/target\.rs$''',
+]
+
+[[rules]]
+id = "tailscale-ipv6"
+description = "A Tailscale IPv6 address (fd7a:115c:a1e0::/48)"
+regex = '''(?i)(?:^|[^0-9a-z:])(fd7a:115c:a1e0:[0-9a-f:]*)'''
+secretGroup = 1
+keywords = ["fd7a:115c:a1e0"]
+
+[[rules]]
+id = "public-ipv4"
+description = "An IPv4 address written as one, outside the private and documentation ranges"
+regex = '''(?:["'`@=\[(,]|[^0-9A-Za-z.]/|: |- )((?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3})(?:[:/"'`\]),; ]|$)'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "Private, loopback, link-local, documentation, benchmarking and reserved ranges, and everyone's resolvers"
+regexTarget = "secret"
+regexes = [
+  '''^(?:0|10|127|22[4-9]|2[3-5][0-9])\.''',
+  '''^169\.254\.''',
+  '''^172\.(?:1[6-9]|2[0-9]|3[01])\.''',
+  '''^192\.168\.''',
+  '''^192\.0\.[02]\.''',
+  '''^192\.88\.99\.''',
+  '''^198\.(?:18|19)\.''',
+  '''^198\.51\.100\.''',
+  '''^203\.0\.113\.''',
+  '''^(?:1\.1\.1\.1|1\.0\.0\.1|1\.2\.3\.4|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9|93\.184\.216\.34)$''',
+  # Tailscale's range is the rule above's.
+  '''^100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.''',
+]
+[[rules.allowlists]]
+description = "The addresses the egress and trusted-proxy rules are tried with"
+paths = [
+  '''(?:^|/)crates/server/src/config/trusted_proxies\.rs$''',
+  '''(?:^|/)crates/server/src/egress\.rs$''',
+  '''(?:^|/)crates/server/src/app/reader/target\.rs$''',
+]
+
+[[rules]]
+id = "public-ipv6"
+description = "A global unicast IPv6 address outside the documentation ranges"
+regex = '''(?i)(?:^|[^0-9a-z:])((?:2[0-9a-f]{3}|3[0-9a-f]{3})(?:(?::[0-9a-f]{1,4}){0,6}::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?|(?::[0-9a-f]{1,4}){7}))(?:[^0-9a-z:]|$)'''
+secretGroup = 1
+[[rules.allowlists]]
+description = "Documentation, 6to4 and IETF ranges, and everyone's resolvers"
+regexTarget = "secret"
+regexes = [
+  '''(?i)^2001:(?:db8|0?[01][0-9a-f]{2}|0?[0-9a-f]{1,2}):''',
+  '''(?i)^2002:''',
+  '''(?i)^3fff:0?[0-9a-f]{0,3}:''',
+  '''(?i)^2001:4860:4860::88(?:88|44)$''',
+  '''(?i)^2606:4700:4700::10?0?1$''',
+]
+[[rules.allowlists]]
+description = "The addresses the egress rules are tried with"
+paths = ['''(?:^|/)crates/server/src/egress\.rs$''']
+
+[[rules]]
+id = "dotenv-file"
+description = "A committed .env file (the templates .env.example, .env.sample and .env.template are allowed)"
+path = '''(?:^|/)\.env(?:\.[^/]+)?$'''
+[[rules.allowlists]]
+paths = ['''(?:^|/)\.env\.(?:example|sample|template)$''']
+
+[[allowlists]]
+description = "This configuration, and the keys made for the tests of the OCI mail provider"
+paths = [
+  '''(?:^|/)\.gitleaks\.toml$''',
+  '''(?:^|/)crates/server/src/app/mail/provider/testdata/''',
+  '''(?:^|/)crates/server/src/app/mail/provider/http_signature\.rs$''',
+]
+
+[[allowlists]]
+description = "Stand-ins, not secrets; and the RFC 6455 sample nonce of a document"
+targetRules = ["generic-api-key", "secret-set-by-name", "secret-set-by-name-in-env"]
+stopwords = [
+  "example", "test", "sample", "synthetic", "placeholder", "changeme", "replace", "dummy",
+  "fake", "secret", "password", "confidential", "redacted", "xyzzy", "xxxx", "abcdef",
+  "123456", "organization_boundary",
+]
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''', '''^fvoci_(?:pat|dav)_''']
+
+[[allowlists]]
+description = "Amazon SNS's sample messages in the tests of mail events, and the file hashes of the vendored editor"
+targetRules = ["generic-api-key", "secret-set-by-name", "secret-set-by-name-in-env"]
+paths = [
+  '''(?:^|/)crates/server/src/app/mail_events/testdata/''',
+  '''(?:^|/)crates/server/tests/api/mail_events\.rs$''',
+  '''(?:^|/)vendor/rhwp-studio/upstream\.json$''',
+]
