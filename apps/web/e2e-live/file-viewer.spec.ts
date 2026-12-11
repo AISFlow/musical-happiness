@@ -8,6 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { koreanDocx, koreanPdf } from '../tests/support/viewer-files.ts';
 
+import { refusals, watchRefusals } from './errors.support.ts';
 import {
   boardPath,
   makeBoard,
@@ -58,6 +59,7 @@ test('a PDF and a Word document are viewed on the card, and by the reader of the
   expect(frameDocument.headers()['access-control-allow-origin']).toBe('*');
 
   const errors = watchErrors(page);
+  await watchRefusals(page);
   await page.goto(boardPath(board, board.viewId, cardId));
   await signInOnPage(page, owner);
   await page.getByTestId('attach-input').setInputFiles([
@@ -83,8 +85,12 @@ test('a PDF and a Word document are viewed on the card, and by the reader of the
     ),
   );
   expect(fetched).toBe('refused');
-  // Refused by the frame's own policy, which the watcher hears there.
-  await expect.poll(() => errors.join('\n')).toContain("connect-src 'none'");
+  // Refused by the frame's own policy, as the frame itself tells it: each engine words its
+  // console its own way, and a cross-origin address may be told as its origin alone.
+  const refusedHere = `/static/viewer-frame.html: connect-src refused ${new URL(base).origin}`;
+  await expect
+    .poll(async () => (await refusals(page)).some((one) => one.startsWith(refusedHere)))
+    .toBe(true);
   await close(page);
 
   await view(page, '회의록.docx');
