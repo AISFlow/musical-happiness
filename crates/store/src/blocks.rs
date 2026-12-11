@@ -67,7 +67,7 @@ const LISTED_FIRST_IMAGE: usize = 17;
 /// The order of every list of blocks.
 pub(crate) const OLDEST_FIRST: &str = " ORDER BY created_at, id";
 
-/// The non-diary titled document block types, matching the partial index
+/// The non-diary titled document block types: the list of the partial index
 /// `blocks_container_titled_updated_at_idx` in `0001_baseline.sql`.
 pub(crate) const TITLED_BLOCK_TYPES_SQL: &str = "('card', 'page', 'unit', 'journal_entry')";
 
