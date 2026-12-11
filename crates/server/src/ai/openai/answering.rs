@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use crate::ai::sse::{FrameSplitter, Malformed, error_kind};
-use crate::ai::stream::{CUT_SHORT, Failure, Finished, Piece};
+use crate::ai::stream::{CUT_SHORT, Failure, Finished, MAX_ANSWER_BYTES, Piece, TOO_LARGE};
 
 /// One parsed event from an `OpenAI` Chat Completions SSE stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,12 +83,13 @@ fn parse_payload(data: &str) -> Result<OpenAiEvent, Malformed> {
 /// Streamed `OpenAI` Chat Completions answer read piece by piece via [`Answering::next`].
 #[derive(Debug)]
 pub(crate) struct Answering {
-    response: reqwest::Response,
+    response: Option<reqwest::Response>,
     frames: FrameSplitter,
     queued: VecDeque<OpenAiEvent>,
     finished: Finished,
     finish_reason: Option<String>,
     refused: bool,
+    emitted_bytes: usize,
     deadline: Instant,
     idle_timeout: Duration,
     over: bool,
@@ -101,16 +102,23 @@ impl Answering {
         idle_timeout: Duration,
     ) -> Self {
         Self {
-            response,
+            response: Some(response),
             frames: FrameSplitter::default(),
             queued: VecDeque::new(),
             finished: Finished::default(),
             finish_reason: None,
             refused: false,
+            emitted_bytes: 0,
             deadline,
             idle_timeout,
             over: false,
         }
+    }
+
+    fn close(&mut self) {
+        self.over = true;
+        self.queued.clear();
+        self.response = None;
     }
 
     /// The next piece of the answer; `None` after [`Piece::Done`].
@@ -118,7 +126,7 @@ impl Answering {
     /// # Errors
     ///
     /// Returns [`Failure::Refused`] on `content_filter` or delta refusal, and the failure
-    /// of a stream that broke off or timed out.
+    /// of a stream that broke off, exceeded [`MAX_ANSWER_BYTES`], or timed out.
     pub(crate) async fn next(&mut self) -> Result<Option<Piece>, Failure> {
         loop {
             if self.over {
@@ -153,11 +161,17 @@ impl Answering {
                         self.finish_reason = Some(reason);
                     }
                     if let Some(text) = text {
+                        let next_bytes = self.emitted_bytes.saturating_add(text.len());
+                        if next_bytes > MAX_ANSWER_BYTES {
+                            self.close();
+                            return Err(Failure::Broken(TOO_LARGE.to_owned()));
+                        }
+                        self.emitted_bytes = next_bytes;
                         return Ok(Some(Piece::Text(text)));
                     }
                 }
                 OpenAiEvent::Done => {
-                    self.over = true;
+                    self.close();
                     if self.refused {
                         return Err(Failure::Refused);
                     }
@@ -174,7 +188,7 @@ impl Answering {
                     return Ok(Some(Piece::Done(self.finished.clone())));
                 }
                 OpenAiEvent::Failed(kind) => {
-                    self.over = true;
+                    self.close();
                     return Err(Failure::Broken(kind));
                 }
             }
@@ -182,26 +196,30 @@ impl Answering {
     }
 
     async fn read_more(&mut self) -> Result<(), Failure> {
-        let read = tokio::time::timeout_at(self.deadline, self.response.chunk());
+        let Some(response) = self.response.as_mut() else {
+            self.over = true;
+            return Err(Failure::Broken(CUT_SHORT.to_owned()));
+        };
+        let read = tokio::time::timeout_at(self.deadline, response.chunk());
         let chunk = match read.await {
             Ok(Ok(Some(chunk))) => chunk,
             Ok(Ok(None)) => {
-                self.over = true;
+                self.close();
                 return Err(Failure::Broken(CUT_SHORT.to_owned()));
             }
             Ok(Err(_)) | Err(_) => {
-                self.over = true;
+                self.close();
                 return Err(Failure::Unreachable);
             }
         };
         self.deadline = Instant::now() + self.idle_timeout;
         let payloads = self.frames.push(&chunk).map_err(|_| {
-            self.over = true;
+            self.close();
             Failure::Broken("stream_malformed".to_owned())
         })?;
         for payload in payloads {
             let event = parse_payload(&payload).map_err(|_| {
-                self.over = true;
+                self.close();
                 Failure::Broken("stream_malformed".to_owned())
             })?;
             self.queued.push_back(event);

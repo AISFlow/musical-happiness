@@ -12,6 +12,14 @@ pub(crate) const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 /// The kind of a stream that ended before the message was over.
 pub(crate) const CUT_SHORT: &str = "stream_cut_short";
 
+/// The most bytes of text one answer may stream: 512 KiB, 32 bytes for each of the
+/// [`fvoci_model::AI_MAX_OUTPUT_TOKENS`] any request asks for, so that a provider which
+/// ignores the token limit cannot make the server hold an answer without end.
+pub(crate) const MAX_ANSWER_BYTES: usize = 512 * 1024;
+
+/// The kind of an answer cut off at [`MAX_ANSWER_BYTES`].
+pub(crate) const TOO_LARGE: &str = "response_too_large";
+
 /// Upper bound on a provider-supplied `Retry-After` duration (1 hour).
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 

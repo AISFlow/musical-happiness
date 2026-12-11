@@ -12,7 +12,9 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use super::prompt::Prompt;
-use super::stream::{CUT_SHORT, Endpoint, Failure, Piece, Target, TokenLimitField};
+use super::stream::{
+    CUT_SHORT, Endpoint, Failure, MAX_ANSWER_BYTES, Piece, TOO_LARGE, Target, TokenLimitField,
+};
 use super::{Assistant, Finished};
 use crate::config::ai::{AiSettings, ApiKey};
 use crate::egress::Addresses;
@@ -35,6 +37,8 @@ enum MockMode {
     Malformed,
     Status(u16, Option<u64>),
     Redirect,
+    /// Valid text pieces whose total passes the cap of one answer.
+    Flood,
 }
 
 #[derive(Debug, Clone)]
@@ -271,8 +275,23 @@ fn anthropic_chunks(mode: MockMode) -> Vec<String> {
             ),
         ],
         MockMode::Malformed => vec!["data: not-valid-json\n\n".to_owned()],
+        MockMode::Flood => {
+            let piece = format!(
+                "event: content_block_delta\ndata: {}\n\n",
+                json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": flood_piece()}})
+            );
+            [vec![start], vec![piece; FLOOD_PIECES], stop("end_turn")].concat()
+        }
         MockMode::Status(..) | MockMode::Redirect => Vec::new(),
     }
+}
+
+/// How many [`flood_piece`]s a flooding mock sends: together past the cap of one answer,
+/// each far below the cap of one event.
+const FLOOD_PIECES: usize = MAX_ANSWER_BYTES / (16 * 1024) + 8;
+
+fn flood_piece() -> String {
+    "x".repeat(16 * 1024)
 }
 
 fn openai_chunks(mode: MockMode) -> Vec<String> {
@@ -311,6 +330,13 @@ fn openai_chunks(mode: MockMode) -> Vec<String> {
             ),
         ],
         MockMode::Malformed => vec!["data: not-valid-json\n\n".to_owned()],
+        MockMode::Flood => {
+            let piece = format!(
+                "data: {}\n\n",
+                json!({"id": "c1", "model": "answered-model", "choices": [{"index": 0, "delta": {"content": flood_piece()}, "finish_reason": null}]})
+            );
+            [vec![piece; FLOOD_PIECES], finish("stop")].concat()
+        }
         MockMode::Status(..) | MockMode::Redirect => Vec::new(),
     }
 }
@@ -412,6 +438,7 @@ async fn assert_stream_edge_cases(
             MockMode::Malformed,
             Failure::Broken("stream_malformed".to_owned()),
         ),
+        (MockMode::Flood, Failure::Broken(TOO_LARGE.to_owned())),
     ] {
         mock.set_mode(mode);
         let mut ans = assistant
