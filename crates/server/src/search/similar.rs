@@ -19,6 +19,14 @@ use crate::error::AppError;
 /// How many papers are shown like one.
 pub const SIMILAR_PAPERS: usize = 5;
 
+/// The paper asked of, as the locator names it, before the search is admitted.
+enum Seed<'a> {
+    /// By the key of its item in a library.
+    Item(&'a str),
+    /// By its file.
+    File(&'a str),
+}
+
 impl App {
     /// The papers likest the one `locator` names (its item, or its file), of those
     /// `reader` reads, by the vectors already made of their pages: none, and why, where
@@ -36,17 +44,21 @@ impl App {
         if reader.role == WorkspaceRole::Guest {
             return Err(AppError::not_found("workspace"));
         }
-        if locator.item_key.is_none() && locator.dav_node_id.is_none() {
-            return Err(AppError::bad_request(
-                "either itemKey or davNodeId must be provided",
-            ));
-        }
+        let seed = match (locator.item_key, locator.dav_node_id) {
+            (Some(key), _) => Seed::Item(key),
+            (None, Some(id)) => Seed::File(id),
+            (None, None) => {
+                return Err(AppError::bad_request(
+                    "either itemKey or davNodeId must be provided",
+                ));
+            }
+        };
         let by = self
             .search()
             .admit(reader.user_id)
             .map_err(AppError::rate_limited)?;
-        let dav_node_id = match (locator.item_key, locator.dav_node_id) {
-            (Some(key), _) => {
+        let dav_node_id = match seed {
+            Seed::Item(key) => {
                 let Some(_turn) = self.search().database_turn(by.into()).await else {
                     return Err(super::unavailable());
                 };
@@ -66,8 +78,7 @@ impl App {
                     .dav_node_id
                     .ok_or_else(|| AppError::not_found("library_file"))?
             }
-            (None, Some(id)) => id.to_owned(),
-            (None, None) => unreachable!("checked before admit"),
+            Seed::File(id) => id.to_owned(),
         };
         let model = match self.active_route(by).await {
             Ok(active) => active.model,
@@ -96,7 +107,9 @@ impl App {
                 return Ok(None);
             };
             if hits.is_empty() {
-                let Some(pending) = store.paper_seed_pending(&dav_node_id, &model, by).await?
+                let Some(pending) = store
+                    .paper_seed_pending(&caller_id, &workspace_id, &dav_node_id, &model, by)
+                    .await?
                 else {
                     return Ok(None);
                 };
