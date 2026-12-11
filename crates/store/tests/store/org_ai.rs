@@ -264,7 +264,7 @@ async fn destination_change_with_stored_key_refuses_keep() {
     assert!(
         matches!(
             moved_res,
-            Ok(fvoci_store::OrgAiWriteOutcome::KeyRequiredForDestinationChange)
+            Ok(fvoci_store::OrgAiSave::KeyRequiredForDestinationChange)
         ),
         "expected KeyRequiredForDestinationChange on base_url change, got {moved_res:?}"
     );
@@ -280,7 +280,7 @@ async fn destination_change_with_stored_key_refuses_keep() {
     assert!(
         matches!(
             prov_res,
-            Ok(fvoci_store::OrgAiWriteOutcome::KeyRequiredForDestinationChange)
+            Ok(fvoci_store::OrgAiSave::KeyRequiredForDestinationChange)
         ),
         "expected KeyRequiredForDestinationChange on provider change, got {prov_res:?}"
     );

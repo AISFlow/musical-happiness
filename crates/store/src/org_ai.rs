@@ -146,7 +146,7 @@ pub struct OrgAiChange {
 
 /// Result of attempting to write an organization's AI assistant settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OrgAiWriteOutcome {
+pub enum OrgAiSave {
     /// Settings were saved (or unchanged).
     Saved(OrgAiSettings),
     /// Provider or base URL changed while a sealed key is stored, without a replacement
@@ -154,7 +154,7 @@ pub enum OrgAiWriteOutcome {
     KeyRequiredForDestinationChange,
 }
 
-impl OrgAiWriteOutcome {
+impl OrgAiSave {
     /// Returns the saved settings if the write succeeded.
     #[must_use]
     pub fn into_saved(self) -> Option<OrgAiSettings> {
@@ -184,7 +184,7 @@ impl Store {
     /// changes nothing writes nothing. The organization's row is held while the
     /// settings are read and written, so that two changes are made one after the
     /// other. If a key is stored and `provider` or `base_url` changes with
-    /// [`ApiKeyChange::Keep`], returns [`OrgAiWriteOutcome::KeyRequiredForDestinationChange`]
+    /// [`ApiKeyChange::Keep`], returns [`OrgAiSave::KeyRequiredForDestinationChange`]
     /// so a sealed key is never silently carried to a new destination.
     ///
     /// # Errors
@@ -196,7 +196,7 @@ impl Store {
         &self,
         change: &OrgAiChange,
         actor_id: &str,
-    ) -> Result<OrgAiWriteOutcome, StoreError> {
+    ) -> Result<OrgAiSave, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
             let before = read(scope).await?.unwrap_or_default();
@@ -206,11 +206,11 @@ impl Store {
                 && destination_changed
                 && matches!(change.api_key, ApiKeyChange::Keep)
             {
-                return Ok(OrgAiWriteOutcome::KeyRequiredForDestinationChange);
+                return Ok(OrgAiSave::KeyRequiredForDestinationChange);
             }
             let changed = changed_names(&before, change);
             if changed.is_empty() {
-                return Ok(OrgAiWriteOutcome::Saved(before));
+                return Ok(OrgAiSave::Saved(before));
             }
             let (sealed, hint) = match &change.api_key {
                 ApiKeyChange::Keep => (before.sealed_api_key.clone(), before.key_hint.clone()),
@@ -248,7 +248,7 @@ impl Store {
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgAiUpdated, &org_id)
                 .with_detail(&changed.join(","));
             audit::record_entry(scope, &entry).await?;
-            Ok(OrgAiWriteOutcome::Saved(stored))
+            Ok(OrgAiSave::Saved(stored))
         })
         .await
     }
