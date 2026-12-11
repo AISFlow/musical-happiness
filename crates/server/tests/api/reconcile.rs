@@ -1,8 +1,8 @@
 //! The comparison of the file storage with the records: what it reports, and that it
 //! dooms only when asked, only what nothing names, and only what is old enough.
 
-mod ambiguous_commit;
-mod commit_proxy;
+pub(crate) mod ambiguous_commit;
+pub(crate) mod commit_proxy;
 
 use fvoci_model::{ContainerVisibility, Upload, UploadPurpose, new_id};
 use fvoci_server::app::{

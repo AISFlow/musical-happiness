@@ -68,10 +68,11 @@ enum Removal {
 }
 
 impl App {
-    /// Dooms the objects whose writing stopped long ago, then removes the doomed
-    /// objects that are due at `now`, up to 5,000 a run, and counts what is listed
-    /// into the metrics. What cannot be removed is noted with the kind of its error and
-    /// tried again later.
+    /// Judges the staged blobs of this process's imports whose commit is not known
+    /// ([`UnsettledStaged`](crate::app::import::staged_blobs::UnsettledStaged)). Then
+    /// dooms the objects whose writing stopped long ago, removes the doomed objects that
+    /// are due at `now`, up to 5,000 a run, and counts what is listed into the metrics.
+    /// What cannot be removed is noted with the kind of its error and tried again later.
     ///
     /// # Errors
     ///
@@ -79,6 +80,9 @@ impl App {
     /// once it lost it during the run), and the store's error if the list cannot be
     /// read, or counted for the metrics.
     pub async fn remove_doomed_objects(&self, now: i64) -> Result<RemovedObjects, AppError> {
+        // This process's own: judged whether or not it holds the lock.
+        let unsettled = self.upload_concurrency().unsettled_staged();
+        unsettled.judge(self, now).await;
         self.require_server_lock()?;
         // While rows name places otherwise than the one way, every place counts as held
         // (`Store::held_objects`): the doomed objects wait, listed, for those rows to be

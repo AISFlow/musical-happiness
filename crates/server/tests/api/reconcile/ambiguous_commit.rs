@@ -5,6 +5,7 @@
 //! sweep keeps what a row holds and removes the rest, both only after the settle window.
 
 use fvoci_model::{Block, BlockType, ContainerVisibility, JsonMap, new_id};
+use fvoci_server::app::{ImportFormat, NoteGrouping, NoteImport};
 use fvoci_server::auth::now_millis;
 use fvoci_store::testing::CONN_STRING_ENV;
 use reqwest::StatusCode;
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 use super::commit_proxy::{CommitProxy, Lost, host_of};
 use crate::common::{ApiResponse, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::files::{upload, uploaded_id};
+use crate::import_notes::{ENEX_DOCTYPE, enex, enex_note_with_files};
 use crate::loose_objects::{all_listed, exists, remove_doomed};
 use crate::uploads::{tus_checksum, tus_create_file, tus_patch};
 
@@ -46,6 +48,23 @@ async fn recorded_paths(ts: &TestServer) -> Vec<String> {
         .texts_unchecked("SELECT path FROM files UNION ALL SELECT path FROM file_versions")
         .await
         .expect("the files are read")
+}
+
+/// The blobs whose references count more than nothing while no file or version names
+/// them: what a release that never came leaves behind.
+pub(crate) async fn blobs_no_row_holds(ts: &TestServer) -> Vec<String> {
+    ts.app
+        .store()
+        .system()
+        .texts_unchecked(
+            "SELECT b.blob_id::text FROM blobs b WHERE b.ref_count > 0 \
+             AND NOT EXISTS (SELECT 1 FROM files f \
+               WHERE f.org_id = b.org_id AND f.blob_id = b.blob_id) \
+             AND NOT EXISTS (SELECT 1 FROM file_versions v \
+               WHERE v.org_id = b.org_id AND v.blob_id = b.blob_id) ORDER BY 1",
+        )
+        .await
+        .expect("the blobs are read")
 }
 
 /// Runs `request` with the next `COMMIT` of a statement holding `text` lost as `lost`,
@@ -257,4 +276,55 @@ async fn a_restored_version_whose_commit_answer_is_lost_keeps_its_object() {
     assert!(status.is_server_error(), "{status}");
     judged(&ts, Lost::Answer, before).await;
     ts.teardown().await;
+}
+
+/// An import's blobs, whose references are counted before its transaction: with its
+/// `COMMIT` lost they are given back once the settle window ends with its files still not
+/// recorded, and with the answer lost its files hold them and nothing is given back.
+#[tokio::test]
+async fn an_imports_staged_blobs_are_judged_by_whether_its_files_are_recorded() {
+    for lost in [Lost::Commit, Lost::Answer] {
+        let (proxy, ts) = proxied().await;
+        let dir = std::env::temp_dir().join(format!("fvoci-unsettled-{}", new_id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let path = dir.join("Recipes.enex");
+        let export = enex(&enex_note_with_files(), ENEX_DOCTYPE);
+        std::fs::write(&path, export).expect("the export");
+        let notes = NoteImport {
+            grouping: NoteGrouping::None,
+            file_name: Some("Recipes.enex".to_owned()),
+            ..NoteImport::default()
+        };
+        let importer = ts.client.me().await.id;
+        proxy.lose(lost, RECORDS_A_FILE);
+        let outcome = ts
+            .app
+            .import_notes(
+                &path,
+                ImportFormat::Evernote,
+                TEST_WORKSPACE_ID,
+                &importer,
+                &notes,
+            )
+            .await;
+        assert!(proxy.lost(), "the import's transaction was the one lost");
+        assert!(outcome.is_err(), "{lost:?}");
+        let staged = blobs_no_row_holds(&ts).await;
+        assert_eq!(staged.is_empty(), lost == Lost::Answer, "{lost:?}");
+        remove_doomed(&ts, now_millis()).await;
+        assert_eq!(
+            blobs_no_row_holds(&ts).await,
+            staged,
+            "kept within the window"
+        );
+        remove_doomed(&ts, now_millis() + PAST_THE_WINDOW).await;
+        assert_eq!(
+            blobs_no_row_holds(&ts).await,
+            Vec::<String>::new(),
+            "{lost:?}"
+        );
+        every_record_has_its_object(&ts).await;
+        std::fs::remove_dir_all(&dir).expect("the directory goes");
+        ts.teardown().await;
+    }
 }
