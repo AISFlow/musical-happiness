@@ -168,10 +168,11 @@ fn bearer_tokens_the_embedding_key_and_the_servers_tokens_are_refused() {
     assert_eq!(scan("deploy/lane.sh", references), Vec::<String>::new());
 }
 
-/// The `SECRET_KEYS` of the server's configuration, read from its sources.
-fn configured_secret_keys(root: &Path) -> Vec<String> {
+/// The names in the `SECRET_KEYS` lists of the server's configuration, read from its
+/// sources.
+fn configured_secret_names(root: &Path) -> Vec<String> {
     let directory = root.join("crates/server/src/config");
-    let mut keys = Vec::new();
+    let mut names = Vec::new();
     for entry in std::fs::read_dir(&directory).expect("the configuration's directory") {
         let path = entry.expect("an entry of the directory").path();
         if path.extension().is_none_or(|extension| extension != "rs") {
@@ -183,28 +184,28 @@ fn configured_secret_keys(root: &Path) -> Vec<String> {
             .filter(|line| line.contains("SECRET_KEYS: [&str;"))
         {
             let list = line.split_once("= [").map_or("", |(_, list)| list);
-            keys.extend(list.split('"').skip(1).step_by(2).map(str::to_owned));
+            names.extend(list.split('"').skip(1).step_by(2).map(str::to_owned));
         }
     }
-    keys
+    names
 }
 
 #[test]
 fn every_secret_the_server_is_configured_with_is_refused_by_its_name() {
-    let mut keys = configured_secret_keys(&crate::workspace_root());
+    let mut names = configured_secret_names(&crate::workspace_root());
     assert!(
-        keys.iter().any(|key| key == "cloudflare_api_token"),
-        "{keys:?}"
+        names.iter().any(|name| name == "cloudflare_api_token"),
+        "the lists of the configuration are read: cloudflare_api_token is among them"
     );
     // Read apart from the lists: the sealing key, the metrics token, the SMTP password
     // and the file storage's S3 secret (`file_storage_s3.secret`).
-    keys.extend(["secret_key", "metrics_token", "smtp_password", "secret"].map(str::to_owned));
-    for (seed, key) in (20..).zip(&keys) {
+    names.extend(["secret_key", "metrics_token", "smtp_password", "secret"].map(str::to_owned));
+    for (seed, name) in (20..).zip(&names) {
         let value = synthetic(40, seed);
-        let env = format!("{}{}", "FVOCI_", key.to_ascii_uppercase());
+        let env = format!("{}{}", "FVOCI_", name.to_ascii_uppercase());
         for line in [
-            format!("\"{key}\": \"{value}\","),
-            format!("{key} = \"{value}\""),
+            format!("\"{name}\": \"{value}\","),
+            format!("{name} = \"{value}\""),
             format!("{env}={value}"),
         ] {
             assert_places(
