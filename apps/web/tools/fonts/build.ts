@@ -65,7 +65,7 @@ function selectedFamilies(): Family[] {
 }
 
 /** A digest of everything the output depends on: the files of `here` (this tool's), and what cuts. */
-export function inputDigest(families: Family[], here = import.meta.dirname): string {
+export function inputDigest(families: readonly Family[], here = import.meta.dirname): string {
   const hash = createHash('sha256');
   for (const file of readdirSync(here, { recursive: true, withFileTypes: true })) {
     // The lock says what the output is, and is no part of what makes it.
