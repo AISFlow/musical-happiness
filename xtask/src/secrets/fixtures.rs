@@ -15,7 +15,14 @@ pub(super) type Fixture = (&'static str, &'static str, &'static str);
 /// with, stand-ins of tests that look generated, and two prefixes of the resolvers'
 /// ranges a pushed version of the gitleaks configuration wrote. A new entry is a value's digest,
 /// never the value; a changed value fails until its entry changes with it.
-const FIXTURES: [Fixture; 50] = [
+const FIXTURES: [Fixture; 51] = [
+    // A commit's message is read as the file "": 295489aa1 of merge train 16 quotes the
+    // stand-in of crates/ocr-lane/tests/http_defenses.rs below.
+    (
+        "",
+        "bearer token",
+        "70d6ff46342992befa7869b9888d7dd2293b25a5bf6e16236466811a8850a36d",
+    ),
     (
         ".gitleaks.toml",
         "IPv6 address outside the private and documentation ranges",
