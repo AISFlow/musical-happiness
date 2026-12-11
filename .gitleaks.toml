@@ -40,6 +40,9 @@ keywords = ["_key", "_token", "_secret", "_password"]
 [[rules.allowlists]]
 description = "Source code, where a bare value is an expression"
 paths = ['''\.(?:rs|ts|tsx|js|jsx|mjs|cjs|mts|svelte|vue|py|go|java|kt|swift|c|h|cc|cpp|cs|rb|php)$''']
+[[rules.allowlists]]
+description = "A call (env(...), os.getenv(...)); inside quotes the same text is a value"
+regexes = ['''\(''']
 
 [[rules]]
 id = "secret-set-by-name"
@@ -159,7 +162,7 @@ path = '''(?:^|/)\.env(?:\.[^/]+)?$'''
 paths = ['''(?:^|/)\.env\.(?:example|sample|template)$''']
 
 [[allowlists]]
-description = "Stand-ins: a value that starts or ends like one, or names a variable, a template or a call"
+description = "Stand-ins: a value that starts or ends like one, or names a variable or a template"
 targetRules = [
   "generic-api-key",
   "secret-set-by-name",
@@ -172,7 +175,7 @@ regexes = [
   '''(?i)^(?:example|test|sample|synthetic|placeholder|change[-_]?me|replace|dummy|your|my[-_]|fake|redacted|secret|password|xxx|todo|none|null|\.\.\.)''',
   '''(?i)(?:example|placeholder|changeme|xxx|\.\.\.)$''',
   '''^[$<{%@]''',
-  '''\$\{|\{\{|\(''',
+  '''\$\{|\{\{''',
   '''^[A-Za-z]+$''',
   '''^fvoci_(?:pat|dav)_[A-Za-z0-9_-]{0,31}$''',
 ]

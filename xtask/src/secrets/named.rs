@@ -204,6 +204,10 @@ fn value_after(text: &str, name_start: usize, at: usize, syntax: Syntax) -> Opti
                 .iter()
                 .position(u8::is_ascii_whitespace)
                 .map_or(bytes.len(), |length| from + length);
+            // A bare call (`os.getenv(…)`, `env(…)`) is no value; inside quotes it is text.
+            if text[from..end].contains('(') {
+                return None;
+            }
             from..end
         }
         _ => return None,
@@ -260,12 +264,9 @@ fn starts_its_line(text: &str, name_start: usize) -> bool {
     )
 }
 
-/// A variable, a template or a call: `${…}`, `$NAME`, `{{ … }}`, `<…>`, `%(…)s`, `f()`.
+/// A variable or a template: `${…}`, `$NAME`, `{{ … }}`, `<…>`, `%(…)s`, `@…`.
 fn is_reference(value: &str) -> bool {
-    value.starts_with(['$', '{', '<', '%', '@'])
-        || value.contains("${")
-        || value.contains("{{")
-        || value.contains('(')
+    value.starts_with(['$', '{', '<', '%', '@']) || value.contains("${") || value.contains("{{")
 }
 
 /// A key ID set by name: AWS's 20 characters or R2's 32 hex digits.

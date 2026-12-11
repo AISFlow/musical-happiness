@@ -439,3 +439,18 @@ fn a_typed_binding_is_read_to_its_literal() {
         &[("apps/web/src/x.ts:1", rules::NAMED_SECRET)],
     );
 }
+
+#[test]
+fn a_parenthesis_inside_a_quoted_value_is_no_call() {
+    let value = format!("{}(9{}", synthetic(5, 77), synthetic(4, 78));
+    let quoted = format!("smtp_password = \"{value}\"\nFVOCI_SMTP_PASSWORD='{value}'\n");
+    assert_places(
+        &scan("deploy/fvoci.toml", &quoted),
+        &[
+            ("deploy/fvoci.toml:1", rules::NAMED_SECRET),
+            ("deploy/fvoci.toml:2", rules::NAMED_SECRET),
+        ],
+    );
+    let calls = "smtp_password = env(SMTP_PASSWORD)\nsmtp_password: os.getenv(\"X\")\n";
+    assert_eq!(scan("deploy/fvoci.yaml", calls), Vec::<String>::new());
+}
