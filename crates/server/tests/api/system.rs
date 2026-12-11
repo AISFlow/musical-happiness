@@ -90,6 +90,7 @@ async fn get_client_config() {
             "formBadgeUrl": "https://fvoci.com",
             "mapBasePath": "/api/geo",
             "mapBasemapAvailable": false,
+            "signedUploads": false,
         }),
         "the client configuration"
     );

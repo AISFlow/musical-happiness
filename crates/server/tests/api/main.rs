@@ -298,6 +298,7 @@ mod shared_course;
 mod shared_wiki;
 mod sidebar;
 mod sidebar_messages;
+mod signed_uploads;
 #[cfg(unix)]
 mod socket_path;
 mod sso;

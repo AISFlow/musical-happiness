@@ -43,6 +43,7 @@ mod oidc_trust;
 mod outbound;
 pub mod readers;
 mod redacted;
+mod s3;
 mod scrapes;
 pub mod search;
 mod secret_key;
@@ -59,6 +60,8 @@ pub use edu::{EduAndBadge, FormBadgeUrl};
 use environment::{ENV_KEYS, EnvKind, env_name, env_value, is_unset, set_value};
 pub use keys::UnreadKeys;
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
+pub(crate) use s3::is_policy_origin;
+pub use s3::{PublicBucket, S3Config};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
 pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
 pub use security::SecurityContact;
@@ -67,35 +70,6 @@ pub use trusted_proxies::TrustedProxies;
 pub use upload_limits::UploadSettings;
 
 use crate::auth::sealed::SecretKey;
-
-/// The settings of the S3 file backend, the object `file_storage_s3`.
-#[derive(Clone, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(default)]
-pub struct S3Config {
-    /// The access key; empty to use the environment's credentials.
-    pub access_key_id: String,
-    /// The secret of the access key; empty with an empty access key.
-    pub secret_access_key: String,
-    /// The bucket files are stored in.
-    pub bucket: String,
-    /// A prefix put before every object key.
-    pub key_prefix: String,
-    /// The region of the bucket.
-    pub region: String,
-    /// The endpoint host, with port if needed; empty for AWS.
-    pub endpoint: String,
-    /// Whether to talk to the endpoint over TLS.
-    pub https: bool,
-    /// Whether to ask for server-side encryption of stored objects.
-    pub server_side_encryption: bool,
-    /// The request timeout in milliseconds; zero for the default.
-    pub timeout_ms: i64,
-    /// The keys of the object that no setting reads. Last: it takes what the others leave.
-    #[serde(flatten)]
-    #[cfg_attr(test, serde(skip_serializing))]
-    pub unread: UnreadKeys,
-}
 
 /// The server configuration.
 ///

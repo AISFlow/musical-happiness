@@ -3,6 +3,8 @@
  * server answers with, and the `BackendError` every method of a backend
  * rejects with. `backend.ts` re-exports them.
  */
+import { withoutSignatures } from '$lib/logic/signed-urls.ts';
+
 /** The statuses the server answers an error with, as the contract lists them. */
 export const ERROR_STATUSES = [
   400, 401, 403, 404, 405, 408, 409, 412, 413, 416, 422, 429, 460, 500, 503, 507,
@@ -96,7 +98,12 @@ export class BackendError extends Error {
   readonly orgId: string | undefined;
 
   constructor(status: ErrorStatus | 0, problem?: Partial<Problem>) {
-    super(problem?.detail ?? problem?.title ?? (status === 0 ? 'no answer' : `status ${status}`));
+    // A signed URL in what the server or the bucket said is not shown or reported.
+    super(
+      withoutSignatures(
+        problem?.detail ?? problem?.title ?? (status === 0 ? 'no answer' : `status ${status}`),
+      ),
+    );
     this.name = 'BackendError';
     this.status = status;
     this.type = problem?.type ?? 'about:blank';

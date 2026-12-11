@@ -337,6 +337,42 @@ async fn the_index_policy_is_strict_with_or_without_csp_json() {
     }
 }
 
+/// With signed uploads on, the page may send to the bucket's origin, and to no other: the
+/// policy names that one origin besides its own, with or without `csp.json`.
+#[tokio::test]
+async fn the_index_policy_lets_the_page_send_to_the_bucket_alone() {
+    let mut fixture = Fixture::new("https://fvoci.dev");
+    let bucket = "https://fvoci.abc.r2.cloudflarestorage.com";
+    fixture.web = fixture
+        .web
+        .clone()
+        .with_upload_origin(Some(bucket.to_owned()));
+    let hash = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
+    for csp_json in [None, Some(format!(r#"{{"script-src":["{hash}"]}}"#))] {
+        if let Some(content) = &csp_json {
+            std::fs::write(fixture.dir.join("csp.json"), content).expect("csp.json is written");
+        }
+        let response = fixture.web.serve_index().await;
+        let policy = header(&response, &CONTENT_SECURITY_POLICY);
+        let connect: Vec<&str> = policy
+            .split("; ")
+            .filter(|directive| directive.starts_with("connect-src"))
+            .collect();
+        assert_eq!(
+            connect,
+            [format!("connect-src 'self' {bucket}")],
+            "{csp_json:?}"
+        );
+        assert!(!policy.contains('*'), "no wildcard: {policy}");
+    }
+    // Off, the page sends to its own origin alone.
+    let off = Fixture::new("https://fvoci.dev").web.serve_index().await;
+    assert!(
+        header(&off, &CONTENT_SECURITY_POLICY).contains("; connect-src 'self'; "),
+        "signed uploads off"
+    );
+}
+
 #[tokio::test]
 async fn missing_index_is_a_server_error() {
     let fixture = Fixture::new("http://localhost:8000");
