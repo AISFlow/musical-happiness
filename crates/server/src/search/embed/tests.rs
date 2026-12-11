@@ -67,6 +67,7 @@ fn service(port: u16, path: &str, timeout: Duration) -> EmbedService {
     EmbedService {
         query: Some(lane.clone()),
         index: Some(lane),
+        query_timeout: timeout,
         key: EmbedKey::new(KEY),
         model: "BAAI/bge-m3".parse().expect("a model"),
     }
@@ -409,6 +410,7 @@ fn taken(id: &str, text: &str) -> fvoci_store::embeddings::TakenJob {
     fvoci_store::embeddings::TakenJob {
         source: fvoci_store::embeddings::EmbeddingSource::Block(id.to_owned()),
         generation: 1,
+        claim_token: 1,
         attempts: 1,
         text: text.to_owned(),
     }
@@ -467,4 +469,116 @@ async fn a_turn_whose_route_changed_sends_nothing_more_and_keeps_nothing_answere
     assert_eq!(became(&each), ["left"]);
     assert_eq!(stopped, None, "no failure of the provider: no pause");
     assert_eq!(receiver.count("/slow/v1/embeddings"), 1);
+}
+
+#[tokio::test]
+async fn a_tenant_query_times_out_within_the_query_lane_budget() {
+    let receiver = Receiver::start(answer).await;
+    let loopback: IpAddr = "127.0.0.1".parse().expect("loopback");
+    let embedder = embedder(
+        service(receiver.port, "/ok", Duration::from_millis(200)),
+        loopback,
+        Addresses::Any,
+    );
+    let url = format!(
+        "http://embed.example.com:{}/late/v1/embeddings",
+        receiver.port
+    );
+    let began = Instant::now();
+    let res = embedder
+        .embed_query(
+            "org",
+            &tenant(&url, Provider::Custom),
+            "query",
+            Instant::now() + Duration::from_secs(3),
+        )
+        .await;
+    assert_eq!(res.err(), Some(Fallback::Timeout));
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "tenant query must use query-lane timeout, took {:?}",
+        began.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_single_batch_turn_whose_route_changed_in_flight_keeps_nothing_answered() {
+    let receiver = Receiver::start(answer).await;
+    let embedder = embedder(
+        service(receiver.port, "/ok", Duration::from_secs(5)),
+        "127.0.0.1".parse().expect("loopback"),
+        Addresses::Any,
+    );
+    let route = platform();
+    let target = Target::index(&route, embedder.service(), "org").expect("a target");
+    let model = route.model().expect("a model");
+    let jobs = [taken("one", "짧은 글")];
+    let by = Instant::now() + Duration::from_secs(5);
+    // Holds before the single call, revoked before settling its answer.
+    let holds = Holds(1.into());
+    let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
+    assert_eq!(became(&each), ["left"]);
+    assert_eq!(stopped, None);
+    assert_eq!(receiver.count("/ok/v1/embeddings"), 1);
+}
+
+#[tokio::test]
+async fn a_long_source_begun_in_a_mixed_batch_finishes_within_overrun() {
+    use axum::{Json, Router, routing::post};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Req {
+        input: Vec<String>,
+    }
+
+    let app = Router::new().route(
+        "/v1/embeddings",
+        post(|Json(req): Json<Req>| async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let mut components = vec![0.0_f32; DIMENSIONS];
+            components[0] = 1.0;
+            let data: Vec<_> = (0..req.input.len())
+                .map(|index| json!({"index": index, "embedding": components}))
+                .collect();
+            Json(json!({"data": data}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // Timeout 170ms -> old overrun is 4 * 170ms = 680ms.
+    // Mixed batch puts 7 chunks of source A + 1 chunk of source B in batch 0 (150ms),
+    // leaving 31 chunks of source B = 4 more calls * 150ms = 600ms (total 750ms > by + 680ms).
+    let embedder = embedder(
+        service(port, "", Duration::from_millis(170)),
+        "127.0.0.1".parse().expect("loopback"),
+        Addresses::Any,
+    );
+    let route = platform();
+    let target = Target::index(&route, embedder.service(), "org").expect("a target");
+    let model = route.model().expect("a model");
+    let six = "가 ".repeat(1_500);
+    assert_eq!(
+        fvoci_model::search::embedding::chunks(&six, model.token_unit()).len(),
+        6
+    );
+    let thirty_two = "낱말 ".repeat(10_000);
+    let jobs = [taken("six", &six), taken("thirty_two", &thirty_two)];
+    // `by` expires during batch 0 (after 100ms, well after chunking, while batch 0 sleeps 150ms).
+    let by = Instant::now() + Duration::from_millis(100);
+    let holds = Holds(usize::MAX.into());
+    let (each, stopped) = embed_jobs(&embedder, &target, model, &jobs, by, &holds).await;
+    server.abort();
+    assert_eq!(stopped, None, "must not time out on remaining calls");
+    assert_eq!(
+        became(&each),
+        ["6 vectors", "32 vectors"],
+        "both sources begun before `by` must finish within overrun"
+    );
 }

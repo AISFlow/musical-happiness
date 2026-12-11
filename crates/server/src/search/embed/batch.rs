@@ -27,10 +27,13 @@ use fvoci_store::embeddings::TakenJob;
 use super::Embedder;
 use super::call::{Blame, Failure, MAX_INPUTS, Target};
 
-/// How long past the turn's time a source begun may go on: its every call (its most
-/// chunks, [`MAX_INPUTS`] a call) in the target's own time.
+/// How long past the turn's time a source begun may go on: a mixed batch in flight at
+/// the deadline (1 call), its possible per-source retries (up to [`MAX_INPUTS`] calls),
+/// and every remaining call of a [`MAX_CHUNKS`]-chunk source started with one chunk in
+/// that batch, each in the target's own time.
 pub(super) fn overrun(target: &Target<'_>) -> Duration {
-    let calls = u32::try_from(MAX_CHUNKS.div_ceil(MAX_INPUTS)).unwrap_or(u32::MAX);
+    let remaining = MAX_CHUNKS.saturating_sub(1).div_ceil(MAX_INPUTS);
+    let calls = u32::try_from(1 + MAX_INPUTS + remaining).unwrap_or(u32::MAX);
     target.timeout().saturating_mul(calls)
 }
 
@@ -212,6 +215,9 @@ pub(super) async fn embed_jobs(
                 }
             }
         }
+    }
+    if calls.answered && !calls.revoked && !still.still().await {
+        calls.revoked = true;
     }
     calls.settle(&chunked)
 }

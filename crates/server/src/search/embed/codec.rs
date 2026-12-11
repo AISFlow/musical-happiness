@@ -39,7 +39,8 @@ pub(crate) enum Undecoded {
 struct OpenAiAsked<'a> {
     model: &'a str,
     input: &'a [&'a str],
-    encoding_format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encoding_format: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     dimensions: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,7 +123,7 @@ pub(crate) fn asked(
             serde_json::to_vec(&OpenAiAsked {
                 model,
                 input: inputs,
-                encoding_format: "float",
+                encoding_format: (provider != Provider::Voyage).then_some("float"),
                 dimensions: (provider == Provider::OpenAi).then_some(DIMENSIONS),
                 output_dimension: (provider == Provider::Voyage).then_some(DIMENSIONS),
                 input_type: (provider == Provider::Voyage).then_some(match purpose {
@@ -213,6 +214,11 @@ mod tests {
             ),
             (json!(1024), json!("query"))
         );
+        assert!(
+            voyage.get("encoding_format").is_none(),
+            "Voyage API accepts only null or base64, never float: {voyage}"
+        );
+        assert_eq!(openai["encoding_format"], json!("float"));
         let hosted = body(Provider::Hosted, Purpose::Query);
         assert!(
             hosted.get("dimensions").is_none(),

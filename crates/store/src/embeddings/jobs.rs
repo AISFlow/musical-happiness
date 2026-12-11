@@ -66,6 +66,9 @@ pub struct TakenJob {
     pub source: EmbeddingSource,
     /// The write of the source it was owed by: a later one makes the vectors stale.
     pub generation: i64,
+    /// Unique token issued for this lease claim; prevents an expired lease from
+    /// modifying or completing a job reclaimed by another worker.
+    pub claim_token: i64,
     /// How many times it was taken, this time included.
     pub attempts: i64,
     /// The text to embed: a block's title and body, a file's name and text, a page's.
@@ -86,6 +89,7 @@ pub enum Written {
 struct Claimed {
     source: EmbeddingSource,
     generation: i64,
+    claim_token: i64,
     attempts: i64,
 }
 
@@ -108,7 +112,8 @@ impl FromRow for Claimed {
         Ok(Self {
             source,
             generation: row.int(4)?,
-            attempts: row.int(5)?,
+            claim_token: row.int(5)?,
+            attempts: row.int(6)?,
         })
     }
 }
@@ -138,6 +143,7 @@ impl Store {
                     Some(text) => taken.push(TakenJob {
                         source: job.source,
                         generation: job.generation,
+                        claim_token: job.claim_token,
                         attempts: job.attempts,
                         text,
                     }),
@@ -151,11 +157,11 @@ impl Store {
 
     /// Writes `vectors`, the chunks of `job`'s text in order, made by `model`, as the
     /// vectors of its source, and removes it from the queue, if it is still owed by the
-    /// write it was taken for and `model` is still the organization's: otherwise
-    /// nothing is written ([`Written::Stale`]). The source is held first, then its row
-    /// of the queue, the order its deletion takes them in: a source being deleted is
-    /// not waited for (its vectors are not written), and the two never wait on each
-    /// other.
+    /// write and lease it was taken for and `model` is still the organization's at
+    /// `expected_revision`: otherwise nothing is written ([`Written::Stale`]). The source
+    /// is held first, then its row of the queue, the order its deletion takes them in: a
+    /// source being deleted is not waited for (its vectors are not written), and the two
+    /// never wait on each other.
     ///
     /// # Errors
     ///
@@ -165,14 +171,17 @@ impl Store {
         org_id: &str,
         job: &TakenJob,
         model: &ModelId,
+        expected_revision: i64,
         vectors: &[Embedding],
     ) -> Result<Written, StoreError> {
         self.transaction(async |scope| {
             if !hold_source(scope, org_id, &job.source).await? {
                 return Ok(Written::Stale);
             }
-            let held = held_generation(scope, org_id, &job.source).await?;
-            if held != Some(job.generation) || !is_active(scope, org_id, model).await? {
+            let held = held_claim(scope, org_id, &job.source).await?;
+            if held != Some((job.generation, job.claim_token))
+                || !is_active(scope, org_id, model, expected_revision).await?
+            {
                 return Ok(Written::Stale);
             }
             let (table, column) = job.source.vectors();
@@ -201,7 +210,7 @@ impl Store {
     /// Gives `jobs`, taken from `org_id`'s queue, back to it unembedded, owed again at
     /// `due_at` and their take not counted as an attempt: their provider failed, not
     /// their text, and an outage of it gives up on no source. Nothing is given back of a
-    /// source written again since it was taken: it is owed anew.
+    /// source written again or reclaimed since it was taken.
     ///
     /// # Errors
     ///
@@ -220,7 +229,8 @@ impl Store {
                 sql.changing_no_access()
                     .bind(Time(due_at))
                     .push_bind(" WHERE org_id = ", Id(org_id))
-                    .push_bind(" AND generation = ", job.generation);
+                    .push_bind(" AND generation = ", job.generation)
+                    .push_bind(" AND claim_token = ", job.claim_token);
                 job.source.push_key(&mut sql);
                 scope.execute(sql).await?;
             }
@@ -231,8 +241,8 @@ impl Store {
 
     /// Records that embedding `job` failed for `failure` (a word, at most 200 characters
     /// kept) at `now`: owed again at `retry_at`, or given up for good (`None`, the dead
-    /// letter). Nothing is recorded of a source written again since it was taken: it is
-    /// owed anew.
+    /// letter). Nothing is recorded of a source written again or reclaimed since it was
+    /// taken.
     ///
     /// # Errors
     ///
@@ -254,7 +264,8 @@ impl Store {
                 None => sql.push_bind(", dead_at = ", Time(now)),
             };
             sql.push_bind(" WHERE org_id = ", Id(org_id))
-                .push_bind(" AND generation = ", job.generation);
+                .push_bind(" AND generation = ", job.generation)
+                .push_bind(" AND claim_token = ", job.claim_token);
             job.source.push_key(&mut sql);
             scope.execute(sql).await.map(drop)
         })
@@ -285,12 +296,15 @@ async fn claim(
             limit.clamp(1, 64),
         )
         .push_lock(skipping)
-        .push(") UPDATE embedding_jobs AS j SET attempts = least(j.attempts + 1, 100), due_at = ")
+        .push(
+            ") UPDATE embedding_jobs AS j SET attempts = least(j.attempts + 1, 100), \
+             claim_token = nextval('embedding_job_generations'), due_at = ",
+        )
         .bind(Time(lease_until))
         .push(
             " FROM picked WHERE j.org_id = picked.org_id AND j.source_id = picked.source_id \
              AND j.page = picked.page RETURNING j.block_id, j.file_id, j.dav_node_id, \
-             j.page_number::bigint, j.generation, j.attempts::bigint",
+             j.page_number::bigint, j.generation, j.claim_token, j.attempts::bigint",
         );
     scope.all(sql).await
 }
@@ -380,33 +394,36 @@ async fn hold_source(
     Ok(scope.fetch_optional(sql).await?.is_some())
 }
 
-/// The generation of `source`'s row of the queue, held against any write until the
-/// transaction ends; `None` if it has none, or a write of the source holds it (which
-/// owes it anew).
-async fn held_generation(
+/// The generation and claim token of `source`'s row of the queue, held against any write
+/// until the transaction ends; `None` if it has none, or a write of the source holds it.
+async fn held_claim(
     scope: &mut Scope<'_>,
     org_id: &str,
     source: &EmbeddingSource,
-) -> Result<Option<i64>, StoreError> {
+) -> Result<Option<(i64, i64)>, StoreError> {
     let lock = scope.skipping_held(RowLock::Update);
-    let mut sql = scope.sql("SELECT generation FROM embedding_jobs WHERE org_id = ");
+    let mut sql = scope.sql("SELECT generation, claim_token FROM embedding_jobs WHERE org_id = ");
     sql.bind(Id(org_id));
     source.push_key(&mut sql);
     sql.push_lock(lock);
-    scope.first(sql).await
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(None);
+    };
+    Ok(Some((row.int(0)?, row.int(1)?)))
 }
 
-/// Whether `model` is `org_id`'s active model, its settings held against a change of
-/// it until the transaction ends (a change under way is no: the vectors would be of
-/// the model it replaces, which the purge after it is to delete).
+/// Whether `model` is `org_id`'s active model at `expected_revision`, its settings held
+/// against a change until the transaction ends.
 async fn is_active(
     scope: &mut Scope<'_>,
     org_id: &str,
     model: &ModelId,
+    expected_revision: i64,
 ) -> Result<bool, StoreError> {
     let lock = scope.skipping_held(RowLock::Share);
     let mut sql = scope.sql("SELECT 1 FROM org_embeddings WHERE org_id = ");
     sql.bind(Id(org_id))
+        .push_bind(" AND revision = ", expected_revision)
         .push_bind(" AND active_provider = ", model.provider.as_str())
         .push_bind(" AND active_model = ", model.model.as_str())
         .push_bind(" AND active_dimensions = ", i64::from(model.dimensions()))

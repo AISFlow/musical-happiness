@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fvoci_model::search::embedding::ModelId;
-use fvoci_store::embeddings::{EmbeddingOrg, TakenJob, Written};
+use fvoci_store::embeddings::{TakenJob, Written};
 use tracing::Instrument as _;
 
 use super::batch::{Embedded, Still, embed_jobs, overrun};
@@ -193,10 +193,11 @@ async fn run(app: &App, _held: RunHeld) -> EmbedRun {
         }
     }
     for org in due {
-        let org_id = org.org_id.clone();
+        let org_id = org.org_id;
+        let served_id = org_id.clone();
         let served = contained(app, &org_id, |scoped| async move {
-            scoped.store().serve_embedding_org(&org.org_id, now).await?;
-            turn(scoped, org).await
+            scoped.store().serve_embedding_org(&served_id, now).await?;
+            turn(scoped, now).await
         });
         match served.await {
             Some(turn) => done.add(turn),
@@ -248,27 +249,33 @@ async fn alone<T: Send + 'static>(
 async fn resolve(app: App, now: i64) -> Result<EmbedRun, AppError> {
     let store = app.store();
     let org = store.embedding_org().await?;
+    let rev = org.settings.revision;
     let route = app.embedding_route(&org).await?;
     let purging = org.settings.active.is_none() && org.settings.purge_pending;
-    let changed = !purging && store.activate_embeddings(route.model()).await?;
-    store.note_embeddings_resolved(now).await?;
+    let changed = !purging && store.activate_embeddings(route.model(), rev).await?;
+    store.note_embeddings_resolved(rev, now).await?;
     Ok(EmbedRun {
         orgs: usize::from(changed),
         ..EmbedRun::default()
     })
 }
 
-/// Whether the route of the handle's organization is still `route`, read again now.
+/// Whether the route of the handle's organization is still `route` at `revision`, read
+/// again now.
 struct RouteHolds<'a> {
     app: &'a App,
     route: &'a Route,
+    revision: i64,
 }
 
 impl Still for RouteHolds<'_> {
     fn still(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
         Box::pin(async move {
             let now = match self.app.store().embedding_org().await {
-                Ok(org) => self.app.embedding_route(&org).await,
+                Ok(org) if org.settings.revision == self.revision => {
+                    self.app.embedding_route(&org).await
+                }
+                Ok(_) => return false,
                 Err(error) => Err(error.into()),
             };
             matches!(now, Ok(now) if now == *self.route)
@@ -276,11 +283,14 @@ impl Still for RouteHolds<'_> {
     }
 }
 
-/// One organization's turn, as the module says.
-async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
+/// One organization's turn, as the module says: reloads fresh settings after `served_at`
+/// is noted and guards every state mutation with its settings revision.
+async fn turn(app: App, now: i64) -> Result<EmbedRun, AppError> {
     let embedder = Arc::clone(app.search().embedder());
-    let route = app.embedding_route(&org).await?;
     let store = app.store();
+    let org = store.embedding_org().await?;
+    let rev = org.settings.revision;
+    let route = app.embedding_route(&org).await?;
     let active = org.settings.active.as_ref();
     let mut done = EmbedRun {
         orgs: 1,
@@ -292,7 +302,7 @@ async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
         if active.is_none()
             && org.settings.purge_pending
             && store
-                .purge_embeddings(&org.org_id, None, PURGE_BATCH)
+                .purge_embeddings(&org.org_id, None, rev, PURGE_BATCH)
                 .await?
                 > 0
         {
@@ -303,12 +313,14 @@ async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
             Route::Platform { .. } | Route::Tenant { .. } => "a model",
         };
         tracing::info!(org_id = %org.org_id, now = why, "the model of an organization's embeddings changes");
-        store.activate_embeddings(route.model()).await?;
+        store.activate_embeddings(route.model(), rev).await?;
+        store.note_embeddings_resolved(rev, now).await?;
         return Ok(done);
     }
+    store.note_embeddings_resolved(rev, now).await?;
     if org.settings.purge_pending {
         store
-            .purge_embeddings(&org.org_id, active, PURGE_BATCH)
+            .purge_embeddings(&org.org_id, active, rev, PURGE_BATCH)
             .await?;
     }
     if org.settings.backfilling {
@@ -322,10 +334,15 @@ async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
     ) else {
         return Ok(done);
     };
-    let now = store.now_millis();
+    let take_at = store.now_millis();
     let lease = millis(TURN_TIME + overrun(&target) + LEASE_PAST_TURN);
     let jobs = store
-        .take_embedding_jobs(&org.org_id, now, now.saturating_add(lease), SOURCES_A_TURN)
+        .take_embedding_jobs(
+            &org.org_id,
+            take_at,
+            take_at.saturating_add(lease),
+            SOURCES_A_TURN,
+        )
         .await?;
     if jobs.is_empty() {
         return Ok(done);
@@ -333,10 +350,11 @@ async fn turn(app: App, org: EmbeddingOrg) -> Result<EmbedRun, AppError> {
     let still = RouteHolds {
         app: &app,
         route: &route,
+        revision: rev,
     };
     let by = Instant::now() + TURN_TIME;
     let outcome = embed_jobs(&embedder, &target, model, &jobs, by, &still).await;
-    done.add(record(&app, &embedder, &org.org_id, model, &jobs, outcome).await?);
+    done.add(record(&app, &embedder, &org.org_id, model, rev, &jobs, outcome).await?);
     Ok(done)
 }
 
@@ -347,6 +365,7 @@ async fn record(
     embedder: &Embedder,
     org_id: &str,
     model: &ModelId,
+    revision: i64,
     jobs: &[TakenJob],
     (each, stopped): (Vec<Embedded>, Option<Failure>),
 ) -> Result<EmbedRun, AppError> {
@@ -357,7 +376,11 @@ async fn record(
     for (job, what) in jobs.iter().zip(each) {
         match what {
             Embedded::Vectors(vectors) => {
-                if store.write_embeddings(org_id, job, model, &vectors).await? == Written::Written {
+                if store
+                    .write_embeddings(org_id, job, model, revision, &vectors)
+                    .await?
+                    == Written::Written
+                {
                     done.written += 1;
                 }
             }
@@ -377,11 +400,14 @@ async fn record(
         let until = now.saturating_add(millis(embedder.pause_for(org_id)));
         tracing::warn!(%org_id, %failure, "the provider of an organization's embeddings failed; left alone for a while");
         store
-            .pause_embedding_org(org_id, until, failure.as_str())
+            .pause_embedding_org(org_id, revision, until, failure.as_str())
             .await?;
         until
     } else {
         embedder.served(org_id);
+        if done.written > 0 {
+            store.clear_embedding_pause(org_id, revision).await?;
+        }
         now
     };
     if !left.is_empty() {
