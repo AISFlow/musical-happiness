@@ -20,17 +20,23 @@ pub(super) async fn attachments_kept(
     }
     let org = scope.org()?;
     let sealed: Vec<&SealedAttachment> = attachments.iter().collect();
-    let mut sql = scope.sql("SELECT f.id, f.version, f.blob_id FROM ");
+    let mut sql = scope.sql("SELECT w.file_id, w.version, f.blob_id FROM ");
     push_sealed_versions(&mut sql, &sealed);
-    sql.push_bind(" JOIN files AS f ON f.org_id = ", org.clone())
-        .push_bind(" AND f.container_id = ", Id(wiki_id))
-        .push(
-            " AND f.id = w.file_id AND f.version = w.version \
-             UNION ALL SELECT v.file_id, v.version, v.blob_id FROM ",
-        );
+    sql.push_bind(
+        " CROSS JOIN LATERAL (SELECT blob_id FROM files WHERE org_id = ",
+        org.clone(),
+    )
+    .push_bind(" AND container_id = ", Id(wiki_id))
+    .push(
+        " AND id = w.file_id AND version = w.version OFFSET 0) AS f \
+         UNION ALL SELECT w.file_id, w.version, v.blob_id FROM ",
+    );
     push_sealed_versions(&mut sql, &sealed);
-    sql.push_bind(" JOIN file_versions AS v ON v.org_id = ", org)
-        .push(" AND v.file_id = w.file_id AND v.version = w.version");
+    sql.push_bind(
+        " CROSS JOIN LATERAL (SELECT blob_id FROM file_versions WHERE org_id = ",
+        org,
+    )
+    .push(" AND file_id = w.file_id AND version = w.version OFFSET 0) AS v");
     let mut kept = HashSet::new();
     for row in scope.fetch_all(sql).await? {
         kept.insert((row.id(0)?, row.int(1)?, row.opt_id(2)?));
@@ -76,10 +82,16 @@ pub(super) async fn resolve_sealed_bytes_batch(
         // The path a version of the file keeps before that of the file, if both have it.
         let mut sql = scope.sql("SELECT w.file_id, w.version, COALESCE(v.path, f.path) FROM ");
         push_sealed_versions(&mut sql, &loose);
-        sql.push_bind(" LEFT JOIN file_versions AS v ON v.org_id = ", org.clone())
-            .push(" AND v.file_id = w.file_id AND v.version = w.version")
-            .push_bind(" LEFT JOIN files AS f ON f.org_id = ", org)
-            .push(" AND f.id = w.file_id AND f.version = w.version");
+        sql.push_bind(
+            " LEFT JOIN LATERAL (SELECT path FROM file_versions WHERE org_id = ",
+            org.clone(),
+        )
+        .push(" AND file_id = w.file_id AND version = w.version OFFSET 0) AS v ON true")
+        .push_bind(
+            " LEFT JOIN LATERAL (SELECT path FROM files WHERE org_id = ",
+            org,
+        )
+        .push(" AND id = w.file_id AND version = w.version OFFSET 0) AS f ON true");
         for row in scope.fetch_all(sql).await? {
             if let Some(path) = row.opt_text(2)? {
                 loose_paths.insert((row.id(0)?, row.int(1)?), path);
@@ -106,8 +118,10 @@ pub(super) async fn resolve_sealed_bytes_batch(
 }
 
 /// Pushes the file versions `attachments` seal as the rows `w (file_id, version)`: two
-/// arrays that `unnest` pairs, so a statement reads those versions alone, one
-/// placeholder each however many there are.
+/// arrays that `unnest` pairs, one placeholder each however many there are. A statement
+/// reads each pair in a `LATERAL (… OFFSET 0)`, one index lookup a pair: joined plainly,
+/// the generic plan of a cached statement can read every file of the organization and
+/// keep those named.
 fn push_sealed_versions(sql: &mut Sql, attachments: &[&SealedAttachment]) {
     let ids: Vec<&str> = attachments.iter().map(|a| a.file_id.as_str()).collect();
     let versions = attachments.iter().map(|a| a.file_version).collect();
