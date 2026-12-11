@@ -2,7 +2,7 @@
  * Wave 25B live end-to-end verification against the real PostgreSQL 18 server,
  * 5-layer sandboxed PDF child extractor, and production web bundle:
  *
- * 1. Plain board route downloads ZERO library or `i18n-library` chunks.
+ * 1. Plain board route downloads ZERO library chunks.
  * 2. Real WebDAV PDF upload triggers background extraction into `library_pages`;
  *    Library search returns the exact page number (`p.2`) with highlighted NFC snippet.
  * 3. `.bib` import is private by default (second member sees 0); owner visibility
@@ -126,7 +126,7 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
   const libraryChunkRequests: string[] = [];
   page.on('request', (req) => {
     const url = req.url();
-    if (/LibraryPage|LibraryScreen|CardCitationsDialog|i18n-library|library-[0-9a-f]/i.test(url)) {
+    if (/LibraryPage|LibraryScreen|CardCitationsDialog|library-[0-9a-f]/i.test(url)) {
       libraryChunkRequests.push(url);
     }
   });

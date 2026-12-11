@@ -74,7 +74,10 @@ const STUDIO_CONSTANTS = {
 const OUTPUT_NAMES = {
   hashCharacters: 'hex',
   entryFileNames: 'static/[name]-[hash:16].js',
-  chunkFileNames: 'static/[name]-[hash:16].js',
+  // A set of strings is named by its hash alone: Rolldown names it by its entries, a long name
+  // every chunk that loads it would carry in its list of what to preload.
+  chunkFileNames: ({ name }: { name: string }) =>
+    /^i18n(~|$)/.test(name) ? 'static/i18n-[hash:16].js' : 'static/[name]-[hash:16].js',
   assetFileNames: 'static/[name]-[hash:16][extname]',
 } as const;
 
@@ -184,63 +187,8 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
-              // Signed-in workspace shell, sidebar, search, notifications, people, and trash strings.
-              name: 'i18n-shell',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:shell|sidebar|deleteboarddialog|undoredohotkeys|workspace|favorites|search|notifications|people|trash|copy)_|(?:time|today_hub|today_reviews|learning_today)_title|(?:wiki|course|diary)_untitled)/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Organization administration, team, guest, and audit strings.
-              name: 'i18n-org',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:org|audit|team|guest)_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // A file's versions (list, upload, compare, go back): shared by the viewer, the
-              // editor and the document studio, all fetched when first opened, so kept out of
-              // `i18n-docs`, which the board's own chunks import.
-              name: 'i18n-file-versions',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]file_versions?_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Course, wiki, diary, personal time, Today hub, and file viewer/editor strings.
-              name: 'i18n-docs',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:course|unit|exam|learning|today|wiki|page|diary|entry|time|viewer|editor|hangul|file)_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // The public link's own strings (`SharePublicLink`), shared by the share dialog
-              // and the trip page: kept out of the board's group, which the first board loads.
-              name: 'i18n-public-link',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:share_public_|shareboard_(?:publishdescription|regenerate|confirmregeneratetoken)\d*\.)/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Trip strings, shared by the trip page, its map, and the page of a shared trip:
-              // kept out of the board's group, which the first board loads.
-              name: 'i18n-trip',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]trip_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // The journal R&R studio's strings, shared by the studio and the module that
-              // makes an R&R board: kept out of the board's group, which the first board loads.
-              name: 'i18n-rnr',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]rnr_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
               // The strings of intake forms, shared by a form's public page and the editor
-              // of a board's forms: kept out of the board's group, which a pre-auth page
-              // must not load.
+              // of a board's forms: a page read before signing in loads these alone of them.
               name: 'i18n-forms',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:intake|boardform)_/i,
               minShareCount: 2,
@@ -248,67 +196,32 @@ export default defineConfig(({ command }) => ({
             },
             {
               // The strings of a published site's page (`/s/...`), which is read before
-              // signing in: kept out of the board's group, which a pre-auth page must not load.
+              // signing in.
               name: 'i18n-site',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]site_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },
             {
-              // Personal FSRS flashcard strings, loaded lazily with the FSRS deck & dialogs.
-              name: 'i18n-fsrs',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]fsrs_/i,
+              // The journal R&R studio's strings, shared by the studio and the module that
+              // makes an R&R board: kept whole, as merged sets of others would grow the studio.
+              name: 'i18n-rnr',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]rnr_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },
             {
-              // The routines' strings, loaded with their page and Today's strip alone.
-              name: 'i18n-routines',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]routine_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // The accounting data workbench's strings, fetched with its page only where an
-              // organization has the module on: kept out of the board's group.
-              name: 'i18n-accounting',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]accounting_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // The goals' strings, loaded with the goals' page alone.
-              name: 'i18n-goals',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]goals_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // The taste and place catalogs' strings, loaded lazily with their page and map.
-              name: 'i18n-catalog',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]catalog_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // The reader's strings (articles, feeds, highlights), loaded with its page.
-              name: 'i18n-reader',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]reader_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Paper RAG library & card citation strings, loaded lazily with the Library screen & dialog.
-              name: 'i18n-library',
-              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]library_/i,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
-              // Remaining shared board, card, view-header, and property strings.
-              name: 'i18n-board',
+              // Every other string goes by the entries that use it (Rolldown's own graph, after
+              // linking: the messages' one barrel hides from `getModuleInfo` which entry uses
+              // which), so a signed-in page loads the strings of what it draws and few more.
+              // A set under 40 KiB joins its nearest neighbour: smaller sets mean more chunks,
+              // and a longer list of them to preload in every chunk before them (`App`'s too).
+              // No page before sign-in loads one of these (`FORBIDDEN_IN_PREAUTH`).
+              name: 'i18n',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
               minShareCount: 2,
+              entriesAware: true,
+              entriesAwareMergeThreshold: 40 * 1024,
               includeDependenciesRecursively: false,
             },
           ],

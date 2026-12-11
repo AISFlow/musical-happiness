@@ -7,8 +7,8 @@
  *   (c) pre-authentication entries (`App`, `SignInPage`, `InvitePage`, `AccountLeaving`, and
  *       the pages a mailed link or the sign-in form opens: `ResetPasswordApp`,
  *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`, and an intake form's
- *       `FormEntry`) statically reach
- *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs,file-versions}`, or
+ *       `FormEntry`) statically reach `WorkspaceShellHost`, `BoardPage`, `OperatorAdminHost`,
+ *       or a chunk of the strings after sign-in (`i18n-<hash>`, `i18n-rnr`), or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures, or
  *   (e) a lazy feature's folder (`LAZY_FEATURES`), or a module of it kept

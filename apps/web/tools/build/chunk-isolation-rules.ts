@@ -44,19 +44,9 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'WorkspaceShellHost',
   'BoardPage',
   'OperatorAdminHost',
-  'i18n-shell',
-  'i18n-board',
-  'i18n-org',
-  'i18n-docs',
-  'i18n-file-versions',
+  // The strings after sign-in: chunks named by their hash alone (`vite.config.ts`).
+  'i18n',
   'i18n-rnr',
-  'i18n-fsrs',
-  'i18n-routines',
-  'i18n-accounting',
-  'i18n-goals',
-  'i18n-catalog',
-  'i18n-reader',
-  'i18n-library',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */

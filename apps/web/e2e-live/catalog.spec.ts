@@ -98,9 +98,7 @@ test('catalog: lazy page, an entry with a place and a photo, gallery, list, reca
   await signInOnPage(page, taster);
   await page.goto(`/w/${ws}`);
   await expect(page.getByTestId('app-shell')).toBeVisible();
-  expect(fetched.filter((url) => /CatalogHub|CatalogPage|i18n-catalog|maplibre/.test(url))).toEqual(
-    [],
-  );
+  expect(fetched.filter((url) => /CatalogHub|CatalogPage|maplibre/.test(url))).toEqual([]);
 
   await page.getByTestId('open-catalog').click();
   await expect(page).toHaveURL(new RegExp(`/w/${ws}/catalog$`));
