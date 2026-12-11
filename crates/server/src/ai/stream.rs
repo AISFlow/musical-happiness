@@ -123,14 +123,17 @@ pub(crate) fn parse_retry_after(response: &reqwest::Response) -> Option<Duration
 }
 
 /// The wait a `Retry-After` value `raw` asks for at `now`: whole seconds, or until an
-/// HTTP-date (rounded up to the second), clamped to [`MAX_RETRY_AFTER`].
+/// HTTP-date (rounded up to the second), clamped to [`MAX_RETRY_AFTER`]. The date is
+/// RFC 9110's IMF-fixdate, which RFC 2822 reads; its two obsolete forms are no wait.
 pub(crate) fn parse_retry_after_value(raw: &str, now: SystemTime) -> Option<Duration> {
     let trimmed = raw.trim();
     if let Ok(seconds) = trimmed.parse::<u64>() {
         return (seconds > 0).then(|| Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
     }
-    let target = httpdate::parse_http_date(trimmed).ok()?;
-    let wait = target.duration_since(now).ok()?;
+    let target = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(trimmed)
+        .ok()?;
+    let wait = SystemTime::from(target).duration_since(now).ok()?;
     let secs = wait
         .as_secs()
         .saturating_add(u64::from(wait.subsec_nanos() > 0));

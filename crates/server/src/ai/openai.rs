@@ -226,7 +226,7 @@ impl OpenAiCompatible {
             return AiTestOutcome::Unreachable;
         };
         let status = response.status();
-        if status == reqwest::StatusCode::OK {
+        if status.as_u16() == 200 {
             return if valid_check_response(response, deadline).await {
                 AiTestOutcome::Ok
             } else {
