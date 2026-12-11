@@ -338,8 +338,11 @@ async fn a_create_whose_answer_was_lost_is_settled_by_what_the_bucket_holds() {
             .await
             .expect("the bucket holds what was sent: the write is done");
         let answered = answers.take_answered();
+        // The client sends a create again after a 429 as well, which R2 may answer one
+        // that comes within a second of the first.
         assert!(
-            matches!(answered[..], [first, 412] if ok(first)),
+            matches!(&answered[..], [first, soon @ .., 412]
+                if ok(*first) && soon.iter().all(|status| *status == 429)),
             "taken, then refused for the object it made: {answered:?}"
         );
         assert_eq!(read(&bucket, &path, None).await, b"sent once");
@@ -409,7 +412,9 @@ async fn sixteen_creates_of_one_key_at_once_make_the_object_of_one() {
 }
 
 /// Sixteen `PUT`s of one signed URL at once, each of a body of its own: the bucket
-/// takes one, and the object is that one's.
+/// takes one, and the object is that one's. Every other is refused: for the object
+/// there (412) or, as R2 at times answers some of them, for too many writes of one key
+/// at once (429: R2 takes one write of a key a second).
 #[tokio::test]
 #[ignore = "needs an R2 bucket: FVOCI_R2_CONFORMANCE_* (see the module documentation)"]
 async fn sixteen_puts_of_one_signed_url_at_once_leave_the_body_of_one() {
@@ -439,8 +444,10 @@ async fn sixteen_puts_of_one_signed_url_at_once_leave_the_body_of_one() {
             .collect();
         assert_eq!(taken.len(), 1, "the bucket takes one: {statuses:?}");
         assert!(
-            statuses.iter().all(|status| ok(*status) || *status == 412),
-            "the others are refused as the object is there: {statuses:?}"
+            statuses
+                .iter()
+                .all(|status| ok(*status) || matches!(*status, 412 | 429)),
+            "the others are refused, for the object there or as too many: {statuses:?}"
         );
         assert_eq!(read(&bucket, &path, None).await, taken[0].as_bytes());
     })
