@@ -3,8 +3,10 @@
 
 use fvoci_ocr_lane::assign::{LineQuad, assign_lines_to_regions, split_cross_column_lines};
 use fvoci_ocr_lane::crop::crop_size;
+use fvoci_ocr_lane::ctc::CtcDecoder;
 use fvoci_ocr_lane::dbnet::{DbConfig, extract_line_quads};
 use fvoci_ocr_lane::geometry::min_area_rect;
+use fvoci_ocr_lane::hanja::compute_hanja_signals;
 use fvoci_ocr_lane::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, RawLayoutBox,
     postprocess_layout,
@@ -160,4 +162,46 @@ fn a_very_long_line_keeps_its_aspect_when_it_is_scaled_down() {
     // Within both caps, a line keeps its size; a tall one is capped across at 256.
     assert_eq!(crop_size(quad(0.0, 0.0, 800.0, 40.0)), (800, 40));
     assert_eq!(crop_size(quad(0.0, 0.0, 2000.0, 500.0)), (1024, 256));
+}
+
+#[test]
+fn a_decoder_refuses_logits_of_another_shape() {
+    let decoder = CtcDecoder::from_metadata("a\nb");
+    let vocab = decoder.vocab_size();
+    let error = decoder
+        .decode_batch(&[], 1, 1, vocab)
+        .expect_err("no values for one step");
+    assert_eq!(error.len, 0);
+    assert!(
+        decoder
+            .decode_batch(&vec![0.0; 2 * vocab], 1, 2, vocab + 1)
+            .is_err(),
+        "another vocabulary"
+    );
+    assert!(
+        decoder.decode_batch(&[], usize::MAX, 2, vocab).is_err(),
+        "a size that overflows"
+    );
+    // [1, 2, vocab]: "a" then "b", each scored 0.9.
+    let mut logits = vec![0.0; 2 * vocab];
+    logits[1] = 0.9;
+    logits[vocab + 2] = 0.9;
+    let lines = decoder
+        .decode_batch(&logits, 1, 2, vocab)
+        .expect("its shape");
+    assert_eq!(lines[0].text, "ab");
+}
+
+#[test]
+fn hanja_signals_need_one_assignment_and_one_output_a_line() {
+    let lines = [quad(0.0, 0.0, 100.0, 20.0)];
+    for (assignments, outputs) in [(&[][..], &[None][..]), (&[None][..], &[][..])] {
+        let error = compute_hanja_signals(&lines, assignments, &[], outputs, &[])
+            .expect_err("one line, unmatched slices");
+        assert_eq!(error.lines, 1);
+    }
+    assert!(
+        compute_hanja_signals(&lines, &[None], &[], &[None], &[]).is_ok(),
+        "a line not read is no mismatch"
+    );
 }

@@ -405,7 +405,9 @@ fn ctc_decoder_collapses_duplicates_and_strips_blanks() {
         logits[t * vocab + idx] = p;
     }
 
-    let lines = decoder.decode_batch(&logits, 1, steps, vocab);
+    let lines = decoder
+        .decode_batch(&logits, 1, steps, vocab)
+        .expect("logits of the decoder's shape");
     assert_eq!(lines.len(), 1, "single batch item");
     assert_eq!(
         lines[0].text, "가가나 다",

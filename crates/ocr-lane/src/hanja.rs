@@ -69,14 +69,38 @@ pub fn count_confident_han_in_probes(samples: &[ProbeSample], min_conf: f32) -> 
     (confident_han, total_native)
 }
 
+/// The per-line slices given to [`compute_hanja_signals`] are not one entry a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{lines} lines, but {assignments} assignments and {outputs} outputs")]
+pub struct LineCountMismatch {
+    /// Lines given.
+    pub lines: usize,
+    /// Region assignments given.
+    pub assignments: usize,
+    /// Recognizer outputs given.
+    pub outputs: usize,
+}
+
 /// Aggregates [`HanjaSignals`] across all prose lines on a Korean page.
+///
+/// # Errors
+///
+/// [`LineCountMismatch`] unless `assignments` and `outputs` hold one entry for each of
+/// `lines` (an output of `None` is a line not read).
 pub fn compute_hanja_signals(
     lines: &[LineQuad],
     assignments: &[Option<usize>],
     regions: &[LayoutRegion],
     outputs: &[Option<RecLineOutput>],
     probe_samples: &[ProbeSample],
-) -> HanjaSignals {
+) -> Result<HanjaSignals, LineCountMismatch> {
+    if assignments.len() != lines.len() || outputs.len() != lines.len() {
+        return Err(LineCountMismatch {
+            lines: lines.len(),
+            assignments: assignments.len(),
+            outputs: outputs.len(),
+        });
+    }
     let mut prose_lines = 0_usize;
     let mut low_conf_lines = 0_usize;
     let mut dropped_lines = 0_usize;
@@ -112,7 +136,7 @@ pub fn compute_hanja_signals(
     let (probe_confident_han, probe_total_native) =
         count_confident_han_in_probes(probe_samples, 0.85);
     let prose_f = usize_to_f32(prose_lines.max(1));
-    HanjaSignals {
+    Ok(HanjaSignals {
         prose_lines,
         low_conf_line_ratio: usize_to_f32(low_conf_lines) / prose_f,
         mean_prose_conf: if prose_lines > 0 {
@@ -132,7 +156,7 @@ pub fn compute_hanja_signals(
         } else {
             0.0
         },
-    }
+    })
 }
 
 #[expect(

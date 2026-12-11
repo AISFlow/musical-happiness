@@ -214,11 +214,20 @@ impl OnnxEngine {
             width: image.width(),
             height: image.height(),
         };
+        // Before the lock: an empty image would panic in the samplers and poison it.
+        if size.width == 0 || size.height == 0 {
+            return Err(RecognizeError::Inference(format!(
+                "the page is {} x {}: no pixels to read",
+                size.width, size.height
+            )));
+        }
         check_cancelled(cancelled)?;
 
         let mut guard = self.sessions.lock().map_err(|error| {
             RecognizeError::Inference(format!("session lock poisoned: {error}"))
         })?;
+        // Cancelled while it waited for the lock: give it back without running a model.
+        check_cancelled(cancelled)?;
         let sessions = &mut *guard;
 
         // 1. Layout analysis via PP-DocLayoutV3.
@@ -273,9 +282,9 @@ impl OnnxEngine {
             language_probe: probe_ms,
             recognize: rec_ms,
             tier2: 0,
-            total: elapsed_ms(total_start),
+            total: 0,
         };
-        Ok(build_detailed_result(
+        let mut result = build_detailed_result(
             size,
             &layout_regions,
             orientation,
@@ -284,7 +293,10 @@ impl OnnxEngine {
             probe_run,
             choice,
             timings,
-        ))
+        )?;
+        // The whole page, its answer assembled.
+        result.response.timings_ms.total = elapsed_ms(total_start);
+        Ok(result)
     }
 }
 
@@ -313,21 +325,9 @@ fn build_detailed_result(
     probe_run: ProbeRun,
     choice: LanguageChoice,
     timings: TimingsMs,
-) -> DetailedPageResult {
-    let hanja_signals = (probe_run.decision.family == RecognizerFamily::Korean).then(|| {
-        compute_hanja_signals(
-            lines,
-            assignments,
-            layout_regions,
-            &probe_run.line_outputs,
-            &probe_run.samples,
-        )
-    });
-    let hanja_flag = if hanja_signals.is_some_and(should_flag_hanja) {
-        HanjaFlag::Flagged
-    } else {
-        HanjaFlag::None
-    };
+) -> Result<DetailedPageResult, RecognizeError> {
+    let (hanja_signals, hanja_flag) =
+        hanja_on_page(layout_regions, lines, assignments, &probe_run)?;
 
     // Every line read and kept is in the answer (a line the lane does not read has no
     // output), so the answer's script evidence is that of these lines' confident glyphs.
@@ -385,7 +385,7 @@ fn build_detailed_result(
         }
     }
 
-    DetailedPageResult {
+    Ok(DetailedPageResult {
         response: PageResponse {
             language,
             page_needs,
@@ -396,7 +396,33 @@ fn build_detailed_result(
         },
         hanja_signals,
         probe_samples: probe_run.samples,
+    })
+}
+
+/// The Hanja signals of a page read with the Korean recognizer, and whether they flag it.
+fn hanja_on_page(
+    layout_regions: &[LayoutRegion],
+    lines: &[LineQuad],
+    assignments: &[Option<usize>],
+    probe_run: &ProbeRun,
+) -> Result<(Option<HanjaSignals>, HanjaFlag), RecognizeError> {
+    if probe_run.decision.family != RecognizerFamily::Korean {
+        return Ok((None, HanjaFlag::None));
     }
+    let signals = compute_hanja_signals(
+        lines,
+        assignments,
+        layout_regions,
+        &probe_run.line_outputs,
+        &probe_run.samples,
+    )
+    .map_err(|error| RecognizeError::Inference(format!("Hanja signals: {error}")))?;
+    let flag = if should_flag_hanja(signals) {
+        HanjaFlag::Flagged
+    } else {
+        HanjaFlag::None
+    };
+    Ok((Some(signals), flag))
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), RecognizeError> {

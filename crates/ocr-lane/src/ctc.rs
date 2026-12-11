@@ -19,6 +19,25 @@ pub struct CtcDecoder {
     chars: Vec<String>,
 }
 
+/// Logits that are not the `[batch, steps, vocab]` tensor the decoder reads.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{len} logits are not [{batch}, {steps}, {vocab}] over the decoder's vocabulary of \
+     {decoder_vocab}"
+)]
+pub struct LogitsShapeError {
+    /// Values given.
+    pub len: usize,
+    /// The shape they were said to have.
+    pub batch: usize,
+    /// Time steps a line.
+    pub steps: usize,
+    /// Scores a step.
+    pub vocab: usize,
+    /// The decoder's vocabulary, blank and space included.
+    pub decoder_vocab: usize,
+}
+
 impl CtcDecoder {
     /// Builds a [`CtcDecoder`] from the raw newline-separated `"character"` ONNX metadata.
     pub fn from_metadata(raw_character_list: &str) -> Self {
@@ -44,13 +63,30 @@ impl CtcDecoder {
     }
 
     /// Greedy-decodes a flattened `[batch, steps, vocab]` probability tensor.
+    ///
+    /// # Errors
+    ///
+    /// [`LogitsShapeError`] when `vocab` is not the decoder's vocabulary or `logits` does
+    /// not hold `batch × steps × vocab` values.
     pub fn decode_batch(
         &self,
         logits: &[f32],
         batch: usize,
         steps: usize,
         vocab: usize,
-    ) -> Vec<RecLineOutput> {
+    ) -> Result<Vec<RecLineOutput>, LogitsShapeError> {
+        let values = batch
+            .checked_mul(steps)
+            .and_then(|lines| lines.checked_mul(vocab));
+        if vocab != self.vocab_size() || values != Some(logits.len()) {
+            return Err(LogitsShapeError {
+                len: logits.len(),
+                batch,
+                steps,
+                vocab,
+                decoder_vocab: self.vocab_size(),
+            });
+        }
         let mut results = Vec::with_capacity(batch);
         let item_stride = steps * vocab;
         for b in 0..batch {
@@ -88,7 +124,7 @@ impl CtcDecoder {
                 char_confs,
             });
         }
-        results
+        Ok(results)
     }
 }
 

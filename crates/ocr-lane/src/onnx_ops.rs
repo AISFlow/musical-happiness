@@ -278,12 +278,18 @@ pub(crate) fn run_rec_lines(
         let outputs = session
             .run(ort::inputs![LINE_MODEL_INPUT => input])
             .map_err(|error| RecognizeError::Inference(format!("rec session run: {error}")))?;
+        // Also after the last batch: a page cancelled while it ran is not answered.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(RecognizeError::Cancelled);
+        }
         let (shape, logits) = outputs[0].try_extract_tensor::<f32>().map_err(|error| {
             RecognizeError::Inference(format!("extracting rec logits: {error}"))
         })?;
         let vocab = ctc.vocab_size();
         let steps = rec_output_steps(shape, logits.len(), chunk.len(), vocab)?;
-        let batch_lines = ctc.decode_batch(logits, chunk.len(), steps, vocab);
+        let batch_lines = ctc
+            .decode_batch(logits, chunk.len(), steps, vocab)
+            .map_err(|error| RecognizeError::Inference(format!("decoding rec logits: {error}")))?;
         for (&orig_idx, item) in chunk.iter().zip(batch_lines) {
             results[orig_idx] = Some(item);
         }
