@@ -78,6 +78,7 @@
     if (error.status === 400) {
       if (error.refusalAt('/baseUrl')) return m.org_ai_refused_url();
       if (error.refusalAt('/model')) return m.org_ai_refused_model();
+      if (error.refusalAt('/apiKey')?.reason === 'required') return m.org_ai_refused_key_destination();
       return m.org_ai_refused_invalid();
     }
     if (error.status === 404) return m.org_missing();

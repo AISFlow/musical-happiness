@@ -2853,6 +2853,7 @@
   "org_ai_refused_secret_key": "The key cannot be kept safely here, so it was not saved. Ask the server operator.",
   "org_ai_refused_url": "Enter a public HTTPS URL without credentials, query, or fragment.",
   "org_ai_refused_model": "Enter a valid model ID for the selected provider.",
+  "org_ai_refused_key_destination": "Enter a new API key or remove the stored key when changing the provider or base URL.",
   "org_ai_refused_invalid": "That is not an API key, or the model's name is not one.",
   "org_ai_refused_unreadable": "The stored key can no longer be read. Store it again.",
   "org_ai_failed": "The settings were not saved.",

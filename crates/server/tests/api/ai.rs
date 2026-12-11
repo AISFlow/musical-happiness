@@ -1084,7 +1084,7 @@ async fn a_personal_space_refuses_ai_even_when_enabled_in_the_store() {
         .await
         .expect("seeded personal org AI settings");
     assert!(
-        seeded.enabled,
+        seeded.into_saved().is_some_and(|saved| saved.enabled),
         "org_ai_settings.enabled must be true to exercise the OrgKind::Personal guard"
     );
 

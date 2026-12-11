@@ -5,7 +5,7 @@ use fvoci_model::{
     AiKeySource, AiProvider, AiTestOutcome, OrgAiSettingsChange, OrgAiSettingsView,
     OrgAiTestRequest, OrgAiTestResult, RefusalReason, Refusals, ai_key_hint, is_model_name_for,
 };
-use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
+use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings, OrgAiWriteOutcome};
 
 use super::{
     App, Effective, ai_key_context, ai_key_unreadable, ai_not_configured, refuse_base_url,
@@ -92,7 +92,7 @@ impl App {
             (None, true) => ApiKeyChange::Clear,
             (None, false) => ApiKeyChange::Keep,
         };
-        let stored = self
+        let outcome = self
             .store()
             .put_org_ai_settings(
                 &OrgAiChange {
@@ -106,6 +106,18 @@ impl App {
             )
             .await
             .or_missing("organization")?;
+        let stored = match outcome {
+            OrgAiWriteOutcome::Saved(stored) => stored,
+            OrgAiWriteOutcome::KeyRequiredForDestinationChange => {
+                let mut refused = Refusals::new();
+                refused.refuse(
+                    "apiKey",
+                    RefusalReason::Required,
+                    "enter a new apiKey or set clearApiKey when changing provider or baseUrl",
+                );
+                return Err(refused.into());
+            }
+        };
         Ok(self.view_of(org_id, &stored))
     }
 

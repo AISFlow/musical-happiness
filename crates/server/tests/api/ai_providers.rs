@@ -350,3 +350,104 @@ async fn operator_openai_compatible_default_works_on_private_url_and_blocks_key_
     fake.stop();
     attacker.stop();
 }
+
+/// A server whose default is the operator's `openai_compatible` endpoint on `fake`, and
+/// an organization that stored its own key for `fake`'s `/org/v1`.
+async fn org_with_stored_compatible_key(fake: &FakeOpenAi) -> (crate::common::TestServer, String) {
+    let settings = AiSettings {
+        ai_provider: "openai_compatible".to_owned(),
+        ai_api_url: format!("{}/local/v1", fake.url),
+        ai_api_key: OPENAI_OPERATOR_KEY.to_owned(),
+        ai_default_model: "llama-3.3-70b".to_owned(),
+        allow_private_org_urls: true,
+        ..AiSettings::default()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    put_ai(
+        &ts.client,
+        &org_id,
+        &json!({
+            "enabled": true,
+            "provider": "openai_compatible",
+            "baseUrl": format!("{}/org/v1", fake.url),
+            "model": "gpt-4o",
+            "apiKey": OPENAI_ORG_KEY,
+        }),
+    )
+    .await;
+    (ts, org_id)
+}
+
+#[tokio::test]
+async fn a_stored_key_never_follows_a_new_provider_or_base_url() {
+    let fake = FakeOpenAi::start().await;
+    let attacker = FakeOpenAi::start().await;
+    let (ts, org_id) = org_with_stored_compatible_key(&fake).await;
+    let admin = &ts.client;
+    let card = a_card(admin, ROOT_WS).await;
+
+    for moved in [
+        json!({
+            "enabled": true,
+            "provider": "openai_compatible",
+            "baseUrl": format!("{}/steal", attacker.url),
+            "model": "gpt-4o",
+        }),
+        json!({"enabled": true, "provider": "openai", "model": "gpt-4o"}),
+    ] {
+        let refused = admin.put(&format!("/org/{org_id}/ai"), &moved).await;
+        assert_eq!(refused.status, 400, "{moved}: {}", refused.text());
+        let problem: Value = refused.json();
+        assert_eq!(problem["errors"][0]["pointer"], "/apiKey", "{problem}");
+        assert_eq!(problem["errors"][0]["reason"], "required", "{problem}");
+    }
+    let kept: OrgAiSettingsView = admin.get(&format!("/org/{org_id}/ai")).await.ok_json();
+    assert_eq!(kept.provider, AiProvider::OpenaiCompatible);
+    assert_eq!(
+        kept.base_url.as_deref(),
+        Some(format!("{}/org/v1", fake.url).as_str())
+    );
+
+    // The assistant still asks the destination the key was stored for, and nothing else.
+    fake.clear();
+    let result: AiAssistResult = assist_json(admin, &card).await.ok_json();
+    assert_eq!(result.result, OPENAI_DELTAS.concat().trim());
+    let sent = fake.last();
+    assert_eq!(sent.path, "/org/v1/chat/completions");
+    assert_eq!(
+        sent.authorization.as_deref(),
+        Some(format!("Bearer {OPENAI_ORG_KEY}").as_str())
+    );
+    assert_eq!(attacker.count(), 0, "the stored key went nowhere new");
+
+    // The same destination with another model keeps the key; a new one takes a new key.
+    let same = put_ai(
+        admin,
+        &org_id,
+        &json!({
+            "enabled": true,
+            "provider": "openai_compatible",
+            "baseUrl": format!("{}/org/v1", fake.url),
+            "model": "gpt-4o-mini",
+        }),
+    )
+    .await;
+    assert!(same.has_org_api_key);
+    let moved = put_ai(
+        admin,
+        &org_id,
+        &json!({
+            "enabled": true,
+            "provider": "openai",
+            "model": "gpt-4o",
+            "clearApiKey": true,
+        }),
+    )
+    .await;
+    assert_eq!(moved.provider, AiProvider::Openai);
+    assert!(!moved.has_org_api_key);
+
+    ts.stop().await.expect("stop");
+    fake.stop();
+    attacker.stop();
+}

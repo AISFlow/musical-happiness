@@ -2853,6 +2853,7 @@
   "org_ai_refused_secret_key": "키를 안전하게 보관할 수 없어 저장하지 않았습니다. 서버 운영자에게 문의해 주세요.",
   "org_ai_refused_url": "자격 증명, 질의, 조각이 없는 공개 HTTPS 주소를 입력하십시오.",
   "org_ai_refused_model": "선택한 제공자에 맞는 올바른 모델 ID를 입력하십시오.",
+  "org_ai_refused_key_destination": "제공자나 기본 URL을 바꿀 때는 새 API 키를 입력하거나 저장된 키를 삭제하십시오.",
   "org_ai_refused_invalid": "올바른 API 키나 모델 이름이 아닙니다.",
   "org_ai_refused_unreadable": "저장된 키를 더는 읽을 수 없습니다. 키를 다시 저장해 주세요.",
   "org_ai_failed": "설정을 저장하지 못했습니다.",
