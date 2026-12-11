@@ -63,26 +63,28 @@ impl App {
     ) -> Result<VerifiedDavToken, AppError> {
         let now_inst = Instant::now();
         self.dav_token_limits().admit_address(address, now_inst)?;
-        let fail = || {
+        let fail_guess = || {
             self.dav_token_limits().count_guess(address, now_inst);
             AppError::unauthorized("invalid WebDAV credentials")
         };
         if !is_well_formed_dav_token(raw_token) {
-            return Err(fail());
+            return Err(fail_guess());
         }
         let hash: [u8; 32] = Sha256::digest(raw_token.as_bytes()).into();
         let Some(found) = self.store().lookup_dav_token_by_hash(&hash).await? else {
-            return Err(fail());
+            return Err(fail_guess());
         };
         if !bool::from(hash.ct_eq(&found.token_hash)) {
-            return Err(fail());
+            return Err(fail_guess());
         }
         let now = now_millis();
         if found.org_deleted
             || found.revoked_at.is_some()
             || found.expires_at.is_some_and(|exp| exp <= now)
         {
-            return Err(fail());
+            self.dav_token_limits()
+                .admit_revoked_token(&found.id, now_inst)?;
+            return Err(AppError::unauthorized("invalid WebDAV credentials"));
         }
         // As a personal API token of the account is (`App::caller_by_token`).
         if found.processing_suspended {
@@ -102,7 +104,9 @@ impl App {
             .await?
             .is_none()
         {
-            return Err(fail());
+            self.dav_token_limits()
+                .admit_revoked_token(&found.id, now_inst)?;
+            return Err(AppError::unauthorized("invalid WebDAV credentials"));
         }
         if found.org_kind == OrgKind::Shared {
             self.check_dav_org_integrations_allowed(&org_app, &found.org_id, &found.user_id)
@@ -142,6 +146,7 @@ impl App {
     pub async fn create_dav_token(
         &self,
         session: &Session,
+        session_token_digest: &str,
         new: NewDavToken,
     ) -> Result<IssuedDavToken, AppError> {
         let name = checked_dav_token_name(&new.name)?;
@@ -179,6 +184,8 @@ impl App {
                 NewDavTokenRow {
                     id: &token_id,
                     user_id: &session.user_id,
+                    session_id: &session.id,
+                    session_token_digest,
                     workspace_id: workspace_id.as_deref(),
                     name: &name,
                     token_prefix: &prefix,
@@ -193,6 +200,9 @@ impl App {
             .await?;
         let dav_token = match issuance {
             DavTokenIssuance::Issued(token) => *token,
+            DavTokenIssuance::SessionEnded => {
+                return Err(AppError::unauthorized("the session has ended"));
+            }
             DavTokenIssuance::LimitReached { limit } => {
                 return Err(AppError::too_many_api_tokens(limit));
             }

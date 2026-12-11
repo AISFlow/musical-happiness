@@ -14,6 +14,10 @@ pub struct NewDavTokenRow<'a> {
     pub id: &'a str,
     /// Owning user UUID.
     pub user_id: &'a str,
+    /// Issuing browser/app session UUID, revalidated under the account lock.
+    pub session_id: &'a str,
+    /// Digest of the presented session token, so a rotated session credential cannot issue.
+    pub session_token_digest: &'a str,
     /// Optional single-workspace restriction inside the scoped organization.
     pub workspace_id: Option<&'a str>,
     /// User-chosen label (1–80 chars after trimming).
@@ -37,6 +41,8 @@ pub struct NewDavTokenRow<'a> {
 pub enum DavTokenIssuance {
     /// Token created and persisted.
     Issued(Box<DavToken>),
+    /// The issuing session ended (or rotated its credential) or the account was deleted.
+    SessionEnded,
     /// User already holds `limit` live DAV tokens in this organization.
     LimitReached {
         /// Effective ceiling that blocked issuance.
@@ -76,9 +82,32 @@ impl Store {
             .map_or(DAV_TOKEN_MAX_LIVE, |cap| cap.min(DAV_TOKEN_MAX_LIVE));
         self.transaction(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            // Two issuances for one account count its tokens one after the other, under
-            // its row held for update: the plan's row may be missing, and hold nothing.
-            crate::users::hold_user_for_cleanup(scope, row.user_id).await?;
+            // Hold the live account row (`FOR UPDATE`, matching sign-in-ending paths) so
+            // concurrent password changes, resets, deletions, and parallel token issuances
+            // serialize around it.
+            let mut lock_user =
+                scope.sql("SELECT id FROM users WHERE deleted_at IS NULL AND id = ");
+            lock_user.bind(Id(row.user_id)).push_lock(scope.row_lock(
+                LockRank::Users,
+                row.user_id,
+                RowLock::Update,
+            ));
+            if !scope.exists(lock_user).await? {
+                return Ok(DavTokenIssuance::SessionEnded);
+            }
+            // Under the account lock, require the issuing session to still exist with the
+            // exact presented credential digest so both deleted sessions and a retained
+            // session whose token rotated during a password change are refused.
+            let mut lock_session = scope.sql("SELECT id FROM sessions WHERE id = ");
+            lock_session
+                .bind(Id(row.session_id))
+                .push_bind(" AND user_id = ", Id(row.user_id))
+                .push_bind(" AND token_hash = ", row.session_token_digest)
+                .push_bind(" AND expires_at > ", Time(row.created_at))
+                .push_lock(scope.row_lock(LockRank::Session, row.session_id, RowLock::Share));
+            if !scope.exists(lock_session).await? {
+                return Ok(DavTokenIssuance::SessionEnded);
+            }
             let mut lock_plan = scope.sql("SELECT org_id FROM org_entitlements WHERE org_id = ");
             lock_plan.bind(Id(&org_id)).push_lock(scope.row_lock(
                 LockRank::OrgPlan,

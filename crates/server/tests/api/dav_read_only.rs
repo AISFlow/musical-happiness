@@ -294,6 +294,29 @@ async fn verify_refused_tus_and_unknown_methods(
         },
     ];
     run_refused_cases(base_url, reader_secret, cases).await;
+
+    // OPTIONS on an upload URL with a read-only token must only advertise OPTIONS
+    // (never GET, HEAD, or PROPFIND, which this upload route refuses with 403).
+    let ro_tus_opts = dav_send(
+        base_url,
+        "OPTIONS",
+        tus_path,
+        Some(reader_secret),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(ro_tus_opts.status, StatusCode::OK, "OPTIONS {tus_path}");
+    assert_eq!(
+        ro_tus_opts.header("allow"),
+        Some("OPTIONS"),
+        "read-only OPTIONS on TUS upload URL must only advertise OPTIONS"
+    );
+    assert_eq!(
+        ro_tus_opts.header("tus-resumable"),
+        None,
+        "read-only OPTIONS on TUS upload URL omits Tus-Resumable"
+    );
 }
 
 async fn verify_read_write_unchanged(
@@ -382,6 +405,27 @@ async fn verify_read_write_unchanged(
         unknown.status,
         StatusCode::METHOD_NOT_ALLOWED,
         "RW token gets 405 on unknown method"
+    );
+
+    let rw_tus_opts = dav_send(
+        base_url,
+        "OPTIONS",
+        tus_path,
+        Some(writer_secret),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(rw_tus_opts.status, StatusCode::OK, "RW OPTIONS {tus_path}");
+    assert_eq!(
+        rw_tus_opts.header("allow"),
+        Some("OPTIONS, HEAD, PATCH, DELETE"),
+        "read-write OPTIONS on TUS upload URL advertises upload methods"
+    );
+    assert_eq!(
+        rw_tus_opts.header("tus-resumable"),
+        Some("1.0.0"),
+        "read-write OPTIONS on TUS upload URL advertises Tus-Resumable"
     );
 }
 

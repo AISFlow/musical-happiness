@@ -1,31 +1,27 @@
-//! `OPTIONS` and streaming chunked `PROPFIND` (RFC 4918 + RFC 4331 quota, constant
-//! memory across 100k+ members).
+//! Streaming chunked `PROPFIND` (RFC 4918 + RFC 4331 quota, constant memory across
+//! 100k+ members).
 
 use std::collections::BTreeMap;
 
 use axum::body::Body;
-use axum::http::header::{ALLOW, CONTENT_TYPE};
+use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use fvoci_model::dav::{DavLockRecord, DavNode, DavNodeKind, DavProp, DavTokenAccess};
+use fvoci_model::dav::{DavLockRecord, DavNode, DavNodeKind, DavProp};
 use fvoci_webdav::{
     ActiveLock, Depth, EntityTag, Href, HttpTime, LiveName, LiveProperty, MULTISTATUS_CLOSE,
-    MULTISTATUS_OPEN, Method, MethodAccess, Prop, PropResult, Property, Propfind, ResourceKind,
-    Status, encode_properties_response,
+    MULTISTATUS_OPEN, Method, Prop, PropResult, Property, Propfind, ResourceKind, Status,
+    encode_properties_response,
 };
 
 use super::if_guard::{ParsedLockParts, parse_lock_parts};
 use super::{
-    DAV_CLASSES, DavContext, DavReject, allowed_methods, ancestor_href_map, body_error_response,
-    dav_error_response, dav_status_to_http, header_error_response, href_for_node, read_bounded_xml,
-    reject, xml_response,
-};
-use crate::api::uploads::headers::{
-    HDR_TUS_CHECKSUM_ALGO, HDR_TUS_EXTENSION, HDR_TUS_MAX_SIZE, HDR_TUS_RESUMABLE, HDR_TUS_VERSION,
+    DavContext, DavReject, ancestor_href_map, body_error_response, dav_error_response,
+    dav_status_to_http, header_error_response, href_for_node, read_bounded_xml, reject,
+    xml_response,
 };
 use crate::app::dav::DavQuota;
-use crate::app::{App, TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE};
 use crate::auth::now_millis;
 
 /// Batch size for keyset-paginated `PROPFIND Depth: 1` streaming.
@@ -33,40 +29,6 @@ const PROPFIND_PAGE_SIZE: i64 = 256;
 
 /// Channel capacity for streaming `<D:response>` chunks (keeps peak RAM O(1)).
 const PROPFIND_STREAM_BUFFER: usize = 32;
-
-/// Answers `OPTIONS` on `/dav`, any valid root, or any existing/unmapped path beneath a
-/// valid root (Zotero `10.0.10` sends `OPTIONS` before `MKCOL`; `rclone` inspects `Tus-*`
-/// headers on `OPTIONS` for oCIS resumable upload discovery).
-pub(super) async fn handle_options(org_app: &App, access: DavTokenAccess) -> Response {
-    let mut headers = HeaderMap::new();
-    headers.insert("dav", HeaderValue::from_static(DAV_CLASSES));
-    headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
-    let allow = if access.allows_write() {
-        headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
-        headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));
-        headers.insert(HDR_TUS_EXTENSION, HeaderValue::from_static(TUS_EXTENSIONS));
-        headers.insert(
-            HDR_TUS_CHECKSUM_ALGO,
-            HeaderValue::from_static(TUS_CHECKSUM_ALGORITHM),
-        );
-        if let Ok(limits) = org_app.file_limits().await {
-            headers.insert(HDR_TUS_MAX_SIZE, HeaderValue::from(limits.largest_file));
-        }
-        // TUS creates with `POST` and appends with `PATCH`.
-        format!("{}, POST, PATCH", allowed_methods())
-    } else {
-        Method::ALL
-            .into_iter()
-            .filter(|m| m.access() == MethodAccess::Read)
-            .map(Method::as_str)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    if let Ok(val) = HeaderValue::from_str(&allow) {
-        headers.insert(ALLOW, val);
-    }
-    (StatusCode::OK, headers, Body::empty()).into_response()
-}
 
 /// Handles `PROPFIND` by streaming `<D:response>` chunks in keyset-paginated batches of
 /// 256 nodes so even a 100k-member collection runs in constant memory.

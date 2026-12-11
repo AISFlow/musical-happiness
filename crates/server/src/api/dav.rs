@@ -7,6 +7,7 @@
 mod if_guard;
 mod locks;
 mod mutate;
+mod options;
 mod origin;
 mod propfind;
 mod proppatch;
@@ -152,14 +153,24 @@ async fn handle_dav(State(app): State<App>, request: Request) -> Response {
         DavRoute::ServiceRoot => {
             if dav_method == Some(Method::Options) {
                 verified.app.note_dav_activity(verified.org_kind).await;
-                return propfind::handle_options(&verified.app, verified.access).await;
+                return options::handle_options(
+                    &verified.app,
+                    verified.access,
+                    options::OptionsTarget::Dav,
+                )
+                .await;
             }
             return StatusCode::NOT_FOUND.into_response();
         }
         DavRoute::Tus(upload_id) => {
             verified.app.note_dav_activity(verified.org_kind).await;
             if dav_method == Some(Method::Options) {
-                return propfind::handle_options(&verified.app, verified.access).await;
+                return options::handle_options(
+                    &verified.app,
+                    verified.access,
+                    options::OptionsTarget::Tus,
+                )
+                .await;
             }
             return tus::handle_tus_endpoint(
                 &verified,
@@ -212,7 +223,14 @@ async fn dispatch_dav_method(
     body: Body,
 ) -> Response {
     match dav_method {
-        Some(Method::Options) => propfind::handle_options(ctx.org_app(), ctx.verified.access).await,
+        Some(Method::Options) => {
+            options::handle_options(
+                ctx.org_app(),
+                ctx.verified.access,
+                options::OptionsTarget::Dav,
+            )
+            .await
+        }
         Some(Method::Propfind) => propfind::handle_propfind(ctx, headers, body).await,
         Some(Method::Proppatch) => proppatch::handle_proppatch(ctx, headers, body).await,
         Some(Method::Get) => {

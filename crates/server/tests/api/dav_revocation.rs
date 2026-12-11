@@ -330,3 +330,149 @@ async fn erasing_account_revokes_dav_tokens_in_all_orgs() {
 
     ts.teardown().await;
 }
+
+/// Retries of a bulk-revoked WebDAV device token from a shared IP must not exhaust the
+/// per-IP unknown-guess budget and block reconnection with a valid replacement token (or
+/// another user on the same IP), while unknown credential guesses from that IP are still
+/// rate-limited with 429.
+#[tokio::test]
+async fn revoked_dav_token_retries_do_not_block_valid_replacement_from_same_ip() {
+    let ts = Setup::native()
+        .configure(|cfg| {
+            cfg.login_address_attempts_per_minute = 8;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let old_tok = issue_dav_token(&ts.client, json!({"name": "Old Finder"})).await;
+    let bystander = issue_dav_token(&ts.client2, json!({"name": "Bystander"})).await;
+
+    let changed = ts
+        .client
+        .post(
+            "/users/me/password",
+            &json!({"oldPassword": PASSWORD, "newPassword": "Changed-Pass-2!"}),
+        )
+        .await;
+    changed.check_no_content();
+    let kept = ts.client_with_token(&changed.session_cookie().expect("rotated session cookie"));
+
+    // Background client retries the revoked token up to the per-token limit (8).
+    for attempt in 0..8 {
+        let retry = dav_send(
+            &ts.base_url,
+            "OPTIONS",
+            "/dav/personal/",
+            Some(&old_tok.token),
+            &[],
+            vec![],
+        )
+        .await;
+        assert_eq!(
+            retry.status,
+            StatusCode::UNAUTHORIZED,
+            "revoked retry #{attempt} should return 401"
+        );
+    }
+    // Excessive retries of the same revoked token hit its own per-token throttle (429).
+    let throttled_old = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some(&old_tok.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        throttled_old.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "runaway retries of one revoked token are still throttled per-token"
+    );
+
+    // Reconnecting immediately with a fresh replacement token from the same IP succeeds.
+    let replacement = issue_dav_token(&kept, json!({"name": "New Finder"})).await;
+    assert_dav_status(&ts, &replacement.token, "/dav/personal/", StatusCode::OK).await;
+    // Another user behind the same IP also stays unaffected.
+    assert_dav_status(&ts, &bystander.token, "/dav/personal/", StatusCode::OK).await;
+
+    // Unknown credential guesses from the same IP still exhaust the per-IP budget at 8.
+    for attempt in 0..8 {
+        let bad = dav_send(
+            &ts.base_url,
+            "OPTIONS",
+            "/dav/personal/",
+            Some("fvoci_dav_unknown_guess_attempt"),
+            &[],
+            vec![],
+        )
+        .await;
+        assert_eq!(
+            bad.status,
+            StatusCode::UNAUTHORIZED,
+            "unknown guess #{attempt} should return 401"
+        );
+    }
+    let blocked = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some("fvoci_dav_unknown_guess_attempt"),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        blocked.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "9th unknown guess from the same IP must be blocked with 429"
+    );
+
+    ts.teardown().await;
+}
+
+/// App-level check that `DavTokenIssuance::SessionEnded` (from a deleted session or
+/// rotated session credential) maps to the exact same 401 Unauthorized refusal as a gone
+/// session.
+#[tokio::test]
+async fn create_dav_token_returns_401_when_issuing_session_has_ended() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let old_digest = fvoci_server::auth::secret::token_digest(&ts.client.token);
+    let session = ts
+        .app
+        .store()
+        .get_session(&old_digest, fvoci_server::auth::now_millis(), 0)
+        .await
+        .expect("live session");
+
+    // Change password, rotating the session's credential digest.
+    ts.client
+        .post(
+            "/users/me/password",
+            &json!({"oldPassword": PASSWORD, "newPassword": "Changed-Pass-3!"}),
+        )
+        .await
+        .check_no_content();
+
+    let err = ts
+        .app
+        .create_dav_token(
+            &session,
+            &old_digest,
+            fvoci_model::dav::NewDavToken {
+                name: "Stale Session Token".to_owned(),
+                org_id: None,
+                workspace_id: None,
+                scopes: vec![fvoci_model::dav::DavTokenScope::Dav],
+                access: fvoci_model::dav::DavTokenAccess::ReadWrite,
+                expires_in_days: None,
+            },
+        )
+        .await
+        .expect_err("stale session digest must be refused");
+    assert_eq!(err.status(), 401, "expected 401 Unauthorized, got: {err:?}");
+    assert_eq!(err.reason(), None, "same plain 401 as a gone session");
+
+    ts.teardown().await;
+}

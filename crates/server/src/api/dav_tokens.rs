@@ -5,6 +5,7 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use fvoci_model::dav::{DavToken, IssuedDavToken, NewDavToken};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -13,6 +14,9 @@ use super::contract::params::DavTokenId;
 use super::contract::tag;
 use super::{ApiResult, RequiredSession, created, decode_object, json_response, no_content};
 use crate::app::App;
+use crate::auth::secret::token_digest;
+use crate::error::AppError;
+use crate::http_credentials;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -42,10 +46,17 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 async fn handle_create_dav_token(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
+    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
+    let Some(credential) =
+        http_credentials::session_credential(app.authenticator().session_cookie(), &headers)
+    else {
+        return Err(AppError::unauthorized("no session token"));
+    };
+    let session_digest = token_digest(credential.token());
     let new: NewDavToken = decode_object(&body)?;
-    let issued = app.create_dav_token(&session, new).await?;
+    let issued = app.create_dav_token(&session, &session_digest, new).await?;
     Ok(created(&issued))
 }
 
