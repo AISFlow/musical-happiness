@@ -461,7 +461,7 @@ fn print_summary(mode: HintMode, stats: &CorpusStats) {
 
 #[test]
 #[ignore = "requires ONNX models and corpus in target/ocr-lane/"]
-fn evaluate_full_corpus_withheld_oracle_and_wrong_hint() {
+fn evaluate_full_corpus_in_every_hint_mode() {
     let root = lane_root();
     let mut manifest = read_manifest(&root.join("data/corpus/manifest.jsonl"));
     if let Ok(filter) = std::env::var("OCR_EVAL_FILTER") {
