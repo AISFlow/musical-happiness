@@ -682,9 +682,63 @@ async fn a_sweep_passes_a_listing_another_transaction_holds() {
     test.teardown().await;
 }
 
+/// The sweep's transaction held open after its read, at the doom of a blob it gives
+/// back, whose place another transaction is marking: the listing of a blob it passed,
+/// which another transaction holds, is not locked by it, and is taken at once
+/// (`NOWAIT`). The blob it gives back, listed by two files, is given back whole and
+/// doomed once.
+#[tokio::test]
+async fn a_sweep_leaves_the_listings_it_passes_unlocked() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let (held, first, second) = (new_id(), new_id(), new_id());
+    let held_blob = stage(&test, &held, (100, 3), now).await;
+    let free_blob = stage(&test, &first, (200, 4), now).await;
+    assert_eq!(stage(&test, &second, (200, 4), now).await, free_blob);
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    hold(&mut gate, BLOB, &held_blob).await;
+    let mut marking = common::connect_past_the_store(&test.database_connection()).await;
+    let mark = "INSERT INTO loose_objects (org_id, path, state, created_at, retry_at) \
+         VALUES ($1::uuid, $2, 'writing', now(), now())";
+    sqlx::query("BEGIN")
+        .execute(&mut marking)
+        .await
+        .expect("begin");
+    sqlx::query(mark)
+        .bind(&test.org_id)
+        .bind(BlobKey::for_id(&free_blob))
+        .execute(&mut marking)
+        .await
+        .expect("the place is marked");
+    let mut watch = watcher(&test).await;
+    let housekeeping = test.system();
+    let org_id = test.org_id.clone();
+    let swept =
+        tokio::spawn(async move { housekeeping.release_lapsed_staged_blobs(&org_id, now).await });
+    wait_for(&mut watch, 1, &swept).await;
+    assert!(!swept.is_finished(), "the sweep waits for the mark");
+    let listing = "SELECT 1 FROM staged_blob_refs WHERE file_id = $1::uuid FOR UPDATE NOWAIT";
+    let taken = sqlx::query(listing).bind(&held).execute(&mut watch).await;
+    assert!(
+        taken.is_ok(),
+        "the sweep holds the listing it passed: {taken:?}"
+    );
+    let_go(&mut marking).await;
+
+    let swept = swept.await.expect("the sweep ends");
+    assert_eq!(
+        swept.expect("the sweep"),
+        (2, vec![BlobKey::for_id(&free_blob)])
+    );
+    let_go(&mut gate).await;
+    assert_eq!(listed(&test).await, [held]);
+    assert_eq!(used_bytes(&test).await, 100);
+    test.teardown().await;
+}
+
 /// A thousand listings of a blob another transaction holds come before one of a blob
-/// that none does: the sweep reads on past them in the order of the files, and gives
-/// the last one back.
+/// that none does: the sweep passes them, uncounted, in the order of the files, and
+/// gives the last one back.
 #[tokio::test]
 async fn a_sweep_reads_on_past_a_thousand_listings_of_a_held_blob() {
     let test = common::setup().await;

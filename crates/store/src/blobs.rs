@@ -28,7 +28,7 @@ mod staged;
 
 pub(crate) use refs::{
     adjust_refs_in_tx, adjust_refs_returning_zeroed_in_tx, apply_locked_deltas_in_tx,
-    dec_refs_in_tx, lock_blobs_in_tx, lock_free_blobs_in_tx,
+    dec_refs_in_tx, lock_blobs_in_tx,
 };
 pub(crate) use staged::take_of_organization_in_tx as take_staged_of_organization_in_tx;
 

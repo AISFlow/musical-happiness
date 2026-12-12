@@ -99,14 +99,14 @@ impl RowLock {
     }
 
     /// This lock on the rows of `table` alone (`OF table`), a table or an alias of the
-    /// statement's join.
+    /// statement's join, or of several (`b, s`): of each row, tried in that order.
     ///
     /// # Panics
     ///
     /// Panics if `table` is no plain name.
     pub(crate) fn of(self, table: &'static str) -> Locking {
         assert!(
-            is_sql_ident(table),
+            table.split(", ").all(is_sql_ident),
             "invalid SQL table alias in a row lock: {table:?}"
         );
         Locking {
