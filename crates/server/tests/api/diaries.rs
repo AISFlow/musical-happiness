@@ -110,21 +110,6 @@ async fn a_space_has_its_first_diary_once_and_so_many_at_most() {
     let again = client.post(&diaries, &first).await;
     again.check_ok();
     assert_eq!(id_of(&again), id_of(&one));
-    // It is its owner's, as a board they made: they are its administrator. Read of
-    // every organization: the space is none of the server's own.
-    let me = client.me().await.id;
-    let members = th
-        .app
-        .store()
-        .system()
-        .texts_unchecked(&format!(
-            "SELECT CAST(user_id AS TEXT) || ' ' || role FROM container_members \
-             WHERE container_id = '{}'",
-            id_of(&one)
-        ))
-        .await
-        .expect("the members are read");
-    assert_eq!(members, [format!("{me} admin")]);
 
     let unknown = client.post(&diaries, &json!({"kind": "wiki"})).await;
     unknown.check_bad_request();

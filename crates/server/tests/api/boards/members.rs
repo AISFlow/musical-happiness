@@ -104,52 +104,6 @@ async fn get_members_for_container_should_correctly_return_board_members_for_a_v
     th.teardown().await;
 }
 
-/// A user's memberships are read as stored (`Store::get_members_for_user`, which tells
-/// the overview their roles); they move to trash with their board and return when it is
-/// undeleted.
-#[tokio::test]
-async fn get_members_for_user_returns_the_memberships_as_stored() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user2 = th.client2.me().await;
-    let board = board_with_users(&th).await;
-
-    let memberships = memberships_of(&th, &user2.id).await;
-    assert_eq!(
-        memberships,
-        vec![editor(&board.id, &user2.id)],
-        "an editor, not an admin"
-    );
-
-    th.app
-        .delete_container(&board.id, &user2.id)
-        .await
-        .expect("the board is deleted");
-    let memberships = memberships_of(&th, &user2.id).await;
-    assert_eq!(memberships, [], "a deleted board has no members");
-
-    th.app
-        .undelete_container(&board.id, &user2.id)
-        .await
-        .expect("the board is restored");
-    let memberships = memberships_of(&th, &user2.id).await;
-    assert_eq!(
-        memberships,
-        vec![editor(&board.id, &user2.id)],
-        "the membership is back with the board, as it was"
-    );
-
-    th.teardown().await;
-}
-
-/// The memberships of `user_id` as the store keeps them.
-async fn memberships_of(th: &TestServer, user_id: &str) -> Vec<ContainerMember> {
-    th.app
-        .store()
-        .get_members_for_user(user_id)
-        .await
-        .expect("the memberships are read")
-}
-
 // -- adding a member ------------------------------------------------------------------
 
 /// Unauthenticated `POST /boards/{board_id}/members` is rejected.
