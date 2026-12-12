@@ -3,7 +3,8 @@
  * own, kept by their device. Two editors of one board pan and zoom its
  * canvas, each in a browser of their own: the view the server stores holds
  * no viewport, neither's canvas opens or moves where the other's is, and
- * each, reloading at once, finds the canvas where they left it.
+ * each, reloading at once, finds the canvas where they left it (to the
+ * pixel and the thousandth of a zoom the device keeps).
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
@@ -21,14 +22,25 @@ import {
 
 test.use({ locale: 'en-US' });
 
+interface Look {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
 /** Where the plane is looked at from, as the surface draws it: its zoom, and where its dots start. */
-function lookOf(page: Page): Promise<string> {
-  return page
-    .getByTestId('canvas-surface')
-    .evaluate(
-      (surface) =>
-        `${surface.getAttribute('data-zoom') ?? ''} ${(surface as HTMLElement).style.backgroundPosition}`,
-    );
+function lookOf(page: Page): Promise<Look> {
+  return page.getByTestId('canvas-surface').evaluate((surface) => {
+    const [x = Number.NaN, y = Number.NaN] = (surface as HTMLElement).style.backgroundPosition
+      .split(' ')
+      .map((part) => Number.parseFloat(part));
+    return { zoom: Number(surface.getAttribute('data-zoom')), x, y };
+  });
+}
+
+/** A look as the device keeps it (canvas.ts `viewportOf`): whole pixels, a zoom to a thousandth. */
+function asKept({ zoom, x, y }: Look): Look {
+  return { zoom: Math.round(zoom * 1000) / 1000, x: Math.round(x), y: Math.round(y) };
 }
 
 /** `who`, signed in in a browser of their own, on the canvas at `path` with its cards drawn. */
@@ -45,7 +57,7 @@ async function onCanvas(browser: Browser, path: string, who: Person): Promise<Pa
  * Zooms with the buttons, `zooms` times in (out where it is less than nought), then
  * moves the plane by `dx`, `dy` with the wheel: where it is looked at from then.
  */
-async function lookAround(page: Page, zooms: number, dx: number, dy: number): Promise<string> {
+async function lookAround(page: Page, zooms: number, dx: number, dy: number): Promise<Look> {
   const button = page.getByTestId(zooms > 0 ? 'canvas-zoom-in' : 'canvas-zoom-out');
   for (let step = 0; step < Math.abs(zooms); step += 1) await button.click();
   const zoomed = await lookOf(page);
@@ -53,7 +65,7 @@ async function lookAround(page: Page, zooms: number, dx: number, dy: number): Pr
   if (!box) throw new Error('the canvas has no box');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(dx, dy);
-  await expect.poll(() => lookOf(page)).not.toBe(zoomed);
+  await expect.poll(() => lookOf(page)).not.toEqual(zoomed);
   return lookOf(page);
 }
 
@@ -83,7 +95,7 @@ test('two editors look at one canvas each from where they left it, and the view 
   const errors = [watchErrors(mine)];
   const myFirst = await lookOf(mine);
   const myLook = await lookAround(mine, 3, 120, 80);
-  expect(myLook).not.toBe(myFirst);
+  expect(myLook).not.toEqual(myFirst);
   // Kept on this device as it settles; nothing of it goes to the board.
   await expect
     .poll(() =>
@@ -95,10 +107,10 @@ test('two editors look at one canvas each from where they left it, and the view 
   // where the owner looks from; their own look moves nothing on the owner's screen.
   const theirs = await onCanvas(browser, path, helper);
   errors.push(watchErrors(theirs));
-  expect(await lookOf(theirs)).toBe(myFirst);
+  expect(await lookOf(theirs)).toEqual(myFirst);
   const theirLook = await lookAround(theirs, -2, -60, 40);
-  expect(theirLook).not.toBe(myLook);
-  expect(await lookOf(mine)).toBe(myLook);
+  expect(theirLook).not.toEqual(myLook);
+  expect(await lookOf(mine)).toEqual(myLook);
   expect(await storedFields()).not.toHaveProperty('canvasViewport');
 
   // Each reloads at once, the last look not yet settled: their own, kept as the page went.
@@ -108,8 +120,8 @@ test('two editors look at one canvas each from where they left it, and the view 
   for (const page of [mine, theirs]) {
     await expect(page.getByTestId('canvas-card').first()).toBeVisible();
   }
-  await expect.poll(() => lookOf(mine)).toBe(myLast);
-  await expect.poll(() => lookOf(theirs)).toBe(theirLast);
+  await expect.poll(() => lookOf(mine)).toEqual(asKept(myLast));
+  await expect.poll(() => lookOf(theirs)).toEqual(asKept(theirLast));
   expect(await storedFields()).not.toHaveProperty('canvasViewport');
 
   for (const page of [mine, theirs]) await page.context().close();
