@@ -35,12 +35,20 @@ function property(page: Page, name: string) {
     .filter({ has: page.locator('dt', { hasText: new RegExp(`^\\s*${name}\\s*$`) }) });
 }
 
+/** A large body on its way, and the status line the server answers it with, if any. */
+interface Trickle {
+  socket: Socket;
+  /** The status line of the answer, once it comes; undefined if the socket closes first. */
+  answered: Promise<string | undefined>;
+}
+
 /**
- * A request with the cookies `cookie` that holds one of its account's permits: a
- * JSON body of 12 MiB, more than 64 KiB of it sent at once and then 120 KiB a
- * second, well over the floor, until the socket is destroyed.
+ * A request with the cookies `cookie` and a JSON body of 12 MiB: more than 64 KiB of it sent at
+ * once, which takes one of its account's permits where one is free, and then 120 KiB a second,
+ * well over the floor, until the socket is destroyed. A body refused a permit is answered at once
+ * (429), while the rest of it still comes.
  */
-async function holding(base: string, cookie: string, path: string): Promise<Socket> {
+async function trickle(base: string, cookie: string, path: string): Promise<Trickle> {
   const address = new URL(base);
   const socket = connect(Number(address.port), address.hostname);
   await new Promise<void>((resolve, reject) => {
@@ -48,6 +56,17 @@ async function holding(base: string, cookie: string, path: string): Promise<Sock
     socket.once('error', reject);
   });
   socket.on('error', () => undefined);
+  const answered = new Promise<string | undefined>((resolve) => {
+    let head = '';
+    socket.on('data', (data: Buffer) => {
+      head += data.toString('latin1');
+      const end = head.indexOf('\r\n');
+      if (end >= 0) resolve(head.slice(0, end));
+    });
+    socket.once('close', () => {
+      resolve(undefined);
+    });
+  });
   socket.write(
     `POST ${path} HTTP/1.1\r\nHost: ${address.host}\r\nCookie: ${cookie}\r\n` +
       'X-Requested-With: XMLHttpRequest\r\nContent-Type: application/json\r\n' +
@@ -58,7 +77,29 @@ async function holding(base: string, cookie: string, path: string): Promise<Sock
   socket.once('close', () => {
     clearInterval(feeding);
   });
-  return socket;
+  return { socket, answered };
+}
+
+/**
+ * Two large bodies of the account's that hold its two permits. Three are sent at once: the
+ * server takes the first two to pass 64 KiB and refuses the third at once, so its refusal is
+ * the moment the other two hold both permits, whichever order they came in. The one refused is
+ * let go. A request sent before that moment could take a permit one of the two was to hold.
+ */
+async function holdingBoth(base: string, cookie: string, path: string): Promise<Socket[]> {
+  const sent = await Promise.all([1, 2, 3].map(() => trickle(base, cookie, path)));
+  const refused = await Promise.race(
+    sent.map(async (each) => ({ each, line: await each.answered })),
+  );
+  refused.each.socket.destroy();
+  const holding = sent.filter((each) => each !== refused.each).map((each) => each.socket);
+  if (refused.line?.startsWith('HTTP/1.1 429 ') !== true) {
+    for (const socket of holding) socket.destroy();
+    throw new Error(
+      `a large body was answered ${refused.line ?? 'with nothing'}, not refused a permit (429)`,
+    );
+  }
+  return holding;
 }
 
 test('a card’s value past 64 KiB waits for room, kept as written, and is stored', async ({
@@ -93,14 +134,13 @@ test('a card’s value past 64 KiB waits for room, kept as written, and is store
     .map((each) => `${each.name}=${each.value}`)
     .join('; ');
   const boards = `/api/v1/w/${board.workspaceId}/boards`;
-  const held = [await holding(base, cookie, boards), await holding(base, cookie, boards)];
+  const held = await holdingBoth(base, cookie, boards);
   try {
-    // The two hold the account's permits once the server has read past 64 KiB of each.
-    // An array, which no route takes as a board: read, it makes nothing.
+    // An array, which no route takes as a board: read, it would make nothing (400).
     const large = JSON.stringify(['x'.repeat(70 * 1024)]);
-    await expect
-      .poll(async () => (await api.post(boards, { data: large })).status(), { timeout: 10_000 })
-      .toBe(429);
+    const busy = await api.post(boards, { data: large });
+    expect(busy.status()).toBe(429);
+    expect(((await busy.json()) as { reason?: string }).reason).toBe('large_bodies_busy');
 
     // Hangul: a card's values are at most 64,000 characters, and these pass 100 KiB in UTF-8.
     const text = Array.from(
