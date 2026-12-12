@@ -355,8 +355,11 @@ async fn an_imports_staged_blobs_are_given_back_by_their_listings_after_a_restar
             );
         }
         every_record_has_its_object(&ts).await;
-        std::fs::remove_dir_all(&dir).expect("the directory goes");
+        let removed = std::fs::remove_dir_all(&dir);
         ts.teardown().await;
+        if let Err(error) = removed {
+            panic!("{} is not removed: {error}", dir.display());
+        }
     }
 }
 
@@ -412,6 +415,9 @@ async fn a_run_that_cannot_give_back_lapsed_listings_is_a_failed_one() {
         .await;
     remove_doomed(&ts, past).await;
     assert_eq!(staged_listings(&ts).await, Vec::<String>::new());
-    std::fs::remove_dir_all(&dir).expect("the directory goes");
+    let removed = std::fs::remove_dir_all(&dir);
     ts.teardown().await;
+    if let Err(error) = removed {
+        panic!("{} is not removed: {error}", dir.display());
+    }
 }

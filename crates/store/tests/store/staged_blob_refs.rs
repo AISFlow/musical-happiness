@@ -21,6 +21,7 @@ use sqlx::PgConnection;
 use tokio::task::JoinHandle;
 
 use crate::common;
+use crate::lock_gate::look_afresh;
 
 /// The cap of the organization's storage in these tests.
 const CAP: i64 = 1_000_000;
@@ -335,7 +336,9 @@ async fn two_files_of_one_blob_give_back_both_references() {
 }
 
 /// How many of this test's database's connections, other than `gate`, wait for a lock.
+/// `gate` may be in the transaction that holds the lock: it looks afresh each time.
 async fn waiting(gate: &mut PgConnection) -> i64 {
+    look_afresh(&mut *gate).await;
     sqlx::query_scalar(
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
          AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()",
@@ -452,12 +455,14 @@ async fn let_go(conn: &mut PgConnection) {
         .expect("rollback");
 }
 
-/// Waits until another connection waits for what `gate`'s transaction holds.
+/// Waits until another connection waits for what `gate`'s transaction holds, looking
+/// afresh each time from inside it.
 async fn wait_behind(gate: &mut PgConnection) {
     let statement = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
          AND pg_backend_pid() = ANY (pg_blocking_pids(pid))";
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
+            look_afresh(&mut *gate).await;
             let behind: i64 = sqlx::query_scalar(statement)
                 .fetch_one(&mut *gate)
                 .await
