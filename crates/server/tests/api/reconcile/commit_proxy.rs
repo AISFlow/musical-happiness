@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use sqlx::ConnectOptions as _;
+use reqwest::Url;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -67,7 +67,9 @@ impl CommitProxy {
     }
 
     /// `url`, a PostgreSQL URL, through the proxy listening on `port`, in plain text:
-    /// the proxy reads the messages, so the connection asks for no TLS.
+    /// the proxy reads the messages, so the connection asks for no TLS. The URL is the
+    /// caller's own, its address, port and TLS parameters dropped ([`WHERE_AND_HOW`]): its
+    /// other parameters stay as they were, for the server's own parser to read.
     ///
     /// # Panics
     ///
@@ -82,7 +84,7 @@ impl CommitProxy {
                  protocol, so these tests need one reached without it"
             );
         }
-        let mut through = options.to_url_lossy();
+        let mut through = Url::parse(url).expect("a PostgreSQL URL");
         through.set_host(Some("127.0.0.1")).expect("an address");
         through.set_port(Some(port)).expect("a port");
         let kept: Vec<(String, String)> = through
@@ -315,15 +317,17 @@ mod tests {
 
     #[test]
     fn a_url_that_demands_tls_in_any_way_sqlx_reads_is_refused() {
-        for url in [
+        let let_through: Vec<&str> = [
             "postgres://fvoci@localhost:5432/fvoci?sslmode=require",
             "postgres://fvoci@localhost:5432/fvoci?sslmode=verify%2Dfull",
             "postgres://fvoci@localhost:5432/fvoci?ssl-mode=verify-ca",
             "postgres://fvoci@localhost:5432/fvoci?sslmode=REQUIRE",
             "postgres://fvoci@localhost:5432/fvoci?sslmode=disable&ssl-mode=Verify-Full",
-        ] {
-            assert!(refused(url), "{url} demands TLS");
-        }
+        ]
+        .into_iter()
+        .filter(|url| !refused(url))
+        .collect();
+        assert_eq!(let_through, Vec::<&str>::new(), "each demands TLS");
     }
 
     #[test]
@@ -341,12 +345,21 @@ mod tests {
             matches!(options.get_ssl_mode(), PgSslMode::Disable),
             "{through}"
         );
-        assert!(!through.contains("hostaddr"), "{through}");
         assert_eq!(
             (options.get_username(), options.get_database()),
             ("fvoci", Some("fvoci"))
         );
-        assert_eq!(options.get_application_name(), Some("lost"));
+        let query: Vec<(String, String)> = Url::parse(&through)
+            .expect("a URL")
+            .query_pairs()
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect();
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            query,
+            [pair("application_name", "lost"), pair("sslmode", "disable")],
+            "the caller's other parameters, and no TLS: nothing more"
+        );
     }
 
     /// The environment's `PGSSLMODE`, which sqlx takes where the URL names no mode, read
