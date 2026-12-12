@@ -206,7 +206,10 @@ export interface TodayTripItem {
 /** A trip's note of today, with its checklist. */
 export interface TodayTripNote {
   noteId: string;
+  /** Empty for a day its writers did not name, which the reader's language names. */
   title: string;
+  /** Its place among the trip's days in their order, from 1. */
+  place: number;
   tasksDone: number;
   tasksTotal: number;
 }
