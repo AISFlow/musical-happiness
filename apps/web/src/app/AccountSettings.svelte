@@ -62,6 +62,8 @@
     signedIn: <T>(doing: () => Promise<T>) => Promise<T>;
     /** Connects a sign-in through the organization's provider, which the browser goes to. */
     onLink: (orgId: string, password: string) => Promise<void>;
+    /** Signs in through the organization's provider again, which the browser goes to. */
+    onProvider?: ((orgId: string) => Promise<void>) | undefined;
     onUnlink: (identity: LinkedIdentity, password: string) => Promise<void>;
     /** A sign-in was connected just now. */
     justLinked: boolean;
@@ -86,6 +88,7 @@
     router,
     signedIn,
     onLink,
+    onProvider,
     onUnlink,
     justLinked,
     linkedAsked,
@@ -157,6 +160,17 @@
       throw error;
     }
     forget(orgId, shown);
+  }
+
+  /** Sends the account to the first provider it signs in through, to sign in again. */
+  async function signInAgain(): Promise<void> {
+    const current = account;
+    if (!current || !onProvider) throw new Error('no provider of the reader');
+    const [first] = await signInOrganizations(workspace.workspaces, (orgId: string) =>
+      current.loginOptions(orgId),
+    );
+    if (!first) throw new Error('no provider of the reader');
+    await onProvider(first.orgId);
   }
 </script>
 
@@ -235,6 +249,7 @@
       : undefined}
     {archiveSpaces}
     confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
+    onSignInAgain={workspace.me.hasPassword === false && onProvider ? signInAgain : undefined}
     readCollectionNotice={() =>
       signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
     reveal={privacyAsked}

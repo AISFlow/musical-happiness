@@ -124,8 +124,10 @@ describe('PersonalPrivacySection', () => {
     const archived = render(PersonalPrivacySection, {
       props: { ...props, exportPersonalArchive: () => Promise.resolve(new Blob()) },
     });
-    expect(screen.getByTestId('export-personal-archive-contents')).toHaveTextContent(
-      'What others wrote is not included',
+    const contents = screen.getByTestId('export-personal-archive-contents');
+    expect(contents).toHaveTextContent('What others wrote is not included');
+    expect(contents).toHaveTextContent(
+      'Where you no longer can, only what you were the last to change is included, named by its identifier, without its title or settings.',
     );
     archived.unmount();
 
@@ -252,6 +254,64 @@ describe('PersonalPrivacySection', () => {
       'Downloaded the archive of Lab (.zip).',
     );
     expect(exportPersonalArchive.mock.calls).toEqual([[undefined], ['ws-lab'], ['ws-lab']]);
+  });
+
+  it('offers a whole archive too large in parts, and says a part too large alone is', async () => {
+    const tooLarge = new BackendError(503, { reason: 'personal_export_too_large' });
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValue(tooLarge);
+    render(PersonalPrivacySection, {
+      props: {
+        me: SAMPLE_ME,
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalArchive,
+        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    const parts = await screen.findByTestId('export-archive-parts');
+    expect(parts).toHaveTextContent('Download it one space at a time instead');
+    expect(screen.queryByTestId('export-personal-data-problem')).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('export-archive-part'));
+    expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
+      'Lab alone is too large to download at once.',
+    );
+    expect(exportPersonalArchive.mock.calls).toEqual([[undefined], ['ws-lab']]);
+  });
+
+  it('sends an account without a password whose sign-in is old to its provider again', async () => {
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
+    const onSignInAgain = vi.fn(() => new Promise<void>(() => undefined));
+    render(PersonalPrivacySection, {
+      props: {
+        me: { ...SAMPLE_ME, hasPassword: false },
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalArchive,
+        onSignInAgain,
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
+      'Sign in through single sign-on again, then download within five minutes.',
+    );
+    expect(screen.queryByTestId('export-archive-step-up')).toBeNull();
+    const again = screen.getByTestId('export-archive-sign-in-again');
+    expect(again).toHaveTextContent('Sign in through single sign-on again');
+
+    await fireEvent.click(again);
+    expect(onSignInAgain).toHaveBeenCalledTimes(1);
+    expect(again).toBeDisabled();
+    expect(exportPersonalArchive).toHaveBeenCalledTimes(1);
   });
 });
 

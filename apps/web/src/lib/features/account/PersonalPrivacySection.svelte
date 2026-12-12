@@ -6,7 +6,8 @@
   - warns clearly when PIPA Article 37 processing suspension is active;
   - downloads the PIPA Article 35 portable ZIP archive the server writes (the
     profile's JSON is in it), and where it holds too much to be written whole,
-    offers it one space at a time instead of again.
+    offers it one space at a time instead of again; where an account without a
+    password signed in through its provider too long ago, offers that again.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -43,6 +44,11 @@
     archiveSpaces?: readonly ArchiveSpace[];
     /** Confirms the account password for step-up protected ZIP export. */
     confirmPassword?: ((password: string) => Promise<void>) | undefined;
+    /**
+     * Sends an account without a password to its provider to sign in again, which
+     * the archive takes within five minutes (403 `sign_in_again`).
+     */
+    onSignInAgain?: (() => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
     readCollectionNotice: () => Promise<CollectionNotice>;
     /** The section was asked for by name (the yearly notice's link): it comes into view. */
@@ -56,6 +62,7 @@
     exportPersonalArchive,
     archiveSpaces = [],
     confirmPassword,
+    onSignInAgain,
     readCollectionNotice,
     reveal = false,
   }: Props = $props();
@@ -73,6 +80,8 @@
   /** The space whose part the password is confirmed for; none for the whole archive. */
   let askedSpace: ArchiveSpace | undefined;
   let needStepUp = $state(false);
+  /** The account signed in through its provider too long ago for the archive. */
+  let needSignIn = $state(false);
   let stepUpPassword = $state('');
   let problem = $state('');
 
@@ -91,6 +100,7 @@
     archiveWorking = true;
     archiveDone = '';
     problem = '';
+    needSignIn = false;
     askedSpace = space;
     try {
       const blob = await exportPersonalArchive(space?.id);
@@ -105,15 +115,33 @@
     } catch (error) {
       if (isPasswordConfirmationRequired(error) && confirmPassword && me.hasPassword !== false) {
         needStepUp = true;
+      } else if (isBackendError(error) && error.reason === 'sign_in_again') {
+        problem = m.account_privacy_archive_sign_in_again();
+        needSignIn = true;
       } else if (isBackendError(error) && error.status === 429) {
         problem = m.account_privacy_archive_rate_limited();
       } else if (isBackendError(error) && error.reason === 'personal_export_too_long') {
         if (space) problem = m.account_privacy_archive_part_too_long({ space: space.name });
         else archiveTooLong = true;
+      } else if (isBackendError(error) && error.reason === 'personal_export_too_large') {
+        if (space) problem = m.account_privacy_archive_part_too_large({ space: space.name });
+        else archiveTooLong = true;
       } else {
         problem = m.account_privacy_export_failed();
       }
     } finally {
+      archiveWorking = false;
+    }
+  }
+
+  async function signInAgain(): Promise<void> {
+    if (archiveWorking || !onSignInAgain) return;
+    archiveWorking = true;
+    try {
+      // Started, the browser is leaving for the provider: the section stays busy.
+      await onSignInAgain();
+    } catch {
+      problem = m.account_oidc_failed();
       archiveWorking = false;
     }
   }
@@ -287,5 +315,20 @@
     <p class="text-xs text-destructive" role="alert" data-testid="export-personal-data-problem">
       {problem}
     </p>
+  {/if}
+  {#if needSignIn && onSignInAgain}
+    <div class="flex flex-wrap gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="roomy:min-h-touch"
+        disabled={archiveWorking}
+        data-testid="export-archive-sign-in-again"
+        onclick={() => void signInAgain()}
+      >
+        {m.password_notice_to_provider()}
+      </Button>
+    </div>
   {/if}
 </section>
