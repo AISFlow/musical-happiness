@@ -2,20 +2,19 @@
 //!
 //! Enforces Cloudflare R2's strict `10 MiB` equal non-trailing part invariant, incremental
 //! SHA-256 content deduplication, and atomic organization storage reservations without
-//! spilling bundle entries to temporary files. Any failure before or during the database
-//! commit decrements every committed blob reference, restores `org_storage.used_bytes`,
-//! and deletes newly-zeroed objects immediately. A commit whose outcome is unknown leaves
-//! them to be judged ([`UnsettledStaged`]).
-
-use std::sync::Mutex;
-
-use fvoci_store::Store;
+//! spilling bundle entries to temporary files. Each committed reference is listed under
+//! its file (`fvoci_store::Store::release_staged_blobs`): the import's transaction takes
+//! the listings as it records the files, and the import keeps them listed until then, for
+//! as long as it goes on (`StagedBlobs::keep_listed`). Any failure before or during that transaction
+//! gives back what is still listed, restores `org_storage.used_bytes`, and deletes
+//! newly-zeroed objects immediately. A commit whose outcome is unknown leaves the
+//! listings to the housekeeping, which gives back those still there once their time
+//! has passed (`App::remove_doomed_objects`), also after a restart.
 
 use crate::app::App;
 use crate::app::blob_sink::{BlobCapture, StreamingBlobSink};
 use crate::app::files::apply_text_extraction;
-use crate::app::loose_objects::{WRITE_SETTLE_MILLIS, Written};
-use crate::auth::now_millis;
+use crate::app::loose_objects::{WRITING_GRACE_MILLIS, Written};
 use crate::error::{AppError, Reason};
 
 use super::bundle_stream::EntryStream;
@@ -25,19 +24,13 @@ use super::staged::{FileOrigin, FileSource, PreparedFile};
 #[must_use = "staged blobs must be settled on commit or given up on failure"]
 pub(crate) struct StagedBlobs {
     app: App,
-    committed: Vec<(String, i64)>,
-    /// The first file the blobs are staged for: whether its row is recorded says
-    /// whether the import's transaction committed.
-    witness: Option<Witness>,
+    /// The files whose blobs were committed, or may have been: what of their listings is
+    /// still there is given back.
+    staged: Vec<String>,
+    /// How many of `staged`, from the first, are listed, and when the first of their
+    /// listings lapses.
+    listed: (usize, i64),
     settled: bool,
-}
-
-/// A file of an import by what identifies its row: its board and stored name, which
-/// never change, and its identifier.
-struct Witness {
-    file_id: String,
-    container_id: String,
-    name: String,
 }
 
 impl StagedBlobs {
@@ -54,8 +47,8 @@ impl StagedBlobs {
     ) -> Result<Self, AppError> {
         let mut staged = Self {
             app: app.clone(),
-            committed: Vec::with_capacity(files.len()),
-            witness: None,
+            staged: Vec::with_capacity(files.len()),
+            listed: (0, i64::MAX),
             settled: false,
         };
         for prepared in files {
@@ -66,7 +59,46 @@ impl StagedBlobs {
                 return Err(error);
             }
         }
+        // The import's transaction comes next: it finds them listed for a while yet.
+        if let Err(error) = staged.keep_listed().await {
+            staged.give_up().await;
+            return Err(error);
+        }
         Ok(staged)
+    }
+
+    /// Lists for [`WRITING_GRACE_MILLIS`] from now the references listed so far, once
+    /// less than half that time is left before the first of them lapses: an import that
+    /// goes on, file by file and chunk by chunk, never leaves one to the housekeeping,
+    /// however long it takes. One the housekeeping gave back already, while the import
+    /// stood still for longer, fails it: its transaction would not find the listing.
+    async fn keep_listed(&mut self) -> Result<(), AppError> {
+        let (listed, lapses_at) = self.listed;
+        let now = self.app.store().now_millis();
+        if listed == 0 || now < lapses_at.saturating_sub(WRITING_GRACE_MILLIS / 2) {
+            return Ok(());
+        }
+        let release_after = now.saturating_add(WRITING_GRACE_MILLIS);
+        let files = &self.staged[..listed];
+        let kept = self
+            .app
+            .store()
+            .keep_staged_blobs(files, release_after)
+            .await?;
+        if kept < listed {
+            return Err(AppError::internal(format_args!(
+                "{} staged import files were given back before the import recorded them",
+                listed - kept
+            )));
+        }
+        self.listed = (listed, release_after);
+        Ok(())
+    }
+
+    /// Notes that the last of the files staged is listed until `release_after`.
+    fn note_listed(&mut self, release_after: i64) {
+        let (_, lapses_at) = self.listed;
+        self.listed = (self.staged.len(), lapses_at.min(release_after));
     }
 
     /// Marks the staged blobs as owned by the committed `files` rows.
@@ -74,31 +106,17 @@ impl StagedBlobs {
         self.settled = true;
     }
 
-    /// Releases every staged blob reference when `written` is [`Written::Settled`]. When
-    /// [`Written::Unsettled`] the import's rows may have been committed: the blobs are
-    /// kept while that is judged ([`UnsettledStaged`]), and released only if its first
-    /// file is not recorded by the end of the settle window.
+    /// Releases what is still listed of the staged blob references when `written` is
+    /// [`Written::Settled`]. When [`Written::Unsettled`] the import's transaction may have
+    /// committed, and may still be taking the listings: what it left listed is given
+    /// back by the housekeeping once its time has passed.
     pub(crate) async fn give_up_with(mut self, written: Written) {
         let Written::Unsettled = written else {
             return self.give_up().await;
         };
         self.settled = true;
-        let committed = std::mem::take(&mut self.committed);
-        let Some(witness) = self.witness.take().filter(|_| !committed.is_empty()) else {
-            return;
-        };
-        let unsettled = Unsettled {
-            store: self.app.store().clone(),
-            committed,
-            witness,
-            due: now_millis().saturating_add(WRITE_SETTLE_MILLIS),
-        };
-        if !matches!(unsettled.seen().await, Seen::Recorded) {
-            tracing::warn!("keeping staged import blobs until their commit is judged");
-            self.app
-                .upload_concurrency()
-                .unsettled_staged()
-                .keep(unsettled);
+        if !self.staged.is_empty() {
+            tracing::warn!("leaving staged import blobs to the housekeeping");
         }
     }
 
@@ -109,22 +127,22 @@ impl StagedBlobs {
             return;
         }
         self.settled = true;
-        let committed = std::mem::take(&mut self.committed);
-        release_blobs(&self.app, self.app.store(), &committed).await;
+        let staged = std::mem::take(&mut self.staged);
+        release_blobs(&self.app, &staged).await;
     }
 }
 
 impl Drop for StagedBlobs {
     fn drop(&mut self) {
-        if self.settled || self.committed.is_empty() {
+        if self.settled || self.staged.is_empty() {
             return;
         }
         self.settled = true;
         let app = self.app.clone();
-        let committed = std::mem::take(&mut self.committed);
+        let staged = std::mem::take(&mut self.staged);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
-                release_blobs(&app, app.store(), &committed).await;
+                release_blobs(&app, &staged).await;
             });
         }
     }
@@ -165,39 +183,43 @@ async fn stream_one_file(
     let mut entry = open_source(origin, &prepared.source, max_file_bytes)?;
     let mut sink =
         StreamingBlobSink::begin(app.clone(), Some(declared), BlobCapture::Enabled).await?;
+    // Listed before the commit: one whose outcome is not known may have listed it.
+    staged.staged.push(prepared.record.id.clone());
     while let Some(chunk) = entry.next().await {
         // A failed write aborts the sink; the decompressor stops at its next chunk.
         sink.write(&chunk).await?;
+        if let Err(error) = staged.keep_listed().await {
+            sink.abort().await;
+            return Err(error);
+        }
     }
     // The channel closed: only a decompressor that read the whole entry makes it a blob.
     if let Err(error) = entry.finish().await {
         sink.abort().await;
         return Err(error);
     }
-    let outcome = sink.finish_staged().await?;
+    let release_after = app
+        .store()
+        .now_millis()
+        .saturating_add(WRITING_GRACE_MILLIS);
+    let outcome = sink
+        .finish_staged(&prepared.record.id, release_after)
+        .await?;
+    staged.note_listed(release_after);
     prepared.record.path = outcome.blob.path();
     prepared.record.size = outcome.blob.size;
     prepared.record.blob_id = Some(outcome.blob.blob_id.clone());
     apply_text_extraction(&mut prepared.record, outcome.extraction);
-    let record = &prepared.record;
-    staged.witness.get_or_insert_with(|| Witness {
-        file_id: record.id.clone(),
-        container_id: record.container_id.clone(),
-        name: record.name.clone(),
-    });
-    staged
-        .committed
-        .push((outcome.blob.blob_id, outcome.blob.size));
     Ok(())
 }
 
-/// Gives the references of `committed` back through `store`, which staged them, and
-/// removes through `app` the objects no reference holds any more.
-async fn release_blobs(app: &App, store: &Store, committed: &[(String, i64)]) {
-    if committed.is_empty() {
+/// Gives back what is still listed of the references staged for the files `staged`,
+/// and removes the objects no reference holds any more.
+async fn release_blobs(app: &App, staged: &[String]) {
+    if staged.is_empty() {
         return;
     }
-    match store.release_staged_blobs(committed).await {
+    match app.store().release_staged_blobs(staged).await {
         Ok(zeroed_paths) => {
             for path in zeroed_paths {
                 if !app.remove_doomed_now(&path).await {
@@ -207,93 +229,8 @@ async fn release_blobs(app: &App, store: &Store, committed: &[(String, i64)]) {
             }
         }
         Err(error) => {
-            tracing::warn!(%error, count = committed.len(), "failed to release staged import blobs");
-        }
-    }
-}
-
-/// The staged blobs of this process's imports whose `COMMIT` has an unknown outcome,
-/// until each is judged.
-///
-/// The store ends a transaction left idle for a minute, so within the settle window
-/// ([`WRITE_SETTLE_MILLIS`]) the import's rows are either recorded or never will be.
-/// Whether its first file's row is there is asked at once and at each run of the sweep
-/// ([`App::remove_doomed_objects`]): once it is seen the rows hold the blobs, and if it
-/// is still missing when the window ends the references are given back. A read that
-/// fails decides nothing. What a process held when it stopped stays held: the store
-/// keeps no record of it.
-#[derive(Default)]
-pub(crate) struct UnsettledStaged(Mutex<Vec<Unsettled>>);
-
-impl std::fmt::Debug for UnsettledStaged {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let imports = self.0.lock().map_or(0, |held| held.len());
-        f.debug_struct("UnsettledStaged")
-            .field("imports", &imports)
-            .finish()
-    }
-}
-
-/// The staged blobs of one import whose commit is not known.
-struct Unsettled {
-    store: Store,
-    committed: Vec<(String, i64)>,
-    witness: Witness,
-    /// When the settle window ends, in milliseconds.
-    due: i64,
-}
-
-/// Whether the witness of an import is recorded.
-enum Seen {
-    Recorded,
-    Missing,
-    Unread,
-}
-
-impl Unsettled {
-    async fn seen(&self) -> Seen {
-        let Witness {
-            file_id,
-            container_id,
-            name,
-        } = &self.witness;
-        match self.store.get_file_record(container_id, name).await {
-            Ok(record) if record.id == *file_id => Seen::Recorded,
-            Ok(_) => Seen::Missing,
-            Err(error) if error.is_not_found() => Seen::Missing,
-            Err(error) => {
-                tracing::warn!(%error, "whether an import's commit went through could not be read");
-                Seen::Unread
-            }
-        }
-    }
-}
-
-impl UnsettledStaged {
-    fn keep(&self, unsettled: Unsettled) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(unsettled);
-    }
-
-    /// Judges every import kept at `now`: drops those whose rows are recorded, gives
-    /// back the references of those still missing past their window, and keeps the rest.
-    pub(crate) async fn judge(&self, app: &App, now: i64) {
-        let pending = std::mem::take(
-            &mut *self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        for unsettled in pending {
-            match unsettled.seen().await {
-                Seen::Recorded => {}
-                Seen::Missing if now >= unsettled.due => {
-                    release_blobs(app, &unsettled.store, &unsettled.committed).await;
-                }
-                Seen::Missing | Seen::Unread => self.keep(unsettled),
-            }
+            // Still listed: the housekeeping gives them back once their time has passed.
+            tracing::warn!(%error, count = staged.len(), "failed to release staged import blobs");
         }
     }
 }

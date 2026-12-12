@@ -200,7 +200,7 @@ async fn an_outcome_that_fails_to_be_written_is_written_again() {
         "CREATE TRIGGER test_outcome_fails_once BEFORE UPDATE ON user_privacy_notice_log \
          FOR EACH ROW EXECUTE FUNCTION test_outcome_fails_once()",
     ] {
-        th.execute_as_owner(statement).await;
+        th.execute_as_administrator(statement).await;
     }
     let swept = th
         .app

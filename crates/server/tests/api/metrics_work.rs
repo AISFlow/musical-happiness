@@ -587,7 +587,7 @@ async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_o
     // that the next run meets it too. This is how a database that fails looks, with no
     // row the store would refuse.
     let store = th.app.store();
-    th.execute_as_owner("ALTER TABLE notifications RENAME TO notifications_gone")
+    th.execute_as_administrator("ALTER TABLE notifications RENAME TO notifications_gone")
         .await;
     tend_notifications(&th.app).await;
     let first = scrape(&th).await;
@@ -602,7 +602,7 @@ async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_o
     tend_notifications(&th.app).await;
     let second = scrape(&th).await;
     let kept_second = waiting(&th).await;
-    th.execute_as_owner("ALTER TABLE notifications_gone RENAME TO notifications")
+    th.execute_as_administrator("ALTER TABLE notifications_gone RENAME TO notifications")
         .await;
     th.teardown().await;
 

@@ -9,7 +9,7 @@
 
 pub(crate) mod attach;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
 
@@ -19,16 +19,18 @@ use self::attach::PrelockedBlob;
 use crate::Store;
 use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-use crate::loose_objects::{self, LooseState};
+use crate::loose_objects::{self, BlobAccounting, LooseState};
 use crate::storage_quota;
 pub use crate::storage_quota::SettleReservation;
 
 mod refs;
+mod staged;
 
 pub(crate) use refs::{
     adjust_refs_in_tx, adjust_refs_returning_zeroed_in_tx, apply_locked_deltas_in_tx,
-    dec_refs_in_tx, lock_blobs_in_tx,
+    dec_refs_in_tx, lock_blobs_in_tx, lock_free_blobs_in_tx,
 };
+pub(crate) use staged::take_of_organization_in_tx as take_staged_of_organization_in_tx;
 
 /// Fencing witness for completing a TUS file upload inside the blob commit transaction.
 #[derive(Debug, Clone, Copy)]
@@ -284,9 +286,9 @@ pub(crate) async fn attach_staged_files_in_tx(
     scope: &mut Scope<'_>,
     staged: &[FileRecord],
     settlement: Option<storage_quota::SettleReservation<'_>>,
-    accounting: crate::loose_objects::BlobAccounting,
+    accounting: BlobAccounting,
 ) -> Result<(), StoreError> {
-    let already_committed = accounting == crate::loose_objects::BlobAccounting::AlreadyCommitted;
+    let already_committed = accounting != BlobAccounting::IncrementNew;
     let blob_links: Vec<(&str, &str)> = staged
         .iter()
         .filter_map(|file| Some((file.id.as_str(), file.blob_id.as_deref()?)))
@@ -294,6 +296,9 @@ pub(crate) async fn attach_staged_files_in_tx(
     if !blob_links.is_empty() {
         let blob_ids: Vec<&str> = blob_links.iter().map(|(_, blob_id)| *blob_id).collect();
         if already_committed {
+            if accounting == BlobAccounting::Staged {
+                take_staged_in_tx(scope, staged, &blob_links).await?;
+            }
             let locked = lock_blobs_in_tx(scope, &blob_ids).await?;
             let unique: BTreeSet<&str> = blob_ids.iter().copied().collect();
             if locked.len() != unique.len() {
@@ -324,6 +329,30 @@ pub(crate) async fn attach_staged_files_in_tx(
         storage_quota::settle_in_tx(scope, res.id, total_bytes, res.cap).await
     } else {
         storage_quota::adjust_used_bytes_in_tx(scope, None, total_bytes).await
+    }
+}
+
+/// Takes off the listings of the references `blob_links` counted for their files before
+/// the transaction (`staged_blob_refs`): each must be there, for its file's blob, or the
+/// reference was given back and the file is not recorded.
+async fn take_staged_in_tx(
+    scope: &mut Scope<'_>,
+    staged: &[FileRecord],
+    blob_links: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let file_ids: Vec<&str> = blob_links.iter().map(|(file_id, _)| *file_id).collect();
+    let taken = staged::take_in_tx(scope, &file_ids).await?;
+    let listed: HashSet<(&str, &str)> = taken
+        .iter()
+        .map(|listing| (listing.file.as_str(), listing.blob.as_str()))
+        .collect();
+    match blob_links.iter().find(|link| !listed.contains(*link)) {
+        Some(&(file_id, _)) => {
+            let file = staged.iter().find(|file| file.id == file_id);
+            let path = file.map_or_default(|file| file.path.clone());
+            Err(StoreError::UploadGivenUp(path))
+        }
+        None => Ok(()),
     }
 }
 
@@ -401,33 +430,6 @@ impl Store {
             let mut sql = scope.sql("SELECT ref_count FROM blobs WHERE blob_id = ");
             sql.bind(Id(blob_id));
             scope.first(sql).await
-        })
-        .await
-    }
-
-    /// Releases pre-committed staged blobs on import rollback, decrementing `ref_count`,
-    /// dooming zeroed blobs, and restoring `org_storage.used_bytes`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] on transaction failure.
-    pub async fn release_staged_blobs(
-        &self,
-        blobs: &[(String, i64)],
-    ) -> Result<Vec<String>, StoreError> {
-        if blobs.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.transaction(async |scope| {
-            let refs: Vec<_> = blobs.iter().map(|(id, _)| (id.clone(), None)).collect();
-            let zeroed = dec_refs_in_tx(scope, &refs).await?;
-            let total_bytes = blobs
-                .iter()
-                .fold(0_i64, |acc, (_, s)| acc.saturating_add(*s));
-            if total_bytes > 0 {
-                storage_quota::adjust_used_bytes_in_tx(scope, None, -total_bytes).await?;
-            }
-            Ok(zeroed)
         })
         .await
     }

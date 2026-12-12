@@ -315,7 +315,7 @@ async fn a_space_of_a_person_and_its_diary_are_owed_nothing_and_never_read() {
     // A row put in the queue past the store is read for nothing, and goes.
     for id in [&entry.id, &card.id] {
         common::execute_raw(
-            &test.owner_database_connection(),
+            &test.administrator_database_connection(),
             &format!("INSERT INTO embedding_jobs (org_id, block_id) VALUES ('{own_org}', '{id}')"),
         )
         .await;

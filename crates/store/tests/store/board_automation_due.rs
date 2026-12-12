@@ -348,7 +348,7 @@ async fn the_sweep_asks_of_each_card_by_the_index_of_what_the_rules_took() {
         .execute_unchecked(&taken(&elsewhere))
         .await
         .expect("taken elsewhere");
-    common::execute_raw(&scene.test.owner_database_connection(), "ANALYZE").await;
+    common::execute_raw(&scene.test.administrator_database_connection(), "ANALYZE").await;
     let plan = scene
         .test
         .plan_of_the_due_candidates(&scene.board_id, now)
@@ -391,7 +391,8 @@ async fn a_rule_deleted_while_the_sweep_waits_for_its_board_is_deleted() {
             json!({"status": "todo", "due": {"from": yesterday}}),
         )
         .await;
-    let mut admin = common::connect_past_the_store(&scene.test.owner_database_connection()).await;
+    let mut admin =
+        common::connect_past_the_store(&scene.test.administrator_database_connection()).await;
     let held = format!(
         "BEGIN; SET LOCAL deadlock_timeout = '100ms'; \
          SELECT id FROM containers WHERE id = '{}' FOR NO KEY UPDATE",

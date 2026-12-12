@@ -42,14 +42,14 @@ pub struct TestDatabase {
     /// The URL that connects to it as the role the test runs as.
     database_connection: String,
     /// The URL that connects to it as the role that owns its tables.
-    owner_database_connection: String,
+    administrator_database_connection: String,
     /// A role made for this database alone, removed with it.
     made_role: Option<String>,
 }
 
-/// Who owns the tables of a database made by [`TestDatabase::create_owned_apart`].
+/// Who owns the tables of a database made by [`TestDatabase::create_administered_apart`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TableOwner {
+pub enum Administrator {
     /// The superuser of [`SUPERUSER_CONN_STRING_ENV`], as the administrator of a
     /// database container is.
     Superuser,
@@ -77,7 +77,10 @@ impl TestDatabase {
         server_statement(format!("CREATE DATABASE {name} TEMPLATE {template}")).await;
         Self {
             database_connection: url_with_database(&tests_url, &name),
-            owner_database_connection: url_with_database(&url_of(SUPERUSER_CONN_STRING_ENV), &name),
+            administrator_database_connection: url_with_database(
+                &url_of(SUPERUSER_CONN_STRING_ENV),
+                &name,
+            ),
             name,
             made_role: None,
         }
@@ -91,10 +94,10 @@ impl TestDatabase {
     ///
     /// Panics as [`TestDatabase::create`] does.
     pub async fn create_as_superuser() -> Self {
-        let mut database = Self::create_owned_apart(TableOwner::Superuser).await;
+        let mut database = Self::create_administered_apart(Administrator::Superuser).await;
         database
             .database_connection
-            .clone_from(&database.owner_database_connection);
+            .clone_from(&database.administrator_database_connection);
         database
     }
 
@@ -107,7 +110,7 @@ impl TestDatabase {
     ///
     /// Panics as [`TestDatabase::create`] does.
     pub async fn create_as_role_with_bypassrls() -> Self {
-        let mut database = Self::create_owned_apart(TableOwner::Superuser).await;
+        let mut database = Self::create_administered_apart(Administrator::Superuser).await;
         // The role passes every policy of the server: its password is its own, made
         // here and kept nowhere but in the test's `database_connection`.
         let role = format!("r_{}", database.name);
@@ -117,8 +120,11 @@ impl TestDatabase {
         ))
         .await;
         database.made_role = Some(role.clone());
-        database.database_connection =
-            url_as_role(&database.owner_database_connection, &role, &password);
+        database.database_connection = url_as_role(
+            &database.administrator_database_connection,
+            &role,
+            &password,
+        );
         let (superuser, bypasses): (bool, bool) = sqlx::query_as(
             "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
         )
@@ -132,23 +138,25 @@ impl TestDatabase {
         database
     }
 
-    /// Creates an empty database, without a table, whose tables `owner` is to make,
+    /// Creates an empty database, without a table, whose tables `administrator` is to make,
     /// and in which the role of [`CONN_STRING_ENV`] may only use them (`SELECT`,
     /// `INSERT`, `UPDATE`, `DELETE`, and the sequences), as a server is installed apart
     /// from the administrator who migrates. [`TestDatabase::database_connection`]
-    /// connects as the tests' role and [`TestDatabase::owner_database_connection`] as
+    /// connects as the tests' role and [`TestDatabase::administrator_database_connection`] as
     /// the owner.
     ///
     /// # Panics
     ///
     /// Panics as [`TestDatabase::create`] does.
-    pub async fn create_owned_apart(owner: TableOwner) -> Self {
+    pub async fn create_administered_apart(administrator: Administrator) -> Self {
         let tests_url = tests_url().await;
         let superuser_url = url_of(SUPERUSER_CONN_STRING_ENV);
         let name = database_name();
-        let (migrator, owner_url, made_role) = match owner {
-            TableOwner::Superuser => (role_of(&superuser_url).await, superuser_url.clone(), None),
-            TableOwner::Role => {
+        let (migrator, administrator_url, made_role) = match administrator {
+            Administrator::Superuser => {
+                (role_of(&superuser_url).await, superuser_url.clone(), None)
+            }
+            Administrator::Role => {
                 let role = format!("o_{name}");
                 let password = new_id();
                 server_statement(format!(
@@ -169,7 +177,7 @@ impl TestDatabase {
         let superuser_in_it = url_with_database(&superuser_url, &name);
         let mut connection = connect(&superuser_in_it).await;
         run(&mut connection, default_privileges(&migrator, &tests_role)).await;
-        if owner == TableOwner::Role {
+        if administrator == Administrator::Role {
             // pgvector's `vector` is no trusted extension: the administrator of a
             // managed database makes it for an owner that is no superuser, whose
             // schema then finds it made.
@@ -182,15 +190,15 @@ impl TestDatabase {
         drop(connection.close().await);
         Self {
             database_connection: url_with_database(&tests_url, &name),
-            owner_database_connection: url_with_database(&owner_url, &name),
+            administrator_database_connection: url_with_database(&administrator_url, &name),
             name,
             made_role,
         }
     }
 
     /// The URL that connects to this database as the role that owns its tables.
-    pub fn owner_database_connection(&self) -> &str {
-        &self.owner_database_connection
+    pub fn administrator_database_connection(&self) -> &str {
+        &self.administrator_database_connection
     }
 
     /// The URL that connects to this database as the role the test runs as.
@@ -334,13 +342,13 @@ async fn remove_left_behind(server: &mut PgConnection) {
     }
 }
 
-/// The statements by which the tables and sequences that `owner` makes in the schema
+/// The statements by which the tables and sequences that `administrator` makes in the schema
 /// `public` are the tests' role's to read and write, not to change or own.
-fn default_privileges(owner: &str, tests_role: &str) -> String {
+fn default_privileges(administrator: &str, tests_role: &str) -> String {
     format!(
-        "ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA public \
+        "ALTER DEFAULT PRIVILEGES FOR ROLE {administrator} IN SCHEMA public \
            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {tests_role}; \
-         ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA public \
+         ALTER DEFAULT PRIVILEGES FOR ROLE {administrator} IN SCHEMA public \
            GRANT USAGE, SELECT ON SEQUENCES TO {tests_role}"
     )
 }

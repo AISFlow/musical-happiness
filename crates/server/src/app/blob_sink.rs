@@ -275,35 +275,6 @@ impl StreamingBlobSink {
         result
     }
 
-    /// Finalizes the upload for staged imports, returning both the committed deduplicated
-    /// [`BlobRef`] and bounded extracted search text without inserting a `files` row yet.
-    ///
-    /// # Errors
-    ///
-    /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
-    pub(super) async fn finish_staged(mut self) -> Result<StagedBlobOutcome, AppError> {
-        let captured = match self.capture.take() {
-            Some(spill) => spill.into_captured().await,
-            None => CapturedUpload::NotCandidate,
-        };
-        let extraction = extract_captured_upload(&self.app, captured).await;
-        let result = self.finish_inner(None, Reservation::Settle).await;
-        match result {
-            Ok(outcome) => {
-                self.finished = true;
-                Ok(StagedBlobOutcome {
-                    blob: outcome.blob,
-                    extraction,
-                })
-            }
-            Err(error) => {
-                let reason = abort_reason_for(&error);
-                self.abort_internal(reason).await;
-                Err(error)
-            }
-        }
-    }
-
     /// Finalizes the upload and records its `files` row inside the same atomic database
     /// transaction as blob deduplication/insertion and quota settlement, eliminating any
     /// crash or error leak window between blob commit and file attachment.

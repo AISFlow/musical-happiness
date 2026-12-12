@@ -273,13 +273,7 @@ impl Store {
                     created_entries += 1;
                 }
             }
-            loose_objects::commit_written_files(
-                scope,
-                files,
-                None,
-                BlobAccounting::AlreadyCommitted,
-            )
-            .await?;
+            loose_objects::commit_written_files(scope, files, None, BlobAccounting::Staged).await?;
             Ok(DiaryImport::Stored(DiaryImportOutcome {
                 entries,
                 created_entries,

@@ -294,7 +294,7 @@ async fn a_rule_that_fails_takes_the_write_that_fired_it_with_it() {
     let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
     // The log of a run is written last: refused, every write before it is undone.
     common::execute_raw(
-        &scene.test.owner_database_connection(),
+        &scene.test.administrator_database_connection(),
         "CREATE FUNCTION refuse_runs() RETURNS trigger LANGUAGE plpgsql AS \
          $$ BEGIN RAISE EXCEPTION 'no runs'; END $$; \
          CREATE TRIGGER refuse_runs BEFORE INSERT ON board_automation_runs \

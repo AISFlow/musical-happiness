@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::app::import::staged_blobs::UnsettledStaged;
 use crate::config::UploadSettings;
 use crate::error::AppError;
 
@@ -28,8 +27,6 @@ pub(crate) struct UploadConcurrency {
     org_large: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     s3_parts: Arc<Semaphore>,
     active_sink_multiparts: Arc<Mutex<HashSet<String>>>,
-    /// The staged blobs of imports whose commit is not known, until each is judged.
-    unsettled_staged: Arc<UnsettledStaged>,
 }
 
 impl UploadConcurrency {
@@ -50,13 +47,7 @@ impl UploadConcurrency {
             org_large: Arc::new(Mutex::new(HashMap::new())),
             s3_parts: Arc::new(Semaphore::new(part_cap)),
             active_sink_multiparts: Arc::new(Mutex::new(HashSet::new())),
-            unsettled_staged: Arc::default(),
         }
-    }
-
-    /// The staged blobs of imports whose commit is not known.
-    pub(crate) fn unsettled_staged(&self) -> &UnsettledStaged {
-        &self.unsettled_staged
     }
 
     /// Registers an in-flight single-request S3 multipart ID so the orphan sweep skips it.

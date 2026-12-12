@@ -31,9 +31,9 @@ async fn connect_creates_the_schema_once_and_reopens_it() {
 /// what `prepare` put there and returns the refusal.
 async fn refusal_of_a_database_with(prepare: &str) -> String {
     let database = common::empty_database().await;
-    common::execute_raw(database.owner_database_connection(), prepare).await;
+    common::execute_raw(database.administrator_database_connection(), prepare).await;
 
-    let error = Store::connect(database.owner_database_connection())
+    let error = Store::connect(database.administrator_database_connection())
         .await
         .expect_err("the database is not this server's to open");
     assert!(matches!(error, StoreError::Schema(_)), "got {error:?}");
@@ -58,7 +58,7 @@ async fn a_database_migrated_by_a_newer_server_is_refused() {
     // What a later version of this server leaves behind: a migration this one lacks,
     // recorded by the owner of the tables, who alone writes the record and migrates.
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         "INSERT INTO _sqlx_migrations \
          (version, description, success, checksum, execution_time) \
          SELECT 9999, 'from the future', success, checksum, execution_time \
@@ -66,7 +66,7 @@ async fn a_database_migrated_by_a_newer_server_is_refused() {
     )
     .await;
 
-    let error = Store::connect(&test.owner_database_connection())
+    let error = Store::connect(&test.administrator_database_connection())
         .await
         .expect_err("a database with a migration this server does not know is refused");
     assert!(
@@ -82,12 +82,12 @@ async fn a_changed_migration_history_is_refused() {
     let test = common::setup().await;
     test.store.close().await;
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         "UPDATE _sqlx_migrations SET checksum = checksum || checksum WHERE version = 1",
     )
     .await;
 
-    let error = Store::connect(&test.owner_database_connection())
+    let error = Store::connect(&test.administrator_database_connection())
         .await
         .expect_err("a database whose applied migration differs is refused");
     assert!(

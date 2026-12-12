@@ -43,7 +43,8 @@ impl Gate {
     /// the row too: a row trigger runs once its row is locked. The owner of the tables
     /// puts the trigger there.
     pub(crate) async fn before(test: &TestStore, event: &str, table: &str, when: &str) -> Self {
-        let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+        let mut conn =
+            common::connect_past_the_store(&test.administrator_database_connection()).await;
         let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
             .fetch_one(&mut conn)
             .await

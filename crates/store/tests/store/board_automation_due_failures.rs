@@ -24,7 +24,7 @@ async fn failing(errcode: &str) -> (Scene, fvoci_model::Automation, String) {
         .card("Late", json!({"due": {"from": yesterday}}))
         .await;
     common::execute_raw(
-        &scene.test.owner_database_connection(),
+        &scene.test.administrator_database_connection(),
         &format!(
             "CREATE FUNCTION refuse_comments() RETURNS trigger LANGUAGE plpgsql AS \
              $$ BEGIN RAISE EXCEPTION 'no comments' USING ERRCODE = '{errcode}'; END $$; \
@@ -38,7 +38,7 @@ async fn failing(errcode: &str) -> (Scene, fvoci_model::Automation, String) {
 
 async fn comments_allowed(scene: &Scene) {
     common::execute_raw(
-        &scene.test.owner_database_connection(),
+        &scene.test.administrator_database_connection(),
         "DROP TRIGGER refuse_comments ON blocks",
     )
     .await;
@@ -174,7 +174,7 @@ async fn retryable_failing_due_cards_at_the_front_do_not_starve_later_cards() {
 
     // Trigger fails with retryable 40001 only for comments on the 500 "Fail*" cards.
     common::execute_raw(
-        &scene.test.owner_database_connection(),
+        &scene.test.administrator_database_connection(),
         &format!(
             "CREATE FUNCTION fail_front_comments() RETURNS trigger LANGUAGE plpgsql AS $$ \
              BEGIN \
@@ -216,7 +216,7 @@ async fn retryable_failing_due_cards_at_the_front_do_not_starve_later_cards() {
 
     // Drop the fault trigger; Sweep 3 wraps back to the front and settles the 500 cards.
     common::execute_raw(
-        &scene.test.owner_database_connection(),
+        &scene.test.administrator_database_connection(),
         "DROP TRIGGER fail_front_comments ON blocks",
     )
     .await;
@@ -301,7 +301,7 @@ async fn a_failing_board_does_not_stop_other_organizations_due_automations() {
         (&second_card.id, &scene.test.org_id, &first_card.id)
     };
     common::execute_raw(
-        &scene.test.owner_database_connection(),
+        &scene.test.administrator_database_connection(),
         &format!("UPDATE blocks SET due_at = '-infinity'::timestamptz WHERE id = '{poison_card}'"),
     )
     .await;

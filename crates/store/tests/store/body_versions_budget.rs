@@ -652,7 +652,7 @@ async fn run_pg_scenario(
         write_body(store, &card_id, Some(make_body(version)), &author).await;
     }
 
-    let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let mut conn = common::connect_past_the_store(&test.administrator_database_connection()).await;
     sqlx::raw_sql("VACUUM ANALYZE body_versions")
         .execute(&mut conn)
         .await

@@ -104,7 +104,7 @@ async fn ten_thousand_chunks(test: &TestStore, store: &Store, org_id: &str, work
         insert_card_with_files(store, &board.id, &user_id, &format!("큰 {at}"), "본문", &[]).await;
     }
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         &format!(
             "DELETE FROM embedding_jobs WHERE org_id = '{org_id}'; \
              SELECT setseed(0.26); \

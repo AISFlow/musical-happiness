@@ -20,7 +20,7 @@ use fvoci_server::config::webhooks::WebhookSettings;
 use fvoci_server::realtime::Hub;
 use fvoci_server::{Server, TlsFiles};
 use fvoci_store::Store;
-use fvoci_store::testing::{TableOwner, TestDatabase};
+use fvoci_store::testing::{Administrator, TestDatabase};
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -133,7 +133,7 @@ enum DatabaseRole {
     Superuser,
     /// The role of the tests, using tables that another role owns and brought up to
     /// date before the server starts.
-    NotTheOwner(TableOwner),
+    ApartFromTheAdministrator(Administrator),
 }
 
 /// What is in the database of a test server when it starts.
@@ -152,9 +152,9 @@ async fn test_database(role: DatabaseRole) -> TestDatabase {
     match role {
         DatabaseRole::HeldByTheWall => TestDatabase::create().await,
         DatabaseRole::Superuser => TestDatabase::create_as_superuser().await,
-        DatabaseRole::NotTheOwner(owner) => {
-            let database = TestDatabase::create_owned_apart(owner).await;
-            Store::connect(database.owner_database_connection())
+        DatabaseRole::ApartFromTheAdministrator(administrator) => {
+            let database = TestDatabase::create_administered_apart(administrator).await;
+            Store::connect(database.administrator_database_connection())
                 .await
                 .expect("the owner brings the schema up to date")
                 .close()
@@ -224,14 +224,14 @@ impl Setup {
         self
     }
 
-    /// Connects to PostgreSQL as the role of the tests, using tables that `owner` owns
+    /// Connects to PostgreSQL as the role of the tests, using tables that `administrator` owns
     /// and migrated before the server starts: as a server installed apart from the
     /// administrator of its database.
     pub(crate) fn connecting_as_a_role_that_does_not_own_the_tables(
         mut self,
-        owner: TableOwner,
+        administrator: Administrator,
     ) -> Self {
-        self.database_role = DatabaseRole::NotTheOwner(owner);
+        self.database_role = DatabaseRole::ApartFromTheAdministrator(administrator);
         self
     }
 
@@ -882,13 +882,13 @@ impl TestServer {
     /// Runs `statement` on the server's database as the owner of its tables, past the
     /// server: what the server's role may not, such as renaming or dropping a table, for
     /// the tests of a database that fails.
-    pub(crate) async fn execute_as_owner(&self, statement: &str) {
-        let owner = Store::open(self.database.owner_database_connection())
+    pub(crate) async fn execute_as_administrator(&self, statement: &str) {
+        let administrator = Store::open(self.database.administrator_database_connection())
             .await
             .expect("the owner of the tables connects");
         // The owner, a superuser, is held by no policy: the statement needs no tenant.
-        let done = owner.execute_unchecked(statement).await;
-        owner.close().await;
+        let done = administrator.execute_unchecked(statement).await;
+        administrator.close().await;
         done.unwrap_or_else(|error| panic!("{statement}: {error}"));
     }
 
