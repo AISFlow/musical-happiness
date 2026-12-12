@@ -80,7 +80,7 @@ impl CommitProxy {
         let options: PgConnectOptions = url.parse().expect("a PostgreSQL URL");
         if let Some(mode) = demanded_tls(&options) {
             panic!(
-                "the test database demands TLS ({mode:?}): the commit proxy reads the \
+                "the test database demands TLS (sslmode={mode}): the commit proxy reads the \
                  protocol, so these tests need one reached without it"
             );
         }
@@ -131,16 +131,16 @@ const WHERE_AND_HOW: [&str; 8] = [
     "sslkey",
 ];
 
-/// The TLS mode sqlx reaches the database of `options` in, where it allows no plain
-/// text: the URL's `sslmode` (or `ssl-mode`, in any case, its value decoded), else the
-/// environment's `PGSSLMODE`, as sqlx reads them.
-fn demanded_tls(options: &PgConnectOptions) -> Option<PgSslMode> {
-    let mode = options.get_ssl_mode();
-    matches!(
-        mode,
-        PgSslMode::Require | PgSslMode::VerifyCa | PgSslMode::VerifyFull
-    )
-    .then_some(mode)
+/// The TLS mode sqlx reaches the database of `options` in, as a URL spells it, where it
+/// allows no plain text: the URL's `sslmode` (or `ssl-mode`, in any case, its value
+/// decoded), else the environment's `PGSSLMODE`, as sqlx reads them.
+fn demanded_tls(options: &PgConnectOptions) -> Option<&'static str> {
+    match options.get_ssl_mode() {
+        PgSslMode::Require => Some("require"),
+        PgSslMode::VerifyCa => Some("verify-ca"),
+        PgSslMode::VerifyFull => Some("verify-full"),
+        PgSslMode::Disable | PgSslMode::Allow | PgSslMode::Prefer => None,
+    }
 }
 
 /// `host:port` of a PostgreSQL URL: the port PostgreSQL listens on (5432) where it
