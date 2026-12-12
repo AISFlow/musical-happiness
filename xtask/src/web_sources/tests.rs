@@ -51,6 +51,47 @@ fn markup_comments_are_not_read_in_scripts_or_styles() {
     assert_eq!(source.markup_comments(), [(7, " markup ")]);
 }
 
+/// A `<style>` written in a script's text is no style block: the sections are read in
+/// one pass, in order and apart, and the guards that read them do not panic on the
+/// reversed range two scans made of it.
+#[test]
+fn a_style_tag_in_a_scripts_text_is_no_section_and_no_guard_panics() {
+    let source = WebSource {
+        file: "apps/web/src/A.svelte".to_owned(),
+        text: "<script lang=\"ts\">\n  const css = '<style>p { color: #ff0000 }</style>';\n\
+               export const size = css.length;\n</script>\n\
+               <!-- <script>no script</script> -->\n\
+               <p style=\"color: var(--text)\">{size}</p>\n\
+               <style>\n  p { color: var(--text-muted); }\n</style>\n"
+            .to_owned(),
+    };
+    let scripts = source.scripts();
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].1.contains("#ff0000"), "{scripts:?}");
+    let styles: Vec<&str> = source
+        .styles()
+        .into_iter()
+        .map(|r| &source.text[r])
+        .collect();
+    assert_eq!(styles, ["\n  p { color: var(--text-muted); }\n"]);
+    assert_eq!(
+        source.markup_comments(),
+        [(5, " <script>no script</script> ")]
+    );
+    let markup = source.markup();
+    assert!(
+        markup.windows(2).all(|pair| pair[0].end <= pair[1].start)
+            && markup.iter().all(|range| range.start <= range.end),
+        "{markup:?}"
+    );
+
+    assert_eq!(palette::source_places(&source), []);
+    assert_eq!(raw_state::source_places(&source), []);
+    assert_eq!(crate::swallowed::source_places(&source), []);
+    assert_eq!(crate::swallowed::value_source_places(&source), []);
+    assert_eq!(crate::escaping::web_places(&source), []);
+}
+
 #[test]
 fn a_slash_after_a_keyword_starts_a_regular_expression() {
     let code = "function f(s) {\n  if (typeof /`/.test(s)) return /'/.test(s);\n  \

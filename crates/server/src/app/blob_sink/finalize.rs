@@ -148,7 +148,7 @@ impl StreamingBlobSink {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.app
-                    .give_up_writing(&self.blob_path, Written::Settled)
+                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
                     .await;
                 return Err(error.into());
             }
@@ -209,7 +209,7 @@ impl StreamingBlobSink {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.app
-                    .give_up_writing(&self.blob_path, Written::Settled)
+                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
                     .await;
                 return Err(error.into());
             }
@@ -277,7 +277,7 @@ impl StreamingBlobSink {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.app
-                    .give_up_writing(&self.blob_path, Written::Settled)
+                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
                     .await;
                 return Err(error.into());
             }

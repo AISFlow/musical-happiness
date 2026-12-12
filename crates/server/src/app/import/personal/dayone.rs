@@ -96,7 +96,9 @@ pub(super) async fn import_dayone_zip(
             outcome
         }
         Err(error) => {
-            staged_blobs.give_up().await;
+            staged_blobs
+                .give_up_with(crate::app::loose_objects::Written::of_app_error(&error))
+                .await;
             return Err(error);
         }
     };

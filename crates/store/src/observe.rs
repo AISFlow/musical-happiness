@@ -88,6 +88,7 @@ impl Outcome {
         // Every error is named, so that a new one is sorted where it is made.
         match error {
             StoreError::Database(_)
+            | StoreError::CommitOutcomeUnknown(_)
             | StoreError::Corrupt { .. }
             | StoreError::Schema(_)
             | StoreError::SchemaNotOwned { .. }

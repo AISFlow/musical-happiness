@@ -11,6 +11,8 @@
 //! warning, a list takes no more rows than a trip holds ([`TripList::max_rows`]), and
 //! the warnings are bounded.
 
+#[cfg(test)]
+mod link_tests;
 mod money_rows;
 mod money_settings;
 mod money_values;

@@ -458,3 +458,6 @@ async fn router_sets_nosniff_clickjacking_headers_and_conditional_hsts_without_d
         database.remove().await;
     }
 }
+
+#[path = "web/version_and_csp.rs"]
+mod version_and_csp;

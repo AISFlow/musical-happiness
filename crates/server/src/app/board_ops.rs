@@ -116,10 +116,9 @@ impl App {
                 stored
             }
             Err(error) => {
-                super::plans::StorageReservationGuard::release_optional(reservation).await;
-                for place in written_places {
-                    place.give_up().await;
-                }
+                let written = super::loose_objects::Written::of_app_error(&error);
+                super::loose_objects::finish_failed_places(written_places, reservation, written)
+                    .await;
                 return Err(error);
             }
         };

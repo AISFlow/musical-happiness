@@ -152,16 +152,16 @@ fn md5_hex(bytes: &[u8]) -> String {
         })
 }
 
-fn enex(notes: &str, doctype: &str) -> String {
+pub(crate) fn enex(notes: &str, doctype: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{doctype}\n<en-export export-date=\"20240101T000000Z\" application=\"Evernote\" version=\"10.0\">\n{notes}</en-export>\n"
     )
 }
 
-const ENEX_DOCTYPE: &str =
+pub(crate) const ENEX_DOCTYPE: &str =
     "<!DOCTYPE en-export SYSTEM \"http://xml.evernote.com/pub/evernote-export4.dtd\">";
 
-fn enex_note_with_files() -> String {
+pub(crate) fn enex_note_with_files() -> String {
     let content = format!(
         "<![CDATA[<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><h1>Groceries</h1><div><en-todo checked=\"true\"/>milk &amp; eggs</div><div><en-todo/>bread</div><table><tr><td>a</td><td>b</td></tr></table><div><en-media hash=\"{}\" type=\"image/png\"/></div><en-crypt hint=\"pw\">c2VjcmV0</en-crypt></en-note>]]>",
         md5_hex(PNG)

@@ -19,9 +19,9 @@ use serde::Serialize;
 use tokio::fs;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::App;
 use super::container_copies::counted_as;
 use super::doomed::Doomed;
+use super::{App, Slot};
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing};
 use crate::metrics::ContainerWork;
@@ -121,6 +121,25 @@ impl App {
         workspace_id: &str,
         container_ids: &[String],
     ) -> Result<ExportedArchive, AppError> {
+        Ok(self
+            .export_archive_holding(workspace_id, container_ids, None)
+            .await?
+            .0)
+    }
+
+    /// [`App::export_archive`] under the export slot `slot`: the writer holds it, so an
+    /// export that fails or is dropped lets it go only once its file is gone, and it
+    /// comes back with the archive.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::export_archive`].
+    pub async fn export_archive_holding(
+        &self,
+        workspace_id: &str,
+        container_ids: &[String],
+        slot: Option<Slot>,
+    ) -> Result<(ExportedArchive, Option<Slot>), AppError> {
         let mut containers = Vec::with_capacity(container_ids.len());
         for id in container_ids {
             self.write_container_bodies(id).await?;
@@ -129,7 +148,7 @@ impl App {
             })?);
         }
 
-        let mut writer = self.new_archive("fvoci").await?;
+        let mut writer = self.new_archive("fvoci", slot).await?;
         self.write_archive(&mut writer, workspace_id, &containers)
             .await?;
         let archive = writer.open().await?;
@@ -138,7 +157,7 @@ impl App {
             self.metrics()
                 .container_copied(ContainerWork::Export, counted_as(container.kind));
         }
-        Ok(archive)
+        Ok((archive, writer.take_slot()))
     }
 
     /// The temporary directory exports are written in.
@@ -147,10 +166,20 @@ impl App {
     }
 
     /// A writer of a new archive file of an export, with `extension`, in the temporary
-    /// directory of exports. The file is removed however the export ends, also when its
-    /// request is dropped meanwhile: it stays while it is sent, and goes with the archive.
-    pub(super) async fn new_archive(&self, extension: &str) -> Result<ArchiveWriter, AppError> {
+    /// directory of exports, holding the export's `slot`. The file is removed however the
+    /// export ends, also when its request is dropped meanwhile: it stays while it is sent,
+    /// and goes with the archive; the slot is held until then.
+    pub(super) async fn new_archive(
+        &self,
+        extension: &str,
+        slot: Option<Slot>,
+    ) -> Result<ArchiveWriter, AppError> {
         let mut writer = ArchiveWriter::new();
+        if let Some(slot) = slot {
+            writer.hold_slot(slot);
+        }
+        #[cfg(feature = "test-util")]
+        writer.pause(self.personal_exports().take_archive_pause());
         writer.create(self.exports_dir(), extension).await?;
         Ok(writer)
     }

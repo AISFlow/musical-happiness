@@ -328,9 +328,8 @@ impl TusStreamState<'_> {
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                self.app
-                    .give_up_writing(&self.upload.path, Written::Settled)
-                    .await;
+                let written = Written::of_store_error(&error);
+                self.app.give_up_writing(&self.upload.path, written).await;
                 return Err(error.into());
             }
         };
@@ -403,9 +402,8 @@ impl TusStreamState<'_> {
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                self.app
-                    .give_up_writing(&self.upload.path, Written::Settled)
-                    .await;
+                let written = Written::of_store_error(&error);
+                self.app.give_up_writing(&self.upload.path, written).await;
                 return Err(error.into());
             }
         };
@@ -459,9 +457,8 @@ impl TusStreamState<'_> {
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                self.app
-                    .give_up_writing(&self.upload.path, Written::Settled)
-                    .await;
+                let written = Written::of_store_error(&error);
+                self.app.give_up_writing(&self.upload.path, written).await;
                 return Err(error.into());
             }
         };

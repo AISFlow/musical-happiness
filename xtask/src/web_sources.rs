@@ -7,12 +7,15 @@
 //! insides of strings, templates, regular expressions and comments, so that a guard that
 //! looks for braces or calls in [`Lexed::masked`] is not misled by text.
 
+use std::ops::Range;
 use std::path::Path;
 
 use anyhow::{Context as _, Result};
 
 use crate::names;
 
+pub(crate) mod palette;
+pub(crate) mod raw_state;
 mod regex;
 
 use self::regex::{Before, is_name, regex_end};
@@ -42,29 +45,35 @@ impl WebSource {
         if !self.file.ends_with(".svelte") {
             return vec![(1, self.text.as_str())];
         }
-        self.bodies("script")
-            .into_iter()
+        self.bodies(Section::Script)
             .map(|body| (line_of(&self.text, body.start), &self.text[body]))
             .collect()
     }
 
-    /// The bodies of the file's `<tag …>…</tag>` elements, as byte ranges.
-    fn bodies(&self, tag: &str) -> Vec<std::ops::Range<usize>> {
-        let (open_tag, close_tag) = (format!("<{tag}"), format!("</{tag}>"));
-        let mut bodies = Vec::new();
-        let mut rest = 0;
-        while let Some(open) = self.text[rest..].find(&open_tag) {
-            let open = rest + open;
-            let Some(body) = self.text[open..].find('>').map(|end| open + end + 1) else {
-                break;
-            };
-            let end = self.text[body..]
-                .find(&close_tag)
-                .map_or(self.text.len(), |end| body + end);
-            bodies.push(body..end);
-            rest = end;
+    /// The bodies of a component's `<style>` blocks, as byte ranges; none of a script.
+    pub(crate) fn styles(&self) -> Vec<Range<usize>> {
+        if !self.file.ends_with(".svelte") {
+            return Vec::new();
         }
-        bodies
+        self.bodies(Section::Style).collect()
+    }
+
+    /// A component's markup: what is outside its `<script>` and `<style>` blocks, as byte
+    /// ranges; none of a script.
+    pub(crate) fn markup(&self) -> Vec<Range<usize>> {
+        if !self.file.ends_with(".svelte") {
+            return Vec::new();
+        }
+        let mut markup = Vec::new();
+        let mut from = 0;
+        for (section, range) in sections(&self.text) {
+            if section != Section::Comment {
+                markup.push(from..range.start);
+                from = range.end;
+            }
+        }
+        markup.push(from..self.text.len());
+        markup
     }
 
     /// The comments of the file's markup, `<!-- … -->`, with their lines: outside its
@@ -73,25 +82,74 @@ impl WebSource {
         if !self.file.ends_with(".svelte") {
             return Vec::new();
         }
-        let mut code = self.bodies("script");
-        code.extend(self.bodies("style"));
-        let mut comments = Vec::new();
-        let mut rest = 0;
-        while let Some(open) = self.text[rest..].find("<!--") {
-            let open = rest + open;
-            if let Some(block) = code.iter().find(|block| block.contains(&open)) {
-                rest = block.end;
-                continue;
-            }
-            let start = open + 4;
-            let end = self.text[start..]
-                .find("-->")
-                .map_or(self.text.len(), |end| start + end);
-            comments.push((line_of(&self.text, start), &self.text[start..end]));
-            rest = end;
-        }
-        comments
+        self.bodies(Section::Comment)
+            .map(|body| (line_of(&self.text, body.start), &self.text[body]))
+            .collect()
     }
+
+    /// The bodies of the component's top-level sections of the kind `kind`.
+    fn bodies(&self, kind: Section) -> impl Iterator<Item = Range<usize>> {
+        sections(&self.text)
+            .into_iter()
+            .filter_map(move |(section, body)| (section == kind).then_some(body))
+    }
+}
+
+/// A top-level section of a component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Script,
+    Style,
+    Comment,
+}
+
+impl Section {
+    /// How the section opens, and how it ends.
+    const fn delimiters(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Script => ("<script", "</script>"),
+            Self::Style => ("<style", "</style>"),
+            Self::Comment => ("<!--", "-->"),
+        }
+    }
+}
+
+/// The bodies of a component's `<script>` and `<style>` blocks and of its markup's
+/// comments, as byte ranges, in order and apart: read in one pass, so that a `<style>`
+/// in a script's text, or a `<script>` in a comment, is no section of its own. A section
+/// left open runs to the end of the file.
+fn sections(text: &str) -> Vec<(Section, Range<usize>)> {
+    const KINDS: [Section; 3] = [Section::Script, Section::Style, Section::Comment];
+    let mut found = Vec::new();
+    let mut from = 0;
+    loop {
+        let next = KINDS
+            .iter()
+            .filter_map(|&kind| {
+                text[from..]
+                    .find(kind.delimiters().0)
+                    .map(|at| (from + at, kind))
+            })
+            .min_by_key(|&(at, _)| at);
+        let Some((open, kind)) = next else {
+            break;
+        };
+        let (opening, closing) = kind.delimiters();
+        let body = if kind == Section::Comment {
+            Some(open + opening.len())
+        } else {
+            text[open..].find('>').map(|end| open + end + 1)
+        };
+        let Some(body) = body else {
+            break;
+        };
+        let end = text[body..]
+            .find(closing)
+            .map_or(text.len(), |end| body + end);
+        found.push((kind, body..end));
+        from = (end + closing.len()).min(text.len());
+    }
+    found
 }
 
 /// The line (from 1) of a byte of a text.

@@ -92,9 +92,13 @@ async fn handle_export_container(
 ) -> ApiResult {
     let container = exported_container(&ws, &container_id).await?;
     let slot = ws.app.start_export(&ws.caller.user_id)?;
-    let archive = ws
+    let (archive, slot) = ws
         .app
-        .export_archive(&container.workspace_id, std::slice::from_ref(&container.id))
+        .export_archive_holding(
+            &container.workspace_id,
+            std::slice::from_ref(&container.id),
+            Some(slot),
+        )
         .await?;
     archive_response(
         &ws.app,
@@ -154,9 +158,9 @@ async fn handle_export_container_markdown(
 ) -> ApiResult {
     let container = exported_container(&ws, &container_id).await?;
     let slot = ws.app.start_export(&ws.caller.user_id)?;
-    let archive = ws
+    let (archive, slot) = ws
         .app
-        .export_markdown(ws.markdown_reader(), &container)
+        .export_markdown(ws.markdown_reader(), &container, Some(slot))
         .await?;
     archive_response(
         &ws.app,
@@ -262,20 +266,24 @@ async fn handle_export_workspace(
         .map(|container| container.id)
         .collect();
     let slot = app.start_export(user_id)?;
-    let archive = app.export_archive(&ws.workspace_id, &ids).await?;
+    let (archive, slot) = app
+        .export_archive_holding(&ws.workspace_id, &ids, Some(slot))
+        .await?;
     archive_response(app, archive, slot, breaker_of(connection), Download::FVOCI)
 }
 
 /// Streams a prepared archive download as `offered`, with its `Content-Length` and
-/// attachment headers. The export's `slot` and its file are held until the last piece of
-/// the archive is read, the client goes away, or the download stalls (`app::download`).
+/// attachment headers. The export's `slot`, which its writer gave back with the archive,
+/// and its file are held until the last piece of the archive is read, the client goes
+/// away, or the download stalls (`app::download`).
 fn archive_response(
     app: &App,
     archive: ExportedArchive,
-    slot: Slot,
+    slot: Option<Slot>,
     breaker: Option<Breaker>,
     offered: Download,
 ) -> ApiResult {
+    let slot = slot.ok_or_else(|| AppError::internal("the export's slot was let go"))?;
     let stall = app.config().export_stall();
     let size = archive.size;
     let name = export_filename(crate::auth::now_millis(), offered)?;

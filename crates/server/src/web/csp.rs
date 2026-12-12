@@ -18,18 +18,18 @@ pub(super) struct CspManifest {
     pub(super) script_src: Vec<String>,
 }
 
-/// Validates a `'sha256-...'` source expression from `csp.json`.
+/// Validates a `'sha256-...'` source expression from `csp.json` (exact 32-byte digest).
 fn is_valid_csp_hash_source(token: &str) -> bool {
-    let Some(digest) = token
+    use base64::Engine as _;
+    token
         .strip_prefix("'sha256-")
         .and_then(|rest| rest.strip_suffix('\''))
-    else {
-        return false;
-    };
-    !digest.is_empty()
-        && digest.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_')
+        .and_then(|digest| {
+            base64::engine::general_purpose::STANDARD
+                .decode(digest)
+                .ok()
         })
+        .is_some_and(|bytes| bytes.len() == 32)
 }
 
 /// The policy of `index.html` when `csp.json` is not there or not as the build writes

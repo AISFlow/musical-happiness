@@ -4,6 +4,8 @@
 //! The guards that read words and pointers run in the step "names"
 //! ([`TEXT_GUARDS`]); those that read the code's shape, in the step "layers"
 //! ([`CODE_GUARDS`]).
+//! The guard of secrets, which reads every file and commit, has a step of its own
+//! ([`SECRET_GUARDS`]).
 
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
@@ -76,6 +78,10 @@ pub(crate) const TEXT_GUARDS: [Entry; 4] = [
     (crate::search_engines::GUARD, crate::search_engines::places),
 ];
 
+/// The guard of the step "secrets", which reads every file and the commits the change
+/// adds.
+pub(crate) const SECRET_GUARDS: [Entry; 1] = [(crate::secrets::GUARD, crate::secrets::places)];
+
 /// The guards of the step "layers".
 pub(crate) const CODE_GUARDS: [Entry; 8] = [
     (crate::env_reads::GUARD, crate::env_reads::places),
@@ -90,6 +96,29 @@ pub(crate) const CODE_GUARDS: [Entry; 8] = [
     ),
     (crate::map_endpoints::GUARD, crate::map_endpoints::places),
 ];
+
+/// The guards of the web app's sources that wait for its own cleanup (Wave 29-1B) to be
+/// on master: run in the step "layers" after [`CODE_GUARDS`], each off until then.
+pub(crate) const WEB_GUARDS: [Entry; 3] = [
+    (crate::swallowed::VALUES, crate::swallowed::value_places),
+    (
+        crate::web_sources::raw_state::GUARD,
+        crate::web_sources::raw_state::places,
+    ),
+    (
+        crate::web_sources::palette::GUARD,
+        crate::web_sources::palette::places,
+    ),
+];
+
+/// `cargo xtask guards` of [`WEB_GUARDS`]: every place of each.
+///
+/// # Errors
+///
+/// Fails as [`run`] does.
+pub(crate) fn list_web(root: &Path) -> Result<()> {
+    run(&Workspace::new(root), &WEB_GUARDS, Listing::Every)
+}
 
 /// Runs `guards` on one reading of the workspace. Every guard runs, also after one
 /// failed.
@@ -121,7 +150,7 @@ pub(crate) fn run(workspace: &Workspace, guards: &[Entry], listing: Listing) -> 
 pub(crate) fn list(root: &Path) -> Result<()> {
     run_lists(
         &Workspace::new(root),
-        &[&TEXT_GUARDS, &CODE_GUARDS],
+        &[&TEXT_GUARDS, &SECRET_GUARDS, &CODE_GUARDS],
         Listing::Every,
     )
 }
