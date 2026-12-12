@@ -55,30 +55,18 @@ pub(super) fn check_read(text: &str) {
 pub(crate) enum Unranked {
     /// The marks of a board's files (`file_refs::hold_marks`), taken only under the
     /// board, held live ([`LockRank::Container`]) or in its trash
-    /// ([`LockRank::DeletedContainers`]). Boards made whole, by a copy or an import
-    /// (`containers_and_blocks::create_containers`), mark their files before the
-    /// membership of whoever makes them is held (`members::hold_creator`), as a rank
-    /// before [`LockRank::WorkspaceMembers`] would have them do. What keeps them from
-    /// that rank is a board that comes back from the trash: it marks its files after
-    /// the members it reads (`members::has_acting_admin`). The two orders meet at no
-    /// row: what boards made whole mark are rows they made themselves, and the files of
-    /// a board in the trash are written only under its trash. The rank is theirs once a
-    /// board that comes back marks its files before it reads its members.
+    /// ([`LockRank::DeletedContainers`]). Boards made whole mark their files before
+    /// `members::hold_creator`, whereas a board restored from the trash marks its files
+    /// after `members::has_acting_admin`; the two orders meet at no row.
     MarksOfBoardFiles,
     /// The link a registration was made by (`signups::hold_link_of`), held to give its
-    /// use back: after the account that a sign-in through a provider signs in, and,
-    /// under the turn of the links, after an organization taken again, whose row is held
-    /// already. An acceptance holds a link before the trash and the members of its
-    /// workspace ([`LockRank::Invitation`]).
+    /// use back: after the account that a sign-in through a provider signs in, and
+    /// under the turn of the links, after an organization taken again.
     LinkOfRegistration,
     /// The webhook endpoints whose rows of deliveries a statement writes, held before it
-    /// meets any of those rows, in the order of their identifiers: by a write that notes
-    /// events (`webhook_outbox`, `FOR SHARE`), so that an endpoint turned off or deleted
-    /// meanwhile is read as it is then, and by an erasure that forgets the account
-    /// (`webhook_outbox::forget_actor`, `FOR NO KEY UPDATE`). The deletion of an
-    /// endpoint, its turning off and a settling hold their one endpoint before its rows.
-    /// A write notes its events amid what it holds, at every rank, and may hold more
-    /// after (a card completed makes its next one), so no rank fits the endpoints.
+    /// meets any of those rows, in identifier order (`webhook_outbox`, `FOR SHARE`;
+    /// `webhook_outbox::forget_actor`, `FOR NO KEY UPDATE`). A write notes events amid
+    /// what it holds at every rank and may hold more after, so no rank fits them.
     EndpointsBeforeTheirDeliveries,
 }
 
@@ -284,6 +272,10 @@ impl Scope<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LockRank {
     Instance,
+    /// The turn of replacing built-in templates (`containers_and_blocks::replace_builtin_templates`).
+    BuiltinTemplates,
+    /// The turn of EDU self-service anti-Sybil verification (`edu::lock_edu_verification`).
+    EduTurn,
     LinkTurn,
     Organization,
     /// The pending settings of an organization's provider, keyed by the organization:
@@ -308,7 +300,14 @@ pub(crate) enum LockRank {
     CourseItem,
     DeletedContainers,
     Block,
+    /// The turn of a workspace's synced blocks, one key a workspace
+    /// (`synced_blocks::trash::take_turn`): a restore of a board takes it under the
+    /// board's trash, and a write of a body that embeds some, after its block.
+    SyncedBlocks,
     WorkspaceMembers,
+    /// The turn of account handles and email addresses (`signups::claim_account_names`),
+    /// taken after provider or invitation checks and before holding `users` rows.
+    AccountNames,
     Users,
     /// A session, under its account.
     Session,

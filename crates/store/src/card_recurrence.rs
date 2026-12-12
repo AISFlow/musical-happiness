@@ -508,9 +508,8 @@ async fn body_before_completion(
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Ok(None);
     };
-    let body = match row.json(0, "body")? {
-        Value::Null => return Ok(None),
-        document => Body::from_stored(document),
+    let Some(body) = row.opt_body(0, "body")? else {
+        return Ok(None);
     };
     let unchecked = with_tasks_unchecked(&body);
     Ok((body_digest(Some(&unchecked)) == held).then_some(body))

@@ -277,7 +277,9 @@ impl Store {
                 sql.bind(limit).push(", true)");
                 scope.fetch_optional(sql).await?;
             }
-            scope.wait_for_turn(key).await?;
+            scope
+                .wait_for_turn(crate::db::LockRank::Instance, "test", key)
+                .await?;
             let sql = scope.sql("SELECT current_setting('lock_timeout')");
             Ok(scope.first(sql).await?.unwrap_or_default())
         })

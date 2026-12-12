@@ -67,11 +67,7 @@ impl FromRow for CatalogEntry {
                 })
             })
             .transpose()?;
-        let tags: Vec<String> = serde_json::from_value(row.json(10, "catalog_entries.tags_json")?)
-            .map_err(|error| StoreError::Corrupt {
-                column: "catalog_entries.tags_json",
-                reason: error.to_string(),
-            })?;
+        let tags: Vec<String> = row.json_as(10, "catalog_entries.tags_json")?;
         Ok(Self {
             id: row.id(0)?,
             workspace_id: row.id(1)?,

@@ -69,3 +69,20 @@ fn blocks_in_a_cycle_of_parents_come_last_as_given() {
     ];
     assert_eq!(ids(&blocks), ["own", "top", "a", "b"]);
 }
+
+#[test]
+fn the_lists_of_block_kinds_are_the_index_s_and_the_model_s() {
+    let baseline = include_str!("../../schema/postgres/0001_baseline.sql");
+    let index = format!(
+        "ON blocks (container_id, updated_at DESC, id)\n    WHERE type IN {TITLED_BLOCK_TYPES_SQL};"
+    );
+    assert!(baseline.contains(&index), "the index says {index}");
+    let with_room: Vec<String> = fvoci_model::BlockType::WITH_ROOM
+        .iter()
+        .map(|kind| format!("'{}'", kind.as_str()))
+        .collect();
+    assert_eq!(
+        DOCUMENT_BLOCK_TYPES_SQL,
+        format!("({})", with_room.join(", "))
+    );
+}

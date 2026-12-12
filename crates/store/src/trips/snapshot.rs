@@ -5,9 +5,7 @@
 //! are not aggregated: 200 of them would pass the largest value PostgreSQL makes of one
 //! `jsonb` (256 MiB).
 
-use fvoci_model::{Block, BlockType, Body, TripExpense, TripNote, TripSettings, TripTraveler};
-use serde::Deserialize;
-use serde_json::Value;
+use fvoci_model::{Block, BlockType, TripExpense, TripNote, TripSettings, TripTraveler};
 
 use crate::Store;
 use crate::db::{Id, Row, Scope, Sql};
@@ -95,24 +93,13 @@ fn note_of(row: &Row) -> Result<TripNote, StoreError> {
         block_type: BlockType::Page,
         title: row.text(2)?,
         fields: row.json_map(3, "fields")?,
-        body: match row.json(4, "body")? {
-            Value::Null => None,
-            document => Some(Body::from_stored(document)),
-        },
+        body: row.opt_body(4, "body")?,
         created_by: row.id(5)?,
         modified_by: row.id(6)?,
         created_at: row.time(7)?,
         updated_at: row.time(8)?,
         ..Block::default()
     }))
-}
-
-/// Reads `value`, one part of the statement's row, as `T`.
-fn part<T: for<'de> Deserialize<'de>>(value: Value, column: &'static str) -> Result<T, StoreError> {
-    serde_json::from_value(value).map_err(|error| StoreError::Corrupt {
-        column,
-        reason: error.to_string(),
-    })
 }
 
 /// The statement that reads the trip `trip_id` but its notes: its settings, travelers
@@ -143,17 +130,16 @@ async fn read_records(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRecord
         .fetch_optional(sql)
         .await?
         .ok_or_else(|| StoreError::not_found("trip"))?;
-    let settings = match row.json(0, "trip_settings")? {
-        Value::Null => TripSettings {
+    let settings = row
+        .opt_json_as(0, "trip_settings")?
+        .unwrap_or_else(|| TripSettings {
             container_id: trip_id.to_owned(),
             ..TripSettings::default()
-        },
-        value => part(value, "trip_settings")?,
-    };
+        });
     Ok(TripRecords {
         settings,
-        travelers: part(row.json(1, "trip_travelers")?, "trip_travelers")?,
-        expenses: part(row.json(2, "trip_expenses")?, "trip_expenses")?,
+        travelers: row.json_as(1, "trip_travelers")?,
+        expenses: row.json_as(2, "trip_expenses")?,
     })
 }
 

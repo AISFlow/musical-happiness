@@ -23,10 +23,10 @@ use crate::error::StoreError;
 
 pub(super) const CARD_COLUMNS: &str = "\
     fc.id, fc.workspace_id, fc.deck_container_id, fc.card_kind, fc.front, fc.back, \
-    CAST(fc.cloze_index AS BIGINT), fc.tags, fc.source_kind, fc.source_container_id, \
-    fc.source_target_id, CAST(fc.source_page_number AS BIGINT), fc.source_section_anchor, \
-    fc.source_quote, CAST(fc.state AS BIGINT), fc.stability, fc.difficulty, \
-    fc.elapsed_days, fc.scheduled_days, CAST(fc.reps AS BIGINT), CAST(fc.lapses AS BIGINT), \
+    fc.cloze_index, fc.tags, fc.source_kind, fc.source_container_id, \
+    fc.source_target_id, fc.source_page_number, fc.source_section_anchor, \
+    fc.source_quote, fc.state, fc.stability, fc.difficulty, \
+    fc.elapsed_days, fc.scheduled_days, fc.reps, fc.lapses, \
     fc.due_at, fc.last_review_at, fc.created_at, fc.updated_at";
 
 const MAX_LIST_LIMIT: u32 = 500;
@@ -286,10 +286,9 @@ impl Store {
         self.with_conn(async |scope| {
             let org = scope.org()?;
             let mut sql = scope.sql(
-                "SELECT id, card_id, CAST(rating AS BIGINT), CAST(state_before AS BIGINT), \
-                 CAST(state_after AS BIGINT), stability_before, stability_after, \
-                 difficulty_before, difficulty_after, elapsed_days, scheduled_days, reviewed_at \
-                 FROM fsrs_review_logs WHERE card_id = ",
+                "SELECT id, card_id, rating, state_before, state_after, stability_before, \
+                 stability_after, difficulty_before, difficulty_after, elapsed_days, \
+                 scheduled_days, reviewed_at FROM fsrs_review_logs WHERE card_id = ",
             );
             sql.bind(Id(card_id))
                 .push_bind(" AND user_id = ", Id(user_id))

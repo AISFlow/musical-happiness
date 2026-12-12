@@ -65,14 +65,7 @@ pub(super) fn parse_string_vec(
     index: usize,
     column: &'static str,
 ) -> Result<Vec<String>, StoreError> {
-    let val = row.json(index, column)?;
-    if val.is_null() {
-        return Ok(Vec::new());
-    }
-    serde_json::from_value(val).map_err(|err| StoreError::Corrupt {
-        column,
-        reason: err.to_string(),
-    })
+    Ok(row.opt_json_as(index, column)?.unwrap_or_default())
 }
 
 /// Parses a JSON object of currency exchange rates (`BTreeMap<String, f64>`).
@@ -81,14 +74,7 @@ pub(super) fn parse_exchange_rates(
     index: usize,
     column: &'static str,
 ) -> Result<BTreeMap<String, f64>, StoreError> {
-    let val = row.json(index, column)?;
-    if val.is_null() {
-        return Ok(BTreeMap::new());
-    }
-    serde_json::from_value(val).map_err(|err| StoreError::Corrupt {
-        column,
-        reason: err.to_string(),
-    })
+    Ok(row.opt_json_as(index, column)?.unwrap_or_default())
 }
 
 /// Parses a `NULL`-able UUID column into `Option<String>`.
@@ -436,24 +422,6 @@ async fn read_raw_data(
 }
 
 impl Store {
-    /// Initializes the `trip_settings` row for a newly created `Trip` container.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if `container_id` is not a `Trip`, or
-    /// [`StoreError::Database`] on failure.
-    pub async fn init_trip_settings(
-        &self,
-        container_id: &str,
-        external_geo: ExternalGeoDefault,
-    ) -> Result<TripSettings, StoreError> {
-        self.transaction(async |scope| {
-            lock_trip_container(scope, container_id).await?;
-            insert_default_settings(scope, container_id, external_geo).await
-        })
-        .await
-    }
-
     /// Reads all persisted data for a `Trip` container in one consistent snapshot: every
     /// expense with the splits it has at that moment.
     ///

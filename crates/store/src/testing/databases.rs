@@ -146,7 +146,7 @@ impl TestDatabase {
         let tests_url = tests_url().await;
         let superuser_url = url_of(SUPERUSER_CONN_STRING_ENV);
         let name = database_name();
-        let (owner_role, owner_url, made_role) = match owner {
+        let (migrator, owner_url, made_role) = match owner {
             TableOwner::Superuser => (role_of(&superuser_url).await, superuser_url.clone(), None),
             TableOwner::Role => {
                 let role = format!("o_{name}");
@@ -161,18 +161,14 @@ impl TestDatabase {
             }
         };
         let tests_role = role_of(&tests_url).await;
-        assert_ne!(owner_role, tests_role, "the tables' owner is another role");
-        let (owner_role, tests_role) = (quoted(&owner_role), quoted(&tests_role));
+        assert_ne!(migrator, tests_role, "the tables' owner is another role");
+        let (migrator, tests_role) = (quoted(&migrator), quoted(&tests_role));
         // The owner of the database owns its schema `public` (`pg_database_owner`), and
         // makes the tables there.
-        server_statement(format!("CREATE DATABASE {name} OWNER {owner_role}")).await;
+        server_statement(format!("CREATE DATABASE {name} OWNER {migrator}")).await;
         let superuser_in_it = url_with_database(&superuser_url, &name);
         let mut connection = connect(&superuser_in_it).await;
-        run(
-            &mut connection,
-            default_privileges(&owner_role, &tests_role),
-        )
-        .await;
+        run(&mut connection, default_privileges(&migrator, &tests_role)).await;
         if owner == TableOwner::Role {
             // pgvector's `vector` is no trusted extension: the administrator of a
             // managed database makes it for an owner that is no superuser, whose

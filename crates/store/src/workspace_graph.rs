@@ -83,7 +83,7 @@ const SHOWN_KINDS: &str = "('board', 'wiki', 'course', 'journal')";
 
 /// The blocks a graph shows, as the literal a statement holds them to: also what lets
 /// the database take the partial index `blocks_container_titled_updated_at_idx`.
-const SHOWN_TYPES: &str = "('card', 'page', 'unit', 'journal_entry')";
+const SHOWN_TYPES: &str = crate::blocks::TITLED_BLOCK_TYPES_SQL;
 
 /// The columns of a [`GraphBlock`], read by [`graph_block`].
 const GRAPH_BLOCK_COLUMNS: &str = "id, container_id, type, title, updated_at";
@@ -294,7 +294,7 @@ impl Store {
                     .push(") AND id IN (")
                     .bind_list(some.iter().map(|id| Id(id)))
                     .push(") AND ")
-                    .push(&json_not_template(scope, "fields"));
+                    .push(&scope.json_is_not_true("fields", TEMPLATE_FIELD));
                 for row in &scope.fetch_all(sql).await? {
                     found.push(graph_block(row)?);
                 }
@@ -331,7 +331,7 @@ impl Store {
             sql.push(" AND container_id IN (")
                 .bind_list(container_ids.iter().map(|id| Id(id)))
                 .push(") AND ")
-                .push(&json_not_template(scope, "fields"))
+                .push(&scope.json_is_not_true("fields", TEMPLATE_FIELD))
                 .push(" ORDER BY updated_at DESC, id")
                 .push_bind(" LIMIT ", limit);
             scope
@@ -404,7 +404,7 @@ impl Store {
                 );
                 sql.bind(Id(lookup.board_id))
                     .push(" AND ")
-                    .push(&json_not_template(scope, "b.fields"))
+                    .push(&scope.json_is_not_true("b.fields", TEMPLATE_FIELD))
                     .push(
                         " AND EXISTS (SELECT 1 FROM jsonb_each(CASE \
                          WHEN jsonb_typeof(b.fields->'properties') = 'object' \
@@ -453,15 +453,16 @@ fn links_between(scope: &Scope<'_>, container_ids: &[&str]) -> Sql {
         .push(&scope.same_organization(&[("t", "l")]))
         .push(" WHERE s.container_id IN (")
         .bind_list(container_ids.iter().map(|id| Id(id)))
-        .push(
-            ") AND (s.type IN ('card', 'page', 'unit', 'journal_entry') \
-             OR (s.type = 'comment' AND s.parent_id IS NOT NULL)) AND t.container_id IN (",
-        )
+        .push([
+            ") AND (s.type IN ",
+            SHOWN_TYPES,
+            " OR (s.type = 'comment' AND s.parent_id IS NOT NULL)) AND t.container_id IN (",
+        ])
         .bind_list(container_ids.iter().map(|id| Id(id)))
         .push(") AND t.type IN ('card', 'page', 'unit', 'journal_entry', 'view') AND ")
-        .push(&json_not_template(scope, "s.fields"))
+        .push(&scope.json_is_not_true("s.fields", TEMPLATE_FIELD))
         .push(" AND ")
-        .push(&json_not_template(scope, "t.fields"));
+        .push(&scope.json_is_not_true("t.fields", TEMPLATE_FIELD));
     sql
 }
 
@@ -487,9 +488,4 @@ async fn read_links(
     let more = links.len() > at_most;
     links.truncate(at_most);
     Ok(GraphLinks { links, more })
-}
-
-/// Whether the member `isTemplate` of the JSON in `column` is anything but `true`.
-fn json_not_template(scope: &Scope<'_>, column: &'static str) -> crate::db::SqlFragment {
-    scope.json_is_not_true(column, TEMPLATE_FIELD)
 }

@@ -485,15 +485,13 @@ impl Store {
     }
 }
 
-/// Holds the names of accounts until the transaction ends, against every other
-/// transaction that makes an account or a registration: whether a name is taken is
-/// asked of two tables, and one of them is written.
+/// Holds account names across `users` and `signups` until the transaction ends.
 pub(crate) async fn claim_account_names(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    scope.wait_for_turn(ACCOUNT_NAMES_LOCK).await
+    let rank = crate::db::LockRank::AccountNames;
+    scope.wait_for_turn(rank, "names", ACCOUNT_NAMES_LOCK).await
 }
 
-/// Which of the name and the address a registration that has not ended by `now`
-/// holds, in any letter case: for an account that is to be made.
+/// Which of the name and address an unexpired registration holds at `now`.
 pub(crate) async fn signup_has_names(
     scope: &mut Scope<'_>,
     username: &str,

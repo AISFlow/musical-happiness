@@ -21,7 +21,6 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use fvoci_model::{Block, BlockPatch, Body, BodyVersionCause};
-use serde_json::Value;
 
 use crate::Store;
 use crate::block_derived::{self, Before};
@@ -47,8 +46,7 @@ pub(crate) const PENDING: i64 = 0;
 
 /// SQL predicate for [`fvoci_model::BlockType::WITH_ROOM`].
 pub(crate) fn with_room_sql(column: &'static str) -> SqlFragment {
-    const ROOM_TYPES: &str = " IN ('card', 'page', 'entry', 'unit', 'journal_entry')";
-    SqlFragment::of(&[column, ROOM_TYPES])
+    SqlFragment::of(&[column, " IN ", crate::blocks::DOCUMENT_BLOCK_TYPES_SQL])
 }
 
 /// A version kept of a card's body, without the body.
@@ -358,19 +356,20 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT version, kept_at, body_digest, cause, actor_token_name, body \
-                 FROM body_versions WHERE block_id = ",
+                 FROM body_versions WHERE org_id = ",
             );
-            sql.bind(Id(block_id)).push_bind(" AND version = ", version);
+            let org = scope.org()?;
+            sql.bind(org.clone())
+                .push_bind(" AND block_id = ", Id(block_id))
+                .push_bind(" AND version = ", version);
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
             };
             let mut kept = KeptVersion::from_row(&row)?;
-            let body = match row.json(5, "body")? {
-                Value::Null => None,
-                document => Some(Body::from_stored(document)),
-            };
-            let mut sql = scope.sql("SELECT user_id FROM body_version_editors WHERE block_id = ");
-            sql.bind(Id(block_id))
+            let body = row.opt_body(5, "body")?;
+            let mut sql = scope.sql("SELECT user_id FROM body_version_editors WHERE org_id = ");
+            sql.bind(org)
+                .push_bind(" AND block_id = ", Id(block_id))
                 .push_bind(" AND version = ", version)
                 .push(" ORDER BY user_id");
             for row in scope.fetch_all(sql).await? {
@@ -839,13 +838,12 @@ pub(crate) async fn files_of(
 ) -> Result<Vec<String>, StoreError> {
     let mut sql = scope.sql("SELECT files FROM body_versions WHERE block_id = ");
     sql.bind(Id(block_id));
+    if let Some(org) = scope.named_org() {
+        sql.push_bind(" AND org_id = ", org);
+    }
     let mut names = Vec::new();
     for row in scope.fetch_all(sql).await? {
-        let files: Vec<String> = serde_json::from_value(row.json(0, "body_versions.files")?)
-            .map_err(|error| StoreError::Corrupt {
-                column: "body_versions.files",
-                reason: error.to_string(),
-            })?;
+        let files: Vec<String> = row.json_as(0, "body_versions.files")?;
         names.extend(files);
     }
     Ok(names)

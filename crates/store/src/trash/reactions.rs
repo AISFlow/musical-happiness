@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::watchers::{forget_kept, trash_of_organization};
+use super::watchers::forget_kept;
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 use crate::users;
@@ -40,8 +40,11 @@ pub(super) async fn reactions_of(
     for batch in block_ids.chunks(BATCH) {
         let mut sql = scope
             .sql("SELECT block_id, user_id, emoji, created_at FROM reactions WHERE block_id IN (");
-        sql.bind_list(batch.iter().map(|id| Id(id)))
-            .push(") ORDER BY block_id, created_at, user_id, emoji");
+        sql.bind_list(batch.iter().map(|id| Id(id))).push(")");
+        if let Some(org) = scope.named_org() {
+            sql.push_bind(" AND org_id = ", org);
+        }
+        sql.push(" ORDER BY block_id, created_at, user_id, emoji");
         for row in scope.fetch_all(sql).await? {
             reactions
                 .entry(row.id(0)?)
@@ -122,33 +125,46 @@ impl KeptReactions {
                 in_use.insert(user_id);
             }
         }
-        for (block_id, reactions) in &self.0 {
-            for reaction in reactions {
-                if !in_use.contains(reaction.user_id.as_str()) {
-                    continue;
-                }
-                let mut sql = scope.sql(
-                    "INSERT INTO reactions (org_id, block_id, user_id, emoji, created_at) \
-                     SELECT b.org_id, b.id, ",
-                );
-                sql.bind(Id(&reaction.user_id))
+        let pairs: Vec<(&str, &StoredReaction)> = self
+            .0
+            .iter()
+            .flat_map(|(block_id, reactions)| {
+                let in_use = &in_use;
+                reactions
+                    .iter()
+                    .filter(move |r| in_use.contains(r.user_id.as_str()))
+                    .map(move |r| (block_id.as_str(), r))
+            })
+            .collect();
+        for chunk in pairs.chunks(BATCH) {
+            let mut sql = scope.sql(
+                "INSERT INTO reactions (org_id, block_id, user_id, emoji, created_at) \
+                 SELECT b.org_id, b.id, v.user_id, v.emoji, v.created_at \
+                 FROM (VALUES ",
+            );
+            for (idx, (block_id, reaction)) in chunk.iter().enumerate() {
+                sql.push_bind(if idx == 0 { "(" } else { ", (" }, Id(block_id))
+                    .push_bind(", ", Id(&reaction.user_id))
                     .push_bind(", ", reaction.emoji.as_str())
                     .push_bind(", ", Time(reaction.created_at))
-                    .push_bind(" FROM blocks AS b WHERE b.id = ", Id(block_id))
-                    .push(
-                        " AND (EXISTS (SELECT 1 FROM organization_members AS om \
-                         WHERE om.org_id = b.org_id AND om.user_id = ",
-                    )
-                    .bind(Id(&reaction.user_id))
-                    .push(
-                        ") OR EXISTS (SELECT 1 FROM workspace_members AS wm \
-                         JOIN workspaces AS w ON w.id = wm.workspace_id AND wm.org_id = w.org_id \
-                         WHERE w.org_id = b.org_id AND wm.user_id = ",
-                    )
-                    .bind(Id(&reaction.user_id))
-                    .push(")) ON CONFLICT DO NOTHING");
-                scope.execute(sql).await?;
+                    .push(")");
             }
+            sql.push(
+                ") AS v(block_id, user_id, emoji, created_at) \
+                 JOIN blocks AS b ON b.id = v.block_id",
+            );
+            if let Some(org) = scope.named_org() {
+                sql.push_bind(" AND b.org_id = ", org);
+            }
+            sql.push(
+                " WHERE EXISTS (SELECT 1 FROM organization_members AS om \
+                    WHERE om.org_id = b.org_id AND om.user_id = v.user_id) \
+                  OR EXISTS (SELECT 1 FROM workspace_members AS wm \
+                    JOIN workspaces AS w ON w.id = wm.workspace_id AND wm.org_id = w.org_id \
+                    WHERE w.org_id = b.org_id AND wm.user_id = v.user_id) \
+                 ON CONFLICT DO NOTHING",
+            );
+            scope.execute(sql).await?;
         }
         Ok(())
     }
@@ -160,6 +176,10 @@ pub(crate) async fn forget_reactions_of_organization(
     scope: &mut Scope<'_>,
     user_id: &str,
 ) -> Result<(), StoreError> {
-    let sql = trash_of_organization(scope)?;
-    forget_kept(scope, sql, KEY, user_id).await
+    let org = scope.org()?;
+    forget_kept(scope, KEY, user_id, |sql| {
+        sql.push_bind("d.org_id = ", org);
+        Ok(())
+    })
+    .await
 }

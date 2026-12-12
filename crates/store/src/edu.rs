@@ -284,10 +284,9 @@ struct PendingEdu {
 }
 
 async fn lock_edu_verification(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    let mut sql = scope.sql("SELECT pg_advisory_xact_lock(");
-    sql.bind(EDU_VERIFY_LOCK).push(")");
-    scope.fetch_optional(sql).await?;
-    Ok(())
+    scope
+        .wait_for_turn(LockRank::EduTurn, "edu", EDU_VERIFY_LOCK)
+        .await
 }
 
 async fn delete_expired_requests(scope: &mut Scope<'_>, now: i64) -> Result<(), StoreError> {

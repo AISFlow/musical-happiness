@@ -3,7 +3,10 @@
 
 use fvoci_model::{ContainerKinds, ContainerRole};
 
-use super::purge::{Purged, release_deleted_container_rows, remove_blocks, remove_what_they_left};
+use super::purge::{
+    Purged, container_targets, release_deleted_container_rows, remove_blocks_returning,
+    remove_left_blocks,
+};
 use crate::Store;
 use crate::dav::trash::{DavTrashTarget, take_dav_trash_in_tx};
 use crate::db::{Id, Param, Scope};
@@ -73,10 +76,14 @@ impl Store {
             if containers.is_empty() {
                 return Ok(None);
             }
-            let left = remove_what_they_left(scope).await?;
+            let gone_containers = container_targets(&containers, org)?;
+            let left_blocks = remove_left_blocks(scope).await?;
+            let left = u64::try_from(left_blocks.len()).unwrap_or(u64::MAX);
             // The covers of the container and of its pages go with them, as at a due
-            // purge: taken once neither is left in the trash.
-            let (covers, cover_bytes) = crate::appearances::take_orphaned_in_tx(scope).await?;
+            // purge: taken by their deleted IDs once neither is left in the trash.
+            let (covers, cover_bytes) =
+                crate::appearances::take_purged_in_tx(scope, &gone_containers, &left_blocks)
+                    .await?;
             let mut purged =
                 release_deleted_container_rows(scope, &containers, org, covers, cover_bytes)
                     .await?;
@@ -116,14 +123,18 @@ impl Store {
                 Some(target) => take_dav_trash_in_tx(scope, target).await?,
                 None => (0, Vec::new(), 0),
             };
-            let mut purged_blocks = remove_what_they_left(scope).await?;
+            let mut gone_blocks = remove_left_blocks(scope).await?;
             if only_admin_of.is_none() {
-                purged_blocks +=
-                    delete_workspace_trashed_blocks(scope, workspace_id, kinds).await?;
-                purged_blocks += remove_what_they_left(scope).await?;
+                gone_blocks
+                    .extend(delete_workspace_trashed_blocks(scope, workspace_id, kinds).await?);
+                gone_blocks.extend(remove_left_blocks(scope).await?);
             }
-            // The covers of what went, taken once none of it is left in the trash.
-            let (mut deltas, mut freed) = crate::appearances::take_orphaned_in_tx(scope).await?;
+            let purged_blocks = u64::try_from(gone_blocks.len()).unwrap_or(u64::MAX);
+            let gone_containers = container_targets(&containers, org)?;
+            // The covers of what went, taken by their deleted IDs once none is left in the trash.
+            let (mut deltas, mut freed) =
+                crate::appearances::take_purged_in_tx(scope, &gone_containers, &gone_blocks)
+                    .await?;
             deltas.extend(dav_deltas);
             freed.push((None, dav_bytes));
             let purged =
@@ -143,7 +154,7 @@ async fn delete_workspace_trashed_blocks(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     kinds: ContainerKinds,
-) -> Result<u64, StoreError> {
+) -> Result<Vec<(Option<String>, String)>, StoreError> {
     let mut sql = scope.sql(
         "DELETE FROM deleted_blocks WHERE container_id IN \
          (SELECT id FROM containers WHERE workspace_id = ",
@@ -151,5 +162,5 @@ async fn delete_workspace_trashed_blocks(
     sql.bind(Id(workspace_id));
     crate::container_kinds::push_kinds(&mut sql, "kind", kinds);
     sql.push(") RETURNING id");
-    remove_blocks(scope, sql).await
+    remove_blocks_returning(scope, sql).await
 }

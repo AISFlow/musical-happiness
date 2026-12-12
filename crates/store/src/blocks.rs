@@ -12,7 +12,6 @@ use fvoci_model::{
     BODY_VERSION, Block, BlockError, BlockPatch, BlockPatchBatch, BlockType, Body, BodySummary,
     ContainerKind, TaskCount,
 };
-use serde_json::Value;
 
 use crate::Store;
 use crate::block_derived::{self, Before};
@@ -51,35 +50,31 @@ const LISTED_BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type
                              fields, created_at, updated_at, container_id, number, NULL, \
                              body IS NOT NULL, body_tasks_total, body_tasks_done";
 
-/// When the last comment on the block `blocks.id` was posted, `NULL` for none (which
-/// the model says as zero): its comments (blocks of the type `comment` whose parent it
-/// is; deleted ones are in the trash) and their `created_at`, which writing a comment
-/// again does not change. Read after [`LISTED_BLOCK_COLUMNS`], at
-/// [`LISTED_LAST_COMMENT_AT`], and alone by [`Store::get_last_comment_at`] (and of many
-/// blocks by [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx`
-/// answers it.
+/// When the last comment on `blocks.id` was posted (`NULL` for none), read after
+/// [`LISTED_BLOCK_COLUMNS`] at [`LISTED_LAST_COMMENT_AT`] and by [`Store::get_last_comment_at`].
 pub(crate) const LAST_COMMENT_AT_COLUMN: &str = "(SELECT MAX(c.created_at) FROM blocks c \
                                       WHERE c.parent_id = blocks.id AND c.type = 'comment')";
 
-/// The column of [`LISTED_BLOCK_COLUMNS`] that says whether there is a body.
 const LISTED_HAS_BODY: usize = 12;
-/// The column of [`LISTED_BLOCK_COLUMNS`] with the body's task items.
 const LISTED_TASKS_TOTAL: usize = 13;
-/// The column of [`LISTED_BLOCK_COLUMNS`] with the body's checked task items.
 const LISTED_TASKS_DONE: usize = 14;
-/// The column of [`LISTED_BLOCK_COLUMNS`] with when the block's last comment was posted.
 const LISTED_LAST_COMMENT_AT: usize = 15;
-/// The columns a list reads for previews, after the last comment's time: the beginning
-/// of the plain text of the body and the first image's stored file identifier, both
-/// worked out when the body was stored so listing never loads `blocks.body`.
+/// Plain-text prefix and first image file ID worked out at write time for list previews.
 const PREVIEW_COLUMNS: &str = "SUBSTR(body_text, 1, 201), body_first_image";
-/// The column of the plain text of the body, read for previews.
 const LISTED_BODY_TEXT: usize = 16;
-/// The column of the first image file identifier of the body, read for previews.
 const LISTED_FIRST_IMAGE: usize = 17;
 
 /// The order of every list of blocks.
 pub(crate) const OLDEST_FIRST: &str = " ORDER BY created_at, id";
+
+/// The non-diary titled document block types: the list of the partial index
+/// `blocks_container_titled_updated_at_idx` in `0001_baseline.sql`.
+pub(crate) const TITLED_BLOCK_TYPES_SQL: &str = "('card', 'page', 'unit', 'journal_entry')";
+
+/// Every block type whose body is a collaborative rich-text document
+/// ([`fvoci_model::BlockType::WITH_ROOM`]).
+pub(crate) const DOCUMENT_BLOCK_TYPES_SQL: &str =
+    "('card', 'page', 'entry', 'unit', 'journal_entry')";
 
 /// Which blocks [`Store::get_blocks`] returns. Unset members do not filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -575,10 +570,7 @@ pub(crate) fn block_from_row(row: &Row) -> Result<Block, StoreError> {
         deleted_at: None,
         container_id: row.id(9)?,
         number: card_numbers::number_from_row(row, 10)?,
-        body: match row.json(11, "body")? {
-            Value::Null => None,
-            document => Some(Body::from_stored(document)),
-        },
+        body: row.opt_body(11, "body")?,
         edited_at: 0,
     })
 }

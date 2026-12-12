@@ -13,9 +13,8 @@ use crate::joinings;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Joined {
     pub(super) prior: Option<WorkspaceRole>,
-    /// Their roles on the workspace's boards then (`joinings::held_roles`); `null` for
-    /// none kept.
-    pub(super) held: serde_json::Value,
+    /// Their roles on the workspace's boards then (`joinings::held_roles`).
+    pub(super) held: Vec<joinings::HeldRole>,
 }
 
 /// What the user is in the workspace and, if they joined it as the organization's
@@ -27,9 +26,10 @@ pub(crate) async fn membership(
 ) -> Result<Option<(WorkspaceRole, Option<Joined>)>, StoreError> {
     let mut sql = scope.sql(
         "SELECT role, via_org_admin, prior_role, prior_container_roles FROM workspace_members \
-         WHERE workspace_id = ",
+         WHERE org_id = ",
     );
-    sql.bind(Id(workspace_id))
+    sql.bind(scope.org()?)
+        .push_bind(" AND workspace_id = ", Id(workspace_id))
         .push_bind(" AND user_id = ", Id(user_id));
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Ok(None);
@@ -42,7 +42,9 @@ pub(crate) async fn membership(
             } else {
                 Some(role(&row, 2)?)
             },
-            held: row.json(3, "workspace_members.prior_container_roles")?,
+            held: row
+                .opt_json_as(3, "workspace_members.prior_container_roles")?
+                .unwrap_or_default(),
         })
     } else {
         None
@@ -101,11 +103,12 @@ async fn end_joinings(
     let mut sql = scope.sql(
         "SELECT wm.workspace_id, wm.prior_role, wm.prior_container_roles \
          FROM workspace_members AS wm \
-         JOIN workspaces AS w ON w.id = wm.workspace_id WHERE wm.user_id = ",
+         JOIN workspaces AS w ON w.org_id = wm.org_id AND w.id = wm.workspace_id \
+         WHERE wm.org_id = ",
     );
-    sql.bind(Id(user_id))
+    sql.bind(scope.org()?)
+        .push_bind(" AND wm.user_id = ", Id(user_id))
         .push_bind(" AND wm.via_org_admin = ", true)
-        .push_bind(" AND w.org_id = ", scope.org()?)
         .push(" ORDER BY wm.workspace_id");
     let rows = scope.fetch_all(sql).await?;
     let mut ended = Vec::with_capacity(rows.len());
@@ -118,7 +121,9 @@ async fn end_joinings(
             } else {
                 Some(role(row, 1)?)
             },
-            held: row.json(2, "workspace_members.prior_container_roles")?,
+            held: row
+                .opt_json_as(2, "workspace_members.prior_container_roles")?
+                .unwrap_or_default(),
         };
         end_joining(scope, &workspace_id, user_id, joined).await?;
         audit::record_entry(scope, &record(&workspace_id)).await?;

@@ -389,8 +389,7 @@ fn push_settings_values(
 /// A page of a row of [`PAGE_READ`].
 pub(super) fn page_of_row(row: &Row) -> Result<BookingPage, StoreError> {
     let corrupt = |column: &'static str, reason: String| StoreError::Corrupt { column, reason };
-    let windows: Vec<BookingWindow> = serde_json::from_value(row.json(7, "windows")?)
-        .map_err(|error| corrupt("windows", error.to_string()))?;
+    let windows: Vec<BookingWindow> = row.json_as(7, "windows")?;
     let small = |index: usize, column: &'static str| -> Result<u16, StoreError> {
         u16::try_from(row.int(index)?).map_err(|error| corrupt(column, error.to_string()))
     };

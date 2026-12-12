@@ -144,8 +144,9 @@ pub struct ContainerNotificationPlace {
 }
 
 pub(crate) const NOTIFICATION_COLUMNS: &str = "id, org_id, kind, source_id, block_id, \
-     container_id, actor_id, created_at, updated_at, times, doers, read_at, actor_token_name, \
-     archived_at, automation_name";
+     container_id, actor_id, created_at, updated_at, times, \
+     jsonb_array_length(doers)::bigint, \
+     read_at, actor_token_name, archived_at, automation_name";
 
 impl Store {
     /// A page of the notifications of a reader's inbox (those not put away), of every
@@ -451,21 +452,13 @@ impl FromRow for StoredNotification {
             created_at: row.time(7)?,
             updated_at: row.time(8)?,
             times: row.int(9)?,
-            people: people_of(&row.json(10, "notifications.doers")?),
+            people: row.int(10)?,
             read_at: row.opt_time(11)?,
             actor_token_name: row.opt_text(12)?,
             archived_at: row.opt_time(13)?,
             automation_name: row.opt_text(14)?,
         })
     }
-}
-
-/// How many people a line's doers name (`doers`, a JSON list); none for anything but
-/// a list.
-fn people_of(doers: &serde_json::Value) -> i64 {
-    doers
-        .as_array()
-        .map_or(0, |doers| i64::try_from(doers.len()).unwrap_or(i64::MAX))
 }
 
 impl FromRow for NotificationPlace {
