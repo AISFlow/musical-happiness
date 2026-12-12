@@ -9,7 +9,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use super::days::DayPlaces;
+use super::days::{DayPlaces, order_of};
 use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Scope};
@@ -142,7 +142,7 @@ async fn load_note_tasks(
         let is_day = row.opt_text(3)?.as_deref() == Some("day");
         if is_day {
             let order: Option<Value> = row.opt_json_as(7, "fields")?;
-            days.add(row.id(0)?, row.id(1)?, order.as_ref());
+            days.add(row.id(0)?, row.id(1)?, order_of(order.as_ref()));
         }
         if is_day && row.opt_text(4)?.as_deref() == Some(today_str) && entry.today.is_none() {
             entry.today = Some(TodayTripNote {

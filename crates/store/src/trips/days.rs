@@ -17,17 +17,19 @@ use crate::error::StoreError;
 pub(crate) struct DayPlaces(BTreeMap<String, Vec<(String, String)>>);
 
 impl DayPlaces {
-    /// Adds the day note `note_id` of the trip `trip_id`, whose `order` field is `order`:
-    /// one that is no string is ordered as `""`, as a trip's read orders it.
-    pub(crate) fn add(&mut self, trip_id: String, note_id: String, order: Option<&Value>) {
-        let order = order.and_then(Value::as_str).unwrap_or_default().to_owned();
-        self.0.entry(trip_id).or_default().push((order, note_id));
+    /// Adds the day note `note_id` of the trip `trip_id`, whose `order` field is `order`
+    /// ([`order_of`]).
+    pub(crate) fn add(&mut self, trip_id: String, note_id: String, order: &str) {
+        self.0
+            .entry(trip_id)
+            .or_default()
+            .push((order.to_owned(), note_id));
     }
 
     /// Adds the day note of a row of [`day_notes_sql`].
     fn read(&mut self, row: &Row) -> Result<(), StoreError> {
         let order: Option<Value> = row.opt_json_as(2, "fields")?;
-        self.add(row.id(0)?, row.id(1)?, order.as_ref());
+        self.add(row.id(0)?, row.id(1)?, order_of(order.as_ref()));
         Ok(())
     }
 
@@ -40,6 +42,12 @@ impl DayPlaces {
         }
         out
     }
+}
+
+/// The order a note's `order` field (`fields -> 'order'`) gives it: one that is no string
+/// is ordered as `""`, as a trip's read orders it.
+pub(crate) fn order_of(field: Option<&Value>) -> &str {
+    field.and_then(Value::as_str).unwrap_or_default()
 }
 
 /// The statement that reads the day notes of the trips `trip_ids`, a row each:
@@ -91,12 +99,11 @@ mod tests {
     #[test]
     fn a_day_s_place_follows_the_order_a_trip_lists_its_notes_in() {
         let mut days = DayPlaces::default();
-        let order = |text: &str| Value::from(text);
-        days.add("t1".into(), "n3".into(), Some(&order("b")));
-        days.add("t1".into(), "n1".into(), Some(&order("a")));
-        days.add("t2".into(), "n9".into(), Some(&order("a")));
-        days.add("t1".into(), "n2".into(), Some(&order("a")));
-        days.add("t1".into(), "n0".into(), Some(&Value::from(7)));
+        days.add("t1".into(), "n3".into(), "b");
+        days.add("t1".into(), "n1".into(), "a");
+        days.add("t2".into(), "n9".into(), "a");
+        days.add("t1".into(), "n2".into(), "a");
+        days.add("t1".into(), "n0".into(), order_of(Some(&Value::from(7))));
         let places = days.places();
         let at = |id: &str| places.get(id).copied();
         assert_eq!(
