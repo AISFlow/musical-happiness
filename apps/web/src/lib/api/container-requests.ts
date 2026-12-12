@@ -31,7 +31,7 @@ import type { Http, RequestOptions } from './http.ts';
 import { underWorkspace, type WorkspacePath } from './requests.ts';
 import { makeWelcomeBoard, templatesOf } from './templates.ts';
 
-export interface ContainerRequestDeps {
+interface ContainerRequestDeps {
   readonly http: Http;
   readonly turns: BlockTurns;
   inWorkspace<T>(

@@ -505,7 +505,7 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
     cleanup();
 
     // On TEAM_PRO (`canExportAuditLog: true`), OrgAdmin returns the download before reload,
-    // and reloadRecords() catches a reload failure without discarding the export.
+    // and reloadRecords() marks a failed read of the records stale, the export kept.
     const teamProUsage: OrgUsageData = {
       ...SAMPLE_USAGE,
       tier: 'team_pro',
@@ -520,8 +520,8 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
     const downloaded = await teamAdmin.exportAudit();
     expect(downloaded.name).toBe('audit-log-2026-12-06.jsonl');
     expect(exportAudit).toHaveBeenCalledOnce();
-    expect(await teamAdmin.reloadRecords()).toBe(false);
-    expect(teamAdmin.status).toBe('ready');
+    await teamAdmin.reloadRecords();
+    expect([teamAdmin.recordsStale, teamAdmin.status]).toEqual([true, 'ready']);
   });
 });
 

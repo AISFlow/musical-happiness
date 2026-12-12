@@ -172,11 +172,7 @@ export function placesOf(world: World, containerId: string): ContainerPlace[] {
  * meanwhile. A private board only for its members. Answers the people whose
  * sidebar changed.
  */
-export function putBack(
-  world: World,
-  board: Container,
-  places: readonly ContainerPlace[],
-): string[] {
+function putBack(world: World, board: Container, places: readonly ContainerPlace[]): string[] {
   const memberIds = (world.members.get(board.id) ?? []).map((member) => member.userId);
   const told: string[] = [];
   for (const place of places) {

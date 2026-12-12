@@ -50,8 +50,8 @@
 
   const PROVIDER_NAMES: Record<EmbeddingsProvider, () => string> = {
     hosted: m.org_embeddings_provider_hosted,
-    openai: m.org_embeddings_provider_openai,
-    gemini: m.org_embeddings_provider_gemini,
+    openai: m.org_ai_provider_openai,
+    gemini: m.org_ai_provider_gemini,
     voyage: m.org_embeddings_provider_voyage,
     custom: m.org_embeddings_provider_custom,
   };
@@ -120,13 +120,13 @@
   }
 
   function problemOf(error: unknown): string {
-    if (!isBackendError(error)) return m.org_embeddings_failed();
+    if (!isBackendError(error)) return m.org_ai_failed();
     if (error.reason === 'plan_limit') return m.org_embeddings_refused_plan();
     if (error.reason === 'secret_key_required') return m.org_ai_refused_secret_key();
     if (error.status === 400) return m.org_embeddings_refused_invalid();
     if (error.status === 404) return m.org_missing();
     if (error.status === 429) return m.org_embeddings_test_busy();
-    return m.org_embeddings_failed();
+    return m.org_ai_failed();
   }
 
   async function run(
@@ -169,7 +169,7 @@
     };
     void run(async () => {
       accept(await save(change));
-      notice = m.org_embeddings_saved();
+      notice = m.org_ai_saved();
     });
   }
 
@@ -181,15 +181,8 @@
     return m.org_embeddings_test_failed();
   }
 
-  function onProviderChange(): void {
-    // Changing destination clears any unsaved key so credentials are never rebound silently.
-    apiKey = '';
-    clearKey = false;
-    model = provider === settings?.provider ? settings.model : '';
-  }
-
-  function onEndpointInput(): void {
-    // Changing a custom endpoint clears any unsaved key bound to the prior destination.
+  /** Another destination (provider or endpoint) drops a key typed: it is never rebound silently. */
+  function forgetKey(): void {
     apiKey = '';
     clearKey = false;
   }
@@ -247,12 +240,15 @@
     </div>
     <form class="flex flex-col gap-3 rounded-md border px-3 py-2" onsubmit={submit}>
       <div class="grid gap-1">
-        <label for="{uid}-provider" class="text-sm">{m.org_embeddings_provider()}</label>
+        <label for="{uid}-provider" class="text-sm">{m.org_ai_provider()}</label>
         <select
           id="{uid}-provider"
           class="min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm"
           bind:value={provider}
-          onchange={onProviderChange}
+          onchange={() => {
+            forgetKey();
+            model = provider === settings?.provider ? settings.model : '';
+          }}
           disabled={busy}
           data-testid="org-embeddings-provider"
         >
@@ -263,7 +259,7 @@
       </div>
       {#if keyed}
         <div class="grid gap-1">
-          <label for="{uid}-model" class="text-sm">{m.org_embeddings_model()}</label>
+          <label for="{uid}-model" class="text-sm">{m.org_ai_model()}</label>
           <Input
             id="{uid}-model"
             bind:value={model}
@@ -284,7 +280,7 @@
             id="{uid}-endpoint"
             type="url"
             bind:value={endpoint}
-            oninput={onEndpointInput}
+            oninput={forgetKey}
             maxlength={512}
             autocomplete="off"
             spellcheck={false}
@@ -300,7 +296,7 @@
           <label for="{uid}-key" class="text-sm">{m.org_embeddings_key()}</label>
           <p class="text-xs text-muted-foreground" data-testid="org-embeddings-key-state">
             {settings.hasApiKey
-              ? m.org_embeddings_key_stored({ hint: settings.keyHint })
+              ? m.org_ai_key_stored({ hint: settings.keyHint })
               : m.org_embeddings_key_none()}
           </p>
           <Input
@@ -310,7 +306,7 @@
             maxlength={512}
             autocomplete="off"
             spellcheck={false}
-            placeholder={m.org_embeddings_key_new()}
+            placeholder={m.org_ai_key_new()}
             disabled={busy}
             class="text-base md:text-sm roomy:h-touch"
             data-testid="org-embeddings-key"
@@ -327,7 +323,7 @@
                 disabled={busy || apiKey.trim() !== ''}
                 data-testid="org-embeddings-key-clear"
               />
-              {m.org_embeddings_key_remove()}
+              {m.org_ai_key_remove()}
             </label>
           {/if}
         </div>
@@ -350,7 +346,7 @@
           disabled={busy}
           data-testid="org-embeddings-save"
         >
-          {m.org_embeddings_save()}
+          {m.org_ai_save()}
         </Button>
         <Button
           type="button"
