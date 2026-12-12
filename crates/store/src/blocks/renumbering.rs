@@ -237,6 +237,7 @@ impl Store {
                                 return Ok(SyncAttempt::RetryWith(more));
                             }
                         };
+                    crate::synced_blocks::expect_turns_of_boards(scope, &board_refs).await?;
                     let holding = webhook_outbox::hold_changes(scope);
                     let mut named = Vec::new();
                     let (mut before, mut written) = (Vec::new(), Vec::new());

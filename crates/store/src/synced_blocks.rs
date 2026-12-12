@@ -21,7 +21,10 @@ pub use self::rows::{
     CreateSyncedBlockOutcome, NewSyncedBlock, StoredSyncedBlock, UpdateSyncedBlockOutcome,
 };
 use self::rows::{SYNCED_BLOCK_COLUMNS, decode_synced_block, load_usages};
-pub(crate) use self::trash::{KeptSyncedBlocks, Turn, bring_back, keep_for_trash, take_turn};
+pub(crate) use self::trash::{
+    KeptSyncedBlocks, Turn, bring_back, expect_turns_of_boards, expect_turns_of_containers,
+    keep_for_trash, take_turn,
+};
 use crate::Store;
 use crate::block_derived::Refreshing;
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, SqlFragment, Time};

@@ -1,13 +1,75 @@
-//! A transaction takes the turn of a workspace's synced blocks once, however many of
-//! them its bodies embed and in whatever order it writes them
+//! A transaction takes the turns of its workspaces' synced blocks in their order, each
+//! once, however many of them its bodies embed and in whatever order it writes them
 //! (`synced_blocks::trash::take_turn`): a batch whose first card embeds the later of
-//! two synced blocks, and a restore of a board whose synced block comes after one that
-//! its cards embed, keep the order of the locks and are written.
+//! two synced blocks, a restore of a board whose synced block comes after one that its
+//! cards embed, and a patch, an insert or a making of boards whose first card is of the
+//! later of two workspaces keep the order of the locks and are written.
 
-use fvoci_model::{BlockPatch, BlockPatchBatch, BlockType, BodyChange, ContainerKind};
+use fvoci_model::{
+    Block, BlockPatch, BlockPatchBatch, BlockType, BodyChange, Container, ContainerKind,
+    ContainerVisibility, ContainersAndBlocks, new_id,
+};
+use fvoci_store::{Creator, NewBodyFiles, NewContainers, Store, StoreError};
 
 use crate::common;
 use crate::synced_blocks::{embedders, embedding, make_container_and_block, make_synced};
+
+/// A board of one workspace of the organization, with a card and a synced block.
+struct Side {
+    workspace_id: String,
+    card: Block,
+    synced: String,
+}
+
+/// A side in each of two workspaces of the organization, the later workspace first: the
+/// order in which a write that took their turns as it came to them would take them
+/// backwards.
+async fn two_workspaces(test: &common::TestStore, user_id: &str) -> [Side; 2] {
+    let other = common::workspace_of(test, &[user_id]).await;
+    let mut sides = Vec::new();
+    for workspace_id in [test.workspace_id.clone(), other] {
+        let (board, card) = make_container_and_block(
+            test,
+            &workspace_id,
+            ContainerKind::Board,
+            BlockType::Card,
+            user_id,
+        )
+        .await;
+        let synced = make_synced(test, &board, None, user_id).await.id;
+        sides.push(Side {
+            workspace_id,
+            card,
+            synced,
+        });
+    }
+    sides.sort_by(|one, other| other.workspace_id.cmp(&one.workspace_id));
+    sides
+        .try_into()
+        .map_err(|_| "two sides")
+        .expect("two sides")
+}
+
+/// A new card of `container_id` whose body embeds the synced block `synced`.
+fn embedding_card(container_id: &str, synced: &str) -> Block {
+    Block {
+        id: new_id(),
+        container_id: container_id.to_owned(),
+        block_type: BlockType::Card,
+        title: "Embeds".to_owned(),
+        body: Some(embedding(synced)),
+        ..Block::default()
+    }
+}
+
+/// Who embeds each side's synced block.
+async fn embedders_of(store: &Store, sides: &[Side; 2]) -> [Vec<String>; 2] {
+    let [later, earlier] = sides;
+    [
+        embedders(store, &later.workspace_id, &later.synced).await,
+        embedders(store, &earlier.workspace_id, &earlier.synced).await,
+    ]
+}
 
 #[tokio::test]
 async fn a_batch_whose_first_card_embeds_the_later_synced_block_is_written() {
@@ -90,4 +152,85 @@ async fn a_board_whose_synced_block_comes_after_one_its_cards_embed_is_restored(
         "its synced block comes back with it"
     );
     assert_eq!(embedders(&test, &ws, &embedded).await, vec![card.id]);
+}
+
+#[tokio::test]
+async fn a_patch_of_cards_of_two_workspaces_is_written() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "turns-patch").await;
+    let sides = two_workspaces(&test, &user_id).await;
+    let set = |side: &Side| BlockPatch {
+        body: BodyChange::Set(embedding(&side.synced)),
+        ..BlockPatch::default()
+    };
+    let batch = BlockPatchBatch {
+        block_ids: sides.iter().map(|side| side.card.id.clone()).collect(),
+        block_patches: sides.iter().map(set).collect(),
+    };
+    test.patch_blocks(&batch, &user_id)
+        .await
+        .expect("the batch is written");
+    let [later, earlier] = &sides;
+    assert_eq!(
+        embedders_of(&test, &sides).await,
+        [vec![later.card.id.clone()], vec![earlier.card.id.clone()]]
+    );
+}
+
+#[tokio::test]
+async fn an_insert_of_cards_of_two_workspaces_is_written() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "turns-insert").await;
+    let sides = two_workspaces(&test, &user_id).await;
+    let mut cards = sides
+        .each_ref()
+        .map(|side| embedding_card(&side.card.container_id, &side.synced));
+    test.insert_blocks(&mut cards, &user_id)
+        .await
+        .expect("the cards are written");
+    let [later, earlier] = &cards;
+    assert_eq!(
+        embedders_of(&test, &sides).await,
+        [vec![later.id.clone()], vec![earlier.id.clone()]]
+    );
+}
+
+#[tokio::test]
+async fn boards_of_two_workspaces_made_together_are_written() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "turns-make").await;
+    let sides = two_workspaces(&test, &user_id).await;
+    let containers: Vec<Container> = sides
+        .iter()
+        .map(|side| Container {
+            id: new_id(),
+            workspace_id: side.workspace_id.clone(),
+            visibility: ContainerVisibility::Private,
+            kind: ContainerKind::Board,
+            title: "Made".to_owned(),
+            ..Container::default()
+        })
+        .collect();
+    let blocks = sides
+        .iter()
+        .zip(&containers)
+        .map(|(side, board)| embedding_card(&board.id, &side.synced))
+        .collect();
+    let mut made = ContainersAndBlocks { containers, blocks };
+    test.create_containers(
+        NewContainers::whole(&mut made)
+            .body_files(NewBodyFiles::Unchecked)
+            .creator(Creator::Nobody),
+        &user_id,
+    )
+    .await
+    .map_err(StoreError::from)
+    .expect("the boards are made");
+    assert_eq!(
+        embedders_of(&test, &sides).await,
+        [
+            vec![made.blocks[0].id.clone()],
+            vec![made.blocks[1].id.clone()]
+        ]
+    );
 }

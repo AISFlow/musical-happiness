@@ -2,13 +2,13 @@
 //! go into its row of `deleted_containers` (`synced_blocks`) with the blocks that
 //! embedded them, and come back with the container.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use fvoci_model::Container;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
+use crate::db::{Id, Ids, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 /// How many embedding blocks one statement brings back.
@@ -156,7 +156,9 @@ pub(crate) enum Turn {
 /// way. Writes never wait for each other, and a restore holds nothing an edit waits for
 /// when it takes it (the row of its trash). One key a workspace: a transaction that
 /// writes many bodies, or brings back a board and its bodies, takes it once, whatever
-/// synced blocks they embed and in whatever order.
+/// synced blocks they embed and in whatever order. A transaction that writes the bodies
+/// of several workspaces declares them first ([`expect_turns_of_boards`]), and the
+/// first turn it takes takes theirs with it, `Shared`, in the order of the workspaces.
 ///
 /// # Errors
 ///
@@ -167,14 +169,67 @@ pub(crate) async fn take_turn(
     workspace_id: &str,
     turn: Turn,
 ) -> Result<(), StoreError> {
-    let (function, lock) = match turn {
-        Turn::Shared => ("pg_advisory_xact_lock_shared", RowLock::Share),
-        Turn::Alone => ("pg_advisory_xact_lock", RowLock::Update),
-    };
-    scope.record_lock(LockRank::SyncedBlocks, workspace_id, lock);
-    let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
-    sql.bind(workspace_id).push("))");
-    scope.fetch_optional(sql).await?;
+    let mut workspaces = scope.take_expected_synced_block_turns();
+    if let Err(at) = workspaces.binary_search_by(|declared| declared.as_str().cmp(workspace_id)) {
+        workspaces.insert(at, workspace_id.to_owned());
+    }
+    for workspace in &workspaces {
+        let (function, lock) = match (workspace == workspace_id).then_some(turn) {
+            Some(Turn::Alone) => ("pg_advisory_xact_lock", RowLock::Update),
+            Some(Turn::Shared) | None => ("pg_advisory_xact_lock_shared", RowLock::Share),
+        };
+        scope.record_lock(LockRank::SyncedBlocks, workspace, lock);
+        let mut sql = scope.sql(["SELECT ", function, "(hashtext('synced_blocks'), hashtext("]);
+        sql.bind(workspace.as_str()).push("))");
+        scope.fetch_optional(sql).await?;
+    }
+    Ok(())
+}
+
+/// Declares the workspaces of `containers`, made in this transaction, as
+/// [`expect_turns_of_boards`] does: all at once, before their blocks, which come in
+/// batches.
+pub(crate) fn expect_turns_of_containers(scope: &mut Scope<'_>, containers: &[Container]) {
+    let workspaces: BTreeSet<&str> = containers
+        .iter()
+        .map(|made| made.workspace_id.as_str())
+        .collect();
+    if workspaces.len() > 1 {
+        scope.expect_synced_block_turns(workspaces.into_iter().map(str::to_owned));
+    }
+}
+
+/// Declares the workspaces of the boards `board_ids` whose synced blocks' turns this
+/// transaction's writes may take ([`take_turn`]), when there are two or more: a batch
+/// writes its blocks in the order it is given, which is not theirs.
+///
+/// # Errors
+///
+/// Returns [`StoreError::Database`] if the boards cannot be read.
+pub(crate) async fn expect_turns_of_boards(
+    scope: &mut Scope<'_>,
+    board_ids: &[&str],
+) -> Result<(), StoreError> {
+    let boards: Vec<&str> = board_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if boards.len() < 2 {
+        return Ok(());
+    }
+    let mut sql = scope.sql("SELECT DISTINCT workspace_id FROM containers WHERE id = ANY(");
+    sql.bind(Ids(&boards)).push(")");
+    let workspaces = scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect::<Result<Vec<String>, _>>()?;
+    if workspaces.len() > 1 {
+        scope.expect_synced_block_turns(workspaces);
+    }
     Ok(())
 }
 
