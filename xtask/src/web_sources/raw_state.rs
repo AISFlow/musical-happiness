@@ -139,15 +139,18 @@ fn declaration_type(before: &str) -> Option<&str> {
 
 /// Where the last `,` of `text` outside brackets is: the one that parts two declarators,
 /// not one between a type's arguments (`Map<string, number>`) or a function's parameters.
-/// The `>` of an arrow (`=>`) closes nothing.
+/// Type arguments follow a name (`Map<`, `make<T>(`), where a comparison, as Prettier
+/// writes it, follows a space; a `>` closes an open `<` alone, so not that of an arrow
+/// (`=>`) or of a comparison; and a `)` or `]` closes what was left open inside it.
 fn last_parting_comma(text: &str) -> Option<usize> {
-    let (mut depth, mut last, mut before) = (0_usize, None, ' ');
+    let (mut open, mut last, mut before) = (Vec::new(), None, ' ');
     for (at, c) in text.char_indices() {
         match c {
-            '<' | '(' | '[' => depth += 1,
-            '>' if before == '=' => {}
-            '>' | ')' | ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => last = Some(at),
+            '<' if before.is_ascii_alphanumeric() || matches!(before, '_' | '$') => open.push(c),
+            '(' | '[' => open.push(c),
+            '>' if before != '=' && open.last() == Some(&'<') => drop(open.pop()),
+            ')' | ']' => while open.pop().is_some_and(|opened| opened == '<') {},
+            ',' if open.is_empty() => last = Some(at),
             _ => {}
         }
         before = c;
@@ -239,6 +242,8 @@ mod tests {
             "let seen: Set<string> = $state.raw(new Set()), count = $state(0);\n",
             "let a: Map<string, number> = $state.raw(new Map()), b: number = $state(0);\n",
             "let f: (s: Set<string>, n: number) => void = $state.raw(go), g = $state(1);\n",
+            "let cache: Map<string, number> = makeCache(entries.length < 2), count = $state(0);\n",
+            "let few: Set<string> = pick(n<2, a > b), count = $state(0);\n",
         ] {
             assert_eq!(found(text), Vec::<String>::new(), "{text}");
         }
