@@ -34,7 +34,7 @@
    * pane alone (the pane stays as another document that failed takes its place).
    */
   let unread = $state.raw<StudioDocument>();
-  /** Counts the downloads asked for: one answered after a later one was asked is let go. */
+  /** Counts the downloads asked for: one that fails after a later one was asked says nothing. */
   let asked = 0;
 
   /** The newest version, saved under the document's name; said so where it cannot be read. */
@@ -47,9 +47,8 @@
     unread = undefined;
     // dropped: bytes that fail are unread, as bytes that do not come are
     const blob = await source.bytes(current.version).catch(() => undefined);
-    if (turn !== asked) return;
     if (blob) saveBlob(blob, name);
-    else unread = asking;
+    else if (turn === asked) unread = asking;
   }
 </script>
 

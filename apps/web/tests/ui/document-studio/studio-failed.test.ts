@@ -83,6 +83,22 @@ describe('a download answered late', () => {
     expect(screen.queryByTestId('studio-download-unread')).toBeNull();
   });
 
+  it('that brings its bytes is saved, though another document was asked for since', async () => {
+    const first = deferred();
+    const { rerender } = render(StudioFailed, {
+      doc: hangul(() => first.bytes),
+      reason: 'hangul-off',
+    });
+    screen.getByRole('button', { name: 'Download' }).click();
+    await rerender({ doc: hangul(() => Promise.resolve(undefined)) });
+    screen.getByRole('button', { name: 'Download' }).click();
+    const blob = new Blob(['first']);
+    first.settle(blob);
+    await vi.waitFor(() => {
+      expect(saveBlob).toHaveBeenCalledWith(blob, 'a.hwp');
+    });
+  });
+
   it('after a later one is asked for, is let go: the later one is what is said', async () => {
     const first = deferred();
     const blob = new Blob(['hwp']);
