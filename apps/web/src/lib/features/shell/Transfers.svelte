@@ -70,6 +70,14 @@
   let asking = $state<number | 'group'>();
   /** The group's list of each upload is shown. */
   let opened = $state(false);
+
+  // The server took the one asked about: its Stop is gone, and the question with it, not
+  // to come back (and take the focus) when the server gives it back to wait for room.
+  $effect.pre(() => {
+    const asked = asking;
+    if (typeof asked !== 'number') return;
+    if (shown.some((one) => one.id === asked && one.finishing)) asking = undefined;
+  });
   let stack = $state<HTMLElement>();
   /** Where the focus was when F8 brought it into the stack. */
   let cameFrom: HTMLElement | undefined;
@@ -145,12 +153,15 @@
     else dismiss(uploads.map((one) => one.id));
   }
 
-  /** F8 brings the focus into the stack, to its first button. */
+  /**
+   * F8 brings the focus into the stack, to its first button, or the line of one the
+   * server is finishing, which has none (TransferCard).
+   */
   function reach(event: KeyboardEvent): void {
     if (event.key !== 'F8' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
-    const first = stack?.querySelector<HTMLElement>('button');
+    const first = stack?.querySelector<HTMLElement>('button, p[tabindex]');
     if (!first) return;
     event.preventDefault();
     const active = document.activeElement;

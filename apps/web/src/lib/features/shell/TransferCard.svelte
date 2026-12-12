@@ -51,12 +51,21 @@
   let item = $state<HTMLLIElement>();
   let line = $state<HTMLParagraphElement>();
 
-  // Before the button and the question go: a focus left on them would fall to the page,
-  // where Escape closes the dialog under the stack.
+  // While the server holds it, its line stands in for the button that went: F8 reaches
+  // it, and a focus that was on the button or in the question moves to it. Before those
+  // go (`pre`): a focus left there would fall to the page, where Escape closes the dialog
+  // under the stack. Out of the order of focus otherwise, a click on it takes none.
   $effect.pre(() => {
-    if (!transfer.finishing) return;
+    const finishing = transfer.finishing === true;
+    const at = line;
+    if (!at) return;
     untrack(() => {
-      if (item?.contains(document.activeElement)) line?.focus();
+      if (!finishing) {
+        at.removeAttribute('tabindex');
+        return;
+      }
+      at.tabIndex = -1;
+      if (item?.contains(document.activeElement)) at.focus();
     });
   });
 </script>
@@ -82,7 +91,7 @@
     {:else if transfer.finished}
       <CircleCheckIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     {/if}
-    <p bind:this={line} class="min-w-0 flex-1 [overflow-wrap:anywhere]" title={label} tabindex="-1">
+    <p class="min-w-0 flex-1 [overflow-wrap:anywhere]" title={label} bind:this={line}>
       {label}
     </p>
     {#if !transfer.finishing}

@@ -86,6 +86,37 @@ describe('an import’s card', () => {
     expect(card().contains(document.activeElement)).toBe(true);
   });
 
+  it('does not ask again when the server gives it back to wait for room', () => {
+    const { card, held } = importing();
+    flushSync(() => {
+      within(card()).getByRole('button', { name: 'Stop boards.fvoci' }).click();
+    });
+    held(true);
+    const elsewhere = document.createElement('input');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    held(false);
+    expect(within(card()).queryByRole('button', { name: 'Keep going' })).toBeNull();
+    expect(within(card()).getByRole('button', { name: 'Stop boards.fvoci' })).toBeTruthy();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('is reached by F8 at its line when nothing in the stack is a button', () => {
+    const { card, held } = importing();
+    held(true);
+    flushSync(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8' }));
+    });
+    expect(card().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.textContent).toContain('The server is finishing');
+  });
+
+  it('keeps its line out of the focus order until the server holds it', () => {
+    const { card } = importing();
+    const line = within(card()).getByText('Importing boards.fvoci');
+    expect(line.hasAttribute('tabindex')).toBe(false);
+  });
+
   it('shows how it ended once the server answers', async () => {
     const { card, held, finish, done } = importing();
     held(true);
