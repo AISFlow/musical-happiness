@@ -333,31 +333,38 @@ export class EditLease {
 }
 
 /**
- * What "Edit" came to: the lease is held and the version on screen is the
- * newest (`held`), another edits the file, the lease could not be asked for,
- * or a newer version was written since the one on screen was read.
+ * What "Edit" came to: the lease is held, the version on screen is the newest
+ * and its bytes are read (`held`); another edits the file; the lease could not
+ * be asked for, the newest version could not be, or the bytes could not be read
+ * (`failed`); or a newer version was written since the one on screen was read.
  */
 export type Start =
-  { as: 'held'; lease: EditLease } | { as: 'editing' | 'plan' | 'failed' | 'newer' };
+  | { as: 'held'; lease: EditLease; bytes: ArrayBuffer }
+  | { as: 'editing' | 'plan' | 'failed' | 'newer' };
 
 /**
  * Takes a file's lease to edit its version `version`, then asks which version
- * is the newest (`newest`, undefined where unknown): a version written since
- * the one on screen was read is not edited over, and the lease goes again.
+ * is the newest (`newest`, undefined where it could not be read) and reads the
+ * version's `bytes`. A version written since the one on screen was read is not
+ * edited over, nor one whose newest is unknown or whose bytes are unread: the
+ * lease goes again.
  */
 export async function startEditing(
   source: LeaseSource,
   version: number,
   newest: () => Promise<number | undefined>,
+  bytes: () => Promise<ArrayBuffer>,
 ): Promise<Start> {
   const lease = new EditLease(source);
   const taken = await lease.take();
   if (taken !== 'held') return { as: taken };
-  // dropped: a newest version unread is taken as the one shown: the edit goes on from it
+  // dropped: a newest version unread is the 'failed' start below, as bytes unread are
   const current = await newest().catch(() => undefined);
-  if (current === undefined || current === version) return { as: 'held', lease };
+  // dropped: bytes unread are the 'failed' start below
+  const read = current === version ? await bytes().catch(() => undefined) : undefined;
+  if (read) return { as: 'held', lease, bytes: read };
   void lease.release();
-  return { as: 'newer' };
+  return { as: current === undefined || current === version ? 'failed' : 'newer' };
 }
 
 /** Who edits a file, as the viewer asks it. */
