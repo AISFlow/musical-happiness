@@ -43,6 +43,7 @@
     type Account,
     type LinkedIdentity,
     type PersonalPrivacy,
+    type SignInOrganization,
     type UserOrganization,
   } from '$lib/state/backend.ts';
   import { leaveOrganization } from '$lib/state/workspace-entry.ts';
@@ -162,15 +163,17 @@
     forget(orgId, shown);
   }
 
-  /** Sends the account to the first provider it signs in through, to sign in again. */
-  async function signInAgain(): Promise<void> {
+  /**
+   * The reader's organizations that sign in through a provider, for the archive's
+   * sign-in again: the account may be connected to one of them only, so each is
+   * offered and the reader chooses.
+   */
+  function providerOrganizations(): Promise<SignInOrganization[]> {
     const current = account;
-    if (!current || !onProvider) throw new Error('no provider of the reader');
-    const [first] = await signInOrganizations(workspace.workspaces, (orgId: string) =>
+    if (!current) return Promise.resolve([]);
+    return signInOrganizations(workspace.workspaces, (orgId: string) =>
       current.loginOptions(orgId),
     );
-    if (!first) throw new Error('no provider of the reader');
-    await onProvider(first.orgId);
   }
 </script>
 
@@ -249,7 +252,10 @@
       : undefined}
     {archiveSpaces}
     confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
-    onSignInAgain={workspace.me.hasPassword === false && onProvider ? signInAgain : undefined}
+    signInOrganizations={workspace.me.hasPassword === false && onProvider
+      ? providerOrganizations
+      : undefined}
+    onSignInAgain={onProvider}
     readCollectionNotice={() =>
       signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
     reveal={privacyAsked}

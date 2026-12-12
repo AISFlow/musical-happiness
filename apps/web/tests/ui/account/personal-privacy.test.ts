@@ -290,13 +290,16 @@ describe('PersonalPrivacySection', () => {
     const exportPersonalArchive = vi
       .fn<(workspaceId?: string) => Promise<Blob>>()
       .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
-    const onSignInAgain = vi.fn(() => new Promise<void>(() => undefined));
+    const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
+      () => new Promise<void>(() => undefined),
+    );
     render(PersonalPrivacySection, {
       props: {
         me: { ...SAMPLE_ME, hasPassword: false },
         locale: 'en',
         timeZone: 'UTC',
         exportPersonalArchive,
+        signInOrganizations: () => Promise.resolve([{ orgId: 'org-acme', name: 'Acme' }]),
         onSignInAgain,
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
@@ -307,13 +310,51 @@ describe('PersonalPrivacySection', () => {
       'Sign in through single sign-on again, then download within five minutes.',
     );
     expect(screen.queryByTestId('export-archive-step-up')).toBeNull();
-    const again = screen.getByTestId('export-archive-sign-in-again');
+    const again = await screen.findByTestId('export-archive-sign-in-again');
     expect(again).toHaveTextContent('Sign in through single sign-on again');
 
     await fireEvent.click(again);
-    expect(onSignInAgain).toHaveBeenCalledTimes(1);
+    expect(onSignInAgain.mock.calls).toEqual([['org-acme']]);
     expect(again).toBeDisabled();
     expect(exportPersonalArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets an account in two organizations with providers choose which to sign in again through', async () => {
+    // Connected to the provider of the newer Beta alone, and in the older Acme by an
+    // invitation: sending it to Acme's provider, the first of the two, fails each time.
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
+    const onSignInAgain = vi.fn<(orgId: string) => Promise<void>>(
+      () => new Promise<void>(() => undefined),
+    );
+    render(PersonalPrivacySection, {
+      props: {
+        me: { ...SAMPLE_ME, hasPassword: false },
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalArchive,
+        signInOrganizations: () =>
+          Promise.resolve([
+            { orgId: 'org-acme', name: 'Acme' },
+            { orgId: 'org-beta', name: 'Beta' },
+          ]),
+        onSignInAgain,
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    const choices = await screen.findAllByTestId('export-archive-sign-in-again');
+    expect(choices.map((choice) => choice.textContent.trim())).toEqual([
+      'Sign in again through Acme',
+      'Sign in again through Beta',
+    ]);
+    expect(onSignInAgain).not.toHaveBeenCalled();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Sign in again through Beta' }));
+    expect(onSignInAgain.mock.calls).toEqual([['org-beta']]);
+    for (const choice of choices) expect(choice).toBeDisabled();
   });
 });
 

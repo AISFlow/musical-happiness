@@ -7,7 +7,9 @@
   - downloads the PIPA Article 35 portable ZIP archive the server writes (the
     profile's JSON is in it), and where it holds too much to be written whole,
     offers it one space at a time instead of again; where an account without a
-    password signed in through its provider too long ago, offers that again.
+    password signed in through its provider too long ago, offers that again
+    through each organization that signs in through one, for the reader to choose
+    the one their account is connected to.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -20,6 +22,7 @@
     isBackendError,
     isPasswordConfirmationRequired,
     type CollectionNotice,
+    type SignInOrganization,
     type User,
   } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -45,10 +48,14 @@
     /** Confirms the account password for step-up protected ZIP export. */
     confirmPassword?: ((password: string) => Promise<void>) | undefined;
     /**
-     * Sends an account without a password to its provider to sign in again, which
-     * the archive takes within five minutes (403 `sign_in_again`).
+     * The reader's organizations that sign in through a provider, for an account
+     * without a password to sign in again through, which the archive takes within
+     * five minutes (403 `sign_in_again`). The account may be connected to the
+     * provider of one of them only: the reader chooses.
      */
-    onSignInAgain?: (() => Promise<void>) | undefined;
+    signInOrganizations?: (() => Promise<readonly SignInOrganization[]>) | undefined;
+    /** Sends the browser to the provider of the organization `orgId` to sign in again. */
+    onSignInAgain?: ((orgId: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
     readCollectionNotice: () => Promise<CollectionNotice>;
     /** The section was asked for by name (the yearly notice's link): it comes into view. */
@@ -62,6 +69,7 @@
     exportPersonalArchive,
     archiveSpaces = [],
     confirmPassword,
+    signInOrganizations,
     onSignInAgain,
     readCollectionNotice,
     reveal = false,
@@ -80,8 +88,11 @@
   /** The space whose part the password is confirmed for; none for the whole archive. */
   let askedSpace: ArchiveSpace | undefined;
   let needStepUp = $state(false);
-  /** The account signed in through its provider too long ago for the archive. */
-  let needSignIn = $state(false);
+  /**
+   * The account signed in through its provider too long ago for the archive: the
+   * organizations it may sign in again through, read when that was answered.
+   */
+  let signInChoices = $state<Promise<readonly SignInOrganization[]>>();
   let stepUpPassword = $state('');
   let problem = $state('');
 
@@ -100,7 +111,7 @@
     archiveWorking = true;
     archiveDone = '';
     problem = '';
-    needSignIn = false;
+    signInChoices = undefined;
     askedSpace = space;
     try {
       const blob = await exportPersonalArchive(space?.id);
@@ -117,7 +128,7 @@
         needStepUp = true;
       } else if (isBackendError(error) && error.reason === 'sign_in_again') {
         problem = m.account_privacy_archive_sign_in_again();
-        needSignIn = true;
+        signInChoices = signInOrganizations?.();
       } else if (isBackendError(error) && error.status === 429) {
         problem = m.account_privacy_archive_rate_limited();
       } else if (isBackendError(error) && error.reason === 'personal_export_too_long') {
@@ -134,12 +145,12 @@
     }
   }
 
-  async function signInAgain(): Promise<void> {
+  async function signInAgain(orgId: string): Promise<void> {
     if (archiveWorking || !onSignInAgain) return;
     archiveWorking = true;
     try {
       // Started, the browser is leaving for the provider: the section stays busy.
-      await onSignInAgain();
+      await onSignInAgain(orgId);
     } catch {
       problem = m.account_oidc_failed();
       archiveWorking = false;
@@ -316,19 +327,28 @@
       {problem}
     </p>
   {/if}
-  {#if needSignIn && onSignInAgain}
-    <div class="flex flex-wrap gap-2">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="roomy:min-h-touch"
-        disabled={archiveWorking}
-        data-testid="export-archive-sign-in-again"
-        onclick={() => void signInAgain()}
-      >
-        {m.password_notice_to_provider()}
-      </Button>
-    </div>
+  {#if signInChoices && onSignInAgain}
+    {#await signInChoices then offered}
+      <!-- One way back for each: the reader knows which provider their account is connected to. -->
+      <div class="flex flex-wrap gap-2">
+        {#each offered as one (one.orgId)}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={archiveWorking}
+            data-testid="export-archive-sign-in-again"
+            onclick={() => void signInAgain(one.orgId)}
+          >
+            {offered.length === 1
+              ? m.password_notice_to_provider()
+              : m.account_privacy_archive_sign_in_through({ organization: one.name })}
+          </Button>
+        {/each}
+      </div>
+    {:catch}
+      <p class="text-xs text-destructive" role="alert">{m.account_oidc_failed()}</p>
+    {/await}
   {/if}
 </section>
