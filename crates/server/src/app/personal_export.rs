@@ -10,9 +10,11 @@
 //! wrote of a course, `trip.json` of a trip they made, and the comments they wrote; the
 //! caller's own time, study and course records JSON; and the caller's own personal
 //! `Diary` entries Markdown (never included in org-admin or operator exports). What
-//! another member wrote is in no archive but theirs; what frames the caller's own
-//! records (a container's title, a board's card properties, a meeting's or an exam's
-//! title) is named with them.
+//! another member wrote is in no archive but theirs. What frames the caller's own
+//! records of a container (its title, a board's card properties, a course's schedule, a
+//! trip's records) goes with them while they may read it, and of one they no longer
+//! read their records go alone, under its identifier ([`frame`]); a meeting's or an
+//! exam's title names their own course records.
 //!
 //! What it holds at once of a container's blocks is one page ([`pages::BlockPages`],
 //! bounded by number and by the weight of their bodies as JSON text); and whole, as
@@ -25,6 +27,7 @@
 
 mod comments;
 mod courses;
+mod frame;
 mod journals;
 mod json;
 mod manifest;
@@ -43,6 +46,7 @@ use fvoci_model::{
 use serde_json::json;
 
 use self::comments::CommentCount;
+use self::frame::{Folders, Frame};
 use self::json::{to_json, to_pretty_json, write_item};
 use self::manifest::{ExportCounts, Whole};
 use self::markdown::MarkdownFile;
@@ -57,40 +61,6 @@ use super::sso::Asker;
 use super::{App, Slot};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
-
-/// The folders of one workspace's containers in the archive, a kind each: the names
-/// given in each, so that two containers of a kind never share one.
-#[derive(Default)]
-struct Folders {
-    boards: UniqueNames,
-    wikis: UniqueNames,
-    diaries: UniqueNames,
-    journals: UniqueNames,
-    courses: UniqueNames,
-    trips: UniqueNames,
-}
-
-impl Folders {
-    /// The folder of `container` (of the workspace whose folder is `ws_dir` in each
-    /// kind's folder), under a name of its own among its kind's; a diary's is in
-    /// `diary/`, as the only diary in the archive is the caller's own.
-    fn of(&mut self, container: &Container, ws_dir: &str) -> String {
-        let (names, kind, fallback) = match container.kind {
-            ContainerKind::Board => (&mut self.boards, "boards", "board"),
-            ContainerKind::Wiki => (&mut self.wikis, "wikis", "wiki"),
-            ContainerKind::Diary => {
-                return format!("diary/{}", self.diaries.claim(&container.title, "diary"));
-            }
-            ContainerKind::Journal => (&mut self.journals, "journals", "journal"),
-            ContainerKind::Course => (&mut self.courses, "courses", "course"),
-            ContainerKind::Trip => (&mut self.trips, "trips", "trip"),
-        };
-        format!(
-            "{kind}/{ws_dir}/{}",
-            names.claim(&container.title, fallback)
-        )
-    }
-}
 
 /// The workspace the containers being written are of, as the run reads it.
 #[derive(Debug, Clone, Copy)]
@@ -279,7 +249,9 @@ impl App {
         ws_names: &mut UniqueNames,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
-        let org_app = self.in_organization(&ws.org_id)?;
+        let org_app = self
+            .in_organization(&ws.org_id)?
+            .reaching(ContainerKinds::EVERY);
         let containers = org_app
             .store()
             .own_record_containers(run.user_id(), &ws.id, ContainerKinds::EVERY)
@@ -334,9 +306,10 @@ impl App {
         {
             return Ok(());
         }
-        let folder = folders.of(container, space.dir);
+        let frame = self.frame_for(space.run.user_id(), &container.id).await?;
+        let folder = folders.of(container, space.dir, frame);
         let Some((files, whole)) = self
-            .export_container_kind(writer, space, container, &folder, counts)
+            .export_container_kind(writer, space, (container, frame), &folder, counts)
             .await?
         else {
             return Ok(());
@@ -357,21 +330,21 @@ impl App {
     }
 
     /// Writes what the caller made and wrote of `container` as its kind has it into
-    /// `folder`, and counts the blocks of it as they are written; gives the files it
-    /// wrote and what the container counts for once it is whole, or nothing for a trip
-    /// they made that went to the trash.
+    /// `folder`, with its `frame` while that is shown, and counts the blocks of it as
+    /// they are written; gives the files it wrote and what the container counts for
+    /// once it is whole, or nothing for a trip they made that went to the trash.
     async fn export_container_kind(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        (container, frame): (&Container, Frame),
         folder: &str,
         counts: &mut ExportCounts,
     ) -> Result<Option<(Written<u64>, Whole)>, AppError> {
         let written = match container.kind {
             ContainerKind::Board => {
                 let cards = self
-                    .export_board_json(writer, space, container, folder)
+                    .export_board_json(writer, space, (container, frame), folder)
                     .await?;
                 counts.cards += cards.count;
                 (cards.files(1), Whole::Board)
@@ -413,14 +386,17 @@ impl App {
             }
             ContainerKind::Course => {
                 let course = self
-                    .archive_course(writer, space, container, folder)
+                    .archive_course(writer, space, (container, frame), folder)
                     .await?;
                 counts.course_units += course.count.units;
                 let chapters = course.count.chapters;
                 (course.files(course.count.units), Whole::Course { chapters })
             }
             ContainerKind::Trip => {
-                let Some(trip) = self.archive_trip(writer, space, container, folder).await? else {
+                let Some(trip) = self
+                    .archive_trip(writer, space, (container, frame), folder)
+                    .await?
+                else {
                     return Ok(None);
                 };
                 counts.trip_notes += trip.count.notes;
@@ -431,26 +407,28 @@ impl App {
     }
 
     /// Writes the board `container` (of the workspace `space`) as `cards.json` in the
-    /// folder `folder`: the board's frame (its title and card properties, by which the
-    /// cards' fields are read) and the cards the caller wrote, a page at a time; gives
-    /// how many cards it wrote.
+    /// folder `folder`: the board, with its frame (its title and card properties, by
+    /// which the cards' fields are read) while `frame` shows it and by its identifier
+    /// alone otherwise, and the cards the caller wrote, a page at a time, each with its
+    /// fields by property identifier; gives how many cards it wrote.
     async fn export_board_json(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        (container, frame): (&Container, Frame),
         folder: &str,
     ) -> Result<Written<u64>, AppError> {
         writer.start_entry(&format!("{folder}/cards.json")).await?;
-        let header = to_json(
-            &json!({
+        let head = match frame {
+            Frame::Shown => json!({
                 "id": container.id,
                 "title": container.title,
                 "kind": container.kind,
                 "cardProperties": container.card_properties,
             }),
-            "board header",
-        )?;
+            Frame::Withheld => json!({"id": container.id, "kind": container.kind}),
+        };
+        let header = to_json(&head, "board header")?;
         writer.write(b"{\"board\":").await?;
         writer.write(&header).await?;
         writer.write(b",\"cards\":[").await?;

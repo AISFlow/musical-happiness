@@ -1,11 +1,11 @@
 //! The trips in the member's own download: each live note they wrote a Markdown file in
 //! `notes/` (its section, day and order in the front matter), in any trip; and, of a
-//! trip they made, `trip.json` with the trip's parts as the contract has them: its
-//! settings (dates, currencies, rates and budget), its travelers, each of their notes
-//! with the places its body names and, for a day, the route they make (estimated
+//! trip they made and read, `trip.json` with the trip's parts as the contract has them:
+//! its settings (dates, currencies, rates and budget), its travelers, each of their
+//! notes with the places its body names and, for a day, the route they make (estimated
 //! offline, as a trip's own exports are: nothing asks the map proxy), and its expenses
-//! with their splits. Another member's trip has no `trip.json`, and another member's
-//! note is in no archive but its writer's.
+//! with their splits. Another member's trip, or one the member no longer reads, has no
+//! `trip.json`, and another member's note is in no archive but its writer's.
 //!
 //! The settings, travelers and expenses are read in one statement, so that every
 //! expense, its splits and the travelers they name are of one moment, and held whole as
@@ -22,6 +22,7 @@ use fvoci_store::personal_export::TripRecords;
 use serde::Serialize;
 
 use super::Space;
+use super::frame::Frame;
 use super::json::{to_json, write_item};
 use super::markdown::{MarkdownFile, MarkdownFolder, field_lines, quoted};
 use super::pages::{BlockPages, Written};
@@ -115,19 +116,20 @@ fn note_file(page: &Block) -> Option<MarkdownFile> {
 impl App {
     /// Writes the trip `container` (of the workspace `space`) into the folder `dir`: the
     /// Markdown of the notes the member wrote a page at a time, then, if they made the
-    /// trip, its `trip.json`. Its settings, travelers and expenses are held whole as
-    /// every read of a trip holds them (at most 200 travelers and 5,000 expenses, with
-    /// their splits), and the notes' lines without their bodies (at most 200). Nothing
-    /// if the trip they made went to the trash since the run listed it; its notes written
-    /// so far and no `trip.json` if it stops being held while it is written.
+    /// trip and `frame` shows it, its `trip.json`. Its settings, travelers and expenses
+    /// are held whole as every read of a trip holds them (at most 200 travelers and
+    /// 5,000 expenses, with their splits), and the notes' lines without their bodies (at
+    /// most 200). Nothing if the trip they made went to the trash since the run listed
+    /// it; its notes written so far and no `trip.json` if it stops being held while it
+    /// is written.
     pub(super) async fn archive_trip(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        (container, frame): (&Container, Frame),
         dir: &str,
     ) -> Result<Option<Written<TripCount>>, AppError> {
-        let records = if container.created_by == space.run.user_id() {
+        let records = if frame == Frame::Shown && container.created_by == space.run.user_id() {
             match self.store().read_trip_records(&container.id).await {
                 Ok(records) => Some(records),
                 Err(error) if error.is_not_found() => return Ok(None),

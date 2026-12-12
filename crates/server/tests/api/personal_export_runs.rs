@@ -126,8 +126,9 @@ async fn trash(client: &Client, container_id: &str) {
 /// A container that goes to the trash while the download writes is read no further
 /// from then on, and one that went before the download came to it is not in the
 /// archive at all: whether it is live is asked before each read, not once when the
-/// download begins. Who may read it is not asked: a journal the member is shut out of
-/// meanwhile still gives the entries they wrote there.
+/// download begins. Who may read it is not asked of what the member wrote: a journal
+/// they are shut out of meanwhile still gives the entries they wrote there, under its
+/// identifier, as its title is no longer theirs to read.
 #[tokio::test]
 async fn a_container_that_goes_to_the_trash_is_read_no_further() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -196,9 +197,13 @@ async fn a_container_that_goes_to_the_trash_is_read_no_further() {
         "what is still live is there: {paths:?}"
     );
     assert_eq!(
-        held_in(&entries, "journals", "Their Log").len(),
+        held_in(&entries, "journals", &theirs).len(),
         1,
         "the member's entry in the journal they were shut out of: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|path| path.contains("Their Log")),
+        "nothing of that journal's title: {paths:?}"
     );
     let manifest = json_entry(&entries, "manifest.json");
     assert_eq!(

@@ -58,6 +58,35 @@ async fn let_edit(owner: &Client, container_id: &str, user_id: &str) {
         .check_ok();
 }
 
+/// Shuts the member `user_id` out of the container `container_id` that `owner` made:
+/// the owner makes it private and takes the member off it, and the member no longer
+/// reads it at `path`, a route of it.
+async fn shut_out(
+    owner: &Client,
+    (container_id, user_id): (&str, &str),
+    member: &Client,
+    path: &str,
+) {
+    let container = format!("{TEST_WS}/containers/{container_id}");
+    owner
+        .patch(&container, &json!({"visibility": "private"}))
+        .await
+        .check_ok();
+    owner
+        .delete(&format!("{container}/members/{user_id}"))
+        .await
+        .check_no_content();
+    let refused = member.get(path).await;
+    assert!(
+        matches!(
+            refused.status,
+            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ),
+        "the member no longer reads {path}: {}",
+        refused.text()
+    );
+}
+
 /// The entry `title` `client` writes in the journal `journal`, with a body of its title.
 async fn entry_in(client: &Client, journal: &str, title: &str) -> Value {
     let body = json!({"title": title, "recordedAt": RECORDED, "body": doc(title)});
@@ -106,7 +135,8 @@ async fn a_journal_entry_is_in_its_writers_archive_alone() {
 }
 
 /// An entry the member wrote in a journal they no longer read stays in their archive:
-/// it is theirs. Nothing else of the journal comes with it.
+/// it is theirs. Nothing else of the journal comes with it, not even its title: the
+/// entry is in a folder named by the journal's identifier.
 #[tokio::test]
 async fn an_entry_in_a_journal_its_writer_no_longer_reads_stays_theirs() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -116,30 +146,17 @@ async fn an_entry_in_a_journal_its_writer_no_longer_reads_stays_theirs() {
     let a_id = a.me().await.id;
     let_edit(b, &journal, &a_id).await;
     entry_in(a, &journal, "A wrote before it closed").await;
-    b.patch(
-        &format!("{TEST_WS}/containers/{journal}"),
-        &json!({"visibility": "private"}),
-    )
-    .await
-    .check_ok();
-    b.delete(&format!("{TEST_WS}/containers/{journal}/members/{a_id}"))
-        .await
-        .check_no_content();
-    let refused = a
-        .get(&format!("{TEST_WS}/journals/{journal}/entries"))
-        .await;
-    assert!(
-        matches!(
-            refused.status,
-            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
-        ),
-        "A no longer reads the journal: {}",
-        refused.text()
-    );
+    let entries = format!("{TEST_WS}/journals/{journal}/entries");
+    shut_out(b, (&journal, &a_id), a, &entries).await;
 
     let of_a = archive(a).await;
-    holds_only(&of_a, "A", &["A wrote before it closed"], &["B kept this"]);
-    assert_eq!(held_in(&of_a, "journals", "Closed Log").len(), 1);
+    holds_only(
+        &of_a,
+        "A",
+        &["A wrote before it closed"],
+        &["B kept this", "Closed Log"],
+    );
+    assert_eq!(held_in(&of_a, "journals", &journal).len(), 1);
     ts.teardown().await;
 }
 
@@ -488,5 +505,129 @@ async fn a_trip_is_whole_in_the_archive_of_who_made_it() {
         let written = u64::try_from(notes.len() + 1).expect("a count");
         assert_eq!(counted(&entries, "tripNotes"), written, "{who}");
     }
+    ts.teardown().await;
+}
+
+/// B's board with a select and a text property, A's card on it with a value of each:
+/// while A reads the board, A's `cards.json` carries its frame (its title and card
+/// properties); once A is shut out of it, A's card goes with its own title and values
+/// by property identifier, in a folder named by the board's identifier, and nothing of
+/// the frame: not the board's title, a property's name or an option's label.
+#[tokio::test]
+async fn a_board_the_member_no_longer_reads_keeps_their_card_without_its_frame() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = &confirm_password(&ts, &ts.client).await;
+    let b = &confirm_password(&ts, &ts.client2).await;
+    let a_id = a.me().await.id;
+    let properties = json!([
+        {"id": "prop-stage", "name": "Stage Named By B", "type": "select",
+            "options": [{"id": "opt-ship", "label": "Option Labelled By B"}]},
+        {"id": "prop-note", "name": "Note Named By B", "type": "text"},
+    ]);
+    let board = json!({"title": "Board of B", "visibility": "open", "cardProperties": properties});
+    let board = id_of(&made(b, &format!("{TEST_WS}/boards"), &board).await);
+    let_edit(b, &board, &a_id).await;
+    let cards = format!("{TEST_WS}/boards/{board}/cards");
+    let card = id_of(&made(a, &cards, &json!({"title": "Card by A"})).await);
+    let values = json!({"prop-stage": "opt-ship", "prop-note": "Value by A"});
+    a.patch(
+        &format!("{TEST_WS}/cards/{card}"),
+        &json!({"updatedProperties": values}),
+    )
+    .await
+    .check_ok();
+    made(b, &cards, &json!({"title": "Card by B"})).await;
+
+    let read = json_entry(
+        &held_in(&archive(a).await, "boards", "Board of B"),
+        "cards.json",
+    );
+    assert_eq!(
+        read["board"]["cardProperties"][0]["name"], "Stage Named By B",
+        "the frame while A reads the board: {read}"
+    );
+
+    shut_out(b, (&board, &a_id), a, &format!("{TEST_WS}/boards/{board}")).await;
+    let of_a = archive(a).await;
+    holds_only(
+        &of_a,
+        "A",
+        &["Card by A", "Value by A"],
+        &[
+            "Board of B",
+            "Stage Named By B",
+            "Note Named By B",
+            "Option Labelled By B",
+            "Card by B",
+        ],
+    );
+    let held = json_entry(&held_in(&of_a, "boards", &board), "cards.json");
+    assert_eq!(
+        held["board"],
+        json!({"id": board, "kind": "board"}),
+        "{held}"
+    );
+    assert_eq!(held["cards"].as_array().map(Vec::len), Some(1), "{held}");
+    assert_eq!(held["cards"][0]["title"], "Card by A", "{held}");
+    assert_eq!(held["cards"][0]["properties"], values, "{held}");
+    ts.teardown().await;
+}
+
+/// B's wiki and course, A's page in the one and A's unit below B's chapter in the
+/// other: once A is shut out of both, A's page and unit are in folders named by their
+/// identifiers, with nothing of their titles or of what B wrote of them, the chapter
+/// above A's unit included; the course's `course.json` holds its identifier and the
+/// outline of A's unit alone.
+#[tokio::test]
+async fn a_wiki_and_a_course_the_member_no_longer_reads_keep_what_they_wrote_alone() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = &confirm_password(&ts, &ts.client).await;
+    let b = &confirm_password(&ts, &ts.client2).await;
+    let a_id = a.me().await.id;
+    let wiki = json!({"title": "Wiki of B", "visibility": "open"});
+    let wiki = id_of(&made(b, &format!("{TEST_WS}/wikis"), &wiki).await);
+    let_edit(b, &wiki, &a_id).await;
+    page_in(a, &wiki, "Page by A").await;
+    page_in(b, &wiki, "Page by B").await;
+    let course = json!({"title": "Course of B", "visibility": "open"});
+    let course = id_of(&made(b, &format!("{TEST_WS}/courses"), &course).await);
+    let_edit(b, &course, &a_id).await;
+    let units = format!("{TEST_WS}/courses/{course}/units");
+    let chapter = json!({"kind": "chapter", "title": "Chapter by B"});
+    let chapter = id_of(&made(b, &units, &chapter).await);
+    let unit = json!({"title": "Unit by A", "parentId": chapter});
+    let unit = id_of(&made(a, &units, &unit).await);
+
+    shut_out(
+        b,
+        (&wiki, &a_id),
+        a,
+        &format!("{TEST_WS}/wikis/{wiki}/pages"),
+    )
+    .await;
+    shut_out(b, (&course, &a_id), a, &units).await;
+    let of_a = archive(a).await;
+    holds_only(
+        &of_a,
+        "A",
+        &["Page by A", "Unit by A"],
+        &["Wiki of B", "Page by B", "Course of B", "Chapter by B"],
+    );
+    let pages = held_in(&of_a, "wikis", &wiki);
+    assert!(pages.contains_key("Page by A.md"), "{:?}", pages.keys());
+    let course_files = held_in(&of_a, "courses", &course);
+    assert!(
+        course_files.contains_key("units/Unit by A.md"),
+        "{:?}",
+        course_files.keys()
+    );
+    let outline = json_entry(&course_files, "course.json");
+    assert_eq!(
+        outline["course"],
+        json!({"id": course, "kind": "course", "schedule": null}),
+        "{outline}"
+    );
+    assert_eq!(outline["outline"][0]["id"], unit.as_str(), "{outline}");
+    assert_eq!(outline["outline"][0]["parentId"], "", "{outline}");
     ts.teardown().await;
 }

@@ -190,10 +190,12 @@ struct PersonalExportPart {
 /// bounded memory, of the caller's own records and of no one else's
 /// (`profile/personal-data.json`; of each live container that holds something the
 /// caller made or wrote, whether or not they may still read it: the cards they wrote
-/// (boards JSON, with the board's title and card properties), the wiki pages, journal
-/// entries, course units and trip notes they wrote (Markdown), the outline of what they
-/// wrote of a course (JSON, with its schedule if they made it), `trip.json` of a trip
-/// they made, and the comments and inline comment messages they wrote (JSON); their own
+/// (boards JSON), the wiki pages, journal entries, course units and trip notes they
+/// wrote (Markdown), the outline of what they wrote of a course (JSON, with its schedule
+/// if they made it), `trip.json` of a trip they made, and the comments and inline
+/// comment messages they wrote (JSON); with the container's frame (its title, a board's
+/// card properties, a course's schedule, a trip's records) while they may read it, and
+/// in a folder named by its identifier, without its frame, once they may not; their own
 /// time, study and course records JSON, with their attendance, exam scores and unit
 /// notes; and owner-only personal Diary Markdown entries), of every workspace the
 /// session lets the caller in, or with `workspaceId` of that one alone: the parts, one
