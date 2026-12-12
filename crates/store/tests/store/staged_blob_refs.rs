@@ -1,0 +1,472 @@
+//! The references to blobs that an import counts before its transaction
+//! (`staged_blob_refs`): the transaction that records a file takes its listing off, and
+//! is refused without it; what is still listed is given back once, by the import or past
+//! its time by the housekeeping, with its bytes, whatever process lists or releases it.
+//! The housekeeping waits for no row another transaction holds, and an organization's
+//! erasure takes its listings before its blobs, as the releases do.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use fvoci_model::{
+    BlobKey, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks, FileRecord,
+    OrgRole, Sha256Digest, new_id,
+};
+use fvoci_store::{
+    BlobAttach, Creator, NewContainers, OrgDeletionAsked, OrgPurger, SettleReservation, Store,
+    StoreError, Tenant,
+};
+use sqlx::PgConnection;
+use tokio::task::JoinHandle;
+
+use crate::common;
+
+/// The cap of the organization's storage in these tests.
+const CAP: i64 = 1_000_000;
+
+fn now_millis() -> i64 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock past epoch")
+        .as_millis();
+    i64::try_from(millis).expect("millis fits in i64")
+}
+
+/// Commits a blob of `size` bytes as an import stages it, its reference listed for the
+/// file `file_id` until `release_after`, and returns the identifier of the blob it
+/// references: an earlier blob of the same content, `seed`, if there is one.
+async fn stage(
+    store: &Store,
+    file_id: &str,
+    (size, seed): (i64, u8),
+    release_after: i64,
+) -> String {
+    let blob_id = new_id();
+    let path = BlobKey::for_id(&blob_id);
+    let expires = now_millis() + 60_000;
+    let reservation = store
+        .reserve_storage(size, CAP, expires)
+        .await
+        .expect("reserve storage");
+    store
+        .mark_writing(&path, expires)
+        .await
+        .expect("mark writing");
+    let digest = Sha256Digest::from([seed; 32]);
+    let outcome = store
+        .commit_uploaded_blob(
+            &blob_id,
+            digest,
+            size,
+            Some(SettleReservation::new(&reservation.id, CAP)),
+            Some(BlobAttach::Staged {
+                file_id,
+                release_after,
+            }),
+        )
+        .await
+        .expect("the staged blob is committed");
+    outcome.blob_ref().blob_id.clone()
+}
+
+/// The files whose references are listed, of every organization.
+async fn listed(store: &Store) -> Vec<String> {
+    store
+        .system()
+        .texts_unchecked("SELECT file_id::text FROM staged_blob_refs ORDER BY 1")
+        .await
+        .expect("the listings are read")
+}
+
+async fn used_bytes(store: &Store) -> i64 {
+    let counters = store.org_storage_counters().await.expect("counters");
+    counters.used_bytes
+}
+
+/// A new board of `workspace_id` with the file `file_id` of blob `blob_id`, as an import
+/// records it: its reference counted already.
+async fn record_imported(
+    store: &Store,
+    workspace_id: &str,
+    user_id: &str,
+    (file_id, blob_id, size): (&str, &str, i64),
+) -> Result<String, StoreError> {
+    let board = Container {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        visibility: ContainerVisibility::Private,
+        kind: ContainerKind::Board,
+        title: "Imported".to_owned(),
+        ..Container::default()
+    };
+    let file = FileRecord {
+        id: file_id.to_owned(),
+        container_id: board.id.clone(),
+        stored_name: format!("{file_id}.bin"),
+        name: "photo.bin".to_owned(),
+        extension: ".bin".to_owned(),
+        size,
+        path: BlobKey::for_id(blob_id),
+        blob_id: Some(blob_id.to_owned()),
+        created_at: now_millis(),
+        created_by: user_id.to_owned(),
+        ..FileRecord::default()
+    };
+    let board_id = board.id.clone();
+    let mut made = ContainersAndBlocks {
+        containers: vec![board],
+        blocks: Vec::new(),
+    };
+    let files = [file];
+    store
+        .create_containers(
+            NewContainers::whole(&mut made)
+                .recording_committed_blobs(&files)
+                .creator(Creator::Nobody),
+            user_id,
+        )
+        .await
+        .map_err(StoreError::from)?;
+    Ok(board_id)
+}
+
+/// A reference no file took is kept, and counted by a recount, until its time; then the
+/// housekeeping gives it back once, with its bytes, and the import's own release after
+/// it gives back nothing.
+#[tokio::test]
+async fn a_reference_no_file_took_is_given_back_once_its_time_has_passed() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let files = [new_id(), new_id()];
+    let mut blobs = Vec::new();
+    for (file_id, seed) in files.iter().zip(1..) {
+        blobs.push(stage(&test, file_id, (300, seed), now + 1_000).await);
+    }
+    let mut sorted = files.to_vec();
+    sorted.sort();
+    assert_eq!(listed(&test).await, sorted);
+    assert_eq!(used_bytes(&test).await, 600);
+
+    let report = test
+        .system()
+        .recompute_all_org_storage()
+        .await
+        .expect("recount");
+    assert_eq!(report.total_abs_drift_bytes, 0, "{report:?}");
+    let housekeeping = test.system();
+    let early = housekeeping
+        .release_lapsed_staged_blobs(&test.org_id, now)
+        .await
+        .expect("early");
+    assert_eq!(early, (0, Vec::new()), "kept until its time");
+    for blob_id in &blobs {
+        assert_eq!(test.blob_ref_count(blob_id).await.expect("read"), Some(1));
+    }
+
+    let (released, zeroed) = housekeeping
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await
+        .expect("released");
+    assert_eq!(released, 2);
+    let mut paths: Vec<String> = blobs.iter().map(|id| BlobKey::for_id(id)).collect();
+    paths.sort();
+    let mut zeroed = zeroed;
+    zeroed.sort();
+    assert_eq!(zeroed, paths, "the blobs no reference holds are doomed");
+    for blob_id in &blobs {
+        assert_eq!(test.blob_ref_count(blob_id).await.expect("read"), None);
+    }
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    assert_eq!(used_bytes(&test).await, 0);
+
+    let again = housekeeping
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await;
+    assert_eq!(again.expect("nothing listed"), (0, Vec::new()));
+    let by_the_import = test.release_staged_blobs(&files).await.expect("released");
+    assert_eq!(
+        by_the_import,
+        Vec::<String>::new(),
+        "nothing given back twice"
+    );
+    assert_eq!(used_bytes(&test).await, 0);
+    test.teardown().await;
+}
+
+/// The transaction that records an imported file takes its reference's listing: neither
+/// the housekeeping nor the import's release gives it back after.
+#[tokio::test]
+async fn a_recorded_file_takes_the_reference_listed_for_it() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "importer").await;
+    let workspace_id = common::workspace_of(&test, &[user_id.as_str()]).await;
+    let now = now_millis();
+    let file_id = new_id();
+    let blob_id = stage(&test, &file_id, (400, 1), now + 1_000).await;
+
+    record_imported(&test, &workspace_id, &user_id, (&file_id, &blob_id, 400))
+        .await
+        .expect("the import is recorded");
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+
+    let swept = test
+        .system()
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await;
+    assert_eq!(swept.expect("swept"), (0, Vec::new()));
+    let released = test
+        .release_staged_blobs(&[file_id])
+        .await
+        .expect("released");
+    assert_eq!(released, Vec::<String>::new());
+    assert_eq!(test.blob_ref_count(&blob_id).await.expect("read"), Some(1));
+    assert_eq!(used_bytes(&test).await, 400);
+    test.teardown().await;
+}
+
+/// A file whose reference was given back before its import's transaction is not
+/// recorded: the transaction is refused, and makes nothing.
+#[tokio::test]
+async fn a_file_whose_reference_was_given_back_is_not_recorded() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "importer").await;
+    let workspace_id = common::workspace_of(&test, &[user_id.as_str()]).await;
+    let now = now_millis();
+    let file_id = new_id();
+    let blob_id = stage(&test, &file_id, (500, 1), now + 1_000).await;
+    let swept = test
+        .system()
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await;
+    assert_eq!(swept.expect("swept").0, 1);
+
+    let refused = record_imported(&test, &workspace_id, &user_id, (&file_id, &blob_id, 500)).await;
+    assert!(
+        matches!(refused, Err(StoreError::UploadGivenUp(_))),
+        "{refused:?}"
+    );
+    let boards = test
+        .system()
+        .texts_unchecked("SELECT id::text FROM containers WHERE title = 'Imported'")
+        .await
+        .expect("the boards are read");
+    assert_eq!(boards, Vec::<String>::new(), "nothing is made");
+    let files = test
+        .system()
+        .texts_unchecked("SELECT id::text FROM files")
+        .await
+        .expect("the files are read");
+    assert_eq!(files, Vec::<String>::new());
+    assert_eq!(used_bytes(&test).await, 0);
+    test.teardown().await;
+}
+
+/// Two files of an import with the same bytes reference one blob, each listed: what gives
+/// the listings back, the import or the housekeeping, gives back both references and the
+/// bytes of both files.
+#[tokio::test]
+async fn two_files_of_one_blob_give_back_both_references() {
+    let test = common::setup().await;
+    let now = now_millis();
+    for by_the_import in [true, false] {
+        let files = [new_id(), new_id()];
+        let blob_id = stage(&test, &files[0], (250, 7), now + 1_000).await;
+        let again = stage(&test, &files[1], (250, 7), now + 1_000).await;
+        assert_eq!(
+            again, blob_id,
+            "the second file's bytes are the first's blob"
+        );
+        assert_eq!(test.blob_ref_count(&blob_id).await.expect("read"), Some(2));
+        assert_eq!(used_bytes(&test).await, 500);
+
+        let zeroed = if by_the_import {
+            test.release_staged_blobs(&files).await.expect("released")
+        } else {
+            let swept = test
+                .system()
+                .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+                .await;
+            let (taken, zeroed) = swept.expect("swept");
+            assert_eq!(taken, 2);
+            zeroed
+        };
+        assert_eq!(
+            zeroed,
+            [BlobKey::for_id(&blob_id)],
+            "by the import: {by_the_import}"
+        );
+        assert_eq!(test.blob_ref_count(&blob_id).await.expect("read"), None);
+        assert_eq!(used_bytes(&test).await, 0);
+        assert_eq!(listed(&test).await, Vec::<String>::new());
+    }
+    test.teardown().await;
+}
+
+/// How many of this test's database's connections, other than `gate`, wait for a lock.
+async fn waiting(gate: &mut PgConnection) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()",
+    )
+    .fetch_one(gate)
+    .await
+    .expect("the waiting connections are counted")
+}
+
+/// Waits until `until` holds of the count of [`waiting`] connections, or `done` ended.
+async fn wait_for(gate: &mut PgConnection, until: i64, done: &JoinHandle<impl Sized>) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while waiting(gate).await < until && !done.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the transaction reaches its wait");
+}
+
+/// An organization purged while one of its lapsed listings is given back, whose blob a
+/// live file of the organization shares: the purge takes the listing before the blob,
+/// as both releases do, so one waits for the other and neither is a deadlock's victim.
+/// The blob is held meanwhile, so that the purge comes to it first and the release
+/// after it.
+#[tokio::test]
+async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
+    for by_the_import in [true, false] {
+        let test = common::setup().await;
+        let admin = common::user(&test, "erased-admin").await;
+        let (org_id, workspace_id) =
+            common::organization(&test.scoped(Tenant::Unset), "Erased").await;
+        let org = test.for_org(&org_id).expect("org");
+        org.add_organization_member(&admin, OrgRole::Admin)
+            .await
+            .expect("join org");
+        let now = now_millis();
+        let (live, lapsed) = (new_id(), new_id());
+        let blob_id = stage(&org, &live, (250, 9), now + 1_000).await;
+        record_imported(&org, &workspace_id, &admin, (&live, &blob_id, 250))
+            .await
+            .expect("the live file is recorded");
+        assert_eq!(stage(&org, &lapsed, (250, 9), now).await, blob_id);
+        let asked = org.ask_org_deletion(&admin, "Erased", now, now).await;
+        assert!(
+            matches!(asked, Ok(OrgDeletionAsked::Scheduled(_))),
+            "{asked:?}"
+        );
+
+        let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+        sqlx::query("BEGIN")
+            .execute(&mut gate)
+            .await
+            .expect("begin");
+        sqlx::query("SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE")
+            .bind(&blob_id)
+            .execute(&mut gate)
+            .await
+            .expect("the blob is held");
+        let for_erasure = org.clone();
+        let erasure = tokio::spawn(async move {
+            for_erasure
+                .purge_organization(OrgPurger::Housekeeping, now)
+                .await
+        });
+        wait_for(&mut gate, 1, &erasure).await;
+        let for_release = org.clone();
+        let release = tokio::spawn(async move {
+            if by_the_import {
+                for_release
+                    .release_staged_blobs(&[lapsed])
+                    .await
+                    .map(|_| ())
+            } else {
+                let swept = for_release
+                    .system()
+                    .release_lapsed_staged_blobs(&org_id, now)
+                    .await;
+                swept.map(|_| ())
+            }
+        });
+        wait_for(&mut gate, 2, &release).await;
+        sqlx::query("ROLLBACK")
+            .execute(&mut gate)
+            .await
+            .expect("rollback");
+
+        let erased = erasure.await.expect("the erasure ends");
+        assert!(
+            matches!(erased, Ok(Some(_))),
+            "by the import: {by_the_import}: {erased:?}"
+        );
+        let released = release.await.expect("the release ends");
+        assert!(
+            released.is_ok(),
+            "by the import: {by_the_import}: {released:?}"
+        );
+        assert_eq!(listed(&test).await, Vec::<String>::new());
+        test.teardown().await;
+    }
+}
+
+/// Sweeps the lapsed listings of the organization `org_id` at `now`, and fails if the
+/// sweep waits for a row.
+async fn sweep(store: &Store, org_id: &str, now: i64) -> (usize, Vec<String>) {
+    let housekeeping = store.system();
+    let swept = housekeeping.release_lapsed_staged_blobs(org_id, now);
+    tokio::time::timeout(Duration::from_secs(10), swept)
+        .await
+        .expect("the sweep waits for no row")
+        .expect("the sweep ends")
+}
+
+/// The housekeeping's sweep of an organization's lapsed listings waits for no row
+/// another transaction holds: the listing whose blob is held stays listed while the
+/// others are given back, and none is while the organization's storage is held. The
+/// next sweep gives back what was held.
+#[tokio::test]
+async fn a_sweep_leaves_what_another_transaction_holds_and_gives_back_the_rest() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let (held, free) = (new_id(), new_id());
+    let held_blob = stage(&test, &held, (100, 3), now).await;
+    let free_blob = stage(&test, &free, (200, 4), now).await;
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let lock = async |gate: &mut PgConnection, statement: &str, key: &str| {
+        sqlx::query("BEGIN")
+            .execute(&mut *gate)
+            .await
+            .expect("begin");
+        sqlx::query(sqlx::AssertSqlSafe(statement.to_owned()))
+            .bind(key)
+            .execute(&mut *gate)
+            .await
+            .expect("the row is held");
+    };
+
+    lock(
+        &mut gate,
+        "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE",
+        &held_blob,
+    )
+    .await;
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&free_blob)]));
+    assert_eq!(listed(&test).await, std::slice::from_ref(&held));
+    assert_eq!(used_bytes(&test).await, 100);
+    sqlx::query("ROLLBACK")
+        .execute(&mut gate)
+        .await
+        .expect("rollback");
+
+    let storage = "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE";
+    lock(&mut gate, storage, &test.org_id).await;
+    assert_eq!(sweep(&test, &test.org_id, now).await, (0, Vec::new()));
+    assert_eq!(listed(&test).await, std::slice::from_ref(&held));
+    sqlx::query("ROLLBACK")
+        .execute(&mut gate)
+        .await
+        .expect("rollback");
+
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&held_blob)]));
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    assert_eq!(used_bytes(&test).await, 0);
+    test.teardown().await;
+}

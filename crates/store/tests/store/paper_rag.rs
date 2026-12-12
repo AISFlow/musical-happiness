@@ -736,7 +736,7 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     let seed_node = upload_dav_file(&test, &ws_root.id, "seed-blob.pdf", &alice, 99).await;
     let seed_blob = seed_node.blob_id.expect("blob id");
     seed_ten_thousand_papers(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         &org_id,
         &test.workspace_id,
         &ws_root.id,
@@ -745,7 +745,7 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     )
     .await;
 
-    let mut admin_conn = sqlx::PgConnection::connect(&test.owner_database_connection())
+    let mut admin_conn = sqlx::PgConnection::connect(&test.administrator_database_connection())
         .await
         .expect("superuser connect");
     let (fts_before, trgm_before, seq_before) = security::read_pg_scan_stats(&mut admin_conn).await;

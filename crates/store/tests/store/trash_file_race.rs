@@ -12,7 +12,7 @@ use crate::common;
 /// the purge after its statement's snapshot, while its row lock still lets a new
 /// image's FOR KEY SHARE through.
 async fn pause_marking(test: &common::TestStore) -> (PgConnection, i64) {
-    let mut gate = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let mut gate = common::connect_past_the_store(&test.administrator_database_connection()).await;
     let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
         .fetch_one(&mut gate)
         .await

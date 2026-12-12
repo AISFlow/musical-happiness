@@ -4,24 +4,24 @@
 //! statement that changes it, refuses one that is behind, and cannot turn the wall
 //! between organizations off.
 
-use fvoci_store::testing::{TableOwner, TestDatabase};
+use fvoci_store::testing::{Administrator, TestDatabase};
 use fvoci_store::{SYSTEM_ORG_ID, Store, StoreError};
 
 use crate::common;
 
-async fn owned_apart(owner: TableOwner) -> TestDatabase {
-    TestDatabase::create_owned_apart(owner).await
+async fn administered_apart(administrator: Administrator) -> TestDatabase {
+    TestDatabase::create_administered_apart(administrator).await
 }
 
 /// The owner migrates, and the server's role opens and uses the tables it brought.
-async fn a_role_that_does_not_own_the_tables_uses_them(owner: TableOwner) {
-    let database = owned_apart(owner).await;
-    let owner_store = Store::connect(database.owner_database_connection())
+async fn a_role_that_does_not_own_the_tables_uses_them(administrator: Administrator) {
+    let database = administered_apart(administrator).await;
+    let administrator_store = Store::connect(database.administrator_database_connection())
         .await
         .expect("the owner brings the schema up to date");
-    if owner == TableOwner::Role {
+    if administrator == Administrator::Role {
         assert_eq!(
-            owner_store
+            administrator_store
                 .role_past_the_wall()
                 .await
                 .expect("the role is read"),
@@ -32,26 +32,26 @@ async fn a_role_that_does_not_own_the_tables_uses_them(owner: TableOwner) {
     // The rows every database starts with went in past the wall the tables force on
     // their owner too.
     assert_eq!(
-        owner_store
+        administrator_store
             .system()
             .texts_unchecked("SELECT CAST(id AS TEXT) FROM organizations WHERE is_system")
             .await
             .expect("the organizations are read"),
         [SYSTEM_ORG_ID],
-        "{owner:?}: the system's organization is there"
+        "{administrator:?}: the system's organization is there"
     );
     // pgvector's `vector` is part of the schema on every major: an image without it
     // refuses the baseline (`test-services.sh stock-18`), never runs without it.
     assert_eq!(
-        owner_store
+        administrator_store
             .system()
             .texts_unchecked("SELECT extname::text FROM pg_extension WHERE extname = 'vector'")
             .await
             .expect("the extensions are read"),
         ["vector"],
-        "{owner:?}: the schema has the extension vector"
+        "{administrator:?}: the schema has the extension vector"
     );
-    owner_store.close().await;
+    administrator_store.close().await;
 
     let store = Store::connect(database.database_connection())
         .await
@@ -67,26 +67,27 @@ async fn a_role_that_does_not_own_the_tables_uses_them(owner: TableOwner) {
 
 #[tokio::test]
 async fn a_role_that_does_not_own_the_tables_uses_what_a_superuser_migrated() {
-    a_role_that_does_not_own_the_tables_uses_them(TableOwner::Superuser).await;
+    a_role_that_does_not_own_the_tables_uses_them(Administrator::Superuser).await;
 }
 
 #[tokio::test]
-async fn a_role_that_does_not_own_the_tables_uses_what_an_owner_held_by_the_wall_migrated() {
-    a_role_that_does_not_own_the_tables_uses_them(TableOwner::Role).await;
+async fn a_role_that_does_not_own_the_tables_uses_what_an_administrator_held_by_the_wall_migrated()
+{
+    a_role_that_does_not_own_the_tables_uses_them(Administrator::Role).await;
 }
 
 /// A record that is not this build's (a newer server's migration) is refused to a role
 /// that does not own the tables with the reason, not as a schema to bring up to date.
 #[tokio::test]
 async fn a_role_that_does_not_own_the_tables_is_told_why_a_record_is_not_this_builds() {
-    let database = owned_apart(TableOwner::Superuser).await;
-    Store::connect(database.owner_database_connection())
+    let database = administered_apart(Administrator::Superuser).await;
+    Store::connect(database.administrator_database_connection())
         .await
         .expect("the owner brings the schema up to date")
         .close()
         .await;
     common::execute_raw(
-        database.owner_database_connection(),
+        database.administrator_database_connection(),
         "INSERT INTO _sqlx_migrations (version, description, success, checksum, \
          execution_time) VALUES (999999, 'newer', true, '\\x00', 0)",
     )
@@ -106,7 +107,7 @@ async fn a_role_that_does_not_own_the_tables_is_told_why_a_record_is_not_this_bu
 /// way: the owner makes them.
 #[tokio::test]
 async fn a_role_that_may_not_make_tables_refuses_an_empty_schema() {
-    let database = owned_apart(TableOwner::Superuser).await;
+    let database = administered_apart(Administrator::Superuser).await;
     let refused = Store::connect(database.database_connection())
         .await
         .expect_err("nothing is made as the server's role");
@@ -121,14 +122,14 @@ async fn a_role_that_may_not_make_tables_refuses_an_empty_schema() {
 /// default privileges were set, is named at the start rather than failing requests.
 #[tokio::test]
 async fn a_role_that_was_not_granted_a_table_is_told_which() {
-    let database = owned_apart(TableOwner::Superuser).await;
-    Store::connect(database.owner_database_connection())
+    let database = administered_apart(Administrator::Superuser).await;
+    Store::connect(database.administrator_database_connection())
         .await
         .expect("the owner brings the schema up to date")
         .close()
         .await;
     common::execute_raw(
-        database.owner_database_connection(),
+        database.administrator_database_connection(),
         "DO $$ DECLARE grantee text; BEGIN \
            FOR grantee IN SELECT DISTINCT g.grantee FROM information_schema.role_table_grants g \
              WHERE g.table_schema = current_schema() AND g.table_name = 'blocks' \
@@ -149,11 +150,11 @@ async fn a_role_that_was_not_granted_a_table_is_told_which() {
 /// that is broken into cannot let one organization read another's rows.
 #[tokio::test]
 async fn a_role_that_does_not_own_the_tables_cannot_turn_the_wall_off() {
-    let database = owned_apart(TableOwner::Superuser).await;
-    let owner_store = Store::connect(database.owner_database_connection())
+    let database = administered_apart(Administrator::Superuser).await;
+    let administrator_store = Store::connect(database.administrator_database_connection())
         .await
         .expect("the owner brings the schema up to date");
-    owner_store.close().await;
+    administrator_store.close().await;
 
     for statement in [
         "ALTER TABLE blocks NO FORCE ROW LEVEL SECURITY",
@@ -180,12 +181,15 @@ async fn a_role_that_does_not_own_the_tables_cannot_turn_the_wall_off() {
 /// under which the functions' indexes go unused: the store tells it, and the server warns.
 #[tokio::test]
 async fn the_owner_of_the_search_functions_is_told_when_the_policies_hold_it() {
-    for (owner, held) in [(TableOwner::Superuser, false), (TableOwner::Role, true)] {
-        let database = owned_apart(owner).await;
-        let owner_store = Store::connect(database.owner_database_connection())
+    for (administrator, held) in [
+        (Administrator::Superuser, false),
+        (Administrator::Role, true),
+    ] {
+        let database = administered_apart(administrator).await;
+        let administrator_store = Store::connect(database.administrator_database_connection())
             .await
             .expect("the owner brings the schema up to date");
-        owner_store.close().await;
+        administrator_store.close().await;
         let store = Store::connect(database.database_connection())
             .await
             .expect("the server's role opens the schema");
@@ -193,7 +197,7 @@ async fn the_owner_of_the_search_functions_is_told_when_the_policies_hold_it() {
             .paper_search_owner_under_the_wall()
             .await
             .expect("the owner is read");
-        assert_eq!(told.is_some(), held, "{owner:?}: told {told:?}");
+        assert_eq!(told.is_some(), held, "{administrator:?}: told {told:?}");
         store.close().await;
         database.remove().await;
     }

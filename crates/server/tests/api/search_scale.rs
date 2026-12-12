@@ -234,7 +234,7 @@ async fn seed(th: &crate::common::TestServer) -> (String, String) {
     .await;
     seed_papers(th, &org, &me).await;
     // As the owner: the server's role owns no table, and its ANALYZE skips them all.
-    th.execute_as_owner("ANALYZE").await;
+    th.execute_as_administrator("ANALYZE").await;
     (org, boards)
 }
 
@@ -253,12 +253,12 @@ async fn seed_papers(th: &crate::common::TestServer, org: &str, me: &str) {
         .id;
     let blob = fvoci_model::new_id();
     let bodies = bodies();
-    th.execute_as_owner(&format!(
+    th.execute_as_administrator(&format!(
         "INSERT INTO blobs (org_id, blob_id, sha256, size, created_at) \
          VALUES ('{org}', '{blob}', sha256('fvoci-scale'::bytea), 1024, now())"
     ))
     .await;
-    th.execute_as_owner(&format!(
+    th.execute_as_administrator(&format!(
         "INSERT INTO dav_nodes (id, org_id, root_kind, owner_id, workspace_id, parent_id, name, \
                                 kind, blob_id, size, etag, content_type, is_metadata_hidden, \
                                 created_by, created_at, updated_at) \
@@ -268,7 +268,7 @@ async fn seed_papers(th: &crate::common::TestServer, org: &str, me: &str) {
          FROM generate_series(1, 10000) AS g"
     ))
     .await;
-    th.execute_as_owner(&format!(
+    th.execute_as_administrator(&format!(
         "WITH t (n, body, v) AS (VALUES {bodies}) \
          INSERT INTO library_pages (org_id, dav_node_id, page_number, content_text, \
                                     search_vector, analyzer_version, source_etag, updated_at) \
@@ -325,7 +325,7 @@ async fn explain(th: &crate::common::TestServer, org: &str, boards: &str) {
         for helper in helpers {
             // The plan inside the helper, called by the server's role: to the log of
             // PostgreSQL (`auto_explain`, nested statements), read from there.
-            th.execute_as_owner(&format!(
+            th.execute_as_administrator(&format!(
                 "DO $$ BEGIN EXECUTE 'LOAD ''auto_explain'''; \
                  PERFORM set_config('auto_explain.log_min_duration', '0', true); \
                  PERFORM set_config('auto_explain.log_nested_statements', 'on', true); \

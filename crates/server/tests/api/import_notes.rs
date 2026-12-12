@@ -1,10 +1,13 @@
 //! Imports of long-kept notes and outliners (Evernote `.enex`, Google Keep, Bear, Apple
 //! Notes, Logseq, Roam) into one wiki each: their pages, files, links, tags and dates,
-//! and the `.enex` that declares entities refused with nothing stored.
+//! and the `.enex` that declares entities refused with nothing stored; an import longer
+//! than the time its files are listed for keeps them listed.
 
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -16,6 +19,7 @@ use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::loose_objects::remove_doomed;
 
 /// The bytes of a PNG and a PDF the imports carry.
 const PNG: &[u8] =
@@ -683,5 +687,118 @@ async fn roam_json_imports_pages_block_refs_and_daily_notes() {
     let topic_body = body(&ts, &wiki, &topic.id).await;
     assert_eq!(nodes(&topic_body, "heading").len(), 1, "{topic_body}");
     assert_eq!(nodes(&topic_body, "taskItem").len(), 1, "{topic_body}");
+    ts.teardown().await;
+}
+
+const HOUR: i64 = 60 * 60 * 1000;
+
+/// Holds each statement of the import's that a gate names, until the test takes the gate
+/// away: the reservation of its second file's room, before the file streams (one is
+/// listed already), and the first insert of its transaction.
+async fn gate_the_import(ts: &TestServer) {
+    for statement in [
+        "CREATE TABLE import_gates (gate text PRIMARY KEY)",
+        "INSERT INTO import_gates VALUES ('second file'), ('transaction')",
+        "CREATE FUNCTION import_gate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ \
+         BEGIN \
+           IF TG_ARGV[0] = 'transaction' OR EXISTS (SELECT 1 FROM staged_blob_refs) THEN \
+             WHILE EXISTS (SELECT 1 FROM import_gates WHERE gate = TG_ARGV[0]) LOOP \
+               PERFORM pg_sleep(0.01); \
+             END LOOP; \
+           END IF; \
+           RETURN NEW; \
+         END $$",
+        "CREATE TRIGGER second_file_gate BEFORE INSERT ON storage_reservations \
+         FOR EACH ROW EXECUTE FUNCTION import_gate('second file')",
+        "CREATE TRIGGER transaction_gate BEFORE INSERT ON containers \
+         FOR EACH ROW EXECUTE FUNCTION import_gate('transaction')",
+    ] {
+        ts.execute_as_administrator(statement).await;
+    }
+}
+
+/// Waits until the import stands at the gate before its statement `insert`, and lets it
+/// through once `then` is done.
+async fn at_the_gate(ts: &TestServer, gate: &str, insert: &str, then: impl Future<Output = ()>) {
+    let waiting = format!(
+        "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event = 'PgSleep' AND query LIKE '{insert}%'"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while ts
+            .app
+            .store()
+            .system()
+            .texts_unchecked(&waiting)
+            .await
+            .expect("read")
+            != ["1"]
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the import comes to the gate {gate}"));
+    then.await;
+    ts.execute_as_administrator(&format!("DELETE FROM import_gates WHERE gate = '{gate}'"))
+        .await;
+}
+
+async fn listings(ts: &TestServer) -> Vec<String> {
+    ts.app
+        .store()
+        .system()
+        .texts_unchecked("SELECT count(*)::text FROM staged_blob_refs")
+        .await
+        .expect("the listings are counted")
+}
+
+/// An import that goes on past the time its first file was listed for keeps its files
+/// listed: three hours pass before its second file, two more before its transaction,
+/// and the housekeeping then, past the first file's time, gives none of them back. The
+/// import records both.
+#[tokio::test]
+async fn an_import_longer_than_a_listings_time_keeps_its_files_listed() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let start = ts.app.store().now_millis();
+    let now = Arc::new(AtomicI64::new(start));
+    let read = Arc::clone(&now);
+    ts.app
+        .store()
+        .clock()
+        .set_source(move || read.load(Ordering::SeqCst));
+    let dir = TestDir::new();
+    let path = dir.write(
+        "Recipes.enex",
+        enex(&enex_note_with_files(), ENEX_DOCTYPE).as_bytes(),
+    );
+    let notes = NoteImport {
+        grouping: NoteGrouping::None,
+        file_name: Some("Recipes.enex".to_owned()),
+        ..NoteImport::default()
+    };
+    gate_the_import(&ts).await;
+
+    let later = async {
+        at_the_gate(
+            &ts,
+            "second file",
+            "INSERT INTO storage_reservations",
+            async {
+                now.store(start + 3 * HOUR, Ordering::SeqCst);
+            },
+        )
+        .await;
+        at_the_gate(&ts, "transaction", "INSERT INTO containers", async {
+            now.store(start + 5 * HOUR, Ordering::SeqCst);
+            remove_doomed(&ts, start + 5 * HOUR).await;
+            assert_eq!(listings(&ts).await, ["2"], "both files are listed still");
+        })
+        .await;
+    };
+    let (summary, ()) = tokio::join!(import(&ts, &path, ImportFormat::Evernote, &notes), later);
+    let summary = summary.expect("the import records its files");
+    assert_eq!(summary.imported.files, 2, "{summary:?}");
+    assert_eq!(listings(&ts).await, ["0"]);
     ts.teardown().await;
 }

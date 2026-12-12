@@ -42,7 +42,7 @@ async fn a_hidden_cards_body_does_not_make_its_refusal_distinguishable_from_a_mi
     let mut outside = Peer::connect(&th.client2, 301).await;
     let mut member = Peer::connect(&th.client, 302).await;
     let rename = async |from: &str, to: &str| {
-        th.execute_as_owner(&format!("ALTER TABLE blocks RENAME COLUMN {from} TO {to}"))
+        th.execute_as_administrator(&format!("ALTER TABLE blocks RENAME COLUMN {from} TO {to}"))
             .await;
     };
     rename("body", "body_not_read").await;

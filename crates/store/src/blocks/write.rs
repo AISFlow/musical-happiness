@@ -218,6 +218,13 @@ pub(crate) async fn store_blocks(
         blocks.iter().map(|block| block.container_id.as_str()),
     )
     .await?;
+    // Whether or not a body of theirs embeds one: the cards their two-way links write,
+    // of the workspaces of their boards, may.
+    let boards: Vec<&str> = blocks
+        .iter()
+        .map(|block| block.container_id.as_str())
+        .collect();
+    crate::synced_blocks::expect_turns_of_boards(scope, &boards).await?;
     let now = scope.now_millis();
     let mut named = Vec::new();
     let mut rooms = CardRooms::default();

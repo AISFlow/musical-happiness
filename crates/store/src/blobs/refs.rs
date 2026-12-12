@@ -22,6 +22,30 @@ pub(crate) async fn lock_blobs_in_tx(
     scope: &mut Scope<'_>,
     blob_ids: &[&str],
 ) -> Result<Vec<(String, String, i64, i64)>, StoreError> {
+    lock_rows(scope, blob_ids, Held::WaitedFor).await
+}
+
+/// Locks the rows of the blobs of `blob_ids` that no other transaction holds, as
+/// [`lock_blobs_in_tx`] locks them all, and returns them as it does: it waits for none.
+pub(crate) async fn lock_free_blobs_in_tx(
+    scope: &mut Scope<'_>,
+    blob_ids: &[&str],
+) -> Result<Vec<(String, String, i64, i64)>, StoreError> {
+    lock_rows(scope, blob_ids, Held::Skipped).await
+}
+
+/// What [`lock_rows`] does with a row another transaction holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    WaitedFor,
+    Skipped,
+}
+
+async fn lock_rows(
+    scope: &mut Scope<'_>,
+    blob_ids: &[&str],
+    held: Held,
+) -> Result<Vec<(String, String, i64, i64)>, StoreError> {
     let unique: Vec<&str> = blob_ids
         .iter()
         .copied()
@@ -32,9 +56,15 @@ pub(crate) async fn lock_blobs_in_tx(
     for batch in unique.chunks(LOCK_BATCH) {
         let mut lock =
             scope.sql("SELECT blob_id, org_id, ref_count, size FROM blobs WHERE blob_id IN (");
+        let clause = match held {
+            Held::Skipped => scope.skipping_held(RowLock::Update),
+            Held::WaitedFor => {
+                scope.rows_lock(LockRank::Blob, batch.iter().copied(), RowLock::Update)
+            }
+        };
         lock.bind_list(batch.iter().map(|id| Id(id)))
             .push(") ORDER BY blob_id")
-            .push_lock(scope.rows_lock(LockRank::Blob, batch.iter().copied(), RowLock::Update));
+            .push_lock(clause);
         for row in scope.fetch_all(lock).await? {
             locked.push((row.id(0)?, row.id(1)?, row.int(2)?, row.int(3)?));
         }
