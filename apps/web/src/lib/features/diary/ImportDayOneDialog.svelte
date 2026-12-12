@@ -1,6 +1,9 @@
 <!--
   Personal-space Day One (.zip) diary importer dialog, opened from the quiet
   overflow menu item on `DiaryPage`. Loaded on first open via `LazyDialog`.
+  Cancel gives the import up while its file goes up; once the server holds it, the
+  same button closes the dialog, which says the import goes on, and the import's card
+  (shell/TransferCard) tells what came in. Its answer lost, it may still be going on.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -26,6 +29,15 @@
   let submitting = $state(false);
   let errorText = $derived<string | undefined>(session ? undefined : undefined);
   let summary = $derived<ImportSummary | undefined>(session ? undefined : undefined);
+  /** The import's transfer in the shell's stack (`Transfers.run`), once it began. */
+  let transferId = $derived<number | undefined>(session ? undefined : undefined);
+  const transfer = $derived(
+    transferId === undefined
+      ? undefined
+      : diary.workspace.transfers.list.find((one) => one.id === transferId),
+  );
+  /** The server holds it: closing the dialog leaves it going on. */
+  const held = $derived(transfer?.finishing === true);
   /** Gives up the import under way: the reader closed the dialog while it was sent or waited. */
   let cancel: AbortController | undefined;
 
@@ -52,6 +64,17 @@
     return m.app_problem_import();
   }
 
+  /** What came in, for the import's card to keep when the dialog was closed before it ended. */
+  function told({ imported, skipped, warnings }: ImportSummary): string {
+    return [
+      m.diary_import_dayone_done({ entries: imported.entries ?? 0, files: imported.files }),
+      skipped.length > 0 ? m.shell_import_skipped_summary({ count: skipped.length }) : '',
+      warnings.length > 0 ? m.shell_import_warnings_summary({ count: warnings.length }) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const chosen = file;
@@ -65,10 +88,21 @@
       await target.settleBodies();
       const reported = Math.max(0, ...target.workspace.problems.map((problem) => problem.id));
       const result = await whileHere(target.workspace, () =>
-        target.workspace.importDiaryDayOne(target.diaryId, chosen, stop.signal),
+        target.workspace.importDiaryDayOne(target.diaryId, chosen, {
+          signal: stop.signal,
+          begun: (id) => {
+            transferId = id;
+          },
+          told,
+        }),
       );
       if (stop.signal.aborted) {
-        // Given up, it says nothing; it may have gone in all the same as it was given up.
+        // Given up, or left to its card: it may have gone in all the same.
+        await target.reload();
+        return;
+      }
+      if (transfer?.unanswered) {
+        errorText = m.import_problem_unanswered();
         await target.reload();
         return;
       }
@@ -201,9 +235,16 @@
           </p>
         {/if}
 
+        {#if held}
+          <p class="text-sm text-muted-foreground" data-testid="import-dayone-finishing">
+            {m.diary_import_dayone_finishing()}
+          </p>
+        {/if}
+
         <Dialog.Footer>
+          <!-- One button whose words change: the focus on it stays as the server takes the import. -->
           <Button type="button" variant="outline" class="roomy:min-h-touch" onclick={close}>
-            {m.shared_cancel()}
+            {held ? m.ui_close() : m.shared_cancel()}
           </Button>
           <Button
             type="submit"

@@ -2,13 +2,15 @@
  * An import's card (TransferCard.svelte) before and after the server holds it:
  * Stop while its bytes go up; once the import is asked for, no Stop, the words
  * that the server is finishing it, and the focus kept on the card; then how it
- * ended, as the server answered.
+ * ended, as the server answered, or that it may still be going on when its answer
+ * was lost.
  */
 import { cleanup, render, screen, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import Transfers from '$lib/features/shell/Transfers.svelte';
+import { BackendError } from '$lib/state/backend.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 import { Transfers as TransferList, type TransferOptions } from '$lib/state/transfers.svelte.ts';
 
@@ -25,10 +27,12 @@ function importing() {
   render(Transfers, { workspace });
   let options: TransferOptions | undefined;
   let finish: (value: string) => void = () => undefined;
+  let fail: (error: unknown) => void = () => undefined;
   const done = transfers.run('import', 'key', 'boards.fvoci', (given) => {
     options = given;
-    return new Promise<string>((resolve) => {
+    return new Promise<string>((resolve, reject) => {
       finish = resolve;
+      fail = reject;
     });
   });
   flushSync();
@@ -43,7 +47,10 @@ function importing() {
   const answer = (value: string): void => {
     finish(value);
   };
-  return { transfers, done, held, card, finish: answer };
+  const refuse = (error: unknown): void => {
+    fail(error);
+  };
+  return { transfers, done, held, card, finish: answer, refuse };
 }
 
 describe('an import’s card', () => {
@@ -127,5 +134,21 @@ describe('an import’s card', () => {
     expect(card()).not.toHaveAttribute('data-finishing');
     expect(card().textContent).toContain('boards.fvoci is imported.');
     expect(within(card()).getByRole('button', { name: 'Dismiss boards.fvoci' })).toBeTruthy();
+  });
+
+  it('says the server may still be importing it when its answer was lost, until dismissed', async () => {
+    const { card, held, refuse, done } = importing();
+    held(true);
+    refuse(new BackendError(0, { detail: 'no answer' }));
+    await done;
+    await tick();
+    expect(card()).toHaveAttribute('data-unanswered');
+    expect(card()).not.toHaveAttribute('data-finishing');
+    expect(card().textContent).toContain('The server may still be importing boards.fvoci.');
+    expect(card().textContent).toContain('Look at what came in before you import it again.');
+    expect(card().querySelector('progress')).toBeNull();
+    within(card()).getByRole('button', { name: 'Dismiss boards.fvoci' }).click();
+    await tick();
+    expect(screen.queryByTestId('transfers')).toBeNull();
   });
 });

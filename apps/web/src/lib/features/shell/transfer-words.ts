@@ -30,6 +30,7 @@ export function transferLabel(transfer: Transfer): string {
       ? m.shell_transfer_done_export({ name })
       : m.shell_transfer_done_import({ name });
   }
+  if (transfer.unanswered) return m.shell_transfer_unanswered({ name });
   if (transfer.finishing) return m.shell_transfer_finishing({ name });
   if (transfer.kind === 'upload') return m.shell_transfer_upload({ name });
   return transfer.kind === 'export'
@@ -60,9 +61,16 @@ export function failureText(transfer: Transfer): string {
     : m.shell_upload_failure_too_large_unknown();
 }
 
+/** What else its card says: what to do of one whose answer was lost, or what it did. */
+export function noteText(transfer: Transfer): string {
+  return transfer.unanswered ? m.shell_transfer_unanswered_note() : (transfer.note ?? '');
+}
+
 /** What a screen reader is told of a start, an end or a failure. */
 export function transferSaying(transfer: Transfer): string {
-  return [transferLabel(transfer), failureText(transfer)].filter(Boolean).join(' ');
+  return [transferLabel(transfer), failureText(transfer), noteText(transfer)]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /** How much has gone, of how much, while under way; empty before anything has. */
@@ -76,8 +84,9 @@ export function progressText(transfer: Transfer): string {
     : humanFileSize(transfer.done);
 }
 
-/** Under way: neither finished nor failed. */
-export const underWay = (transfer: Transfer): boolean => !transfer.finished && !transfer.failure;
+/** Under way: neither finished nor failed, nor its answer lost. */
+export const underWay = (transfer: Transfer): boolean =>
+  !transfer.finished && !transfer.failure && !transfer.unanswered;
 
 /** Under way and not yet held by the server: Stop gives it up. */
 export const stoppable = (transfer: Transfer): boolean => underWay(transfer) && !transfer.finishing;

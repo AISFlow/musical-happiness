@@ -35,7 +35,7 @@ import { KeptSaves } from './kept-saves.svelte.ts';
 import { readerOf } from './memberships.svelte.ts';
 import { hiddenContainersOf, sidebarOf, type SidebarCategory } from './order.ts';
 import { SidebarWrites } from './sidebar-writes.ts';
-import { Transfers } from './transfers.svelte.ts';
+import { Transfers, type RunWatch } from './transfers.svelte.ts';
 import { UserNames, type Learning } from './user-names.ts';
 import type { WikiStore } from './wiki.svelte.ts';
 import type { CacheLimits } from './workspace-caches.ts';
@@ -337,6 +337,7 @@ export class Workspace {
     file: File,
     format: ImportFormat = 'fvoci',
     into: { boardId?: string; grouping?: NoteGrouping } = {},
+    watch: RunWatch<ImportSummary> = {},
   ): Promise<ImportSummary | undefined> {
     return importWorkspaceArchive(
       this.transfers,
@@ -347,13 +348,14 @@ export class Workspace {
       file,
       format,
       into,
+      watch,
     );
   }
-  /** Imports a Day One export into a diary as a transfer; `signal` gives it up. */
+  /** Imports a Day One export into a diary as a transfer, followed as `watch` says. */
   importDiaryDayOne(
     diaryId: string,
     file: File,
-    signal?: AbortSignal,
+    watch: RunWatch<ImportSummary> = {},
   ): Promise<ImportSummary | undefined> {
     const workspace = this.info;
     if (!workspace || !this.backend.importDiaryDayOne) return Promise.resolve(undefined);
@@ -365,7 +367,7 @@ export class Workspace {
         if (!this.backend.importDiaryDayOne) throw new Error('missing diary importer');
         return this.backend.importDiaryDayOne(workspace.id, diaryId, file, options);
       },
-      signal,
+      watch,
     );
   }
   deleteContainer(containerId: string): Promise<void> {

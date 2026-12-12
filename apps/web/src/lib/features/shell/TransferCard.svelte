@@ -6,6 +6,8 @@
   One the server holds (`finishing`, an import asked for) has no button: the
   server goes on whatever the page does, so the card says so and waits for how
   it ends. The focus that was on its button, or in the question, stays on the card.
+  One whose answer was lost (`unanswered`) says the server may still be at it, until
+  dismissed.
 -->
 <script lang="ts">
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -21,6 +23,7 @@
   import TransferAsk from './TransferAsk.svelte';
   import {
     failureText,
+    noteText,
     progressText,
     stoppable,
     transferLabel,
@@ -46,6 +49,7 @@
   const name = $derived(transfer.name || m['Sidebar.untitled-board']());
   const label = $derived(transferLabel(transfer));
   const why = $derived(failureText(transfer));
+  const note = $derived(noteText(transfer));
   const progress = $derived(progressText(transfer));
 
   let item = $state<HTMLLIElement>();
@@ -82,12 +86,15 @@
   data-id={transfer.id}
   data-finished={transfer.finished ? '' : undefined}
   data-finishing={transfer.finishing ? '' : undefined}
+  data-unanswered={transfer.unanswered ? '' : undefined}
   data-failed={transfer.failure}
   data-name={transfer.name}
 >
   <div class="flex items-start gap-2">
     {#if transfer.failure}
       <CircleAlertIcon class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+    {:else if transfer.unanswered}
+      <CircleAlertIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     {:else if transfer.finished}
       <CircleCheckIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     {/if}
@@ -107,6 +114,9 @@
   </div>
   {#if why}
     <p class="text-xs text-destructive">{why}</p>
+  {/if}
+  {#if note}
+    <p class="text-xs text-muted-foreground">{note}</p>
   {/if}
   {#if transfer.retry}
     <div>

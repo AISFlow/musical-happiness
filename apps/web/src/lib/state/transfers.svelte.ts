@@ -13,7 +13,8 @@
  * dismissed while under way is given up and told nothing, unless what it did
  * by then could not be taken back (`UploadKept`): it comes back to say so. An
  * import the server holds (`finishing`) is not given up: nothing stops it there,
- * so it stays until the server answers how it ended.
+ * so it stays until the server answers how it ended; with that answer lost, it
+ * stays (`unanswered`), and the same is not imported again until it is dismissed.
  * Each belongs to the workspace it was started in and is shown only there; it
  * goes on meanwhile.
  *
@@ -72,6 +73,10 @@ export interface Transfer {
    * it, so it is not given up, and goes on until the server answers.
    */
   readonly finishing?: boolean;
+  /** Its answer was lost once the server held it: it may still be going on there. */
+  readonly unanswered?: boolean;
+  /** What it did, kept for the reader who left what started it (`RunWatch.told`). */
+  readonly note?: string;
 }
 
 /** One start, end or failure, as it was when it was said; `key` tells each from the others. */
@@ -99,6 +104,27 @@ export interface TransferOptions {
   onHeld: (held: boolean) => void;
   signal: AbortSignal;
 }
+
+/** What the one who starts an export or import follows it by (`Transfers.run`). */
+export interface RunWatch<T> {
+  /**
+   * Gives it up as the shell's Stop does (a dialog the reader closed). Once the server
+   * holds it, the reader left it to its card: it goes on, and is not given up after.
+   */
+  readonly signal?: AbortSignal;
+  /** Told its id as it begins: its transfer in `list`. */
+  readonly begun?: (id: number) => void;
+  /** What it did, in words, for its card to keep when the reader left it so. */
+  readonly told?: (result: T) => string;
+}
+
+/**
+ * Whether an import the server held ended with its answer lost: none came (the
+ * connection), or a gateway's in its place (no problem of the server's own).
+ */
+const unanswered = (error: unknown): boolean =>
+  isBackendError(error) &&
+  (error.status === 0 || (error.status >= 500 && error.type === 'about:blank'));
 
 /** A file to upload (`Transfers.upload`). */
 export interface UploadRequest<T> {
@@ -208,36 +234,42 @@ export class Transfers {
   /**
    * Runs an export or an import that the reader can watch. A failed one is
    * told as a problem, and goes; one given up is told nothing. The same thing
-   * (`key`) is not moved twice at once: asked again meanwhile, nothing more is done.
-   * `signal` gives it up as the shell's own stop does (a dialog the reader closed):
-   * given while the server holds it, once the server gives it back, if it does.
+   * (`key`) is not moved twice at once: asked again meanwhile, nothing more is done,
+   * nor while the card of one whose answer was lost stays.
    */
   async run<T>(
     kind: 'export' | 'import',
     key: string,
     name: string,
     run: (options: TransferOptions) => Promise<T>,
-    signal?: AbortSignal,
+    { signal, begun, told }: RunWatch<T> = {},
   ): Promise<T | undefined> {
     if (signal?.aborted || [...this.#keys.values()].includes(key)) return undefined;
     const id = this.#begin({ kind, name, total: 0 });
     this.#keys.set(id, key);
+    begun?.(id);
+    let left = false;
     const giveUp = () => {
-      this.dismiss(id);
+      if (this.list.some((one) => one.id === id && one.finishing)) left = true;
+      else this.dismiss(id);
     };
     signal?.addEventListener('abort', giveUp, { once: true });
-    const released = (): void => {
-      if (signal?.aborted) giveUp();
-    };
     try {
-      const failed = (error: unknown): void => {
-        this.#remove(id);
-        this.#shell.report(kind, error);
-      };
-      return await this.#send(id, run, failed, released);
+      return await this.#send(id, run, {
+        failed: (error) => {
+          if (this.list.some((one) => one.id === id && one.finishing) && unanswered(error)) {
+            this.#change(id, { finishing: undefined, unanswered: true });
+            this.#say(id);
+            return;
+          }
+          this.#remove(id);
+          this.#shell.report(kind, error);
+        },
+        told: (result) => (left ? told?.(result) : undefined),
+      });
     } finally {
       signal?.removeEventListener('abort', giveUp);
-      this.#keys.delete(id);
+      if (!this.list.some((one) => one.id === id && one.unanswered)) this.#keys.delete(id);
     }
   }
 
@@ -279,6 +311,7 @@ export class Transfers {
   }
 
   #remove(id: number): void {
+    if (this.list.some((one) => one.id === id && one.unanswered)) this.#keys.delete(id);
     this.#running.get(id)?.stop.abort();
     clearTimeout(this.#going.get(id));
     this.#going.delete(id);
@@ -297,6 +330,7 @@ export class Transfers {
       if (one.workspaceId === workspaceId) {
         clearTimeout(this.#going.get(one.id));
         this.#going.delete(one.id);
+        if (one.unanswered) this.#keys.delete(one.id);
       }
     }
     this.list = this.list.filter((one) => one.workspaceId !== workspaceId);
@@ -344,9 +378,9 @@ export class Transfers {
     };
   }
 
-  /** The stack was let go of: the finished stay their whole moment from now. */
+  /** The stack was let go of: the finished stay their whole moment from now, but what keeps a note. */
   restart(): void {
-    for (const one of this.list) if (one.finished) this.#goLater(one.id);
+    for (const one of this.list) if (one.finished && !one.note) this.#goLater(one.id);
   }
 
   #begin(fields: Omit<Transfer, 'id' | 'done' | 'finished' | 'workspaceId'>): number {
@@ -359,7 +393,7 @@ export class Transfers {
   }
 
   async #sendFile<T>(id: number, request: UploadRequest<T>): Promise<T | undefined> {
-    return this.#send(id, request.send, (error) => {
+    const failed = (error: unknown): void => {
       // A session that ended, or a workspace that closed, is told by the shell itself.
       this.#shell.ends(error);
       if (error !== undefined && !isBackendError(error)) console.error(error);
@@ -372,18 +406,22 @@ export class Transfers {
       const passing = request.retryable && PASSING.includes(why.failure);
       this.#change(id, { ...why, retry: passing ? again : undefined });
       this.#say(id);
-    });
+    };
+    return this.#send(id, request.send, { failed });
   }
 
   /**
    * Runs one transfer: its progress, its end; `failed` is told how it failed, unless
-   * given up, and `released` when the server gave back what it held.
+   * given up, and `told` gives the words its card keeps of what it did, if any: it
+   * stays then until dismissed.
    */
   async #send<T>(
     id: number,
     run: (options: TransferOptions) => Promise<T>,
-    failed: (error: unknown) => void,
-    released?: () => void,
+    {
+      failed,
+      told,
+    }: { failed: (error: unknown) => void; told?: (result: T) => string | undefined },
   ): Promise<T | undefined> {
     const stop = new AbortController();
     const begun = this.list.find((one) => one.id === id);
@@ -397,14 +435,14 @@ export class Transfers {
           if (stop.signal.aborted) return;
           this.#change(id, { finishing: held || undefined });
           if (held) this.#say(id);
-          else released?.();
         },
         signal: stop.signal,
       });
       if (stop.signal.aborted || this.#purged.has(id)) return undefined;
-      this.#change(id, { finished: true, finishing: undefined });
+      const note = told?.(result);
+      this.#change(id, { finished: true, finishing: undefined, note });
       this.#say(id);
-      this.#goLater(id);
+      if (note === undefined) this.#goLater(id);
       return result;
     } catch (error) {
       if (this.#purged.has(id)) return undefined;
