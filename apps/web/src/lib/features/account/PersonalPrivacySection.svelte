@@ -4,10 +4,12 @@
   - tells where the account's personal data came from and how to have its
     processing stopped (PIPA Articles 20 and 37);
   - warns clearly when PIPA Article 37 processing suspension is active;
-  - downloads the PIPA Article 35 personal data JSON package safely as
-    `fvoci-personal-data-YYYY-MM-DD.json`;
-  - downloads the portable ZIP archive, and where it holds too much to be written
-    whole, offers it one space at a time instead of again.
+  - downloads the PIPA Article 35 portable ZIP archive the server writes (the
+    profile's JSON is in it), and where it holds too much to be written whole,
+    offers it one space at a time instead of again; where an account without a
+    password signed in through its provider too long ago, offers that again
+    through each organization that signs in through one, for the reader to choose
+    the one their account is connected to.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -20,7 +22,7 @@
     isBackendError,
     isPasswordConfirmationRequired,
     type CollectionNotice,
-    type PersonalDataPackage,
+    type SignInOrganization,
     type User,
   } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -39,13 +41,21 @@
     me: User;
     locale: string;
     timeZone: string;
-    exportPersonalData: () => Promise<PersonalDataPackage>;
     /** Streams the caller's PIPA Article 35 portable ZIP archive, or its part of one space. */
     exportPersonalArchive?: ((workspaceId?: string) => Promise<Blob>) | undefined;
     /** The spaces the archive can be downloaded one at a time by. */
     archiveSpaces?: readonly ArchiveSpace[];
     /** Confirms the account password for step-up protected ZIP export. */
     confirmPassword?: ((password: string) => Promise<void>) | undefined;
+    /**
+     * The reader's organizations that sign in through a provider, for an account
+     * without a password to sign in again through, which the archive takes within
+     * five minutes (403 `sign_in_again`). The account may be connected to the
+     * provider of one of them only: the reader chooses.
+     */
+    signInOrganizations?: (() => Promise<readonly SignInOrganization[]>) | undefined;
+    /** Sends the browser to the provider of the organization `orgId` to sign in again. */
+    onSignInAgain?: ((orgId: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
     readCollectionNotice: () => Promise<CollectionNotice>;
     /** The section was asked for by name (the yearly notice's link): it comes into view. */
@@ -56,10 +66,11 @@
     me,
     locale,
     timeZone,
-    exportPersonalData,
     exportPersonalArchive,
     archiveSpaces = [],
     confirmPassword,
+    signInOrganizations,
+    onSignInAgain,
     readCollectionNotice,
     reveal = false,
   }: Props = $props();
@@ -70,15 +81,18 @@
   }
 
   const uid = $props.id();
-  let working = $state(false);
   let archiveWorking = $state(false);
-  let exported = $state(false);
   let archiveDone = $state('');
   /** The whole archive held too much to be written: it is offered a space at a time. */
   let archiveTooLong = $state(false);
   /** The space whose part the password is confirmed for; none for the whole archive. */
   let askedSpace: ArchiveSpace | undefined;
   let needStepUp = $state(false);
+  /**
+   * The account signed in through its provider too long ago for the archive: the
+   * organizations it may sign in again through, read when that was answered.
+   */
+  let signInChoices = $state<Promise<readonly SignInOrganization[]>>();
   let stepUpPassword = $state('');
   let problem = $state('');
 
@@ -91,32 +105,13 @@
     return whenFormatter.format(ms);
   }
 
-  async function downloadPersonalData(): Promise<void> {
-    if (working) return;
-    working = true;
-    exported = false;
-    problem = '';
-    try {
-      const pkg = await exportPersonalData();
-      const day = dateOfInstant(pkg.exportedAt, timeZone);
-      const name = fileName(`fvoci-personal-data-${day}`, '.json', 'fvoci-personal-data');
-      const blob = new Blob([JSON.stringify(pkg, null, 2)], {
-        type: 'application/json;charset=utf-8',
-      });
-      saveBlob(blob, name);
-      exported = true;
-    } catch {
-      problem = m.account_privacy_export_failed();
-    } finally {
-      working = false;
-    }
-  }
   /** Downloads the whole archive, or the part of `space` alone. */
   async function downloadPersonalArchive(space?: ArchiveSpace): Promise<void> {
     if (archiveWorking || !exportPersonalArchive) return;
     archiveWorking = true;
     archiveDone = '';
     problem = '';
+    signInChoices = undefined;
     askedSpace = space;
     try {
       const blob = await exportPersonalArchive(space?.id);
@@ -131,15 +126,33 @@
     } catch (error) {
       if (isPasswordConfirmationRequired(error) && confirmPassword && me.hasPassword !== false) {
         needStepUp = true;
+      } else if (isBackendError(error) && error.reason === 'sign_in_again') {
+        problem = m.account_privacy_archive_sign_in_again();
+        signInChoices = signInOrganizations?.();
       } else if (isBackendError(error) && error.status === 429) {
         problem = m.account_privacy_archive_rate_limited();
       } else if (isBackendError(error) && error.reason === 'personal_export_too_long') {
         if (space) problem = m.account_privacy_archive_part_too_long({ space: space.name });
         else archiveTooLong = true;
+      } else if (isBackendError(error) && error.reason === 'personal_export_too_large') {
+        if (space) problem = m.account_privacy_archive_part_too_large({ space: space.name });
+        else archiveTooLong = true;
       } else {
         problem = m.account_privacy_export_failed();
       }
     } finally {
+      archiveWorking = false;
+    }
+  }
+
+  async function signInAgain(orgId: string): Promise<void> {
+    if (archiveWorking || !onSignInAgain) return;
+    archiveWorking = true;
+    try {
+      // Started, the browser is leaving for the provider: the section stays busy.
+      await onSignInAgain(orgId);
+    } catch {
+      problem = m.account_oidc_failed();
       archiveWorking = false;
     }
   }
@@ -213,19 +226,8 @@
 
   <CollectionSources read={readCollectionNotice} {locale} {timeZone} />
 
-  <div class="flex flex-wrap items-center gap-2">
-    <Button
-      type="button"
-      variant="outline"
-      class="roomy:min-h-touch"
-      disabled={working}
-      data-testid="export-personal-data"
-      onclick={() => void downloadPersonalData()}
-    >
-      <DownloadIcon class="size-4" aria-hidden="true" />
-      <span>{working ? m.account_working() : m.account_privacy_export_button()}</span>
-    </Button>
-    {#if exportPersonalArchive}
+  {#if exportPersonalArchive}
+    <div class="flex flex-wrap items-center gap-2">
       <Button
         type="button"
         variant="outline"
@@ -238,9 +240,7 @@
         <DownloadIcon class="size-4" aria-hidden="true" />
         <span>{archiveWorking ? m.account_working() : m.account_privacy_archive_button()}</span>
       </Button>
-    {/if}
-  </div>
-  {#if exportPersonalArchive}
+    </div>
     <p
       id="{uid}-archive-contents"
       class="text-xs text-muted-foreground"
@@ -313,11 +313,6 @@
     </form>
   {/if}
 
-  {#if exported}
-    <p class="text-xs text-muted-foreground" role="status" data-testid="export-personal-data-done">
-      {m.account_privacy_export_done()}
-    </p>
-  {/if}
   {#if archiveDone}
     <p
       class="text-xs text-muted-foreground"
@@ -331,5 +326,29 @@
     <p class="text-xs text-destructive" role="alert" data-testid="export-personal-data-problem">
       {problem}
     </p>
+  {/if}
+  {#if signInChoices && onSignInAgain}
+    {#await signInChoices then offered}
+      <!-- One way back for each: the reader knows which provider their account is connected to. -->
+      <div class="flex flex-wrap gap-2">
+        {#each offered as one (one.orgId)}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={archiveWorking}
+            data-testid="export-archive-sign-in-again"
+            onclick={() => void signInAgain(one.orgId)}
+          >
+            {offered.length === 1
+              ? m.password_notice_to_provider()
+              : m.account_privacy_archive_sign_in_through({ organization: one.name })}
+          </Button>
+        {/each}
+      </div>
+    {:catch}
+      <p class="text-xs text-destructive" role="alert">{m.account_oidc_failed()}</p>
+    {/await}
   {/if}
 </section>

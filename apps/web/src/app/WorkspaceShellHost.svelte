@@ -308,6 +308,7 @@
           {router}
           {signedIn}
           onLink={(orgId: string, password: string) => signedIn(() => onProvider(orgId, password))}
+          onProvider={(orgId: string) => onProvider(orgId)}
           onUnlink={unlink}
           {justLinked}
           {linkedAsked}

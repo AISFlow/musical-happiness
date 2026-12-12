@@ -177,32 +177,48 @@ async fn handle_cancel_account_deletion(
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 struct PersonalExportPart {
-    /// The one workspace whose containers the archive holds, with the profile and the
-    /// caller's own study data of its organization: for an archive too large to write
-    /// whole. A workspace the session does not let the caller in is 404.
+    /// The one workspace whose containers the archive holds the caller's own records
+    /// of, with the profile and the caller's own study and course records of its
+    /// organization: for an archive too large to write whole. A workspace the session
+    /// does not let the caller in is 404.
     workspace_id: Option<String>,
 }
 
 /// Download own portable personal data archive (PIPA Article 35)
 ///
 /// Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
-/// bounded memory (`profile/personal-data.json`; of what the caller may read now, live:
-/// boards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule
-/// JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
-/// JSON; and owner-only personal Diary Markdown entries), of every workspace the
+/// bounded memory, of the caller's own records and of no one else's
+/// (`profile/personal-data.json`; of each live container that holds something the
+/// caller made or wrote: the cards they wrote (boards JSON), the wiki pages, journal
+/// entries, course units and trip notes they wrote (Markdown), the outline of what they
+/// wrote of a course (JSON), and the comments and inline comment messages they wrote
+/// (JSON). Whether they may read the container now decides what of it goes: while they
+/// may, its frame goes with their records (its title, a board's card properties, and
+/// of a course or trip they made its schedule or `trip.json`, with its settings,
+/// travelers and expenses); once they may not, only the blocks they wrote and were the
+/// last to write go, as stored, in a folder named by the container's identifier and
+/// without its frame, and `manifest.json` counts the others under `leftOut` without
+/// naming them. Their own time, study and course records JSON, with their attendance,
+/// exam scores and unit notes, name a course, meeting or exam only where they may read
+/// the course; and owner-only personal Diary Markdown entries), of every workspace the
 /// session lets the caller in, or with `workspaceId` of that one alone: the parts, one
-/// a workspace, hold together what the whole archive holds. `manifest.json` lists under
-/// `partial` the folders of containers the caller stopped reading while they were
-/// written, which hold what was read of them. Requires recent password confirmation
-/// (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is
-/// rate-limited per user, the whole archive and its parts each by an hourly allowance of
-/// its own (429 with reason `personal_export_rate_limited`). A run that fails is not
-/// counted, but for one given up at its time. Whether the session still lets the
-/// caller in, and who may read each container, are asked again before each read: a
-/// session that ends, or that a workspace's organization no longer takes, stops the run
-/// (401). An archive that takes longer to write than an export may take is given up
-/// (503 with reason `personal_export_too_long`): its parts are to be asked for one at a
-/// time.
+/// a workspace, hold together what the whole archive holds. What another member wrote
+/// is in no archive but theirs. `manifest.json` lists under `partial` the folders of
+/// containers that went to the trash while they were written, and of the study data
+/// of an organization the session stopped opening, which hold what was read of them.
+/// Requires recent password confirmation (`confirmPassword`) or a fresh SSO sign-in
+/// for passwordless accounts (403 with reason `sign_in_again` past it), and is
+/// rate-limited per user, the whole archive and its parts each by an hourly allowance
+/// of its own (429 with reason `personal_export_rate_limited`). A run that fails is not
+/// counted, but for one given up at its time or its size. Whether the session still
+/// lets the caller in, whether each container is still live and whether they may read
+/// it are asked again before each read: a session that ends, or that a workspace's
+/// organization no longer takes, stops the run (401). An archive that takes longer to
+/// write than an export may take is given up (503 with reason
+/// `personal_export_too_long`): its parts are to be asked for one at a time. So is one
+/// that would hold more than one download may send (503 with reason
+/// `personal_export_too_large`, whose detail names the size); a part that would alone
+/// is too large to download at once. The archive is in ZIP64.
 #[utoipa::path(
     get,
     path = "/users/me/personal-data/export",
@@ -241,7 +257,7 @@ struct PersonalExportPart {
         ),
         (
             status = 503,
-            description = "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time.",
+            description = "The archive took longer to write than an export may take (`personal_export_too_long`), or would hold more than one download may send (`personal_export_too_large`, its detail naming the size); nothing was sent. The whole archive's parts are to be asked for one at a time; a part too large alone cannot be downloaded at once.",
             body = Problem,
             content_type = "application/problem+json",
         ),
