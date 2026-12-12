@@ -4,10 +4,9 @@
   - tells where the account's personal data came from and how to have its
     processing stopped (PIPA Articles 20 and 37);
   - warns clearly when PIPA Article 37 processing suspension is active;
-  - downloads the PIPA Article 35 personal data JSON package safely as
-    `fvoci-personal-data-YYYY-MM-DD.json`;
-  - downloads the portable ZIP archive, and where it holds too much to be written
-    whole, offers it one space at a time instead of again.
+  - downloads the PIPA Article 35 portable ZIP archive the server writes (the
+    profile's JSON is in it), and where it holds too much to be written whole,
+    offers it one space at a time instead of again.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -20,7 +19,6 @@
     isBackendError,
     isPasswordConfirmationRequired,
     type CollectionNotice,
-    type PersonalDataPackage,
     type User,
   } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -39,7 +37,6 @@
     me: User;
     locale: string;
     timeZone: string;
-    exportPersonalData: () => Promise<PersonalDataPackage>;
     /** Streams the caller's PIPA Article 35 portable ZIP archive, or its part of one space. */
     exportPersonalArchive?: ((workspaceId?: string) => Promise<Blob>) | undefined;
     /** The spaces the archive can be downloaded one at a time by. */
@@ -56,7 +53,6 @@
     me,
     locale,
     timeZone,
-    exportPersonalData,
     exportPersonalArchive,
     archiveSpaces = [],
     confirmPassword,
@@ -70,9 +66,7 @@
   }
 
   const uid = $props.id();
-  let working = $state(false);
   let archiveWorking = $state(false);
-  let exported = $state(false);
   let archiveDone = $state('');
   /** The whole archive held too much to be written: it is offered a space at a time. */
   let archiveTooLong = $state(false);
@@ -91,26 +85,6 @@
     return whenFormatter.format(ms);
   }
 
-  async function downloadPersonalData(): Promise<void> {
-    if (working) return;
-    working = true;
-    exported = false;
-    problem = '';
-    try {
-      const pkg = await exportPersonalData();
-      const day = dateOfInstant(pkg.exportedAt, timeZone);
-      const name = fileName(`fvoci-personal-data-${day}`, '.json', 'fvoci-personal-data');
-      const blob = new Blob([JSON.stringify(pkg, null, 2)], {
-        type: 'application/json;charset=utf-8',
-      });
-      saveBlob(blob, name);
-      exported = true;
-    } catch {
-      problem = m.account_privacy_export_failed();
-    } finally {
-      working = false;
-    }
-  }
   /** Downloads the whole archive, or the part of `space` alone. */
   async function downloadPersonalArchive(space?: ArchiveSpace): Promise<void> {
     if (archiveWorking || !exportPersonalArchive) return;
@@ -213,19 +187,8 @@
 
   <CollectionSources read={readCollectionNotice} {locale} {timeZone} />
 
-  <div class="flex flex-wrap items-center gap-2">
-    <Button
-      type="button"
-      variant="outline"
-      class="roomy:min-h-touch"
-      disabled={working}
-      data-testid="export-personal-data"
-      onclick={() => void downloadPersonalData()}
-    >
-      <DownloadIcon class="size-4" aria-hidden="true" />
-      <span>{working ? m.account_working() : m.account_privacy_export_button()}</span>
-    </Button>
-    {#if exportPersonalArchive}
+  {#if exportPersonalArchive}
+    <div class="flex flex-wrap items-center gap-2">
       <Button
         type="button"
         variant="outline"
@@ -238,9 +201,7 @@
         <DownloadIcon class="size-4" aria-hidden="true" />
         <span>{archiveWorking ? m.account_working() : m.account_privacy_archive_button()}</span>
       </Button>
-    {/if}
-  </div>
-  {#if exportPersonalArchive}
+    </div>
     <p
       id="{uid}-archive-contents"
       class="text-xs text-muted-foreground"
@@ -313,11 +274,6 @@
     </form>
   {/if}
 
-  {#if exported}
-    <p class="text-xs text-muted-foreground" role="status" data-testid="export-personal-data-done">
-      {m.account_privacy_export_done()}
-    </p>
-  {/if}
   {#if archiveDone}
     <p
       class="text-xs text-muted-foreground"

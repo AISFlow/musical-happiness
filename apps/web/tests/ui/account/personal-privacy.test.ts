@@ -91,19 +91,13 @@ const INVITED: CollectionNotice = {
 };
 
 describe('PersonalPrivacySection', () => {
-  it('displays accepted versions, exports JSON package, and shows processing suspension warning when set', async () => {
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
-    const clickSpy = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => undefined);
-    const exportPersonalData = vi.fn(() => Promise.resolve(SAMPLE_PACKAGE));
-
+  it('displays accepted versions and the processing suspension warning, and builds no JSON file of its own', () => {
     render(PersonalPrivacySection, {
       props: {
         me: { ...SAMPLE_ME, processingSuspendedAt: Date.UTC(2026, 3, 1, 0, 0, 0) },
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData,
+        exportPersonalArchive: () => Promise.resolve(new Blob()),
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
     });
@@ -113,14 +107,11 @@ describe('PersonalPrivacySection', () => {
     );
     expect(screen.getByTestId('consent-terms-status')).toHaveTextContent('2026-01-01');
     expect(screen.getByTestId('consent-privacy-status')).toHaveTextContent('2026-01-01');
-
-    await fireEvent.click(screen.getByTestId('export-personal-data'));
-    await waitFor(() => {
-      expect(screen.getByTestId('export-personal-data-done')).toBeInTheDocument();
-    });
-    expect(exportPersonalData).toHaveBeenCalledOnce();
-    expect(createUrl).toHaveBeenCalledOnce();
-    expect(clickSpy).toHaveBeenCalledOnce();
+    // The profile's JSON is in the archive the server writes; the browser assembles none.
+    expect(screen.queryByTestId('export-personal-data')).toBeNull();
+    expect(screen.getAllByRole('button').map((button) => button.textContent.trim())).toEqual([
+      'Download my data (.zip)',
+    ]);
   });
 
   it('says what the archive holds beside its button, and nothing where there is none', () => {
@@ -128,14 +119,13 @@ describe('PersonalPrivacySection', () => {
       me: SAMPLE_ME,
       locale: 'en' as const,
       timeZone: 'UTC',
-      exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
       readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
     };
     const archived = render(PersonalPrivacySection, {
       props: { ...props, exportPersonalArchive: () => Promise.resolve(new Blob()) },
     });
     expect(screen.getByTestId('export-personal-archive-contents')).toHaveTextContent(
-      'the boards, wikis, journals, courses and trips you can read now',
+      'What others wrote is not included',
     );
     archived.unmount();
 
@@ -149,13 +139,12 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive: () => Promise.resolve(new Blob()),
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
     });
     expect(screen.getByTestId('export-personal-archive')).toHaveAccessibleDescription(
-      /the boards, wikis, journals, courses and trips you can read now/,
+      /What others wrote is not included/,
     );
   });
 
@@ -172,7 +161,6 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive,
         archiveSpaces: [
           { id: 'ws-own', name: 'My space' },
@@ -218,7 +206,6 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive,
         archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
@@ -247,7 +234,6 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive,
         archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
         confirmPassword,
@@ -281,7 +267,6 @@ describe('PersonalPrivacySection asked for by name', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         readCollectionNotice: () => Promise.resolve(INVITED),
         reveal: true,
       },

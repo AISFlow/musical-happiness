@@ -8,8 +8,8 @@
  *    release SSO, immediate erase with username confirmation), and export
  *    formula-safe CSV / JSON registers including de-identified destruction logs.
  * 3. General users see the policy re-consent banner when versions differ, agree
- *    to clear it, export `fvoci-personal-data-YYYY-MM-DD.json`, and see the
- *    processing-suspended notice when suspended while still able to export.
+ *    to clear it, download their archive `fvoci-my-data-YYYY-MM-DD.zip`, and see
+ *    the processing-suspended notice when suspended while still able to download it.
  */
 import { readFileSync } from 'node:fs';
 
@@ -219,7 +219,7 @@ test('admin completes step-up password confirmation and exercises all 4 statutor
   await expect(page.getByTestId('board-page')).toBeVisible();
 });
 
-test('general user re-consents to updated policy versions and exports personal data JSON', async ({
+test('general user re-consents to updated policy versions and downloads their data archive', async ({
   page,
 }) => {
   await openApp(page, '/?legal=1&admin=0');
@@ -237,21 +237,16 @@ test('general user re-consents to updated policy versions and exports personal d
   await expect(page.getByTestId('consent-terms-status')).toContainText('2026-04-01');
   await expect(page.getByTestId('consent-privacy-status')).toContainText('2026-04-01');
 
+  // The profile's JSON is in the archive the server writes: no JSON file of the browser's.
+  await expect(page.getByTestId('export-personal-data')).toHaveCount(0);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByTestId('export-personal-data').click(),
+    page.getByTestId('export-personal-archive').click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/^fvoci-personal-data-\d{4}-\d{2}-\d{2}\.json$/);
-  const payload = JSON.parse(await readDownloadText(download, 'personal-data.json')) as {
-    account: { username: string; termsVersion: string; privacyVersion: string };
-    consents: { source: string }[];
-  };
-  expect(payload.account.username).toBe('hana');
-  expect(payload.account.termsVersion).toBe('2026-04-01');
-  expect(payload.consents.some((c) => c.source === 'reconsent')).toBe(true);
+  expect(download.suggestedFilename()).toMatch(/^fvoci-my-data-\d{4}-\d{2}-\d{2}\.zip$/);
 });
 
-test('processing-suspended user sees suspension notice and can still export personal data', async ({
+test('processing-suspended user sees suspension notice and can still download their data archive', async ({
   page,
 }) => {
   await page.goto('/?suspended=1&admin=0');
@@ -263,7 +258,7 @@ test('processing-suspended user sees suspension notice and can still export pers
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByTestId('export-personal-data').click(),
+    page.getByTestId('export-personal-archive').click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(/^fvoci-personal-data-\d{4}-\d{2}-\d{2}\.json$/);
+  expect(download.suggestedFilename()).toMatch(/^fvoci-my-data-\d{4}-\d{2}-\d{2}\.zip$/);
 });

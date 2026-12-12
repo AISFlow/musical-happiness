@@ -225,7 +225,6 @@
     me={workspace.me}
     locale={workspace.locale}
     timeZone={workspace.regional.timeZone}
-    exportPersonalData={() => signedIn(() => currentPrivacy.personalData())}
     exportPersonalArchive={currentPrivacy.exportPersonalArchive
       ? (workspaceId?: string) =>
           signedIn(
