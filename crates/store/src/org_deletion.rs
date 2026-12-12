@@ -244,7 +244,7 @@ impl Store {
         now: i64,
     ) -> Result<Option<RemovedOrganization>, StoreError> {
         self.transaction(async |scope| {
-            let held = org_admin::hold_organization_row(scope).await?;
+            let held = crate::org_erasure::hold_for_removal(scope).await?;
             let org_id = scope.org_id().unwrap_or_default();
             let mut sql = scope.sql("SELECT purge_after FROM organizations WHERE id = ");
             sql.bind(scope.org()?).push(" AND purge_after IS NOT NULL");

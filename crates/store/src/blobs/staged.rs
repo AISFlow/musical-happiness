@@ -36,8 +36,9 @@ pub(crate) struct Taken {
 
 /// Lists the reference to `blob` the transaction of `scope` counted for the file
 /// `file_id`, to be given back from `release_after` if no file takes it by then. The
-/// transaction holds its organization's row first ([`super::hold_organization_in_tx`]):
-/// an erasure that reads the listings comes before it or finds this one.
+/// transaction takes the turn of its organization's blobs first
+/// ([`super::share_blobs_turn_in_tx`]): a removal that reads the listings comes before it
+/// or finds this one.
 pub(crate) async fn list_in_tx(
     scope: &mut Scope<'_>,
     blob: &BlobRef,

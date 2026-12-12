@@ -700,7 +700,7 @@ pub(crate) async fn hold_organization_row<'c>(
     let mut sql = scope.sql("SELECT id FROM organizations WHERE id = ");
     sql.bind(scope.org()?);
     // Not FOR UPDATE: what refers to the organization (a member, a workspace, a record)
-    // is still added meanwhile; another holder of this lock waits, and a blob's commit.
+    // is still added meanwhile; only another holder of this lock waits.
     sql.push_lock(scope.row_lock(LockRank::Organization, &org_key, RowLock::NoKeyUpdate));
     scope.fetch_optional(sql).await?;
     Ok(OrganizationHeld::new())

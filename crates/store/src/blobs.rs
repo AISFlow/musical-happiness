@@ -66,24 +66,41 @@ pub(crate) async fn settle_written_blob_in_tx(
     }
 }
 
-/// Holds the row of the handle's organization against its erasure (`FOR SHARE`), first
-/// in a transaction that commits a blob into it, and with it any listing of an import's
-/// reference: an erasure under way (`FOR NO KEY UPDATE`) is waited for, and the commit
-/// then refused ([`StoreError::NotFound`]), the organization gone; one that comes after
-/// the commit waits for it, and finds what it made. Not `FOR KEY SHARE`, which each row
-/// that refers to the organization takes, and which an erasure lets pass.
-pub(crate) async fn hold_organization_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    let org_key = scope.org_id().ok_or(StoreError::NoOrganization)?;
-    let mut sql = scope.sql("SELECT id FROM organizations WHERE id = ");
-    sql.bind(scope.org()?).push_lock(scope.row_lock(
-        LockRank::Organization,
-        &org_key,
-        RowLock::Share,
-    ));
+/// Takes the turn of the handle's organization's blobs, shared, first in a transaction
+/// that commits a blob into it or lists an import's reference ([`LockRank::OrgBlobs`]).
+/// Commits wait for no other change, and for each other never; a removal of the
+/// organization under way or asked for ([`take_blobs_turn_in_tx`]) they wait for, and
+/// are then refused ([`StoreError::NotFound`]). A removal waits for those under way.
+pub(crate) async fn share_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    blobs_turn(scope, "pg_advisory_xact_lock_shared", RowLock::Share).await?;
+    let mut sql = scope.sql("SELECT 1 FROM organizations WHERE id = ");
+    sql.bind(scope.org()?);
     match scope.fetch_optional(sql).await? {
         Some(_) => Ok(()),
         None => Err(StoreError::not_found("organization")),
     }
+}
+
+/// Takes the turn of the blobs of the handle's organization alone, first in a
+/// transaction that removes the organization, before its row: it waits for the commits
+/// under way ([`share_blobs_turn_in_tx`]), and holds off those that come after it.
+pub(crate) async fn take_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    blobs_turn(scope, "pg_advisory_xact_lock", RowLock::Update).await
+}
+
+/// The turn of the organization's blobs until the transaction ends: an advisory lock
+/// keyed by the organization, taken by `function`, as `lock` records it.
+async fn blobs_turn(
+    scope: &mut Scope<'_>,
+    function: &'static str,
+    lock: RowLock,
+) -> Result<(), StoreError> {
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    scope.record_lock(LockRank::OrgBlobs, &org_id, lock);
+    let mut sql = scope.sql(["SELECT ", function, "(hashtext('org_blobs'), hashtext("]);
+    sql.bind(org_id.as_str()).push("))");
+    scope.fetch_optional(sql).await?;
+    Ok(())
 }
 
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
@@ -393,7 +410,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
-            hold_organization_in_tx(scope).await?;
+            share_blobs_turn_in_tx(scope).await?;
             let held = attach::hold(scope, attach, sha256).await?;
             let Some(blob) = find_and_inc_in_tx(scope, sha256, held.prelocked_blob()).await? else {
                 return Ok(None);
@@ -422,7 +439,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
-            hold_organization_in_tx(scope).await?;
+            share_blobs_turn_in_tx(scope).await?;
             let held = attach::hold(scope, attach, sha256).await?;
             let path = BlobKey::for_id(new_blob_id);
             let mut clear_mark = scope.sql("DELETE FROM loose_objects WHERE path = ");

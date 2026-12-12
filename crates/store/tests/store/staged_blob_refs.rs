@@ -3,8 +3,9 @@
 //! is refused without it; what is still listed is given back once, by the import or past
 //! its time by the housekeeping, with its bytes, whatever process lists or releases it.
 //! The housekeeping waits for no row another transaction holds, and an organization's
-//! erasure takes its listings before its blobs, as the releases do. A blob's commit holds
-//! the organization's row against its erasure, which lets the other writes under way end.
+//! erasure takes its listings before its blobs, as the releases do. The commits of blobs
+//! and the removal of their organization take turns, the commits together; no other
+//! change of the organization waits for them, nor they for it.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -455,10 +456,10 @@ async fn wait_behind(gate: &mut PgConnection) {
     .expect("a connection waits for the gate");
 }
 
-/// An import's blob committed into an organization under erasure: the commit holds the
-/// organization's row before any other, so it waits for the erasure and is refused once
-/// the organization is gone, listing nothing, and the import's release finds nothing to
-/// take. The erasure is held at a blob that sorts before the import's, once it has read
+/// An import's blob committed into an organization under erasure: the commit takes the
+/// turn of the organization's blobs before any lock, so it waits for the erasure and is
+/// refused once the organization is gone, listing nothing, and the import's release finds
+/// nothing to take. The erasure is held at a blob that sorts before the import's, once it has read
 /// the listings, and then at the organization's storage, once it holds the import's
 /// blob: so that the release comes while it does.
 #[tokio::test]
@@ -530,9 +531,9 @@ async fn an_import_committing_into_an_organization_under_erasure_waits_and_lists
 /// A card of an organization changed while the organization is erased: the change,
 /// which refers to the organization as it records the card's line (`FOR KEY SHARE`),
 /// ends, and so does the erasure, which waits for the board the change holds. The
-/// erasure holds the organization's row against blobs' commits alone (`FOR NO KEY
-/// UPDATE`): held against every reference, it would be a deadlock's victim here. The
-/// card is held meanwhile, so that the change holds its board when the erasure comes.
+/// erasure holds the organization's row `FOR NO KEY UPDATE`: held against every
+/// reference (`FOR UPDATE`), it would be a deadlock's victim here. The card is held
+/// meanwhile, so that the change holds its board when the erasure comes.
 #[tokio::test]
 async fn an_erasure_lets_a_change_of_a_card_under_way_end() {
     let test = common::setup().await;
@@ -714,5 +715,229 @@ async fn a_sweep_reads_on_past_a_thousand_listings_of_a_held_blob() {
     assert_eq!(listed(&test).await.len(), 1_001);
     assert_eq!(used_bytes(&test).await, 100);
     let_go(&mut gate).await;
+    test.teardown().await;
+}
+
+const BLOB: &str = "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE";
+
+/// A connection that counts the waiting ones ([`wait_for`]) in no transaction of its
+/// own: a transaction reads the list of connections once, and misses those the pool
+/// opens after.
+async fn watcher(test: &common::TestStore) -> PgConnection {
+    common::connect_past_the_store(&test.database_connection()).await
+}
+
+/// A new organization with an administrator: its handle, its identifier, its first
+/// workspace's and the administrator's.
+async fn administered(test: &common::TestStore, name: &str) -> (Store, String, String, String) {
+    let admin = common::user(test, &format!("{name}-admin")).await;
+    let (org_id, workspace_id) = common::organization(&test.scoped(Tenant::Unset), name).await;
+    let org = test.for_org(&org_id).expect("org");
+    org.add_organization_member(&admin, OrgRole::Admin)
+        .await
+        .expect("join org");
+    (org, org_id, workspace_id, admin)
+}
+
+/// A blob committed while another transaction holds the organization's row, as a change
+/// of its members or a purge of its trash does (`FOR NO KEY UPDATE`): the commit takes
+/// the turn of the organization's blobs, which no such change takes, and waits for none.
+#[tokio::test]
+async fn a_commit_waits_for_no_change_that_holds_the_organizations_row() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let org_row = "SELECT 1 FROM organizations WHERE id = $1::uuid FOR NO KEY UPDATE";
+    hold(&mut gate, org_row, &test.org_id).await;
+    let file_id = new_id();
+    let committing = stage(&test, &file_id, (100, 3), now + 1_000);
+    let committed = tokio::time::timeout(Duration::from_secs(10), committing).await;
+    let_go(&mut gate).await;
+    assert!(
+        committed.is_ok(),
+        "the commit waits for the organization's row"
+    );
+    assert_eq!(listed(&test).await, [file_id]);
+    test.teardown().await;
+}
+
+/// Two blobs committed into one organization at once: each takes the turn of its blobs
+/// shared, so one that waits for a blob another transaction holds keeps no other commit
+/// waiting.
+#[tokio::test]
+async fn commits_into_one_organization_wait_for_each_other_never() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let held_blob = stage(&test, &new_id(), (100, 3), now + 1_000).await;
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    hold(&mut gate, BLOB, &held_blob).await;
+    let mut watch = watcher(&test).await;
+    let (store, file) = (test.for_org(&test.org_id).expect("org"), new_id());
+    let waiting_commit =
+        tokio::spawn(async move { try_stage(&store, &file, (100, 3), now + 1_000).await });
+    wait_for(&mut watch, 1, &waiting_commit).await;
+    let other_file = new_id();
+    let other = stage(&test, &other_file, (200, 4), now + 1_000);
+    let other = tokio::time::timeout(Duration::from_secs(10), other).await;
+    assert!(other.is_ok(), "the other commit waits for the first");
+    assert!(
+        !waiting_commit.is_finished(),
+        "the first waits for its blob"
+    );
+    let_go(&mut gate).await;
+    let first = waiting_commit.await.expect("the first commit ends");
+    assert_eq!(first.expect("the first commit"), held_blob);
+    test.teardown().await;
+}
+
+/// A removal of an organization asked for while a commit is under way waits for it, and
+/// a commit that comes after the removal was asked for waits behind the removal, so that
+/// commits that keep coming do not keep it waiting: that later commit then finds the
+/// organization gone, and is refused, listing nothing.
+#[tokio::test]
+async fn a_commit_after_a_removal_was_asked_for_waits_behind_it() {
+    let test = common::setup().await;
+    let (org, _, _, admin) = administered(&test, "removed").await;
+    let now = now_millis();
+    let held_blob = stage(&org, &new_id(), (100, 3), now + 1_000).await;
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    hold(&mut gate, BLOB, &held_blob).await;
+    let mut watch = watcher(&test).await;
+    let (for_first, file) = (org.clone(), new_id());
+    let first =
+        tokio::spawn(async move { try_stage(&for_first, &file, (100, 3), now + 1_000).await });
+    wait_for(&mut watch, 1, &first).await;
+    let for_erasure = org.clone();
+    let erasure = tokio::spawn(async move {
+        for_erasure
+            .delete_organization_immediately(&admin, now)
+            .await
+    });
+    wait_for(&mut watch, 2, &erasure).await;
+    let (for_later, file) = (org.clone(), new_id());
+    let later =
+        tokio::spawn(async move { try_stage(&for_later, &file, (200, 4), now + 1_000).await });
+    wait_for(&mut watch, 3, &later).await;
+    assert!(
+        !later.is_finished(),
+        "the later commit waits behind the removal"
+    );
+    let_go(&mut gate).await;
+
+    let first = first.await.expect("the first commit ends");
+    assert_eq!(first.expect("the first commit"), held_blob);
+    let erased = erasure.await.expect("the erasure ends");
+    assert!(
+        matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
+        "{erased:?}"
+    );
+    let later = later.await.expect("the later commit ends");
+    assert!(matches!(later, Err(StoreError::NotFound(_))), "{later:?}");
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    test.teardown().await;
+}
+
+/// A workspace purged from the trash while the blob of a file in it is committed again:
+/// the purge holds the organization's row, the workspace, its boards and their blocks
+/// before the blob, and the commit the turn of the organization's blobs, which the purge
+/// does not take; whichever comes to the blob first, the other waits for it, and both
+/// end. The blob is held meanwhile, so that each comes to it first in turn.
+#[tokio::test]
+async fn a_purge_and_a_commit_of_a_blob_it_gives_back_both_end_in_either_order() {
+    for purge_first in [true, false] {
+        let test = common::setup().await;
+        let admin = common::user(&test, "purging-admin").await;
+        let workspace_id = common::workspace_of(&test, &[admin.as_str()]).await;
+        let now = now_millis();
+        let file_id = new_id();
+        let blob_id = stage(&test, &file_id, (300, 5), now + 1_000).await;
+        record_imported(&test, &workspace_id, &admin, (&file_id, &blob_id, 300))
+            .await
+            .expect("the file is recorded");
+        test.trash_workspace(&workspace_id, &admin)
+            .await
+            .expect("the workspace is trashed");
+        let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+        hold(&mut gate, BLOB, &blob_id).await;
+        let mut watch = watcher(&test).await;
+        let for_purge = test.for_org(&test.org_id).expect("org");
+        let purge = async move { for_purge.purge_workspace(&workspace_id, i64::MAX).await };
+        let (for_commit, file) = (test.for_org(&test.org_id).expect("org"), new_id());
+        let commit = async move { try_stage(&for_commit, &file, (300, 5), now + 1_000).await };
+        let (purge, commit) = if purge_first {
+            let purge = tokio::spawn(purge);
+            wait_for(&mut watch, 1, &purge).await;
+            let commit = tokio::spawn(commit);
+            wait_for(&mut watch, 2, &commit).await;
+            (purge, commit)
+        } else {
+            let commit = tokio::spawn(commit);
+            wait_for(&mut watch, 1, &commit).await;
+            let purge = tokio::spawn(purge);
+            wait_for(&mut watch, 2, &purge).await;
+            (purge, commit)
+        };
+        let_go(&mut gate).await;
+        let purged = purge.await.expect("the purge ends");
+        assert!(purged.is_ok(), "purge first: {purge_first}: {purged:?}");
+        let committed = commit.await.expect("the commit ends");
+        assert!(
+            committed.is_ok(),
+            "purge first: {purge_first}: {committed:?}"
+        );
+        test.teardown().await;
+    }
+}
+
+/// A blob committed through a handle of every organization, which names none whose
+/// blobs' turn it could take: refused before it takes any lock or writes anything. The
+/// mark of the upload, which a commit takes away first, is held meanwhile, and the
+/// refusal waits for it not; the mark is still there after, for the commit through the
+/// organization's handle.
+#[tokio::test]
+async fn a_commit_through_a_handle_of_every_organization_is_refused() {
+    let test = common::setup().await;
+    let (blob_id, file_id) = (new_id(), new_id());
+    let path = BlobKey::for_id(&blob_id);
+    let expires = now_millis() + 60_000;
+    test.mark_writing(&path, expires)
+        .await
+        .expect("mark writing");
+    let digest = Sha256Digest::from([6; 32]);
+    let staged = || BlobAttach::Staged {
+        file_id: &file_id,
+        release_after: expires,
+    };
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let mark = "SELECT 1 FROM loose_objects WHERE path = $1 FOR UPDATE";
+    hold(&mut gate, mark, &path).await;
+    let every = test.system();
+    let refusals = async {
+        let uploaded = every.commit_uploaded_blob(&blob_id, digest, 100, None, Some(staged()));
+        let hit = every.commit_short_blob_hit(digest, 100, None, Some(staged()));
+        let empty = every.commit_empty_blob(None, Some(staged()));
+        (
+            uploaded.await.map(|_| ()),
+            hit.await.map(|_| ()),
+            empty.await.map(|_| ()),
+        )
+    };
+    let refusals = tokio::time::timeout(Duration::from_secs(10), refusals)
+        .await
+        .expect("the refusals wait for no row");
+    let_go(&mut gate).await;
+    for refused in [refusals.0, refusals.1, refusals.2] {
+        assert!(
+            matches!(refused, Err(StoreError::NoOrganization)),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    let committed = test
+        .commit_uploaded_blob(&blob_id, digest, 100, None, Some(staged()))
+        .await
+        .expect("the mark is there, and the commit through the organization's handle goes");
+    assert_eq!(committed.blob_ref().blob_id, blob_id);
+    assert_eq!(listed(&test).await, [file_id]);
     test.teardown().await;
 }
