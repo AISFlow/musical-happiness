@@ -1066,9 +1066,9 @@ export interface paths {
          *     either.
          *
          *     What an organization that takes only sessions made through its provider told the
-         *     user is left out for a session made otherwise, as its workspaces are: it is not
-         *     listed, not counted, and not marked as read by such a session, and it is there again
-         *     for a session made through the provider.
+         *     user is left out for a session made otherwise: it is not listed, not counted, and not
+         *     marked as read by such a session, and it is there again for a session made through
+         *     the provider.
          *
          *     A notification that was read is kept for ninety days, and a user has ten thousand
          *     at most: past that the oldest go, those that were read first.
