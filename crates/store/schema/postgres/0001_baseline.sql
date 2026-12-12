@@ -274,7 +274,11 @@ CREATE TABLE sessions (
     CONSTRAINT sessions_login_passkey_check
         CHECK (login_passkey_id IS NULL OR login_provider_id IS NULL),
     CONSTRAINT sessions_user_id_fkey
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT sessions_login_passkey_id_fkey
+        FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE,
+    CONSTRAINT sessions_step_up_passkey_id_fkey
+        FOREIGN KEY (step_up_passkey_id) REFERENCES user_passkeys (id) ON DELETE SET NULL
 ) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
         autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX sessions_login_origin_idx ON sessions (login_org_id, login_issuer)
@@ -286,12 +290,6 @@ CREATE INDEX sessions_step_up_passkey_id_idx ON sessions (step_up_passkey_id)
 CREATE UNIQUE INDEX sessions_token_hash_key ON sessions (token_hash);
 CREATE INDEX sessions_user_id_idx ON sessions (user_id);
 
--- The keys of sessions to the passkeys, made before them.
-ALTER TABLE sessions
-    ADD CONSTRAINT sessions_login_passkey_id_fkey
-        FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE,
-    ADD CONSTRAINT sessions_step_up_passkey_id_fkey
-        FOREIGN KEY (step_up_passkey_id) REFERENCES user_passkeys (id) ON DELETE SET NULL;
 
 CREATE TABLE user_identities (
     issuer text NOT NULL,
@@ -3449,7 +3447,9 @@ CREATE TABLE files (
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
     CONSTRAINT files_org_id_id_key UNIQUE (org_id, id),
     CONSTRAINT files_container_org_fkey
-        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT files_blob_org_fkey
+        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id)
 );
 CREATE INDEX files_blob_id_idx ON files (org_id, blob_id) WHERE blob_id IS NOT NULL;
 CREATE INDEX files_created_by_idx ON files (created_by);
@@ -3470,9 +3470,6 @@ CREATE POLICY org_wall ON files USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- The keys of tables made before the tables they name.
-ALTER TABLE files ADD CONSTRAINT files_blob_org_fkey
-    FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
 
 CREATE TABLE file_versions (
     file_id uuid NOT NULL,
@@ -3486,7 +3483,9 @@ CREATE TABLE file_versions (
     search_text_truncated boolean NOT NULL DEFAULT false,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     blob_id uuid,
-    CONSTRAINT file_versions_pkey PRIMARY KEY (file_id, org_id, version)
+    CONSTRAINT file_versions_pkey PRIMARY KEY (file_id, org_id, version),
+    CONSTRAINT file_versions_blob_org_fkey
+        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id)
 );
 CREATE INDEX file_versions_blob_id_idx ON file_versions (org_id, blob_id) WHERE blob_id IS NOT NULL;
 CREATE INDEX file_versions_created_by_idx ON file_versions (created_by);
@@ -3496,8 +3495,6 @@ ALTER TABLE file_versions FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON file_versions USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
-ALTER TABLE file_versions ADD CONSTRAINT file_versions_blob_org_fkey
-    FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
 
 CREATE TABLE file_refs (
     block_id uuid NOT NULL,
@@ -3613,7 +3610,10 @@ CREATE TABLE uploads (
     CONSTRAINT uploads_tail_sha256_check
         CHECK (tail_sha256 IS NULL OR octet_length(tail_sha256) = 32),
     CONSTRAINT uploads_user_id_fkey
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT uploads_reservation_org_fkey
+        FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
+        ON DELETE SET NULL (reservation_id)
 );
 CREATE INDEX uploads_reservation_id_idx ON uploads (org_id, reservation_id)
     WHERE reservation_id IS NOT NULL;
@@ -3628,9 +3628,6 @@ ALTER TABLE uploads FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON uploads USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
-ALTER TABLE uploads ADD CONSTRAINT uploads_reservation_org_fkey
-    FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
-    ON DELETE SET NULL (reservation_id);
 
 -- A file a browser sends to the bucket itself on URLs the server signs, until the server
 -- makes it a file (`completed_file_id`) or gives it up. `path` is the fresh key of its
