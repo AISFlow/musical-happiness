@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{
-    AccountToday, Body, Container, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
+    AccountToday, Body, Container, OrgKind, SearchHit, SearchTripDay, SharedTripSnapshot, TripNote,
     TripSectionKind, TripSettlementSummary, TripSnapshot, UserWorkspace, WorkspaceToday,
 };
 use reqwest::StatusCode;
@@ -470,8 +470,13 @@ async fn trip_today_search_and_websocket_isolation() {
     let item = &ws_today.trips[0];
     let note = item.today_note.as_ref().expect("today's note");
     assert_eq!(
-        (note.note_id.as_str(), note.tasks_total, note.tasks_done),
-        (today_note.id.as_str(), 1, 1)
+        (
+            note.note_id.as_str(),
+            note.place,
+            note.tasks_total,
+            note.tasks_done
+        ),
+        (today_note.id.as_str(), 1, 1, 1)
     );
     assert_eq!(
         (item.tasks_total, item.tasks_done),
@@ -491,6 +496,19 @@ async fn trip_today_search_and_websocket_isolation() {
             "non-member user2 must NOT see private trip for {query}"
         );
     }
+    let path = format!("{ROOT_WS}/search?q=Higashiyama&kind=trip");
+    let hits: Vec<SearchHit> = ts.client.get(&path).await.ok_json();
+    let found = hits.iter().find(|hit| hit.id == today_note.id);
+    let day = SearchTripDay {
+        place: 1,
+        date: Some(today.clone()),
+        trip_start: Some(today.clone()),
+    };
+    assert_eq!(
+        found.map(|hit| (hit.title.as_str(), hit.trip_day.as_ref())),
+        Some(("", Some(&day))),
+        "an untitled day found by its body is given its day for the reader's language to name"
+    );
     verify_ws_trip_broadcast_isolation(&ts, &trip.id, &base).await;
     ts.teardown().await;
 }

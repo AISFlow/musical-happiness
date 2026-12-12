@@ -23844,6 +23844,17 @@
           "title": {
             "description": "Its title as it is now; of an entry, its day (`2026-11-21`).",
             "type": "string"
+          },
+          "tripDay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SearchTripDay",
+                "description": "The day of its trip a note of a trip's days is; absent for what is no such note."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -23865,6 +23876,29 @@
           "journal_entry"
         ],
         "type": "string"
+      },
+      "SearchTripDay": {
+        "description": "The day of a trip a note found is: what a reader's language names it by when it has no\ntitle, as the trip's screen names it.",
+        "properties": {
+          "date": {
+            "description": "Its day (`2026-07-10`), if it has one.",
+            "type": "string"
+          },
+          "place": {
+            "description": "Its place among the trip's days in their order, from 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "tripStart": {
+            "description": "The trip's first day, if the trip has one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "place"
+        ],
+        "type": "object"
       },
       "ServerMetadata": {
         "description": "What `ping` reports about the server.",
@@ -26245,6 +26279,12 @@
             "description": "The note's identifier (a page of the trip).",
             "type": "string"
           },
+          "place": {
+            "description": "The note's place among the trip's days in their order, from 1: what an untitled\nday is named by when the trip has no first day on or before it.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
           "tasksDone": {
             "description": "The checklist items of the note that are checked.",
             "format": "int32",
@@ -26258,12 +26298,13 @@
             "type": "integer"
           },
           "title": {
-            "description": "The note's title (`Day 3`, or what its writers renamed it to).",
+            "description": "The note's title: empty for a day its writers did not name, which the reader's\nlanguage names.",
             "type": "string"
           }
         },
         "required": [
           "noteId",
+          "place",
           "tasksDone",
           "tasksTotal",
           "title"

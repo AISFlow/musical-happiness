@@ -7,7 +7,9 @@ use fvoci_model::{
     ContainerKind, ContainerVisibility, TODAY_SECTION_LIMIT, TodayTripItem, TodayTripNote,
     TodayWorkspaceMeta, WorkspaceRole, add_days, days_between,
 };
+use serde_json::Value;
 
+use super::days::DayPlaces;
 use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Scope};
@@ -123,29 +125,38 @@ async fn load_note_tasks(
 ) -> Result<BTreeMap<String, NoteTasks>, StoreError> {
     let mut sql = scope.sql(
         "SELECT container_id, id, title, fields ->> 'tripSectionKind', fields ->> 'dayDate', \
-         body_tasks_total, body_tasks_done FROM blocks WHERE org_id = ",
+         body_tasks_total, body_tasks_done, fields -> 'order' FROM blocks WHERE org_id = ",
     );
     sql.bind(scope.org()?)
         .push(" AND type = 'page' AND parent_id IS NULL AND container_id IN (")
         .bind_list(trip_ids.iter().copied().map(Id))
         .push(") ORDER BY container_id ASC, id ASC");
     let mut map: BTreeMap<String, NoteTasks> = BTreeMap::new();
+    let mut days = DayPlaces::default();
     for row in scope.fetch_all(sql).await? {
         let total = u32::try_from(row.int(5)?).unwrap_or(0);
         let done = u32::try_from(row.int(6)?).unwrap_or(0);
         let entry = map.entry(row.id(0)?).or_default();
         entry.total = entry.total.saturating_add(total);
         entry.done = entry.done.saturating_add(done);
-        let is_today = row.opt_text(3)?.as_deref() == Some("day")
-            && row.opt_text(4)?.as_deref() == Some(today_str);
-        if is_today && entry.today.is_none() {
+        let is_day = row.opt_text(3)?.as_deref() == Some("day");
+        if is_day {
+            let order: Option<Value> = row.opt_json_as(7, "fields")?;
+            days.add(row.id(0)?, row.id(1)?, order.as_ref());
+        }
+        if is_day && row.opt_text(4)?.as_deref() == Some(today_str) && entry.today.is_none() {
             entry.today = Some(TodayTripNote {
                 note_id: row.id(1)?,
                 title: row.text(2)?,
+                place: 0,
                 tasks_total: total,
                 tasks_done: done,
             });
         }
+    }
+    let places = days.places();
+    for note in map.values_mut().filter_map(|tasks| tasks.today.as_mut()) {
+        note.place = places.get(&note.note_id).copied().unwrap_or_default();
     }
     Ok(map)
 }

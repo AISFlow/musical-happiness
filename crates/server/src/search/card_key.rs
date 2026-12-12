@@ -103,6 +103,7 @@ pub(super) async fn bare_key_hits(
             page: None,
             file: None,
             paper: None,
+            trip_day: None,
             snippet: Vec::new(),
         });
     }

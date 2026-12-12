@@ -120,8 +120,13 @@ pub struct TodayMeetingItem {
 pub struct TodayTripNote {
     /// The note's identifier (a page of the trip).
     pub note_id: String,
-    /// The note's title (`Day 3`, or what its writers renamed it to).
+    /// The note's title: empty for a day its writers did not name, which the reader's
+    /// language names.
     pub title: String,
+    /// The note's place among the trip's days in their order, from 1: what an untitled
+    /// day is named by when the trip has no first day on or before it.
+    #[schema(minimum = 1)]
+    pub place: u32,
     /// The checklist items of the note.
     pub tasks_total: u32,
     /// The checklist items of the note that are checked.
