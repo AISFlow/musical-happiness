@@ -412,6 +412,6 @@ async fn a_run_that_cannot_give_back_lapsed_listings_is_a_failed_one() {
         .await;
     remove_doomed(&ts, past).await;
     assert_eq!(staged_listings(&ts).await, Vec::<String>::new());
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).expect("the directory goes");
     ts.teardown().await;
 }
