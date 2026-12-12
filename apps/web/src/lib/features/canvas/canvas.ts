@@ -3,8 +3,9 @@
  * edges. Where each card lies is kept in the view (`canvasPositions`, card
  * by card), which the server holds to the bounds below
  * (crates/model/src/view_canvas.rs). Where the plane is looked at from is
- * the reader's, kept by their device (canvas-state.svelte.ts), within the
- * same bounds.
+ * the reader's, kept by their device (canvas-state.svelte.ts): the plane's
+ * shift on the screen, within what a card at the edge of the plane needs at
+ * the largest zoom, and its zoom as drawn.
  *
  * A card the view has no place for yet is drawn in a slot of a grid from the
  * origin, the slot of its place in the board's order: that place is drawn and
@@ -18,6 +19,12 @@ import { clampZoom, type Point, type Viewport, type ZoomRange } from '$lib/logic
 export const CANVAS_POSITIONS_MAX = 5000;
 export const CANVAS_COORDINATE_MAX = 1_000_000;
 export const CANVAS_ZOOM: ZoomRange = { min: 0.1, max: 4 };
+/**
+ * How far the plane may be shifted on the screen (`Viewport.x`, `y`, in
+ * pixels): to show a card at the edge of the plane at the largest zoom, and
+ * as much again for the screen it is shown on, wider than any screen is.
+ */
+export const CANVAS_SHIFT_MAX = CANVAS_COORDINATE_MAX * (CANVAS_ZOOM.max + 1);
 
 /** How large a card is drawn, on the plane. */
 export const CARD_WIDTH = 220;
@@ -53,18 +60,29 @@ export function storedPositions(stored: unknown): Record<string, Point> {
   return places;
 }
 
+function isShift(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= CANVAS_SHIFT_MAX;
+}
+
 /** Where the plane was looked at from, as kept; none where what was kept says nothing that can be. */
 export function storedViewport(stored: unknown): Viewport | undefined {
   if (typeof stored !== 'object' || stored === null) return undefined;
   const { x, y, zoom } = stored as Record<string, unknown>;
-  if (!isCoordinate(x) || !isCoordinate(y) || typeof zoom !== 'number') return undefined;
+  if (!isShift(x) || !isShift(y) || typeof zoom !== 'number' || !Number.isFinite(zoom)) {
+    return undefined;
+  }
   return { x, y, zoom: clampZoom(zoom, CANVAS_ZOOM) };
 }
 
-/** A viewport as it is kept: a whole place within bounds, and a zoom to a thousandth. */
+/**
+ * A viewport as it is kept: the shift to the whole pixel, within bounds, and
+ * the zoom as it is drawn, so that a card far out on the plane is drawn again
+ * where it was.
+ */
 export function viewportOf(view: Viewport): Viewport {
-  const { x, y } = placeOf(view);
-  return { x, y, zoom: Math.round(clampZoom(view.zoom, CANVAS_ZOOM) * 1000) / 1000 };
+  const shift = (value: number) =>
+    Math.round(Math.min(CANVAS_SHIFT_MAX, Math.max(-CANVAS_SHIFT_MAX, value)));
+  return { x: shift(view.x), y: shift(view.y), zoom: clampZoom(view.zoom, CANVAS_ZOOM) };
 }
 
 /** The slot `index` of the grid of cards without a place: four to a row, from the origin. */

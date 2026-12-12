@@ -4,7 +4,7 @@
  * canvas, each in a browser of their own: the view the server stores holds
  * no viewport, neither's canvas opens or moves where the other's is, and
  * each, reloading right after a last look, finds the canvas where they left
- * it (to the pixel and the thousandth of a zoom the device keeps).
+ * it (to the pixel the device keeps, at the zoom it was drawn with).
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
@@ -38,9 +38,9 @@ function lookOf(page: Page): Promise<Look> {
   });
 }
 
-/** A look as the device keeps it (canvas.ts `viewportOf`): whole pixels, a zoom to a thousandth. */
+/** A look as the device keeps it (canvas.ts `viewportOf`): whole pixels, the zoom as drawn. */
 function asKept({ zoom, x, y }: Look): Look {
-  return { zoom: Math.round(zoom * 1000) / 1000, x: Math.round(x), y: Math.round(y) };
+  return { zoom, x: Math.round(x), y: Math.round(y) };
 }
 
 /** `who`, signed in in a browser of their own, on the canvas at `path` with its cards drawn. */

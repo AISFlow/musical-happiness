@@ -205,7 +205,7 @@ describe('where a canvas is looked at from', () => {
       // Seen first on this device: none, and the canvas fits its cards to the screen.
       expect(canvas.viewport).toBeUndefined();
       canvas.look({ x: 10.4, y: 20, zoom: 1.23456 });
-      const kept: Viewport = { x: 10, y: 20, zoom: 1.235 };
+      const kept: Viewport = { x: 10, y: 20, zoom: 1.23456 };
       expect(JSON.parse(localStorage.getItem(keptAt('u1', 'plane')) ?? 'null')).toEqual(kept);
       expect(open('plane').viewport, `canEdit ${String(canEdit)}`).toEqual(kept);
       // Another view of the board opens where it opens, and a fit to the screen at first sight

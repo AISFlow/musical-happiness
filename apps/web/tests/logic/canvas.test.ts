@@ -61,11 +61,31 @@ describe('the places a canvas keeps', () => {
     expect(storedViewport({ x: 5, y: 6, zoom: 99 })).toEqual({ x: 5, y: 6, zoom: CANVAS_ZOOM.max });
     expect(storedViewport({ x: 5, y: 6, zoom: 0 })).toEqual({ x: 5, y: 6, zoom: CANVAS_ZOOM.min });
     expect(storedViewport({ x: 'a', y: 6, zoom: 1 })).toBeUndefined();
-    expect(storedViewport({ x: CANVAS_COORDINATE_MAX + 1, y: 6, zoom: 1 })).toBeUndefined();
+    const shiftMax = CANVAS_COORDINATE_MAX * (CANVAS_ZOOM.max + 1);
+    expect(storedViewport({ x: shiftMax, y: -shiftMax, zoom: 1 })).toEqual({
+      x: shiftMax,
+      y: -shiftMax,
+      zoom: 1,
+    });
+    expect(storedViewport({ x: shiftMax + 1, y: 6, zoom: 1 })).toBeUndefined();
     expect(storedViewport({ x: 5, y: 6 })).toBeUndefined();
     expect(storedViewport('{"x":5,"y":6,"zoom":1}')).toBeUndefined();
     expect(storedViewport(undefined)).toBeUndefined();
-    expect(viewportOf({ x: 1.4, y: 2.6, zoom: 1.23456 })).toEqual({ x: 1, y: 3, zoom: 1.235 });
+    expect(viewportOf({ x: 1.4, y: 2.6, zoom: 1.23456 })).toEqual({ x: 1, y: 3, zoom: 1.23456 });
+  });
+
+  it('keeps the shift and the zoom a card near the edge of the plane is drawn with', () => {
+    // A card at 900,000 on the plane, drawn 500 px from the left at a zoom of 2 and of 2.4414…:
+    // reopened, it is drawn there again, to the pixel the shift is kept to.
+    const card = 900_000;
+    for (const zoom of [2, 2.44140625]) {
+      const looked = { x: 500 - card * zoom, y: -40.5, zoom };
+      const reopened = storedViewport(JSON.parse(JSON.stringify(viewportOf(looked))));
+      if (!reopened) throw new Error(`kept: ${JSON.stringify(viewportOf(looked))}`);
+      expect(reopened.zoom).toBe(zoom);
+      expect(Math.abs(reopened.x + card * reopened.zoom - 500)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(reopened.y - looked.y)).toBeLessThanOrEqual(0.5);
+    }
   });
 });
 
