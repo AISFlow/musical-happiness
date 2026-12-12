@@ -468,8 +468,7 @@ pub use unit_review::{
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
 pub use view_canvas::{
-    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CANVAS_VIEWPORT_FIELD,
-    CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN, CanvasPoint, CanvasViewport,
+    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CanvasPoint,
 };
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,

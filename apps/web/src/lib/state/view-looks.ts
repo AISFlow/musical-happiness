@@ -1,0 +1,60 @@
+/**
+ * How a reader looks at each view on this device, which is theirs and not
+ * the view's: a calendar's month or week (features/views/calendar/period.svelte.ts),
+ * where a canvas is looked at from (features/canvas/canvas-state.svelte.ts).
+ *
+ * Kept under the reader and the view (`fvoci:view:<reader>:<what>:<view>`),
+ * so that nobody else who signs in on this device reads any of it; and kept
+ * only while this device is signed in as that reader (`fvoci:view:reader`,
+ * noted as the server tells the page who is signed in), so that a tab left on
+ * a session another tab ended, or on one someone else signed in after, keeps
+ * nothing more. Signing out, a session that is over and an account that goes
+ * forget the family whole, the note of who is signed in with it
+ * (app/last-workspace.ts `VIEW_KEYS`). A reader without an account (a public
+ * link) keeps nothing: their way of looking lasts for the visit.
+ */
+import { readStored, writeStored } from '$lib/device-storage.ts';
+
+const LOOKS = 'fvoci:view:';
+/** Who this device is signed in as, for the ways of looking it keeps. */
+const READER = `${LOOKS}reader`;
+
+/** The account this page last noted: noted once, not again as it is read again. */
+let noted: string | undefined;
+
+/**
+ * Notes `me`, the account the server says this page is signed in as, as
+ * the reader of this device: once an account. Read again (a profile changed,
+ * a screen that comes back), it notes nothing, so that a tab whose session
+ * another tab ended does not note itself back after the forget; signing in
+ * again loads the page anew (app/sign-in-flow.ts).
+ */
+export function signedInHere(me: { readonly id: string } | undefined): void {
+  if (!me || me.id === noted) return;
+  noted = me.id;
+  // Storage off or full: nothing is noted, and no way of looking is kept on this visit.
+  writeStored(READER, me.id);
+}
+
+/** The key of how `reader` looks at the view `viewId`, by `what` (a calendar's scale, a canvas's viewport). */
+export function lookKey(reader: string, what: string, viewId: string): string {
+  return `${LOOKS}${reader}:${what}:${viewId}`;
+}
+
+/**
+ * Keeps `text`, how `reader` looks at the view `viewId` by `what`, unless
+ * the device holds it already: as it holds it now, which another tab may
+ * have changed, never as this one last wrote it. False when nothing was
+ * kept: no reader, this device signed in as another since (or signed out),
+ * or storage that refused.
+ */
+export function keepLook(
+  reader: string | undefined,
+  what: string,
+  viewId: string,
+  text: string,
+): boolean {
+  if (!reader || readStored(READER) !== reader) return false;
+  const key = lookKey(reader, what, viewId);
+  return readStored(key) === text || writeStored(key, text);
+}

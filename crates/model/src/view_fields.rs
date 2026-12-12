@@ -15,14 +15,13 @@ use crate::card_property::{CardPropertyDefinition, PropertyType};
 use crate::date_value::is_calendar_date;
 use crate::id::is_id;
 use crate::page::{DIGITS, PAGE_ORDER_FIELD, is_order, order_between};
-use crate::view_canvas::{
-    CANVAS_POSITIONS_FIELD, CANVAS_VIEWPORT_FIELD, is_canvas_positions, is_canvas_viewport,
-};
+use crate::view_canvas::{CANVAS_POSITIONS_FIELD, is_canvas_positions};
 
-/// Closed allowlist of the 18 member names a board view's `fields` may carry. The
+/// Closed allowlist of the 17 member names a board view's `fields` may carry. The
 /// manual order of a board's cards is the cards' own (`Card.order`), not a view's; the
-/// place of a card on a canvas view is the view's (`canvasPositions`).
-pub const SHARED_VIEW_MEMBERS: [&str; 18] = [
+/// place of a card on a canvas view is the view's (`canvasPositions`), and where a
+/// reader looks at the canvas from is their device's, no member of the view.
+pub const SHARED_VIEW_MEMBERS: [&str; 17] = [
     "viewType",
     "sort",
     "shownProperties",
@@ -40,7 +39,6 @@ pub const SHARED_VIEW_MEMBERS: [&str; 18] = [
     "ganttZoom",
     "order",
     CANVAS_POSITIONS_FIELD,
-    CANVAS_VIEWPORT_FIELD,
 ];
 
 /// Maximum nesting depth of nested `FilterGroup`s inside a view's `filter`.
@@ -220,7 +218,7 @@ pub enum ViewFieldsError {
     },
 }
 
-/// Validates all present members of a board view's `fields` against the closed 18-key
+/// Validates all present members of a board view's `fields` against the closed 17-key
 /// `BoardViewFields` schema. `null` on an optional member is accepted as clearing it.
 ///
 /// # Errors
@@ -306,12 +304,6 @@ fn check_view_member(name: &str, value: &Value) -> Result<(), ViewFieldsError> {
             CANVAS_POSITIONS_FIELD,
             "an object of at most 5000 {x, y} points by card ID, each coordinate a finite \
              number from -1000000 to 1000000",
-        ),
-        CANVAS_VIEWPORT_FIELD if is_canvas_viewport(value) => Ok(()),
-        CANVAS_VIEWPORT_FIELD => bad(
-            CANVAS_VIEWPORT_FIELD,
-            "an {x, y, zoom} object of finite numbers, x and y from -1000000 to 1000000 and \
-             zoom from 0.1 to 4",
         ),
         _ => Err(ViewFieldsError::UnknownField {
             field: name.to_owned(),

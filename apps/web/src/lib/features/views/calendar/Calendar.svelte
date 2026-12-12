@@ -61,6 +61,7 @@
   const period = new Period(
     untrack(() => view.id),
     untrack(() => today),
+    untrack(() => board.workspace.me?.id),
   );
   const month = $derived(period.month);
   const selected = $derived(period.selected);
