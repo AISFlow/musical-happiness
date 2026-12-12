@@ -19,6 +19,7 @@
 import { manualComparator } from '$lib/logic/sort.ts';
 import { type Point, type Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
+import { isBackendError } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import {
@@ -57,6 +58,8 @@ export class CanvasState {
   #writing: Promise<void> = Promise.resolve();
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #viewportTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Where one looks from was refused as not theirs to write (403, 404): it is written no more. */
+  #looksRefused = false;
 
   constructor(source: () => CanvasSource) {
     this.#source = source;
@@ -139,7 +142,7 @@ export class CanvasState {
 
   /** Whether where the plane is looked at from is written: by who may change the view, once joined. */
   get #looksAreWritten(): boolean {
-    return this.#editable && !this.#board.joinsOnWrite;
+    return this.#editable && !this.#board.joinsOnWrite && !this.#looksRefused;
   }
 
   /** Looks at the plane from `next`; written once it settles, for a reader who may change the view. */
@@ -163,7 +166,7 @@ export class CanvasState {
     if (stored?.x === next.x && stored.y === next.y && stored.zoom === next.zoom) return;
     // Where one looks from is theirs until it is written: one refused stays on this screen,
     // said as a refused write of the board is (the view took its own back), and is written
-    // again at the next look.
+    // again at the next look; one refused as not the reader's to write, never again.
     board
       .writeView(
         this.#viewId,
@@ -173,6 +176,9 @@ export class CanvasState {
           : { deletedFields: ['canvasViewport'] },
       )
       .catch((error: unknown) => {
+        if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
+          this.#looksRefused = true;
+        }
         board.workspace.report('save', error);
       });
   }

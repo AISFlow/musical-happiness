@@ -151,5 +151,10 @@ describe('where a canvas is looked at from', () => {
     expect(writeView).toHaveBeenCalledTimes(1);
     expect(canvas.viewport).toEqual({ x: 30, y: 20, zoom: 2 });
     expect(report).toHaveBeenCalledExactlyOnceWith('save', refused);
+    // Refused as not the reader's to write, it is written no more, nor said again.
+    canvas.look({ x: 40, y: 20, zoom: 2 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(writeView).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledOnce();
   });
 });
