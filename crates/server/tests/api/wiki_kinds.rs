@@ -115,13 +115,11 @@ impl World {
             .post(&format!("{ROOT_WS}/teams"), &json!({"name": "Readers"}))
             .await
             .value();
-        let categories = ts
-            .client
-            .get(&format!("{ROOT_WS}/categories"))
-            .await
-            .value();
+        let categories =
+            ts.client.get(&format!("{ROOT_WS}/entry")).await.value()["categories"].clone();
         let own = crate::own_space::own_workspace(&ts.client).await.id;
-        let own_categories = ts.client.get(&format!("/w/{own}/categories")).await.value();
+        let own_categories =
+            ts.client.get(&format!("/w/{own}/entry")).await.value()["categories"].clone();
         Self {
             me,
             other,

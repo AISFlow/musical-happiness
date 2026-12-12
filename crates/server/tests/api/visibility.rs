@@ -96,10 +96,7 @@ impl Hidden {
             .to_owned();
 
         // Listing creates the default category; then one of the owner's own.
-        th.client
-            .get(&format!("{TEST_WS}/categories"))
-            .await
-            .check_ok();
+        th.client.get(&format!("{TEST_WS}/entry")).await.check_ok();
         let category: Category = th
             .client
             .post(
@@ -159,10 +156,7 @@ impl Hidden {
             &[own_block(BlockType::Attachment, &own_card.id)],
         )
         .await;
-        th.client2
-            .get(&format!("{TEST_WS}/categories"))
-            .await
-            .check_ok();
+        th.client2.get(&format!("{TEST_WS}/entry")).await.check_ok();
         let own_category: Category = th
             .client2
             .post(
@@ -558,9 +552,9 @@ fn content_cases() -> Vec<Case> {
         ),
         // The owner's category.
         case(
-            Method::PUT,
+            Method::PATCH,
             |h, i| category_path(&h.category[i], ""),
-            |h, i| json!({"id": h.category[i], "name": "x", "workspaceId": TEST_WORKSPACE_ID}),
+            |_, _| json!({"name": "x"}),
         ),
         case(
             Method::DELETE,
@@ -573,14 +567,14 @@ fn content_cases() -> Vec<Case> {
             |_, _| json!([]),
         ),
         case(
-            Method::POST,
+            Method::PUT,
             |h, i| filed_path(&h.category[i], &h.board[i], ""),
-            no_body,
+            |_, _| json!({}),
         ),
         case(
             Method::PUT,
-            |h, i| filed_path(&h.category[i], &h.board[i], "/hide"),
-            no_body,
+            |h, i| filed_path(&h.category[i], &h.board[i], ""),
+            |_, _| json!({"hidden": true}),
         ),
     ]
 }
@@ -781,19 +775,19 @@ fn mixed_place_cases() -> Vec<Case> {
     vec![
         // A hidden board in the asker's own category.
         case(
-            Method::POST,
+            Method::PUT,
             |h, i| filed_path(&h.own_category, &h.board[i], ""),
-            no_body,
+            |_, _| json!({}),
         ),
         case(
             Method::PUT,
-            |h, i| filed_path(&h.own_category, &h.board[i], "/hide"),
-            no_body,
+            |h, i| filed_path(&h.own_category, &h.board[i], ""),
+            |_, _| json!({"hidden": true}),
         ),
         case(
             Method::PUT,
-            |h, i| filed_path(&h.own_category, &h.board[i], "/unhide"),
-            no_body,
+            |h, i| filed_path(&h.own_category, &h.board[i], ""),
+            |_, _| json!({"hidden": false}),
         ),
         // A new category that names the identifier of somebody's category.
         case(
@@ -1365,7 +1359,7 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
         (Method::GET, "/w/{}/boards".to_owned(), Value::Null),
         (Method::GET, "/w/{}/templates".to_owned(), Value::Null),
         (Method::GET, "/w/{}/users".to_owned(), Value::Null),
-        (Method::GET, "/w/{}/categories".to_owned(), Value::Null),
+        (Method::GET, "/w/{}/entry".to_owned(), Value::Null),
         (
             Method::GET,
             "/w/{}/boards/search?q=x".to_owned(),

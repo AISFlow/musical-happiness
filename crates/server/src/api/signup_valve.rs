@@ -23,7 +23,7 @@ use crate::client_address::ClientAddress;
 
 pub(super) fn operator_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
-        .routes(routes!(handle_get_signup_valve, handle_set_signup_valve))
+        .routes(routes!(handle_set_signup_valve))
         .routes(routes!(handle_list_waitlist))
         .routes(routes!(handle_erase_waitlist_entry))
 }
@@ -64,18 +64,6 @@ async fn handle_join_waitlist(
     let request: JoinWaitlistRequest = decode_object(&body)?;
     let joined = app.join_waitlist(&request, address_of(client)).await?;
     Ok((StatusCode::ACCEPTED, axum::Json(joined)).into_response())
-}
-
-/// Read the active signup valve state
-#[utoipa::path(
-    get,
-    path = "/operator/signup-valve",
-    operation_id = "operatorGetSignupValve",
-    tag = tag::OPERATOR,
-    responses((status = 200, description = "Current signup valve mode.", body = SignupValveState)),
-)]
-async fn handle_get_signup_valve(State(app): State<App>, _: Operator) -> ApiResult {
-    Ok(json_response(&app.operator_signup_valve().await?))
 }
 
 /// Update the active signup valve mode

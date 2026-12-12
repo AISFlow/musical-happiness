@@ -154,7 +154,6 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "operatorGetOrgOpencodeApproval",
     "operatorGetOrgSecretModules",
     "operatorGetPersonalDataPackage",
-    "operatorGetSignupValve",
     "operatorInspectAuditRegister",
     "operatorLiftMailSuppression",
     "operatorListAuditRegister",

@@ -291,21 +291,21 @@ fn holding_ops() -> Vec<Op> {
         op("uploads: open", Method::POST, "/uploads", Body::TusFile),
         op(
             "sidebar: category",
-            Method::POST,
+            Method::PUT,
             "/categories/{category}/containers/{c}",
             Json(|_, _| json!({})),
         ),
         op(
             "sidebar: hide",
             Method::PUT,
-            "/categories/{category}/containers/{c}/hide",
-            None,
+            "/categories/{category}/containers/{c}",
+            Json(|_, _| json!({"hidden": true})),
         ),
         op(
             "sidebar: unhide",
             Method::PUT,
-            "/categories/{category}/containers/{c}/unhide",
-            None,
+            "/categories/{category}/containers/{c}",
+            Json(|_, _| json!({"hidden": false})),
         ),
         op("favorites: star it", Method::PUT, "/favorites/{c}", None),
         op(
@@ -1021,8 +1021,8 @@ async fn prepare(people: &People, op: &Op, things: &Things) {
 /// The category of the workspace at `at` that `client` files boards under; an
 /// identifier of nothing for who has none there.
 async fn category_of(client: &Client, at: &str) -> String {
-    let categories = client.get(&format!("{at}/categories")).await;
-    categories.value()[0]["id"]
+    let entry = client.get(&format!("{at}/entry")).await;
+    entry.value()["categories"][0]["id"]
         .as_str()
         .map_or_else(|| UNKNOWN_ID.to_owned(), str::to_owned)
 }

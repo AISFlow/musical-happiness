@@ -170,24 +170,6 @@ pub(crate) struct NewCategory {
     category_type: Option<CategoryType>,
 }
 
-/// What a sidebar category is changed to. The name and the collapsed state are what
-/// changes; a system category keeps its name.
-#[derive(Debug, ToSchema)]
-#[schema(rename_all = "camelCase")]
-pub(crate) struct CategoryUpdate {
-    /// The category of the path.
-    id: String,
-    /// The display name; not blank.
-    name: String,
-    /// The user of the session.
-    user_id: String,
-    /// The workspace of the path.
-    workspace_id: String,
-    /// Whether the category is collapsed in the sidebar. Left out, it is not.
-    #[schema(nullable = false)]
-    collapsed: Option<bool>,
-}
-
 /// A user to make a member of a board, and the role to give them.
 #[derive(Debug, ToSchema)]
 #[schema(rename_all = "camelCase")]

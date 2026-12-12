@@ -1622,8 +1622,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the active signup valve state */
-        get: operations["operatorGetSignupValve"];
+        get?: never;
         /**
          * Update the active signup valve mode
          * @description Switches self-service registration between `open`, `edu_and_invite`, and `waitlist`.
@@ -7315,18 +7314,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * The user's sidebar
-         * @description The user's categories in the workspace, each with the boards filed under it. A user who
-         *     has none yet gets the default category made. A guest of the workspace has theirs
-         *     too, with the boards they are on and no other, whatever they filed before; the
-         *     routes that change the sidebar are for who works in the workspace.
-         *
-         *     The categories come by `sortOrder`, lowest first, and among those with the same one
-         *     the oldest first. The boards of a category come in the order the user gave them,
-         *     and by identifier among those with the same place.
-         */
-        get: operations["getCategories"];
+        get?: never;
         put?: never;
         /**
          * Make a category
@@ -7351,13 +7339,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Change a category
-         * @description Changes the name of one of the user's categories and whether it is collapsed.
-         *     Nothing else changes, and a system category keeps its name. A `userId` that is not
-         *     the user of the session is 400.
-         */
-        put: operations["updateCategory"];
+        put?: never;
         post?: never;
         /**
          * Delete a category
@@ -7412,57 +7394,6 @@ export interface paths {
          *     `hidden` flag in one database transaction.
          */
         put: operations["putCategoryContainer"];
-        /**
-         * File a board under a category
-         * @description Puts a board the user may see under one of the user's categories; it leaves the
-         *     category it was under. A category takes the boards of its own workspace and the
-         *     built-in templates: a board of another workspace answers as one that is not there.
-         */
-        post: operations["setContainerCategory"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{workspaceId}/categories/{categoryId}/containers/{containerId}/hide": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Hide a board in the sidebar
-         * @description Hides a board of one of the user's categories from the user's sidebar. The board
-         *     stays where it is filed, and nothing changes for anybody else. For a board that is
-         *     not filed under the category nothing changes, and the answer is 204 all the same; a
-         *     board of another workspace than the category's answers as one that is not there.
-         */
-        put: operations["hideContainer"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{workspaceId}/categories/{categoryId}/containers/{containerId}/unhide": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Show a hidden board again
-         * @description Ends the hiding of a board of one of the user's categories. For a board that is not
-         *     filed under the category nothing changes, and the answer is 204 all the same; a
-         *     board of another workspace than the category's answers as one that is not there.
-         */
-        put: operations["unhideContainer"];
         post?: never;
         delete?: never;
         options?: never;
@@ -9745,13 +9676,13 @@ export interface paths {
          * A workspace as its member enters it
          * @description What a client reads of a workspace on entering it, in one answer read in one snapshot
          *     of the database: the people the user sees there (`users`), as `getWorkspaceUsers`
-         *     lists them without a search; their sidebar (`categories`), as `getCategories` has it,
-         *     the default category made first if they have none; and the containers they list
-         *     (`containers`): the boards, the wikis, the diaries, the courses and the trips, in
-         *     that order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,
-         *     `getDiaries` and `getCourses` list them (oldest first), and the trips they read, the
-         *     newest first. Diaries in the user's own space alone. A session's alone, as the
-         *     diaries and the trips are: a personal API token is refused (403, reason
+         *     lists them without a search; their sidebar (`categories`): their categories by
+         *     `sortOrder`, each with its containers in their order, the default one made first if
+         *     they have none; and the containers they list (`containers`): the boards, the wikis,
+         *     the diaries, the courses and the trips, those of a kind as `getWorkspaceBoards`,
+         *     `getWikis`, `getDiaries` and `getCourses` list them (oldest first), and the trips
+         *     they read, the newest first. Diaries in the user's own space alone. A session's
+         *     alone, as the diaries and the trips are: a personal API token is refused (403, reason
          *     `token_forbidden_endpoint`). 404 unless the user is a member of the workspace.
          */
         get: operations["getWorkspaceEntry"];
@@ -16281,22 +16212,6 @@ export interface components {
          * @enum {string}
          */
         CategoryType: "system" | "custom";
-        /**
-         * @description What a sidebar category is changed to. The name and the collapsed state are what
-         *     changes; a system category keeps its name.
-         */
-        CategoryUpdate: {
-            /** @description Whether the category is collapsed in the sidebar. Left out, it is not. */
-            collapsed?: boolean;
-            /** @description The category of the path. */
-            id: string;
-            /** @description The display name; not blank. */
-            name: string;
-            /** @description The user of the session. */
-            userId: string;
-            /** @description The workspace of the path. */
-            workspaceId: string;
-        };
         /** @description A request to change a user's password. */
         ChangePasswordRequest: {
             /**
@@ -27672,13 +27587,15 @@ export interface components {
          */
         WorkspaceAiKind: "board" | "wiki" | "course";
         /**
-         * @description A workspace as its member enters it: what `getWorkspaceUsers` (without a search),
-         *     `getCategories` and the list of each kind of container answer, read together.
+         * @description A workspace as its member enters it: what `getWorkspaceUsers` (without a search)
+         *     and the list of each kind of container answer, and the member's sidebar, read
+         *     together.
          */
         WorkspaceEntry: {
             /**
-             * @description The member's categories with the containers filed in each, as `getCategories`
-             *     has them.
+             * @description The member's categories by `sortOrder`, lowest first (the oldest first among
+             *     equals), each with the containers filed in it in the order the member gave them;
+             *     a guest's hold only the containers they are on.
              */
             categories: components["schemas"]["CategoryContainers"][];
             /**
@@ -30042,35 +29959,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminPrivilegePage"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    operatorGetSignupValve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current signup valve mode. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SignupValveState"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -39518,38 +39406,6 @@ export interface operations {
             };
         };
     };
-    getCategories: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The categories with their boards. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CategoryContainers"][];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     createCategory: {
         parameters: {
             query?: never;
@@ -39568,44 +39424,6 @@ export interface operations {
         responses: {
             /** @description The category that was made. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Category"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    updateCategory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of the category, one of the user's own. */
-                categoryId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CategoryUpdate"];
-            };
-        };
-        responses: {
-            /** @description The category as it is now. */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39753,108 +39571,6 @@ export interface operations {
         };
         responses: {
             /** @description The container placement and visibility are updated. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    setContainerCategory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of the category, one of the user's own. */
-                categoryId: string;
-                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
-                containerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The board is under the category. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    hideContainer: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of the category, one of the user's own. */
-                categoryId: string;
-                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
-                containerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The board is hidden. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    unhideContainer: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of the category, one of the user's own. */
-                categoryId: string;
-                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
-                containerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The board is shown. */
             204: {
                 headers: {
                     [name: string]: unknown;

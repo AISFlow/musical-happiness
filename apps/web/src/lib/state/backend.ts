@@ -298,7 +298,8 @@ export interface Backend
   joinContainer(containerId: string): Promise<ContainerMember>;
 
   // The reader's sidebar.
-  categories(workspaceId: string): Promise<Category[]>;
+  /** Read alone by a backend without `workspaceEntry`, whose entry holds it. */
+  categories?(workspaceId: string): Promise<Category[]>;
   /** A new category goes first. */
   createCategory(workspaceId: string, draft: CategoryDraft): Promise<Category>;
   /** The default category keeps its name whatever the patch says. */

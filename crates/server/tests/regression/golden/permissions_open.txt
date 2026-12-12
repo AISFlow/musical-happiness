@@ -47,7 +47,7 @@ uploads: open                               401        403        403        403
 archive: export board                       401        403        200        200        200        200
 archive: open an upload                     401        201        201        201        201        201
 archive: export workspace                   401        200        200        200        200        200
-categories: list                            401        200        200        200        200        200
+workspace: entry                            401        200        200        200        200        200
 workspace: boards                           401        200        200        200        200        200
 workspace: templates                        401        200        200        200        200        200
 workspace: search                           401        200        200        200        200        200

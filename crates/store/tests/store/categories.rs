@@ -1,10 +1,10 @@
-//! Integration tests for sidebar category storage, ordering, updates, and deletion.
+//! Integration tests for sidebar category storage, ordering, changes, and deletion.
 //! Every identifier is generated, and the user, workspace, and boards referenced by a
 //! category are stored first.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fvoci_model::{Category, CategoryContainerMetadata, CategoryType, new_id};
+use fvoci_model::{Category, CategoryContainerMetadata, CategoryPatch, CategoryType, new_id};
 use fvoci_store::{Store, StoreError};
 
 use crate::common::{self, TestStore};
@@ -171,9 +171,17 @@ async fn get_create_category() {
     test.teardown().await;
 }
 
-/// Updating a category.
+/// The patch of a category whose fields a change names, the name trimmed.
+fn patch(name: Option<&str>, collapsed: Option<bool>) -> CategoryPatch {
+    CategoryPatch {
+        name: name.map(str::to_owned),
+        collapsed,
+    }
+}
+
+/// Changing a category: its name and its collapsed state, each as the patch names it.
 #[tokio::test]
-async fn update_category() {
+async fn patch_category() {
     let test = common::setup().await;
     let store = &test.store;
     let user_id = common::user(store, "user").await;
@@ -187,56 +195,46 @@ async fn update_category() {
         workspace_id: workspace_id.clone(),
         created_at: now,
         updated_at: now,
-        deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
-
     store
         .create_category(&category)
         .await
         .expect("the category is created");
 
-    let update_now = now_millis();
-    let mut updated_category = Category {
-        id: category.id.clone(),
-        name: "Category 1 New".to_owned(),
-        user_id,
-        workspace_id,
-        created_at: now,
-        updated_at: update_now,
-        deleted_at: None,
-        collapsed: true,
-        ..Category::default()
-    };
-
-    store
-        .update_category(&updated_category)
+    let changed = store
+        .patch_category(
+            &workspace_id,
+            &category.id,
+            &user_id,
+            &patch(Some(" Category 1 New "), Some(true)),
+        )
         .await
-        .expect("the category is updated");
-
-    let fetched_category = store
+        .expect("the category is changed");
+    let fetched = store
         .get_category(&category.id)
         .await
         .expect("the category is found");
-    assert_eq!(fetched_category.id, category.id, "the same category");
-    assert_eq!(fetched_category.name, "Category 1 New", "the new name");
-    assert!(fetched_category.collapsed, "got {fetched_category:?}");
+    assert_eq!(fetched, changed, "the answer is what is stored");
+    assert_eq!(fetched.name, "Category 1 New", "the new name, trimmed");
+    assert!(fetched.collapsed, "got {fetched:?}");
 
-    // now lets try to un-collapse the same category
-    updated_category.collapsed = false;
+    // Un-collapsing it alone leaves the name.
     store
-        .update_category(&updated_category)
+        .patch_category(
+            &workspace_id,
+            &category.id,
+            &user_id,
+            &patch(None, Some(false)),
+        )
         .await
-        .expect("the category is updated");
-
-    let fetched_category = store
+        .expect("the category is changed");
+    let fetched = store
         .get_category(&category.id)
         .await
         .expect("the category is found");
-    assert_eq!(fetched_category.id, category.id, "the same category");
-    assert_eq!(fetched_category.name, "Category 1 New", "the name stays");
-    assert!(!fetched_category.collapsed, "got {fetched_category:?}");
+    assert_eq!(fetched.name, "Category 1 New", "the name stays");
+    assert!(!fetched.collapsed, "got {fetched:?}");
 
     test.teardown().await;
 }
@@ -688,10 +686,11 @@ fn boards_category(user_id: &str, workspace_id: &str) -> Category {
     }
 }
 
-/// An update writes the name, the modification time and the collapsed state, and nothing
-/// else.
+/// A patch writes the name, the modification time and the collapsed state, and nothing
+/// else; of a system category the collapsed state alone. Another user, another workspace
+/// and an identifier of nothing find no category, and change none.
 #[tokio::test]
-async fn update_category_leaves_other_members_and_rows_alone() {
+async fn patch_category_leaves_other_members_and_rows_alone() {
     let test = common::setup().await;
     let store = &test.store;
     let user_id = common::user(store, "user").await;
@@ -699,64 +698,72 @@ async fn update_category_leaves_other_members_and_rows_alone() {
     let workspace_id = common::workspace(store).await;
     let another_workspace = common::workspace(store).await;
 
-    let category = boards_category(&user_id, &workspace_id);
+    let category = Category {
+        category_type: CategoryType::Custom,
+        ..boards_category(&user_id, &workspace_id)
+    };
     store
         .create_category(&category)
         .await
         .expect("the category is created");
-
-    store
-        .update_category(&Category {
-            name: "Renamed".to_owned(),
-            user_id: someone_else,
-            workspace_id: another_workspace,
-            created_at: 5,
-            updated_at: 2000,
-            deleted_at: Some(3000),
-            collapsed: true,
-            sort_order: 500,
-            category_type: CategoryType::Custom,
-            ..category.clone()
-        })
-        .await
-        .expect("the category is updated");
-    let stored = store
+    let created = store
         .get_category(&category.id)
         .await
         .expect("the category is found");
+    let renamed = patch(Some("Renamed"), Some(true));
+    for (workspace, user, id) in [
+        (&workspace_id, &someone_else, &category.id),
+        (&another_workspace, &user_id, &category.id),
+        (&workspace_id, &user_id, &new_id()),
+    ] {
+        let error = store
+            .patch_category(workspace, id, user, &renamed)
+            .await
+            .expect_err("no such category");
+        assert!(error.is_not_found(), "got {error:?}");
+    }
+    let unchanged = store
+        .get_category(&category.id)
+        .await
+        .expect("the category is found");
+    assert_eq!(unchanged, created, "none of those changed the category");
+
+    let changed = store
+        .patch_category(&workspace_id, &category.id, &user_id, &renamed)
+        .await
+        .expect("the category is changed");
     assert_eq!(
-        stored,
+        changed,
         Category {
             name: "Renamed".to_owned(),
-            updated_at: 2000,
+            updated_at: changed.updated_at,
             collapsed: true,
-            sort_order: 10,
-            ..category.clone()
+            ..unchanged
         },
         "only the name, the modification time and the collapsed state change"
     );
 
-    // Updating a category that does not exist succeeds and writes nothing.
-    let nonexistent = new_id();
+    let system = boards_category(&user_id, &another_workspace);
     store
-        .update_category(&Category {
-            id: nonexistent.clone(),
-            ..category
-        })
+        .create_category(&system)
         .await
-        .expect("updating nothing succeeds");
-    let error = store
-        .get_category(&nonexistent)
+        .expect("the category is created");
+    let collapsed = store
+        .patch_category(&another_workspace, &system.id, &user_id, &renamed)
         .await
-        .expect_err("an update does not create a category");
-    assert!(error.is_not_found(), "got {error:?}");
+        .expect("the system category is changed");
+    assert_eq!(
+        (collapsed.name.as_str(), collapsed.collapsed),
+        (system.name.as_str(), true),
+        "a system category keeps its name"
+    );
 
     test.teardown().await;
 }
 
 /// A deletion needs the owner and the workspace to match. A deleted category is gone: it
-/// is not found and not listed, and updating or deleting it again succeeds and brings
-/// nothing back.
+/// is not found and not listed, changing it finds nothing, and deleting it again
+/// succeeds and brings nothing back.
 #[tokio::test]
 async fn delete_category_matches_owner_and_workspace_and_happens_once() {
     let test = common::setup().await;
@@ -816,13 +823,16 @@ async fn delete_category_matches_owner_and_workspace_and_happens_once() {
         "a deleted category is not listed: {listed:?}"
     );
 
-    store
-        .update_category(&Category {
-            name: "Renamed again".to_owned(),
-            ..category.clone()
-        })
+    let error = store
+        .patch_category(
+            &workspace_id,
+            &category.id,
+            &user_id,
+            &patch(Some("Renamed again"), None),
+        )
         .await
-        .expect("updating a deleted category succeeds");
+        .expect_err("a deleted category is not changed");
+    assert!(error.is_not_found(), "got {error:?}");
     store
         .delete_category(&category.id, &user_id, &workspace_id)
         .await

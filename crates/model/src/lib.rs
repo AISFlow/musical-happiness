@@ -493,7 +493,7 @@ pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind
 pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
 pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
 pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
-pub use {category::SidebarVisibility, client_config::ClientConfig, edu::RequestEduVerification};
+pub use {client_config::ClientConfig, edu::RequestEduVerification};
 pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
 pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
 pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};

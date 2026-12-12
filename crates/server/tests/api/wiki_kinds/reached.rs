@@ -129,10 +129,7 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("exportBlockBibliography", Reaches::CITING),
     ("exportBlockOverleaf", Reaches::CITING),
     // Its place in the sidebar.
-    ("setContainerCategory", Reaches::EVERY),
     ("putCategoryContainer", Reaches::EVERY),
-    ("hideContainer", Reaches::EVERY),
-    ("unhideContainer", Reaches::EVERY),
     // A copy of it whole, and its archive, and its Markdown.
     ("duplicateContainer", Reaches::COPIED),
     // A trip is duplicated in its workspace, never copied to another: its plan is not blocks.

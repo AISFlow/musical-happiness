@@ -35,9 +35,9 @@ async function stored(
   api: APIRequestContext,
   workspaceId: string,
 ): Promise<Schemas['CategoryContainers'][]> {
-  const answer = await api.get(`/api/v1/w/${workspaceId}/categories`);
+  const answer = await api.get(`/api/v1/w/${workspaceId}/entry`);
   expect(answer.ok()).toBe(true);
-  return (await answer.json()) as Schemas['CategoryContainers'][];
+  return ((await answer.json()) as Schemas['WorkspaceEntry']).categories;
 }
 
 /** The names of the reader's categories on the server, in their order. */

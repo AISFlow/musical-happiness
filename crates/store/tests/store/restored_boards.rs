@@ -128,11 +128,15 @@ async fn a_restored_board_is_filed_where_it_was() {
     )
     .await;
     for (user_id, category_id) in [(&kept, &kept_category), (&moved, &moved_category)] {
-        test.set_container_visibility(
+        test.put_category_container(
             user_id,
+            &workspace_id,
             category_id,
             &board_id,
-            fvoci_model::SidebarVisibility::Hidden,
+            &fvoci_model::CategoryContainerUpdate {
+                index: None,
+                hidden: Some(true),
+            },
         )
         .await
         .expect("the board is hidden");
