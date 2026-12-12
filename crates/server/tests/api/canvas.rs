@@ -379,24 +379,7 @@ async fn a_canvas_stored_with_a_viewport_is_read_without_it() {
     let th = Setup::native().start().await.init_basic().await;
     let (board, view, first, _) = canvas_board(&th, "open").await;
     let path = view_path(&board, &view);
-    let store = th.app.store().system();
-    let holds_viewport = async || {
-        store
-            .texts_unchecked(&format!(
-                "SELECT CAST(fields->'canvasViewport' IS NOT NULL AS TEXT) FROM blocks \
-                 WHERE id = '{view}'"
-            ))
-            .await
-            .expect("the view's row")
-    };
-    store
-        .execute_unchecked(&format!(
-            "UPDATE blocks SET fields = jsonb_set(fields, '{{canvasViewport}}', \
-             '{{\"x\": 5, \"y\": 6, \"zoom\": 2}}') WHERE id = '{view}'"
-        ))
-        .await
-        .expect("stored as before");
-    assert_eq!(holds_viewport().await, ["true"], "stored with a viewport");
+    store_with_a_viewport(&th, &view, "fields").await;
     let without = |fields: &Value, what: &str| {
         assert_eq!(fields["viewType"], "canvas", "{what}: {fields}");
         assert!(fields.get("canvasViewport").is_none(), "{what}: {fields}");
@@ -436,7 +419,74 @@ async fn a_canvas_stored_with_a_viewport_is_read_without_it() {
         moved["fields"]["canvasPositions"],
         json!({first: {"x": 4, "y": 4}})
     );
-    assert_eq!(holds_viewport().await, ["false"], "written again");
+    assert_eq!(holds_viewport(&th, &view).await, ["false"], "written again");
+    th.teardown().await;
+}
+
+/// Stores `view` with a viewport, as a view stored when that was the view's holds it, over
+/// `fields` (an expression of the row's fields).
+async fn store_with_a_viewport(th: &TestServer, view: &str, fields: &str) {
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE blocks SET fields = jsonb_set({fields}, '{{canvasViewport}}', \
+             '{{\"x\": 5, \"y\": 6, \"zoom\": 2}}') WHERE id = '{view}'"
+        ))
+        .await
+        .expect("stored as before");
+    assert_eq!(
+        holds_viewport(th, view).await,
+        ["true"],
+        "stored with a viewport"
+    );
+}
+
+/// Whether the row of `view` holds a viewport, as text: what a reader is never answered.
+async fn holds_viewport(th: &TestServer, view: &str) -> Vec<String> {
+    th.app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT CAST(fields->'canvasViewport' IS NOT NULL AS TEXT) FROM blocks \
+             WHERE id = '{view}'"
+        ))
+        .await
+        .expect("the view's row")
+}
+
+/// A canvas view stored with a viewport is stored without it once the server writes its row
+/// again in any way: brought back from the trash, or given a place among the board's views
+/// as another view is made (one that had none, as a view stored long ago may have).
+#[tokio::test]
+async fn a_canvas_written_again_by_the_server_is_stored_without_a_viewport() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (board, view, _, _) = canvas_board(&th, "open").await;
+    let path = view_path(&board, &view);
+
+    store_with_a_viewport(&th, &view, "fields").await;
+    th.client.delete(&path).await.check_no_content();
+    let back = th.client.post(&format!("{path}/restore"), &json!({})).await;
+    assert!(back.status.is_success(), "{}", back.text());
+    assert!(
+        back.value()["fields"].get("canvasViewport").is_none(),
+        "{}",
+        back.text()
+    );
+    assert_eq!(holds_viewport(&th, &view).await, ["false"], "brought back");
+
+    store_with_a_viewport(&th, &view, "fields - 'order'").await;
+    let next = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board}/views"),
+            &json!({"title": "Next", "viewType": "canvas"}),
+        )
+        .await;
+    next.check_created();
+    let placed = &stored_view(&th, &board, &view).await["fields"];
+    assert!(placed["order"].is_string(), "given a place: {placed}");
+    assert_eq!(holds_viewport(&th, &view).await, ["false"], "given a place");
     th.teardown().await;
 }
 

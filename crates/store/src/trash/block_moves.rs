@@ -1,7 +1,7 @@
 //! Moving blocks into the trash, as one deletion with the subscriptions and the
 //! reactions they keep there, and taking a deletion out of it again.
 
-use fvoci_model::{Block, new_id};
+use fvoci_model::{Block, BlockType, new_id};
 
 use super::reactions::{self, KeptReactions};
 use super::stored::KnownUsers;
@@ -153,6 +153,11 @@ pub(crate) async fn take_out_keeping_reactions(
     let mut known_users = KnownUsers::default();
     for block in &mut restored {
         adjust(block);
+        // What a view held that no view holds now (a viewport, as one deleted when that was
+        // the view's held) is not brought back: the row is written as it is read.
+        if block.block_type == BlockType::View {
+            block.drop_malformed_fields();
+        }
         block.deleted_at = None;
         block.updated_at = now;
         user_id.clone_into(&mut block.modified_by);
