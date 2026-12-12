@@ -87,9 +87,9 @@ impl App {
     /// the Markdown of each live unit the member wrote a page at a time, in
     /// `chapters/{chapter}/` below a chapter they wrote or in `units/`, then
     /// `course.json` with the course's title while `frame` shows it, at the start and
-    /// after the units alike, its schedule if they made it too, and the outline made of the very rows the Markdown is made of
-    /// (the chapters they wrote, read first, and their units), so that the two never
-    /// tell of different units. The outline has no bodies, is held whole, and is bounded
+    /// after the units alike, its schedule if they made it too, and the outline made of
+    /// the very rows the Markdown is made of (the chapters they wrote, read first, and
+    /// their units), so that the two never tell of different units. The outline has no bodies, is held whole, and is bounded
     /// by the limits of a course (2,000 units and 200 chapters). Its units written so
     /// far and no `course.json` if it stops being held while it is written.
     pub(super) async fn archive_course(

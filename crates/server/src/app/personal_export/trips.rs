@@ -119,10 +119,9 @@ impl App {
     /// Writes the trip `container` (of the workspace `space`) into the folder `dir`: the
     /// Markdown of the notes the member wrote a page at a time, then, if they made the
     /// trip and `frame` shows it, at the start and after the notes alike, its
-    /// `trip.json`. Its settings, travelers and expenses
-    /// are held whole as every read of a trip holds them (at most 200 travelers and
-    /// 5,000 expenses, with their splits), and the notes' lines without their bodies (at
-    /// most 200). Nothing if the trip they made went to the trash since the run listed
+    /// `trip.json`. Its settings, travelers and expenses are held whole as every read of
+    /// a trip holds them (at most 200 travelers and 5,000 expenses, with their splits),
+    /// and the notes' lines without their bodies (at most 200). Nothing if the trip they made went to the trash since the run listed
     /// it; its notes written so far and no `trip.json` if it stops being held while it
     /// is written.
     pub(super) async fn archive_trip(

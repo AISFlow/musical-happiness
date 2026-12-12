@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::personal_export_kinds::{
-    EXPORT, archive, held_in, id_of, journal_with, json_entry, made,
+    EXPORT, archive, course_with_units, held_in, id_of, journal_with, json_entry, made,
 };
 use crate::personal_export_own::{
     holds_only, let_edit, page_in, record_in_course, shut_out, study_records,
@@ -113,18 +113,17 @@ async fn a_trip_its_maker_no_longer_reads_goes_without_its_records() {
     ts.teardown().await;
 }
 
-/// A course and a trip A made, with B let in as an admin: B shuts A out of each while
-/// A's archive writes its units or its notes. Their `course.json` holds neither the
-/// course's title nor its schedule, and there is no `trip.json`: the frame read at the
-/// start is written only if A still reads it after the last page.
+/// A course with a schedule and a trip A made, with B let in as an admin: B shuts A out
+/// of each while A's archive writes its units or its notes. Its `course.json` holds
+/// neither the course's title nor its schedule, and there is no `trip.json`: the frame
+/// read at the start is written only if A still reads it after the last page.
 #[tokio::test]
 async fn a_course_or_trip_shut_while_it_is_written_goes_without_its_frame() {
     let ts = Setup::native().start().await.init_basic().await;
     let a = &confirm_password(&ts, &ts.client).await;
     let b = &confirm_password(&ts, &ts.client2).await;
     let (a_id, b_id) = (a.me().await.id, b.me().await.id);
-    let course = json!({"title": "Course of A", "visibility": "open"});
-    let course = id_of(&made(a, &format!("{TEST_WS}/courses"), &course).await);
+    let course = course_with_units(a).await;
     let trip = json!({"title": "Trip of A", "visibility": "open"});
     let trip = id_of(&made(a, &format!("{TEST_WS}/trips"), &trip).await);
     made(
@@ -154,16 +153,19 @@ async fn a_course_or_trip_shut_while_it_is_written_goes_without_its_frame() {
         go.notify_one();
         let of_a = download.await.expect("the download ends");
         let folder = if kind == BlockType::Unit {
-            ("courses", "Course of A")
+            ("courses", "Rust Course")
         } else {
             ("trips", "Trip of A")
         };
         let held = held_in(&of_a, folder.0, folder.1);
         assert!(!held.contains_key("trip.json"), "{:?}", held.keys());
-        if let Some(head) = held.get("course.json") {
-            let head: Value = serde_json::from_str(head).expect("course.json is JSON");
-            assert!(head.get("title").is_none(), "{head}");
-            assert!(head["schedule"].is_null(), "{head}");
+        if let Some(text) = held.get("course.json") {
+            let json: Value = serde_json::from_str(text).expect("course.json is JSON");
+            let course_head = &json["course"];
+            assert_eq!(course_head["id"], course.as_str(), "{text}");
+            assert!(course_head.get("title").is_none(), "{text}");
+            assert!(course_head["schedule"].is_null(), "{text}");
+            assert!(!text.contains("Rust Course"), "{text}");
         } else {
             assert_eq!(kind, BlockType::Page, "a course.json: {:?}", held.keys());
         }
