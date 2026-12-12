@@ -826,6 +826,19 @@ fn reads_identifiers_first(path: &str) -> bool {
     path.ends_with("/cards/batch-delete") || path.ends_with("/cards/batch-restore")
 }
 
+/// Whether a route read the identifier and found nothing (else any two answers compare alike):
+/// its own 404, not the router's, or removing no member, adding none or listing by nothing.
+fn read_and_found_nothing(method: &Method, path: &str, answer: &ApiResponse) -> bool {
+    let member = path.contains("/containers/") && path.contains("/members");
+    let nothing = match *method {
+        Method::DELETE if member => StatusCode::NO_CONTENT,
+        Method::POST if member => StatusCode::BAD_REQUEST,
+        Method::GET if path.starts_with("/users/me/time/entries?") => StatusCode::OK,
+        _ => StatusCode::NOT_FOUND,
+    };
+    answer.status == nothing && told(answer).1["detail"] != "route not found"
+}
+
 /// The parts of an answer a client could tell two requests apart by.
 fn told(response: &ApiResponse) -> (StatusCode, Value) {
     if response.body.is_empty() {
@@ -1507,16 +1520,8 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             "{method} {path}: {}",
             missing.text()
         );
-        // The route is there and reads the identifier: neither the router's 404 or 405 nor
-        // a refusal before the identifier is read, of which the comparison would hold anyway.
-        let routed = missing.status == StatusCode::METHOD_NOT_ALLOWED
-            || missing.status == StatusCode::NOT_FOUND
-                && missing.error_message() == "route not found";
-        let refused = matches!(
-            missing.status,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        );
-        assert!(!routed && !refused, "{method} {path}: {:?}", told(&missing));
+        let read = read_and_found_nothing(&method, &path, &missing);
+        assert!(read, "{method} {path}: {:?}", told(&missing));
         // (An empty value is not in the list: an empty path segment is another route,
         // and an empty member of a body is a missing one.)
         for no_identifier in [
