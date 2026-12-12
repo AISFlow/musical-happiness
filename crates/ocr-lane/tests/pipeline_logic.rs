@@ -20,6 +20,7 @@ use fvoci_ocr_lane::layout::{
     LAYOUT_NMS_IOU_THRESHOLD, LAYOUT_SCORE_THRESHOLD, LayoutRegion, PageOrientation, RawLayoutBox,
     merge_adjacent_tables, page_orientation, postprocess_layout,
 };
+use fvoci_ocr_lane::placement::place_lines;
 use fvoci_ocr_lane::probe::select_probe_indices;
 use fvoci_ocr_lane::types::{ImageSize, Language, LanguageSource, Need, PixelBox, RegionSource};
 
@@ -570,18 +571,20 @@ fn the_detector_input_keeps_the_maximum_side_and_the_pages_aspect() {
 
 #[test]
 fn the_probe_takes_only_lines_that_are_read() {
-    // A readable text region, and a figure's caption-like lines outside every region: wider,
-    // so a probe that ranked them would take them first.
-    let regions = vec![make_region("text", [0, 0, 600, 1000], 0.0)];
+    // A readable text region, and lines inside a figure, which are not read: wider, so a
+    // probe that ranked them would take them first.
+    let mut regions = vec![
+        make_region("text", [0, 0, 600, 1000], 0.0),
+        make_region("image", [650, 0, 1700, 400], 1.0),
+    ];
     let mut lines = Vec::new();
-    let mut assignments = Vec::new();
     for row in 0..6_u8 {
         let top = f32::from(row) * 60.0;
         lines.push(make_quad(20.0, top, 320.0, top + 30.0));
-        assignments.push(Some(0));
         lines.push(make_quad(700.0, top, 1600.0, top + 30.0));
-        assignments.push(None);
     }
+    let assignments = place_lines(&lines, &mut regions);
+    assert_eq!(regions.len(), 2, "no line was missed by the layout");
     let picked = select_probe_indices(&lines, &assignments, &regions, 6);
     assert_eq!(picked.len(), 6, "six lines are probed: {picked:?}");
     assert!(
@@ -716,4 +719,81 @@ fn hangul_guessed_under_the_bar_do_not_outweigh_hangul_read_clearly() {
     let decision = decide_from_probes(&samples, None);
     assert_eq!(decision.family, RecognizerFamily::Korean);
     assert_eq!(decision.guess.code, Language::Ko);
+}
+
+#[test]
+fn a_horizontal_line_outside_every_region_is_read_where_it_stands() {
+    // Two columns; the layout found the left column, a small figure atop the right one and
+    // the right column below it, and missed the rest.
+    let mut regions = vec![
+        make_region("text", [0, 300, 480, 900], 0.0),
+        make_region("image", [520, 300, 700, 420], 1.0),
+        make_region("text", [520, 450, 1000, 900], 2.0),
+    ];
+    let lines = vec![
+        make_quad(50.0, 100.0, 950.0, 130.0), // 0: a running header, missed
+        make_quad(20.0, 320.0, 460.0, 350.0), // 1: the left column
+        make_quad(720.0, 310.0, 1000.0, 340.0), // 2: a paragraph beside the figure, missed
+        make_quad(720.0, 350.0, 1000.0, 380.0), // 3: its second line, missed
+        make_quad(705.0, 400.0, 735.0, 420.0), // 4: a tick of the figure, beside it
+        make_quad(488.0, 300.0, 512.0, 600.0), // 5: a vertical line in the gutter
+        make_quad(540.0, 470.0, 980.0, 500.0), // 6: the right column
+        make_quad(50.0, 950.0, 950.0, 980.0), // 7: a footer, missed
+    ];
+    let assignments = place_lines(&lines, &mut regions);
+    let labels: Vec<&str> = regions.iter().map(|region| region.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["text", "text", "image", "text", "text", "text"],
+        "the header first, the paragraph after the figure, the footer last"
+    );
+    assert_eq!(regions[0].bbox, PixelBox::new(50, 100, 950, 130));
+    assert_eq!(regions[3].bbox, PixelBox::new(720, 310, 1000, 380));
+    assert_eq!(
+        assignments,
+        [
+            Some(0),
+            Some(1),
+            Some(3),
+            Some(3),
+            None,
+            None,
+            Some(4),
+            Some(5)
+        ],
+        "the figure's tick and the vertical line are not read"
+    );
+
+    let mut probed = select_probe_indices(&lines, &assignments, &regions, 8);
+    probed.sort_unstable();
+    assert_eq!(probed, [0, 1, 2, 3, 6, 7], "every line read is probed");
+
+    let texts = [
+        (0, "header"),
+        (1, "left"),
+        (2, "beside one"),
+        (3, "beside two"),
+        (6, "right"),
+        (7, "footer"),
+    ];
+    let recognized: Vec<RecognizedLine> = texts
+        .iter()
+        .map(|&(idx, text)| RecognizedLine {
+            quad: lines[idx],
+            text: text.to_owned(),
+            confidence: 0.9,
+            region_index: assignments[idx],
+        })
+        .collect();
+    let (out, text) = assemble_regions(&regions, &recognized, (1000, 1000), HanjaFlag::None);
+    assert_eq!(out.len(), 5, "every region read; the figure is skipped");
+    assert_eq!(
+        text, "header\n\nleft\n\nbeside one\nbeside two\n\nright\n\nfooter",
+        "in reading order"
+    );
+
+    // With no layout region, every line is read by the whole-page fallback: none is added.
+    let mut none = Vec::new();
+    assert_eq!(place_lines(&lines, &mut none), vec![None; lines.len()]);
+    assert_eq!(none.len(), 0, "no region is added");
 }

@@ -156,7 +156,9 @@ pub enum RegionSource {
 /// One reading-ordered document region in the OCR response.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Region {
-    /// `PP-DocLayoutV3` class label (e.g. `"text"`, `"table"`, `"vertical_text"`).
+    /// `PP-DocLayoutV3` class label (e.g. `"text"`, `"table"`, `"vertical_text"`). Horizontal
+    /// lines no layout box holds, other than a graphic's labels, are read where they stand,
+    /// as a `"text"` region around those read at one place in the order.
     pub label: String,
     /// Region bounding box `[x1, y1, x2, y2]` in original image pixels.
     #[serde(rename = "box")]

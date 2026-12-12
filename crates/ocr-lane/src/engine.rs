@@ -10,8 +10,7 @@ use ort::environment::Environment;
 use ort::session::Session;
 
 use crate::assign::{
-    HanjaFlag, LineQuad, RecognizedLine, assemble_regions, assign_lines_to_regions,
-    split_cross_column_lines,
+    HanjaFlag, LineQuad, RecognizedLine, assemble_regions, split_cross_column_lines,
 };
 use crate::crop::DET_MAX_SIDE_LEN;
 use crate::ctc::{CtcDecoder, DEFAULT_TEXT_SCORE};
@@ -25,6 +24,7 @@ use crate::layout::{
 };
 use crate::model_contract::{check_model, det_contract, layout_contract, rec_contract};
 use crate::onnx_ops::{build_session, read_decoder, run_det, run_layout};
+use crate::placement::place_lines;
 use crate::probe::{PageLines, ProbeRun, probe_and_seed, recognize_remaining};
 use crate::types::{ImageSize, Language, Need, PageResponse, TimingsMs};
 
@@ -233,7 +233,7 @@ impl OnnxEngine {
         // 1. Layout analysis via PP-DocLayoutV3.
         let t_layout = Instant::now();
         let raw_layout = run_layout(&mut sessions.layout, image)?;
-        let layout_regions = postprocess_layout(
+        let mut layout_regions = postprocess_layout(
             &raw_layout,
             size,
             LAYOUT_SCORE_THRESHOLD,
@@ -247,7 +247,8 @@ impl OnnxEngine {
         let t_det = Instant::now();
         let raw_lines = run_det(&mut sessions.det, image, self.config.det_max_side)?;
         let lines = split_cross_column_lines(&raw_lines, &layout_regions);
-        let assignments = assign_lines_to_regions(&lines, &layout_regions);
+        // Lines the layout found no box for are read where they stand (see place_lines).
+        let assignments = place_lines(&lines, &mut layout_regions);
         let det_ms = elapsed_ms(t_det);
         check_cancelled(cancelled)?;
 

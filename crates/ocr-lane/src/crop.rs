@@ -136,6 +136,12 @@ fn crop_extent(quad: LineQuad) -> (u32, u32) {
     (side(crop_w), side(crop_h))
 }
 
+/// Whether `quad` is a vertical line, whose crop is turned to be read across.
+pub fn is_vertical_line(quad: LineQuad) -> bool {
+    let (crop_w, crop_h) = crop_extent(quad);
+    is_vertical_crop(crop_w, crop_h)
+}
+
 /// Whether a crop of this size is a vertical line, turned to be read across.
 fn is_vertical_crop(crop_w: u32, crop_h: u32) -> bool {
     u32_to_f32(crop_h) / u32_to_f32(crop_w) >= VERTICAL_CROP_ROTATE_RATIO

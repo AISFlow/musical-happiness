@@ -20,6 +20,7 @@ pub mod limits;
 mod model_contract;
 mod onnx_ops;
 mod page_worker;
+pub mod placement;
 pub mod probe;
 pub mod ready;
 pub mod types;

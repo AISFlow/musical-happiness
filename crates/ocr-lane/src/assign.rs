@@ -6,10 +6,10 @@ use crate::layout::LayoutRegion;
 use crate::types::{Need, PixelBox, Region, RegionSource};
 
 /// Margin (in pixels) added around a layout box when matching line centers.
-const CONTAINMENT_MARGIN_PX: f32 = 4.0;
+pub(crate) const CONTAINMENT_MARGIN_PX: f32 = 4.0;
 
 /// Minimum fraction of a line's area inside a region to assign it by overlap fallback.
-const MIN_OVERLAP_FRACTION: f32 = 0.25;
+pub(crate) const MIN_OVERLAP_FRACTION: f32 = 0.25;
 
 /// Y-coordinate grouping threshold (pixels) for sorting lines within a single region:
 /// how far below the line before it a line's top may start and stay in its row.
@@ -376,7 +376,7 @@ fn mean_confidence(lines: &[&RecognizedLine]) -> f32 {
     clippy::cast_precision_loss,
     reason = "small counts and coordinates fit cleanly in f32"
 )]
-const fn u32_to_f32(value: u32) -> f32 {
+pub(crate) const fn u32_to_f32(value: u32) -> f32 {
     value as f32
 }
 
