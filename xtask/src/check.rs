@@ -78,6 +78,9 @@ pub(crate) fn run(root: &Path, licenses: Licenses) -> Result<()> {
             let text = guards::run(&workspace, &guards::TEXT_GUARDS, Listing::Short);
             banned.and(workspaces).and(text)
         }),
+        Step::new("secrets", || {
+            guards::run(&workspace, &guards::SECRET_GUARDS, Listing::Short)
+        }),
         Step::new("layers", || {
             // All run, so that one's failure does not hide another's.
             let layers = crate::layers::run(root);
