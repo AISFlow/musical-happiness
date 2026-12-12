@@ -773,21 +773,21 @@ fn few_tests_connect_as_a_superuser() {
     // is past the wall and of the databases the store refuses (`common::empty_database`),
     // and this file, which names what it looks for.
     const ALLOWED: [&str; 10] = [
+        "server/tests/api/administered_apart.rs",
         "server/tests/api/common.rs",
         "server/tests/api/organizations.rs",
-        "server/tests/api/table_owner.rs",
         "store/src/testing.rs",
         "store/src/testing/databases.rs",
+        "store/tests/store/administered_apart.rs",
         "store/tests/store/common.rs",
         "store/tests/store/postgres_catalog_security.rs",
-        "store/tests/store/table_owner.rs",
         "store/tests/store/tenancy_sources.rs",
         "store/tests/store/tenancy_tables.rs",
     ];
     let connecting = files_naming(&[
         "create_as_superuser",
         "create_as_role_with_bypassrls",
-        "create_owned_apart",
+        "create_administered_apart",
         "connecting_as_superuser",
         "SUPERUSER_CONN_STRING_ENV",
     ]);
@@ -799,11 +799,12 @@ fn few_tests_connect_as_a_superuser() {
 /// changing or analyzing a table, installing a trigger or writing the record of the
 /// migrations, and never to read or write rows past the wall.
 #[test]
-fn few_tests_act_as_the_owner_of_the_tables() {
+fn few_tests_act_as_the_administrator_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
     const ALLOWED: [&str; 34] = [
+        "server/tests/api/administered_apart.rs",
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -819,8 +820,8 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "server/tests/api/search_scale.rs",
         // An upload whose close, or whose row's removal, a trigger the owner adds refuses.
         "server/tests/api/signed_uploads.rs",
-        "server/tests/api/table_owner.rs",
         "store/src/testing/databases.rs",
+        "store/tests/store/administered_apart.rs",
         // The plan of the sweep of deadlines, on tables the owner analyzed.
         "store/tests/store/board_automation_due.rs",
         // A deadline whose rules a trigger the owner adds refuses.
@@ -842,14 +843,16 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         // The index job's stale groups: the seeded rows analyzed, as autovacuum would.
         "store/tests/store/search_index.rs",
         "store/tests/store/setup.rs",
-        "store/tests/store/table_owner.rs",
         "store/tests/store/tenancy_sources.rs",
         "store/tests/store/tenancy_tables.rs",
         "store/tests/store/trash_file_race.rs",
         "store/tests/store/webhook_batches.rs",
         "store/tests/store/webhooks.rs",
     ];
-    let acting = files_naming(&["owner_database_connection", "execute_as_owner"]);
+    let acting = files_naming(&[
+        "administrator_database_connection",
+        "execute_as_administrator",
+    ]);
     assert_eq!(
         acting, ALLOWED,
         "the files that act as the owner of the tables"

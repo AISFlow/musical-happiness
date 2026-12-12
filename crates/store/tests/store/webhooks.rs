@@ -22,7 +22,7 @@ use fvoci_store::{
     Settled, Store, StoreError,
 };
 
-use crate::common::{self, TestStore};
+use crate::common::{self, TestStore, connect_past_the_store};
 
 const T0: i64 = 1_800_000_000_000;
 
@@ -224,7 +224,7 @@ impl Gate {
 
     /// A gate the test holds, and the seam `seam` makes of its key.
     async fn with_seam(test: &TestStore, seam: impl FnOnce(i64) -> String) -> Self {
-        let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+        let mut conn = connect_past_the_store(&test.administrator_database_connection()).await;
         let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
             .fetch_one(&mut conn)
             .await

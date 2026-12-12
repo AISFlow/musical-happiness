@@ -164,7 +164,7 @@ async fn a_store_that_fails_for_a_moment_empties_no_room_and_one_that_stays_fail
     let (t, mut one, mut two) = two_in_a_room(&th, &paragraphs(&["first"])).await;
     let collab = th.app.collab();
     let rename = async |from: &str, to: &str| {
-        th.execute_as_owner(&format!("ALTER TABLE {from} RENAME TO {to}"))
+        th.execute_as_administrator(&format!("ALTER TABLE {from} RENAME TO {to}"))
             .await;
     };
     let reached = async |at: &tokio::sync::Notify, step: &str| {

@@ -151,10 +151,11 @@ async fn a_row_whose_write_fails_is_left_alone_and_the_rows_after_it_go_on() {
     .await;
     // Every write of the first row's vector fails, and is counted where a rollback
     // does not take the count back.
-    th.execute_as_owner("CREATE SEQUENCE index_attempts").await;
-    th.execute_as_owner("GRANT SELECT ON SEQUENCE index_attempts TO PUBLIC")
+    th.execute_as_administrator("CREATE SEQUENCE index_attempts")
         .await;
-    th.execute_as_owner(&format!(
+    th.execute_as_administrator("GRANT SELECT ON SEQUENCE index_attempts TO PUBLIC")
+        .await;
+    th.execute_as_administrator(&format!(
         "CREATE FUNCTION refuse_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER \
          SET search_path FROM CURRENT AS $refuse$ BEGIN \
            IF NEW.block_id = '{refused}' AND NEW.analyzer_version > 0 THEN \
@@ -165,7 +166,7 @@ async fn a_row_whose_write_fails_is_left_alone_and_the_rows_after_it_go_on() {
          END $refuse$"
     ))
     .await;
-    th.execute_as_owner(
+    th.execute_as_administrator(
         "CREATE TRIGGER refuse_one BEFORE UPDATE ON search_blocks \
          FOR EACH ROW EXECUTE FUNCTION refuse_one()",
     )

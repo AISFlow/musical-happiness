@@ -101,7 +101,7 @@ async fn fill(test: &common::TestStore, own: &Store, diary_id: &str, user_id: &s
     }
     // The owner of the tables analyzes them: the server's role may not.
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         "ANALYZE blocks; ANALYZE diary_days",
     )
     .await;

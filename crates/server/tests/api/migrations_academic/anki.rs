@@ -166,7 +166,7 @@ async fn a_deck_whose_cards_cannot_be_stored_leaves_no_media_course() {
         "CREATE TRIGGER test_no_card BEFORE INSERT ON fsrs_cards \
          FOR EACH ROW EXECUTE FUNCTION test_no_card()",
     ] {
-        ts.execute_as_owner(statement).await;
+        ts.execute_as_administrator(statement).await;
     }
     let containers = count_rows(&ts, "containers").await;
     let files = count_rows(&ts, "files").await;

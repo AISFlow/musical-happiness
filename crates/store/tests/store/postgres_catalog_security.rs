@@ -8,7 +8,7 @@
 //! waiting for a lock, and is ended when it stands open with nothing under way.
 
 use fvoci_store::Store;
-use fvoci_store::testing::{ORG_TABLES, TableOwner, TestDatabase};
+use fvoci_store::testing::{Administrator, ORG_TABLES, TestDatabase};
 use sqlx::postgres::PgConnection;
 
 use crate::common;
@@ -24,12 +24,12 @@ type Powers = (String, bool, bool, bool, bool, bool, bool);
 /// ownership of the schema's tables.
 #[tokio::test]
 async fn the_role_of_the_server_has_no_power_past_its_grants() {
-    for owner in [TableOwner::Superuser, TableOwner::Role] {
-        let database = TestDatabase::create_owned_apart(owner).await;
-        let owners = Store::connect(database.owner_database_connection())
+    for administrator in [Administrator::Superuser, Administrator::Role] {
+        let database = TestDatabase::create_administered_apart(administrator).await;
+        let as_administrator = Store::connect(database.administrator_database_connection())
             .await
             .expect("the owner brings the schema up to date");
-        owners.close().await;
+        as_administrator.close().await;
         let mut conn = common::connect_past_the_store(database.database_connection()).await;
         let (role, superuser, bypass, create_role, create_db, replication, no_memberships): Powers =
             sqlx::query_as(
@@ -44,11 +44,11 @@ async fn the_role_of_the_server_has_no_power_past_its_grants() {
         assert_eq!(
             (superuser, bypass, create_role, create_db, replication),
             (false, false, false, false, false),
-            "{owner:?} ({role}): no superuser, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION"
+            "{administrator:?} ({role}): no superuser, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION"
         );
         assert!(
             no_memberships,
-            "{owner:?} ({role}): member of no other role"
+            "{administrator:?} ({role}): member of no other role"
         );
         let owned_tables: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_class AS c \
@@ -60,7 +60,7 @@ async fn the_role_of_the_server_has_no_power_past_its_grants() {
         .expect("the tables' owners are read");
         assert_eq!(
             owned_tables, 0,
-            "{owner:?} ({role}): owns no table of the schema"
+            "{administrator:?} ({role}): owns no table of the schema"
         );
         drop(conn);
         database.remove().await;
@@ -161,17 +161,17 @@ async fn every_function_of_the_schema_keeps_its_path_and_is_its_owners_alone() {
 /// role reads it, and neither it nor PUBLIC nor any role but the owner writes it.
 #[tokio::test]
 async fn the_record_of_the_migrations_is_written_by_its_owner_alone() {
-    for owner in [TableOwner::Superuser, TableOwner::Role] {
-        let database = TestDatabase::create_owned_apart(owner).await;
-        let owners = Store::connect(database.owner_database_connection())
+    for administrator in [Administrator::Superuser, Administrator::Role] {
+        let database = TestDatabase::create_administered_apart(administrator).await;
+        let as_administrator = Store::connect(database.administrator_database_connection())
             .await
             .expect("the owner brings the schema up to date");
-        owners.close().await;
+        as_administrator.close().await;
         let mut conn = common::connect_past_the_store(database.database_connection()).await;
         assert_eq!(
             record_privileges(&mut conn).await,
             (true, false, false, false, false),
-            "{owner:?}: the role reads the record, and writes none of it"
+            "{administrator:?}: the role reads the record, and writes none of it"
         );
         let writers: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END \
@@ -185,7 +185,7 @@ async fn the_record_of_the_migrations_is_written_by_its_owner_alone() {
         assert_eq!(
             writers,
             Vec::<String>::new(),
-            "{owner:?}: none but the owner writes"
+            "{administrator:?}: none but the owner writes"
         );
         let refused = sqlx::query("DELETE FROM _sqlx_migrations")
             .execute(&mut conn)
@@ -194,7 +194,11 @@ async fn the_record_of_the_migrations_is_written_by_its_owner_alone() {
         let code = refused
             .as_database_error()
             .and_then(sqlx::error::DatabaseError::code);
-        assert_eq!(code.as_deref(), Some("42501"), "{owner:?}: {refused}");
+        assert_eq!(
+            code.as_deref(),
+            Some("42501"),
+            "{administrator:?}: {refused}"
+        );
         drop(conn);
         database.remove().await;
     }

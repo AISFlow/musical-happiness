@@ -518,7 +518,7 @@ async fn across_organizations(th: &TestServer, smtp: &FakeSmtp, org: &Org) {
 /// the table of the sessions is out of the store's reach: a lookup of the session fails.
 async fn preview_without_sessions(th: &TestServer, token: &str, session: &str) -> ApiResponse {
     let rename = async |from: &str, to: &str| {
-        th.execute_as_owner(&format!("ALTER TABLE {from} RENAME TO {to}"))
+        th.execute_as_administrator(&format!("ALTER TABLE {from} RENAME TO {to}"))
             .await;
     };
     let cookie = format!("{SESSION_COOKIE}={session}; {SIGNUP_COOKIE}=a-marker");

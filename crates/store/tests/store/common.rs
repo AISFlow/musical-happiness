@@ -4,7 +4,7 @@
 
 use fvoci_model::{Block, Container, ContainerVisibility, DuplicateAs, User, Workspace, new_id};
 use fvoci_store::testing::millis_sql;
-use fvoci_store::testing::{TableOwner, TestDatabase};
+use fvoci_store::testing::{Administrator, TestDatabase};
 use fvoci_store::{Purged, Store, StoreError};
 use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
@@ -58,10 +58,10 @@ pub(crate) async fn organization(store: &Store, name: &str) -> (String, String) 
 }
 
 /// Creates a database without a table, whose tables the superuser is to make
-/// ([`TestDatabase::owner_database_connection`]), without connecting a store to it: for
+/// ([`TestDatabase::administrator_database_connection`]), without connecting a store to it: for
 /// the tests of what [`Store::connect`] makes of a database that is not this server's.
 pub(crate) async fn empty_database() -> TestDatabase {
-    TestDatabase::create_owned_apart(TableOwner::Superuser).await
+    TestDatabase::create_administered_apart(Administrator::Superuser).await
 }
 
 /// A PostgreSQL connection of the test's own to its database, past the store and past
@@ -229,8 +229,8 @@ impl TestStore {
     }
 
     /// The URL of this test's database, as the owner of its tables connects to it.
-    pub(crate) fn owner_database_connection(&self) -> String {
-        self.database.owner_database_connection().to_owned()
+    pub(crate) fn administrator_database_connection(&self) -> String {
+        self.database.administrator_database_connection().to_owned()
     }
 
     /// Closes the store and removes its database.

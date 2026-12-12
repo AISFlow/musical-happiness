@@ -517,7 +517,11 @@ async fn what_the_job_is_still_to_analyze_is_read_an_entry_a_group_not_a_row() {
         .await
         .expect("the stale rows are seeded");
     // Its statistics, as autovacuum keeps them: all of it is stale after a new analyzer.
-    common::execute_raw(&test.owner_database_connection(), "ANALYZE search_blocks").await;
+    common::execute_raw(
+        &test.administrator_database_connection(),
+        "ANALYZE search_blocks",
+    )
+    .await;
     let alone = Store::open_with_max_connections(&test.database_connection(), 1)
         .await
         .expect("one connection");

@@ -10,7 +10,7 @@
 //! - a file read while its plan changes is read again (28A, the line review);
 //! - the pages read from a file are refused when it is overwritten as they are stored.
 //!
-//! `F5`, the owner of the search functions held by the policies, is in `table_owner.rs`.
+//! `F5`, the owner of the search functions held by the policies, is in `administered_apart.rs`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use fvoci_model::{Card, Container, ContainerVisibility};
 use fvoci_server::Server;
 use fvoci_server::config::Configuration;
-use fvoci_store::testing::{TableOwner, TestDatabase, forget_migration};
+use fvoci_store::testing::{Administrator, TestDatabase, forget_migration};
 use fvoci_store::{SchemaCheck, Store};
 
 use crate::boards::new_board;
@@ -21,9 +21,9 @@ use crate::content_search::new_card;
 /// the tables, whoever owns them.
 #[tokio::test]
 async fn a_server_serves_tables_its_role_does_not_own() {
-    for owner in [TableOwner::Superuser, TableOwner::Role] {
+    for administrator in [Administrator::Superuser, Administrator::Role] {
         let th = Setup::one_user()
-            .connecting_as_a_role_that_does_not_own_the_tables(owner)
+            .connecting_as_a_role_that_does_not_own_the_tables(administrator)
             .start()
             .await;
         let board: Container = th
@@ -47,7 +47,7 @@ async fn a_server_serves_tables_its_role_does_not_own() {
             .get(&format!("{TEST_WS}/cards/{}", card.id))
             .await
             .ok_json();
-        assert_eq!(read.title, "Owned apart", "{owner:?}");
+        assert_eq!(read.title, "Owned apart", "{administrator:?}");
         th.teardown().await;
     }
 }
@@ -58,17 +58,17 @@ async fn a_server_serves_tables_its_role_does_not_own() {
 /// is up to date does nothing, and one of a schema behind is refused. Whoever owns the
 /// tables.
 #[tokio::test]
-async fn a_server_waits_for_the_owner_to_migrate_a_schema_behind_it() {
-    for owner in [TableOwner::Superuser, TableOwner::Role] {
-        the_owner_migrates_while_no_server_serves(owner).await;
+async fn a_server_waits_for_the_administrator_to_migrate_a_schema_behind_it() {
+    for administrator in [Administrator::Superuser, Administrator::Role] {
+        the_administrator_migrates_while_no_server_serves(administrator).await;
     }
 }
 
-async fn the_owner_migrates_while_no_server_serves(owner: TableOwner) {
+async fn the_administrator_migrates_while_no_server_serves(administrator: Administrator) {
     let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("api-tests")
         .join(fvoci_model::new_id());
-    let database = TestDatabase::create_owned_apart(owner).await;
+    let database = TestDatabase::create_administered_apart(administrator).await;
     let config = |database_connection: &str| Configuration {
         database_connection: database_connection.to_owned(),
         file_storage_path: directory.join("uploads").display().to_string(),
@@ -83,10 +83,10 @@ async fn the_owner_migrates_while_no_server_serves(owner: TableOwner) {
     let refusal = format!("{refused:#}");
     assert!(
         refusal.contains("fvoci-server --migrate"),
-        "{owner:?}: {refusal}"
+        "{administrator:?}: {refusal}"
     );
 
-    fvoci_server::app::migrate_database(&config(database.owner_database_connection()))
+    fvoci_server::app::migrate_database(&config(database.administrator_database_connection()))
         .await
         .expect("the owner brings the schema up to date");
 
@@ -96,38 +96,42 @@ async fn the_owner_migrates_while_no_server_serves(owner: TableOwner) {
 
     // Up to date, a migration leaves the schema alone while the server serves it, as a
     // second `up` of the compose file asks for one.
-    fvoci_server::app::migrate_database(&config(database.owner_database_connection()))
+    fvoci_server::app::migrate_database(&config(database.administrator_database_connection()))
         .await
         .expect("nothing to do while the server serves the database");
     // Behind, the owner's check says the migrations are to be applied, changing
     // nothing, and the migration waits for the lock the server holds, and gives up.
-    forget_migration(database.owner_database_connection(), 1).await;
-    fvoci_server::app::check_database(&config(database.owner_database_connection()))
+    forget_migration(database.administrator_database_connection(), 1).await;
+    fvoci_server::app::check_database(&config(database.administrator_database_connection()))
         .await
         .expect("the check of a schema behind changes nothing");
-    let store = Store::open(database.owner_database_connection())
+    let store = Store::open(database.administrator_database_connection())
         .await
         .expect("the owner connects");
     assert_eq!(
         store.check_schema().await.expect("checked"),
         SchemaCheck::Behind,
-        "{owner:?}: the migrations are to be applied"
+        "{administrator:?}: the migrations are to be applied"
     );
     store.close().await;
-    the_migration_waits_for_the_server(&config(database.owner_database_connection()), owner).await;
+    the_migration_waits_for_the_server(
+        &config(database.administrator_database_connection()),
+        administrator,
+    )
+    .await;
     server.shutdown().await;
     database.remove().await;
 }
 
 /// The owner's migration of a schema behind waits for the lock of the server that
 /// serves the database, and gives up, saying what to do.
-async fn the_migration_waits_for_the_server(config: &Configuration, owner: TableOwner) {
+async fn the_migration_waits_for_the_server(config: &Configuration, administrator: Administrator) {
     let busy = fvoci_server::app::migrate_database(config)
         .await
         .expect_err("no migration while a server serves the database");
     let said = format!("{busy:#}");
     assert!(
         said.contains("another process is the server") && said.contains("stop it"),
-        "{owner:?}: {said}"
+        "{administrator:?}: {said}"
     );
 }
