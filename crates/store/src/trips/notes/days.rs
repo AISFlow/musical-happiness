@@ -74,7 +74,7 @@ pub(crate) fn places_of(rows: &[Row]) -> Result<HashMap<String, u32>, StoreError
 
 impl Store {
     /// The place of each day of the trip `trip_id` among its days, from 1, by its note's
-    /// id ([`DayPlaces`]).
+    /// id, in the order the trip lists its notes.
     ///
     /// # Errors
     ///

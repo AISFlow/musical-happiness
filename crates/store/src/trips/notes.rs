@@ -4,6 +4,8 @@
 //! changed, deleted and brought back as blocks are; what is the trip's own is where a
 //! new one goes among them, the notes a trip starts with, and moving one.
 
+pub(super) mod days;
+
 use fvoci_model::{
     Block, BlockType, Body, JsonMap, NewTripNote, PAGE_ORDER_FIELD, PageLimits, RefusalReason,
     Refusals, TRIP_DAY_DATE_FIELD, TripList, TripNotePatch, TripNoteSeed, TripSectionKind,

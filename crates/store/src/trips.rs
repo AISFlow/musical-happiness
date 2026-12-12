@@ -4,7 +4,6 @@
 //! (`snapshot`), its trash snapshot and restore, its copy, search, Today, and the import
 //! of a workbook (`import`).
 
-mod days;
 mod expenses;
 mod guards;
 mod import;

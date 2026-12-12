@@ -8,7 +8,7 @@ use fvoci_model::{
     TodayWorkspaceMeta, WorkspaceRole, add_days, days_between,
 };
 
-use super::days::DayPlaces;
+use super::notes::days::DayPlaces;
 use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Scope};

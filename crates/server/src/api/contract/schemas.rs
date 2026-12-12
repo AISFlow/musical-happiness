@@ -174,7 +174,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("Readiness", Members::All),
     ("ReadinessCheck", Members::AsWritten),
     ("SearchHit", Members::AsWritten),
-    ("SearchTripDay", Members::AllBut(&["date", "tripStart"])),
     ("ServerMetadata", Members::AsWritten),
     ("Automation", Members::AllBut(&["paused"])),
     ("AutomationSettings", Members::All),

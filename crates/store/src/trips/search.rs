@@ -7,7 +7,7 @@ use fvoci_model::{ContainerKind, SearchHit, SearchTripDay, SnippetPart};
 
 use std::time::Instant;
 
-use super::days::{day_notes_sql, places_of};
+use super::notes::days::{day_notes_sql, places_of};
 use crate::Store;
 use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
