@@ -310,11 +310,15 @@ impl Walk {
             ("a", Reading::Title) => {
                 let title = std::mem::take(&mut self.text);
                 self.text_chars = 0;
+                self.reading = Reading::Nothing;
+                if self.held.take(title.len()).is_err() {
+                    self.drafts.pop();
+                    self.leave_out();
+                    return;
+                }
                 if let Some(draft) = self.drafts.last_mut() {
-                    self.held.count(title.len());
                     draft.title = title;
                 }
-                self.reading = Reading::Nothing;
                 self.after_bookmark = true;
             }
             ("h3", Reading::Folder { root }) => {
@@ -357,9 +361,7 @@ impl Walk {
     fn start_bookmark(&mut self, tag: &Tag) {
         self.anchors += 1;
         if self.drafts.len() >= IMPORT_MAX_BOOKMARKS || self.held.is_spent() {
-            self.report.skipped = self.report.skipped.saturating_add(1);
-            self.report.notice(ColdStartWarningCode::LeftOut);
-            self.reading = Reading::Nothing;
+            self.leave_out();
             return;
         }
         let added = attribute(tag, "add_date").or_else(|| attribute(tag, "time_added"));
@@ -369,23 +371,36 @@ impl Walk {
                 .take(MAX_TAGS * 2)
                 .collect()
         });
+        let (folders, new_path) = self.path();
         let draft = Draft {
             href: attribute(tag, "href").unwrap_or_default().to_owned(),
             saved_at: added.and_then(saved_at),
             tags,
-            folders: self.path(),
+            folders,
             archived: self.archived,
             ..Draft::default()
         };
-        self.held.count(draft.bytes());
+        if self.held.take(draft.bytes() + new_path).is_err() {
+            self.leave_out();
+            return;
+        }
         self.drafts.push(draft);
         self.start(Reading::Title);
     }
 
-    /// The folders open, as the bookmarks in them share them.
-    fn path(&mut self) -> Rc<FolderPath> {
+    /// The bookmark being read is left out: what it holds is past what the drafts may
+    /// hold, or it is one past what an import keeps.
+    fn leave_out(&mut self) {
+        self.report.skipped = self.report.skipped.saturating_add(1);
+        self.report.notice(ColdStartWarningCode::LeftOut);
+        self.reading = Reading::Nothing;
+    }
+
+    /// The folders open, as the bookmarks in them share them, and the bytes they hold
+    /// where this is their first bookmark (none where they are shared already).
+    fn path(&mut self) -> (Rc<FolderPath>, usize) {
         if let Some(path) = &self.path {
-            return Rc::clone(path);
+            return (Rc::clone(path), 0);
         }
         let path = Rc::new(FolderPath {
             tags: self
@@ -396,9 +411,9 @@ impl Walk {
                 .collect(),
             unreadable: self.folders.iter().any(|folder| folder.unreadable),
         });
-        self.held.count(path.bytes());
         self.path = Some(Rc::clone(&path));
-        path
+        let bytes = path.bytes();
+        (path, bytes)
     }
 
     fn text(&mut self, text: &str) {
@@ -430,12 +445,16 @@ impl Walk {
         }
         let note = std::mem::take(&mut self.text);
         self.text_chars = 0;
+        self.reading = Reading::Nothing;
+        let note = note.trim();
+        if self.held.take(note.len()).is_err() {
+            self.drafts.pop();
+            self.leave_out();
+            return;
+        }
         if let Some(draft) = self.drafts.last_mut() {
-            let note = note.trim();
-            self.held.count(note.len());
             note.clone_into(&mut draft.note);
         }
-        self.reading = Reading::Nothing;
     }
 }
 

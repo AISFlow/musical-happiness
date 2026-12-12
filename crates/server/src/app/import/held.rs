@@ -40,12 +40,6 @@ impl Held {
         Err(Spent { most: self.most })
     }
 
-    /// Counts `bytes` held already, whether there was room or not: once they reach the
-    /// most, it is spent.
-    pub(crate) const fn count(&mut self, bytes: usize) {
-        self.left = self.left.saturating_sub(bytes);
-    }
-
     /// Whether nothing more may be held.
     pub(crate) const fn is_spent(&self) -> bool {
         self.left == 0
