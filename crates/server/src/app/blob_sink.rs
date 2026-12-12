@@ -10,11 +10,10 @@ mod dav;
 mod finalize;
 
 pub use self::dav::DavPutTarget;
-pub(crate) use self::dav::cleanup_dav_outcome;
+pub(crate) use self::dav::{cleanup_dav_outcome, dav_uploaded};
 
 use std::path::PathBuf;
 
-use bytes::Bytes;
 use fvoci_model::{BLOB_PART_BYTES, BlobKey, BlobRef, CleanFilename, FileRecord, new_id};
 use fvoci_store::BlobAttach;
 use sha2::{Digest as _, Sha256};
@@ -22,8 +21,9 @@ use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
 pub(super) use self::finalize::HeldBlob;
-pub(crate) use self::finalize::finish_blob_outcome;
+pub(crate) use self::finalize::{Held, finish_blob_outcome};
 use self::finalize::{Reservation, abort_reason_for, cleanup_aborted_sink};
+pub(crate) use self::finalize::{recorded_or_given_up, written_or_given_up};
 use super::App;
 use super::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
@@ -430,14 +430,7 @@ impl StreamingBlobSink {
                 self.multipart_id = Some(id.clone());
                 id
             };
-            let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
-            let index = self.part_etags.len();
-            let payload = Bytes::from(std::mem::take(&mut self.buffer));
-            let len = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-            let etag = s3
-                .put_part(&self.blob_path, &multipart_id, index, vec![payload])
-                .await?;
-            self.part_etags.push((etag, len));
+            self.put_part(&multipart_id).await?;
             self.buffer.reserve_exact(BLOB_PART_BYTES);
         } else {
             let chunk = std::mem::take(&mut self.buffer);

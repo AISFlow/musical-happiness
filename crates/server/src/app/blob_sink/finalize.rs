@@ -1,8 +1,10 @@
 //! Finalization, deduplication settlement, and abort cleanup for [`StreamingBlobSink`].
 
+use std::mem;
+
 use bytes::Bytes;
 use fvoci_model::{BlobRef, Sha256Digest};
-use fvoci_store::{BlobAttach, BlobCommitOutcome, SettleReservation};
+use fvoci_store::{BlobAttach, BlobCommitOutcome, SettleReservation, StoreError};
 use sha2::Digest as _;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt as _;
@@ -16,6 +18,7 @@ use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::file_text::CapturedUpload;
 use crate::metrics::UploadAbortReason;
+use crate::storage::StorageError;
 
 /// What the commit of a sink's blob does with the sink's storage reservation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,142 +96,45 @@ impl StreamingBlobSink {
         let digest = Sha256Digest::from(<[u8; 32]>::from(self.hasher.clone().finalize()));
         let size = i64::try_from(self.total_written)
             .map_err(|_| AppError::internal("upload size overflow"))?;
-        let blob = if self.multipart_id.is_none() && self.local_temp.is_none() {
-            self.finish_short(digest, size, settle, attach).await?
-        } else if let Some(mp_id) = self.multipart_id.clone() {
-            self.finish_s3_multipart(mp_id, digest, size, settle, attach)
-                .await?
+        let held = self.hold_all().await?;
+        let store = self.app.store();
+        let hit = match held {
+            Held::Buffered if size == 0 => Some(store.commit_empty_blob(settle, attach).await?),
+            Held::Buffered | Held::Spooled => {
+                store
+                    .commit_short_blob_hit(digest, size, settle, attach)
+                    .await?
+            }
+            Held::Parts => None,
+        };
+        let blob = if let Some(blob) = hit {
+            self.forget_held().await;
+            blob
         } else {
-            self.finish_local_long(digest, size, settle, attach).await?
+            self.write_held(held).await?;
+            let recorded = (self.app.store())
+                .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
+                .await;
+            let outcome = recorded_or_given_up(&self.app, &self.blob_path, recorded).await?;
+            self.reservation_id = None;
+            finish_blob_outcome(&self.app, outcome).await
         };
         Ok(SinkOutcome { blob })
     }
 
-    async fn finish_short(
-        &mut self,
-        digest: Sha256Digest,
-        size: i64,
-        settle: Option<SettleReservation<'_>>,
-        attach: Option<BlobAttach<'_>>,
-    ) -> Result<BlobRef, AppError> {
-        if size == 0 {
-            let blob = self.app.store().commit_empty_blob(settle, attach).await?;
-            self.reservation_id = None;
-            self.buffer.clear();
-            return Ok(blob);
-        }
-        if let Some(existing) = self
-            .app
-            .store()
-            .commit_short_blob_hit(digest, size, settle, attach)
-            .await?
-        {
-            self.reservation_id = None;
-            self.buffer.clear();
-            return Ok(existing);
-        }
-        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
-        self.app
-            .store()
-            .mark_writing(&self.blob_path, doom_at)
-            .await?;
-        let bytes = Bytes::from(std::mem::take(&mut self.buffer));
-        if let Err(error) = self.app.files().put_bytes(&self.blob_path, bytes).await {
-            self.app
-                .give_up_writing(&self.blob_path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        let outcome = match self
-            .app
-            .store()
-            .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.app
-                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
-                    .await;
-                return Err(error.into());
+    /// Holds all of the sink's bytes where its earlier ones went: what the buffer holds is
+    /// sent as the last part of the multipart upload, or written to the end of the
+    /// temporary file. A sink of one part at most keeps it in the buffer.
+    pub(super) async fn hold_all(&mut self) -> Result<Held, AppError> {
+        if let Some(multipart_id) = self.multipart_id.clone() {
+            if !self.buffer.is_empty() {
+                self.put_part(&multipart_id).await?;
             }
-        };
-        self.reservation_id = None;
-        Ok(finish_blob_outcome(&self.app, outcome).await)
-    }
-
-    async fn finish_s3_multipart(
-        &mut self,
-        multipart_id: String,
-        digest: Sha256Digest,
-        size: i64,
-        settle: Option<SettleReservation<'_>>,
-        attach: Option<BlobAttach<'_>>,
-    ) -> Result<BlobRef, AppError> {
-        let s3 = self
-            .app
-            .files()
-            .multipart()
-            .ok_or_else(|| AppError::internal("missing S3 backend"))?;
-        if !self.buffer.is_empty() {
-            let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
-            let index = self.part_etags.len();
-            let payload = Bytes::from(std::mem::take(&mut self.buffer));
-            let len = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-            let etag = s3
-                .put_part(&self.blob_path, &multipart_id, index, vec![payload])
-                .await?;
-            self.part_etags.push((etag, len));
+            return Ok(Held::Parts);
         }
-        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
-        self.app
-            .store()
-            .mark_writing(&self.blob_path, doom_at)
-            .await?;
-        let etags: Vec<String> = self.part_etags.iter().map(|(e, _)| e.clone()).collect();
-        let sizes: Vec<u64> = self.part_etags.iter().map(|(_, s)| *s).collect();
-        if let Err(error) = s3
-            .complete_multipart_with_sizes(&self.blob_path, &multipart_id, etags, Some(&sizes))
-            .await
-        {
-            self.app
-                .give_up_writing(&self.blob_path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        self.app
-            .upload_concurrency()
-            .unregister_sink_multipart(&multipart_id);
-        self.multipart_id = None;
-        let outcome = match self
-            .app
-            .store()
-            .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.app
-                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
-                    .await;
-                return Err(error.into());
-            }
+        let Some(temp) = self.local_temp.as_mut() else {
+            return Ok(Held::Buffered);
         };
-        self.reservation_id = None;
-        Ok(finish_blob_outcome(&self.app, outcome).await)
-    }
-
-    async fn finish_local_long(
-        &mut self,
-        digest: Sha256Digest,
-        size: i64,
-        settle: Option<SettleReservation<'_>>,
-        attach: Option<BlobAttach<'_>>,
-    ) -> Result<BlobRef, AppError> {
-        let mut temp = self
-            .local_temp
-            .take()
-            .ok_or_else(|| AppError::internal("missing local temp"))?;
         if !self.buffer.is_empty() {
             temp.file
                 .write_all(&self.buffer)
@@ -240,50 +146,77 @@ impl StreamingBlobSink {
             .flush()
             .await
             .map_err(|e| AppError::internal(format_args!("blob temp flush: {e}")))?;
-        drop(temp.file);
-        if let Some(existing) = self
-            .app
-            .store()
-            .commit_short_blob_hit(digest, size, settle, attach)
-            .await?
-        {
-            self.reservation_id = None;
-            remove_local_file(&temp.path).await;
-            return Ok(existing);
-        }
-        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
-        self.app
-            .store()
-            .mark_writing(&self.blob_path, doom_at)
+        Ok(Held::Spooled)
+    }
+
+    /// Sends the buffer as the next part of the multipart upload `multipart_id`.
+    pub(super) async fn put_part(&mut self, multipart_id: &str) -> Result<(), AppError> {
+        let s3 = (self.app.files().multipart())
+            .ok_or_else(|| AppError::internal("missing S3 backend"))?;
+        let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
+        let index = self.part_etags.len();
+        let payload = Bytes::from(mem::take(&mut self.buffer));
+        let len = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+        let etag = s3
+            .put_part(&self.blob_path, multipart_id, index, vec![payload])
             .await?;
-        let mut reader = File::open(&temp.path)
-            .await
-            .map_err(|e| AppError::internal(format_args!("blob temp open: {e}")))?;
-        let write_res = self.app.files().write(&self.blob_path, &mut reader).await;
-        drop(reader);
-        remove_local_file(&temp.path).await;
-        if let Err(error) = write_res {
-            self.app
-                .give_up_writing(&self.blob_path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        let outcome = match self
-            .app
-            .store()
-            .commit_uploaded_blob(&self.blob_id, digest, size, settle, attach)
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.app
-                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
+        self.part_etags.push((etag, len));
+        Ok(())
+    }
+
+    /// Writes the bytes [`Self::hold_all`] held to the blob's place, marked first as being
+    /// written; a write that fails gives the place up. The temporary file is gone after;
+    /// until then an abort removes it, whatever fails.
+    pub(super) async fn write_held(&mut self, held: Held) -> Result<(), AppError> {
+        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
+        let path = &self.blob_path;
+        self.app.store().mark_writing(path, doom_at).await?;
+        let written = match held {
+            Held::Buffered => {
+                let bytes = Bytes::from(mem::take(&mut self.buffer));
+                self.app.files().put_bytes(path, bytes).await
+            }
+            Held::Parts => {
+                let s3 = (self.app.files().multipart())
+                    .ok_or_else(|| AppError::internal("missing S3 backend"))?;
+                let multipart_id = (self.multipart_id.as_deref())
+                    .ok_or_else(|| AppError::internal("missing multipart upload"))?;
+                let (etags, sizes): (Vec<String>, Vec<u64>) =
+                    self.part_etags.iter().cloned().unzip();
+                let completed = s3
+                    .complete_multipart_with_sizes(path, multipart_id, etags, Some(&sizes))
                     .await;
-                return Err(error.into());
+                if completed.is_ok() {
+                    (self.app.upload_concurrency()).unregister_sink_multipart(multipart_id);
+                    self.multipart_id = None;
+                }
+                completed
+            }
+            Held::Spooled => {
+                let temp_path = (self.local_temp.as_ref().map(|temp| temp.path.clone()))
+                    .ok_or_else(|| AppError::internal("missing local temp"))?;
+                let mut reader = File::open(&temp_path)
+                    .await
+                    .map_err(|e| AppError::internal(format_args!("blob temp open: {e}")))?;
+                let written = self.app.files().write(path, &mut reader).await;
+                drop(reader);
+                self.local_temp = None;
+                remove_local_file(&temp_path).await;
+                written.map(drop)
             }
         };
+        written_or_given_up(&self.app, path, written).await
+    }
+
+    /// Lets the bytes held go unwritten, a blob holding them already: the commit that
+    /// found it settled the reservation, and the temporary file is removed.
+    pub(super) async fn forget_held(&mut self) {
         self.reservation_id = None;
-        Ok(finish_blob_outcome(&self.app, outcome).await)
+        self.buffer.clear();
+        if let Some(temp) = self.local_temp.take() {
+            drop(temp.file);
+            remove_local_file(&temp.path).await;
+        }
     }
 
     pub(super) async fn abort_internal(&mut self, reason: UploadAbortReason) {
@@ -328,6 +261,46 @@ pub(crate) async fn finish_blob_outcome(app: &App, outcome: BlobCommitOutcome) -
         );
     }
     outcome.blob_ref().clone()
+}
+
+/// Where an upload's bytes are once all of them are held, which says how they are written
+/// and whether a blob already stored may hold them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// In memory, one part at most: written with one `PutObject`.
+    Buffered,
+    /// Sent as the parts of a multipart upload, which only wants completing: whether the
+    /// same bytes are stored already is the commit's to find.
+    Parts,
+    /// Spooled whole to a local file.
+    Spooled,
+}
+
+/// What a write to `path`, marked as being written, came to: one that failed gives the
+/// place up as one the storage may have taken all the same ([`Written::Unsettled`]).
+pub(crate) async fn written_or_given_up(
+    app: &App,
+    path: &str,
+    written: Result<(), StorageError>,
+) -> Result<(), AppError> {
+    if written.is_err() {
+        app.give_up_writing(path, Written::Unsettled).await;
+    }
+    written.map_err(AppError::from)
+}
+
+/// What the record of the object written to `path` came to: one that failed gives the
+/// place up as the store's error tells ([`Written::of_store_error`]).
+pub(crate) async fn recorded_or_given_up<T>(
+    app: &App,
+    path: &str,
+    recorded: Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    if let Err(error) = &recorded {
+        app.give_up_writing(path, Written::of_store_error(error))
+            .await;
+    }
+    recorded
 }
 
 pub(super) async fn cleanup_aborted_sink(
