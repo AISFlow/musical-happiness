@@ -14,8 +14,8 @@ use fvoci_model::{
     ContainersAndBlocks, FileRecord, OrgRole, Sha256Digest, new_id,
 };
 use fvoci_store::{
-    BlobAttach, Creator, NewContainers, OrgErasureOutcome, SettleReservation, Store, StoreError,
-    Tenant,
+    BlobAttach, Creator, NewContainers, OrgDeletionAsked, OrgPurger, SettleReservation, Store,
+    StoreError, Tenant,
 };
 use sqlx::PgConnection;
 use tokio::task::JoinHandle;
@@ -88,6 +88,26 @@ async fn listed(store: &Store) -> Vec<String> {
         .texts_unchecked("SELECT file_id::text FROM staged_blob_refs ORDER BY 1")
         .await
         .expect("the listings are read")
+}
+
+/// Asks to delete the organization of `org`, named `name`, for `admin`, its 30 days over
+/// at once: the housekeeping's purge ([`erase`]) then removes it, as it does in a run.
+async fn ask_to_erase(org: &Store, admin: &str, name: &str, now: i64) {
+    let asked = org.ask_org_deletion(admin, name, now, now).await;
+    assert!(
+        matches!(asked, Ok(OrgDeletionAsked::Scheduled(_))),
+        "{asked:?}"
+    );
+}
+
+/// The housekeeping's purge of the organization of `org`, asked to be deleted
+/// ([`ask_to_erase`]), at `now`: `Some` once it removed it.
+fn erase(
+    org: &Store,
+    now: i64,
+) -> JoinHandle<Result<Option<fvoci_store::RemovedOrganization>, StoreError>> {
+    let org = org.clone();
+    tokio::spawn(async move { org.purge_organization(OrgPurger::Housekeeping, now).await })
 }
 
 async fn used_bytes(store: &Store) -> i64 {
@@ -360,6 +380,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
             .await
             .expect("the live file is recorded");
         assert_eq!(stage(&org, &lapsed, (250, 9), now).await, blob_id);
+        ask_to_erase(&org, &admin, "Erased", now).await;
 
         let mut gate = common::connect_past_the_store(&test.database_connection()).await;
         sqlx::query("BEGIN")
@@ -371,12 +392,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
             .execute(&mut gate)
             .await
             .expect("the blob is held");
-        let for_erasure = org.clone();
-        let erasure = tokio::spawn(async move {
-            for_erasure
-                .delete_organization_immediately(&admin, now)
-                .await
-        });
+        let erasure = erase(&org, now);
         wait_for(&mut gate, 1, &erasure).await;
         let for_release = org.clone();
         let release = tokio::spawn(async move {
@@ -403,7 +419,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
 
         let erased = erasure.await.expect("the erasure ends");
         assert!(
-            matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
+            matches!(erased, Ok(Some(_))),
             "by the import: {by_the_import}: {erased:?}"
         );
         let released = release.await.expect("the release ends");
@@ -483,17 +499,13 @@ async fn an_import_committing_into_an_organization_under_erasure_waits_and_lists
     }
     blobs.sort();
     let (first_blob, later_seed) = (blobs[0].0.clone(), blobs[1].1);
+    ask_to_erase(&org, &admin, "Erased", now).await;
 
     let mut gate = common::connect_past_the_store(&test.database_connection()).await;
     let mut storage = common::connect_past_the_store(&test.database_connection()).await;
     let blob = "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE";
     hold(&mut gate, blob, &first_blob).await;
-    let for_erasure = org.clone();
-    let erasure = tokio::spawn(async move {
-        for_erasure
-            .delete_organization_immediately(&admin, now)
-            .await
-    });
+    let erasure = erase(&org, now);
     wait_for(&mut gate, 1, &erasure).await;
     let file_id = new_id();
     let (for_import, file) = (org.clone(), file_id.clone());
@@ -513,10 +525,7 @@ async fn an_import_committing_into_an_organization_under_erasure_waits_and_lists
     let_go(&mut storage).await;
 
     let erased = erasure.await.expect("the erasure ends");
-    assert!(
-        matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
-        "{erased:?}"
-    );
+    assert!(matches!(erased, Ok(Some(_))), "{erased:?}");
     let released = release.await.expect("the release ends");
     assert_eq!(released.expect("the release"), Vec::<String>::new());
     let imported = import.await.expect("the import ends");
@@ -563,6 +572,8 @@ async fn an_erasure_lets_a_change_of_a_card_under_way_end() {
     org.insert_block(&mut card, &admin)
         .await
         .expect("the card is stored");
+    let now = now_millis();
+    ask_to_erase(&org, &admin, "Erased", now).await;
 
     let mut gate = common::connect_past_the_store(&test.database_connection()).await;
     let block = "SELECT 1 FROM blocks WHERE id = $1::uuid FOR UPDATE";
@@ -576,19 +587,14 @@ async fn an_erasure_lets_a_change_of_a_card_under_way_end() {
         for_change.patch_block(&card_id, &patch, &changer).await
     });
     wait_for(&mut gate, 1, &change).await;
-    let now = now_millis();
-    let erasure =
-        tokio::spawn(async move { org.delete_organization_immediately(&admin, now).await });
+    let erasure = erase(&org, now);
     wait_for(&mut gate, 2, &erasure).await;
     let_go(&mut gate).await;
 
     let patched = change.await.expect("the change ends");
     assert!(patched.is_ok(), "{patched:?}");
     let erased = erasure.await.expect("the erasure ends");
-    assert!(
-        matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
-        "{erased:?}"
-    );
+    assert!(matches!(erased, Ok(Some(_))), "{erased:?}");
     test.teardown().await;
 }
 
@@ -883,6 +889,7 @@ async fn a_commit_after_a_removal_was_asked_for_waits_behind_it() {
     let (org, _, _, admin) = administered(&test, "removed").await;
     let now = now_millis();
     let held_blob = stage(&org, &new_id(), (100, 3), now + 1_000).await;
+    ask_to_erase(&org, &admin, "removed", now).await;
     let mut gate = common::connect_past_the_store(&test.database_connection()).await;
     hold(&mut gate, BLOB, &held_blob).await;
     let mut watch = watcher(&test).await;
@@ -890,12 +897,7 @@ async fn a_commit_after_a_removal_was_asked_for_waits_behind_it() {
     let first =
         tokio::spawn(async move { try_stage(&for_first, &file, (100, 3), now + 1_000).await });
     wait_for(&mut watch, 1, &first).await;
-    let for_erasure = org.clone();
-    let erasure = tokio::spawn(async move {
-        for_erasure
-            .delete_organization_immediately(&admin, now)
-            .await
-    });
+    let erasure = erase(&org, now);
     wait_for(&mut watch, 2, &erasure).await;
     let (for_later, file) = (org.clone(), new_id());
     let later =
@@ -910,10 +912,7 @@ async fn a_commit_after_a_removal_was_asked_for_waits_behind_it() {
     let first = first.await.expect("the first commit ends");
     assert_eq!(first.expect("the first commit"), held_blob);
     let erased = erasure.await.expect("the erasure ends");
-    assert!(
-        matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
-        "{erased:?}"
-    );
+    assert!(matches!(erased, Ok(Some(_))), "{erased:?}");
     let later = later.await.expect("the later commit ends");
     assert!(matches!(later, Err(StoreError::NotFound(_))), "{later:?}");
     assert_eq!(listed(&test).await, Vec::<String>::new());
