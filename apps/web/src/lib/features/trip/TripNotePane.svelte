@@ -19,6 +19,8 @@
 
   interface Props {
     note: TripNote;
+    /** What the note is called: its title, or the name of an untitled day. */
+    name: string;
     day?: TripDaySummary | undefined;
     edit?: TripStore | undefined;
     /** The body open in the note's room; none where it is shown as read. */
@@ -27,7 +29,7 @@
     onDelete?: (() => void) | undefined;
   }
 
-  let { note, day, edit, body, onDelete }: Props = $props();
+  let { note, name, day, edit, body, onDelete }: Props = $props();
 
   let deleting = $state(false);
 
@@ -60,6 +62,7 @@
         aria-label={m.trip_note_title()}
         data-testid="trip-note-title"
         value={note.title}
+        placeholder={name}
         onchange={(event) => {
           rename(event.currentTarget);
         }}
@@ -68,7 +71,7 @@
         }}
       />
     {:else}
-      <h2 class="note-title" data-testid="trip-note-title">{note.title}</h2>
+      <h2 class="note-title" data-testid="trip-note-title">{name}</h2>
     {/if}
     {#if note.sectionKind === 'day'}
       {#if canEdit}
@@ -97,7 +100,7 @@
       <ConfirmDialog
         bind:open={deleting}
         title={m.trip_note_delete()}
-        description={m.trip_note_delete_info({ title: note.title })}
+        description={m.trip_note_delete_info({ title: name })}
         confirmLabel={m.trip_note_delete_confirm()}
         destructive
         onConfirm={onDelete}

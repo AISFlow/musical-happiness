@@ -3677,6 +3677,7 @@
   "trip_tabs": "Trip sections",
   "trip_notes": "Notes of the trip",
   "trip_untitled_note": "(Untitled note)",
+  "trip_day_name": "Day {day}",
   "trip_note_places": "Places: {count}",
   "trip_note_add_day": "Add a day",
   "trip_note_title": "Title of the note",

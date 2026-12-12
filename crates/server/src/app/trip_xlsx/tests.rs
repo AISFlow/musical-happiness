@@ -353,6 +353,34 @@ fn over(bytes: &[u8], trip: TripSettings) -> Result<ParsedWorkbook, AppError> {
 }
 
 #[test]
+fn a_day_without_a_title_is_left_for_the_reader_s_language_to_name() {
+    let notes = inline_sheet(&[
+        &["구분/날짜", "시각", "장소 또는 내용"],
+        &["2026-07-01", "", ""],
+        &["Day", "", ""],
+        &["개요", "", ""],
+    ]);
+    let bytes = workbook(&[("1_일정_노트", notes)], "<sst/>");
+    let parsed = parse(&bytes).expect("read");
+    use fvoci_model::TripSectionKind;
+
+    let titles: Vec<_> = parsed
+        .bundle
+        .notes
+        .iter()
+        .map(|note| (note.section_kind, note.title.as_str()))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (TripSectionKind::Day, ""),
+            (TripSectionKind::Day, ""),
+            (TripSectionKind::Overview, "개요"),
+        ]
+    );
+}
+
+#[test]
 fn infer_dates_never_inverts_and_a_blank_row_clears_a_setting() {
     let notes = inline_sheet(&[
         &["구분/날짜", "시각", "장소 또는 내용"],

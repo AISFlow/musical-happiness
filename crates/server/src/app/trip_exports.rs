@@ -111,6 +111,16 @@ fn place_name(place: &TripNotePlace) -> String {
     }
 }
 
+/// The name a day's note goes by in an export: its title, or its trip's for a day without
+/// one, which a reader's language names on the screen but a file has no language for.
+fn day_name<'s>(source: &'s ExportSource, note: &'s TripNote) -> &'s str {
+    if note.title.trim().is_empty() {
+        &source.title
+    } else {
+        &note.title
+    }
+}
+
 fn note_title<'n>(notes: &'n [TripNote], note_id: &str) -> &'n str {
     notes
         .iter()
@@ -164,7 +174,12 @@ pub(crate) fn render_gpx(source: &ExportSource) -> String {
             continue;
         }
         xml.push_str("  <trk>\n    <name>");
-        push_xml_escaped(&mut xml, note.day_date.as_deref().unwrap_or(&note.title));
+        push_xml_escaped(
+            &mut xml,
+            note.day_date
+                .as_deref()
+                .unwrap_or_else(|| day_name(source, note)),
+        );
         xml.push_str("</name>\n    <trkseg>\n");
         for place in places {
             let (lat, lng) = (place.place.lat, place.place.lng);
@@ -244,7 +259,8 @@ pub(crate) fn render_ics(source: &ExportSource, dtstamp: &str) -> String {
         push_ics_line(&mut out, &format!("UID:trip-note-{}@fvoci", note.id));
         push_ics_line(&mut out, &format!("DTSTAMP:{dtstamp}"));
         push_ics_line(&mut out, &format!("DTSTART;VALUE=DATE:{day}"));
-        push_ics_line(&mut out, &format!("SUMMARY:{}", escape_ics(&note.title)));
+        let summary = escape_ics(day_name(source, note));
+        push_ics_line(&mut out, &format!("SUMMARY:{summary}"));
         push_ics_line(&mut out, "END:VEVENT");
         for place in places {
             let Some(time) = place.place.time.as_deref() else {

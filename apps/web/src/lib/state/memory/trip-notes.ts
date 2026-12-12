@@ -129,20 +129,14 @@ export function seedNotes(
       : startDate
         ? 0
         : -1;
-  const days: [string, string | undefined][] =
+  const days: (string | undefined)[] =
     startDate && span >= 0
-      ? Array.from({ length: Math.min(span + 1, MAX_SEEDED_DAYS) }, (_, i) => [
-          `Day ${i + 1}`,
-          addDays(startDate, i),
-        ])
-      : [['Day 1', undefined]];
+      ? Array.from({ length: Math.min(span + 1, MAX_SEEDED_DAYS) }, (_, i) => addDays(startDate, i))
+      : [undefined];
   const seeds: [string, TripSectionKind, string | undefined][] = [
     ['개요 · 예약 · 준비', 'overview', undefined],
-    ...days.map(([title, day]): [string, TripSectionKind, string | undefined] => [
-      title,
-      'day',
-      day,
-    ]),
+    // A day has no title, as on the server: the reader's language names it.
+    ...days.map((day): [string, TripSectionKind, string | undefined] => ['', 'day', day]),
     ['후보 (Plan B)', 'plan_b', undefined],
   ];
   const pages = seeds.map(([title, section, day]) =>
@@ -217,7 +211,7 @@ export class MemoryTripNoteWrites {
   add(tripId: string, draft: NewTripNote): TripNote {
     const section = draft.sectionKind ?? 'day';
     checkNote(section, draft.dayDate);
-    const title = draft.title?.trim() || 'Day';
+    const title = draft.title?.trim() ?? '';
     const page = newPage(
       this.#world,
       tripId,

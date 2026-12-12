@@ -2,7 +2,7 @@
   The trips of the hub of today, calm: one card for each trip under way or
   starting within a week, with the note of today, if the trip has one, and how
   much of its checklists is ticked. A card opens the trip, at today's note when
-  there is one.
+  there is one. Today's note without a title is named as the day of the trip it is.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -21,6 +21,16 @@
     return trip.daysUntilStart > 0
       ? m.today_trip_starts_in({ days: trip.daysUntilStart })
       : m.today_trip_under_way({ day: 1 - trip.daysUntilStart });
+  }
+
+  /** Today's note: its title, or today's day of the trip (`Day 3`, `3일차`). */
+  function noteOf(trip: TodayTripItem, title: string): string {
+    return (
+      title ||
+      (trip.daysUntilStart > 0
+        ? m.trip_untitled_note()
+        : m.trip_day_name({ day: 1 - trip.daysUntilStart }))
+    );
   }
 </script>
 
@@ -47,7 +57,7 @@
             </span>
             {#if trip.todayNote}
               <span class="block w-full min-w-0 truncate text-sm" data-testid="today-trip-note">
-                📝 {trip.todayNote.title}{trip.todayNote.tasksTotal > 0
+                📝 {noteOf(trip, trip.todayNote.title)}{trip.todayNote.tasksTotal > 0
                   ? ` · ${String(trip.todayNote.tasksDone)}/${String(trip.todayNote.tasksTotal)}`
                   : ''}
               </span>

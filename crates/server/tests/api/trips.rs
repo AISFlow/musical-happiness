@@ -157,6 +157,10 @@ async fn trip_notes_start_seeded_and_are_written_moved_and_deleted() {
         snap.notes[0].title, "Overview · bookings · prep",
         "in English"
     );
+    assert!(
+        snap.notes[1..4].iter().all(|day| day.title.is_empty()),
+        "a day is named in each reader's language, never stored in one"
+    );
     assert_eq!(
         (snap.notes[0].tasks_total, snap.notes[0].tasks_done),
         (4, 0)

@@ -4,12 +4,14 @@
  * carries whether it is the reader's (`TripSnapshot`) or read by its link.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { daysBetween, parseCalendarDate } from '$lib/logic/dates.ts';
 import { rebasedRates } from '$lib/logic/trip-settle.ts';
 import type {
   SharedTripSnapshot,
   TripDaySummary,
   TripExpenseCategory,
   TripGeoStatus,
+  TripNote,
   TripNotePlace,
   TripSettings,
   TripSettingsUpdate,
@@ -75,6 +77,28 @@ export function modeName(mode: TripTransitMode): string {
 /** ①…⑳ for 1…20, the number itself past them. */
 export function circled(number: number): string {
   return number >= 1 && number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : String(number);
+}
+
+/**
+ * What a note is called: its title, or for a day without one which day of the
+ * trip it is, in the reader's language (`Day 3`, `3일차`). That is counted from
+ * the trip's first day when both have a date, else by its place among the days.
+ */
+export function noteName(
+  note: TripNote,
+  notes: readonly TripNote[],
+  startDate: string | null | undefined,
+): string {
+  if (note.title) return note.title;
+  if (note.sectionKind !== 'day') return m.trip_untitled_note();
+  const start = startDate ? parseCalendarDate(startDate) : undefined;
+  const date = note.dayDate ? parseCalendarDate(note.dayDate) : undefined;
+  const fromStart = start && date ? daysBetween(start, date) + 1 : 0;
+  if (fromStart >= 1) return m.trip_day_name({ day: fromStart });
+  const place = notes
+    .filter((one) => one.sectionKind === 'day')
+    .findIndex((one) => one.id === note.id);
+  return place >= 0 ? m.trip_day_name({ day: place + 1 }) : m.trip_untitled_note();
 }
 
 /** `5/1` of `2027-05-01`. */

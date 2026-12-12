@@ -104,6 +104,37 @@ fn a_label_cannot_add_a_calendar_property() {
 }
 
 #[test]
+fn a_day_without_a_title_is_named_by_its_trip() {
+    let mut day = note(
+        "d1",
+        TripSectionKind::Day,
+        Some("2026-07-10"),
+        &["09:00 Rim 36.0617, -112.1079", "Lodge 36.0571, -112.1419"],
+    );
+    day.title.clear();
+    let mut undated = day.clone();
+    undated.id = "d2".to_owned();
+    undated.day_date = None;
+    let notes = vec![day, undated];
+    let plan = extract_trip_note_places(&notes);
+    let source = ExportSource {
+        title: "Jeju".to_owned(),
+        notes,
+        plan,
+    };
+    let ics = render_ics(&source, "20260701T000000Z");
+    assert!(
+        ics.contains("UID:trip-note-d1@fvoci\r\nDTSTAMP:20260701T000000Z\r\nDTSTART;VALUE=DATE:20260710\r\nSUMMARY:Jeju\r\n"),
+        "{ics}"
+    );
+    let gpx = render_gpx(&source);
+    assert!(
+        gpx.contains("<trk>\n    <name>Jeju</name>"),
+        "an undated day's track: {gpx}"
+    );
+}
+
+#[test]
 fn an_export_is_named_by_its_trips_title() {
     assert_eq!(
         file_stem_of("제주 / 여행: 3일?", "trip"),

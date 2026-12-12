@@ -152,10 +152,13 @@ test('a day is added after the last, renamed, dated, and deleted once confirmed'
     .toISOString()
     .slice(0, 10);
   await expect(page.getByTestId('trip-note-day')).toHaveValue(after);
+  // An added day has no title: the reader's language names it.
   const title = page.getByTestId('trip-note-title');
+  await expect(title).toHaveValue('');
+  await expect(title).toHaveAttribute('placeholder', 'Day 4');
   await title.fill('   ');
   await title.press('Enter');
-  await expect(title).toHaveValue('Day 4');
+  await expect(title).toHaveValue('');
   await title.fill('Rest day');
   await title.press('Enter');
   await expect(noteItem(page, 'Rest day')).toBeVisible();

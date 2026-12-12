@@ -21,7 +21,7 @@
 
   import ExpensesTab from './ExpensesTab.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import { placesMap, type TripShown, type TripTabName } from './trip-format.ts';
+  import { noteName, placesMap, type TripShown, type TripTabName } from './trip-format.ts';
   import TripHead from './TripHead.svelte';
   import TripNotePane from './TripNotePane.svelte';
   import TripNotesNav from './TripNotesNav.svelte';
@@ -183,10 +183,11 @@
       <TripNotesNav
         notes={trip.notes}
         days={places.days}
+        startDate={trip.settings.startDate}
         selected={noteId}
         onSelect={onNote}
         onAddDay={edit?.canEdit
-          ? (draft: { title: string; dayDate?: string; after?: string }) => {
+          ? (draft: { dayDate?: string; after?: string }) => {
               const store = edit;
               void store.addNote({ ...draft, sectionKind: 'day' }).then(
                 (made) => {
@@ -201,6 +202,7 @@
         {#key note.id}
           <TripNotePane
             {note}
+            name={noteName(note, trip.notes, trip.settings.startDate)}
             {day}
             body={open?.noteId === note.id ? noteBody : undefined}
             {edit}
