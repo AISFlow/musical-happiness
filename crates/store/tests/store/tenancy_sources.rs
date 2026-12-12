@@ -803,15 +803,17 @@ fn few_tests_act_as_the_administrator_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 34] = [
+    const ALLOWED: [&str; 36] = [
         "server/tests/api/administered_apart.rs",
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
+        "server/tests/api/import_notes.rs",
         "server/tests/api/metrics_work.rs",
         // A deck whose cards a trigger the owner adds refuses: its media course is purged.
         "server/tests/api/migrations_academic/anki.rs",
         "server/tests/api/privacy_notice_outcomes.rs",
         "server/tests/api/readiness.rs",
+        "server/tests/api/reconcile/ambiguous_commit.rs",
         "server/tests/api/rooms_access.rs",
         "server/tests/api/rooms_review.rs",
         // A row of the search whose write a trigger the owner adds refuses.

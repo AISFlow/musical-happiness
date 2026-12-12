@@ -347,8 +347,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
             .expect("the live file is recorded");
         assert_eq!(stage(&org, &lapsed, (250, 9), now).await, blob_id);
 
-        let mut gate =
-            common::connect_past_the_store(&test.administrator_database_connection()).await;
+        let mut gate = common::connect_past_the_store(&test.database_connection()).await;
         sqlx::query("BEGIN")
             .execute(&mut gate)
             .await
@@ -423,7 +422,7 @@ async fn a_sweep_leaves_what_another_transaction_holds_and_gives_back_the_rest()
     let (held, free) = (new_id(), new_id());
     let held_blob = stage(&test, &held, (100, 3), now).await;
     let free_blob = stage(&test, &free, (200, 4), now).await;
-    let mut gate = common::connect_past_the_store(&test.administrator_database_connection()).await;
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
     let lock = async |gate: &mut PgConnection, statement: &str, key: &str| {
         sqlx::query("BEGIN")
             .execute(&mut *gate)
