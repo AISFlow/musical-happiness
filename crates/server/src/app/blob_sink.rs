@@ -10,11 +10,10 @@ mod dav;
 mod finalize;
 
 pub use self::dav::DavPutTarget;
-pub(crate) use self::dav::cleanup_dav_outcome;
+pub(crate) use self::dav::{cleanup_dav_outcome, dav_uploaded};
 
 use std::path::PathBuf;
 
-use bytes::Bytes;
 use fvoci_model::{BLOB_PART_BYTES, BlobKey, BlobRef, CleanFilename, FileRecord, new_id};
 use fvoci_store::BlobAttach;
 use sha2::{Digest as _, Sha256};
@@ -22,8 +21,9 @@ use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
 pub(super) use self::finalize::HeldBlob;
-pub(crate) use self::finalize::finish_blob_outcome;
+pub(crate) use self::finalize::{Held, finish_blob_outcome};
 use self::finalize::{Reservation, abort_reason_for, cleanup_aborted_sink};
+pub(crate) use self::finalize::{recorded_or_given_up, written_or_given_up};
 use super::App;
 use super::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
@@ -65,7 +65,9 @@ pub(super) struct StagedBlobOutcome {
 
 struct LocalTempStream {
     path: PathBuf,
-    file: File,
+    /// Written to while bytes come; closed once all of them are there, while the path
+    /// stays the sink's until the file is written or removed.
+    file: Option<File>,
 }
 
 /// Constant-memory streaming writer for one upload into `blobs/{uuid}`.
@@ -401,19 +403,12 @@ impl StreamingBlobSink {
                 self.multipart_id = Some(id.clone());
                 id
             };
-            let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
-            let index = self.part_etags.len();
-            let payload = Bytes::from(std::mem::take(&mut self.buffer));
-            let len = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-            let etag = s3
-                .put_part(&self.blob_path, &multipart_id, index, vec![payload])
-                .await?;
-            self.part_etags.push((etag, len));
+            self.put_part(&multipart_id).await?;
             self.buffer.reserve_exact(BLOB_PART_BYTES);
         } else {
             let chunk = std::mem::take(&mut self.buffer);
-            let temp = self.ensure_local_temp().await?;
-            temp.file
+            self.ensure_local_temp()
+                .await?
                 .write_all(&chunk)
                 .await
                 .map_err(|error| AppError::internal(format_args!("blob temp write: {error}")))?;
@@ -423,7 +418,8 @@ impl StreamingBlobSink {
         Ok(())
     }
 
-    async fn ensure_local_temp(&mut self) -> Result<&mut LocalTempStream, AppError> {
+    /// The writer of the sink's temporary file, made with it the first time.
+    async fn ensure_local_temp(&mut self) -> Result<&mut File, AppError> {
         if self.local_temp.is_none() {
             let dir = self.app.config().tmp_dir().join("blob-streams");
             fs::create_dir_all(&dir)
@@ -433,9 +429,11 @@ impl StreamingBlobSink {
             let file = File::create(&path)
                 .await
                 .map_err(|error| AppError::internal(format_args!("blob temp file: {error}")))?;
+            let file = Some(file);
             self.local_temp = Some(LocalTempStream { path, file });
         }
-        Ok(self.local_temp.as_mut().expect("just initialized"))
+        (self.local_temp.as_mut().and_then(|temp| temp.file.as_mut()))
+            .ok_or_else(|| AppError::internal("blob temp closed"))
     }
 }
 

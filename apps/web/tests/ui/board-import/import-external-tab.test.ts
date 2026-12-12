@@ -4,7 +4,9 @@
  *   reader has looked at the other tab and come back;
  * - a file chosen for one format is let go, picker and all, when the format changes;
  * - a board made whose views cannot then be read is said, not passed over;
- * - a refused import says what the server refused, not only that it failed.
+ * - a refused import says what the server refused, not only that it failed;
+ * - one whose answer was lost once the server held it may still be going on: it
+ *   says so, not to try again.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -103,5 +105,34 @@ describe('the tabs of the import dialog', () => {
 
     const said = await screen.findByTestId('import-external-error');
     expect(said.textContent.trim()).toBe(m.board_import_error_forbidden());
+  });
+
+  it('say that an import whose answer was lost may still be going on', async () => {
+    const { board } = await openFirstBoard();
+    const importing = vi
+      .spyOn(board.workspace.backend, 'importArchive')
+      .mockImplementation((_ws, _file, options) => {
+        options?.onHeld?.(true);
+        return Promise.reject(new BackendError(0, { detail: 'no answer' }));
+      });
+    render(ImportSpreadsheetDialog, { props: { open: true, board } });
+    await fireEvent.click(await screen.findByTestId('import-source-external'));
+    await chooseFile('import-external-file', calendar());
+
+    await fireEvent.click(screen.getByTestId('import-external-submit'));
+
+    const said = await screen.findByTestId('import-external-error');
+    expect(said.textContent.trim()).toBe(m.import_problem_unanswered());
+    expect(board.workspace.problems).toEqual([]);
+
+    // Sent again, it is not: the same words say why, not that it failed.
+    await fireEvent.click(screen.getByTestId('import-external-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('import-external-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByTestId('import-external-error').textContent.trim()).toBe(
+      m.import_problem_unanswered(),
+    );
+    expect(importing).toHaveBeenCalledTimes(1);
   });
 });

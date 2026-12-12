@@ -256,3 +256,59 @@ describe('a refusal that is not the server’s lack of room', () => {
     expect(server.sent()).toBe(1);
   });
 });
+
+describe('what an import tells of being out', () => {
+  it('is out as it is sent, and let go before each wait for room', async () => {
+    answering(full(10), imported);
+    const told: boolean[] = [];
+    const answer = new Http('').request(IMPORT, PARAMS, {
+      method: 'POST',
+      json: BODY,
+      onOut: (out) => told.push(out),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(told).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await answer;
+    expect(told).toEqual([true, false, true]);
+  });
+
+  it('is let go before it waits on a cookie rotation after a 401, and may be given up then', async () => {
+    let rotated = (): void => undefined;
+    const rotation = new Promise<void>((resolve) => {
+      rotated = resolve;
+    });
+    let imports = 0;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (init.method === 'PUT') {
+        await rotation;
+        return new Response(null, { status: 204 });
+      }
+      imports += 1;
+      return refusal(401, 'unauthorized');
+    });
+    const http = new Http('');
+    const setting = http.request(
+      '/api/v1/users/me/password',
+      {},
+      { method: 'PUT', json: { password: 'a long password' }, rotates: true },
+    );
+    const told: boolean[] = [];
+    const stop = new AbortController();
+    const answer = http
+      .request(IMPORT, PARAMS, {
+        method: 'POST',
+        json: BODY,
+        signal: stop.signal,
+        onOut: (out) => told.push(out),
+      })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(told).toEqual([true, false]);
+    stop.abort();
+    expect(await answer).toMatchObject({ name: 'AbortError' });
+    rotated();
+    await setting;
+    expect(imports).toBe(1);
+  });
+});

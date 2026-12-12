@@ -256,6 +256,150 @@ describe('an import', () => {
   });
 });
 
+describe('an import handed to the server', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /**
+   * A server that takes the bytes and answers each request that asks for the import
+   * with the next of `answers`; what was asked, and when the import was held, in turn.
+   * A part waits for `sent` before it is answered.
+   */
+  function handingServer(
+    answers: (() => Response)[],
+    sent: (signal: AbortSignal | null | undefined) => Promise<void> = () => Promise.resolve(),
+  ) {
+    const events: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? 'GET';
+      const path = url.replace(/^\/api\/v1(\/w\/t1)?/, '');
+      events.push(`${method} ${path}`);
+      const answer = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: {
+            'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
+          },
+        });
+      if (path === '/client-config') return answer(200, { maxFileBytes: 10, maxImportBytes: 100 });
+      if (method === 'POST' && path === '/uploads') {
+        return new Response(null, {
+          status: 201,
+          headers: { 'Tus-Resumable': '1.0.0', 'Fvoci-Upload-Id': 'up9', 'Upload-Offset': '0' },
+        });
+      }
+      if (method === 'PATCH') {
+        await sent(init.signal);
+        return new Response(null, {
+          status: 204,
+          headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '8' },
+        });
+      }
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+      return (answers.shift() ?? (() => answer(500, { status: 500, detail: 'unexpected' })))();
+    });
+    const onHeld = (held: boolean): void => {
+      events.push(held ? 'held' : 'let go');
+    };
+    return { events, onHeld };
+  }
+
+  const summary = () =>
+    new Response(
+      JSON.stringify({
+        format: 'fvoci',
+        imported: { boards: 1, wikis: 0, cards: 0, pages: 0, comments: 0, files: 0 },
+        membersLeftOut: 0,
+        containerIds: ['c1'],
+        skipped: [],
+        warnings: [],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  const archive = () => new File(['12345678'], 'boards.fvoci');
+
+  it('is held from the moment its import is asked for, after the last of its bytes', async () => {
+    const { events, onHeld } = handingServer([summary]);
+    await serverBackend('').importArchive('t1', archive(), { onHeld });
+    expect(events).toEqual([
+      'GET /client-config',
+      'POST /uploads',
+      'PATCH /uploads/up9',
+      'held',
+      'POST /archive/import',
+    ]);
+  });
+
+  it('is let go while the server has no room for it, and held again as it is asked again', async () => {
+    vi.useFakeTimers();
+    const busy = () =>
+      new Response(JSON.stringify({ status: 429, reason: 'server_imports_busy' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '1' },
+      });
+    const { events, onHeld } = handingServer([busy, summary]);
+    const importing = serverBackend('').importArchive('t1', archive(), { onHeld });
+    await vi.waitFor(() => {
+      expect(events.at(-1)).toBe('let go');
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await importing;
+    expect(events.slice(3)).toEqual([
+      'held',
+      'POST /archive/import',
+      'let go',
+      'held',
+      'POST /archive/import',
+    ]);
+  });
+
+  it('is never held when it is given up before its bytes are all sent: the upload is ended', async () => {
+    const unanswered = (signal: AbortSignal | null | undefined) =>
+      new Promise<void>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(signal.reason as Error);
+        });
+      });
+    const { events, onHeld } = handingServer([summary], unanswered);
+    const stop = new AbortController();
+    const importing = serverBackend('')
+      .importArchive('t1', archive(), { onHeld, signal: stop.signal })
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => {
+      expect(events).toContain('PATCH /uploads/up9');
+    });
+    stop.abort();
+    expect(await importing).toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => {
+      expect(events.at(-1)).toBe('DELETE /uploads/up9');
+    });
+    expect(events).not.toContain('held');
+    expect(events).not.toContain('POST /archive/import');
+  });
+
+  it('leaves the upload to the server when the answer of a held import is lost', async () => {
+    const { events, onHeld } = handingServer([
+      () => {
+        throw new TypeError('connection reset');
+      },
+    ]);
+    const lost = await serverBackend('')
+      .importArchive('t1', archive(), { onHeld })
+      .catch((error: unknown) => error);
+    expect(isBackendError(lost) && lost.status).toBe(0);
+    expect(events.slice(3)).toEqual(['held', 'POST /archive/import']);
+  });
+
+  it('is held as a Day One import is asked for, too', async () => {
+    const { events, onHeld } = handingServer([summary]);
+    await serverBackend('').importDiaryDayOne('t1', 'd1', new File(['12345678'], 'Export.zip'), {
+      onHeld,
+    });
+    expect(events.slice(2)).toEqual(['PATCH /uploads/up9', 'held', 'POST /diaries/import']);
+  });
+});
+
 describe('an export that does not arrive whole', () => {
   it('is no archive when the body ends before its length', async () => {
     vi.stubGlobal('fetch', () =>

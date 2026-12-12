@@ -1,5 +1,7 @@
 //! Wave 24B streaming-upload, R2 10 MiB guard, blob dedup, TUS v1.0.0, and O(1) RSS proofs.
 
+mod spooled;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

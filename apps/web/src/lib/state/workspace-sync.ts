@@ -21,7 +21,7 @@ import type { CacheableBoard } from './board-cache.ts';
 import type { UndoManager } from '../logic/undo.ts';
 import { withoutContainer } from './order.ts';
 import type { SidebarWrites } from './sidebar-writes.ts';
-import type { Transfers } from './transfers.svelte.ts';
+import type { RunWatch, Transfers } from './transfers.svelte.ts';
 import type { UserNames } from './user-names.ts';
 import type { WorkspaceCaches } from './workspace-caches.ts';
 import type { ProblemAction } from './workspace-types.ts';
@@ -165,6 +165,7 @@ export async function importWorkspaceArchive<B extends CacheableBoard>(
   file: File,
   format: ImportFormat = 'fvoci',
   into: { boardId?: string; grouping?: NoteGrouping } = {},
+  watch: RunWatch<ImportSummary> = {},
 ): Promise<ImportSummary | undefined> {
   const workspace = currentWorkspace();
   if (!workspace) return undefined;
@@ -179,6 +180,7 @@ export async function importWorkspaceArchive<B extends CacheableBoard>(
         ...(into.boardId ? { boardId: into.boardId } : {}),
         ...(into.grouping ? { grouping: into.grouping } : {}),
       }),
+    watch,
   );
   if (currentWorkspace()?.id === workspace.id) await refresh();
   else caches.workspaces.delete(workspace.id);

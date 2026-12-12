@@ -100,9 +100,14 @@ export function recentOfRoute(route: Route): RecentPlace | undefined {
 /**
  * What the reader opened last in the workspace, as they may read it now, in
  * the shape of a star: a board, wiki or course as the sidebar has it, a card,
- * page or unit as a reference resolves it.
+ * page or unit as a reference resolves it. Where the references cannot be
+ * resolved, the boards and wikis are still shown, and `refused` is told why
+ * the cards and pages are not.
  */
-export async function shownRecents(workspace: Workspace): Promise<Favorite[]> {
+export async function shownRecents(
+  workspace: Workspace,
+  refused: (error: unknown) => void,
+): Promise<Favorite[]> {
   const workspaceId = workspace.info?.id;
   const meId = workspace.me?.id;
   if (!workspaceId || !meId) return [];
@@ -111,8 +116,12 @@ export async function shownRecents(workspace: Workspace): Promise<Favorite[]> {
   const linked =
     blockIds.length === 0
       ? []
-      : // dropped: blocks unresolved now are left out of the places shown; the boards and wikis still are
-        await workspace.backend.references.resolve(workspaceId, blockIds).catch(() => []);
+      : await workspace.backend.references
+          .resolve(workspaceId, blockIds)
+          .catch((error: unknown) => {
+            refused(error);
+            return [];
+          });
   const blocks = new Map(linked.map((block) => [block.id, block]));
   return kept.flatMap((place): Favorite[] => {
     if (place.kind === 'container') {

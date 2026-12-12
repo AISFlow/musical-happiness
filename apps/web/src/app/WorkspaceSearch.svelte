@@ -143,10 +143,11 @@
       : [],
   );
 
-  /** Nothing more is asked or shown of this opening. */
+  /** Nothing more is asked, shown or told of this opening: its places read last neither. */
   function endSession(): void {
     session?.close();
     boards.stop();
+    recentsTurn += 1;
   }
 
   // Drops open search hits (including personal diary entries) when the workspace locks or switches.
@@ -156,7 +157,6 @@
       endSession();
       session = undefined;
       recents = [];
-      recentsTurn += 1;
       open = false;
     }
   });
@@ -207,9 +207,13 @@
     void favorites.read();
     recents = [];
     const turn = ++recentsTurn;
-    void shownRecents(workspace).then((shown) => {
-      // Not those of an opening before, nor of the workspace left meanwhile.
-      if (open && turn === recentsTurn && workspace.info?.id === workspaceId) recents = shown;
+    // Not those of an opening before, nor of the workspace left meanwhile.
+    const current = (): boolean =>
+      open && turn === recentsTurn && workspace.info?.id === workspaceId;
+    void shownRecents(workspace, (error) => {
+      if (current()) workspace.report('load', error);
+    }).then((shown) => {
+      if (current()) recents = shown;
     });
     return true;
   }
