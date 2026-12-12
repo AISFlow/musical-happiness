@@ -96,6 +96,21 @@ describe('watching an open unit', () => {
     t.store.close();
   });
 
+  it('tells nothing of a refusal that lands after the course was closed', async () => {
+    const t = await openFirstUnit();
+    const answer = held<undefined>();
+    vi.spyOn(t.courses, 'unwatchUnit').mockReturnValueOnce(answer.promise);
+    const switching = t.shown.setWatching(false);
+    t.store.close();
+
+    // A session that ended meanwhile: the workspace has moved on and stays signed in.
+    answer.reject(new BackendError(401, { detail: 'late' }));
+    await switching;
+    await settle();
+    expect(t.workspace.status).toBe('ready');
+    expect(t.workspace.problems).toHaveLength(0);
+  });
+
   it('keeps a switch made while the course reads its list again, whatever the reading says', async () => {
     const t = await openFirstUnit();
     const before = await t.listNow();

@@ -113,9 +113,10 @@ export class UnitStore extends OpenTreeItem<CourseUnit, CourseUnitDetail> {
 
   /**
    * Switches watching: shown at once, and taken again once the server has it,
-   * over a reading answered meanwhile. Refused, it goes back with a report,
-   * the unit left or not: the course's list outlives the unit. Ending a watch
-   * that is gone already (404) leaves it ended.
+   * over a reading answered meanwhile. Refused, it goes back, in the course's
+   * list too, which outlives the unit, and is reported while the course is
+   * open, the unit left or not. Ending a watch that is gone already (404)
+   * leaves it ended.
    */
   async setWatching(next: boolean): Promise<void> {
     if (!this.canWatch || this.watchingBusy) return;
@@ -135,7 +136,9 @@ export class UnitStore extends OpenTreeItem<CourseUnit, CourseUnitDetail> {
         this.#noteWatching(false);
       } else {
         this.#noteWatching(before);
-        this.course.workspace.report('save', error);
+        // Not once the course is closed: the workspace has moved on, and a late 401 would
+        // sign it out.
+        if (!this.course.isClosed()) this.course.workspace.report('save', error);
       }
     } finally {
       this.watchingBusy = false;
