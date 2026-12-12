@@ -192,14 +192,13 @@ pub(crate) fn deserialize_sha256(bytes: &[u8]) -> Result<sha2::Sha256, AppError>
 /// Answers whether the file is gone, removed now or not there: where it is not, a caller
 /// that keeps its path can try again.
 pub(crate) async fn remove_local_file(path: &std::path::Path) -> bool {
-    match tokio::fs::remove_file(path).await {
-        Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-        Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
-            false
-        }
+    if let Err(error) = tokio::fs::remove_file(path).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
+        return false;
     }
+    true
 }
 
 /// Removes every file in `dir` whose filename begins with `prefix`.
