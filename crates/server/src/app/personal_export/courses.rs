@@ -86,8 +86,8 @@ impl App {
     /// Writes the course `container` (of the workspace `space`) into the folder `dir`:
     /// the Markdown of each live unit the member wrote a page at a time, in
     /// `chapters/{chapter}/` below a chapter they wrote or in `units/`, then
-    /// `course.json` with the course's title while `frame` shows it, its schedule if
-    /// they made it too, and the outline made of the very rows the Markdown is made of
+    /// `course.json` with the course's title while `frame` shows it, at the start and
+    /// after the units alike, its schedule if they made it too, and the outline made of the very rows the Markdown is made of
     /// (the chapters they wrote, read first, and their units), so that the two never
     /// tell of different units. The outline has no bodies, is held whole, and is bounded
     /// by the limits of a course (2,000 units and 200 chapters). Its units written so
@@ -149,12 +149,21 @@ impl App {
         if pages.stopped() {
             return Ok(pages.written(count));
         }
+        // Its title and schedule were read while the member held its frame, and are
+        // written only if they still do.
+        let frame = match frame {
+            Frame::Shown => match pages.frame_now(self).await? {
+                Some(now) => now,
+                None => return Ok(pages.written(count)),
+            },
+            Frame::Withheld => Frame::Withheld,
+        };
         sort_units(&mut outline);
         let head = CourseHead {
             id: &container.id,
             title: frame.shows(container.title.as_str()),
             kind: container.kind,
-            schedule: schedule.as_ref(),
+            schedule: schedule.as_ref().filter(|_| frame == Frame::Shown),
         };
         write_course_json(writer, &format!("{dir}/course.json"), &head, &outline).await?;
         Ok(pages.written(count))

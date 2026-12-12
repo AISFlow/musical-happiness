@@ -587,6 +587,54 @@ async fn what_was_typed_past_the_first_page_is_in_the_archive() {
     ts.teardown().await;
 }
 
+/// The first page of a wiki's pages, one of them typed in and not stored yet, goes to
+/// the trash while what was typed is stored: the run reads on from where that page
+/// started, and the pages past it are in the archive.
+#[tokio::test]
+async fn pages_past_a_first_page_gone_while_its_typing_was_stored_are_in_the_archive() {
+    let ts = Setup::native().start().await.init_basic().await;
+    // Before the password is confirmed, which gives the client a new session.
+    let e = editing_app(&ts).await;
+    let client = confirm_password(&ts, &ts.client).await;
+    let wiki = json!({"title": "Gone Wiki", "visibility": "open"});
+    let wiki = id_of(&made(&client, &format!("{TEST_WS}/wikis"), &wiki).await);
+    let pages = format!("{TEST_WS}/wikis/{wiki}/pages");
+    let mut made_pages = Vec::new();
+    for index in 0..17 {
+        let page = json!({"title": format!("Page {index:02}")});
+        made_pages.push(id_of(&made(&client, &pages, &page).await));
+    }
+    let typed = &made_pages[0];
+    let (editor, epoch) = joined(e.app.collab(), &e.app, typed, 101).await;
+    e.app
+        .collab()
+        .take(
+            &e.app,
+            typed,
+            epoch,
+            &e.user1,
+            &editor.append_paragraph("Typed and not stored"),
+        )
+        .await
+        .expect("taken");
+
+    // The first page's read again, once what was typed in it is stored: its 16 go.
+    let (waiting, go) = ts.app.pause_personal_export(&wiki, BlockType::Page, 2);
+    let download = downloading(&client);
+    waiting.notified().await;
+    for page in &made_pages[..16] {
+        client
+            .delete(&format!("{pages}/{page}"))
+            .await
+            .check_no_content();
+    }
+    go.notify_one();
+    let entries = download.await.expect("the download ends");
+    let held = held_in(&entries, "wikis", "Gone Wiki");
+    assert!(held.contains_key("Page 16.md"), "{:?}", held.keys());
+    ts.teardown().await;
+}
+
 /// A unit made while the download writes a course is in both the course's outline and
 /// its Markdown, or in neither: both are made of the same rows.
 #[tokio::test]

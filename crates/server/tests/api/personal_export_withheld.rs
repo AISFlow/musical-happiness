@@ -113,6 +113,64 @@ async fn a_trip_its_maker_no_longer_reads_goes_without_its_records() {
     ts.teardown().await;
 }
 
+/// A course and a trip A made, with B let in as an admin: B shuts A out of each while
+/// A's archive writes its units or its notes. Their `course.json` holds neither the
+/// course's title nor its schedule, and there is no `trip.json`: the frame read at the
+/// start is written only if A still reads it after the last page.
+#[tokio::test]
+async fn a_course_or_trip_shut_while_it_is_written_goes_without_its_frame() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = &confirm_password(&ts, &ts.client).await;
+    let b = &confirm_password(&ts, &ts.client2).await;
+    let (a_id, b_id) = (a.me().await.id, b.me().await.id);
+    let course = json!({"title": "Course of A", "visibility": "open"});
+    let course = id_of(&made(a, &format!("{TEST_WS}/courses"), &course).await);
+    let trip = json!({"title": "Trip of A", "visibility": "open"});
+    let trip = id_of(&made(a, &format!("{TEST_WS}/trips"), &trip).await);
+    made(
+        a,
+        &format!("{TEST_WS}/trips/{trip}/travelers"),
+        &json!({"name": "Traveler of A"}),
+    )
+    .await;
+    for (id, kind, path) in [
+        (
+            &course,
+            BlockType::Unit,
+            format!("{TEST_WS}/courses/{course}/units"),
+        ),
+        (&trip, BlockType::Page, format!("{TEST_WS}/trips/{trip}")),
+    ] {
+        a.add_member(&ContainerMember::new(id, &b_id, ContainerRole::Admin))
+            .await
+            .check_ok();
+        let (waiting, go) = ts.app.pause_personal_export(id, kind, 1);
+        let download = {
+            let a = a.clone();
+            tokio::spawn(async move { archive(&a).await })
+        };
+        waiting.notified().await;
+        shut_out(b, (id, &a_id), a, &path).await;
+        go.notify_one();
+        let of_a = download.await.expect("the download ends");
+        let folder = if kind == BlockType::Unit {
+            ("courses", "Course of A")
+        } else {
+            ("trips", "Trip of A")
+        };
+        let held = held_in(&of_a, folder.0, folder.1);
+        assert!(!held.contains_key("trip.json"), "{:?}", held.keys());
+        if let Some(head) = held.get("course.json") {
+            let head: Value = serde_json::from_str(head).expect("course.json is JSON");
+            assert!(head.get("title").is_none(), "{head}");
+            assert!(head["schedule"].is_null(), "{head}");
+        } else {
+            assert_eq!(kind, BlockType::Page, "a course.json: {:?}", held.keys());
+        }
+    }
+    ts.teardown().await;
+}
+
 /// B's board, two cards A wrote on it: once B shuts A out, adds a confidential
 /// property and gives one of A's cards a value of it, A's archive holds the other card
 /// and nothing of the property, the value or the card B wrote last, which is counted.

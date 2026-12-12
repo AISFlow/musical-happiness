@@ -118,7 +118,8 @@ fn note_file(page: &Block) -> Option<MarkdownFile> {
 impl App {
     /// Writes the trip `container` (of the workspace `space`) into the folder `dir`: the
     /// Markdown of the notes the member wrote a page at a time, then, if they made the
-    /// trip and `frame` shows it, its `trip.json`. Its settings, travelers and expenses
+    /// trip and `frame` shows it, at the start and after the notes alike, its
+    /// `trip.json`. Its settings, travelers and expenses
     /// are held whole as every read of a trip holds them (at most 200 travelers and
     /// 5,000 expenses, with their splits), and the notes' lines without their bodies (at
     /// most 200). Nothing if the trip they made went to the trash since the run listed
@@ -154,7 +155,11 @@ impl App {
                 lines.push(NoteLine::from(TripNote::from(block)));
             }
         }
-        let Some(records) = records.filter(|_| !pages.stopped()) else {
+        // Read while the member held its frame, and written only if they still do.
+        let shown = records.is_some()
+            && !pages.stopped()
+            && pages.frame_now(self).await? == Some(Frame::Shown);
+        let Some(records) = records.filter(|_| shown) else {
             let notes = u64::try_from(lines.len()).map_err(AppError::internal)?;
             return Ok(Some(pages.written(TripCount {
                 notes,

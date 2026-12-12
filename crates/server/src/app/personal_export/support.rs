@@ -284,7 +284,8 @@ impl App {
 
     /// Pauses the next run of the member's own download before its `at`-th read (from
     /// 1) of the blocks of `kind` of the container `container_id`, until the second is
-    /// notified; the first is notified when it gets there. For the tests of what changes
+    /// notified; the first is notified when it gets there. A page read again once what
+    /// was typed in it is stored counts as a read too. For the tests of what changes
     /// meanwhile.
     #[doc(hidden)]
     #[must_use]
