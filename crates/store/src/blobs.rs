@@ -68,9 +68,8 @@ pub(crate) async fn settle_written_blob_in_tx(
 
 /// Takes the turn of the handle's organization's blobs, shared, first in a transaction
 /// that commits a blob into it or lists an import's reference ([`LockRank::OrgBlobs`]).
-/// Commits wait for no other change, and for each other never; a removal of the
-/// organization under way or asked for ([`take_blobs_turn_in_tx`]) they wait for, and
-/// are then refused ([`StoreError::NotFound`]). A removal waits for those under way.
+/// No other change takes it, and commits never wait for each other: only for a removal
+/// under way or queued ([`take_blobs_turn_in_tx`]), after which a read sees it gone (`NotFound`).
 pub(crate) async fn share_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     blobs_turn(scope, "pg_advisory_xact_lock_shared", RowLock::Share).await?;
     let mut sql = scope.sql("SELECT 1 FROM organizations WHERE id = ");
@@ -81,15 +80,17 @@ pub(crate) async fn share_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), 
     }
 }
 
-/// Takes the turn of the blobs of the handle's organization alone, first in a
-/// transaction that removes the organization, before its row: it waits for the commits
-/// under way ([`share_blobs_turn_in_tx`]), and holds off those that come after it.
+/// Takes the turn of the handle's organization's blobs alone, before its row, to remove it:
+/// it waits for commits under way ([`share_blobs_turn_in_tx`]) and holds off later ones.
 pub(crate) async fn take_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     blobs_turn(scope, "pg_advisory_xact_lock", RowLock::Update).await
 }
 
-/// The turn of the organization's blobs until the transaction ends: an advisory lock
-/// keyed by the organization, taken by `function`, as `lock` records it.
+/// The turn of the organization's blobs until the transaction ends, taken by `function`
+/// as `lock` records it, keyed `hashtext('org_blobs'), hashtext(org_id::text)` as the
+/// store's other turns of an organization are: two whose hashes meet may wait for each
+/// other's removal (rare, and only a wait). Held by a commit's transaction alone, which
+/// runs statements only: nothing waits on storage or the network while it is held.
 async fn blobs_turn(
     scope: &mut Scope<'_>,
     function: &'static str,
@@ -98,7 +99,7 @@ async fn blobs_turn(
     let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
     scope.record_lock(LockRank::OrgBlobs, &org_id, lock);
     let mut sql = scope.sql(["SELECT ", function, "(hashtext('org_blobs'), hashtext("]);
-    sql.bind(org_id.as_str()).push("))");
+    sql.bind(scope.org()?).push("::text))");
     scope.fetch_optional(sql).await?;
     Ok(())
 }
