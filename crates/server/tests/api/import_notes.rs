@@ -780,9 +780,14 @@ async fn an_import_longer_than_a_listings_time_keeps_its_files_listed() {
     gate_the_import(&ts).await;
 
     let later = async {
-        at_the_gate(&ts, "second file", "INSERT INTO storage_reservations", async {
-            now.store(start + 3 * HOUR, Ordering::SeqCst);
-        })
+        at_the_gate(
+            &ts,
+            "second file",
+            "INSERT INTO storage_reservations",
+            async {
+                now.store(start + 3 * HOUR, Ordering::SeqCst);
+            },
+        )
         .await;
         at_the_gate(&ts, "transaction", "INSERT INTO containers", async {
             now.store(start + 5 * HOUR, Ordering::SeqCst);
