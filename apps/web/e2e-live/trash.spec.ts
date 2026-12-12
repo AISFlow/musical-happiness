@@ -69,8 +69,9 @@ test('a deleted board is listed for who was its admin, and comes back to its pla
     }),
   );
   for (const boardId of ids) {
-    const filed = await api.post(
+    const filed = await api.put(
       `/api/v1/w/${workspaceId}/categories/${projects.id}/containers/${boardId}`,
+      { data: {} },
     );
     expect(filed.ok(), await filed.text()).toBe(true);
   }
@@ -84,10 +85,8 @@ test('a deleted board is listed for who was its admin, and comes back to its pla
   const order = async (): Promise<string[]> =>
     (
       (
-        await json<Schemas['CategoryContainers'][]>(
-          await api.get(`/api/v1/w/${workspaceId}/categories`),
-        )
-      ).find((one) => one.id === projects.id)?.containerMetadata ?? []
+        await json<Schemas['WorkspaceEntry']>(await api.get(`/api/v1/w/${workspaceId}/entry`))
+      ).categories.find((one) => one.id === projects.id)?.containerMetadata ?? []
     ).map((entry) => entry.containerId);
   expect(await order()).toEqual(ids);
 
