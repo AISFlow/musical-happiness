@@ -141,6 +141,15 @@ export class VersionsList {
     }
   }
 
+  /**
+   * Reads the list again for the file's newest version: undefined where it could not be
+   * read, not the version the list had before.
+   */
+  async newest(): Promise<number | undefined> {
+    await this.read();
+    return this.status === 'ready' ? this.current?.version : undefined;
+  }
+
   /** Uploads `file` and makes it the file's new version; the version, if it was written. */
   async add(file: File): Promise<FileVersion | undefined> {
     const base = this.current;

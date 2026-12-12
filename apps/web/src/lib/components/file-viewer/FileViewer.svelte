@@ -262,10 +262,7 @@
     taking = true;
     editNote = undefined;
     const { format, blob, version } = edited;
-    const newest = async () => {
-      await list.read();
-      return list.status === 'ready' ? list.current?.version : undefined;
-    };
+    const newest = () => list.newest();
     const started = await startEditing(versions, version, newest, () => blob.arrayBuffer());
     taking = false;
     if (started.as !== 'held') {
