@@ -28,7 +28,7 @@ mod staged;
 
 pub(crate) use refs::{
     adjust_refs_in_tx, adjust_refs_returning_zeroed_in_tx, apply_locked_deltas_in_tx,
-    dec_refs_in_tx, lock_blobs_in_tx, lock_free_blobs_in_tx,
+    dec_refs_in_tx, lock_blobs_in_tx,
 };
 pub(crate) use staged::take_of_organization_in_tx as take_staged_of_organization_in_tx;
 
@@ -64,6 +64,44 @@ pub(crate) async fn settle_written_blob_in_tx(
         }
         None => storage_quota::adjust_used_bytes_in_tx(scope, None, -freed.max(0)).await,
     }
+}
+
+/// Takes the turn of the handle's organization's blobs, shared, first in a transaction
+/// that commits a blob into it or lists an import's reference ([`LockRank::OrgBlobs`]).
+/// No other change takes it, and commits never wait for each other: only for a removal
+/// under way or queued ([`take_blobs_turn_in_tx`]), after which a read sees it gone (`NotFound`).
+pub(crate) async fn share_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    blobs_turn(scope, "pg_advisory_xact_lock_shared", RowLock::Share).await?;
+    let mut sql = scope.sql("SELECT 1 FROM organizations WHERE id = ");
+    sql.bind(scope.org()?);
+    match scope.fetch_optional(sql).await? {
+        Some(_) => Ok(()),
+        None => Err(StoreError::not_found("organization")),
+    }
+}
+
+/// Takes the turn of the handle's organization's blobs alone, before its row, to remove it:
+/// it waits for commits under way ([`share_blobs_turn_in_tx`]) and holds off later ones.
+pub(crate) async fn take_blobs_turn_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    blobs_turn(scope, "pg_advisory_xact_lock", RowLock::Update).await
+}
+
+/// The turn of the organization's blobs until the transaction ends, taken by `function`
+/// as `lock` records it, keyed `hashtext('org_blobs'), hashtext(org_id::text)` as the
+/// store's other turns of an organization are: two whose hashes meet may wait for each
+/// other's removal (rare, and only a wait). Held by a commit's transaction alone, which
+/// runs statements only: nothing waits on storage or the network while it is held.
+async fn blobs_turn(
+    scope: &mut Scope<'_>,
+    function: &'static str,
+    lock: RowLock,
+) -> Result<(), StoreError> {
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    scope.record_lock(LockRank::OrgBlobs, &org_id, lock);
+    let mut sql = scope.sql(["SELECT ", function, "(hashtext('org_blobs'), hashtext("]);
+    sql.bind(scope.org()?).push("::text))");
+    scope.fetch_optional(sql).await?;
+    Ok(())
 }
 
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
@@ -373,6 +411,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
+            share_blobs_turn_in_tx(scope).await?;
             let held = attach::hold(scope, attach, sha256).await?;
             let Some(blob) = find_and_inc_in_tx(scope, sha256, held.prelocked_blob()).await? else {
                 return Ok(None);
@@ -401,6 +440,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
+            share_blobs_turn_in_tx(scope).await?;
             let held = attach::hold(scope, attach, sha256).await?;
             let path = BlobKey::for_id(new_blob_id);
             let mut clear_mark = scope.sql("DELETE FROM loose_objects WHERE path = ");

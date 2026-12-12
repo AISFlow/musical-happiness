@@ -37,7 +37,7 @@ impl Store {
         now: i64,
     ) -> Result<OrgErasureOutcome, StoreError> {
         self.transaction(async |scope| {
-            let held_org = org_admin::hold_organization_row(scope).await?;
+            let held = hold_for_removal(scope).await?;
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             let mut sql =
                 scope.sql("SELECT kind, is_system, deleted_at FROM organizations WHERE id = ");
@@ -59,7 +59,7 @@ impl Store {
             if !scope.exists(admin_sql).await? {
                 return Ok(OrgErasureOutcome::NotFound);
             }
-            let removed = remove_organization(scope, held_org).await?;
+            let removed = remove_organization(scope, held).await?;
             let subject_ref = subject_ref_hash("organization", &org_id);
             let destruction = NewPrivacyDestruction {
                 subject_ref: &subject_ref,
@@ -78,6 +78,32 @@ impl Store {
         })
         .await
     }
+}
+
+/// The handle's organization held for its removal ([`hold_for_removal`]), which alone
+/// makes one: [`remove_organization`] takes one, so whatever removes an organization
+/// has taken the turn of its blobs alone first.
+pub(crate) struct HeldForRemoval<'c> {
+    org: OrganizationHeld<'c>,
+}
+
+impl<'c> HeldForRemoval<'c> {
+    /// The hold of the organization's row that comes with it.
+    pub(crate) const fn org(&self) -> OrganizationHeld<'c> {
+        self.org
+    }
+}
+
+/// Takes the turn of the handle's organization's blobs alone
+/// ([`crate::blobs::take_blobs_turn_in_tx`]), which waits for the blobs being committed
+/// into it and holds off those that come after, then holds its row
+/// ([`org_admin::hold_organization_row`]): first in a transaction that may remove it.
+pub(crate) async fn hold_for_removal<'c>(
+    scope: &mut Scope<'c>,
+) -> Result<HeldForRemoval<'c>, StoreError> {
+    crate::blobs::take_blobs_turn_in_tx(scope).await?;
+    let org = org_admin::hold_organization_row(scope).await?;
+    Ok(HeldForRemoval { org })
 }
 
 /// Locks every workspace of the scope's organization in ascending [`LockRank::Workspace`]
@@ -120,11 +146,11 @@ async fn lock_and_trash_org_workspaces(scope: &mut Scope<'_>) -> Result<Vec<Stri
 
 /// Hard-purges the scope's organization and all of its workspaces, Trash, WebDAV trees,
 /// sessions, and doomed blobs in strict global [`LockRank`] order:
-/// `Organization -> Workspace (sorted) -> Container (sorted) -> Block (sorted) ->
-/// DavTree (sorted) -> StagedBlob (sorted) -> Blob (sorted) -> OrgStorage`.
+/// `OrgBlobs -> Organization -> Workspace (sorted) -> Container (sorted) -> Block (sorted)
+/// -> DavTree (sorted) -> StagedBlob (sorted) -> Blob (sorted) -> OrgStorage`.
 pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
-    _held_org: OrganizationHeld<'c>,
+    _held: HeldForRemoval<'c>,
 ) -> Result<RemovedOrganization, StoreError> {
     let mut sql = scope.sql("UPDATE organizations SET default_workspace_id = NULL WHERE id = ");
     sql.bind(scope.org()?);
