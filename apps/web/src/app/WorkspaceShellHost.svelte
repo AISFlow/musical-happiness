@@ -154,8 +154,7 @@
   }
 
   $effect(() => {
-    // Who the server says is signed in: a way of looking at a view is kept for them alone.
-    signedInHere(workspace.me);
+    signedInHere(workspace.me); // who the server says is signed in, for the ways of looking kept
     const source = privacy;
     const meId = workspace.me?.id;
     if (policyRevision < 0) return;
