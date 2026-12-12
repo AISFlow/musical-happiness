@@ -264,6 +264,7 @@
   "account_oidc_continue": "Continue with {name}",
   "account_oidc_continue_unnamed": "Continue with single sign-on",
   "account_oidc_or": "or with a password",
+  "account_options_unread": "The ways to sign in could not be read.",
   "account_oidc_failed": "Signing in through single sign-on did not work. Try again, or ask your organization's administrator.",
   "account_oidc_state_invalid": "That sign-in did not come back as it was started. Start it again.",
   "account_oidc_denied": "The provider did not let you sign in.",

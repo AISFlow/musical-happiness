@@ -28,6 +28,8 @@
   (`/login?org=…`), or the only one of the server. A sign-in through the
   provider that went wrong comes back to this page with the name of what
   went wrong in `oidc_error`, which is told as a refusal is.
+  What the server says of itself that could not be read is said, with "Try
+  again", and nothing offered that it has not said it takes (`SignInProvider.svelte`).
 
   While that organization moves to another provider, a sign-in of somebody the
   new provider does not know yet comes back with `oidc_held`: the page then asks
@@ -62,6 +64,7 @@
   import RegisterUse from './RegisterUse.svelte';
   import ResendLink from './ResendLink.svelte';
   import SignInChoice from './SignInChoice.svelte';
+  import SignInProvider from './SignInProvider.svelte';
   import TermsConsent from './TermsConsent.svelte';
   import { TermsAgreement } from './terms-agreement.svelte.ts';
   import {
@@ -131,12 +134,9 @@
   // An empty `org` names none: the server's only organization, if it has one.
   const askedOrg = address.get('org') || undefined;
 
-  /** What the server says of itself, once read; undefined if it could not be. */
-  const options = $derived(optionsOf?.(askedOrg).catch(() => undefined)); // dropped: unread, the page offers what needs no server's word
-  /** The organization with a provider, once read; undefined while there is none. */
-  const organization = $derived(
-    options?.then((read) => (read?.organization?.oidc ? read.organization : undefined)),
-  );
+  /** What the server says of itself, once read; undefined if it could not be (said, with "Try again"). */
+  const readOptions = () => optionsOf?.(askedOrg).catch(() => undefined); // dropped: unread, the page offers what needs no server's word
+  let options = $derived(readOptions());
 
   const oidcError = address.get('oidc_error');
 
@@ -348,24 +348,13 @@
           </h1>
         </div>
 
-        {#if mode === 'signIn' && onOidcStart}
-          {#await organization then found}
-            {#if found}
-              <Button
-                type="button"
-                onclick={() => void startOidc(found.id)}
-                disabled={working}
-                variant="outline"
-                class="roomy:min-h-touch"
-                data-testid="oidc-continue"
-              >
-                {found.name
-                  ? m.account_oidc_continue({ name: found.name })
-                  : m.account_oidc_continue_unnamed()}
-              </Button>
-              <p class="text-center text-sm text-muted-foreground">{m.account_oidc_or()}</p>
-            {/if}
-          {/await}
+        {#if mode === 'signIn' && options}
+          <SignInProvider
+            {options}
+            disabled={working}
+            onStart={onOidcStart && ((orgId: string) => void startOidc(orgId))}
+            onRetry={() => (options = readOptions())}
+          />
         {/if}
 
         {#if mode === 'signIn'}
@@ -469,7 +458,7 @@
 
         <!-- Until the server has said whether it takes an account, neither is offered. -->
         {#await options then read}
-          {#if mode === 'register' || read?.registrationOpen !== false}
+          {#if mode === 'register' || (read ? read.registrationOpen : !optionsOf)}
             <Button
               variant="link"
               class="roomy:min-h-touch"
@@ -478,7 +467,7 @@
             >
               {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
             </Button>
-          {:else if read.signupValve !== 'waitlist'}
+          {:else if read && read.signupValve !== 'waitlist'}
             <p class="text-center text-sm text-muted-foreground" data-testid="invitation-needed">
               {m.account_invitation_needed()}
             </p>
