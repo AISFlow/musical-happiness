@@ -3,7 +3,7 @@
  * Stop while its bytes go up; once the import is asked for, no Stop, the words
  * that the server is finishing it, and the focus kept on the card; then how it
  * ended, as the server answered, or that it may still be going on when its answer
- * was lost.
+ * was lost. The focus does not fall to the page when the card changes or goes.
  */
 import { cleanup, render, screen, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
@@ -150,5 +150,52 @@ describe('an import’s card', () => {
     within(card()).getByRole('button', { name: 'Dismiss boards.fvoci' }).click();
     await tick();
     expect(screen.queryByTestId('transfers')).toBeNull();
+  });
+});
+
+describe('the focus on a card the server held', () => {
+  /** The focus brought to the stack by F8 from a field, which it goes back to. */
+  function reached(): HTMLInputElement {
+    const field = document.createElement('input');
+    document.body.append(field);
+    field.focus();
+    flushSync(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8' }));
+    });
+    return field;
+  }
+
+  it('goes back where it came from when the card goes with a failure', async () => {
+    const { held, refuse, done, card } = importing();
+    held(true);
+    const field = reached();
+    expect(card().contains(document.activeElement)).toBe(true);
+    refuse(new BackendError(422, { type: '/problems/unreadable', detail: 'not an archive' }));
+    await done;
+    flushSync();
+    expect(screen.queryByTestId('transfers')).toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('moves to the card’s button when the server ends it', async () => {
+    const { held, finish, done, card } = importing();
+    held(true);
+    reached();
+    finish('summary');
+    await done;
+    flushSync();
+    expect(document.activeElement).toBe(
+      within(card()).getByRole('button', { name: 'Dismiss boards.fvoci' }),
+    );
+  });
+
+  it('moves to Stop when the server gives it back to wait for room', () => {
+    const { held, card } = importing();
+    held(true);
+    reached();
+    held(false);
+    expect(document.activeElement).toBe(
+      within(card()).getByRole('button', { name: 'Stop boards.fvoci' }),
+    );
   });
 });

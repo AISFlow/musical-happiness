@@ -5,9 +5,9 @@
   once the reader says so (`asking`): a small button at a corner is easily hit.
   One the server holds (`finishing`, an import asked for) has no button: the
   server goes on whatever the page does, so the card says so and waits for how
-  it ends. The focus that was on its button, or in the question, stays on the card.
-  One whose answer was lost (`unanswered`) says the server may still be at it, until
-  dismissed.
+  it ends. The focus that was on its button, or in the question, stays on the card,
+  and goes to the button that comes back when the server lets it go. One whose
+  answer was lost (`unanswered`) says the server may still be at it, until dismissed.
 -->
 <script lang="ts">
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -60,16 +60,24 @@
   // go (`pre`): a focus left there would fall to the page, where Escape closes the dialog
   // under the stack. Out of the order of focus otherwise, a click on it takes none.
   $effect.pre(() => {
-    const finishing = transfer.finishing === true;
     const at = line;
-    if (!at) return;
+    if (!at || transfer.finishing !== true) return;
     untrack(() => {
-      if (!finishing) {
-        at.removeAttribute('tabindex');
-        return;
-      }
       at.tabIndex = -1;
       if (item?.contains(document.activeElement)) at.focus();
+    });
+  });
+
+  // Let go (it ended, its answer was lost, or it waits for room), its line is out of the
+  // order again once its button is back, and a focus on the line goes to that button.
+  $effect(() => {
+    const at = line;
+    if (!at || transfer.finishing === true) return;
+    untrack(() => {
+      if (!at.hasAttribute('tabindex')) return;
+      const focused = document.activeElement === at;
+      at.removeAttribute('tabindex');
+      if (focused) item?.querySelector<HTMLElement>('[data-close]')?.focus();
     });
   });
 </script>
