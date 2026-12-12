@@ -4,9 +4,10 @@
  * at once and move a card each keep both moves, the second written over the
  * first once it is told the view changed (409); undo takes back the reader's
  * own move and leaves the other's. Where the plane is looked at from is each
- * device's own, by view: kept as it settles, for any reader, read back when
- * the canvas opens again, and never written to the view, so that two
- * editors' pans of one canvas move neither's.
+ * device's own, by view: kept as it moves, for any reader, read back when
+ * the canvas opens again, never written back after signing out forgot it,
+ * and never written to the view, so that two editors' pans of one canvas
+ * move neither's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -179,8 +180,7 @@ describe('where a canvas is looked at from', () => {
     return { open, writeView };
   }
 
-  it('is kept on the device for the view as it settles, and the view opens there again', async () => {
-    vi.useFakeTimers();
+  it('is kept on the device for the view as it moves, and the view opens there again', () => {
     for (const canEdit of [true, false]) {
       localStorage.clear();
       const { open, writeView } = standIn(canEdit);
@@ -188,8 +188,6 @@ describe('where a canvas is looked at from', () => {
       // Seen first on this device: none, and the canvas fits its cards to the screen.
       expect(canvas.viewport).toBeUndefined();
       canvas.look({ x: 10.4, y: 20, zoom: 1.23456 });
-      expect(localStorage.getItem(`${VIEWPORT_KEY}plane`)).toBeNull();
-      await vi.advanceTimersByTimeAsync(1000);
       const kept: Viewport = { x: 10, y: 20, zoom: 1.235 };
       expect(JSON.parse(localStorage.getItem(`${VIEWPORT_KEY}plane`) ?? 'null')).toEqual(kept);
       expect(open('plane').viewport, `canEdit ${String(canEdit)}`).toEqual(kept);
@@ -198,9 +196,8 @@ describe('where a canvas is looked at from', () => {
       const other = open('other');
       expect(other.viewport).toBeUndefined();
       other.look({ x: 1, y: 1, zoom: 1 }, false);
-      await vi.advanceTimersByTimeAsync(1000);
       expect(localStorage.getItem(`${VIEWPORT_KEY}other`)).toBeNull();
-      // Left before it settled, it is kept all the same.
+      // The last look is the one kept, though the canvas is left at once.
       canvas.look({ x: 30, y: 20, zoom: 2 });
       canvas.close();
       expect(open('plane').viewport).toEqual({ x: 30, y: 20, zoom: 2 });
@@ -216,7 +213,8 @@ describe('where a canvas is looked at from', () => {
     }
   });
 
-  it('goes with how the reader looked at every view when they sign out or their account goes', () => {
+  it('goes with how the reader looked at every view when they sign out or their account goes', async () => {
+    vi.useFakeTimers();
     const { open } = standIn(true);
     const calendar = 'fvoci:view:calendar-scale:cal';
     const forgetMine = (): void => {
@@ -225,10 +223,13 @@ describe('where a canvas is looked at from', () => {
     for (const forget of [forgetUnscoped, forgetMine]) {
       const canvas = open('plane');
       canvas.look({ x: 5, y: 5, zoom: 1 });
-      canvas.close();
       localStorage.setItem(calendar, 'week');
       localStorage.setItem('fvoci:locale', 'ko');
       forget();
+      // The canvas goes after the session did (signed out, or a session over): nothing of it
+      // is kept back, then or a moment later.
+      canvas.close();
+      await vi.advanceTimersByTimeAsync(1000);
       expect(open('plane').viewport).toBeUndefined();
       expect(localStorage.getItem(calendar)).toBeNull();
       expect(localStorage.getItem('fvoci:locale')).toBe('ko');

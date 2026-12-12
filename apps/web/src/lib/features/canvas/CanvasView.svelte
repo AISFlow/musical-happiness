@@ -316,13 +316,6 @@
   const percent = $derived(Math.round(shown.zoom * 100));
 </script>
 
-<!-- The page is left without the canvas going: where it was looked at from is kept now. -->
-<svelte:window
-  onpagehide={() => {
-    canvas.keep();
-  }}
-/>
-
 <div class="relative h-full overflow-hidden" data-testid="canvas">
   <div
     role="application"

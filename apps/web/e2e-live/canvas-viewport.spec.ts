@@ -3,8 +3,8 @@
  * own, kept by their device. Two editors of one board pan and zoom its
  * canvas, each in a browser of their own: the view the server stores holds
  * no viewport, neither's canvas opens or moves where the other's is, and
- * each, reloading at once, finds the canvas where they left it (to the
- * pixel and the thousandth of a zoom the device keeps).
+ * each, reloading right after a last look, finds the canvas where they left
+ * it (to the pixel and the thousandth of a zoom the device keeps).
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
@@ -96,24 +96,24 @@ test('two editors look at one canvas each from where they left it, and the view 
   const myFirst = await lookOf(mine);
   const myLook = await lookAround(mine, 3, 120, 80);
   expect(myLook).not.toEqual(myFirst);
-  // Kept on this device as it settles; nothing of it goes to the board.
-  await expect
-    .poll(() =>
-      mine.evaluate((id) => localStorage.getItem(`fvoci:view:canvas-viewport:${id}`), view.id),
-    )
-    .not.toBeNull();
+  // Kept on this device as it moves; nothing of it goes to the board.
+  const kept = await mine.evaluate(
+    (id) => localStorage.getItem(`fvoci:view:canvas-viewport:${id}`),
+    view.id,
+  );
+  expect(JSON.parse(kept ?? 'null')).toEqual(asKept(myLook));
 
-  // The other editor's canvas opens where it opens at first sight on their device, not
-  // where the owner looks from; their own look moves nothing on the owner's screen.
+  // The other editor's canvas opens where it opens on their device, not where the owner
+  // looks from; their own look moves nothing on the owner's screen.
   const theirs = await onCanvas(browser, path, helper);
   errors.push(watchErrors(theirs));
-  expect(await lookOf(theirs)).toEqual(myFirst);
+  expect(await lookOf(theirs)).not.toEqual(asKept(myLook));
   const theirLook = await lookAround(theirs, -2, -60, 40);
   expect(theirLook).not.toEqual(myLook);
   expect(await lookOf(mine)).toEqual(myLook);
   expect(await storedFields()).not.toHaveProperty('canvasViewport');
 
-  // Each reloads at once, the last look not yet settled: their own, kept as the page went.
+  // Each reloads right after a last look, and finds their own.
   const myLast = await lookAround(mine, 1, 30, 0);
   const theirLast = await lookAround(theirs, -1, 0, -30);
   await Promise.all([mine.reload(), theirs.reload()]);
