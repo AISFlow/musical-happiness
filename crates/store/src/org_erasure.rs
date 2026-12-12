@@ -121,7 +121,7 @@ async fn lock_and_trash_org_workspaces(scope: &mut Scope<'_>) -> Result<Vec<Stri
 /// Hard-purges the scope's organization and all of its workspaces, Trash, WebDAV trees,
 /// sessions, and doomed blobs in strict global [`LockRank`] order:
 /// `Organization -> Workspace (sorted) -> Container (sorted) -> Block (sorted) ->
-/// DavTree (sorted) -> Blob (sorted) -> OrgStorage`.
+/// DavTree (sorted) -> StagedBlob (sorted) -> Blob (sorted) -> OrgStorage`.
 pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
     _held_org: OrganizationHeld<'c>,
@@ -145,6 +145,7 @@ pub(crate) async fn remove_organization<'c>(
     };
 
     let (dav_deltas, dav_bytes) = crate::dav::trash::take_organization_trees_in_tx(scope).await?;
+    crate::blobs::take_staged_of_organization_in_tx(scope).await?;
     let mut removed = trash::release_deleted_container_rows(
         scope,
         &deleted_containers,

@@ -3,13 +3,18 @@
 //! is refused without it; what is still listed is given back once, by the import or past
 //! its time by the housekeeping, with its bytes, whatever process lists or releases it.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fvoci_model::{
     BlobKey, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks, FileRecord,
-    Sha256Digest, new_id,
+    OrgRole, Sha256Digest, new_id,
 };
-use fvoci_store::{BlobAttach, Creator, NewContainers, SettleReservation, Store, StoreError};
+use fvoci_store::{
+    BlobAttach, Creator, NewContainers, OrgErasureOutcome, SettleReservation, Store, StoreError,
+    Tenant,
+};
+use sqlx::PgConnection;
+use tokio::task::JoinHandle;
 
 use crate::common;
 
@@ -281,4 +286,95 @@ async fn two_files_of_one_blob_give_back_both_references() {
         assert_eq!(listed(&test).await, Vec::<String>::new());
     }
     test.teardown().await;
+}
+
+/// How many of this test's database's connections, other than `gate`, wait for a lock.
+async fn waiting(gate: &mut PgConnection) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()",
+    )
+    .fetch_one(gate)
+    .await
+    .expect("the waiting connections are counted")
+}
+
+/// Waits until `until` holds of the count of [`waiting`] connections, or `done` ended.
+async fn wait_for(gate: &mut PgConnection, until: i64, done: &JoinHandle<impl Sized>) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while waiting(gate).await < until && !done.is_finished() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the transaction reaches its wait");
+}
+
+/// An organization erased while one of its lapsed listings is given back, whose blob a
+/// live file of the organization shares: the erasure takes the listing before the blob,
+/// as both releases do, so one waits for the other and neither is a deadlock's victim.
+/// The blob is held meanwhile, so that the erasure comes to it first and the release
+/// after it.
+#[tokio::test]
+async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
+    for by_the_import in [true, false] {
+        let test = common::setup().await;
+        let admin = common::user(&test, "erased-admin").await;
+        let (org_id, workspace_id) =
+            common::organization(&test.scoped(Tenant::Unset), "Erased").await;
+        let org = test.for_org(&org_id).expect("org");
+        org.add_organization_member(&admin, OrgRole::Admin)
+            .await
+            .expect("join org");
+        let now = now_millis();
+        let (live, lapsed) = (new_id(), new_id());
+        let blob_id = stage(&org, &live, (250, 9), now + 1_000).await;
+        record_imported(&org, &workspace_id, &admin, (&live, &blob_id, 250))
+            .await
+            .expect("the live file is recorded");
+        assert_eq!(stage(&org, &lapsed, (250, 9), now).await, blob_id);
+
+        let mut gate =
+            common::connect_past_the_store(&test.administrator_database_connection()).await;
+        sqlx::query("BEGIN")
+            .execute(&mut gate)
+            .await
+            .expect("begin");
+        sqlx::query("SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE")
+            .bind(&blob_id)
+            .execute(&mut gate)
+            .await
+            .expect("the blob is held");
+        let eraser = org.clone();
+        let erasure =
+            tokio::spawn(async move { eraser.delete_organization_immediately(&admin, now).await });
+        wait_for(&mut gate, 1, &erasure).await;
+        let releaser = org.clone();
+        let release = tokio::spawn(async move {
+            if by_the_import {
+                releaser.release_staged_blobs(&[lapsed]).await.map(|_| ())
+            } else {
+                let swept = releaser.system().release_lapsed_staged_blobs(now).await;
+                swept.map(|_| ())
+            }
+        });
+        wait_for(&mut gate, 2, &release).await;
+        sqlx::query("ROLLBACK")
+            .execute(&mut gate)
+            .await
+            .expect("rollback");
+
+        let erased = erasure.await.expect("the erasure ends");
+        assert!(
+            matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
+            "by the import: {by_the_import}: {erased:?}"
+        );
+        let released = release.await.expect("the release ends");
+        assert!(
+            released.is_ok(),
+            "by the import: {by_the_import}: {released:?}"
+        );
+        assert_eq!(listed(&test).await, Vec::<String>::new());
+        test.teardown().await;
+    }
 }

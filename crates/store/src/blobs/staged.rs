@@ -82,6 +82,19 @@ pub(crate) async fn take_in_tx(
     Ok(taken)
 }
 
+/// Takes off every listing of the scope's organization, which its erasure removes: it
+/// dooms every blob of the organization, whatever its count, so nothing is given back.
+/// Before the erasure locks any blob, as each release takes a listing before its blob:
+/// a release that took one first is waited for, and one that comes after finds none.
+pub(crate) async fn take_of_organization_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mut sql = scope.sql("SELECT file_id FROM staged_blob_refs WHERE org_id = ");
+    sql.bind(scope.org()?).push(" ORDER BY file_id");
+    let files: Vec<String> = scope.all(sql).await?;
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    take_in_tx(scope, &files).await?;
+    Ok(())
+}
+
 /// Gives back the references and the bytes of the listings `taken` took off: the blobs
 /// no reference holds any more are doomed, and their places returned.
 pub(crate) async fn give_back_in_tx(
