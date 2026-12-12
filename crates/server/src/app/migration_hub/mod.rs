@@ -15,6 +15,8 @@ mod inspect_native;
 mod left_out;
 mod registry;
 mod sniff;
+#[cfg(test)]
+mod tests;
 mod wire;
 
 use std::path::{Path, PathBuf};
@@ -137,7 +139,7 @@ impl App {
                 caller,
                 org_role,
             );
-            slot.hold(inspection).await
+            inspection_work(slot, inspection).await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
@@ -181,10 +183,11 @@ impl App {
         let (app, user_id, workspace_id) =
             (self.clone(), user_id.to_owned(), workspace_id.to_owned());
         self.spawn_tracked(async move {
-            let _slot = slot;
             let caller = (user_id.as_str(), workspace_id.as_str());
             let name = clean_name.as_str();
-            inspect::sniff_and_inspect(&app, scratch.path(), name, None, caller, org_role).await
+            let inspection =
+                inspect::sniff_and_inspect(&app, scratch.path(), name, None, caller, org_role);
+            inspection_work(slot, inspection).await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("migration inspection failed: {error}")))?
@@ -242,4 +245,12 @@ impl App {
             .map_err(|error| AppError::internal(format_args!("migration commit failed: {error}")))?
             .map_err(AppError::outside_the_request)
     }
+}
+
+/// An inspection as the tracked work it runs as, the upload's and the multipart file's
+/// alike: holding `slot` while it runs, and while what it leaves running off the runtime
+/// past its deadline runs ([`Slot::hold`]), so that a late inspection does not give the
+/// user's place back while its parser still reads.
+fn inspection_work<F: Future>(slot: Slot, inspection: F) -> impl Future<Output = F::Output> {
+    slot.hold(inspection)
 }

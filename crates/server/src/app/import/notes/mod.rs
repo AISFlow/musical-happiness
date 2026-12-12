@@ -12,6 +12,7 @@
 
 mod bear_apple;
 mod enex_data;
+mod enex_metered;
 mod enex_note;
 mod evernote_enex;
 mod google_keep;
