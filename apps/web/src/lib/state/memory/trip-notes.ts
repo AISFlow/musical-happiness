@@ -242,10 +242,8 @@ export class MemoryTripNoteWrites {
       if (patch.readAt < page.updatedAt) fail(409, 'the note changed since it was read');
       page.body = (patch.body ?? null) as DocNode | null;
     }
-    if (patch.title !== undefined && patch.title !== null) {
-      if (!patch.title.trim()) fail(400, 'title is required', { field: 'title' });
-      page.title = patch.title;
-    }
+    // As the server: any title, an empty one too (a day's, which the reader's language names).
+    if (patch.title !== undefined && patch.title !== null) page.title = patch.title;
     const { dayDate: _day, ...fields } = page.fields;
     page.fields = { ...fields, tripSectionKind: section, ...(day ? { dayDate: day } : {}) };
     page.modifiedBy = this.#userId;

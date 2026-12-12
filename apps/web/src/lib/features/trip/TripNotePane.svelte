@@ -37,7 +37,8 @@
 
   function rename(input: HTMLInputElement): void {
     const next = input.value.trim();
-    if (!edit || !next) {
+    // A day's title cleared gives it back the name the reader's language gives a day.
+    if (!edit || (!next && note.sectionKind !== 'day')) {
       input.value = note.title;
       return;
     }
