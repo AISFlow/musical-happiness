@@ -40,9 +40,11 @@ export function lookKey(reader: string, what: string, viewId: string): string {
 }
 
 /**
- * Keeps `text`, how `reader` looks at the view `viewId` by `what`. False
- * when nothing was kept: no reader, this device signed in as another since
- * (or signed out), or storage that refused.
+ * Keeps `text`, how `reader` looks at the view `viewId` by `what`, unless
+ * the device holds it already: as it holds it now, which another tab may
+ * have changed, never as this one last wrote it. False when nothing was
+ * kept: no reader, this device signed in as another since (or signed out),
+ * or storage that refused.
  */
 export function keepLook(
   reader: string | undefined,
@@ -51,5 +53,6 @@ export function keepLook(
   text: string,
 ): boolean {
   if (!reader || readStored(READER) !== reader) return false;
-  return writeStored(lookKey(reader, what, viewId), text);
+  const key = lookKey(reader, what, viewId);
+  return readStored(key) === text || writeStored(key, text);
 }

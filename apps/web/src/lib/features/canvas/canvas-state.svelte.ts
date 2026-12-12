@@ -67,8 +67,6 @@ export class CanvasState {
   /** The write under way, if any: the next waits for it. */
   #writing: Promise<void> = Promise.resolve();
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
-  /** What this device keeps for the view now, as written: the same look is not written again. */
-  #kept: string | undefined;
 
   constructor(source: () => CanvasSource) {
     this.#source = source;
@@ -155,11 +153,9 @@ export class CanvasState {
   look(next: Viewport, keep = true): void {
     this.viewport = next;
     if (!keep) return;
-    const kept = JSON.stringify(viewportOf(next));
-    if (kept === this.#kept) return;
-    this.#kept = kept;
-    // Storage off or full, no reader, or the session it was opened in over: nothing is kept.
-    keepLook(this.#reader, VIEWPORT_LOOK, this.#viewId, kept);
+    // Storage off or full, no reader, or the session it was opened in over: nothing is kept,
+    // and the same look asked for again is tried again.
+    keepLook(this.#reader, VIEWPORT_LOOK, this.#viewId, JSON.stringify(viewportOf(next)));
   }
 
   /** Writes what waits, now: the view is left. */

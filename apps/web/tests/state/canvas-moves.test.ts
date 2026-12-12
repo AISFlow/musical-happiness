@@ -222,6 +222,25 @@ describe('where a canvas is looked at from', () => {
     }
   });
 
+  it('is kept again where it is not kept now: storage refused it, or another tab kept its own', () => {
+    const { open } = standIn(true);
+    const fit = { x: 40, y: 30, zoom: 1 };
+    const kept = (): unknown => JSON.parse(localStorage.getItem(keptAt('u1', 'plane')) ?? 'null');
+    const mine = open('plane');
+    // Storage full for a moment: the fit is not kept, and kept when it is asked for again.
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    mine.look(fit);
+    expect(kept()).toBeNull();
+    mine.look(fit);
+    expect(kept()).toEqual(fit);
+    // The same view in another tab keeps its own look; the same fit asked for here again wins.
+    open('plane').look({ x: -5, y: -5, zoom: 3 });
+    mine.look(fit);
+    expect(kept()).toEqual(fit);
+  });
+
   it('opens as one seen first where what the device kept is no viewport', () => {
     const { open } = standIn(true);
     for (const kept of ['not json', '{"x":1,"y":2}', '{"x":"1","y":2,"zoom":1}', '[1,2,1]']) {
