@@ -1,36 +1,55 @@
 /**
  * What a calendar view is showing (features/views/calendar/period.svelte.ts):
- * a month or a week, remembered on the device for each view, and what the
- * arrows, "Today" and a picked day do in each.
+ * a month or a week, remembered on the device for each reader and view,
+ * and what the arrows, "Today" and a picked day do in each.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { periodTitle } from '$lib/features/views/calendar/period-title.ts';
 import { Period, scales } from '$lib/features/views/calendar/period.svelte.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
+import { signedInHere } from '$lib/state/view-looks.ts';
+
+import { forgetUnscoped } from '../../../src/app/last-workspace.ts';
 
 const day = (text: string): CalendarDate => text as CalendarDate;
 const TODAY = day('2026-11-10');
 
 beforeEach(() => {
   localStorage.clear();
+  signedInHere({ id: 'u1' });
 });
 
 describe('month or week', () => {
   it('is a month until a week is chosen, and is remembered for the view', () => {
-    const period = new Period('view-a', TODAY);
+    const period = new Period('view-a', TODAY, 'u1');
     expect(period.scale).toBe('month');
     period.scale = 'week';
-    expect(new Period('view-a', TODAY).scale).toBe('week');
-    expect(new Period('view-b', TODAY).scale).toBe('month');
-    expect(localStorage.getItem('fvoci:view:calendar-scale:view-a')).toBe('week');
+    expect(new Period('view-a', TODAY, 'u1').scale).toBe('week');
+    expect(new Period('view-b', TODAY, 'u1').scale).toBe('month');
+    expect(localStorage.getItem('fvoci:view:u1:calendar-scale:view-a')).toBe('week');
   });
 
   it('is read from the device when it was chosen in an earlier visit', () => {
-    localStorage.setItem('fvoci:view:calendar-scale:view-c', 'week');
-    expect(scales.get('view-c')).toBe('week');
-    localStorage.setItem('fvoci:view:calendar-scale:view-d', 'year');
-    expect(scales.get('view-d')).toBe('month');
+    localStorage.setItem('fvoci:view:u1:calendar-scale:view-c', 'week');
+    expect(scales.get('u1', 'view-c')).toBe('week');
+    localStorage.setItem('fvoci:view:u1:calendar-scale:view-d', 'year');
+    expect(scales.get('u1', 'view-d')).toBe('month');
+  });
+
+  it('is the reader’s own: nobody else signed in here reads it, and a tab of a session over keeps none', () => {
+    new Period('view-own', TODAY, 'u1').scale = 'week';
+    signedInHere({ id: 'u2' });
+    expect(new Period('view-own', TODAY, 'u2').scale).toBe('month');
+    // Without an account (a public link): for the visit alone.
+    const visitor = new Period('view-own', TODAY);
+    expect(visitor.scale).toBe('month');
+    visitor.scale = 'day-time';
+    expect(visitor.scale).toBe('day-time');
+    // Signed out in another tab: this one, still on the session that is over, keeps nothing.
+    forgetUnscoped();
+    new Period('view-gone', TODAY, 'u2').scale = 'week';
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('fvoci:view:'))).toEqual([]);
   });
 });
 
@@ -142,13 +161,13 @@ describe('what the row calls it', () => {
 
 describe('time-grid scales (week-time & day-time)', () => {
   it('remembers week-time and day-time scales per view in localStorage', () => {
-    const period = new Period('view-tg', TODAY);
+    const period = new Period('view-tg', TODAY, 'u1');
     period.scale = 'week-time';
-    expect(localStorage.getItem('fvoci:view:calendar-scale:view-tg')).toBe('week-time');
-    expect(scales.get('view-tg')).toBe('week-time');
+    expect(localStorage.getItem('fvoci:view:u1:calendar-scale:view-tg')).toBe('week-time');
+    expect(scales.get('u1', 'view-tg')).toBe('week-time');
     period.scale = 'day-time';
-    expect(localStorage.getItem('fvoci:view:calendar-scale:view-tg')).toBe('day-time');
-    expect(new Period('view-tg', TODAY).scale).toBe('day-time');
+    expect(localStorage.getItem('fvoci:view:u1:calendar-scale:view-tg')).toBe('day-time');
+    expect(new Period('view-tg', TODAY, 'u1').scale).toBe('day-time');
   });
 
   it('adapts week-time to 3 days on narrow panes and steps by 3 days, keeping window stable on inside clicks', () => {

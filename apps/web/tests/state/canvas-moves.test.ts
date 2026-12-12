@@ -4,21 +4,23 @@
  * at once and move a card each keep both moves, the second written over the
  * first once it is told the view changed (409); undo takes back the reader's
  * own move and leaves the other's. Where the plane is looked at from is each
- * device's own, by view: kept as it moves, for any reader, read back when
- * the canvas opens again, never written back after signing out forgot it,
- * and never written to the view, so that two editors' pans of one canvas
- * move neither's.
+ * device's own, by reader and view: kept as it moves, for any reader with an
+ * account, read back when the canvas opens again, by them alone, never
+ * written back after signing out forgot it, in this tab or another, and
+ * never written to the view, so that two editors' pans of one canvas move
+ * neither's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { storedPositions } from '$lib/features/canvas/canvas.ts';
-import { CanvasState, VIEWPORT_KEY } from '$lib/features/canvas/canvas-state.svelte.ts';
+import { CanvasState } from '$lib/features/canvas/canvas-state.svelte.ts';
 import type { Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView } from '$lib/logic/wire.ts';
 import { isBackendError } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
+import { signedInHere } from '$lib/state/view-looks.ts';
 
 import { forgetUnscoped, forgetUser } from '../../src/app/last-workspace.ts';
 import { memoryStorage } from '../../src/editor-frame/storage.ts';
@@ -145,9 +147,20 @@ function onDevice<T>(device: Storage, act: () => T): T {
   }
 }
 
+/** Where this device keeps where `reader` looked at the canvas `viewId` from. */
+const keptAt = (reader: string, viewId: string): string =>
+  `fvoci:view:${reader}:canvas-viewport:${viewId}`;
+
+/** The keys of the ways of looking this device keeps, and who it is signed in as. */
+const viewKeys = (): string[] =>
+  Object.keys(localStorage)
+    .filter((key) => key.startsWith('fvoci:view:'))
+    .sort();
+
 describe('where a canvas is looked at from', () => {
   beforeEach(() => {
     localStorage.clear();
+    signedInHere({ id: 'u1' });
   });
 
   afterEach(() => {
@@ -156,8 +169,11 @@ describe('where a canvas is looked at from', () => {
     localStorage.clear();
   });
 
-  /** A canvas view of a board whose writes go to `writeView`, for a reader who may change it or not. */
-  function standIn(canEdit: boolean) {
+  /**
+   * A canvas view of a board whose writes go to `writeView`, for `reader`
+   * (none: a public link) who may change it or not.
+   */
+  function standIn(canEdit: boolean, reader: string | null = 'u1') {
     const writeView = vi.fn(() => Promise.resolve());
     const views = new Map(
       ['plane', 'other'].map((id) => [
@@ -166,7 +182,7 @@ describe('where a canvas is looked at from', () => {
       ]),
     );
     const board = {
-      workspace: { report: vi.fn() },
+      workspace: { report: vi.fn(), me: reader === null ? undefined : { id: reader } },
       canEdit,
       // Not joined to the open board yet: looking around joins nobody.
       joinsOnWrite: true,
@@ -183,20 +199,21 @@ describe('where a canvas is looked at from', () => {
   it('is kept on the device for the view as it moves, and the view opens there again', () => {
     for (const canEdit of [true, false]) {
       localStorage.clear();
+      signedInHere({ id: 'u1' });
       const { open, writeView } = standIn(canEdit);
       const canvas = open('plane');
       // Seen first on this device: none, and the canvas fits its cards to the screen.
       expect(canvas.viewport).toBeUndefined();
       canvas.look({ x: 10.4, y: 20, zoom: 1.23456 });
       const kept: Viewport = { x: 10, y: 20, zoom: 1.235 };
-      expect(JSON.parse(localStorage.getItem(`${VIEWPORT_KEY}plane`) ?? 'null')).toEqual(kept);
+      expect(JSON.parse(localStorage.getItem(keptAt('u1', 'plane')) ?? 'null')).toEqual(kept);
       expect(open('plane').viewport, `canEdit ${String(canEdit)}`).toEqual(kept);
       // Another view of the board opens where it opens, and a fit to the screen at first sight
       // is not kept: the next opening fits again, to the cards there are then.
       const other = open('other');
       expect(other.viewport).toBeUndefined();
       other.look({ x: 1, y: 1, zoom: 1 }, false);
-      expect(localStorage.getItem(`${VIEWPORT_KEY}other`)).toBeNull();
+      expect(localStorage.getItem(keptAt('u1', 'other'))).toBeNull();
       // The last look is the one kept, though the canvas is left at once.
       canvas.look({ x: 30, y: 20, zoom: 2 });
       canvas.close();
@@ -208,7 +225,7 @@ describe('where a canvas is looked at from', () => {
   it('opens as one seen first where what the device kept is no viewport', () => {
     const { open } = standIn(true);
     for (const kept of ['not json', '{"x":1,"y":2}', '{"x":"1","y":2,"zoom":1}', '[1,2,1]']) {
-      localStorage.setItem(`${VIEWPORT_KEY}plane`, kept);
+      localStorage.setItem(keptAt('u1', 'plane'), kept);
       expect(open('plane').viewport, kept).toBeUndefined();
     }
   });
@@ -216,13 +233,15 @@ describe('where a canvas is looked at from', () => {
   it('goes with how the reader looked at every view when they sign out or their account goes', async () => {
     vi.useFakeTimers();
     const { open } = standIn(true);
-    const calendar = 'fvoci:view:calendar-scale:cal';
+    const calendar = 'fvoci:view:u1:calendar-scale:cal';
     const forgetMine = (): void => {
       forgetUser('u1');
     };
     for (const forget of [forgetUnscoped, forgetMine]) {
+      signedInHere({ id: 'u1' });
       const canvas = open('plane');
       canvas.look({ x: 5, y: 5, zoom: 1 });
+      expect(open('plane').viewport).toEqual({ x: 5, y: 5, zoom: 1 });
       localStorage.setItem(calendar, 'week');
       localStorage.setItem('fvoci:locale', 'ko');
       forget();
@@ -236,12 +255,61 @@ describe('where a canvas is looked at from', () => {
     }
   });
 
+  it('keeps nothing more once the session it was opened in is over, in this tab or another', () => {
+    const forgetMine = (): void => {
+      forgetUser('u1');
+    };
+    for (const forget of [forgetUnscoped, forgetMine]) {
+      signedInHere({ id: 'u1' });
+      const { open } = standIn(true);
+      const canvas = open('plane');
+      canvas.look({ x: 5, y: 5, zoom: 1 });
+      expect(viewKeys()).toEqual(['fvoci:view:reader', keptAt('u1', 'plane')]);
+      // Another tab signs out, or ends with the session, or the account goes: this one, still
+      // showing the canvas, looks on and is left.
+      forget();
+      canvas.look({ x: 7, y: 7, zoom: 1 });
+      canvas.close();
+      expect(viewKeys()).toEqual([]);
+      // Someone else signs in on this device: the tab of the session over keeps nothing still.
+      signedInHere({ id: 'u2' });
+      canvas.look({ x: 9, y: 9, zoom: 1 });
+      expect(viewKeys()).toEqual(['fvoci:view:reader']);
+      expect(standIn(true, 'u2').open('plane').viewport).toBeUndefined();
+    }
+  });
+
+  it('is the reader’s own: another account on the device reads none of it, nor keeps it for them', () => {
+    const look = { x: 5, y: 5, zoom: 2 };
+    standIn(true, 'u1').open('plane').look(look);
+    // Signed in as another without the device forgetting (its storage refused): theirs is none.
+    signedInHere({ id: 'u2' });
+    const theirs = standIn(true, 'u2').open('plane');
+    expect(theirs.viewport).toBeUndefined();
+    theirs.look({ x: 1, y: 1, zoom: 1 });
+    signedInHere({ id: 'u1' });
+    expect(standIn(true, 'u1').open('plane').viewport).toEqual(look);
+    expect(viewKeys()).toEqual(['fvoci:view:reader', keptAt('u1', 'plane'), keptAt('u2', 'plane')]);
+    // A reader without an account (a public link) keeps it for the visit alone.
+    const visitor = standIn(false, null).open('plane');
+    expect(visitor.viewport).toBeUndefined();
+    visitor.look({ x: 3, y: 3, zoom: 1 });
+    expect(visitor.viewport).toEqual({ x: 3, y: 3, zoom: 1 });
+    expect(viewKeys()).toEqual(['fvoci:view:reader', keptAt('u1', 'plane'), keptAt('u2', 'plane')]);
+  });
+
   it('of two editors on their own devices moves neither’s, and each opens where they left it', async () => {
     await withTwoEditorsOnACanvas(async ({ mine, theirBoard, plane }) => {
       const myAnswers = answersOf(mine.backend);
       const theirAnswers = answersOf(mine.other);
       const myDevice = memoryStorage();
       const theirDevice = memoryStorage();
+      onDevice(myDevice, () => {
+        signedInHere(mine.board.workspace.me);
+      });
+      onDevice(theirDevice, () => {
+        signedInHere(theirBoard.workspace.me);
+      });
       const myLook = { x: -120, y: 40, zoom: 2 };
       const theirLook = { x: 300, y: -80, zoom: 0.5 };
       const myCanvas = onDevice(myDevice, () => canvasOf(mine.board, plane.id));

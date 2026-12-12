@@ -11,20 +11,24 @@
  * none of it is written.
  *
  * Where the plane is looked at from is the reader's own way of looking, not
- * the view's: this device keeps it for the view as it moves, and the view
- * opens there again, a reload too. Kept as it is made, never later, it is
- * not written back after signing out forgets it. Nothing of it is written to
- * the board, so nobody else's plane moves with it, and every reader keeps
- * theirs, one who may only read the board too.
+ * the view's: this device keeps it for the reader and the view as it moves
+ * (lib/state/view-looks.ts), and the view opens there again, a reload too. Kept as
+ * it is made, never later, and only while this device is signed in as the
+ * reader the canvas was opened for, it is not written back after signing out
+ * forgets it, in this tab or another, and nobody else signed in here reads
+ * it. Nothing of it is written to the board, so nobody else's plane moves
+ * with it, and every reader keeps theirs, one who may only read the board
+ * too; one without an account keeps it for the visit.
  *
  * The board and the view are those the canvas was made for, kept: a write
  * that ends after the canvas is gone still goes to its own view.
  */
-import { readStoredJson, writeStored } from '$lib/device-storage.ts';
+import { readStoredJson } from '$lib/device-storage.ts';
 import { manualComparator } from '$lib/logic/sort.ts';
 import { type Point, type Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { keepLook, lookKey } from '$lib/state/view-looks.ts';
 
 import {
   layoutCards,
@@ -40,12 +44,8 @@ import { moveCanvasCards } from './canvas-writes.ts';
 
 /** How long after the last move the moves are written. */
 export const FLUSH_AFTER = 400;
-/**
- * Where this device last looked at each canvas from, by view. A key of the
- * views' family (`fvoci:view:`), which signing out forgets
- * (app/last-workspace.ts).
- */
-export const VIEWPORT_KEY = 'fvoci:view:canvas-viewport:';
+/** Where a reader last looked at each canvas from on this device, among their ways of looking. */
+export const VIEWPORT_LOOK = 'canvas-viewport';
 
 export interface CanvasSource {
   readonly board: BoardStore;
@@ -57,6 +57,8 @@ export class CanvasState {
   readonly #source: () => CanvasSource;
   readonly #board: BoardStore;
   readonly #viewId: string;
+  /** Who the canvas was opened for: none on a public link. */
+  readonly #reader: string | undefined;
   /** Where the plane is looked at from; none until this device says, or the screen is measured. */
   viewport = $state<Viewport | undefined>();
   /** Places shown over the view's own: moves not written yet, and a card being dragged. */
@@ -73,7 +75,10 @@ export class CanvasState {
     const { board, view } = source();
     this.#board = board;
     this.#viewId = view.id;
-    this.viewport = storedViewport(readStoredJson(VIEWPORT_KEY + view.id));
+    this.#reader = board.workspace.me?.id;
+    // A reader without an account kept none: the canvas opens as one seen first.
+    const kept = this.#reader && readStoredJson(lookKey(this.#reader, VIEWPORT_LOOK, view.id));
+    this.viewport = storedViewport(kept);
   }
 
   /** The board's cards in its own order: a card without a place has the slot of its place in it. */
@@ -153,8 +158,8 @@ export class CanvasState {
     const kept = JSON.stringify(viewportOf(next));
     if (kept === this.#kept) return;
     this.#kept = kept;
-    // Storage off or full: nothing is kept, and the view opens next time as one seen first.
-    writeStored(VIEWPORT_KEY + this.#viewId, kept);
+    // Storage off or full, no reader, or the session it was opened in over: nothing is kept.
+    keepLook(this.#reader, VIEWPORT_LOOK, this.#viewId, kept);
   }
 
   /** Writes what waits, now: the view is left. */

@@ -57,6 +57,7 @@
   import { startOrganization } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import type { Organizations } from '$lib/state/organization.ts';
+  import { signedInHere } from '$lib/state/view-looks.ts';
 
   import type { Administered } from './administered.svelte.ts';
   import BookingShareSection from './BookingShareSection.svelte';
@@ -153,6 +154,8 @@
   }
 
   $effect(() => {
+    // Who the server says is signed in: a way of looking at a view is kept for them alone.
+    signedInHere(workspace.me);
     const source = privacy;
     const meId = workspace.me?.id;
     if (policyRevision < 0) return;

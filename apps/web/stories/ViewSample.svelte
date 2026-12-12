@@ -63,8 +63,10 @@
     const current = example;
     const scale = week ? 'week' : 'month';
     untrack(() => {
-      scales.set('example-view', scale);
-      void loadWorkspace(current);
+      // A scale is a reader's: set for the one the example is loaded as, once it is.
+      void loadWorkspace(current).then(() => {
+        scales.set(current.workspace.me?.id, 'example-view', scale);
+      });
     });
     return () => {
       current.workspace.close();

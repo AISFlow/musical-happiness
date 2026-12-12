@@ -96,12 +96,18 @@ test('two editors look at one canvas each from where they left it, and the view 
   const myFirst = await lookOf(mine);
   const myLook = await lookAround(mine, 3, 120, 80);
   expect(myLook).not.toEqual(myFirst);
-  // Kept on this device as it moves; nothing of it goes to the board.
+  // Kept on this device as it moves, for the owner signed in here and the view; nothing of
+  // it goes to the board.
+  const ownerId = ((await (await api.get('/api/v1/users/me')).json()) as Schemas['User']).id;
   const kept = await mine.evaluate(
-    (id) => localStorage.getItem(`fvoci:view:canvas-viewport:${id}`),
-    view.id,
+    ([reader, id]) => [
+      localStorage.getItem('fvoci:view:reader'),
+      localStorage.getItem(`fvoci:view:${reader}:canvas-viewport:${id}`),
+    ],
+    [ownerId, view.id],
   );
-  expect(JSON.parse(kept ?? 'null')).toEqual(asKept(myLook));
+  expect(kept[0]).toBe(ownerId);
+  expect(JSON.parse(kept[1] ?? 'null')).toEqual(asKept(myLook));
 
   // The other editor's canvas opens where it opens on their device, not where the owner
   // looks from; their own look moves nothing on the owner's screen.

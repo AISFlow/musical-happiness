@@ -34,11 +34,11 @@ const STUDIO_DRAFTS = `${STUDIO_KEYS}draft:`;
 const KEY = 'fvoci:last-workspace:';
 
 /**
- * How this browser looks at each view, by view: a calendar's month or week
- * (features/views/calendar/period.svelte.ts), where a canvas is looked at from
- * (features/canvas/canvas-state.svelte.ts). The reader's way of looking, kept
- * for no account: it goes when they sign out. Written out rather than
- * imported, as `STUDIO_KEYS` is.
+ * How each reader looks at each view on this browser (lib/state/view-looks.ts): a
+ * calendar's month or week, where a canvas is looked at from; and who this
+ * browser is signed in as, which a tab of a session that is over finds gone
+ * and so keeps nothing more. All of it goes when anyone signs out, and when
+ * an account goes. Written out rather than imported, as `STUDIO_KEYS` is.
  */
 const VIEW_KEYS = 'fvoci:view:';
 
