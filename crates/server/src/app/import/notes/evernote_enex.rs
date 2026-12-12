@@ -9,7 +9,7 @@
 //! notes and attachments there are and how many bytes they decode to are all bounded.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -21,17 +21,15 @@ use quick_xml::events::{BytesRef, Event};
 use super::super::bundle_stream::check_parse_deadline;
 use super::super::summary::{BundleLimits, ImportFormat};
 use super::enex_data::{Base64Span, Decoder};
+use super::enex_metered::{MOST_HELD_BYTES, Metered, READ_BUFFER_BYTES};
 use super::enex_note::{NoteParts, Resource, add_note};
 use super::{Exported, off_runtime};
 use crate::error::{AppError, Reason};
 
-/// The most bytes of markup or text held at once: a tag, or a run of text between tags.
-const MOST_HELD_BYTES: usize = 32 * 1024 * 1024;
 /// The deepest the elements of an export nest.
 const MOST_DEPTH: usize = 64;
 /// The most bytes kept of a short field (a tag, a date, a file name).
 const SHORT_FIELD_BYTES: usize = 16 * 1024;
-const READ_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Reads the `.enex` at `path`, off the runtime and within the import's deadline.
 pub(super) async fn read_enex(
@@ -47,48 +45,6 @@ pub(super) async fn read_enex(
         EnexReader::new(file, limits, deadline).read()
     })
     .await
-}
-
-/// The input, refusing to give more once [`MOST_HELD_BYTES`] were taken since `held` was
-/// last set to 0: the reader holds an event's bytes until the event ends, so one that
-/// ends within the last read is refused as it ends. `taken` counts
-/// every byte taken from the file, a byte order mark too, which the reader's own position
-/// leaves out: where an attachment's base64 is in the file is told by it.
-struct Metered<R> {
-    inner: R,
-    held: usize,
-    taken: u64,
-}
-
-impl<R> Metered<R> {
-    fn take(&mut self, amount: usize) {
-        self.held = self.held.saturating_add(amount);
-        self.taken = self
-            .taken
-            .saturating_add(u64::try_from(amount).unwrap_or(u64::MAX));
-    }
-}
-
-impl<R: Read> Read for Metered<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.inner.read(buf)?;
-        self.take(read);
-        Ok(read)
-    }
-}
-
-impl<R: BufRead> BufRead for Metered<R> {
-    fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        if self.held > MOST_HELD_BYTES {
-            return Err(io::Error::new(io::ErrorKind::FileTooLarge, "held too much"));
-        }
-        self.inner.fill_buf()
-    }
-
-    fn consume(&mut self, amount: usize) {
-        self.take(amount);
-        self.inner.consume(amount);
-    }
 }
 
 /// Which field of a note the text being read belongs to.

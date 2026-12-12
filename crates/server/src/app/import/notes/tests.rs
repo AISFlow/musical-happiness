@@ -2,6 +2,7 @@
 //! at a time, Bear's tags, and the outlines of Logseq and Roam.
 
 use std::collections::HashMap;
+use std::io::{self, BufRead as _, BufReader};
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use super::super::markdown_nodes::ExternalOnlyResolver;
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::bear_apple::{hashtags, split_front_matter};
 use super::enex_data::Decoder;
+use super::enex_metered::{MOST_HELD_BYTES as MOST_EVENT_BYTES, Metered, READ_BUFFER_BYTES};
 use super::enex_note::enex_time;
 use super::evernote_enex::read_enex;
 use super::google_keep::read_note;
@@ -282,12 +284,25 @@ async fn enex_tags_past_the_most_a_note_has_are_counted_not_kept() {
     );
 }
 
+/// What an `.enex` of one note says before its content's part (`<![CDATA[`), and in it
+/// before and after the content: the part holds 31 bytes more than its content.
+const BEFORE_PART: &str =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Long</title><content>";
+const PART_BYTES_PAST_CONTENT: usize = "<![CDATA[<en-note></en-note>]]>".len();
+
 /// An `.enex` of one note whose content is `bytes` long, read.
 async fn enex_of_content(bytes: usize) -> Result<Exported, AppError> {
+    enex_of_part(bytes, 0).await
+}
+
+/// An `.enex` of one note whose content is `bytes` long, `pad` spaces before the note,
+/// read.
+async fn enex_of_part(bytes: usize, pad: usize) -> Result<Exported, AppError> {
     let content = "a".repeat(bytes);
+    let (start, note) = BEFORE_PART.split_at(BEFORE_PART.find("<note>").unwrap_or(0));
     let enex = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<en-export><note><title>Long</title>\
-         <content><![CDATA[<en-note>{content}</en-note>]]></content></note></en-export>"
+        "{start}{}{note}<![CDATA[<en-note>{content}</en-note>]]></content></note></en-export>",
+        " ".repeat(pad)
     );
     let path = std::env::temp_dir().join(format!("fvoci-enex-part-{}.enex", new_id()));
     std::fs::write(&path, enex).expect("write the .enex");
@@ -314,6 +329,50 @@ async fn an_enex_part_past_what_is_held_at_once_refuses_the_import() {
         Some(Reason::ArchiveEntryTooLarge),
         "{error}"
     );
+}
+
+/// A part of the most bytes is read, and one a byte longer refused, whether the part ends
+/// inside a read of the file or at its last byte, where what shows its end is in the
+/// next read.
+#[tokio::test]
+async fn an_enex_part_is_held_to_its_most_byte_inside_a_read_and_at_its_end() {
+    let content = MOST_EVENT_BYTES - PART_BYTES_PAST_CONTENT;
+    let at_end_of_a_read = READ_BUFFER_BYTES - BEFORE_PART.len() % READ_BUFFER_BYTES;
+    for pad in [0, at_end_of_a_read] {
+        let within = enex_of_part(content, pad).await;
+        assert!(
+            within.is_ok(),
+            "a part of the most bytes is read ({pad} before)"
+        );
+        let past = enex_of_part(content + 1, pad)
+            .await
+            .expect_err("a part a byte past the most is refused");
+        assert_eq!(past.status(), 413, "{past} ({pad} before)");
+        assert_eq!(past.reason(), Some(Reason::ArchiveEntryTooLarge), "{past}");
+    }
+}
+
+/// What a read of an `.enex` shows of the file is what the event being read may still
+/// hold and the one byte that shows where it ends: no more of the read is appended to
+/// it, and nothing once that byte is taken.
+#[test]
+fn a_read_of_an_enex_shows_no_more_than_its_event_has_room_for() {
+    let bytes = vec![b'a'; 2 * READ_BUFFER_BYTES];
+    let mut input = Metered {
+        inner: BufReader::with_capacity(READ_BUFFER_BYTES, bytes.as_slice()),
+        held: MOST_EVENT_BYTES - 10,
+        taken: 0,
+    };
+    let shown = input.fill_buf().expect("room is left").len();
+    assert_eq!(shown, 11, "the 10 bytes of room and the one past them");
+    input.consume(shown);
+    let refused = input
+        .fill_buf()
+        .expect_err("the event holds one byte past the most");
+    assert_eq!(refused.kind(), io::ErrorKind::FileTooLarge);
+    input.held = 0;
+    let next = input.fill_buf().expect("the next event has room").len();
+    assert_eq!(next, READ_BUFFER_BYTES - 11, "the rest of the read");
 }
 
 #[tokio::test]
