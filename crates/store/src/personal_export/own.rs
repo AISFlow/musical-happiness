@@ -55,8 +55,8 @@ pub struct ExportedContainer {
     pub kind: ContainerKind,
     /// Its title, which names its folder while the user reads it.
     pub title: String,
-    /// Who made it; empty if nobody is named.
-    pub created_by: String,
+    /// Who made it, if anybody is named.
+    pub created_by: Option<String>,
     /// When it was made, in milliseconds since the Unix epoch: with `id`, where the
     /// next page starts.
     pub created_at: i64,
@@ -129,7 +129,7 @@ impl Store {
                     id: row.id(0)?,
                     kind: container_kinds::kind_from_text(&row.text(1)?)?,
                     title: row.text(2)?,
-                    created_by: row.opt_id(3)?.unwrap_or_default(),
+                    created_by: row.opt_id(3)?,
                     created_at: row.time(4)?,
                 });
             }

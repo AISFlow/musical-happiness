@@ -14,6 +14,7 @@ use fvoci_store::personal_export::ExportedContainer;
 use serde_json::Value;
 
 use super::Space;
+use super::frame::Frame;
 use super::markdown::{MarkdownFile, quoted};
 use super::pages::Written;
 use crate::app::App;
@@ -51,13 +52,13 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &ExportedContainer,
+        (container, frame): (&ExportedContainer, &mut Frame),
         prefix: &str,
     ) -> Result<Written<u64>, AppError> {
         self.export_markdown_blocks(
             writer,
             space,
-            container,
+            (container, frame),
             prefix,
             BlockType::JournalEntry,
             |entry| Some(entry_file(entry)),

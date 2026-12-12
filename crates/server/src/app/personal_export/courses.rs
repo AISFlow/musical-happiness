@@ -96,16 +96,17 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&ExportedContainer, Frame),
+        (container, frame): (&ExportedContainer, &mut Frame),
         dir: &str,
     ) -> Result<Written<CourseCount>, AppError> {
-        let schedule = if frame == Frame::Shown && container.created_by == space.run.user_id() {
+        let made = container.created_by.as_deref() == Some(space.run.user_id());
+        let schedule = if *frame == Frame::Shown && made {
             self.store().get_course_schedule(&container.id).await?
         } else {
             None
         };
         let mut outline = Vec::new();
-        let mut pages = BlockPages::new(space, &container.id, BlockType::Chapter);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Chapter, &mut *frame);
         while let Some(page) = pages.next(self).await? {
             outline.extend(page.into_iter().map(UnitNode::from));
         }
@@ -123,7 +124,7 @@ impl App {
             count.chapters += 1;
         }
         let mut top = MarkdownFolder::new(format!("{dir}/units"), "unit");
-        let mut pages = BlockPages::new(space, &container.id, BlockType::Unit);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Unit, frame);
         while let Some(page) = pages.next(self).await? {
             for unit in page {
                 let folder = chapters
@@ -151,7 +152,7 @@ impl App {
         }
         // Its title and schedule were read while the member held its frame, and are
         // written only if they still do.
-        let frame = match frame {
+        let frame = match pages.frame() {
             Frame::Shown => match pages.frame_now(self).await? {
                 Some(now) => now,
                 None => return Ok(pages.written(count)),

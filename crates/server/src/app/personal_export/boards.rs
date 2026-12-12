@@ -35,10 +35,10 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&ExportedContainer, Frame),
+        (container, frame): (&ExportedContainer, &mut Frame),
         folder: &str,
     ) -> Result<Written<BoardCount>, AppError> {
-        let head = match frame {
+        let head = match *frame {
             Frame::Shown => {
                 let board = match self.store().get_container(&container.id).await {
                     Ok(board) => board,
@@ -64,7 +64,7 @@ impl App {
         writer.write(&to_json(&head, "board header")?).await?;
         writer.write(b",\"cards\":[").await?;
         let mut cards = 0_u64;
-        let mut pages = BlockPages::new(space, &container.id, BlockType::Card);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Card, frame);
         while let Some(page) = pages.next(self).await? {
             for block in page.iter().filter(|block| !block.is_template()) {
                 match Card::from_block(block, 0) {

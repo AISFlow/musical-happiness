@@ -272,15 +272,22 @@ pub(super) struct BlockPages<'a> {
     /// How many blocks the next page looks at.
     look: i64,
     reading: Reading,
-    /// The container's frame as the member held it at the last read: once withheld,
-    /// withheld for the pages after.
-    frame: Frame,
+    /// The container's frame as the member held it at the last read, one for the
+    /// whole of its writing: its pages of every kind and its comments narrow it in
+    /// turn, so that once withheld it stays withheld for all that comes after.
+    frame: &'a mut Frame,
 }
 
 impl<'a> BlockPages<'a> {
     /// The pages of the blocks of `kind` of the container `container_id` of the
-    /// workspace `space`.
-    pub(super) fn new(space: Space<'a>, container_id: &'a str, kind: BlockType) -> Self {
+    /// workspace `space`, read with the container's `frame` as its writing held it so
+    /// far, which they narrow.
+    pub(super) fn new(
+        space: Space<'a>,
+        container_id: &'a str,
+        kind: BlockType,
+        frame: &'a mut Frame,
+    ) -> Self {
         Self {
             space,
             container_id,
@@ -288,7 +295,7 @@ impl<'a> BlockPages<'a> {
             after: None,
             look: FIRST_LOOK,
             reading: Reading::On,
-            frame: Frame::Shown,
+            frame,
         }
     }
 
@@ -327,7 +334,7 @@ impl<'a> BlockPages<'a> {
                 return Ok(None);
             }
             let page = self.read(app).await?;
-            if self.frame == Frame::Shown
+            if *self.frame == Frame::Shown
                 && BlockType::WITH_ROOM.contains(&self.kind)
                 && store_typed(app, &page.blocks).await?
             {
@@ -350,7 +357,7 @@ impl<'a> BlockPages<'a> {
         };
         self.after = Some((last.created_at, last.id.clone()));
         let mut blocks = page.blocks;
-        if self.frame == Frame::Withheld {
+        if *self.frame == Frame::Withheld {
             let read = blocks.len();
             blocks.retain(|block| block.modified_by == run.user_id());
             let left = u64::try_from(read - blocks.len()).map_err(AppError::internal)?;
@@ -376,8 +383,13 @@ impl<'a> BlockPages<'a> {
             self.reading = Reading::Stopped;
             return Ok(None);
         };
-        self.frame = self.frame.narrowed(now);
-        Ok(Some(self.frame))
+        *self.frame = self.frame.narrowed(now);
+        Ok(Some(*self.frame))
+    }
+
+    /// The container's frame as the last read found it, not asked again.
+    pub(super) fn frame(&self) -> Frame {
+        *self.frame
     }
 
     /// The page `first` again, once what was typed in its blocks is stored

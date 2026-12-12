@@ -128,10 +128,11 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&ExportedContainer, Frame),
+        (container, frame): (&ExportedContainer, &mut Frame),
         dir: &str,
     ) -> Result<Option<Written<TripCount>>, AppError> {
-        let records = if frame == Frame::Shown && container.created_by == space.run.user_id() {
+        let made = container.created_by.as_deref() == Some(space.run.user_id());
+        let records = if *frame == Frame::Shown && made {
             match self.store().read_trip_records(&container.id).await {
                 Ok(records) => Some(records),
                 Err(error) if error.is_not_found() => return Ok(None),
@@ -142,7 +143,7 @@ impl App {
         };
         let mut folder = MarkdownFolder::new(format!("{dir}/notes"), "untitled");
         let mut lines = Vec::new();
-        let mut pages = BlockPages::new(space, &container.id, BlockType::Page);
+        let mut pages = BlockPages::new(space, &container.id, BlockType::Page, frame);
         while let Some(page) = pages.next(self).await? {
             for block in page {
                 let Some(file) = note_file(&block) else {

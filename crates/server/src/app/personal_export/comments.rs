@@ -9,6 +9,7 @@ use fvoci_model::{BlockType, Body};
 use serde::Serialize;
 
 use super::Space;
+use super::frame::Frame;
 use super::json::write_item;
 use super::pages::{BlockPages, Written};
 use crate::app::App;
@@ -90,12 +91,12 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container_id: &str,
+        (container_id, frame): (&str, &mut Frame),
         folder: &str,
     ) -> Result<Written<CommentCount>, AppError> {
         let mut count = CommentCount::default();
         let mut comments = ArrayEntry::new(format!("{folder}/comments.json"));
-        let mut pages = BlockPages::new(space, container_id, BlockType::Comment);
+        let mut pages = BlockPages::new(space, container_id, BlockType::Comment, frame);
         while let Some(page) = pages.next(self).await? {
             for block in &page {
                 let line = CommentLine {

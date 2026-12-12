@@ -13,6 +13,7 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::Space;
+use super::frame::Frame;
 use super::pages::{BlockPages, Written};
 use super::support::UniqueNames;
 use crate::app::App;
@@ -110,14 +111,14 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &ExportedContainer,
+        (container, frame): (&ExportedContainer, &mut Frame),
         prefix: &str,
         kind: BlockType,
         file_of: impl Fn(&Block) -> Option<MarkdownFile>,
     ) -> Result<Written<u64>, AppError> {
         let mut folder = MarkdownFolder::new(prefix.to_owned(), "untitled");
         let mut count = 0_u64;
-        let mut pages = BlockPages::new(space, &container.id, kind);
+        let mut pages = BlockPages::new(space, &container.id, kind, frame);
         while let Some(page) = pages.next(self).await? {
             for block in &page {
                 let Some(file) = file_of(block) else {

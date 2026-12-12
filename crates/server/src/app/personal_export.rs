@@ -345,7 +345,9 @@ impl App {
         if container.kind == ContainerKind::Diary && !personal {
             return Ok(());
         }
-        let Some(frame) = space
+        // One frame for the whole of the container's writing: what its pages and its
+        // comments find withheld stays withheld for the rest of it.
+        let Some(mut frame) = space
             .run
             .holds(self, space.reader.workspace_id, &container.id)
             .await?
@@ -354,7 +356,7 @@ impl App {
         };
         let folder = folders.of(container, space.dir, frame);
         let Some((files, whole)) = self
-            .export_container_kind(writer, space, (container, frame), &folder, counts)
+            .export_container_kind(writer, space, (container, &mut frame), &folder, counts)
             .await?
         else {
             return Ok(());
@@ -364,7 +366,7 @@ impl App {
             return Ok(());
         }
         let comments = self
-            .archive_comments(writer, space, &container.id, &folder)
+            .archive_comments(writer, space, (&container.id, &mut frame), &folder)
             .await?;
         let files = Written {
             count: files.count + comments.count.files(),
@@ -382,7 +384,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&ExportedContainer, Frame),
+        (container, frame): (&ExportedContainer, &mut Frame),
         folder: &str,
         counts: &mut ExportCounts,
     ) -> Result<Option<(Written<u64>, Whole)>, AppError> {
@@ -399,7 +401,7 @@ impl App {
                     .export_markdown_blocks(
                         writer,
                         space,
-                        container,
+                        (container, frame),
                         folder,
                         BlockType::Page,
                         |page| Some(page_file(page)),
@@ -413,7 +415,7 @@ impl App {
                     .export_markdown_blocks(
                         writer,
                         space,
-                        container,
+                        (container, frame),
                         folder,
                         BlockType::Entry,
                         |entry| Some(diary_file(entry)),
@@ -424,7 +426,7 @@ impl App {
             }
             ContainerKind::Journal => {
                 let entries = self
-                    .archive_journal(writer, space, container, folder)
+                    .archive_journal(writer, space, (container, frame), folder)
                     .await?;
                 counts.journal_entries += entries.count;
                 (entries, Whole::Journal)

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::personal_export_kinds::{
-    EXPORT, archive, course_with_units, held_in, id_of, journal_with, json_entry, made,
+    EXPORT, archive, course_with_units, doc, held_in, id_of, journal_with, json_entry, made,
 };
 use crate::personal_export_own::{
     holds_only, let_edit, page_in, record_in_course, shut_out, study_records,
@@ -170,6 +170,59 @@ async fn a_course_or_trip_shut_while_it_is_written_goes_without_its_frame() {
             assert_eq!(kind, BlockType::Page, "a course.json: {:?}", held.keys());
         }
     }
+    ts.teardown().await;
+}
+
+/// A course with a schedule that A made, B let in as an admin, and a unit A made that
+/// B wrote last: B shuts A out while A's archive reads the course's chapters and lets
+/// A back in before it reads the units. What was found withheld stays withheld for the
+/// rest of the course: the unit B wrote last is left out and counted, and `course.json`
+/// holds neither the course's title nor its schedule.
+#[tokio::test]
+async fn a_course_found_withheld_stays_withheld_when_its_reader_is_let_back() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = &confirm_password(&ts, &ts.client).await;
+    let b = &confirm_password(&ts, &ts.client2).await;
+    let (a_id, b_id) = (a.me().await.id, b.me().await.id);
+    let course = course_with_units(a).await;
+    let units = format!("{TEST_WS}/courses/{course}/units");
+    a.add_member(&ContainerMember::new(&course, &b_id, ContainerRole::Admin))
+        .await
+        .check_ok();
+    let unit = made(a, &units, &json!({"title": "Unit B edits"})).await;
+    let body = json!({"readAt": unit["updatedAt"], "body": doc("Edited by B")});
+    b.patch(&format!("{units}/{}", id_of(&unit)), &body)
+        .await
+        .check_ok();
+
+    let (shut, go) = ts.app.pause_personal_export(&course, BlockType::Chapter, 1);
+    let download = {
+        let a = a.clone();
+        tokio::spawn(async move { archive(&a).await })
+    };
+    shut.notified().await;
+    shut_out(b, (&course, &a_id), a, &units).await;
+    let (back, go_on) = ts.app.pause_personal_export(&course, BlockType::Unit, 1);
+    go.notify_one();
+    back.notified().await;
+    b.add_member(&ContainerMember::new(&course, &a_id, ContainerRole::Admin))
+        .await
+        .check_ok();
+    go_on.notify_one();
+    let of_a = download.await.expect("the download ends");
+
+    holds_only(
+        &of_a,
+        "A",
+        &["Ownership", "Appendix"],
+        &["Unit B edits", "Edited by B"],
+    );
+    assert_eq!(left_out(&of_a), 1, "the unit B wrote last is counted");
+    let held = held_in(&of_a, "courses", "Rust Course");
+    let text = held.get("course.json").expect("course.json");
+    let json: Value = serde_json::from_str(text).expect("course.json is JSON");
+    assert!(json["course"].get("title").is_none(), "{text}");
+    assert!(json["course"]["schedule"].is_null(), "{text}");
     ts.teardown().await;
 }
 
