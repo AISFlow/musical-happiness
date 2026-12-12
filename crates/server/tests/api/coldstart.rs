@@ -530,11 +530,15 @@ async fn what_an_import_made_stays_through_the_trash_and_back() {
         .ok_json();
     assert_eq!(list["feeds"].as_array().map(Vec::len), Some(1), "{list}");
     assert_eq!(items(&ts.client, TEST_WS).await.len(), 1);
-    let catalog: Value = ts
+    let catalogs: Vec<Value> = ts
         .client
-        .get(&format!("{TEST_WS}/catalogs/{catalog_id}"))
+        .get(&format!("{TEST_WS}/catalogs"))
         .await
         .ok_json();
+    let catalog = catalogs
+        .iter()
+        .find(|catalog| catalog["id"] == catalog_id.as_str())
+        .expect("the catalog is listed");
     assert_eq!(
         (
             catalog["entryCount"].as_u64(),

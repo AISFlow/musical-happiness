@@ -274,10 +274,6 @@ export class MemoryTrips implements Trips {
     this.#told(tripId, 'notes');
   }
 
-  async settlement(workspaceId: string, tripId: string) {
-    return (await this.snapshot(workspaceId, tripId)).settlement;
-  }
-
   async exportFile(
     workspaceId: string,
     tripId: string,

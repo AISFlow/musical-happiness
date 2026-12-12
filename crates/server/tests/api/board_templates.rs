@@ -113,9 +113,11 @@ async fn card_templates_crud_instantiate_diary_rejection_and_visibility() {
         .delete(&format!("{base}/{tpl_id}"))
         .await
         .check_no_content();
+    let left: Vec<Value> = ts.client.get(&base).await.ok_json();
     assert_eq!(
-        ts.client.get(&format!("{base}/{tpl_id}")).await.status,
-        StatusCode::NOT_FOUND
+        left,
+        Vec::<Value>::new(),
+        "the deleted template is not listed"
     );
 
     assert_diary_rejects_card_templates(&ts).await;
@@ -131,11 +133,10 @@ async fn assert_template_list_and_access(
     let listed: Vec<Value> = ts.client.get(base).await.ok_json();
     assert_eq!(listed.len(), 1, "one template created");
     assert_eq!(listed[0]["id"], json!(tpl_id), "listed id matches");
-    let fetched: Value = ts.client.get(&format!("{base}/{tpl_id}")).await.ok_json();
     assert_eq!(
-        fetched["name"],
+        listed[0]["name"],
         json!("주간 회의록 틀"),
-        "fetched name matches"
+        "listed name matches"
     );
 
     let hidden_resp = ts.client2.get(base).await;

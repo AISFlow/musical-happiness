@@ -102,7 +102,7 @@ fn check_refused(response: &ApiResponse, reason: &str) {
 /// Checks the refusal of a session that does not open the organization: 401, the
 /// problem `sso-required`, and the organization to sign in to.
 #[track_caller]
-fn check_sso_required(response: &ApiResponse, org_id: &str) {
+pub(crate) fn check_sso_required(response: &ApiResponse, org_id: &str) {
     assert_eq!(
         response.status,
         StatusCode::UNAUTHORIZED,
@@ -904,28 +904,6 @@ async fn nothing_of_the_organization_is_reached_around_the_wall() {
         .await
         .ok_json();
     assert_eq!(cards.len(), 1, "{cards:?}");
-
-    // The boards a user lists across organizations leave out the walled one's.
-    let boards_of = async |client: &Client| -> Vec<String> {
-        let memberships: Vec<Value> = client.get("/users/me/memberships").await.ok_json();
-        memberships
-            .iter()
-            .map(|member| {
-                member["containerId"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned()
-            })
-            .collect()
-    };
-    assert!(
-        !boards_of(&ts.client).await.contains(&named.board.id),
-        "a password session lists no board of the organization"
-    );
-    assert!(
-        boards_of(&admin).await.contains(&named.board.id),
-        "the provider's session lists its boards"
-    );
 
     // It was the wall that answered, not what the requests lack: the session the
     // organization takes is told of none of them that it is not signed in.

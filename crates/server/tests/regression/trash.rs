@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::common::UNKNOWN_ID;
 use crate::fixtures::{add_member, new_board, new_card};
-use crate::harness::{API, ROOT_API, Session};
+use crate::harness::{ROOT_API, Session};
 
 pub(crate) async fn trash(s: &mut Session) {
     let [alice, bob, carol, dave] = s.users("trash", ["alice", "bob", "carol", "dave"]).await;
@@ -232,12 +232,6 @@ async fn a_board(s: &mut Session, board: &Board) {
         &format!("{board_path}/members"),
     )
     .user(alice)
-    .await;
-    s.get(
-        "memberships of a member: none of the board",
-        &format!("{API}/users/me/memberships"),
-    )
-    .user(bob)
     .await;
     s.get(
         "boards of the workspace: not listed",

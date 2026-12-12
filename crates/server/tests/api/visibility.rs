@@ -1123,7 +1123,6 @@ fn webhook_requests(org: &str, endpoint: &str) -> Vec<(Method, String, Value)> {
     let of = format!("/org/{org}/webhooks/{endpoint}");
     let unknown = crate::common::UNKNOWN_ID;
     vec![
-        (Method::GET, of.clone(), Value::Null),
         (Method::PATCH, of.clone(), json!({"description": "x"})),
         (Method::DELETE, of.clone(), Value::Null),
         (Method::POST, format!("{of}/rotate-secret"), Value::Null),

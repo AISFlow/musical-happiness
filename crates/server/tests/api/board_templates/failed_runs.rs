@@ -228,9 +228,15 @@ async fn recurring(client: &Client, board_id: &str, defaults: &Value) -> (String
     )
 }
 
+/// The template as the board lists it (`listBoardCardTemplates`).
 async fn template(ts: &TestServer, board_id: &str, id: &str) -> Value {
-    ts.client
-        .get(&format!("{TEST_WS}/boards/{board_id}/card-templates/{id}"))
+    let listed: Vec<Value> = ts
+        .client
+        .get(&format!("{TEST_WS}/boards/{board_id}/card-templates"))
         .await
-        .ok_json()
+        .ok_json();
+    listed
+        .into_iter()
+        .find(|template| template["id"] == id)
+        .unwrap_or_else(|| panic!("the board lists the template {id}"))
 }

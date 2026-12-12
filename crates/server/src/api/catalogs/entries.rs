@@ -29,12 +29,8 @@ pub(super) const ENTRY: &str = "catalog entry";
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
+        .routes(routes!(handle_create_catalog_entry))
         .routes(routes!(
-            handle_list_catalog_entries,
-            handle_create_catalog_entry
-        ))
-        .routes(routes!(
-            handle_get_catalog_entry,
             handle_update_catalog_entry,
             handle_delete_catalog_entry
         ))
@@ -123,60 +119,14 @@ fn filter_of(query: &ListQuery) -> Result<ParsedFilter, AppError> {
     }))
 }
 
-/// List the entries of a catalog
-///
-/// A page of the entries of the catalog, the newest day first (an entry without a day
-/// after those with one, the newest recorded first), narrowed by every filter given: the
-/// lowest rating, a tag, a year, whether on the map, and words (`q`) each in the title,
-/// subtitle, one-line review, place name or region. `nextCursor` asks for the next page.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/catalogs/{catalogId}/entries",
-    operation_id = "listCatalogEntries",
-    tag = tag::CATALOGS,
-    params(
-        WorkerWorkspaceId,
-        CatalogId,
-        CatalogMinRating,
-        CatalogTag,
-        CatalogYear,
-        CatalogHasLocation,
-        CatalogSearch,
-        CatalogCursor,
-        CatalogLimit,
-    ),
-    responses((status = 200, description = "A page of the catalog's entries.", body = CatalogEntryPage)),
-)]
-async fn handle_list_catalog_entries(
-    InWorkerWorkspace(ws): InWorkerWorkspace,
-    Path((_, catalog_id)): Path<(String, String)>,
-    QueryParams(query): QueryParams<ListQuery>,
-) -> ApiResult {
-    checked_id(&catalog_id, CATALOG)?;
-    if !query.catalog_id.is_empty() {
-        return Err(AppError::bad_request("the catalog is the path's").with_parameter("catalogId"));
-    }
-    let parsed = filter_of(&query)?;
-    // A catalog that is not there is 404, and not an empty page.
-    ws.app.catalog(&ws.workspace_id, &catalog_id).await?;
-    let page = match parsed {
-        ParsedFilter::Empty { .. } => CatalogEntryPage {
-            entries: Vec::new(),
-            next_cursor: None,
-        },
-        ParsedFilter::Query(mut filter) => {
-            filter.catalog_id = Some(catalog_id);
-            ws.app.catalog_entries(&ws.workspace_id, &filter).await?
-        }
-    };
-    Ok(json_response(&page))
-}
-
-/// List the entries of every catalog of a workspace
+/// List the entries of the catalogs of a workspace
 ///
 /// A page of the entries of every catalog of the workspace together, or of the one
-/// `catalogId` names, as `listCatalogEntries` lists them: what the map of every place
-/// and a search of the catalogs read.
+/// `catalogId` names: what the map of every place and a search of the catalogs read. The
+/// newest day comes first (an entry without a day after those with one, the newest
+/// recorded first), narrowed by every filter given: the lowest rating, a tag, a year,
+/// whether on the map, and words (`q`) each in the title, subtitle, one-line review,
+/// place name or region. `nextCursor` asks for the next page.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/catalog-entries",
@@ -255,28 +205,6 @@ async fn handle_create_catalog_entry(
         )
         .await?;
     Ok(created(&entry))
-}
-
-/// Read an entry of a catalog
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/catalogs/{catalogId}/entries/{entryId}",
-    operation_id = "getCatalogEntry",
-    tag = tag::CATALOGS,
-    params(WorkerWorkspaceId, CatalogId, CatalogEntryId),
-    responses((status = 200, description = "The entry.", body = CatalogEntry)),
-)]
-async fn handle_get_catalog_entry(
-    InWorkerWorkspace(ws): InWorkerWorkspace,
-    Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
-) -> ApiResult {
-    checked_id(&catalog_id, CATALOG)?;
-    checked_id(&entry_id, ENTRY)?;
-    let entry = ws
-        .app
-        .catalog_entry(&ws.workspace_id, &catalog_id, &entry_id)
-        .await?;
-    Ok(json_response(&entry))
 }
 
 /// Change an entry of a catalog

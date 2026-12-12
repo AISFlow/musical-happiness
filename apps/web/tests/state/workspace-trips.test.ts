@@ -1,12 +1,12 @@
 /**
- * The trips of a workspace in its lists (`modulesOf`): read with its boards,
- * wikis, diaries and courses whenever the workspace is entered, from memory as
- * from the server (`GET /w/{workspaceId}/trips`). The reader's own is filed in
- * the sidebar, another's open one waits to be joined, and another's private
- * one, a deleted one and a template are not there. A backend without trips
- * lists none, and enters all the same.
+ * The trips of a workspace in its lists (`modulesOf`): read from memory with
+ * its boards, wikis, diaries and courses whenever the workspace is entered (the
+ * server's entry holds them). The reader's own is filed in the sidebar,
+ * another's open one waits to be joined, and another's private one, a deleted
+ * one and a template are not there. A backend without trips lists none, and
+ * enters all the same.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { BackendError, type Backend } from '$lib/state/backend.ts';
 import { readerOf } from '$lib/state/memberships.svelte.ts';
@@ -14,11 +14,7 @@ import { openToJoinOf } from '$lib/state/order.ts';
 import { createTrip } from '$lib/state/trip.svelte.ts';
 import { modulesOf } from '$lib/state/workspace-entry.ts';
 
-import { serverBackend, settle, setup } from './support.ts';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+import { settle, setup } from './support.ts';
 
 const ids = (containers: readonly { id: string }[]): string[] =>
   containers.map((one) => one.id).sort();
@@ -134,88 +130,5 @@ describe('modulesOf', () => {
     const without = await modulesOf(withoutTrips, world.workspace);
     expect(without.some((one) => one.kind === 'trip')).toBe(false);
     expect(without.length).toBeGreaterThan(0);
-  });
-});
-
-describe('the trips of a workspace from the server', () => {
-  const TRIP = {
-    id: 't1',
-    workspaceId: 'w2',
-    createdBy: 'u1',
-    modifiedBy: 'u1',
-    visibility: 'open',
-    kind: 'trip',
-    minimumRole: 'editor',
-    title: 'Coast',
-    description: '',
-    icon: '',
-    showDescription: false,
-    isTemplate: false,
-    isBuiltin: false,
-    templateVersion: 0,
-    properties: {},
-    cardProperties: [],
-    createdAt: 1,
-    updatedAt: 2,
-  };
-
-  it('are read under the workspace, as containers, and each is known to be in it', async () => {
-    const urls: string[] = [];
-    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
-      urls.push(`${init.method ?? 'GET'} ${url}`);
-      return Promise.resolve(
-        new Response(JSON.stringify([TRIP]), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-    });
-    const backend = serverBackend('/base');
-    const trips = await backend.tripList('w2');
-    expect(urls).toEqual(['GET /base/api/v1/w/w2/trips']);
-    expect(trips).toMatchObject([{ id: 't1', kind: 'trip', workspaceId: 'w2', title: 'Coast' }]);
-    // Its files are asked for under its own workspace, not the one entered.
-    expect(backend.fileUrl('t1', 'f1.txt')).toBe('/base/api/v1/w/w2/containers/t1/files/f1.txt');
-  });
-
-  it('are listed with the boards, wikis, journals and courses as the workspace is read', async () => {
-    const urls: string[] = [];
-    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
-      urls.push(`${init.method ?? 'GET'} ${url}`);
-      const answer = url.endsWith('/trips') ? [TRIP] : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(answer), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-    });
-    const listed = await modulesOf(serverBackend('/base'), { id: 'w2', title: 'Team' });
-    expect(listed).toMatchObject([{ id: 't1', kind: 'trip' }]);
-    expect(urls.sort()).toEqual([
-      'GET /base/api/v1/w/w2/boards',
-      'GET /base/api/v1/w/w2/courses',
-      'GET /base/api/v1/w/w2/journals',
-      'GET /base/api/v1/w/w2/trips',
-      'GET /base/api/v1/w/w2/wikis',
-    ]);
-  });
-
-  it('are, to a guest, what the server lists: the server alone keeps the others from it', async () => {
-    const away = { ...TRIP, id: 't2', title: 'Inland', visibility: 'private' };
-    vi.stubGlobal('fetch', (url: string) =>
-      Promise.resolve(
-        new Response(JSON.stringify(url.endsWith('/trips') ? [TRIP, away] : []), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ),
-    );
-    const asGuest = await modulesOf(serverBackend('/base'), {
-      id: 'w2',
-      title: 'Team',
-      role: 'guest',
-    });
-    expect(ids(asGuest)).toEqual(['t1', 't2']);
   });
 });

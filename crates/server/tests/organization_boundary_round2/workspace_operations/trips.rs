@@ -23,7 +23,7 @@ pub(super) async fn exercise(case: &mut Case) {
         .value();
     let trip = case.remember(&made, "id");
     let at_trip = &[("tripId", trip.as_str())];
-    case.present("listTrips", &[], &trip).await;
+    case.present("getWorkspaceEntry", &[], &trip).await;
     case.run(
         "putTripSettings",
         at_trip,
@@ -70,7 +70,7 @@ async fn exercise_travelers(case: &mut Case, trip: &str) -> String {
         .await
         .value();
     let drop_id = case.remember(&second, "id");
-    case.present("listTripTravelers", at_trip, &keep_id).await;
+    case.present("getTrip", at_trip, &keep_id).await;
     let at_drop = &[("tripId", trip), ("travelerId", drop_id.as_str())];
     case.run("patchTripTraveler", at_drop, json!({"role": "navigator"}))
         .await;
@@ -233,11 +233,10 @@ async fn exercise_expenses(case: &mut Case, trip: &str, traveler_id: &str) {
         .await
         .value();
     let exp2 = case.remember(&e2, "id");
-    case.present("listTripExpenses", at_trip, &exp1).await;
+    case.present("getTrip", at_trip, &exp1).await;
     let at_expense = &[("tripId", trip), ("expenseId", exp2.as_str())];
     case.run("patchTripExpense", at_expense, json!({"amountMinor": 1200}))
         .await;
-    case.run("getTripSettlement", at_trip, json!({})).await;
     case.run("deleteTripExpense", at_expense, json!({})).await;
 }
 

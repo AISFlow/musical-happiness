@@ -37,26 +37,6 @@ impl App {
         Ok(self.store().list_board_card_templates(&board.id).await?)
     }
 
-    /// Reads one card template on `board_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns 404 if the board or template does not exist, or the store's error.
-    pub async fn get_board_card_template(
-        &self,
-        on: &Reached,
-        template_id: &str,
-    ) -> Result<BoardCardTemplate, AppError> {
-        let board = on.require(ContainerPermission::View, VIEW_CARD_TEMPLATES_DENIED)?;
-        if board.is_template {
-            return Err(AppError::not_found("board"));
-        }
-        self.store()
-            .get_board_card_template(&board.id, template_id)
-            .await?
-            .ok_or_else(|| AppError::not_found("card template"))
-    }
-
     /// Creates a new card template on `board_id`.
     ///
     /// # Errors

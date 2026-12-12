@@ -13,8 +13,8 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    ContainerKind, ContainerKinds, ContainerMember, ContainerVisibility, OrgKind, OrgRole, User,
-    UserOrganization, UserWorkspace, Workspace, WorkspaceRole,
+    ContainerKind, ContainerKinds, ContainerVisibility, OrgKind, OrgRole, User, UserOrganization,
+    UserWorkspace, Workspace, WorkspaceRole,
 };
 use subtle::ConstantTimeEq as _;
 
@@ -25,8 +25,7 @@ use crate::error::StoreError;
 use crate::loose_objects::LooseState;
 use crate::uploads::{OPEN_SESSIONS_AT, OpenUploads, UploadUsage};
 use crate::{
-    body_versions, container_kinds, container_team_access, files, invitations,
-    memberships_everywhere, users, users_by_id,
+    body_versions, container_kinds, container_team_access, files, invitations, users, users_by_id,
 };
 
 mod board_automations;
@@ -709,26 +708,6 @@ impl Store {
                 }
                 held.extend(crate::blobs::held_blob_paths(scope, &paths).await?);
                 Ok(held)
-            })
-            .await
-    }
-
-    /// The user's memberships of boards of `kinds` in live workspaces of every
-    /// organization, ordered by board identifier.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(clippy::disallowed_methods, reason = "lists user containers")]
-    pub async fn container_memberships_of_user(
-        &self,
-        user_id: &str,
-        making: Making<&str>,
-        kinds: ContainerKinds,
-    ) -> Result<Vec<ContainerMember>, StoreError> {
-        self.system()
-            .with_conn(async |scope| {
-                memberships_everywhere::of_user(scope, user_id, making, kinds).await
             })
             .await
     }

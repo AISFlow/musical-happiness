@@ -67,11 +67,11 @@ async fn team_roles_open_edit_find_and_export_a_board_then_end_when_removed() {
         .put(&assignment, &json!({"role":"viewer"}))
         .await
         .check_status(StatusCode::FORBIDDEN);
-    let members: Vec<ContainerMember> = th.client2.get("/users/me/memberships").await.ok_json();
+    let members: Vec<ContainerMember> = th.client2.get(&format!("{path}/members")).await.ok_json();
     let membership = members
         .iter()
-        .find(|m| m.container_id == board.id)
-        .expect("inherited board in memberships");
+        .find(|m| m.user_id == user)
+        .expect("the team's member is among the board's");
     assert!(membership.synthetic);
     assert_eq!(membership.role, ContainerRole::Editor);
     assert_eq!(membership.effective_role(), ContainerRole::Editor);
@@ -105,8 +105,6 @@ async fn team_roles_open_edit_find_and_export_a_board_then_end_when_removed() {
         .get(&format!("{path}/archive/export"))
         .await
         .check_status(StatusCode::NOT_FOUND);
-    let members: Vec<ContainerMember> = th.client2.get("/users/me/memberships").await.ok_json();
-    assert!(!members.iter().any(|m| m.container_id == board.id));
     th.teardown().await;
 }
 
@@ -529,15 +527,14 @@ async fn a_template_turned_private_or_open_says_nothing_of_its_team_readers() {
     th.teardown().await;
 }
 
-/// A board a person reads through a team is listed among their memberships as their
-/// own boards are: not to a password session once its organization takes only
-/// sessions made through its provider.
+/// A board a person reads through a team is listed to them as their own boards are, and
+/// not to a password session once its organization takes only sessions made through
+/// its provider: the list answers that the session does not open the organization.
 #[tokio::test]
 async fn a_board_of_a_team_is_listed_only_to_a_session_its_organization_takes() {
-    use crate::common::Client;
     use crate::fake_oidc::FakeProvider;
     use crate::oidc::{org_of, set_provider, with_key_and_private_addresses};
-    use crate::sso::{Passwords, admin_through_provider, require_sso};
+    use crate::sso::{Passwords, admin_through_provider, check_sso_required, require_sso};
 
     let fake = FakeProvider::start().await;
     let th = Setup::local_mode()
@@ -568,20 +565,18 @@ async fn a_board_of_a_team_is_listed_only_to_a_session_its_organization_takes() 
         )
         .await
         .check_no_content();
-    let listed = async |client: &Client| -> bool {
-        let members: Vec<ContainerMember> = client.get("/users/me/memberships").await.ok_json();
-        members.iter().any(|member| member.container_id == board.id)
-    };
-    assert!(listed(&th.client2).await, "the team's board is listed");
+    let boards = format!("/w/{ROOT_WORKSPACE_ID}/boards");
+    let listed: Vec<Container> = th.client2.get(&boards).await.ok_json();
+    assert!(
+        listed.iter().any(|listed| listed.id == board.id),
+        "the team's board is listed: {listed:?}"
+    );
 
     let admin = admin_through_provider(&th, &fake, &org_id).await;
     require_sso(&admin, &org_id, &fake, Passwords::Refused)
         .await
         .check_ok();
-    assert!(
-        !listed(&th.client2).await,
-        "a password session lists no board of the organization, a team's neither"
-    );
+    check_sso_required(&th.client2.get(&boards).await, &org_id);
     th.teardown().await;
     fake.stop();
 }

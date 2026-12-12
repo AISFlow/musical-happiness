@@ -63,7 +63,6 @@ const ORDERS: &[(&str, &str)] = &[
     ("getMembers", "By the identifier of the user"),
     ("getMyCourseProgress", "ordered by `unitId`"),
     ("getMyIdentities", "Oldest first"),
-    ("getMyMemberships", "By the identifier of the board"),
     ("getMyOrgDeletions", "the soonest to go first"),
     ("getMyOrganizations", "Oldest first"),
     ("getMyPasskeys", "oldest first"),
@@ -167,18 +166,6 @@ const ORDERS: &[(&str, &str)] = &[
     ("listMyUnitNotes", "Ordered by `createdAt` descending"),
     ("listOrgVerifiedDomains", "Listed oldest first"),
     ("listPageRevisionSeals", "newest revision first"),
-    (
-        "listTripExpenses",
-        "ordered by `expenseDate` ascending, then `createdAt`, then `id`",
-    ),
-    (
-        "listTripTravelers",
-        "ordered by `sortOrder` ascending, then by `id`",
-    ),
-    (
-        "listTrips",
-        "ordered by `createdAt` descending, then by `id`",
-    ),
     ("listWebhookDeliveries", "the newest first"),
     ("listWebhooks", "The oldest first"),
     ("listWorkspaceContainers", "Oldest first"),

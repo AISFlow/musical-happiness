@@ -25,7 +25,6 @@ import type {
   TripParsedLocation,
   TripPlaceCandidate,
   TripSettings,
-  TripSettlementSummary,
   TripSnapshot,
   TripTransitMode,
   TripTraveler,
@@ -129,7 +128,6 @@ export interface Trips {
   readonly noteComments: TripNoteComments;
   /** The versions of the notes' bodies (the trip as the container, the note as the item). */
   readonly bodyVersions: BodyVersions;
-  settlement(workspaceId: string, tripId: string): Promise<TripSettlementSummary>;
   exportFile(
     workspaceId: string,
     tripId: string,

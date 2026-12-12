@@ -9,7 +9,7 @@ mod notes;
 use fvoci_model::{
     Container, ContainerKind, NewTripTraveler, SharedTripSnapshot, TripExpense, TripNote,
     TripSeedLanguage, TripSettings, TripSettingsUpdate, TripSnapshot, TripTraveler,
-    TripTravelerPatch, WorkspaceRole, compute_trip_settlement, seed_trip_notes,
+    TripTravelerPatch, compute_trip_settlement, seed_trip_notes,
 };
 use fvoci_store::ExternalGeoDefault;
 
@@ -25,7 +25,7 @@ pub(super) const READ_DENIED: &str = "access denied to trip";
 /// Denial text for modifying a trip container's notes, expenses or settings.
 pub(super) const EDIT_DENIED: &str = "access denied to edit trip";
 
-/// Puts trips in the order [`App::list_trips`] lists them: `(createdAt DESC, id ASC)`.
+/// Puts trips in the order the workspace entry lists them: `(createdAt DESC, id ASC)`.
 pub(super) fn newest_trip_first(trips: &mut [Container]) {
     trips.sort_by(|a, b| {
         b.created_at
@@ -61,29 +61,6 @@ impl App {
     ) -> Result<Container, AppError> {
         self.create_container_as(container, user_id, CreatorMembership::Admin, Some(start))
             .await
-    }
-
-    /// Lists the `ContainerKind::Trip` containers `user_id` reads in `workspace_id` as `role`,
-    /// ordered by `(createdAt DESC, id ASC)`: those it is on and, unless it is a guest, the
-    /// open ones, read as every other kind is ([`App::readable_workspace_containers`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error if listing fails.
-    pub async fn list_trips(
-        &self,
-        user_id: &str,
-        workspace_id: &str,
-        role: WorkspaceRole,
-    ) -> Result<Vec<Container>, AppError> {
-        let mut trips: Vec<Container> = self
-            .readable_workspace_containers(user_id, workspace_id, role)
-            .await?
-            .into_iter()
-            .filter(|c| c.kind == ContainerKind::Trip)
-            .collect();
-        newest_trip_first(&mut trips);
-        Ok(trips)
     }
 
     /// Gives a trip just made its settings and starter notes ([`seed_trip_notes`]): the
@@ -314,26 +291,6 @@ impl App {
         self.notify_trip_changed(&ws, container_id, "settings")
             .await;
         Ok(saved)
-    }
-
-    /// Lists travelers of `container_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403/404 on access denial, or store errors.
-    pub async fn list_trip_travelers(
-        &self,
-        container_id: &str,
-        user_id: &str,
-    ) -> Result<Vec<TripTraveler>, AppError> {
-        self.require_trip(
-            container_id,
-            user_id,
-            ContainerPermission::View,
-            READ_DENIED,
-        )
-        .await?;
-        Ok(self.store().list_trip_travelers(container_id).await?)
     }
 
     /// Adds a traveler to `container_id`.

@@ -419,15 +419,6 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     };
   }
 
-  /** The trips of the workspace (`listTrips`), without the code of a trip (`trips.ts`). */
-  async tripList(workspaceId: string): Promise<Container[]> {
-    const trips = await this.#http.request<Schemas['Container'][]>(underWorkspace('/trips'), {
-      workspaceId,
-    });
-    this.learnPlaces(trips);
-    return trips.map(containerOf);
-  }
-
   async container(containerId: string): Promise<Container> {
     const board = containerOf(
       await this.inWorkspace<Schemas['Container']>('/containers/{containerId}', {

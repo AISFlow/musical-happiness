@@ -377,13 +377,8 @@ async fn a_change_moves_clears_or_keeps_the_place() {
         .await
         .expect("cleared");
     assert_eq!((cleared.lat, cleared.lng), (None, None));
-    assert_eq!(
-        test.catalog(&ws, &catalog.id)
-            .await
-            .expect("read")
-            .placed_count,
-        0
-    );
+    let listed = test.list_catalogs(&ws).await.expect("listed");
+    assert_eq!(listed[0].placed_count, 0, "{listed:?}");
     test.teardown().await;
 }
 

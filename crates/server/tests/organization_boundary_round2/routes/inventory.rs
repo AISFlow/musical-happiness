@@ -66,7 +66,6 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/teams", "getTeams"),
     ("POST", "/teams", "createTeam"),
-    ("GET", "/teams/{teamId}", "getTeam"),
     ("PUT", "/teams/{teamId}", "renameTeam"),
     ("DELETE", "/teams/{teamId}", "deleteTeam"),
     ("PUT", "/teams/{teamId}/members/{userId}", "addTeamMember"),
@@ -356,7 +355,6 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "/wikis/{wikiId}/export-obsidian.zip",
         "exportObsidianVault",
     ),
-    ("POST", "/wikis/import-obsidian", "importObsidianVault"),
     ("POST", "/notes/query", "queryNotes"),
     ("GET", UNLINKED_MENTIONS, "getUnlinkedMentions"),
     ("POST", LINK_MENTION, "linkUnlinkedMention"),
@@ -599,11 +597,6 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
         "POST",
         "/boards/{boardId}/card-templates",
         "createBoardCardTemplate",
-    ),
-    (
-        "GET",
-        "/boards/{boardId}/card-templates/{templateId}",
-        "getBoardCardTemplate",
     ),
     (
         "PATCH",

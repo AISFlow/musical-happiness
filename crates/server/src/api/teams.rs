@@ -19,7 +19,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(list_teams, create_team))
-        .routes(routes!(get_team, rename_team, delete_team))
+        .routes(routes!(rename_team, delete_team))
         .routes(routes!(add_team_member, remove_team_member))
 }
 
@@ -78,18 +78,6 @@ async fn create_team(ws: InWorkspace, body: Bytes) -> ApiResult {
         &ws.app
             .create_team(&ws.workspace_id, &request.name, &ws.caller.user_id)
             .await?,
-    ))
-}
-
-/// Read a team in this workspace
-///
-/// A team outside the workspace or a guest is answered 404.
-#[utoipa::path(get, path = "/w/{workspaceId}/teams/{teamId}", operation_id = "getTeam", tag = tag::WORKSPACES,
-    params(PeopleWorkspaceId, TeamId), responses((status = 200, description = "The team.", body = Team)))]
-async fn get_team(ws: InWorkspace, Path(place): Path<TeamPlace>) -> ApiResult {
-    let ws = ws.require_people()?;
-    Ok(json_response(
-        &ws.app.team(&ws.workspace_id, &place.team_id).await?,
     ))
 }
 

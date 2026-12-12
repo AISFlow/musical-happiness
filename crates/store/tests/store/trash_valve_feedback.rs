@@ -2,7 +2,7 @@
 //! - Soft-delete WebDAV Trash (quota-counted until purged, parent/name restore validation,
 //!   manual purge, workspace empty-trash merging DAV + container blob deltas, and
 //!   entitlement-driven automatic retention purge)
-//! - Immediate statutory organization hard-purge (`delete_organization_immediately`)
+//! - An organization's purge once its deletion was asked (`purge_organization`)
 //! - Signup Valve state + waitlist persistence/erasure + native feedback submissions.
 
 use fvoci_model::feedback::{FeedbackCategory, ValidatedFeedback};
@@ -18,8 +18,8 @@ use fvoci_store::dav::{
     MoveDavParams, PutEmptyDav,
 };
 use fvoci_store::{
-    NewOperatorAudit, OrgErasureOutcome, Paging, PlanGrant, PlanGrantOutcome, RegisterQuery,
-    Tenant, subject_ref_hash,
+    NewOperatorAudit, OrgDeletionAsked, OrgPurger, Paging, PlanGrant, PlanGrantOutcome,
+    RegisterQuery, RemovedOrganization, Store, Tenant, subject_ref_hash,
 };
 use serde_json::json;
 
@@ -419,8 +419,23 @@ async fn dav_auto_purge_respects_entitlement_trash_retention_days() {
     test.teardown().await;
 }
 
+/// Removes the organization of `scoped` for good, as its administrator `admin` asks to
+/// delete it by its `name` and the housekeeping purges it once its wait ends at `now`.
+async fn purged(scoped: &Store, admin: &str, name: &str, now: i64) -> RemovedOrganization {
+    let asked = scoped
+        .ask_org_deletion(admin, name, now, now)
+        .await
+        .expect("asked");
+    assert!(matches!(asked, OrgDeletionAsked::Scheduled(_)), "{asked:?}");
+    scoped
+        .purge_organization(OrgPurger::Housekeeping, now)
+        .await
+        .expect("purged")
+        .expect("the organization is removed")
+}
+
 #[tokio::test]
-async fn immediate_org_hard_purge_and_empty_workspace_trash_free_blobs() {
+async fn org_purge_and_empty_workspace_trash_free_blobs() {
     let test = common::setup().await;
     let unset = test.scoped(Tenant::Unset);
     let admin = common::user(&test, "org_purge_admin").await;
@@ -486,17 +501,11 @@ async fn immediate_org_hard_purge_and_empty_workspace_trash_free_blobs() {
         "live.pdf untouched by empty trash"
     );
 
-    let OrgErasureOutcome::Erased(removed) = scoped
-        .delete_organization_immediately(&admin, test.now_millis())
-        .await
-        .expect("immediate org erase")
-    else {
-        panic!("expected Erased outcome");
-    };
+    let removed = purged(&scoped, &admin, "EphemeralLab", test.now_millis()).await;
     assert_eq!(
         removed.purged.zeroed_blob_paths,
         vec![BlobKey::for_id(&b2)],
-        "immediate org erasure returns live DAV blob for post-commit R2 delete"
+        "the purge returns the live DAV blob for its delete after the commit"
     );
     let destructions = test
         .system()
@@ -507,8 +516,8 @@ async fn immediate_org_hard_purge_and_empty_workspace_trash_free_blobs() {
         destructions
             .entries
             .iter()
-            .any(|e| e.kind == PrivacyDestructionKind::OrganizationErased),
-        "organization erasure recorded in 0%-PII privacy_destruction_log"
+            .any(|e| e.kind == PrivacyDestructionKind::OrgPurgedGrace),
+        "the purge is recorded in the 0%-PII privacy_destruction_log"
     );
     test.teardown().await;
 }
@@ -616,7 +625,7 @@ async fn signup_valve_waitlist_and_feedback_lifecycle() {
 }
 
 #[tokio::test]
-async fn multi_workspace_immediate_org_delete_holds_lock_rank_and_frees_all_blobs() {
+async fn multi_workspace_org_purge_holds_lock_rank_and_frees_all_blobs() {
     let test = common::setup().await;
     let unset = test.scoped(Tenant::Unset);
     let admin = common::user(&test, "multi_ws_org_admin").await;
@@ -682,13 +691,7 @@ async fn multi_workspace_immediate_org_delete_holds_lock_rank_and_frees_all_blob
     expected_blobs.sort_unstable();
     expected_blobs.dedup();
 
-    let OrgErasureOutcome::Erased(removed) = scoped
-        .delete_organization_immediately(&admin, test.now_millis())
-        .await
-        .expect("multi-workspace org delete must not violate LockRank")
-    else {
-        panic!("expected Erased outcome");
-    };
+    let removed = purged(&scoped, &admin, "MultiWsLab", test.now_millis()).await;
     assert_eq!(
         removed.purged.zeroed_blob_paths, expected_blobs,
         "all blobs across both workspaces and personal drive are zeroed and returned"

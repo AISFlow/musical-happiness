@@ -434,8 +434,8 @@ async fn handle_get_workspace_boards(Delegated(ws, ..): Delegated<Read, InWorksp
 /// the default category made first if they have none; and the containers they list
 /// (`containers`): the boards, the wikis, the diaries, the courses and the trips, in
 /// that order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,
-/// `getDiaries`, `getCourses` and `listTrips` list them (oldest first, the trips the
-/// newest first). Diaries in the user's own space alone. A session's alone, as the
+/// `getDiaries` and `getCourses` list them (oldest first), and the trips they read, the
+/// newest first. Diaries in the user's own space alone. A session's alone, as the
 /// diaries and the trips are: a personal API token is refused (403, reason
 /// `token_forbidden_endpoint`). 404 unless the user is a member of the workspace.
 #[utoipa::path(

@@ -126,7 +126,7 @@ pub mod wiki_seal;
 mod workspace;
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
-    DeleteOrganizationRequest, DeletionProof, Leaving, LeavingOrganization, OrganizationName,
+    DeletionProof, Leaving, LeavingOrganization, OrganizationName,
 };
 pub use ai::{
     AI_KEY_HINT_CHARS, AI_MAX_API_KEY_CHARS, AI_MAX_ATTACHMENTS_BYTES, AI_MAX_CONTEXT_CHARS,

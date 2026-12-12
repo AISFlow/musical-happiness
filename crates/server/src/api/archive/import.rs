@@ -100,12 +100,19 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// `import_running` or `server_imports_busy`; the upload stays open, to be named again.
 ///
 /// Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-/// (`.json`), `"notion"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
+/// (`.json`), `"notion"`, `"obsidian"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
 /// `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
 /// (`.csv`/`.json`), `"github"` (`.json`), or one of notes (`"evernote"`, `"keep"`,
 /// `"bear"`, `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one
 /// wiki, grouped as `grouping` says; `"dayone"` is 403 here: a Day One export
-/// goes into a diary of the user's own space by `importDiaryDayOne`. External formats
+/// goes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault
+/// is one wiki: a `.md` file is a page, its folder the page of the folder's name, and the
+/// wiki is called as the folder that holds the whole vault, if one does; a note's front
+/// matter gives its page a `title`, an `icon`, `aliases`, `tags` and properties, and what
+/// is no such value is left out with a warning; a link by title (`[[name]]`) to a note of
+/// the vault is a reference to its page, and an embed (`![[picture.png]]`) the file it
+/// names; what is under a folder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are
+/// left out. External formats
 /// commit all boards, wikis, blocks, and bundled local files atomically: any validation,
 /// limit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with
 /// counts, newly created container identifiers, native `membersLeftOut`, and bounded
@@ -184,19 +191,8 @@ async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: B
 }
 
 /// Imports the upload `upload_id` of the caller, of `format` (its notes laid out as
-/// `notes` asks), into the workspace of `ws`, as `importArchive` does, and answers with
-/// what it made.
-pub(super) async fn import_uploaded(
-    ws: InWorkspace,
-    upload_id: &str,
-    format: ImportFormat,
-    notes: NoteImport,
-) -> ApiResult {
-    import_onto(ws, upload_id, format, None, notes).await
-}
-
-/// Imports the upload `upload_id` as [`import_uploaded`] does, its cards onto the board
-/// `target_board` where one is named.
+/// `notes` asks), into the workspace of `ws`, its cards onto the board `target_board`
+/// where one is named, and answers with what it made.
 async fn import_onto(
     ws: InWorkspace,
     upload_id: &str,

@@ -1,12 +1,18 @@
 //! Teams are scoped to one workspace and contain only its nonguest members.
 
-use crate::common::{ROOT_WORKSPACE_ID, Setup, UNKNOWN_ID};
+use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, UNKNOWN_ID};
 use fvoci_model::Team;
 use reqwest::StatusCode;
 use serde_json::json;
 
 fn path() -> String {
     format!("/w/{ROOT_WORKSPACE_ID}/teams")
+}
+
+/// The team `id` as the workspace's list of teams has it to `client`, if it is there.
+async fn listed(client: &Client, id: &str) -> Option<Team> {
+    let teams: Vec<Team> = client.get(&path()).await.ok_json();
+    teams.into_iter().find(|team| team.id == id)
 }
 
 #[tokio::test]
@@ -52,7 +58,7 @@ async fn administrators_manage_teams_and_members_read_them() {
         .put(&membership, &json!({}))
         .await
         .check_status(StatusCode::NO_CONTENT);
-    let read: Team = th.client2.get(&item).await.ok_json();
+    let read = listed(&th.client2, &team.id).await.expect("listed");
     assert_eq!(read.members.len(), 1);
     assert_eq!(read.members[0].user_id, second.id);
     th.client2
@@ -77,16 +83,13 @@ async fn administrators_manage_teams_and_members_read_them() {
         .delete(&membership)
         .await
         .check_status(StatusCode::NO_CONTENT);
-    let read: Team = th.client.get(&item).await.ok_json();
+    let read = listed(&th.client, &team.id).await.expect("listed");
     assert_eq!(read.members, Vec::new());
     th.client
         .delete(&item)
         .await
         .check_status(StatusCode::NO_CONTENT);
-    th.client
-        .get(&item)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    assert!(listed(&th.client, &team.id).await.is_none(), "deleted");
     th.teardown().await;
 }
 
@@ -112,17 +115,13 @@ async fn guests_cannot_see_or_join_teams_and_promoting_restores_no_membership() 
         )
         .await
         .check_ok();
-    let read: Team = th.client.get(&item).await.ok_json();
+    let read = listed(&th.client, &team.id).await.expect("listed");
     assert!(
         read.members.is_empty(),
         "becoming a guest removes the stored membership"
     );
     th.client2
         .get(&path())
-        .await
-        .check_status(StatusCode::NOT_FOUND);
-    th.client2
-        .get(&item)
         .await
         .check_status(StatusCode::NOT_FOUND);
     let guest_add = th.client.put(&membership, &json!({})).await;
@@ -139,7 +138,7 @@ async fn guests_cannot_see_or_join_teams_and_promoting_restores_no_membership() 
         )
         .await
         .check_ok();
-    let promoted: Team = th.client2.get(&item).await.ok_json();
+    let promoted = listed(&th.client2, &team.id).await.expect("listed");
     assert!(
         promoted.members.is_empty(),
         "becoming a member again restores no former team membership"
@@ -148,10 +147,7 @@ async fn guests_cannot_see_or_join_teams_and_promoting_restores_no_membership() 
         .delete(&item)
         .await
         .check_status(StatusCode::NO_CONTENT);
-    th.client
-        .get(&item)
-        .await
-        .check_status(StatusCode::NOT_FOUND);
+    assert!(listed(&th.client, &team.id).await.is_none(), "deleted");
     th.teardown().await;
 }
 
@@ -173,10 +169,10 @@ async fn leaving_a_workspace_removes_team_memberships() {
         .delete(&format!("/w/{ROOT_WORKSPACE_ID}/members/{}", second.id))
         .await
         .check_status(StatusCode::NO_CONTENT);
-    let read: Team = th.client.get(&item).await.ok_json();
+    let read = listed(&th.client, &team.id).await.expect("listed");
     assert_eq!(read.members, Vec::new());
     th.client2
-        .get(&item)
+        .get(&path())
         .await
         .check_status(StatusCode::NOT_FOUND);
     th.client2
@@ -186,7 +182,7 @@ async fn leaving_a_workspace_removes_team_memberships() {
         )
         .await
         .check_ok();
-    let returned: Team = th.client2.get(&item).await.ok_json();
+    let returned = listed(&th.client2, &team.id).await.expect("listed");
     assert!(
         returned.members.is_empty(),
         "rejoining restores no former team membership"

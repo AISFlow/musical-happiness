@@ -1,7 +1,8 @@
-//! A wiki as an Obsidian vault and back (`exportObsidianVault`, `importObsidianVault`):
-//! a page's front matter and its links by title, to a page of the wiki and to none, come
-//! back as they went, in another wiki of the workspace; and a link by title gets its page
-//! (`createPageFromStub`), which the pages that waited for it then name.
+//! A wiki as an Obsidian vault and back (`exportObsidianVault`, and `importArchive` of
+//! `format` `obsidian`): a page's front matter and its links by title, to a page of the
+//! wiki and to none, come back as they went, in another wiki of the workspace; and a link
+//! by title gets its page (`createPageFromStub`), which the pages that waited for it then
+//! name.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -80,7 +81,8 @@ fn entry<'a>(entries: &'a BTreeMap<String, String>, name: &str) -> &'a str {
         )
 }
 
-/// Uploads the vault and imports it: the answer of `importObsidianVault`.
+/// Uploads the vault and imports it: the answer of `importArchive` for an `obsidian`
+/// vault.
 async fn import_vault(client: &Client, bytes: &[u8]) -> ApiResponse {
     let opened =
         crate::uploads::tus_create_import(client, TEST_WORKSPACE_ID, "vault.zip", bytes.len())
@@ -91,8 +93,8 @@ async fn import_vault(client: &Client, bytes: &[u8]) -> ApiResponse {
     assert_eq!(sent.status, StatusCode::NO_CONTENT, "{}", sent.text());
     client
         .post(
-            &format!("{TEST_WS}/wikis/import-obsidian"),
-            &json!({"uploadId": upload}),
+            &format!("{TEST_WS}/archive/import"),
+            &json!({"uploadId": upload, "format": "obsidian"}),
         )
         .await
 }

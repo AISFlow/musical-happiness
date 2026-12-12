@@ -69,7 +69,6 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getMyIdentities",
     // Lists across organizations, leaving out the boards of one the session does not
     // open: asked below.
-    "getMyMemberships",
     // Listing the account's organizations is the account's own, so settings can show
     // and leave an organization even when it takes only sessions through its provider.
     "getMyOrganizations",

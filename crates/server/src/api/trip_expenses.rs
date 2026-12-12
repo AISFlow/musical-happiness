@@ -1,8 +1,8 @@
-//! HTTP routes of a trip's expenses (`/expenses`) and its settlement (`/settlement`).
+//! HTTP routes of a trip's expenses (`/expenses`).
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use fvoci_model::{NewTripExpense, TripExpense, TripExpensePatch, TripSettlementSummary};
+use fvoci_model::{NewTripExpense, TripExpense, TripExpensePatch};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -14,38 +14,11 @@ use crate::app::App;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
-        .routes(routes!(
-            handle_list_trip_expenses,
-            handle_create_trip_expense
-        ))
+        .routes(routes!(handle_create_trip_expense))
         .routes(routes!(
             handle_patch_trip_expense,
             handle_delete_trip_expense
         ))
-        .routes(routes!(handle_get_trip_settlement))
-}
-
-/// List trip expenses
-///
-/// Returns multi-currency expenses with split entries ordered by `expenseDate` ascending,
-/// then `createdAt`, then `id`.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/trips/{tripId}/expenses",
-    operation_id = "listTripExpenses",
-    tag = tag::TRIPS,
-    params(MemberWorkspaceId, TripId),
-    responses((status = 200, description = "Trip expenses.", body = Vec<TripExpense>)),
-)]
-async fn handle_list_trip_expenses(
-    InTrip(ws): InTrip,
-    Path((_, trip_id)): Path<(String, String)>,
-) -> ApiResult {
-    let list = ws
-        .app
-        .list_trip_expenses(&trip_id, &ws.caller.user_id)
-        .await?;
-    Ok(json_response(&list))
 }
 
 /// Create a trip expense
@@ -115,25 +88,4 @@ async fn handle_delete_trip_expense(
         .delete_trip_expense(&trip_id, &expense_id, &ws.caller.user_id)
         .await?;
     Ok(no_content())
-}
-
-/// Compute multi-currency settlement summary
-///
-/// Aggregates totals by currency, category, and date (accounting for date-active traveler
-/// headcount changes) in integer minor units with zero rounding drift, and produces a
-/// minimal directed transfer plan.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/trips/{tripId}/settlement",
-    operation_id = "getTripSettlement",
-    tag = tag::TRIPS,
-    params(MemberWorkspaceId, TripId),
-    responses((status = 200, description = "Computed settlement summary.", body = TripSettlementSummary)),
-)]
-async fn handle_get_trip_settlement(
-    InTrip(ws): InTrip,
-    Path((_, trip_id)): Path<(String, String)>,
-) -> ApiResult {
-    let summary = ws.app.trip_settlement(&trip_id, &ws.caller.user_id).await?;
-    Ok(json_response(&summary))
 }

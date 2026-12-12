@@ -22,7 +22,6 @@ pub(super) async fn exercise(case: &mut Case) {
     let catalog_id = case.remember(&catalog, "id");
     let at_catalog = &[("catalogId", catalog_id.as_str())];
     case.present("listCatalogs", &[], &catalog_id).await;
-    case.run("getCatalog", at_catalog, json!({})).await;
     case.run(
         "updateCatalog",
         at_catalog,
@@ -54,11 +53,8 @@ pub(super) async fn exercise(case: &mut Case) {
         ("catalogId", catalog_id.as_str()),
         ("entryId", entry_id.as_str()),
     ];
-    case.present("listCatalogEntries", at_catalog, &entry_id)
-        .await;
     case.present("listWorkspaceCatalogEntries", &[], &entry_id)
         .await;
-    case.run("getCatalogEntry", at_entry, json!({})).await;
     case.run(
         "updateCatalogEntry",
         at_entry,
@@ -89,7 +85,6 @@ pub(super) async fn exercise(case: &mut Case) {
     let request = case.request("importCatalogPlaces", &[]).multipart(form);
     let imported = case.send("importCatalogPlaces", request).await.value();
     assert_eq!(imported["added"], 1, "{imported}");
-    case.run("getCatalogRecap", at_catalog, json!({})).await;
     case.run("getWorkspaceCatalogRecap", &[], json!({})).await;
     case.run("deleteCatalogEntryCover", at_entry, json!({}))
         .await;

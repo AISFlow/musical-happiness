@@ -770,7 +770,6 @@ async fn keep_webhooks(case: &mut Case) {
     let id = case.remember(&issued["endpoint"], "id");
     let endpoint = [("webhookId", id.as_str())];
     case.present("listWebhooks", &[], &id).await;
-    case.present("getWebhook", &endpoint, &url).await;
     let patch = json!({"description": "parity, changed"});
     case.run("patchWebhook", &endpoint, patch).await;
     case.run("rotateWebhookSecret", &endpoint, json!({})).await;

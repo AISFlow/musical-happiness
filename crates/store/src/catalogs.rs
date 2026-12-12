@@ -196,23 +196,6 @@ impl Store {
         .await
     }
 
-    /// Reads one catalog of a workspace.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] for a catalog that is not the workspace's.
-    pub async fn catalog(
-        &self,
-        workspace_id: &str,
-        catalog_id: &str,
-    ) -> Result<Catalog, StoreError> {
-        if !is_id(workspace_id) || !is_id(catalog_id) {
-            return Err(StoreError::not_found("catalog"));
-        }
-        self.with_conn(async |scope| read_catalog(scope, workspace_id, catalog_id).await)
-            .await
-    }
-
     /// Makes a catalog in a workspace on behalf of `user_id`, last in its order. The
     /// workspace's row is held against another being made meanwhile, so that it never
     /// has more than [`CATALOG_MAX_PER_WORKSPACE`].

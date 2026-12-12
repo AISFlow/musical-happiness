@@ -21,11 +21,7 @@ use crate::app::App;
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_list_webhooks, handle_create_webhook))
-        .routes(routes!(
-            handle_get_webhook,
-            handle_patch_webhook,
-            handle_delete_webhook
-        ))
+        .routes(routes!(handle_patch_webhook, handle_delete_webhook))
         .routes(routes!(handle_rotate_webhook_secret))
         .routes(routes!(handle_test_webhook))
         .routes(routes!(handle_list_webhook_deliveries))
@@ -73,22 +69,6 @@ async fn handle_create_webhook(org: OrgAdmin, body: Bytes) -> ApiResult {
         .create_webhook_endpoint(&org.org_id, &org.session.user_id, &new)
         .await?;
     Ok(created(&issued))
-}
-
-/// A webhook endpoint
-#[utoipa::path(
-    get,
-    path = "/org/{orgId}/webhooks/{webhookId}",
-    operation_id = "getWebhook",
-    tag = tag::WEBHOOKS,
-    params(OrgId, WebhookId),
-    responses((status = 200, description = "The endpoint.", body = WebhookEndpoint)),
-)]
-async fn handle_get_webhook(
-    org: OrgAdmin,
-    Path((_, webhook_id)): Path<(String, String)>,
-) -> ApiResult {
-    Ok(json_response(&org.app.webhook_endpoint(&webhook_id).await?))
 }
 
 /// Change a webhook endpoint

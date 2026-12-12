@@ -22,8 +22,7 @@ const BATCH: usize = 300;
 
 /// Who reads their notifications, and with which session: an organization that takes
 /// only the sessions made through its provider keeps what it told its people from
-/// any other session of theirs, as it keeps its boards
-/// (`Store::container_memberships_of_user`).
+/// any other session of theirs, as it keeps its workspaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotificationReader<'a> {
     /// The user of the session.

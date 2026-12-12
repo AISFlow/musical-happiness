@@ -1066,9 +1066,9 @@ export interface paths {
          *     either.
          *
          *     What an organization that takes only sessions made through its provider told the
-         *     user is left out for a session made otherwise, as `getMyMemberships` leaves its
-         *     boards out: it is not listed, not counted, and not marked as read by such a
-         *     session, and it is there again for a session made through the provider.
+         *     user is left out for a session made otherwise, as its workspaces are: it is not
+         *     listed, not counted, and not marked as read by such a session, and it is there again
+         *     for a session made through the provider.
          *
          *     A notification that was read is kept for ninety days, and a user has ten thousand
          *     at most: past that the oldest go, those that were read first.
@@ -1853,14 +1853,7 @@ export interface paths {
         get: operations["getOrganization"];
         put?: never;
         post?: never;
-        /**
-         * Immediately hard-purge a shared organization
-         * @description Permanently deletes the organization and all of its workspaces, boards, wikis, Trash,
-         *     and WebDAV files immediately, bypassing Trash, decrementing blob refcounts, deleting
-         *     unreferenced storage objects, and recording a PII-free entry in `privacy_destruction_log`.
-         *     Refused with 409 and reason `system_organization` for the server's system organization.
-         */
-        delete: operations["deleteOrganization"];
+        delete?: never;
         options?: never;
         head?: never;
         /**
@@ -2376,8 +2369,8 @@ export interface paths {
          *     on, what is the organization's (the routes under `/w/{workspaceId}` and
          *     `/org/{orgId}`, and `setUserAdmin` where the organization is the instance's own, the
          *     oldest) answers 401 with the reason `sso_required` to every session that was not
-         *     made through this provider, `getMyMemberships` leaves its boards out for one, and
-         *     the websocket follows none of its workspaces for one. The sessions stay, and open
+         *     made through this provider, and the websocket follows none of its workspaces for
+         *     one. The sessions stay, and open
          *     what is of other organizations. It is switched on by a
          *     session that was itself made through this provider, switched on, as it is stored
          *     (`canRequireSso`), by a request that does not change its issuer, client, secret or
@@ -2669,8 +2662,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A webhook endpoint */
-        get: operations["getWebhook"];
+        get?: never;
         put?: never;
         post?: never;
         /**
@@ -4014,34 +4006,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/users/me/memberships": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The boards the user is a member of
-         * @description The user's memberships, with the roles of each, of the boards of the workspaces the
-         *     user is a member of, in every organization the session opens: one that takes only
-         *     sessions made through its provider leaves its boards out of another session's list,
-         *     and the user's own space, once the account has a password, out of the list of a
-         *     session made through a provider.
-         *     A board the user has a role on only through a team of its workspace is listed too
-         *     (`synthetic`, with the team's role in `inheritedRole`); a guest is in no team. A
-         *     wiki the user is on is listed as a board is, under its identifier as `containerId`. By
-         *     the identifier of the board.
-         */
-        get: operations["getMyMemberships"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/users/me/organization-deletions": {
         parameters: {
             query?: never;
@@ -5044,12 +5008,19 @@ export interface paths {
          *     `import_running` or `server_imports_busy`; the upload stays open, to be named again.
          *
          *     Optional `format` selects `"fvoci"` (default, `.fvoci`/`.zip`), `"trello"`
-         *     (`.json`), `"notion"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
+         *     (`.json`), `"notion"`, `"obsidian"` or `"confluence"` (`.zip`), `"ics"` (`.ics`), `"todoist"`,
          *     `"ticktick"` and `"mstodo"` (`.csv`/`.json`), `"jira"`, `"linear"` or `"asana"`
          *     (`.csv`/`.json`), `"github"` (`.json`), or one of notes (`"evernote"`, `"keep"`,
          *     `"bear"`, `"applenotes"`, `"logseq"`, `"roam"`), whose notes become the pages of one
          *     wiki, grouped as `grouping` says; `"dayone"` is 403 here: a Day One export
-         *     goes into a diary of the user's own space by `importDiaryDayOne`. External formats
+         *     goes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault
+         *     is one wiki: a `.md` file is a page, its folder the page of the folder's name, and the
+         *     wiki is called as the folder that holds the whole vault, if one does; a note's front
+         *     matter gives its page a `title`, an `icon`, `aliases`, `tags` and properties, and what
+         *     is no such value is left out with a warning; a link by title (`[[name]]`) to a note of
+         *     the vault is a reference to its page, and an embed (`![[picture.png]]`) the file it
+         *     names; what is under a folder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are
+         *     left out. External formats
          *     commit all boards, wikis, blocks, and bundled local files atomically: any validation,
          *     limit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with
          *     counts, newly created container identifiers, native `membersLeftOut`, and bounded
@@ -5696,12 +5667,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get one database card template of a board
-         * @description Reads a single card template by identifier on `boardId`. Available to board viewers
-         *     and above; returns 404 if the template belongs to another board or does not exist.
-         */
-        get: operations["getBoardCardTemplate"];
+        get?: never;
         put?: never;
         post?: never;
         /**
@@ -7110,10 +7076,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the entries of every catalog of a workspace
+         * List the entries of the catalogs of a workspace
          * @description A page of the entries of every catalog of the workspace together, or of the one
-         *     `catalogId` names, as `listCatalogEntries` lists them: what the map of every place
-         *     and a search of the catalogs read.
+         *     `catalogId` names: what the map of every place and a search of the catalogs read. The
+         *     newest day comes first (an entry without a day after those with one, the newest
+         *     recorded first), narrowed by every filter given: the lowest rating, a tag, a year,
+         *     whether on the map, and words (`q`) each in the title, subtitle, one-line review,
+         *     place name or region. `nextCursor` asks for the next page.
          */
         get: operations["listWorkspaceCatalogEntries"];
         put?: never;
@@ -7154,9 +7123,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Recap every catalog of a workspace
-         * @description The recap of `getCatalogRecap` for the entries of every catalog of the workspace
-         *     together, or of the one `catalogId` names.
+         * Recap the catalogs of a workspace
+         * @description What the catalogs of the workspace hold together, or the one `catalogId` names, for a
+         *     year (`year`) or for all time, counted by the server: how many entries, on the map,
+         *     rated and with a photo; the mean rating and how many have each; the five best rated;
+         *     the countries and regions most are in; and how many fall in each month.
          */
         get: operations["getWorkspaceCatalogRecap"];
         put?: never;
@@ -7229,8 +7200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a catalog */
-        get: operations["getCatalog"];
+        get?: never;
         put?: never;
         post?: never;
         /**
@@ -7257,14 +7227,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List the entries of a catalog
-         * @description A page of the entries of the catalog, the newest day first (an entry without a day
-         *     after those with one, the newest recorded first), narrowed by every filter given: the
-         *     lowest rating, a tag, a year, whether on the map, and words (`q`) each in the title,
-         *     subtitle, one-line review, place name or region. `nextCursor` asks for the next page.
-         */
-        get: operations["listCatalogEntries"];
+        get?: never;
         put?: never;
         /**
          * Record an entry in a catalog
@@ -7289,8 +7252,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read an entry of a catalog */
-        get: operations["getCatalogEntry"];
+        get?: never;
         put?: never;
         post?: never;
         /**
@@ -7341,29 +7303,6 @@ export interface paths {
          *     one is answered as it is. Any member who works in the workspace may.
          */
         delete: operations["deleteCatalogEntryCover"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{workspaceId}/catalogs/{catalogId}/recap": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Recap a catalog
-         * @description What a catalog holds for a year (`year`) or for all time, counted by the server: how
-         *     many entries, on the map, rated and with a photo; the mean rating and how many have
-         *     each; the five best rated; the countries and regions most are in; and how many fall in
-         *     each month.
-         */
-        get: operations["getCatalogRecap"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9810,8 +9749,8 @@ export interface paths {
          *     the default category made first if they have none; and the containers they list
          *     (`containers`): the boards, the wikis, the diaries, the courses and the trips, in
          *     that order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,
-         *     `getDiaries`, `getCourses` and `listTrips` list them (oldest first, the trips the
-         *     newest first). Diaries in the user's own space alone. A session's alone, as the
+         *     `getDiaries` and `getCourses` list them (oldest first), and the trips they read, the
+         *     newest first. Diaries in the user's own space alone. A session's alone, as the
          *     diaries and the trips are: a personal API token is refused (403, reason
          *     `token_forbidden_endpoint`). 404 unless the user is a member of the workspace.
          */
@@ -12237,11 +12176,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Read a team in this workspace
-         * @description A team outside the workspace or a guest is answered 404.
-         */
-        get: operations["getTeam"];
+        get?: never;
         /**
          * Rename a team
          * @description For workspace administrators. The same name rules as creation apply. The team is
@@ -12503,12 +12438,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List trips in a workspace
-         * @description Returns every `ContainerKind::Trip` container the caller can read in the workspace,
-         *     ordered by `createdAt` descending, then by `id`.
-         */
-        get: operations["listTrips"];
+        get?: never;
         put?: never;
         /**
          * Create a trip container
@@ -12609,12 +12539,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List trip expenses
-         * @description Returns multi-currency expenses with split entries ordered by `expenseDate` ascending,
-         *     then `createdAt`, then `id`.
-         */
-        get: operations["listTripExpenses"];
+        get?: never;
         put?: never;
         /** Create a trip expense */
         post: operations["createTripExpense"];
@@ -13071,28 +12996,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{workspaceId}/trips/{tripId}/settlement": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Compute multi-currency settlement summary
-         * @description Aggregates totals by currency, category, and date (accounting for date-active traveler
-         *     headcount changes) in integer minor units with zero rounding drift, and produces a
-         *     minimal directed transfer plan.
-         */
-        get: operations["getTripSettlement"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/w/{workspaceId}/trips/{tripId}/travelers": {
         parameters: {
             query?: never;
@@ -13100,11 +13003,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List trip travelers
-         * @description Returns travelers of the trip ordered by `sortOrder` ascending, then by `id`.
-         */
-        get: operations["listTripTravelers"];
+        get?: never;
         put?: never;
         /** Add a traveler to a trip */
         post: operations["createTripTraveler"];
@@ -13308,39 +13207,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{workspaceId}/wikis/import-obsidian": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Import a vault of notes as a wiki
-         * @description An Obsidian vault, as a `.zip` uploaded for an import, made a wiki of this workspace,
-         *     as `importArchive` imports with `format` `obsidian` and under its limits and its
-         *     answer. A `.md` file is a page, its folder the page of the folder's name (made where
-         *     the vault has no note of it), and the wiki is called as the folder that holds the
-         *     whole vault, if one does. A note's front matter gives the page its `title`, its
-         *     `icon`, its `aliases`, its `tags` and its properties, of the kind its value is (a
-         *     number, `true` or `false`, a day `YYYY-MM-DD`, an `http`, `https` or `mailto`
-         *     address, else a text); what is no such value is left out, with a warning. A link by
-         *     title (`[[name]]`, `[[folder/name|shown]]`) to a note of the vault, by its path, its
-         *     name, its title or another name of it, is a reference to its page; to nothing of it,
-         *     it stays a link by title that waits for its page. An embed of a file of the vault
-         *     (`![[picture.png]]`) is the file, found by its path or its name. What is under a
-         *     folder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are left out. For a
-         *     member who is no guest; a session alone.
-         */
-        post: operations["importObsidianVault"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/export-obsidian.zip": {
         parameters: {
             query?: never;
@@ -13359,7 +13225,7 @@ export interface paths {
          *     `true` or `false` and a day (`YYYY-MM-DD`) as they are and any text quoted. Then its
          *     body in Markdown, but that a page the ZIP holds is linked by title as a vault links
          *     (`[[folder/name|title]]`), and that a link by title of its text (`[[Title]]`) stays
-         *     one. `importObsidianVault` makes the wiki again from it.
+         *     one. `importArchive` with `format` `obsidian` makes the wiki again from it.
          */
         get: operations["exportObsidianVault"];
         put?: never;
@@ -17706,13 +17572,6 @@ export interface components {
             password?: string;
             /** @description The account's handle, typed out: that the person means this account. */
             username: string;
-        };
-        /** @description Request to immediately and permanently erase a shared organization (bypasses Trash). */
-        DeleteOrganizationRequest: {
-            /** @description The organization's current name, typed out to confirm permanent deletion. */
-            name: string;
-            /** @description The administrator's password (empty for passwordless SSO accounts with a fresh sign-in). */
-            password?: string;
         };
         /** @description A top-level soft-deleted WebDAV file or folder in Trash. */
         DeletedDavItem: {
@@ -27349,14 +27208,6 @@ export interface components {
              */
             trashRetentionDays: number | null;
         };
-        /** @description A vault of notes to import: uploaded via TUS v1.0.0 (`purpose=import`), a `.zip`. */
-        VaultImport: {
-            /**
-             * @description The TUS upload identifier of the vault's ZIP, once every byte has been uploaded.
-             *     It is removed by the import, whether the import succeeds or not.
-             */
-            uploadId: string;
-        };
         /**
          * @description Whether a search ranked by vectors too, and why not where it did not: it never
          *     fails for them, and goes on by its words alone.
@@ -30620,40 +30471,6 @@ export interface operations {
             };
         };
     };
-    deleteOrganization: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
-                orgId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeleteOrganizationRequest"];
-            };
-        };
-        responses: {
-            /** @description The organization was permanently erased. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     patchOrganization: {
         parameters: {
             query?: never;
@@ -31882,40 +31699,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssuedWebhookEndpoint"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    getWebhook: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
-                orgId: string;
-                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
-                webhookId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The endpoint. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookEndpoint"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -33992,35 +33775,6 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    getMyMemberships: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The memberships. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContainerMember"][];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -36762,42 +36516,6 @@ export interface operations {
             };
         };
     };
-    getBoardCardTemplate: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-                /** @description The identifier of the board. */
-                boardId: string;
-                /** @description The identifier of the board card template. 404 for one of another board. */
-                templateId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The card template. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BoardCardTemplate"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     deleteBoardCardTemplate: {
         parameters: {
             query?: never;
@@ -39503,40 +39221,6 @@ export interface operations {
             };
         };
     };
-    getCatalog: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of a taste and place catalog of the workspace. */
-                catalogId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The catalog. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Catalog"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     deleteCatalog: {
         parameters: {
             query?: never;
@@ -39607,55 +39291,6 @@ export interface operations {
             };
         };
     };
-    listCatalogEntries: {
-        parameters: {
-            query?: {
-                /** @description The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out. */
-                minRating?: string;
-                /** @description A tag every entry listed has (a leading `#` is dropped). */
-                tag?: string;
-                /** @description The year (`YYYY`) the entries were experienced in. */
-                year?: string;
-                /** @description `true` lists the entries on the map alone, `false` those off it. */
-                hasLocation?: boolean;
-                /** @description Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words). */
-                q?: string;
-                /** @description The `nextCursor` of the previous page. */
-                cursor?: string;
-                /** @description How many entries a page has at most (1-500, default 60). */
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of a taste and place catalog of the workspace. */
-                catalogId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description A page of the catalog's entries. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CatalogEntryPage"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     createCatalogEntry: {
         parameters: {
             query?: never;
@@ -39676,42 +39311,6 @@ export interface operations {
         responses: {
             /** @description The entry recorded. */
             201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CatalogEntry"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    getCatalogEntry: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of a taste and place catalog of the workspace. */
-                catalogId: string;
-                /** @description The identifier of an entry of the catalog of the path. */
-                entryId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The entry. */
-            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -39906,43 +39505,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogEntry"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    getCatalogRecap: {
-        parameters: {
-            query?: {
-                /** @description The year (`YYYY`) the entries were experienced in. */
-                year?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
-                workspaceId: string;
-                /** @description The identifier of a taste and place catalog of the workspace. */
-                catalogId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The recap. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CatalogRecap"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -49080,40 +48642,6 @@ export interface operations {
             };
         };
     };
-    getTeam: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no people to invite, to group, to give another role or to take out. */
-                workspaceId: string;
-                /** @description The identifier of a team within this workspace. */
-                teamId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The team. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Team"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     renameTeam: {
         parameters: {
             query?: never;
@@ -49567,38 +49095,6 @@ export interface operations {
             };
         };
     };
-    listTrips: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Trips in the workspace. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Container"][];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     createTrip: {
         parameters: {
             query?: never;
@@ -49730,40 +49226,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TripSnapshot"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listTripExpenses: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
-                tripId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Trip expenses. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TripExpense"][];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -50782,74 +50244,6 @@ export interface operations {
             };
         };
     };
-    getTripSettlement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
-                tripId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Computed settlement summary. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TripSettlementSummary"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listTripTravelers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
-                tripId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Trip travelers. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TripTraveler"][];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     createTripTraveler: {
         parameters: {
             query?: never;
@@ -51362,42 +50756,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Container"];
-                };
-            };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    importObsidianVault: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
-                workspaceId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultImport"];
-            };
-        };
-        responses: {
-            /** @description Summary of the wiki, pages and files created by the import. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ImportSummary"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

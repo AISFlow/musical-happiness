@@ -888,7 +888,6 @@ async fn teams(case: &mut Case, board: &str) {
     let team = case.remember(&made, "id");
     let at = &[("teamId", team.as_str())];
     case.present("getTeams", &[], &team).await;
-    case.present("getTeam", at, &team).await;
     case.run("renameTeam", at, json!({"name": "Designers"}))
         .await;
     let member_at = &[("teamId", team.as_str()), ("userId", peer.as_str())];

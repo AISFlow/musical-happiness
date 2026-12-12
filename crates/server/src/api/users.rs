@@ -4,9 +4,8 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use fvoci_model::InstanceRole;
 use fvoci_model::{
-    ClientStatePatch, ContainerMember, LinkedIdentity, Me, PersonNameChange, PersonalDataPackage,
-    Problem, ReconsentRequest, UnlinkRequest, User, UserOrganization, UserSettings,
-    UserSettingsPatch,
+    ClientStatePatch, LinkedIdentity, Me, PersonNameChange, PersonalDataPackage, Problem,
+    ReconsentRequest, UnlinkRequest, User, UserOrganization, UserSettings, UserSettingsPatch,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -30,7 +29,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_me, handle_patch_me))
         .routes(routes!(handle_reconsent))
         .routes(routes!(handle_get_my_personal_data))
-        .routes(routes!(handle_get_my_memberships))
         .routes(routes!(handle_get_my_organizations))
         .routes(routes!(handle_get_client_state, handle_patch_client_state))
         .routes(routes!(
@@ -178,32 +176,6 @@ async fn handle_patch_me(
     };
     crate::app::sanitize(&mut user);
     Ok(json_response(&user))
-}
-
-/// The boards the user is a member of
-///
-/// The user's memberships, with the roles of each, of the boards of the workspaces the
-/// user is a member of, in every organization the session opens: one that takes only
-/// sessions made through its provider leaves its boards out of another session's list,
-/// and the user's own space, once the account has a password, out of the list of a
-/// session made through a provider.
-/// A board the user has a role on only through a team of its workspace is listed too
-/// (`synthetic`, with the team's role in `inheritedRole`); a guest is in no team. A
-/// wiki the user is on is listed as a board is, under its identifier as `containerId`. By
-/// the identifier of the board.
-#[utoipa::path(
-    get,
-    path = "/users/me/memberships",
-    operation_id = "getMyMemberships",
-    tag = tag::USERS,
-    responses((status = 200, description = "The memberships.", body = Vec<ContainerMember>)),
-)]
-async fn handle_get_my_memberships(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-) -> ApiResult {
-    let members = app.container_memberships(&session).await?;
-    Ok(json_response(&members))
 }
 
 /// The organizations the user is a member of

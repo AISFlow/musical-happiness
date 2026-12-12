@@ -249,6 +249,30 @@ async fn a_shared_org_admin_finds_their_own_drive_in_the_workspace_trash() {
     ts.teardown().await;
 }
 
+/// A shared organization named `name` that the first user makes, with a file written
+/// through WebDAV in its workspace; its identifier.
+async fn org_with_a_dav_file(ts: &TestServer, name: &str) -> String {
+    let created_org = ts.client.post("/org", &json!({"name": name})).await;
+    created_org.check_created();
+    let org_ws: UserWorkspace = created_org.json();
+    let org_tok = issue_dav_token(
+        &ts.client,
+        json!({"name": "Org DAV", "workspaceId": org_ws.id}),
+    )
+    .await;
+    let put_org = dav_send(
+        &ts.base_url,
+        "PUT",
+        &format!("/dav/w/{}/orgfile.txt", org_ws.id),
+        Some(&org_tok.token),
+        &[("content-type", "text/plain")],
+        b"org-statutory-erasure-blob".to_vec(),
+    )
+    .await;
+    assert_eq!(put_org.status, StatusCode::CREATED, "org PUT");
+    org_ws.org_id
+}
+
 #[tokio::test]
 async fn statutory_pipa_immediate_erasure_bypasses_trash_for_account_and_org() {
     let ts = Setup::native()
@@ -291,50 +315,42 @@ async fn statutory_pipa_immediate_erasure_bypasses_trash_for_account_and_org() {
         "immediate account erasure deletes 0-ref blob post-commit"
     );
 
-    // 2. Immediate shared organization deletion (`DELETE /org/{orgId}`) hard-purges DAV blobs.
-    let created_org = ts
-        .client
-        .post("/org", &json!({"name": "Disposable Lab"}))
-        .await;
-    created_org.check_created();
-    let org_ws: UserWorkspace = created_org.json();
-    let org_id = org_ws.org_id.clone();
-    let org_tok = issue_dav_token(
-        &ts.client,
-        json!({"name": "Org DAV", "workspaceId": org_ws.id}),
-    )
-    .await;
-    let put_org = dav_send(
-        &ts.base_url,
-        "PUT",
-        &format!("/dav/w/{}/orgfile.txt", org_ws.id),
-        Some(&org_tok.token),
-        &[("content-type", "text/plain")],
-        b"org-statutory-erasure-blob".to_vec(),
-    )
-    .await;
-    assert_eq!(put_org.status, StatusCode::CREATED, "org PUT");
+    // 2. A shared organization whose deletion was asked, removed by an operator at once
+    // (`operatorPurgeOrganization`), hard-purges DAV blobs.
+    let org_id = org_with_a_dav_file(&ts, "Disposable Lab").await;
     assert_eq!(
         stored_blob_count(&ts),
         1,
         "org blob exists before org erase"
     );
 
-    let del_org = ts
-        .client
-        .delete_json(
-            &format!("/org/{org_id}"),
-            &json!({"name": "Disposable Lab", "password": PASSWORD}),
+    let operator = confirm_password(&ts, &ts.client).await;
+    operator
+        .post(
+            &format!("/org/{org_id}/deletion"),
+            &json!({"organizationName": "Disposable Lab"}),
         )
-        .await;
-    del_org.check_no_content();
+        .await
+        .check_ok();
+    operator
+        .post(
+            &format!("/operator/organizations/{org_id}/purge"),
+            &json!({"reason": "statutory erasure"}),
+        )
+        .await
+        .check_no_content();
+    // Its objects are doomed with it, and go at the housekeeping's next run.
+    ts.app
+        .housekeeping()
+        .remove_doomed_objects(fvoci_server::auth::now_millis())
+        .await
+        .expect("the objects go");
     assert_eq!(
         stored_blob_count(&ts),
         0,
-        "immediate org erasure removes 0-ref blob post-commit"
+        "the purged organization's blob is removed"
     );
 
-    let operator = confirm_password(&ts, &ts.client).await;
     let ledger = operator
         .get("/operator/registers/destructions")
         .await
@@ -346,7 +362,7 @@ async fn statutory_pipa_immediate_erasure_bypasses_trash_for_account_and_org() {
         .filter_map(|e| e["kind"].as_str())
         .collect();
     assert!(
-        kinds.contains(&"account_erased_self") && kinds.contains(&"organization_erased"),
+        kinds.contains(&"account_erased_self") && kinds.contains(&"org_purged_operator"),
         "both statutory erasures recorded in destruction ledger: {kinds:?}"
     );
     ts.teardown().await;

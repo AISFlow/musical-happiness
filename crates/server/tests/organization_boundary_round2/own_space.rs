@@ -504,7 +504,6 @@ async fn compare_own_lists(client: &Client, space: &Space, own_org: &str) -> Vec
     let mut violations = Vec::new();
     let paths = [
         "/users/me/workspaces".to_owned(),
-        "/users/me/memberships".to_owned(),
         format!("/org/{own_org}"),
         format!("/org/{own_org}/workspaces"),
         format!("/org/{own_org}/members"),
@@ -1661,8 +1660,8 @@ async fn having_confirmed_the_password(ts: &TestServer, session: &Client) -> Cli
 /// The positive control of the closed space: a session that gave the account's
 /// password reaches all that was closed to it for want of that. No workspace of its
 /// list is closed so, the routes of the space answer it and none of them refuses the
-/// session, the lists across workspaces and what deleting the account comes to count
-/// the space, and its connection is told of a change there.
+/// session, what deleting the account comes to counts the space, and its connection is
+/// told of a change there.
 async fn check_a_confirmed_session_reaches_it(space: &Space, session: &Client) {
     let listed: Vec<UserWorkspace> = session.get("/users/me/workspaces").await.ok_json();
     assert!(
@@ -1670,12 +1669,6 @@ async fn check_a_confirmed_session_reaches_it(space: &Space, session: &Client) {
         "nothing is closed to it for want of the password: {listed:?}"
     );
     check_reached_by(space, session).await;
-    let memberships = session.get("/users/me/memberships").await;
-    assert!(
-        memberships.text().contains(&space.board.id),
-        "it lists the boards of the space: {}",
-        memberships.text()
-    );
     let deletion: Value = session.get("/users/me/deletion").await.ok_json();
     assert_ne!(
         deletion["organizations"][0]["boards"],
@@ -1759,20 +1752,18 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
     }
     violations.extend(compare_resource_routes(&by_provider, root, &space.items()).await);
     violations.extend(compare_what_is_found(&by_provider, &space, root).await);
-    for path in ["/users/me/memberships", "/users/me/deletion"] {
-        let found = by_provider.get(path).await;
-        found.check_ok();
-        if [
-            &space.board.id,
-            &space.managed.id,
-            &space.page.container_id,
-            &space.course.id,
-        ]
-        .iter()
-        .any(|board| found.text().contains(*board))
-        {
-            violations.push(format!("GET {path}: {}", found.text()));
-        }
+    let found = by_provider.get("/users/me/deletion").await;
+    found.check_ok();
+    if [
+        &space.board.id,
+        &space.managed.id,
+        &space.page.container_id,
+        &space.course.id,
+    ]
+    .iter()
+    .any(|board| found.text().contains(*board))
+    {
+        violations.push(format!("GET /users/me/deletion: {}", found.text()));
     }
     let deletion: Value = by_provider.get("/users/me/deletion").await.ok_json();
     assert_eq!(
@@ -1789,12 +1780,6 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
     let link = format!("/shared/{}?readToken={token}", space.board.id);
     ts.anonymous().get(&link).await.check_ok();
     check_the_owner_reaches_it(&space).await;
-    let memberships = space.owner.get("/users/me/memberships").await;
-    assert!(
-        memberships.text().contains(&space.board.id),
-        "the password's session lists the boards of the space: {}",
-        memberships.text()
-    );
 
     // The session that was refused all of that gives the password, and reaches it.
     let confirmed = having_confirmed_the_password(&ts, &by_provider).await;

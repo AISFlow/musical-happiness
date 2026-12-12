@@ -126,7 +126,6 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("DavNodeKind", Members::AsWritten),
     ("DeletedDavItem", Members::All),
     ("EmptyTrashResult", Members::All),
-    ("DeleteOrganizationRequest", Members::Only(&["name"])),
     ("SignupValve", Members::AsWritten),
     ("SignupValveState", Members::AllBut(&["updatedAt"])),
     (

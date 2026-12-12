@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{
-    AccountToday, Body, Container, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
-    TripSectionKind, TripSettlementSummary, TripSnapshot, UserWorkspace, WorkspaceToday,
+    AccountToday, Body, Container, ContainerKind, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
+    TripSectionKind, TripSnapshot, UserWorkspace, WorkspaceEntry, WorkspaceToday,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -82,16 +82,29 @@ fn sorted_ids(trips: &[Container]) -> Vec<&str> {
 
 /// A guest lists the trips it was added to, open or private, and no other open trip of the
 /// workspace: none crosses the wire to it, as no other open board, wiki or course does.
+/// The trips `client` lists in the test workspace, as its entry has them, and the
+/// entry's answer whole.
+async fn trips_listed(client: &Client) -> (Vec<Container>, String) {
+    let answer = client.get(&format!("{TEST_WS}/entry")).await;
+    let body = answer.text();
+    let entry: WorkspaceEntry = answer.ok_json();
+    let trips = entry
+        .containers
+        .into_iter()
+        .filter(|container| container.kind == ContainerKind::Trip)
+        .collect();
+    (trips, body)
+}
+
 /// Whoever works in the workspace lists the open trips it has not joined.
 #[tokio::test]
 async fn a_guest_lists_only_the_trips_it_was_added_to() {
     let th = Setup::native().start().await.init_basic().await;
-    let list = format!("{TEST_WS}/trips");
     let unjoined = create_trip(&th.client, TEST_WS, "Unjoined Coast", "open").await;
     let open = create_trip(&th.client, TEST_WS, "Invited Harbor", "open").await;
     let private = create_trip(&th.client, TEST_WS, "Invited Inland", "private").await;
 
-    let as_member: Vec<Container> = th.client2.get(&list).await.ok_json();
+    let (as_member, _) = trips_listed(&th.client2).await;
     let mut want = vec![unjoined.id.as_str(), open.id.as_str()];
     want.sort_unstable();
     assert_eq!(
@@ -104,8 +117,7 @@ async fn a_guest_lists_only_the_trips_it_was_added_to() {
     for invited in [&open, &private] {
         crate::references::let_read(&th.client, &invited.id, &guest).await;
     }
-    let answer = th.client2.get(&list).await;
-    let as_guest: Vec<Container> = answer.ok_json();
+    let (as_guest, body) = trips_listed(&th.client2).await;
     let mut want = vec![open.id.as_str(), private.id.as_str()];
     want.sort_unstable();
     assert_eq!(
@@ -113,7 +125,6 @@ async fn a_guest_lists_only_the_trips_it_was_added_to() {
         want,
         "a guest lists the trips it is on"
     );
-    let body = answer.text();
     assert!(
         !body.contains(&unjoined.id) && !body.contains("Unjoined Coast"),
         "nothing of the open trip the guest is not on is sent to it: {body}"
@@ -336,8 +347,8 @@ async fn trip_settlement_budget_duplicate_and_trash_restore() {
             .await
             .check_created();
     }
-    let settlement: TripSettlementSummary =
-        ts.client.get(&format!("{base}/settlement")).await.ok_json();
+    let settled: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let settlement = settled.settlement;
     assert_eq!(settlement.total_home_minor, 180_000, "140k + 10k + 30k");
     let owed: i64 = settlement
         .traveler_balances

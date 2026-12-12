@@ -1,11 +1,10 @@
 //! Parity cases for Wave 27A: Trash purge/empty + WebDAV trash, PIPA Art. 35 portable
-//! export, disposable org hard-purge (`deleteOrganization`), signup valve/waitlist, and
-//! zero-script native feedback.
+//! export, signup valve/waitlist, and zero-script native feedback.
 
 use fvoci_model::dav::DavWriteGuard;
 use serde_json::json;
 
-use super::{Case, PASSWORD, TestServer, service};
+use super::{Case, TestServer, service};
 use crate::common::UNKNOWN_ID;
 
 /// Exercises container + WebDAV Trash purge/empty/restore before `actions::exercise`
@@ -76,28 +75,10 @@ pub(super) async fn exercise_trash(case: &mut Case, server: &TestServer) {
         .await;
 }
 
-/// Exercises `deleteOrganization`, `exportMyPersonalData`, `submitFeedback`,
-/// `joinWaitlist`, and the 6 operator signup-valve/waitlist/feedback operations while
-/// step-up confirmation is active and `PASSWORD` is still current.
+/// Exercises `exportMyPersonalData`, `submitFeedback`, `joinWaitlist`, and the 6
+/// operator signup-valve/waitlist/feedback operations while step-up confirmation is
+/// active and the password is still current.
 pub(super) async fn exercise_valve_and_export(case: &mut Case, server: &TestServer) {
-    let disposable_name = format!("{} disposable", case.label);
-    let created = case
-        .client
-        .post("/org", &json!({"name": disposable_name}))
-        .await;
-    created.check_created();
-    let disposable_org_id = created.value()["orgId"]
-        .as_str()
-        .expect("disposable org id")
-        .to_owned();
-    case.identifiers.push(disposable_org_id.clone());
-    case.run(
-        "deleteOrganization",
-        &[("orgId", &disposable_org_id)],
-        json!({"name": disposable_name, "password": PASSWORD}),
-    )
-    .await;
-
     case.run("exportMyPersonalData", &[], json!({})).await;
 
     let fb = case
