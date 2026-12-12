@@ -15,10 +15,10 @@
 //! then `id`), as `getTrip` lists them.
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, NotePlace, PAGE_ORDER_FIELD, TRIP_DAY_DATE_FIELD,
+    Block, BlockType, ContainerKind, NotePlace, PAGE_ORDER_FIELD, TRIP_DAY_DATE_FIELD,
     TRIP_SECTION_FIELD, TripDaySummary, TripNote, TripSectionKind, extract_trip_note_places,
 };
-use fvoci_store::personal_export::TripRecords;
+use fvoci_store::personal_export::{ExportedContainer, TripRecords};
 use serde::Serialize;
 
 use super::Space;
@@ -37,6 +37,8 @@ pub(super) struct TripCount {
     pub(super) places: u64,
     pub(super) travelers: u64,
     pub(super) expenses: u64,
+    /// Whether its `trip.json` was written.
+    pub(super) json: bool,
 }
 
 /// The trip at the head of its `trip.json`.
@@ -126,7 +128,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&Container, Frame),
+        (container, frame): (&ExportedContainer, Frame),
         dir: &str,
     ) -> Result<Option<Written<TripCount>>, AppError> {
         let records = if frame == Frame::Shown && container.created_by == space.run.user_id() {
@@ -177,7 +179,7 @@ impl App {
 async fn write_trip_json(
     writer: &mut ArchiveWriter,
     path: &str,
-    container: &Container,
+    container: &ExportedContainer,
     records: &TripRecords,
     lines: &[NoteLine],
 ) -> Result<TripCount, AppError> {
@@ -209,5 +211,6 @@ async fn write_trip_json(
     }
     writer.write(b"]}\n").await?;
     count.travelers = u64::try_from(records.travelers.len()).map_err(AppError::internal)?;
+    count.json = true;
     Ok(count)
 }

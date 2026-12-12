@@ -11,9 +11,10 @@
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, CourseSchedule, PAGE_ORDER_FIELD,
-    UNIT_AMOUNT_FIELD, UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, UnitNode, sort_units,
+    Block, BlockType, ContainerKind, CourseSchedule, PAGE_ORDER_FIELD, UNIT_AMOUNT_FIELD,
+    UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, UnitNode, sort_units,
 };
+use fvoci_store::personal_export::ExportedContainer;
 use serde::Serialize;
 
 use super::Space;
@@ -95,7 +96,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&Container, Frame),
+        (container, frame): (&ExportedContainer, Frame),
         dir: &str,
     ) -> Result<Written<CourseCount>, AppError> {
         let schedule = if frame == Frame::Shown && container.created_by == space.run.user_id() {

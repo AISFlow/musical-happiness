@@ -4331,28 +4331,36 @@ export interface paths {
          * @description Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
          *     bounded memory, of the caller's own records and of no one else's
          *     (`profile/personal-data.json`; of each live container that holds something the
-         *     caller made or wrote, whether or not they may still read it: the cards they wrote
-         *     (boards JSON), the wiki pages, journal entries, course units and trip notes they
-         *     wrote (Markdown), the outline of what they wrote of a course (JSON, with its schedule
-         *     if they made it), `trip.json` of a trip they made, and the comments and inline
-         *     comment messages they wrote (JSON); with the container's frame (its title, a board's
-         *     card properties, a course's schedule, a trip's records) while they may read it, and
-         *     in a folder named by its identifier, without its frame, once they may not; their own
-         *     time, study and course records JSON, with their attendance, exam scores and unit
-         *     notes; and owner-only personal Diary Markdown entries), of every workspace the
+         *     caller made or wrote: the cards they wrote (boards JSON), the wiki pages, journal
+         *     entries, course units and trip notes they wrote (Markdown), the outline of what they
+         *     wrote of a course (JSON), and the comments and inline comment messages they wrote
+         *     (JSON). Whether they may read the container now decides what of it goes: while they
+         *     may, its frame goes with their records (its title, a board's card properties, and
+         *     of a course or trip they made its schedule or `trip.json`, with its settings,
+         *     travelers and expenses); once they may not, only the blocks they wrote and were the
+         *     last to write go, as stored, in a folder named by the container's identifier and
+         *     without its frame, and `manifest.json` counts the others under `leftOut` without
+         *     naming them. Their own time, study and course records JSON, with their attendance,
+         *     exam scores and unit notes, name a course, meeting or exam only where they may read
+         *     the course; and owner-only personal Diary Markdown entries), of every workspace the
          *     session lets the caller in, or with `workspaceId` of that one alone: the parts, one
          *     a workspace, hold together what the whole archive holds. What another member wrote
          *     is in no archive but theirs. `manifest.json` lists under `partial` the folders of
-         *     containers that went to the trash while they were written, which hold what was read
-         *     of them. Requires recent password confirmation (`confirmPassword`) or a fresh SSO
-         *     sign-in for passwordless accounts, and is rate-limited per user, the whole archive
-         *     and its parts each by an hourly allowance of its own (429 with reason
-         *     `personal_export_rate_limited`). A run that fails is not counted, but for one given
-         *     up at its time. Whether the session still lets the caller in, and whether each
-         *     container is still live, are asked again before each read: a session that ends, or
-         *     that a workspace's organization no longer takes, stops the run (401). An archive
-         *     that takes longer to write than an export may take is given up (503 with reason
-         *     `personal_export_too_long`): its parts are to be asked for one at a time.
+         *     containers that went to the trash while they were written, and of the study data
+         *     of an organization the session stopped opening, which hold what was read of them.
+         *     Requires recent password confirmation (`confirmPassword`) or a fresh SSO sign-in
+         *     for passwordless accounts (403 with reason `sign_in_again` past it), and is
+         *     rate-limited per user, the whole archive and its parts each by an hourly allowance
+         *     of its own (429 with reason `personal_export_rate_limited`). A run that fails is not
+         *     counted, but for one given up at its time or its size. Whether the session still
+         *     lets the caller in, whether each container is still live and whether they may read
+         *     it are asked again before each read: a session that ends, or that a workspace's
+         *     organization no longer takes, stops the run (401). An archive that takes longer to
+         *     write than an export may take is given up (503 with reason
+         *     `personal_export_too_long`): its parts are to be asked for one at a time. So is one
+         *     that would hold more than one download may send (503 with reason
+         *     `personal_export_too_large`, whose detail names the size); a part that would alone
+         *     is too large to download at once. The archive is in ZIP64.
          */
         get: operations["exportMyPersonalData"];
         put?: never;
@@ -34504,7 +34512,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time. */
+            /** @description The archive took longer to write than an export may take (`personal_export_too_long`), or would hold more than one download may send (`personal_export_too_large`, its detail naming the size); nothing was sent. The whole archive's parts are to be asked for one at a time; a part too large alone cannot be downloaded at once. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -422,6 +422,8 @@ reasons! {
     PersonalExportRateLimited => "personal_export_rate_limited", "Too many personal data exports";
     /// The member's own download took longer to write than an export may take.
     PersonalExportTooLong => "personal_export_too_long", "The personal data export took too long";
+    /// The member's own download would hold more than one download may send.
+    PersonalExportTooLarge => "personal_export_too_large", "The personal data export is too large";
     /// The session has not shown its password or a passkey recently enough for what it
     /// asks.
     StepUpRequired => "step_up_required", "Step-up required";

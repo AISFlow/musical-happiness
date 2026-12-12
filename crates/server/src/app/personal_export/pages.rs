@@ -2,14 +2,20 @@
 //! for their own download, so that what it holds of them at once is one page however
 //! many there are and whatever they weigh; and the run of the download they are read
 //! for, which is given up past its time and looks before every read whether the session
-//! it was asked in still lets the member in and whether the container is still live.
+//! it was asked in still lets the member in, whether the container is still live and
+//! whether they still read it ([`Run::holds`]). Of a container they no longer read,
+//! only the blocks they wrote last as well are given, as they stored them: every byte
+//! of those they saw at their own last write. The others are counted, and left out.
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{Block, BlockType, Session};
 use fvoci_store::personal_export::{BlockPage, OwnBlocks};
 
 use super::Space;
+use super::frame::Frame;
 use crate::app::App;
 use crate::app::sso::Asker;
 use crate::auth::now_millis;
@@ -39,6 +45,9 @@ pub(super) const EXPORT_RUN_TIME: Duration = Duration::from_mins(10);
 pub(super) struct Run<'a> {
     session: &'a Session,
     deadline: Instant,
+    /// How many blocks the member wrote that the run left out, as another wrote them
+    /// last in a container the member no longer reads.
+    left_out: AtomicU64,
 }
 
 impl<'a> Run<'a> {
@@ -48,7 +57,14 @@ impl<'a> Run<'a> {
         Self {
             session,
             deadline: Instant::now() + app.personal_exports().run_time(),
+            left_out: AtomicU64::new(0),
         }
+    }
+
+    /// How many blocks the member wrote that the run left out because another wrote
+    /// them last, in containers the member no longer reads: counted, never named.
+    pub(super) fn left_out(&self) -> u64 {
+        self.left_out.load(Ordering::Relaxed)
     }
 
     /// Whom the download is for.
@@ -121,30 +137,50 @@ impl<'a> Run<'a> {
         Ok(entered.is_some())
     }
 
-    /// Whether the container `container_id` is still live in the workspace
-    /// `workspace_id`, through `app` (its organization), and the session still lets the
-    /// member in there ([`Run::lets_in`]): asked before each read of it, so that a
-    /// container that goes to the trash while the run writes is read no further. Who may
-    /// read the container is not asked: what the member wrote in it is theirs, also
-    /// where they no longer read it. The containers were listed when the run began.
+    /// What the member holds now of the container `container_id` of the workspace
+    /// `workspace_id`, through `app` (its organization): none once the session no
+    /// longer lets them in there ([`Run::lets_in`]) or the container is no longer live,
+    /// and otherwise its frame, shown while they read it ([`App::frame_for`]). Asked
+    /// before each read of it, so that a container that goes to the trash while the run
+    /// writes is read no further, and one they are shut out of is read from then on as
+    /// one they no longer read. The containers were listed when the run began.
     ///
     /// # Errors
     ///
     /// The errors of [`Run::lets_in`], and the store's error.
-    pub(super) async fn still_holds(
+    pub(super) async fn holds(
         &self,
         app: &App,
         workspace_id: &str,
         container_id: &str,
-    ) -> Result<bool, AppError> {
-        if !self.lets_in(app, workspace_id).await? {
-            return Ok(false);
+    ) -> Result<Option<Frame>, AppError> {
+        if !self.lets_in(app, workspace_id).await?
+            || !app
+                .store()
+                .container_is_live(container_id, workspace_id)
+                .await?
+        {
+            return Ok(None);
         }
-        Ok(app
-            .store()
-            .container_is_live(container_id, workspace_id)
-            .await?)
+        Ok(Some(app.frame_for(self.user_id(), container_id).await?))
     }
+}
+
+/// The page `again`, read once what was typed in the blocks of the page `first` was
+/// stored, kept to the blocks of `first`, as the store holds them now. A body that
+/// shrank, or a block made between the reads, lets `again` hold a block past those
+/// of `first`, whose typing was not stored: it is left to the next page, which stores
+/// it first.
+fn within(first: &BlockPage, mut again: BlockPage) -> BlockPage {
+    let stored: HashSet<&str> = first.blocks.iter().map(|block| block.id.as_str()).collect();
+    let read = again.blocks.len();
+    again
+        .blocks
+        .retain(|block| stored.contains(block.id.as_str()));
+    if again.blocks.len() < read {
+        again.more = true;
+    }
+    again
 }
 
 /// The error of a run past its time.
@@ -213,16 +249,19 @@ enum Reading {
     On,
     /// The last was read.
     Read,
-    /// The container stopped being held before the last ([`Run::still_holds`]).
+    /// The container stopped being held before the last ([`Run::holds`]).
     Stopped,
 }
 
 /// The live blocks of `kind` of one container that the member wrote, in the order they
 /// were made (`created_at`, then `id`), a page at a time: at most
 /// [`BLOCK_EXPORT_PAGE_SIZE`] (as many as [`next_look`] says to look at), and past the
-/// first only as many as weigh [`BLOCK_EXPORT_PAGE_BYTES`] together. What their writers
-/// typed and the store does not hold yet is stored before a page is given, a page at a
-/// time. The pages end where the container stops being held ([`Run::still_holds`]).
+/// first only as many as weigh [`BLOCK_EXPORT_PAGE_BYTES`] together. While the member
+/// reads the container, what their writers typed and the store does not hold yet is
+/// stored before a page is given, a page at a time; once they no longer read it, only
+/// the blocks they wrote last too are given, as stored, and the others are counted in
+/// the run ([`Run::left_out`]). The pages end where the container stops being held
+/// ([`Run::holds`]).
 #[derive(Debug)]
 pub(super) struct BlockPages<'a> {
     space: Space<'a>,
@@ -233,6 +272,9 @@ pub(super) struct BlockPages<'a> {
     /// How many blocks the next page looks at.
     look: i64,
     reading: Reading,
+    /// The container's frame as the member held it at the last read: once withheld,
+    /// withheld for the pages after.
+    frame: Frame,
 }
 
 impl<'a> BlockPages<'a> {
@@ -246,6 +288,7 @@ impl<'a> BlockPages<'a> {
             after: None,
             look: FIRST_LOOK,
             reading: Reading::On,
+            frame: Frame::Shown,
         }
     }
 
@@ -269,7 +312,7 @@ impl<'a> BlockPages<'a> {
     ///
     /// # Errors
     ///
-    /// The errors of [`Run::still_holds`], of storing what was typed, and the store's.
+    /// The errors of [`Run::holds`], of storing what was typed, and the store's.
     pub(super) async fn next(&mut self, app: &App) -> Result<Option<Vec<Block>>, AppError> {
         if self.reading != Reading::On {
             return Ok(None);
@@ -279,16 +322,20 @@ impl<'a> BlockPages<'a> {
             .before_read(self.container_id, self.kind)
             .await;
         let run = self.space.run;
-        if !run
-            .still_holds(app, self.space.reader.workspace_id, self.container_id)
+        let Some(now) = run
+            .holds(app, self.space.reader.workspace_id, self.container_id)
             .await?
-        {
+        else {
             self.reading = Reading::Stopped;
             return Ok(None);
-        }
+        };
+        self.frame = self.frame.narrowed(now);
         let mut page = self.read(app).await?;
-        if BlockType::WITH_ROOM.contains(&self.kind) && store_typed(app, &page.blocks).await? {
-            page = self.read(app).await?;
+        if self.frame == Frame::Shown
+            && BlockType::WITH_ROOM.contains(&self.kind)
+            && store_typed(app, &page.blocks).await?
+        {
+            page = self.read_again(app, &page).await?;
         }
         if !page.more {
             self.reading = Reading::Read;
@@ -298,7 +345,20 @@ impl<'a> BlockPages<'a> {
             return Ok(None);
         };
         self.after = Some((last.created_at, last.id.clone()));
-        Ok(Some(page.blocks))
+        let mut blocks = page.blocks;
+        if self.frame == Frame::Withheld {
+            let read = blocks.len();
+            blocks.retain(|block| block.modified_by == run.user_id());
+            let left = u64::try_from(read - blocks.len()).map_err(AppError::internal)?;
+            run.left_out.fetch_add(left, Ordering::Relaxed);
+        }
+        Ok(Some(blocks))
+    }
+
+    /// The page `first` again, once what was typed in its blocks is stored
+    /// ([`within`]).
+    async fn read_again(&self, app: &App, first: &BlockPage) -> Result<BlockPage, AppError> {
+        Ok(within(first, self.read(app).await?))
     }
 
     /// The page after the one before, as the store holds it now.
@@ -325,7 +385,7 @@ async fn store_typed(app: &App, blocks: &[Block]) -> Result<bool, AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BLOCK_EXPORT_PAGE_SIZE, FIRST_LOOK, Weighed, next_look};
+    use super::{BLOCK_EXPORT_PAGE_SIZE, Block, BlockPage, FIRST_LOOK, Weighed, next_look, within};
 
     /// How many bodies the pages weigh to read `blocks` blocks of which a page keeps
     /// `fit` at most for their weight.
@@ -367,6 +427,39 @@ mod tests {
             weighed(200, 1)
         );
         assert!(weighed(1_000, 3) <= FIRST_LOOK + 3 * 1_000);
+    }
+
+    /// A block of the identifier `id`, with the body text `text`.
+    fn block(id: &str, text: &str) -> Block {
+        Block {
+            id: id.to_owned(),
+            title: text.to_owned(),
+            ..Block::default()
+        }
+    }
+
+    #[test]
+    fn a_page_read_again_keeps_to_the_blocks_whose_typing_was_stored() {
+        let first = BlockPage {
+            blocks: vec![block("a", "before")],
+            more: false,
+            cut: true,
+        };
+        let again = BlockPage {
+            blocks: vec![block("a", "stored"), block("b", "never stored")],
+            more: false,
+            cut: false,
+        };
+        let page = within(&first, again);
+        assert_eq!(page.blocks, vec![block("a", "stored")], "as stored now");
+        assert!(page.more, "the block past it is read on the next page");
+
+        let again = BlockPage {
+            blocks: vec![block("a", "stored")],
+            more: false,
+            cut: false,
+        };
+        assert!(!within(&first, again).more, "nothing past it");
     }
 
     #[test]

@@ -10,21 +10,26 @@
 //! wrote of a course, `trip.json` of a trip they made, and the comments they wrote; the
 //! caller's own time, study and course records JSON; and the caller's own personal
 //! `Diary` entries Markdown (never included in org-admin or operator exports). What
-//! another member wrote is in no archive but theirs. What frames the caller's own
-//! records of a container (its title, a board's card properties, a course's schedule, a
-//! trip's records) goes with them while they may read it, and of one they no longer
-//! read their records go alone, under its identifier ([`frame`]); a meeting's or an
-//! exam's title names their own course records.
+//! another member wrote is in no archive but theirs. Whether they may read a container
+//! now decides what of it goes: while they may, what frames their records of it (its
+//! title, a board's card properties, a course's schedule, a trip's records) goes with
+//! them; once they may not, only the blocks they wrote and were the last to write go,
+//! as stored, under its identifier, and the others are counted in the manifest
+//! ([`frame`], [`pages::Run::holds`]). A course's, meeting's or exam's title names
+//! their own course records only where they may read the course.
 //!
 //! What it holds at once of a container's blocks is one page ([`pages::BlockPages`],
 //! bounded by number and by the weight of their bodies as JSON text); and whole, as
 //! every read of them does: a trip's settings, travelers and expenses (as `getTrip`
 //! reads them), the lines of its notes without their bodies, a course's outline, and the
 //! names given in one folder. Before every read it looks again whether the session it
-//! was asked in still lets the caller in and whether the container is still live, and
-//! the run is given up past its time ([`pages::Run`]), so that the export slots it holds
-//! come back.
+//! was asked in still lets the caller in, whether the container is still live and
+//! whether they may read it, and the run is given up past its time ([`pages::Run`]) or
+//! past what its entries may hold ([`budget`]), so that the export slots it holds come
+//! back.
 
+mod boards;
+mod budget;
 mod comments;
 mod courses;
 mod frame;
@@ -40,21 +45,21 @@ mod trips;
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    Block, BlockType, Card, Container, ContainerKind, ContainerKinds, ENTRY_DATE_FIELD, OrgKind,
-    Session, UserWorkspace,
+    Block, BlockType, ContainerKind, ContainerKinds, ENTRY_DATE_FIELD, OrgKind, Session,
+    UserWorkspace,
 };
-use serde_json::json;
+use fvoci_store::personal_export::{ExportedContainer, OWN_CONTAINER_PAGE_MAX};
 
 use self::comments::CommentCount;
 use self::frame::{Folders, Frame};
-use self::json::{to_json, to_pretty_json, write_item};
+use self::json::to_pretty_json;
 use self::manifest::{ExportCounts, Whole};
 use self::markdown::MarkdownFile;
-use self::pages::{BlockPages, Run, Written};
+use self::pages::{Run, Written};
 pub(super) use self::support::PersonalExportLimiter;
 use self::support::{ExportKind, UniqueNames};
 use super::body_markdown::MarkdownReader;
-use super::export::{ArchiveWriter, ExportedArchive};
+use super::export::{ArchiveWriter, Budget, ExportedArchive};
 use super::oidc_pending::require_fresh_sign_in;
 use super::operator_compliance::OPERATOR_STEP_UP_WINDOW_MILLIS;
 use super::sso::Asker;
@@ -153,7 +158,10 @@ impl App {
         // A run given up at its time held one of the server's export slots all that
         // time: it stays counted, or one member could hold a slot without end.
         if let Err(error) = &written
-            && error.reason() != Some(Reason::PersonalExportTooLong)
+            && !matches!(
+                error.reason(),
+                Some(Reason::PersonalExportTooLong | Reason::PersonalExportTooLarge)
+            )
         {
             self.personal_exports().give_back(&session.user_id, taken);
         }
@@ -173,6 +181,14 @@ impl App {
     ) -> Result<(ExportedArchive, Slot), AppError> {
         let mut writer = ArchiveWriter::new();
         writer.hold_slot(slot);
+        writer.bound(Budget {
+            bytes: self.personal_exports().archive_bytes(),
+            overrun: if part.is_some() {
+                budget::part_too_large
+            } else {
+                budget::too_large
+            },
+        });
         #[cfg(feature = "test-util")]
         writer.pause(self.personal_exports().take_archive_pause());
         let directory = self.exports_dir();
@@ -220,20 +236,31 @@ impl App {
 
         let mut counts = ExportCounts::default();
         let mut ws_names = UniqueNames::default();
-        // Each organization's study data once, asked through the first of its
-        // workspaces the session lets the caller in.
-        let mut orgs = BTreeMap::new();
+        // Each organization's study data once, while the session still lets the caller
+        // into one of its workspaces of the archive.
+        let mut orgs: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for ws in &workspaces {
-            orgs.entry(ws.org_id.as_str()).or_insert(ws.id.as_str());
+            orgs.entry(ws.org_id.as_str())
+                .or_default()
+                .push(ws.id.as_str());
             self.export_workspace_for_user(writer, run, ws, &mut ws_names, &mut counts)
                 .await?;
         }
-        for (org_id, workspace_id) in orgs {
-            let org_app = self.in_organization(org_id)?;
-            self.export_org_study_data(writer, &org_app, (org_id, workspace_id), run, &mut counts)
-                .await?;
+        for (org_id, workspace_ids) in orgs {
+            let org_app = self
+                .in_organization(org_id)?
+                .reaching(ContainerKinds::EVERY);
+            self.export_org_study_data(
+                writer,
+                &org_app,
+                (org_id, workspace_ids.as_slice()),
+                run,
+                &mut counts,
+            )
+            .await?;
         }
         run.in_time()?;
+        counts.last_written_by_others = run.left_out();
 
         writer.start_entry("manifest.json").await?;
         writer
@@ -252,10 +279,6 @@ impl App {
         let org_app = self
             .in_organization(&ws.org_id)?
             .reaching(ContainerKinds::EVERY);
-        let containers = org_app
-            .store()
-            .own_record_containers(run.user_id(), &ws.id, ContainerKinds::EVERY)
-            .await?;
         let ws_dir = ws_names.claim(
             &ws.name,
             if ws.kind == OrgKind::Personal {
@@ -275,38 +298,60 @@ impl App {
             kind: ws.kind,
         };
         let mut folders = Folders::default();
-        for container in &containers {
-            org_app
-                .export_container(writer, space, container, &mut folders, counts)
+        let mut after: Option<(i64, String)> = None;
+        loop {
+            let at = after.as_ref().map(|(made, id)| (*made, id.as_str()));
+            let page = org_app
+                .store()
+                .own_record_containers_page(
+                    (run.user_id(), &ws.id),
+                    ContainerKinds::EVERY,
+                    at,
+                    OWN_CONTAINER_PAGE_MAX,
+                )
                 .await?;
+            for container in &page {
+                org_app
+                    .export_container(writer, space, container, &mut folders, counts)
+                    .await?;
+            }
+            match page.last() {
+                Some(last)
+                    if i64::try_from(page.len()).is_ok_and(|n| n == OWN_CONTAINER_PAGE_MAX) =>
+                {
+                    after = Some((last.created_at, last.id.clone()));
+                }
+                _ => return Ok(()),
+            }
         }
-        Ok(())
     }
 
     /// Writes what the caller made and wrote of `container`, of the workspace `space`,
-    /// into its kind's folder, then the comments they wrote in it, and counts what it
-    /// wrote; nothing if it is no longer held (listed when the run began). One that stops
-    /// being held while it is written is counted by what was written of it, and listed as
-    /// written in part ([`ExportCounts::add_container`]). A diary is in its owner's
-    /// archive alone: the only personal space the archive walks is the caller's.
+    /// into its kind's folder, with its frame while they read it ([`Run::holds`]), then
+    /// the comments they wrote in it, and counts what it wrote; nothing if it is no
+    /// longer held (listed when the run began). One that stops being held while it is
+    /// written is counted by what was written of it, and listed as written in part
+    /// ([`ExportCounts::add_container`]). A diary is in its owner's archive alone: the
+    /// only personal space the archive walks for one is the one the caller owns.
     async fn export_container(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        container: &ExportedContainer,
         folders: &mut Folders,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
         let personal = space.kind == OrgKind::Personal;
-        if (container.kind == ContainerKind::Diary && !personal)
-            || !space
-                .run
-                .still_holds(self, space.reader.workspace_id, &container.id)
-                .await?
-        {
+        if container.kind == ContainerKind::Diary && !personal {
             return Ok(());
         }
-        let frame = self.frame_for(space.run.user_id(), &container.id).await?;
+        let Some(frame) = space
+            .run
+            .holds(self, space.reader.workspace_id, &container.id)
+            .await?
+        else {
+            return Ok(());
+        };
         let folder = folders.of(container, space.dir, frame);
         let Some((files, whole)) = self
             .export_container_kind(writer, space, (container, frame), &folder, counts)
@@ -337,17 +382,17 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (container, frame): (&Container, Frame),
+        (container, frame): (&ExportedContainer, Frame),
         folder: &str,
         counts: &mut ExportCounts,
     ) -> Result<Option<(Written<u64>, Whole)>, AppError> {
         let written = match container.kind {
             ContainerKind::Board => {
-                let cards = self
+                let board = self
                     .export_board_json(writer, space, (container, frame), folder)
                     .await?;
-                counts.cards += cards.count;
-                (cards.files(1), Whole::Board)
+                counts.cards += board.count.cards;
+                (board.files(board.count.files), Whole::Board)
             }
             ContainerKind::Wiki => {
                 let pages = self
@@ -390,7 +435,9 @@ impl App {
                     .await?;
                 counts.course_units += course.count.units;
                 let chapters = course.count.chapters;
-                (course.files(course.count.units), Whole::Course { chapters })
+                // `course.json` is written once the course is read whole.
+                let files = course.count.units + u64::from(course.whole);
+                (course.files(files), Whole::Course { chapters })
             }
             ContainerKind::Trip => {
                 let Some(trip) = self
@@ -400,56 +447,10 @@ impl App {
                     return Ok(None);
                 };
                 counts.trip_notes += trip.count.notes;
-                (trip.files(trip.count.notes), Whole::Trip(trip.count))
+                let files = trip.count.notes + u64::from(trip.count.json);
+                (trip.files(files), Whole::Trip(trip.count))
             }
         };
         Ok(Some(written))
-    }
-
-    /// Writes the board `container` (of the workspace `space`) as `cards.json` in the
-    /// folder `folder`: the board, with its frame (its title and card properties, by
-    /// which the cards' fields are read) while `frame` shows it and by its identifier
-    /// alone otherwise, and the cards the caller wrote, a page at a time, each with its
-    /// fields by property identifier; gives how many cards it wrote.
-    async fn export_board_json(
-        &self,
-        writer: &mut ArchiveWriter,
-        space: Space<'_>,
-        (container, frame): (&Container, Frame),
-        folder: &str,
-    ) -> Result<Written<u64>, AppError> {
-        writer.start_entry(&format!("{folder}/cards.json")).await?;
-        let head = match frame {
-            Frame::Shown => json!({
-                "id": container.id,
-                "title": container.title,
-                "kind": container.kind,
-                "cardProperties": container.card_properties,
-            }),
-            Frame::Withheld => json!({"id": container.id, "kind": container.kind}),
-        };
-        let header = to_json(&head, "board header")?;
-        writer.write(b"{\"board\":").await?;
-        writer.write(&header).await?;
-        writer.write(b",\"cards\":[").await?;
-        let mut count = 0_u64;
-        let mut pages = BlockPages::new(space, &container.id, BlockType::Card);
-        while let Some(page) = pages.next(self).await? {
-            for block in page.iter().filter(|block| !block.is_template()) {
-                match Card::from_block(block, 0) {
-                    Ok(card) => write_item(writer, &mut count, &card, "card").await?,
-                    Err(error) => {
-                        tracing::warn!(
-                            container_id = %container.id,
-                            block_id = %block.id,
-                            %error,
-                            "skipping malformed card block during personal data export"
-                        );
-                    }
-                }
-            }
-        }
-        writer.write(b"]}\n").await?;
-        Ok(pages.written(count))
     }
 }

@@ -82,9 +82,10 @@ impl ArrayEntry {
 impl App {
     /// Writes the comments the member wrote in the container `container_id` (of the
     /// workspace `space`) into the folder `folder`: the comment blocks a page at a time
-    /// ([`BlockPages`]), then the inline comment messages a page at a time, each page
-    /// while the container is still held. What was written so far if it stops being
-    /// held.
+    /// ([`BlockPages`], which of a container they no longer read gives those they wrote
+    /// last too), then the inline comment messages a page at a time, which are their
+    /// own text alone, each page while the container is still held. What was written so
+    /// far if it stops being held.
     pub(super) async fn archive_comments(
         &self,
         writer: &mut ArchiveWriter,
@@ -116,7 +117,7 @@ impl App {
         let mut after: Option<String> = None;
         let mut whole = true;
         loop {
-            if !run.still_holds(self, workspace_id, container_id).await? {
+            if run.holds(self, workspace_id, container_id).await?.is_none() {
                 whole = false;
                 break;
             }

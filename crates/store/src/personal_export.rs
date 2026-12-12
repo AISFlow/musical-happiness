@@ -8,8 +8,10 @@ mod own;
 use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 
-pub use self::course_records::{ExportedAttendance, ExportedExamScore, ExportedUnitNote};
-pub use self::own::ExportedInlineComment;
+pub use self::course_records::{
+    ExamFrame, ExportedAttendance, ExportedExamScore, ExportedUnitNote, MeetingFrame,
+};
+pub use self::own::{ExportedContainer, ExportedInlineComment, OWN_CONTAINER_PAGE_MAX};
 pub use crate::trips::TripRecords;
 
 use crate::Store;

@@ -1,6 +1,6 @@
 //! `manifest.json` of the member's own download: when it was made, for whom, of which
-//! workspace if it is a part, how many of each kind it holds, and the folders of the
-//! containers it holds in part. Its `formatVersion` stays 1 while a reader of an older
+//! workspace if it is a part, how many of each kind it holds, the folders it holds in
+//! part, and how many of the member's blocks it left out as another wrote them last. Its `formatVersion` stays 1 while a reader of an older
 //! archive finds what it read where it was: a kind joins as a folder of its own and
 //! counts of its own, and no entry before it changes.
 
@@ -41,9 +41,13 @@ pub(super) struct ExportCounts {
     pub(super) unit_notes: u64,
     pub(super) comments: u64,
     pub(super) inline_comments: u64,
+    /// How many blocks the member wrote were left out because another wrote them last
+    /// in a container the member no longer reads: a count, naming none of them.
+    pub(super) last_written_by_others: u64,
     /// The folders of the containers that stopped being held while they were written
-    /// (they went to the trash, or the session stopped letting the member in), of which
-    /// something was written: they hold what was read of them before.
+    /// (they went to the trash, or the session stopped letting the member in), and of
+    /// the organizations' study data the session stopped opening, of which something
+    /// was written: they hold what was read of them before.
     partial: Vec<String>,
 }
 
@@ -97,6 +101,11 @@ impl ExportCounts {
         }
     }
 
+    /// Lists the folder `folder`, of which something was written, as held in part.
+    pub(super) fn add_partial(&mut self, folder: String) {
+        self.partial.push(folder);
+    }
+
     /// The bytes of `manifest.json` of an archive of `user_id`'s made at `exported_at`:
     /// whole, or the part of the workspace `part`.
     pub(super) fn manifest(
@@ -112,6 +121,7 @@ impl ExportCounts {
             "exportedAtMillis": exported_at,
             "userId": user_id,
             "partial": self.partial,
+            "leftOut": {"lastWrittenByOthers": self.last_written_by_others},
             "counts": {
                 "boards": self.boards,
                 "cards": self.cards,

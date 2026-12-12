@@ -14,6 +14,7 @@ use fvoci_model::CleanFilename;
 use tokio::sync::{Notify, oneshot};
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::budget::ARCHIVE_BYTES;
 use super::pages::EXPORT_RUN_TIME;
 #[cfg(feature = "test-util")]
 use crate::app::App;
@@ -92,6 +93,10 @@ pub(in crate::app) struct PersonalExportLimiter {
     /// (`App::set_personal_export_run_time`).
     #[cfg(feature = "test-util")]
     run_time: Mutex<Option<Duration>>,
+    /// What a test sets in place of [`ARCHIVE_BYTES`]
+    /// (`App::set_personal_export_archive_bytes`).
+    #[cfg(feature = "test-util")]
+    archive_bytes: Mutex<Option<u64>>,
     /// Where a test pauses the next run ([`App::pause_personal_export`]).
     #[cfg(feature = "test-util")]
     pause: Mutex<Option<ExportPause>>,
@@ -127,6 +132,20 @@ impl PersonalExportLimiter {
             return time;
         }
         EXPORT_RUN_TIME
+    }
+
+    /// What the entries of an archive may hold together: [`ARCHIVE_BYTES`], or what a
+    /// test set.
+    pub(in crate::app) fn archive_bytes(&self) -> u64 {
+        #[cfg(feature = "test-util")]
+        if let Some(bytes) = *self
+            .archive_bytes
+            .lock()
+            .expect("the archive budget is not poisoned")
+        {
+            return bytes;
+        }
+        ARCHIVE_BYTES
     }
 
     /// The pause a test set for the next export's archive, taken by that export.
@@ -230,6 +249,17 @@ impl App {
             .run_time
             .lock()
             .expect("the export run time is not poisoned") = Some(time);
+    }
+
+    /// Sets what the entries of the member's own download may hold together, in place
+    /// of [`ARCHIVE_BYTES`]: for the tests of an archive too large to send at once.
+    #[doc(hidden)]
+    pub fn set_personal_export_archive_bytes(&self, bytes: u64) {
+        *self
+            .personal_exports()
+            .archive_bytes
+            .lock()
+            .expect("the archive budget is not poisoned") = Some(bytes);
     }
 
     /// Pauses the next export's archive, the member's own download's or a container's,

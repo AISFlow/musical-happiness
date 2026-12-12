@@ -60,6 +60,9 @@ pub(super) fn describe_access(reason: Reason) -> Option<&'static str> {
         Reason::PersonalExportRateLimited => {
             "Status 429: too many personal data archive exports, or too many of its parts (`workspaceId`), which are counted apart, were requested recently. Wait for `Retry-After` seconds before retrying."
         }
+        Reason::PersonalExportTooLarge => {
+            "Status 503: the personal data archive would hold more than one download may send, so it was given up: nothing was sent, and the run is counted like any other. The detail names the size. Ask for the whole archive's parts one at a time (`workspaceId`); a part that is too large alone cannot be downloaded at once."
+        }
         Reason::PersonalExportTooLong => {
             "Status 503: writing the personal data archive took longer than an export may take, so it was given up: nothing was sent, the export slots are free again, and the run is counted like any other. Ask for its parts one at a time (`workspaceId`), which are counted apart."
         }

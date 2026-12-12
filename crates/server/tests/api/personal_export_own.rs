@@ -19,7 +19,7 @@ const RECORDED: i64 = 1_796_803_200_000;
 
 /// Every path and every text of `entries`, one after the other: what a word of the
 /// archive is looked for in.
-fn everything(entries: &BTreeMap<String, String>) -> String {
+pub(crate) fn everything(entries: &BTreeMap<String, String>) -> String {
     entries
         .iter()
         .flat_map(|(path, text)| [path.as_str(), "\n", text.as_str(), "\n"])
@@ -28,7 +28,12 @@ fn everything(entries: &BTreeMap<String, String>) -> String {
 
 /// Checks that `entries`, the archive of `whose`, holds each of `own` and none of
 /// `others`, anywhere in its paths or its texts.
-fn holds_only(entries: &BTreeMap<String, String>, whose: &str, own: &[&str], others: &[&str]) {
+pub(crate) fn holds_only(
+    entries: &BTreeMap<String, String>,
+    whose: &str,
+    own: &[&str],
+    others: &[&str],
+) {
     let all = everything(entries);
     let paths: Vec<&String> = entries.keys().collect();
     for word in own {
@@ -47,7 +52,7 @@ fn holds_only(entries: &BTreeMap<String, String>, whose: &str, own: &[&str], oth
 
 /// Lets the member `user_id` into the container `container_id` as an editor, through
 /// `owner`, who may.
-async fn let_edit(owner: &Client, container_id: &str, user_id: &str) {
+pub(crate) async fn let_edit(owner: &Client, container_id: &str, user_id: &str) {
     owner
         .add_member(&ContainerMember::new(
             container_id,
@@ -61,7 +66,7 @@ async fn let_edit(owner: &Client, container_id: &str, user_id: &str) {
 /// Shuts the member `user_id` out of the container `container_id` that `owner` made:
 /// the owner makes it private and takes the member off it, and the member no longer
 /// reads it at `path`, a route of it.
-async fn shut_out(
+pub(crate) async fn shut_out(
     owner: &Client,
     (container_id, user_id): (&str, &str),
     member: &Client,
@@ -99,7 +104,7 @@ async fn entry_in(client: &Client, journal: &str, title: &str) -> Value {
 }
 
 /// The manifest's count of `count`.
-fn counted(entries: &BTreeMap<String, String>, count: &str) -> Value {
+pub(crate) fn counted(entries: &BTreeMap<String, String>, count: &str) -> Value {
     json_entry(entries, "manifest.json")["counts"][count].clone()
 }
 
@@ -167,7 +172,7 @@ async fn card_comment(client: &Client, board: &str, card: &str, text: &str) {
 }
 
 /// A page titled and written `title` that `client` writes in the wiki `wiki`.
-async fn page_in(client: &Client, wiki: &str, title: &str) -> String {
+pub(crate) async fn page_in(client: &Client, wiki: &str, title: &str) -> String {
     let pages = format!("{TEST_WS}/wikis/{wiki}/pages");
     let page = made(client, &pages, &json!({"title": title})).await;
     let body = json!({"readAt": page["updatedAt"], "body": doc(title)});
@@ -274,7 +279,7 @@ async fn cards_pages_and_comments_are_in_their_writers_archive_alone() {
 /// What the members `a` and `b` record in the course at `base` that `b` made: their
 /// attendance at a meeting `b` holds (A present, B late), their scores in an exam (A's
 /// 87 of 100) with a note each, and a question each on the unit `unit`.
-async fn record_in_course(
+pub(crate) async fn record_in_course(
     (a, a_id): (&Client, &str),
     (b, b_id): (&Client, &str),
     base: &str,
@@ -403,7 +408,7 @@ async fn a_course_holds_what_each_member_wrote_and_recorded() {
 
 /// The records of every `study/<organization>/<file>` of `entries`, one organization's
 /// after another's: each organization the member is in has a file of its own.
-fn study_records(entries: &BTreeMap<String, String>, file: &str) -> Vec<Value> {
+pub(crate) fn study_records(entries: &BTreeMap<String, String>, file: &str) -> Vec<Value> {
     entries
         .iter()
         .filter(|(path, _)| path.starts_with("study/") && path.ends_with(&format!("/{file}")))

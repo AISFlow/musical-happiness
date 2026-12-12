@@ -33,8 +33,8 @@ use entries::Entries;
 pub(super) use entries::is_stored_name;
 #[cfg(feature = "test-util")]
 pub(crate) use writer::ArchivePause;
-pub(crate) use writer::ArchiveWriter;
 pub use writer::{ArchiveStep, Release};
+pub(crate) use writer::{ArchiveWriter, Budget};
 
 /// The archive format version this server writes. An archive's lines carry when each
 /// container and block was made, and an import does not read it back: what it brings is

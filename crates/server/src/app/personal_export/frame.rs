@@ -5,7 +5,8 @@
 //! longer read their records go alone, in a folder named by its identifier, as their
 //! access to its frame was taken away.
 
-use fvoci_model::{Container, ContainerKind};
+use fvoci_model::ContainerKind;
+use fvoci_store::personal_export::ExportedContainer;
 
 use super::support::UniqueNames;
 use crate::app::App;
@@ -23,6 +24,13 @@ pub(super) enum Frame {
 }
 
 impl Frame {
+    /// The frame once the member holds the container as `now` says: withheld from the
+    /// first time it is, as what they no longer read is not read as theirs again within
+    /// one container's writing.
+    pub(super) fn narrowed(self, now: Self) -> Self {
+        if self == Self::Withheld { self } else { now }
+    }
+
     /// `value` while the frame is shown, none while it is withheld.
     pub(super) fn shows<T>(self, value: T) -> Option<T> {
         (self == Self::Shown).then_some(value)
@@ -32,8 +40,9 @@ impl Frame {
 impl App {
     /// The frame of the container `container_id` for the member `user_id`: shown if
     /// they may read it, as a route that names it would decide through this handle (the
-    /// container's organization, reaching every kind). Asked once, before anything of
-    /// the container is written: what is written of it is framed as they read it then.
+    /// container's organization, reaching every kind); withheld too if it is not there.
+    /// Asked before anything of the container is written and again before each page of
+    /// it ([`super::pages::Run::holds`]).
     ///
     /// # Errors
     ///
@@ -69,7 +78,12 @@ impl Folders {
     /// kind's folder), under a name of its own among its kind's: its title while its
     /// `frame` is shown, its identifier while it is withheld. A diary's is in `diary/`,
     /// as the only diary in the archive is the caller's own.
-    pub(super) fn of(&mut self, container: &Container, ws_dir: &str, frame: Frame) -> String {
+    pub(super) fn of(
+        &mut self,
+        container: &ExportedContainer,
+        ws_dir: &str,
+        frame: Frame,
+    ) -> String {
         let name = frame.shows(&container.title).unwrap_or(&container.id);
         let (names, kind, fallback) = match container.kind {
             ContainerKind::Board => (&mut self.boards, "boards", "board"),

@@ -1,15 +1,17 @@
 //! Where the requesting user's own records are for their download: the containers of a
-//! workspace that hold something they made or wrote, and the inline comments they wrote
-//! in one of them.
+//! workspace that hold something they made or wrote, a page at a time, and the inline
+//! comments they wrote in one of them.
 
-use fvoci_model::{BlockType, Container, ContainerKinds};
+use fvoci_model::{BlockType, ContainerKind, ContainerKinds};
 use serde::Serialize;
 
 use crate::Store;
 use crate::container_kinds;
-use crate::containers::{CONTAINER_SELECT_B, OLDEST_CONTAINER_FIRST, fetch_containers};
-use crate::db::Id;
+use crate::db::{Id, Time};
 use crate::error::StoreError;
+
+/// How many containers a page of [`Store::own_record_containers_page`] holds at most.
+pub const OWN_CONTAINER_PAGE_MAX: i64 = 500;
 
 /// The types of the blocks the download writes of their writer: a block of another type
 /// (a view, an attachment) is no reason to walk its container.
@@ -43,31 +45,63 @@ pub struct ExportedInlineComment {
     pub edited_at: Option<i64>,
 }
 
+/// A container the download walks, as much of it as the walk needs: what a board's
+/// cards are read by is read where they are written, and only while the user reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportedContainer {
+    /// The container's identifier.
+    pub id: String,
+    /// Its kind.
+    pub kind: ContainerKind,
+    /// Its title, which names its folder while the user reads it.
+    pub title: String,
+    /// Who made it; empty if nobody is named.
+    pub created_by: String,
+    /// When it was made, in milliseconds since the Unix epoch: with `id`, where the
+    /// next page starts.
+    pub created_at: i64,
+}
+
 impl Store {
-    /// The live containers of the workspace `workspace_id`, of `kinds`, that hold the
-    /// user `user_id`'s own records: those they made, and those that hold a block of a
-    /// type the download writes, or an inline comment message, that they wrote. Whether
-    /// they may still read the container is not asked: what they wrote is theirs.
-    /// Templates are left out. Oldest first.
+    /// One page of at most `limit` (1 to [`OWN_CONTAINER_PAGE_MAX`]) of the live
+    /// containers of the workspace `workspace_id`, of `kinds`, that hold the user
+    /// `user_id`'s own records: those they made, and those that hold a block of a type
+    /// the download writes, or an inline comment message, that they wrote. Whether they
+    /// may still read the container is not asked here. A diary is theirs only in the
+    /// personal space they own. Templates are left out. Oldest first (`created_at`, then
+    /// `id`), after `after`.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
-    pub async fn own_record_containers(
+    pub async fn own_record_containers_page(
         &self,
-        user_id: &str,
-        workspace_id: &str,
+        (user_id, workspace_id): (&str, &str),
         kinds: ContainerKinds,
-    ) -> Result<Vec<Container>, StoreError> {
+        after: Option<(i64, &str)>,
+        limit: i64,
+    ) -> Result<Vec<ExportedContainer>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql([
-                "SELECT ",
-                CONTAINER_SELECT_B,
-                " FROM containers AS b WHERE b.workspace_id = ",
-            ]);
+            let mut sql = scope.sql(
+                "SELECT b.id, b.kind, b.title, b.created_by, b.created_at \
+                 FROM containers AS b WHERE b.workspace_id = ",
+            );
             sql.bind(Id(workspace_id))
                 .push_bind(" AND b.is_template = ", false);
             container_kinds::push_kinds(&mut sql, "b.kind", kinds);
+            if let Some((created_at, container_id)) = after {
+                sql.push_bind(" AND (b.created_at, b.id) > (", Time(created_at))
+                    .push_bind(", ", Id(container_id))
+                    .push(")");
+            }
+            // A diary is its owner's alone: a membership of another in a personal space
+            // makes nothing of its diaries theirs.
+            sql.push_bind(
+                " AND (b.kind <> 'diary' OR EXISTS (SELECT 1 FROM organizations AS o \
+                 WHERE o.id = b.org_id AND o.kind = 'personal' AND o.owner_id = ",
+                Id(user_id),
+            )
+            .push("))");
             // Each list starts at the writer's own rows (`blocks_created_by_idx`,
             // `inline_comment_messages_author_idx`): what others wrote is not read.
             sql.push_bind(" AND (b.created_by = ", Id(user_id))
@@ -84,8 +118,22 @@ impl Store {
                     Id(user_id),
                 )
                 .push("))")
-                .push(OLDEST_CONTAINER_FIRST);
-            fetch_containers(scope, sql).await
+                .push_bind(
+                    " ORDER BY b.created_at, b.id LIMIT ",
+                    limit.clamp(1, OWN_CONTAINER_PAGE_MAX),
+                );
+            let rows = scope.fetch_all(sql).await?;
+            let mut out = Vec::with_capacity(rows.len());
+            for row in &rows {
+                out.push(ExportedContainer {
+                    id: row.id(0)?,
+                    kind: container_kinds::kind_from_text(&row.text(1)?)?,
+                    title: row.text(2)?,
+                    created_by: row.opt_id(3)?.unwrap_or_default(),
+                    created_at: row.time(4)?,
+                });
+            }
+            Ok(out)
         })
         .await
     }

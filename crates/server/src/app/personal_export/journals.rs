@@ -9,7 +9,8 @@
 //! were made, so that a day's file would wait for every page.
 
 use fvoci_model::journal::{journal_entry_recorded_at, journal_entry_tags};
-use fvoci_model::{Block, BlockType, Container};
+use fvoci_model::{Block, BlockType};
+use fvoci_store::personal_export::ExportedContainer;
 use serde_json::Value;
 
 use super::Space;
@@ -50,7 +51,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        container: &ExportedContainer,
         prefix: &str,
     ) -> Result<Written<u64>, AppError> {
         self.export_markdown_blocks(

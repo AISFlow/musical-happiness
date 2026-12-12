@@ -1,6 +1,8 @@
 //! The requesting user's own course records for their download: their attendance at
 //! the meetings of a course, their exam scores and their unit notes, each with what
-//! names the row it is of.
+//! names the row it is of: the course's, meeting's or exam's frame, which the download
+//! keeps only where the user still reads the course ([`ExportedAttendance::meeting`],
+//! [`ExportedExamScore::exam`]).
 
 use serde::Serialize;
 
@@ -16,16 +18,38 @@ pub struct ExportedAttendance {
     pub meeting_id: String,
     /// The course the meeting is of.
     pub container_id: String,
+    /// What names the meeting, the course's: none where the user no longer reads it.
+    #[serde(flatten)]
+    pub meeting: Option<MeetingFrame>,
+    /// What was recorded of the user (`present`, `late`, `absent`, `excused`).
+    pub status: String,
+    /// When it was recorded, in milliseconds since the Unix epoch.
+    pub updated_at: i64,
+}
+
+/// What names a meeting in an attendance row: the course's and the meeting's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingFrame {
     /// The course's title.
     pub course_title: String,
     /// The meeting's title.
     pub title: String,
     /// When the meeting starts, in milliseconds since the Unix epoch.
     pub starts_at: i64,
-    /// What was recorded of the user (`present`, `late`, `absent`, `excused`).
-    pub status: String,
-    /// When it was recorded, in milliseconds since the Unix epoch.
-    pub updated_at: i64,
+}
+
+/// What names an exam in a score row: the exam's, as its course has it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExamFrame {
+    /// The exam's title.
+    pub exam_title: String,
+    /// The exam's day (`YYYY-MM-DD`), if it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exam_date: Option<String>,
+    /// The most the exam scores.
+    pub max_score: f64,
 }
 
 /// The user's score in one exam of a course, with the note they keep with it.
@@ -36,13 +60,9 @@ pub struct ExportedExamScore {
     pub exam_id: String,
     /// The course the exam is of.
     pub container_id: String,
-    /// The exam's title.
-    pub exam_title: String,
-    /// The exam's day (`YYYY-MM-DD`), if it has one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exam_date: Option<String>,
-    /// The most the exam scores.
-    pub max_score: f64,
+    /// What names the exam: none where the user no longer reads its course.
+    #[serde(flatten)]
+    pub exam: Option<ExamFrame>,
     /// The user's score.
     pub score: f64,
     /// The user's note.
@@ -108,9 +128,11 @@ impl Store {
                 out.push(ExportedAttendance {
                     meeting_id: row.id(0)?,
                     container_id: row.id(1)?,
-                    course_title: row.text(2)?,
-                    title: row.text(3)?,
-                    starts_at: row.time(4)?,
+                    meeting: Some(MeetingFrame {
+                        course_title: row.text(2)?,
+                        title: row.text(3)?,
+                        starts_at: row.time(4)?,
+                    }),
                     status: row.text(5)?,
                     updated_at: row.time(6)?,
                 });
@@ -152,9 +174,11 @@ impl Store {
                 out.push(ExportedExamScore {
                     exam_id: row.id(0)?,
                     container_id: row.id(1)?,
-                    exam_title: row.text(2)?,
-                    exam_date: row.opt_text(3)?,
-                    max_score: row.float(4)?,
+                    exam: Some(ExamFrame {
+                        exam_title: row.text(2)?,
+                        exam_date: row.opt_text(3)?,
+                        max_score: row.float(4)?,
+                    }),
                     score: row.float(5)?,
                     note: row.text(6)?,
                     updated_at: row.time(7)?,
