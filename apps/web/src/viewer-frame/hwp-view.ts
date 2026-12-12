@@ -32,6 +32,7 @@ import { WorkerFailed, type WorkerClient } from './worker-client.ts';
 async function loadFont(runs: readonly TextRun[]): Promise<void> {
   const sample = runs.map((run) => run.text).join('');
   if (sample === '' || typeof document.fonts === 'undefined') return;
+  // dropped: a font that cannot load leaves the text in the fallback font
   await document.fonts.load("16px 'Noto Sans KR'", sample).catch(() => undefined);
 }
 

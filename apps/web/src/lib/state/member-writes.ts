@@ -86,6 +86,7 @@ export class MemberWrites {
       of.workspace.report('save', error);
       const told = this.told;
       // Unread now, they come with the next message or the next reading.
+      // dropped: the error is reported above; members unread come with the next message, as said
       const members = await of.workspace.backend.members(of.containerId).catch(() => undefined);
       // Members told meanwhile are newer than this reading.
       if (members && told === this.told) of.members = members;

@@ -210,7 +210,7 @@ export function viewerLinkOf(
         {
           name: details.name,
           size: details.size,
-          // Bytes that cannot be read are the viewer's to tell; the source has reported why.
+          // dropped: bytes that cannot be read are the viewer's to tell; the source has reported why.
           read: (signal) => bytes(fileId, signal).catch(() => undefined),
           place: containerId === undefined ? undefined : { containerId, fileId },
         },

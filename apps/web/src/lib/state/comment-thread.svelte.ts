@@ -370,6 +370,7 @@ export class CommentThreadStore {
     const turn = (this.#turns.get(key) ?? Promise.resolve()).then(() =>
       joined ? joined(send) : send(),
     );
+    // dropped: the queue goes on; `turn`, returned, carries the error to the caller
     const settled = turn.catch(() => undefined);
     this.#turns.set(key, settled);
     try {

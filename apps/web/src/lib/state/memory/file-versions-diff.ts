@@ -73,6 +73,7 @@ export async function inflateRawWithin(
     }
     return out;
   } catch {
+    // dropped: the reading has failed already: 'corrupt' is the answer
     await reader.cancel().catch(() => undefined);
     return 'corrupt';
   } finally {

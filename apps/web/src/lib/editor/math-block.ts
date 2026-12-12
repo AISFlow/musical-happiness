@@ -64,6 +64,7 @@ async function drawAside(
   holder.setAttribute('aria-hidden', 'true');
   holder.append(slot);
   beside.append(holder);
+  // dropped: without the library the source stays, which is what a failure looks like anyway
   await fillMath(slot).catch(() => undefined);
   holder.remove();
   return { slot, ok: slot.getAttribute('data-state') === 'drawn' };
@@ -190,7 +191,7 @@ class FormulaView implements NodeView {
   #show(): void {
     this.#drawn += 1;
     this.#replaceSlot(formulaSlot(this.dom.ownerDocument, this.#latex));
-    // Without the library the source stays, which is what a failure looks like anyway.
+    // dropped: without the library the source stays, which is what a failure looks like anyway.
     fillMath(this.#slot).catch(() => undefined);
   }
 

@@ -288,6 +288,15 @@ describe('the list of the versions of a file attached to an open card', () => {
     return { ...made, card, attachment, source, list };
   }
 
+  it('says no newest version where it could not be read again, not the one it had', async () => {
+    const { list, source } = await listed();
+    expect(await list.newest()).toBe(1);
+    vi.spyOn(source, 'list').mockRejectedValueOnce(new BackendError(503, { detail: 'not now' }));
+    expect(await list.newest()).toBeUndefined();
+    expect(list.current?.version).toBe(1);
+    expect(await list.newest()).toBe(1);
+  });
+
   it('reads the versions with the names of who wrote them', async () => {
     const { list, source, backend } = await listed();
     expect(list.versions.map((one) => one.version)).toEqual([1]);

@@ -3,6 +3,9 @@
  * sign-in through it (a request of the page, not an address another page could
  * send a browser to), named after the organization, for the organization the
  * address names; and what a start or a sign-in that came back refused is told as.
+ * Where what the server says could not be read, that is said, with "Try again",
+ * which finds the button; no registration is offered until the server says it
+ * takes one.
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -187,5 +190,32 @@ describe('a sign-in held while the organization moves to another provider', () =
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'could not be continued with the previous sign-in',
     );
+  });
+});
+
+describe('the sign-in page whose server could not be read', () => {
+  it('says so with Try again, offers no registration, and finds the provider read again', async () => {
+    history.replaceState(null, '', '/login?org=org-1');
+    const found: LoginOrganization = { id: 'org-1', name: 'Acme', oidc: true };
+    const optionsOf = vi
+      .fn(async (_orgId: string | undefined) => ({ organization: found, registrationOpen: false }))
+      .mockRejectedValueOnce(new BackendError(503, { detail: 'not now' }));
+    render(SignInPage, {
+      props: {
+        onSignIn: vi.fn(() => Promise.resolve()),
+        onRegister: vi.fn(() => Promise.resolve('made' as const)),
+        optionsOf,
+        onOidcStart: vi.fn(() => Promise.resolve()),
+      },
+    });
+    expect(await screen.findByTestId('sign-in-unread')).toHaveTextContent(
+      'The ways to sign in could not be read.',
+    );
+    expect(screen.queryByTestId('oidc-continue')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New here? Create an account' })).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Continue with Acme' })).toBeVisible();
+    expect(screen.queryByTestId('sign-in-unread')).toBeNull();
+    expect(optionsOf).toHaveBeenCalledTimes(2);
   });
 });

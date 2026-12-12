@@ -111,7 +111,8 @@ export async function shownRecents(workspace: Workspace): Promise<Favorite[]> {
   const linked =
     blockIds.length === 0
       ? []
-      : await workspace.backend.references.resolve(workspaceId, blockIds).catch(() => []);
+      : // dropped: blocks unresolved now are left out of the places shown; the boards and wikis still are
+        await workspace.backend.references.resolve(workspaceId, blockIds).catch(() => []);
   const blocks = new Map(linked.map((block) => [block.id, block]));
   return kept.flatMap((place): Favorite[] => {
     if (place.kind === 'container') {

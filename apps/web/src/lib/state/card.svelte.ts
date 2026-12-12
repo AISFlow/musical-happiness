@@ -30,6 +30,10 @@ import { reread, take } from './write.ts';
 
 export { SAVING_SHOWN };
 
+/** How long after a change of the card could not be read it is read again: longer each time. */
+export const READ_AGAIN_AFTER = 5_000;
+const READ_AGAIN_MOST = 60_000;
+
 export class CardStore {
   readonly board: BoardStore;
   readonly cardId: string;
@@ -56,6 +60,9 @@ export class CardStore {
   #readAt = 0;
   #closed = false;
   #news: CardSummary | undefined;
+  /** The next read of a change that could not be read, and how many failed in a row. */
+  #readAgain: ReturnType<typeof setTimeout> | undefined;
+  #unread = 0;
   readonly #readBoardAgain: () => void;
   readonly #collab: CollaborativeBodyState;
   readonly #commentThread: CommentThreadStore;
@@ -211,6 +218,7 @@ export class CardStore {
 
   close(): void {
     this.#closed = true;
+    clearTimeout(this.#readAgain);
     this.#commentThread.close();
     this.closeBody();
     this.#bodyUploads.giveUp();
@@ -286,11 +294,31 @@ export class CardStore {
           this.#news = card;
           return;
         }
+        this.#unread = 0;
         if (!back && detail.updatedAt <= this.#readAt) return;
         this.#takeDetail(detail);
         this.#commentThread.takeReactions(detail.reactions, mark);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (this.#closed || deletionGen !== this.#deletions) return;
+        // Not the reader's to read (403), or gone (404): the card is told so otherwise.
+        if (isBackendError(error) && (error.status === 403 || error.status === 404)) return;
+        this.#readLater(card);
+      });
+  }
+
+  /**
+   * A change of the card that could not be read stays as news, read again a while after
+   * (longer each time) or at the next chance before that, while the card is open.
+   */
+  #readLater(card: CardSummary): void {
+    if (!this.#news || this.#news.updatedAt < card.updatedAt) this.#news = card;
+    clearTimeout(this.#readAgain);
+    const wait = Math.min(READ_AGAIN_AFTER * 2 ** this.#unread, READ_AGAIN_MOST);
+    this.#unread += 1;
+    this.#readAgain = setTimeout(() => {
+      this.#catchUp();
+    }, wait);
   }
 
   #busy(): boolean {

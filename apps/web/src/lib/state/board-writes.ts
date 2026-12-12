@@ -343,6 +343,7 @@ async function answeredOrStored<T>(
     return await ways.send();
   } catch (error) {
     if (!isBackendError(error) || error.status !== 0) throw error;
+    // dropped: unread, the write's own error is thrown on the next line
     const stored = await ways.read().catch(() => undefined);
     if (stored === undefined) throw error;
     if (ways.held?.(stored)) return stored;

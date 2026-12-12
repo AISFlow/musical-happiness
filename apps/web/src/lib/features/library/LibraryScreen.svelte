@@ -64,6 +64,7 @@
         void active.openSelection({ kind: 'item', ...asked });
         mobileDetailOpen = true;
       })
+      // dropped: a requested paper whose module cannot load is not opened; the library still is
       .catch(() => undefined);
     return () => {
       open = false;

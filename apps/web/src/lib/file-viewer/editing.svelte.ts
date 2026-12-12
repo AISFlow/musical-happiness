@@ -410,6 +410,7 @@ export class EditingSession {
   async #store(exported: Exported, as: 'version' | 'apart'): Promise<void> {
     this.saving = { name: 'storing' };
     const { request, file } = exported;
+    // dropped: an upload that fails is the 'upload' failure on the next lines
     const upload = await this.#source.upload(file).catch(() => undefined);
     if (!upload || upload === 'stopped') {
       this.saving = { name: 'failed', reason: upload ?? 'upload' };

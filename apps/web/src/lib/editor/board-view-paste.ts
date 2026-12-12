@@ -190,6 +190,7 @@ export function boardViewPaste(editor: Editor, options: BoardViewPasteOptions): 
         view.dispatch(view.state.tr.setMeta(pasteKey, { add: pasted } satisfies PasteMeta));
         void options
           .seen(named.viewId)
+          // dropped: unknown whether the view was seen: no offer is shown, and the paste stands
           .catch(() => false)
           .then((seen) => {
             if (seen) offer.show(view, pasted);

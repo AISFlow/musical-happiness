@@ -235,6 +235,7 @@
       workspace.backend
         .fileDetails(tab.containerId, tab.fileId)
         .then((details) => names.set(key, details.name))
+        // dropped: a name unread leaves the tab with the one it has
         .catch(() => undefined);
     }
   });

@@ -144,6 +144,7 @@ async function until<T>(promise: Promise<T>, deadline: number): Promise<T | unde
     timer = window.setTimeout(resolve, Math.max(0, deadline - performance.now()));
   });
   try {
+    // dropped: `until` answers undefined for a failure as for a late answer, as its comment says
     return await Promise.race([promise.catch(() => undefined), late]);
   } finally {
     clearTimeout(timer);
@@ -324,6 +325,7 @@ function serve(
       last = undefined;
       // Only what was exported is stored: a change made since keeps the document changed.
       if (exportedAt.get(message.request) === changes)
+        // dropped: a host not told keeps the document marked changed, the safe side
         void host.notifySaved().catch(() => undefined);
     }
   };

@@ -66,6 +66,7 @@
     after: DocNode | null,
   ): Promise<BodyDiff | undefined> | undefined {
     if (before === undefined || !comparable(before) || !comparable(after)) return undefined;
+    // dropped: a diff that cannot be made is none: the version shows without it
     return compareBodies(before, after).catch(() => undefined);
   }
 

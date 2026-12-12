@@ -43,11 +43,13 @@
       input.value = note.title;
       return;
     }
+    // dropped: the store keeps a refusal in `problem`, which the trip's head shows, and puts the note back
     void edit.patchNote(note.id, { title: next }).catch(() => undefined);
   }
 
   function redate(date: string): void {
     if (!edit || (note.dayDate ?? '') === date) return;
+    // dropped: the store keeps a refusal in `problem`, which the trip's head shows, and puts the note back
     void edit.patchNote(note.id, { dayDate: date || null }).catch(() => undefined);
   }
 </script>

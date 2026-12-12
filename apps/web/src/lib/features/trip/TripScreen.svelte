@@ -171,6 +171,7 @@
     if (!edit || !note) return;
     const at = trip.notes.findIndex((one) => one.id === note.id);
     const next = trip.notes[at + 1] ?? trip.notes[at - 1];
+    // dropped: the store keeps a refusal in `problem`, which the trip's head shows, and puts the note back
     void edit.removeNote(note.id).catch(() => undefined);
     if (next) onNote(next.id);
   }
