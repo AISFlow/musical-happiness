@@ -39,14 +39,18 @@ export async function completePasskeySignIn(ctx: SignInFlowContext): Promise<voi
  * The page after the session began: the workspace of the address loaded, or the
  * page again for another account. `email` is the address signed in with, which
  * tells an account just made here (no passkey's sign-in is one).
+ *
+ * After a session that ended, the account signed in is read before anything of the
+ * one before is left: only another account read leaves it (its drafts with it). An
+ * account that cannot be read is no other one: the read's error is thrown for the
+ * sign-in page to say, and nothing is left.
  */
 async function afterSignIn(ctx: SignInFlowContext, email: string | undefined): Promise<void> {
   const { workspace, router } = ctx;
   const before = workspace?.me;
   if (workspace && before) {
-    // dropped: an account unread now is taken as another one: the page leaves it below
-    const now = await workspace.backend.me().catch(() => undefined);
-    if (now?.id === before.id) location.reload();
+    const now = await workspace.backend.me();
+    if (now.id === before.id) location.reload();
     else {
       ctx.leaveAccount();
       router.restart({});
