@@ -15,7 +15,7 @@ pub(super) type Fixture = (&'static str, &'static str, &'static str);
 /// with, stand-ins of tests that look generated, and two prefixes of the resolvers'
 /// ranges a pushed version of the gitleaks configuration wrote. A new entry is a value's digest,
 /// never the value; a changed value fails until its entry changes with it.
-const FIXTURES: [Fixture; 49] = [
+const FIXTURES: [Fixture; 50] = [
     (
         ".gitleaks.toml",
         "IPv6 address outside the private and documentation ranges",
@@ -40,6 +40,11 @@ const FIXTURES: [Fixture; 49] = [
         "crates/model/src/file_version.rs",
         "secret set by name (secret)",
         "102e0feb67efd555d19e4c0cd598fd6c1b4150f9bd309760ada199e44606add9",
+    ),
+    (
+        "crates/ocr-lane/tests/http_defenses.rs",
+        "bearer token",
+        "70d6ff46342992befa7869b9888d7dd2293b25a5bf6e16236466811a8850a36d",
     ),
     (
         "crates/server/src/ai/anthropic/tests.rs",

@@ -447,6 +447,14 @@ pub(crate) const LAYERS: &[Layer] = &[
         ]),
     },
     Layer {
+        name: "ocr_lane",
+        owns: &["fvoci_ocr_lane", "ort", "image"],
+        // Standalone HTTP binary using axum/http; does not depend on `fvoci-server`.
+        may_use: &["http"],
+        handles: &[],
+        unlayered: None,
+    },
+    Layer {
         name: "model",
         owns: &["fvoci_model"],
         may_use: &[],
@@ -468,4 +476,5 @@ pub(crate) const CRATES: &[(&str, &str)] = &[
     ("fvoci_pdf_text", "crates/pdf-text/src"),
     ("fvoci_anki_collection", "crates/anki-collection/src"),
     ("fvoci_confine", "crates/confine/src"),
+    ("fvoci_ocr_lane", "crates/ocr-lane/src"),
 ];
