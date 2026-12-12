@@ -93,9 +93,9 @@ export async function fileUnderCategory(
   await dialog.getByLabel('Category name').fill('Second projects');
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(dialog).toBeHidden();
-  const categories = (await (
-    await api.get(`/api/v1/w/${workspace}/categories`)
-  ).json()) as Schemas['CategoryContainers'][];
+  const { categories } = (await (
+    await api.get(`/api/v1/w/${workspace}/entry`)
+  ).json()) as Schemas['WorkspaceEntry'];
   const id = categories.find((item) => item.name === 'Second projects')?.id;
   expect(id).toBeTruthy();
   await chooseFromMenu(page, boardMenu(page, title), `move-to-${id}`);

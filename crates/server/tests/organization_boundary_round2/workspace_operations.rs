@@ -337,7 +337,7 @@ impl Case {
 
 /// What each operation of the instance's operator answers the first founder, its
 /// operator; the later founder is refused every one (403).
-const OPERATOR_STATUSES: [(&str, u16); 31] = [
+const OPERATOR_STATUSES: [(&str, u16); 30] = [
     ("operatorOverview", 200),
     ("operatorUpdatePolicies", 200),
     ("operatorSearchUsers", 200),
@@ -363,7 +363,6 @@ const OPERATOR_STATUSES: [(&str, u16); 31] = [
     ("operatorLookupMailSuppression", 200),
     ("operatorSuppressMailAddress", 200),
     ("operatorLiftMailSuppression", 200),
-    ("operatorGetSignupValve", 200),
     ("operatorSetSignupValve", 200),
     ("operatorListWaitlist", 200),
     ("operatorEraseWaitlistEntry", 204),

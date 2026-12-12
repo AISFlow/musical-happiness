@@ -5,7 +5,7 @@
 
 use fvoci_model::{
     Category, CategoryContainerMetadata, CategoryContainers, CategoryType, Container,
-    ContainerVisibility, User, is_id, new_id,
+    ContainerVisibility, User, WorkspaceEntry, is_id, new_id,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -120,12 +120,16 @@ fn categories_path(workspace_id: &str) -> String {
     format!("/w/{workspace_id}/categories")
 }
 
-/// `GetUserCategoryBoards`
+/// The user's sidebar in the workspace, as they enter it (`getWorkspaceEntry`).
 pub(crate) async fn category_boards(
     client: &Client,
     workspace_id: &str,
 ) -> Vec<CategoryContainers> {
-    client.get(&categories_path(workspace_id)).await.ok_json()
+    let entry: WorkspaceEntry = client
+        .get(&format!("/w/{workspace_id}/entry"))
+        .await
+        .ok_json();
+    entry.categories
 }
 
 /// `CreateCategory`
@@ -136,7 +140,7 @@ pub(crate) async fn create_category(client: &Client, category: &Category) -> Cat
         .created_json()
 }
 
-/// `UpdateCategoryBoard`
+/// Files a board under a category (`putCategoryContainer`).
 pub(crate) async fn file_board(
     client: &Client,
     workspace_id: &str,
@@ -144,15 +148,12 @@ pub(crate) async fn file_board(
     board_id: &str,
 ) {
     let response = client
-        .post_empty(&format!(
-            "/w/{workspace_id}/categories/{category_id}/containers/{board_id}"
-        ))
+        .put(
+            &format!("/w/{workspace_id}/categories/{category_id}/containers/{board_id}"),
+            &json!({}),
+        )
         .await;
     response.check_no_content();
-}
-
-pub(crate) async fn put_empty(client: &Client, path: &str) -> ApiResponse {
-    Client::send(client.request(Method::PUT, path)).await
 }
 
 fn names(category_boards: &[CategoryContainers]) -> Vec<&str> {
@@ -366,24 +367,20 @@ async fn hide_unhide_container() {
         category_boards(&th.client, TEST_WORKSPACE_ID).await[0].container_metadata[0].hidden
     };
 
-    let response = put_empty(&th.client, &format!("{place}/hide")).await;
-    response.check_no_content();
+    let hide = json!({"hidden": true});
+    let show = json!({"hidden": false});
+    th.client.put(&place, &hide).await.check_no_content();
     assert!(hidden().await, "hidden now");
 
     // Hiding a hidden board has no effect.
-    put_empty(&th.client, &format!("{place}/hide"))
-        .await
-        .check_no_content();
+    th.client.put(&place, &hide).await.check_no_content();
     assert!(hidden().await, "still hidden");
 
-    let response = put_empty(&th.client, &format!("{place}/unhide")).await;
-    response.check_no_content();
+    th.client.put(&place, &show).await.check_no_content();
     assert!(!hidden().await, "shown again");
 
     // Showing a visible board has no effect.
-    put_empty(&th.client, &format!("{place}/unhide"))
-        .await
-        .check_no_content();
+    th.client.put(&place, &show).await.check_no_content();
     assert!(!hidden().await, "still shown");
 
     th.teardown().await;
@@ -465,180 +462,6 @@ async fn create_category_creating_invalid_category() {
     th.teardown().await;
 }
 
-/// Updating a custom category persists its new name and state.
-#[tokio::test]
-async fn update_category_base_case() {
-    let th = Setup::native().start().await;
-    let user_id = stored_user(&th).await;
-    let created = th
-        .app
-        .create_category(category(TEST_WORKSPACE_ID, &user_id, "Category"))
-        .await
-        .expect("the category is created");
-
-    let change = Category {
-        name: "Renamed".to_owned(),
-        collapsed: true,
-        // Members that an update does not touch.
-        sort_order: 990,
-        created_at: 1,
-        category_type: CategoryType::System,
-        ..created.clone()
-    };
-    let updated = th
-        .app
-        .update_category(change)
-        .await
-        .expect("the owner updates the category");
-
-    assert_eq!(updated.name, "Renamed", "the name changed");
-    assert!(updated.collapsed, "the collapsed state changed");
-    assert!(
-        updated.updated_at >= created.updated_at,
-        "the update time moved"
-    );
-    assert_eq!(updated.sort_order, created.sort_order, "the place is kept");
-    assert_eq!(
-        updated.created_at, created.created_at,
-        "the creation time is kept"
-    );
-    assert_eq!(
-        updated.category_type,
-        CategoryType::Custom,
-        "the type is kept"
-    );
-    let stored = th.app.category(&created.id).await.expect("it is stored");
-    assert_eq!(stored, updated, "what is returned is what is stored");
-
-    th.teardown().await;
-}
-
-/// Rejects invalid category updates at the application layer.
-///
-/// The unknown-type case is checked over the API in
-/// [`update_category_refuses_invalid_requests`].
-#[tokio::test]
-async fn update_category_updating_invalid_category() {
-    let th = Setup::native().start().await;
-    let user_id = stored_user(&th).await;
-    let created = th
-        .app
-        .create_category(category(TEST_WORKSPACE_ID, &user_id, "Category"))
-        .await
-        .expect("the category is created");
-
-    // Without an identifier the update is given a fresh one, which names no category.
-    let no_id = Category {
-        id: String::new(),
-        ..created.clone()
-    };
-    let error = th
-        .app
-        .update_category(no_id)
-        .await
-        .expect_err("an update needs the identifier");
-    assert_eq!(error.status(), StatusCode::NOT_FOUND, "{error}");
-
-    let cases = [
-        (
-            Category {
-                name: String::new(),
-                ..created.clone()
-            },
-            "the category has no name",
-        ),
-        (
-            Category {
-                user_id: String::new(),
-                ..created.clone()
-            },
-            "the category names no user",
-        ),
-        (
-            Category {
-                workspace_id: String::new(),
-                ..created.clone()
-            },
-            "the category names no workspace",
-        ),
-    ];
-    for (invalid, message) in cases {
-        let error = th
-            .app
-            .update_category(invalid)
-            .await
-            .expect_err("an invalid category is refused");
-        assert_eq!(error.status(), StatusCode::BAD_REQUEST, "{error}");
-        assert_eq!(error.to_string(), message, "the reason");
-    }
-    let stored = th.app.category(&created.id).await.expect("it is stored");
-    assert_eq!(stored, created, "nothing changed");
-
-    th.teardown().await;
-}
-
-/// Rejects updating a category owned by another user.
-#[tokio::test]
-async fn update_category_trying_to_update_someone_elses_category() {
-    let th = Setup::native().start().await;
-    let user_id = stored_user(&th).await;
-    let created = th
-        .app
-        .create_category(category(TEST_WORKSPACE_ID, &user_id, "Category"))
-        .await
-        .expect("the category is created");
-
-    let change = Category {
-        name: "Taken over".to_owned(),
-        user_id: th.stranger().await,
-        ..created.clone()
-    };
-    let error = th
-        .app
-        .update_category(change)
-        .await
-        .expect_err("another user's category cannot be updated");
-
-    // Another user's category, like one of another workspace, does not exist for this one.
-    assert_eq!(error.status(), StatusCode::NOT_FOUND, "{error}");
-    assert_eq!(error.to_string(), "category not found", "the answer");
-    let stored = th.app.category(&created.id).await.expect("it is stored");
-    assert_eq!(stored, created, "nothing changed");
-
-    th.teardown().await;
-}
-
-/// Rejects updating a category belonging to another workspace.
-#[tokio::test]
-async fn update_category_trying_to_update_some_other_workspaces_category() {
-    let th = Setup::native().start().await;
-    let user_id = stored_user(&th).await;
-    let created = th
-        .app
-        .create_category(category(TEST_WORKSPACE_ID, &user_id, "Category"))
-        .await
-        .expect("the category is created");
-
-    let change = Category {
-        name: "Moved".to_owned(),
-        workspace_id: ROOT_WORKSPACE_ID.to_owned(),
-        ..created.clone()
-    };
-    let error = th
-        .app
-        .update_category(change)
-        .await
-        .expect_err("a category of another workspace cannot be updated");
-
-    // Another user's category, like one of another workspace, does not exist for this one.
-    assert_eq!(error.status(), StatusCode::NOT_FOUND, "{error}");
-    assert_eq!(error.to_string(), "category not found", "the answer");
-    let stored = th.app.category(&created.id).await.expect("it is stored");
-    assert_eq!(stored, created, "nothing changed");
-
-    th.teardown().await;
-}
-
 /// The answer that creates the default category of a user who has other categories is
 /// the same as the next one: the categories in their order, with their `sortOrder` as
 /// stored. (It was off once: the new category last, the others not yet moved.)
@@ -684,78 +507,6 @@ async fn default_category(th: &TestServer, user_id: &str, workspace_id: &str) ->
         .map(|entry| entry.category)
         .find(|category| category.category_type == CategoryType::System)
         .expect("the default category exists")
-}
-
-/// Renaming a system category is refused.
-#[tokio::test]
-async fn update_category_should_not_be_allowed_to_rename_system_category() {
-    let th = Setup::native().start().await;
-    let user_id = stored_user(&th).await;
-    let system = default_category(&th, &user_id, TEST_WORKSPACE_ID).await;
-
-    let change = Category {
-        name: "Updated Name".to_owned(),
-        ..system.clone()
-    };
-    let updated = th
-        .app
-        .update_category(change)
-        .await
-        .expect("the update is accepted");
-
-    assert_eq!(updated.name, "Boards", "the name is not changed");
-    assert_eq!(
-        updated.category_type,
-        CategoryType::System,
-        "still a system one"
-    );
-
-    th.teardown().await;
-}
-
-/// Both system and custom categories can be collapsed and expanded.
-#[tokio::test]
-async fn update_category_should_be_allowed_to_collapse_and_expand_any_category_type() {
-    let th = Setup::native().start().await;
-    let user_id = stored_user(&th).await;
-    let system = default_category(&th, &user_id, TEST_WORKSPACE_ID).await;
-    assert!(!system.collapsed, "expanded to begin with");
-
-    let change = Category {
-        name: "Updated Name".to_owned(),
-        collapsed: true,
-        // The type of the request is ignored: the category stays a system one.
-        category_type: CategoryType::Custom,
-        ..system.clone()
-    };
-    let updated = th
-        .app
-        .update_category(change)
-        .await
-        .expect("the update is accepted");
-
-    assert_eq!(
-        updated.name, "Boards",
-        "the name should not have been updated"
-    );
-    assert!(updated.collapsed, "collapsed now");
-    assert_eq!(
-        updated.category_type,
-        CategoryType::System,
-        "still a system one"
-    );
-
-    let expanded = th
-        .app
-        .update_category(Category {
-            collapsed: false,
-            ..updated
-        })
-        .await
-        .expect("the update is accepted");
-    assert!(!expanded.collapsed, "expanded again");
-
-    th.teardown().await;
 }
 
 /// Deleting a custom category succeeds and returns it.
@@ -1152,14 +903,16 @@ async fn get_user_category_containers_user_had_no_default_category_and_had_board
     th.teardown().await;
 }
 
-/// Listing categories creates an empty default Boards category when the user has no boards.
+/// Entering the workspace creates an empty default Boards category when the user has no
+/// boards.
 #[tokio::test]
 async fn get_user_category_containers_user_had_no_default_category_but_had_no_boards() {
     let th = Setup::native().start().await.init_basic().await;
 
-    let response = th.client.get(&format!("{ROOT_WS}/categories")).await;
+    let response = th.client.get(&format!("{ROOT_WS}/entry")).await;
 
-    let listed: Vec<CategoryContainers> = response.ok_json();
+    let listed: Vec<CategoryContainers> =
+        serde_json::from_value(response.value()["categories"].clone()).expect("the sidebar");
     assert_eq!(
         names(&listed),
         ["Boards"],
@@ -1168,7 +921,7 @@ async fn get_user_category_containers_user_had_no_default_category_but_had_no_bo
     assert!(listed[0].container_metadata.is_empty(), "with no boards");
     // The exact wire format of an entry.
     let user = th.client.me().await;
-    let entry = &response.value()[0];
+    let entry = &response.value()["categories"][0];
     assert_eq!(
         *entry,
         json!({

@@ -472,11 +472,8 @@ async fn a_request_is_finished_when_its_client_disconnects() {
             .flatten()
             .filter_map(|board| board["id"].as_str())
             .collect();
-        let categories = th
-            .client
-            .get(&format!("{ROOT_WS}/categories"))
-            .await
-            .value();
+        let categories =
+            th.client.get(&format!("{ROOT_WS}/entry")).await.value()["categories"].clone();
         let filed: Vec<&str> = categories
             .as_array()
             .into_iter()

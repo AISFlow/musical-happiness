@@ -63,7 +63,7 @@
 | `containerMemberRemoved` | `workspaceId`, `member`(`{containerId, userId}`) | 위와 같은 연결, 그리고 빠진 사용자의 연결 |
 | `userChanged` | `workspaceId`, `userId`. 이름은 싣지 않는다: 받은 클라이언트가 그 사람을 다시 읽는다(`getWorkspaceUsersById`) | 그 워크스페이스를 구독한 연결 가운데 사용자가 그 사람을 이름으로 보는 것(`permissions::sees_person`: 구성원은 모두, 손님은 같은 보드에 있는 사람). 그 사람 자신의 연결도 |
 | `categoryChanged` | `workspaceId`, `category`(`Category`) | 카테고리 주인의, 그 워크스페이스를 구독한 연결 모두(아래) |
-| `containerCategoriesChanged` | `workspaceId`, `containerCategories`(`{containerId, categoryId, hidden}`의 목록). **목록은 바꾼 항목들이지 전체가 아니다**: `setContainerCategory`와 보드를 기본 카테고리에 넣는 조작은 그 카테고리의 보드 전부를, `hideContainer`·`unhideContainer`·`restoreContainer`는 항목 하나를 싣는다. 받는 쪽은 항목마다 덮어쓴다(목록으로 갈아 끼우면 보드를 잃는다) | 그 사용자의 연결 모두 |
+| `containerCategoriesChanged` | `workspaceId`, `containerCategories`(`{containerId, categoryId, hidden}`의 목록). **목록은 바꾼 항목들이지 전체가 아니다**: `putCategoryContainer`와 보드를 기본 카테고리에 넣는 조작은 그 카테고리의 보드 전부를, `restoreContainer`는 항목 하나를 싣는다. 받는 쪽은 항목마다 덮어쓴다(목록으로 갈아 끼우면 보드를 잃는다) | 그 사용자의 연결 모두 |
 | `categoriesReordered` | `workspaceId`, `categoryOrder`(카테고리 ID의 새 순서) | 그 사용자의 연결 모두 |
 | `categoryContainersReordered` | `workspaceId`, `categoryId`, `containerOrder`(그 카테고리의 보드 ID의 새 순서) | 그 사용자의 연결 모두 |
 | `favoritesChanged` | `workspaceId`. 무엇이 바뀌었는지 싣지 않는다: 받은 클라이언트가 즐겨찾기를 다시 읽는다(`getFavorites`) | 즐겨찾기 주인의, 그 워크스페이스를 구독한 연결 모두 |
@@ -107,10 +107,10 @@
 | `addMember`, `joinContainer`, `updateMember` | `containerMemberChanged`. 이미 멤버인 사용자의 `addMember`·`joinContainer`, 멤버가 아닌 사용자의 `updateMember`는 아무것도 내지 않는다. 템플릿이 아닌 보드에 새로 든 멤버는 기본 카테고리에 들어가며 `containerCategoriesChanged`도 받는다 |
 | `removeMember`, `leaveContainer` | `containerMemberRemoved` |
 | `addTeamMember`, `removeTeamMember`, `deleteTeam`, `setContainerTeam`, `removeContainerTeam` | 역할이 바뀐 보드와 사람마다 `containerMemberRemoved`(역할이 생기거나 오른 때에도): 받은 클라이언트는 보드의 멤버를 다시 읽는다. 사람을 넣고 빼면 그 팀이 걸린 보드마다 그 사람의 것, 팀을 지우면 그 팀이 걸린 보드마다 그 팀의 사람 모두의 것, 보드의 팀 역할을 주고 바꾸고 떼면 그 보드에서 그 팀의 사람 모두의 것이다. 팀이 이미 그 역할이었거나 뗄 역할이 없었으면, 이미 팀에 있는 사람을 넣거나 팀에 없는 사람을 빼면, 또 팀이 걸린 보드나 팀의 사람이 없으면 아무것도 내지 않는다 |
-| `createCategory`, `updateCategory`, `deleteCategory` | `categoryChanged`. 지운 카테고리는 `deletedAt`이 있다. `deleteCategory`는 그 보드들을 기본 카테고리로 옮기며 `containerCategoriesChanged`도 낸다 |
-| `getCategories`와 기본 카테고리를 쓰는 위의 조작 | 사용자에게 기본 카테고리가 아직 없으면 만들면서 `categoryChanged`와 `containerCategoriesChanged`를 낸다(읽기인 `GET`도) |
+| `createCategory`, `patchCategory`, `deleteCategory` | `categoryChanged`. 지운 카테고리는 `deletedAt`이 있다. `deleteCategory`는 그 보드들을 기본 카테고리로 옮기며 `containerCategoriesChanged`도 낸다 |
+| `getWorkspaceEntry`와 기본 카테고리를 쓰는 위의 조작 | 사용자에게 기본 카테고리가 아직 없으면 만들면서 `categoryChanged`와 `containerCategoriesChanged`를 낸다(읽기인 `GET`도) |
 | `reorderCategories` | `categoriesReordered` |
-| `setContainerCategory`, `hideContainer`, `unhideContainer` | `containerCategoriesChanged` |
+| `putCategoryContainer` | `containerCategoriesChanged`와 `categoryContainersReordered` |
 | `reorderCategoryContainers` | `categoryContainersReordered` |
 | `putFavorite`(새로 붙였을 때), `deleteFavorite`(떼었을 때), `reorderFavorites` | `favoritesChanged`. 이미 붙어 있던 것을 다시 붙이거나 없는 것을 떼면 아무것도 내지 않는다 |
 | `setPublicLink`(끄기, 새 토큰) | 옛 토큰으로 따라가던 연결에 `blocksUnsubscribed` |

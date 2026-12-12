@@ -9,9 +9,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::common::ROOT_WS;
 use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TestServer};
-use crate::sidebar::{
-    category, category_boards, create_category, file_board, open_board, put_empty,
-};
+use crate::sidebar::{category, category_boards, create_category, file_board, open_board};
 
 /// How long to wait for a message that should arrive.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -96,11 +94,11 @@ async fn category_changes_are_sent_to_the_users_connection() {
     );
 
     let path = format!("{ROOT_WS}/categories/{}", created.id);
-    let change = Category {
-        name: "Cat B".to_owned(),
-        ..created.clone()
-    };
-    let renamed: Category = th.client.put(&path, &change).await.ok_json();
+    let renamed: Category = th
+        .client
+        .patch(&path, &json!({"name": "Cat B"}))
+        .await
+        .ok_json();
     assert_eq!(
         expect_message(&mut socket, "updating a category").await,
         json!({"type": "categoryChanged", "workspaceId": ROOT_WORKSPACE_ID, "category": renamed}),
@@ -126,6 +124,7 @@ async fn category_changes_are_sent_to_the_users_connection() {
     let board_id = open_board(&th, ROOT_WORKSPACE_ID).await;
     file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, &board_id).await;
     expect_message(&mut socket, "filing a board").await;
+    expect_message(&mut socket, "the order of the filed board").await;
     let stored = th
         .app
         .category(&created.id)
@@ -158,7 +157,8 @@ async fn category_changes_are_sent_to_the_users_connection() {
 }
 
 /// Filing, hiding, showing and reordering the boards of a category is sent to the user's
-/// connection.
+/// connection: a filing, a hiding and a showing send every board of the category and
+/// then their order.
 #[tokio::test]
 async fn category_container_changes_are_sent_to_the_users_connection() {
     let th = Setup::native().start().await.init_basic().await;
@@ -168,44 +168,52 @@ async fn category_container_changes_are_sent_to_the_users_connection() {
         create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
     let path = format!("{ROOT_WS}/categories/{}", created.id);
     let mut socket = subscribed_socket(&th, ROOT_WORKSPACE_ID, &user.id).await;
-    let board_change = |boards: Value| json!({"type": "containerCategoriesChanged", "workspaceId": ROOT_WORKSPACE_ID, "containerCategories": boards});
     let first = open_board(&th, ROOT_WORKSPACE_ID).await;
     let second = open_board(&th, ROOT_WORKSPACE_ID).await;
-    let shown = json!({"containerId": first, "categoryId": created.id, "hidden": false});
-    let hidden = json!({"containerId": first, "categoryId": created.id, "hidden": true});
+    let filed = |board: &str, hidden: bool| json!({"containerId": board, "categoryId": created.id, "hidden": hidden});
+    let mut expect_filed = async |what: &str, boards: Value, order: &[&str]| {
+        assert_eq!(
+            expect_message(&mut socket, what).await,
+            json!({"type": "containerCategoriesChanged", "workspaceId": ROOT_WORKSPACE_ID, "containerCategories": boards}),
+            "after {what}: the boards"
+        );
+        assert_eq!(
+            expect_message(&mut socket, what).await,
+            json!({
+                "type": "categoryContainersReordered",
+                "categoryId": created.id,
+                "containerOrder": order,
+                "workspaceId": ROOT_WORKSPACE_ID,
+            }),
+            "after {what}: their order"
+        );
+    };
 
-    // Filing a board sends all the boards of the category.
     file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, &first).await;
-    assert_eq!(
-        expect_message(&mut socket, "filing a board").await,
-        board_change(json!([shown])),
-        "after filing a board"
-    );
+    expect_filed("filing a board", json!([filed(&first, false)]), &[&first]).await;
     file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, &second).await;
-    let message = expect_message(&mut socket, "filing a second board").await;
-    assert_eq!(
-        message["containerCategories"].as_array().map(Vec::len),
-        Some(2),
-        "after filing a second board: {message}"
-    );
-
-    // Hiding and showing send the one board.
-    put_empty(&th.client, &format!("{path}/containers/{first}/hide"))
-        .await
-        .check_no_content();
-    assert_eq!(
-        expect_message(&mut socket, "hiding a board").await,
-        board_change(json!([hidden])),
-        "after hiding a board"
-    );
-    put_empty(&th.client, &format!("{path}/containers/{first}/unhide"))
-        .await
-        .check_no_content();
-    assert_eq!(
-        expect_message(&mut socket, "showing a board").await,
-        board_change(json!([shown])),
-        "after showing a board"
-    );
+    let both = [first.as_str(), second.as_str()];
+    expect_filed(
+        "filing a second board",
+        json!([filed(&first, false), filed(&second, false)]),
+        &both,
+    )
+    .await;
+    for hidden in [true, false] {
+        th.client
+            .put(
+                &format!("{path}/containers/{first}"),
+                &json!({"hidden": hidden}),
+            )
+            .await
+            .check_no_content();
+        expect_filed(
+            &format!("hiding a board: {hidden}"),
+            json!([filed(&first, hidden), filed(&second, false)]),
+            &both,
+        )
+        .await;
+    }
 
     let board_order = [second.as_str(), first.as_str()];
     th.client
@@ -246,21 +254,15 @@ async fn the_default_category_is_created_once_by_concurrent_requests() {
         response.check_created();
     }
 
-    let categories = th
-        .client
-        .get(&format!("{ROOT_WS}/categories"))
-        .await
-        .value();
-    let categories = categories.as_array().expect("a list of categories");
+    let categories = category_boards(&th.client, ROOT_WORKSPACE_ID).await;
     assert_eq!(categories.len(), 1, "one default category: {categories:?}");
     assert_eq!(
-        categories[0]["name"],
-        json!("Boards"),
+        categories[0].category.name, "Boards",
         "default category name"
     );
     assert_eq!(
-        categories[0]["containerMetadata"].as_array().map(Vec::len),
-        Some(12),
+        categories[0].container_metadata.len(),
+        12,
         "with all twelve boards filed"
     );
     th.teardown().await;
@@ -310,12 +312,13 @@ async fn a_restored_board_is_filed_where_it_was_and_the_users_are_told() {
     file_board(&th.client, ROOT_WORKSPACE_ID, &created.id, &board.id).await;
     file_board(&th.client2, ROOT_WORKSPACE_ID, &gone.id, &board.id).await;
     let category_path = format!("{ROOT_WS}/categories/{}", created.id);
-    put_empty(
-        &th.client,
-        &format!("{category_path}/containers/{}/hide", board.id),
-    )
-    .await
-    .check_no_content();
+    th.client
+        .put(
+            &format!("{category_path}/containers/{}", board.id),
+            &json!({"hidden": true}),
+        )
+        .await
+        .check_no_content();
     let mut socket = subscribed_socket(&th, ROOT_WORKSPACE_ID, &user.id).await;
     let mut other_socket =
         subscribed_socket_of(&th, &th.client2, ROOT_WORKSPACE_ID, &other.id).await;

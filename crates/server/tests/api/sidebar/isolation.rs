@@ -59,9 +59,10 @@ async fn filing_a_board_into_another_users_category_is_refused() {
             let response = two
                 .th
                 .client2
-                .post_empty(&format!(
-                    "{ROOT_WS}/categories/{category_id}/containers/{board_id}"
-                ))
+                .put(
+                    &format!("{ROOT_WS}/categories/{category_id}/containers/{board_id}"),
+                    &json!({}),
+                )
                 .await;
             check_error(&response, StatusCode::NOT_FOUND, "category not found");
         }
@@ -135,19 +136,10 @@ async fn another_users_category_cannot_be_changed() {
     let intruder = &two.th.client2;
     let path = format!("{ROOT_WS}/categories/{}", two.category.id);
 
-    // Update, whoever the body says the category belongs to.
-    let as_owner = Category {
-        name: "Taken over".to_owned(),
-        ..two.category.clone()
-    };
-    let as_intruder = Category {
-        user_id: two.intruder_id.clone(),
-        ..as_owner.clone()
-    };
-    for body in [&as_owner, &as_intruder] {
-        let response = intruder.put(&path, body).await;
-        check_error(&response, StatusCode::NOT_FOUND, "category not found");
-    }
+    // Change.
+    let change = json!({"name": "Taken over", "collapsed": true});
+    let response = intruder.patch(&path, &change).await;
+    check_error(&response, StatusCode::NOT_FOUND, "category not found");
 
     // Delete.
     let response = intruder.delete(&path).await;
@@ -169,7 +161,7 @@ async fn another_users_category_cannot_be_changed() {
     // The same answers as for a category nobody has.
     for nobodys in [UNKNOWN_ID, "nope"] {
         let nobody = &format!("{ROOT_WS}/categories/{nobodys}");
-        let response = intruder.put(nobody, &as_intruder).await;
+        let response = intruder.patch(nobody, &change).await;
         check_error(&response, StatusCode::NOT_FOUND, "category not found");
         let response = intruder.delete(nobody).await;
         check_error(&response, StatusCode::NOT_FOUND, "category not found");
@@ -177,28 +169,25 @@ async fn another_users_category_cannot_be_changed() {
 
     // Hide and show.
     let place = format!("{path}/containers/{}", two.board_id);
-    let response = put_empty(intruder, &format!("{place}/hide")).await;
+    let (hide, show) = (json!({"hidden": true}), json!({"hidden": false}));
+    let response = intruder.put(&place, &hide).await;
     check_error(&response, StatusCode::NOT_FOUND, "category not found");
     assert_eq!(
         two.owner_view().await,
         before,
         "hiding by another user changes nothing"
     );
-    put_empty(&two.th.client, &format!("{place}/hide"))
-        .await
-        .check_no_content();
+    two.th.client.put(&place, &hide).await.check_no_content();
     let hidden_by_owner = two.owner_view().await;
     assert_ne!(hidden_by_owner, before, "the owner hides the board");
-    let response = put_empty(intruder, &format!("{place}/unhide")).await;
+    let response = intruder.put(&place, &show).await;
     check_error(&response, StatusCode::NOT_FOUND, "category not found");
     assert_eq!(
         two.owner_view().await,
         hidden_by_owner,
         "showing by another user changes nothing"
     );
-    put_empty(&two.th.client, &format!("{place}/unhide"))
-        .await
-        .check_no_content();
+    two.th.client.put(&place, &show).await.check_no_content();
 
     assert_eq!(
         two.owner_view().await,

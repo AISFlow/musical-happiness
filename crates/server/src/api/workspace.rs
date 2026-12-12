@@ -430,13 +430,13 @@ async fn handle_get_workspace_boards(Delegated(ws, ..): Delegated<Read, InWorksp
 ///
 /// What a client reads of a workspace on entering it, in one answer read in one snapshot
 /// of the database: the people the user sees there (`users`), as `getWorkspaceUsers`
-/// lists them without a search; their sidebar (`categories`), as `getCategories` has it,
-/// the default category made first if they have none; and the containers they list
-/// (`containers`): the boards, the wikis, the diaries, the courses and the trips, in
-/// that order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,
-/// `getDiaries` and `getCourses` list them (oldest first), and the trips they read, the
-/// newest first. Diaries in the user's own space alone. A session's alone, as the
-/// diaries and the trips are: a personal API token is refused (403, reason
+/// lists them without a search; their sidebar (`categories`): their categories by
+/// `sortOrder`, each with its containers in their order, the default one made first if
+/// they have none; and the containers they list (`containers`): the boards, the wikis,
+/// the diaries, the courses and the trips, those of a kind as `getWorkspaceBoards`,
+/// `getWikis`, `getDiaries` and `getCourses` list them (oldest first), and the trips
+/// they read, the newest first. Diaries in the user's own space alone. A session's
+/// alone, as the diaries and the trips are: a personal API token is refused (403, reason
 /// `token_forbidden_endpoint`). 404 unless the user is a member of the workspace.
 #[utoipa::path(
     get,

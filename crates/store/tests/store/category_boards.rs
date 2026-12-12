@@ -3,12 +3,23 @@
 //! and boards are stored first.
 
 use fvoci_model::{
-    Category, CategoryContainerMetadata, CategoryContainers, SidebarVisibility, new_id,
+    Category, CategoryContainerMetadata, CategoryContainerUpdate, CategoryContainers, new_id,
 };
 use fvoci_store::{Store, StoreError};
 
 use crate::categories::{create_boards, ids, now_millis, visible};
 use crate::common;
+
+/// A board hidden where it is filed.
+const HIDE: CategoryContainerUpdate = CategoryContainerUpdate {
+    index: None,
+    hidden: Some(true),
+};
+/// A board shown where it is filed.
+const SHOW: CategoryContainerUpdate = CategoryContainerUpdate {
+    index: None,
+    hidden: Some(false),
+};
 
 /// The user and the workspace whose sidebar a test looks at.
 struct Sidebar {
@@ -46,6 +57,27 @@ impl Sidebar {
             .find(|category_boards| category_boards.category.id == category_id)
             .expect("the category is listed")
             .container_metadata
+    }
+
+    /// Hides or shows a board of the user where it is filed, in `category_id`, as
+    /// `update` ([`HIDE`] or [`SHOW`]) says.
+    async fn set_hidden(
+        &self,
+        store: &Store,
+        category_id: &str,
+        board_id: &str,
+        update: CategoryContainerUpdate,
+    ) {
+        store
+            .put_category_container(
+                &self.user_id,
+                &self.workspace_id,
+                category_id,
+                board_id,
+                &update,
+            )
+            .await
+            .expect("the board is hidden or shown");
     }
 }
 
@@ -290,7 +322,7 @@ async fn add_update_category_container() {
 
 /// Setting whether a board shows in its category.
 #[tokio::test]
-async fn set_container_visibility() {
+async fn hide_a_container() {
     let test = common::setup().await;
     let store = &test.store;
     let sidebar = Sidebar::create(store).await;
@@ -307,10 +339,7 @@ async fn set_container_visibility() {
         .await
         .expect("the board is added");
 
-    store
-        .set_container_visibility(user_id, &category_id, &board1, SidebarVisibility::Visible)
-        .await
-        .expect("the board is made visible");
+    sidebar.set_hidden(store, &category_id, &board1, SHOW).await;
 
     // verify set visibility
     let category_boards = sidebar.category_boards(store).await;
@@ -320,10 +349,7 @@ async fn set_container_visibility() {
     assert_eq!(metadata.len(), 1, "got {metadata:?}");
     assert!(!metadata[0].hidden, "got {metadata:?}");
 
-    store
-        .set_container_visibility(user_id, &category_id, &board1, SidebarVisibility::Hidden)
-        .await
-        .expect("the board is hidden");
+    sidebar.set_hidden(store, &category_id, &board1, HIDE).await;
 
     // verify set visibility
     let category_boards = sidebar.category_boards(store).await;
@@ -397,10 +423,7 @@ async fn sort_orders_of_added_reordered_and_moved_boards() {
     );
 
     // A board moved to another category keeps its hidden flag and its sort order.
-    store
-        .set_container_visibility(user_id, &a, &two, SidebarVisibility::Hidden)
-        .await
-        .expect("the board is hidden");
+    sidebar.set_hidden(store, &a, &two, HIDE).await;
     store
         .add_update_category_container(user_id, &b, &ids(&[&two, &one, &two]))
         .await
@@ -422,15 +445,12 @@ async fn sort_orders_of_added_reordered_and_moved_boards() {
         "the moved boards keep their order and their hidden flag"
     );
 
-    // Visibility is keyed by user, category and board; a mismatch changes nothing.
-    store
-        .set_container_visibility(user_id, &a, &two, SidebarVisibility::Visible)
+    // Another user's category is none of the user's: nothing moves or shows.
+    let error = store
+        .put_category_container(&someone_else, &sidebar.workspace_id, &b, &two, &SHOW)
         .await
-        .expect("a board of another category is not found, which is not an error");
-    store
-        .set_container_visibility(&someone_else, &b, &two, SidebarVisibility::Visible)
-        .await
-        .expect("a board of another user is not found, which is not an error");
+        .expect_err("another user's category is not found");
+    assert!(error.is_not_found(), "got {error:?}");
     assert!(
         sidebar.boards_of(store, &b).await[1].hidden,
         "the board is still hidden"
@@ -548,10 +568,7 @@ async fn deleting_a_category_files_its_boards_under_nothing() {
         .add_update_category_container(user_id, &kept, std::slice::from_ref(&three))
         .await
         .expect("a board is filed under the category that stays");
-    store
-        .set_container_visibility(user_id, &doomed, &one, SidebarVisibility::Hidden)
-        .await
-        .expect("the board is hidden");
+    sidebar.set_hidden(store, &doomed, &one, HIDE).await;
 
     store
         .delete_category(&doomed, user_id, &sidebar.workspace_id)
@@ -620,10 +637,7 @@ async fn deleting_a_category_of_another_user_or_workspace_changes_nothing() {
         .reorder_category_containers(&category_id, ids(&[&two, &one]))
         .await
         .expect("the boards are ordered");
-    store
-        .set_container_visibility(user_id, &category_id, &two, SidebarVisibility::Hidden)
-        .await
-        .expect("a board is hidden");
+    sidebar.set_hidden(store, &category_id, &two, HIDE).await;
     let before = sidebar.category_boards(store).await;
     assert_eq!(
         before[0].container_metadata,

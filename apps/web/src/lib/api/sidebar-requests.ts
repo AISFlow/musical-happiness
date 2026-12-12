@@ -22,14 +22,6 @@ export class ServerSidebar {
     this.#userId = userId;
   }
 
-  async categories(workspaceId: string): Promise<Category[]> {
-    const categories = await this.#http.request<Schemas['CategoryContainers'][]>(
-      underWorkspace('/categories'),
-      { workspaceId },
-    );
-    return categories.map(categoryOf);
-  }
-
   #turn<T>(workspaceId: string, write: () => Promise<T>): Promise<T> {
     return this.#turns.run(`sidebar ${workspaceId}`, write);
   }

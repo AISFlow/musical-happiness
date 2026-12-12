@@ -20,15 +20,6 @@ use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 
 impl App {
-    /// Reads the active instance signup valve state.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error.
-    pub async fn signup_valve(&self) -> Result<SignupValveState, AppError> {
-        Ok(self.store().signup_valve().await?)
-    }
-
     /// Enforces the active signup valve on self-service registration (`POST /register`).
     /// First-user bootstrap always passes; valid invitations do not call this check.
     ///
@@ -90,15 +81,6 @@ impl App {
         Ok(WaitlistJoined {
             status: "recorded".to_owned(),
         })
-    }
-
-    /// Reads the current signup valve for `/admin`.
-    ///
-    /// # Errors
-    ///
-    /// Returns store errors.
-    pub async fn operator_signup_valve(&self) -> Result<SignupValveState, AppError> {
-        Ok(self.store().signup_valve().await?)
     }
 
     /// Updates the active signup valve and records an audited `operator_audit_log` row.

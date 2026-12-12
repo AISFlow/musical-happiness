@@ -80,7 +80,7 @@ const ROUTES: [&str; 52] = [
     "archive: export board",
     "archive: open an upload",
     "archive: export workspace",
-    "categories: list",
+    "workspace: entry",
     "workspace: boards",
     "workspace: templates",
     "workspace: search",
@@ -491,7 +491,7 @@ async fn workspace_request(route: &str, fx: &Fixture<'_>, me: &str) -> Request {
         "archive: export workspace" => {
             Request::new(Method::GET, format!("{workspace}/archive/export"))
         }
-        "categories: list" => Request::new(Method::GET, format!("{workspace}/categories")),
+        "workspace: entry" => Request::new(Method::GET, format!("{workspace}/entry")),
         "workspace: boards" => Request::new(Method::GET, format!("{workspace}/boards")),
         "workspace: templates" => Request::new(Method::GET, format!("{workspace}/templates")),
         "workspace: search" => {

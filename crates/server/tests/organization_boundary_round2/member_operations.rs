@@ -470,7 +470,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let attachment = attached(&founder, &at, &board, &card, &file).await;
     let (invitation, member) = invited_member(server, &founder, &at, name).await;
     let member_id = member.me().await.id;
-    let categories = member.get(&format!("{at}/categories")).await.value();
+    let categories = member.get(&format!("{at}/entry")).await.value()["categories"].clone();
     let shared: [&str; 5] = [&board, &wiki, &course, &trip.trip, &journal];
     let [rt, wt, ct, tt, jt] = share_and_join(&founder, &member, &at, shared).await;
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
