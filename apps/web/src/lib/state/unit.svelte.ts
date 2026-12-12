@@ -84,10 +84,7 @@ export class UnitStore extends OpenTreeItem<CourseUnit, CourseUnitDetail> {
   }
 
   protected override onCommented(): void {
-    if (!this.canWatch) return;
-    this.#watchGen += 1;
-    this.watching = true;
-    this.course.noteWatching(this.unitId, true);
+    if (this.canWatch) this.#noteWatching(true);
   }
 
   protected override extraRead(): Promise<void> {
@@ -98,43 +95,58 @@ export class UnitStore extends OpenTreeItem<CourseUnit, CourseUnitDetail> {
     return this.course.workspace.backend.upload(this.course.courseId, file, options);
   }
 
+  /** Reads whether the reader watches the unit; a switch under way wins over what it says. */
   async #readWatch(): Promise<void> {
     if (!this.canWatch) return;
     this.#watchGen += 1;
     const gen = this.#watchGen;
     const isWatching = await this.course.isWatchingUnit(this.unitId);
-    if (!this.isClosed && gen === this.#watchGen && isWatching !== undefined) {
+    if (
+      !this.isClosed &&
+      gen === this.#watchGen &&
+      isWatching !== undefined &&
+      !this.watchingBusy
+    ) {
       this.watching = isWatching;
     }
   }
 
+  /**
+   * Switches watching: shown at once, and taken again once the server has it,
+   * over a reading answered meanwhile. Refused, it goes back with a report,
+   * the unit left or not: the course's list outlives the unit. Ending a watch
+   * that is gone already (404) leaves it ended.
+   */
   async setWatching(next: boolean): Promise<void> {
     if (!this.canWatch || this.watchingBusy) return;
     const courses = this.course.workspace.backend.course;
     const workspaceId = this.course.workspace.info?.id;
     const meId = this.course.workspace.me?.id;
-    if (!courses || !workspaceId || !meId) return;
     const before = this.watching;
-    this.#watchGen += 1;
-    this.watching = next;
-    this.course.noteWatching(this.unitId, next);
+    if (!courses || !workspaceId || !meId || before === undefined) return;
+    this.#noteWatching(next);
     this.watchingBusy = true;
     try {
       if (next) await courses.watchUnit(workspaceId, this.unitId, meId);
       else await courses.unwatchUnit(workspaceId, this.unitId, meId);
+      this.#noteWatching(next);
     } catch (error) {
-      if (this.isClosed) return;
       if (!next && isBackendError(error) && error.status === 404) {
-        this.watching = false;
-        this.course.noteWatching(this.unitId, false);
+        this.#noteWatching(false);
       } else {
-        this.watching = before;
-        if (before !== undefined) this.course.noteWatching(this.unitId, before);
+        this.#noteWatching(before);
         this.course.workspace.report('save', error);
       }
     } finally {
       this.watchingBusy = false;
     }
+  }
+
+  /** Takes `watching` here and in the course's list, over any reading under way. */
+  #noteWatching(watching: boolean): void {
+    this.#watchGen += 1;
+    this.watching = watching;
+    this.course.noteWatching(this.unitId, watching);
   }
 
   /** Applies an authoritative restored `CourseUnitDetail` immediately (W1.4). */
