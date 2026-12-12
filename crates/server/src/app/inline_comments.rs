@@ -24,8 +24,16 @@ use crate::permissions::ContainerPermission;
 /// Block types that may carry inline text-range comment threads.
 const INLINE_COMMENT_BLOCKS: [BlockType; 3] = [BlockType::Page, BlockType::Card, BlockType::Unit];
 
-const VIEW_DENIED: &str = "access denied to view inline comments on this block";
-const COMMENT_DENIED: &str = "access denied to comment on this block";
+/// What reading the inline threads of a block needs, and the refusal without it.
+const TO_VIEW: (ContainerPermission, &str) = (
+    ContainerPermission::View,
+    "access denied to view inline comments on this block",
+);
+/// What writing in the inline threads of a block needs, and the refusal without it.
+const TO_COMMENT: (ContainerPermission, &str) = (
+    ContainerPermission::CommentCards,
+    "access denied to comment on this block",
+);
 const EDIT_OTHERS_DENIED: &str = "only the author may edit an inline comment message";
 const DELETE_OTHERS_DENIED: &str = "access denied to delete other users' inline comments";
 const STATUS_DENIED: &str =
@@ -46,13 +54,7 @@ impl App {
         filter: InlineCommentStatusFilter,
     ) -> Result<Vec<InlineCommentThread>, AppError> {
         let (_on, block) = self
-            .reach_inline_block(
-                workspace_id,
-                user_id,
-                block_id,
-                ContainerPermission::View,
-                VIEW_DENIED,
-            )
+            .reach_inline_block(workspace_id, user_id, block_id, TO_VIEW)
             .await?;
         Ok(self
             .store()
@@ -77,13 +79,7 @@ impl App {
         decode: impl FnOnce() -> Result<NewInlineCommentThread, AppError>,
     ) -> Result<InlineCommentThread, AppError> {
         let (_on, block) = self
-            .reach_inline_block(
-                workspace_id,
-                user_id,
-                block_id,
-                ContainerPermission::CommentCards,
-                COMMENT_DENIED,
-            )
+            .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let checked = decode()?.check_request()?;
         let place = InlineCommentPlace {
@@ -141,13 +137,7 @@ impl App {
         decode: impl FnOnce() -> Result<NewInlineCommentMessage, AppError>,
     ) -> Result<InlineCommentMessage, AppError> {
         let (_on, block) = self
-            .reach_inline_block(
-                workspace_id,
-                user_id,
-                block_id,
-                ContainerPermission::CommentCards,
-                COMMENT_DENIED,
-            )
+            .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let checked = decode()?.check_request()?;
         let place = InlineCommentPlace {
@@ -177,13 +167,7 @@ impl App {
         decode: impl FnOnce() -> Result<InlineCommentMessagePatch, AppError>,
     ) -> Result<InlineCommentMessage, AppError> {
         let (_on, block) = self
-            .reach_inline_block(
-                workspace_id,
-                user_id,
-                block_id,
-                ContainerPermission::CommentCards,
-                COMMENT_DENIED,
-            )
+            .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let existing = self
             .store()
@@ -226,13 +210,7 @@ impl App {
         (block_id, thread_id, message_id): (&str, &str, &str),
     ) -> Result<(), AppError> {
         let (on, block) = self
-            .reach_inline_block(
-                workspace_id,
-                user_id,
-                block_id,
-                ContainerPermission::CommentCards,
-                COMMENT_DENIED,
-            )
+            .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let existing = self
             .store()
@@ -274,13 +252,7 @@ impl App {
         status: InlineCommentStatus,
     ) -> Result<InlineCommentThread, AppError> {
         let (on, block) = self
-            .reach_inline_block(
-                workspace_id,
-                user_id,
-                block_id,
-                ContainerPermission::CommentCards,
-                COMMENT_DENIED,
-            )
+            .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let thread = self
             .store()
@@ -323,8 +295,7 @@ impl App {
         workspace_id: &str,
         user_id: &str,
         block_id: &str,
-        permission: ContainerPermission,
-        denial: &str,
+        (permission, denial): (ContainerPermission, &str),
     ) -> Result<(Reached, fvoci_model::Block), AppError> {
         let Some(block) = self.block(block_id).await.found()? else {
             return Err(AppError::not_found("block"));

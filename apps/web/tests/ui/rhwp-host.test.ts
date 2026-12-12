@@ -320,7 +320,8 @@ describe('can_edit_hwp_studio read-only gating', () => {
     const lease = new EditLease(source);
     expect(await lease.take()).toBe('plan');
 
-    const started = await startEditing(source, 1, () => Promise.resolve(1));
+    const bytes = () => Promise.resolve(new ArrayBuffer(1));
+    const started = await startEditing(source, 1, () => Promise.resolve(1), bytes);
     expect(started).toEqual({ as: 'plan' });
   });
 

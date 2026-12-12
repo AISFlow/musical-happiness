@@ -187,23 +187,80 @@ fn degrees_that_are_neither_a_number_nor_a_text_are_refused_as_they_are_met() {
     );
 }
 
+/// What the drafts of a bookmarks export may hold is taken before a bookmark is kept:
+/// one whose title or note would pass it is left out, with those after it.
 #[test]
 fn bookmarks_past_what_their_drafts_may_hold_are_counted_not_read() {
     let mut file = String::new();
     for index in 0..100 {
         let title = "t".repeat(1_000);
-        write!(file, "<DT><A HREF=\"https://e.com/{index}\">{title}</A>").expect("text");
+        write!(file, "<DT><A HREF=\"https://e.com/{index:03}\">{title}</A>").expect("text");
+    }
+    // Each holds its address (17 bytes) and its title (1,000): nine hold 9,153.
+    for (held_bytes, kept) in [(9_153, 9), (9_152, 8)] {
+        let budget = bookmarks::Budget {
+            ends: unhurried(),
+            held_bytes,
+        };
+        let read =
+            bookmarks::read_within(file.as_bytes(), PUBLIC, budget).expect("a bookmarks export");
+        assert_eq!(read.bookmarks.len(), kept, "kept within {held_bytes} bytes");
+        assert_eq!(usize::try_from(read.report.skipped).ok(), Some(100 - kept));
+        let codes: Vec<_> = read.report.warnings.iter().map(|one| one.code).collect();
+        assert_eq!(codes, [super::ColdStartWarningCode::LeftOut]);
+        let (_, measured) = bookmarks::held_reading(file.as_bytes(), budget);
+        assert!(
+            measured <= held_bytes,
+            "{measured} held within {held_bytes}"
+        );
+    }
+    // Each holds 118 bytes with its note: the third's address and title fit in 254, and
+    // its note does not, so it is left out, its note given to none.
+    let note = "n".repeat(100);
+    let mut file = String::new();
+    for index in 0..3 {
+        write!(
+            file,
+            "<DT><A HREF=\"https://e.com/{index:03}\">t</A><DD>{note}"
+        )
+        .expect("text");
     }
     let budget = bookmarks::Budget {
         ends: unhurried(),
-        held_bytes: 10_000,
+        held_bytes: 2 * 118 + 18,
     };
     let read = bookmarks::read_within(file.as_bytes(), PUBLIC, budget).expect("a bookmarks export");
-    let kept = read.bookmarks.len();
-    assert!((10..=11).contains(&kept), "{kept} kept of 100");
-    assert_eq!(usize::try_from(read.report.skipped).ok(), Some(100 - kept));
-    let codes: Vec<_> = read.report.warnings.iter().map(|one| one.code).collect();
-    assert_eq!(codes, [super::ColdStartWarningCode::LeftOut]);
+    let notes: Vec<_> = read
+        .bookmarks
+        .iter()
+        .map(|one| one.item.excerpt.as_str())
+        .collect();
+    assert_eq!(
+        notes,
+        [note.as_str(), note.as_str()],
+        "two kept, each its note"
+    );
+    assert_eq!(read.report.skipped, 1);
+}
+
+/// What the drafts of a CSV of bookmarks may hold is taken before a row is kept: at the
+/// most, the row that fills it is kept; a byte short, it is left out with the rows after.
+#[test]
+fn rows_of_bookmarks_past_what_their_drafts_may_hold_are_left_out() {
+    let title = "x".repeat(100);
+    let mut file = String::from("url,title\n");
+    for index in 0..5 {
+        writeln!(file, "https://e.com/{index:03},{title}").expect("a row");
+    }
+    // Each row holds its address (17 bytes) and its title (100).
+    for (most, kept) in [(3 * 117, 3), (3 * 117 - 1, 2)] {
+        let read =
+            bookmark_rows::read_holding(file.as_bytes(), PUBLIC, most).expect("a CSV of bookmarks");
+        assert_eq!(read.bookmarks.len(), kept, "kept within {most} bytes");
+        assert_eq!(usize::try_from(read.report.skipped).ok(), Some(5 - kept));
+        let codes: Vec<_> = read.report.warnings.iter().map(|one| one.code).collect();
+        assert_eq!(codes, [super::ColdStartWarningCode::LeftOut]);
+    }
 }
 
 /// What reading the CSV `file` of bookmarks held at most, asserted under four times its

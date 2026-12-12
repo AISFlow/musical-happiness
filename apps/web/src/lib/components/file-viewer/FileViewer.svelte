@@ -253,17 +253,17 @@
 
   /**
    * Takes the file's lease and opens the editor on the version shown, unless
-   * the file has a newer one by then: that one is shown instead.
+   * the file has a newer one by then: that one is shown instead. Where the
+   * newest could not be asked, or the bytes shown not read, that is said.
    */
   async function edit(): Promise<void> {
     const edited = editable;
     if (!edited || !versions || !list || taking || watch?.editing) return;
     taking = true;
     editNote = undefined;
-    const started = await startEditing(versions, edited.version, async () => {
-      await list.read();
-      return list.current?.version;
-    });
+    const { format, blob, version } = edited;
+    const newest = () => list.newest();
+    const started = await startEditing(versions, version, newest, () => blob.arrayBuffer());
     taking = false;
     if (started.as !== 'held') {
       if (closed) return;
@@ -273,10 +273,9 @@
       void watch?.read();
       return;
     }
-    const { format, blob, version } = edited;
-    const bytes = await blob.arrayBuffer().catch(() => undefined);
-    if (bytes && !closed) onEdit?.({ name: file.name, format, bytes, version }, started.lease);
-    else void started.lease.release();
+    const { bytes, lease } = started;
+    if (closed) void lease.release();
+    else onEdit?.({ name: file.name, format, bytes, version }, lease);
   }
 
   /** Shows a version in the file's place. */

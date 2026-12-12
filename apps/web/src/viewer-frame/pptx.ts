@@ -74,6 +74,7 @@ async function loadFonts(characters: string): Promise<void> {
   if (characters === '') return;
   await Promise.all(
     ['400', '700'].map((weight) =>
+      // dropped: a font that cannot load leaves the text in the fallback font
       document.fonts.load(`${weight} 16px "Noto Sans KR"`, characters).catch(() => []),
     ),
   );

@@ -5,7 +5,7 @@
 use fvoci_model::{ComplexBlock, ComplexBlockReason, inline_comment::is_suggested_insertion};
 use serde_json::Value;
 
-use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};
+use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME, longest_run};
 
 mod names;
 mod vault_links;
@@ -543,15 +543,6 @@ fn code_block(node: &Value) -> String {
     } else {
         format!("{fence}{language}\n{text}\n{fence}")
     }
-}
-
-fn longest_run(text: &str, of: char) -> usize {
-    let (mut longest, mut run) = (0, 0);
-    for letter in text.chars() {
-        run = if letter == of { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    longest
 }
 
 fn code_span(code: &str, within: Within) -> String {

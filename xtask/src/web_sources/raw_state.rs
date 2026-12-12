@@ -19,7 +19,7 @@ use crate::web_sources::{self, WebSource};
 
 pub(crate) const GUARD: Guard = Guard {
     name: "handles in a $state that is not raw",
-    switch: Switch::Off,
+    switch: Switch::On,
     fix: "hold an engine or a handle with `$state.raw(…)` and assign it anew when it \
           changes; a Map or Set the page reads as it changes is a SvelteMap or SvelteSet",
 };

@@ -277,6 +277,7 @@ mod external_tests;
 mod files;
 #[cfg(test)]
 mod heap;
+pub(crate) mod held;
 pub(crate) mod markdown;
 mod markdown_nodes;
 mod native_atomic;

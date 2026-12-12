@@ -64,13 +64,16 @@
     untrack(() => {
       if (tab === 'registers') {
         if (!store.auditLoaded && !store.auditLoading) {
+          // dropped: the store keeps the error in `auditError`, which the tab shows
           void store.loadAudit({ reset: true }).catch(() => undefined);
         }
         if (!store.privilegesLoaded && !store.privilegeLoading) {
+          // dropped: the store keeps the error in `privilegeError`, which the tab shows
           void store.loadPrivileges({ reset: true }).catch(() => undefined);
         }
       } else if (tab === 'destructions') {
         if (!store.destructionsLoaded && !store.destructionLoading) {
+          // dropped: the store keeps the error in `destructionError`, which the tab shows
           void store.loadDestructions({ reset: true }).catch(() => undefined);
         }
       } else if (tab === 'mail') {

@@ -151,6 +151,7 @@ class Page {
       container: layer,
       viewport,
     });
+    // dropped: a text layer that cannot be drawn leaves the page drawn, without selectable text
     await this.#text.render().catch(() => undefined);
   }
 

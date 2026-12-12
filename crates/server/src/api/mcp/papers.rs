@@ -403,6 +403,9 @@ pub(super) async fn paper_export_bibliography(
     }))
 }
 
+#[cfg(test)]
+mod tests;
+
 /// The most text of one bibliography the tool answers with (64 KiB), as the other read
 /// tools hold theirs: a longer one is cut after its last whole entry, and says so.
 const MAX_EXPORT_TEXT_BYTES: usize = 64 * 1024;

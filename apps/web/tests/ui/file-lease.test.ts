@@ -602,17 +602,43 @@ describe('the lease of an editor whose request to the server was given up on', (
 });
 
 describe('"Edit"', () => {
-  it('holds the lease where the version shown is the newest', async () => {
+  const shown = new ArrayBuffer(3);
+  const bytes = () => Promise.resolve(shown);
+
+  it('holds the lease where the version shown is the newest, with its bytes', async () => {
     const { source, asked } = sourceOf();
-    const started = await startEditing(source, 3, () => Promise.resolve(3));
-    expect(started.as).toBe('held');
+    const started = await startEditing(source, 3, () => Promise.resolve(3), bytes);
+    expect(started.as === 'held' && started.bytes).toBe(shown);
     if (started.as === 'held') await started.lease.release();
     expect(asked).toEqual(['hold ', 'release l1']);
   });
 
   it('gives the lease back where a newer version came meanwhile', async () => {
     const { source, asked } = sourceOf();
-    expect(await startEditing(source, 3, () => Promise.resolve(4))).toEqual({ as: 'newer' });
+    const newer = await startEditing(source, 3, () => Promise.resolve(4), bytes);
+    expect(newer).toEqual({ as: 'newer' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toEqual(['hold ', 'release l1']);
+  });
+
+  it('gives the lease back and fails where the newest version could not be asked', async () => {
+    for (const newest of [
+      () => Promise.reject(new Error('unread')),
+      () => Promise.resolve(undefined),
+    ]) {
+      const { source, asked } = sourceOf();
+      expect(await startEditing(source, 3, newest, bytes)).toEqual({ as: 'failed' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toEqual(['hold ', 'release l1']);
+    }
+  });
+
+  it('gives the lease back and fails where the bytes shown could not be read', async () => {
+    const { source, asked } = sourceOf();
+    const unread = () => Promise.reject(new Error('unread'));
+    expect(await startEditing(source, 3, () => Promise.resolve(3), unread)).toEqual({
+      as: 'failed',
+    });
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual(['hold ', 'release l1']);
   });
@@ -621,7 +647,7 @@ describe('"Edit"', () => {
     const { source, state } = sourceOf();
     state.holding = 'editing';
     const newest = vi.fn(() => Promise.resolve(3));
-    expect(await startEditing(source, 3, newest)).toEqual({ as: 'editing' });
+    expect(await startEditing(source, 3, newest, bytes)).toEqual({ as: 'editing' });
     expect(newest).not.toHaveBeenCalled();
   });
 });

@@ -9,7 +9,7 @@ use std::mem::size_of;
 use serde::Deserialize;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use super::held::Held;
+use super::super::held::Held;
 use super::outline::OutlineBlock;
 use super::outliners::OutlinePage;
 use super::roam::{daily_date, uid_date};
@@ -63,7 +63,9 @@ struct Count<'h> {
 impl Count<'_> {
     /// Takes `bytes` from what may be held; once it is spent, the reading stops.
     fn take<E: de::Error>(&mut self, bytes: usize) -> Result<(), E> {
-        self.held.take(bytes).map_err(|error| self.refuse(error))
+        self.held
+            .take(bytes)
+            .map_err(|spent| self.refuse(spent.into()))
     }
 
     /// Counts a page, and takes what it holds itself.

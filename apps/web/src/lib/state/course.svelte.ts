@@ -68,6 +68,9 @@ export class CourseStore
   #activeTab: CourseStoreTab = 'units';
   #watchingIds: Set<string> | undefined;
   #watchingLoad: Promise<Set<string> | undefined> | undefined;
+  /** The switches noted since the reading of the list under way began: they win over it. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
+  readonly #watchingSwitched = new Map<string, boolean>();
 
   readonly progress: CourseProgress;
   readonly schedule: CourseScheduleState;
@@ -221,23 +224,33 @@ export class CourseStore
     const workspaceId = this.workspace.info?.id;
     const meId = this.workspace.me?.id;
     if (!workspaceId || !meId) return undefined;
-    this.#watchingLoad ??= this.#courses
-      .watching(workspaceId, meId)
-      .then((ids) => {
-        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-rendered subscription cache
-        const set = new Set(ids);
-        this.#watchingIds = set;
-        return set;
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.#watchingLoad = undefined;
-      });
+    if (!this.#watchingLoad) {
+      this.#watchingSwitched.clear();
+      this.#watchingLoad = this.#courses
+        .watching(workspaceId, meId)
+        .then((ids) => {
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-rendered subscription cache
+          const set = new Set(ids);
+          for (const [id, watching] of this.#watchingSwitched) {
+            if (watching) set.add(id);
+            else set.delete(id);
+          }
+          this.#watchingIds = set;
+          return set;
+        })
+        // dropped: unread, whether one watches is unknown: undefined, as the method says
+        .catch(() => undefined)
+        .finally(() => {
+          this.#watchingLoad = undefined;
+        });
+    }
     const set = await this.#watchingLoad;
     return set?.has(unitId);
   }
 
+  /** Takes a switch of the reader's into the list, and into the reading of it under way. */
   noteWatching(unitId: string, watching: boolean): void {
+    if (this.#watchingLoad) this.#watchingSwitched.set(unitId, watching);
     if (!this.#watchingIds) return;
     if (watching) this.#watchingIds.add(unitId);
     else this.#watchingIds.delete(unitId);

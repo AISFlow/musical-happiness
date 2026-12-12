@@ -29,7 +29,7 @@ export async function signInOrganizations(
   }
   const found = await Promise.all(
     [...titles].map(async ([orgId, known]) => {
-      // One that cannot be read is not offered; the others still are.
+      // dropped: one that cannot be read is not offered; the others still are.
       const options = await loginOptions(orgId).catch(() => undefined);
       const organization = options?.organization;
       if (!organization?.oidc) return undefined;

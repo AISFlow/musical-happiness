@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use sqlx::postgres::PgConnectOptions;
+use reqwest::Url;
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -66,19 +67,37 @@ impl CommitProxy {
     }
 
     /// `url`, a PostgreSQL URL, through the proxy listening on `port`, in plain text:
-    /// the proxy reads the messages, so the connection asks for no TLS.
+    /// the proxy reads the messages, so the connection asks for no TLS. The URL is the
+    /// caller's own, its address, port and TLS parameters dropped ([`WHERE_AND_HOW`]): its
+    /// other parameters stay as they were, for the server's own parser to read.
+    ///
+    /// # Panics
+    ///
+    /// Where sqlx reaches `url` over TLS alone ([`demanded_tls`]): it is not reached in
+    /// plain text. The lost-commit tests need a database that takes a connection without
+    /// TLS, as the one `cargo xtask test` starts does.
     pub(crate) fn through(port: u16, url: &str) -> String {
-        let (scheme, rest) = url.split_once("://").expect("a URL");
-        let (user, rest) = rest.split_once('@').expect("a user");
-        let (_, path) = rest.split_once('/').expect("a database");
-        let (database, query) = path.split_once('?').unwrap_or((path, ""));
-        let mut parameters: Vec<&str> = query
-            .split('&')
-            .filter(|parameter| !parameter.is_empty() && !parameter.starts_with("sslmode="))
+        let options: PgConnectOptions = url.parse().expect("a PostgreSQL URL");
+        if let Some(mode) = demanded_tls(&options) {
+            panic!(
+                "the test database demands TLS (sslmode={mode}): the commit proxy reads the \
+                 protocol, so these tests need one reached without it"
+            );
+        }
+        let mut through = Url::parse(url).expect("a PostgreSQL URL");
+        through.set_host(Some("127.0.0.1")).expect("an address");
+        through.set_port(Some(port)).expect("a port");
+        let kept: Vec<(String, String)> = through
+            .query_pairs()
+            .filter(|(name, _)| !WHERE_AND_HOW.contains(&name.as_ref()))
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect();
-        parameters.push("sslmode=disable");
-        let parameters = parameters.join("&");
-        format!("{scheme}://{user}@127.0.0.1:{port}/{database}?{parameters}")
+        through
+            .query_pairs_mut()
+            .clear()
+            .extend_pairs(kept)
+            .append_pair("sslmode", "disable");
+        through.into()
     }
 
     /// Loses the next `COMMIT` of a transaction that ran a statement holding `text`.
@@ -95,6 +114,32 @@ impl CommitProxy {
 impl Drop for CommitProxy {
     fn drop(&mut self) {
         self.serving.abort();
+    }
+}
+
+/// The parameters of a URL that say where its database is, or how TLS reaches it: the
+/// URL through the proxy has none of them but its own, so that the server reaches the
+/// proxy, in plain text.
+const WHERE_AND_HOW: [&str; 8] = [
+    "host",
+    "hostaddr",
+    "port",
+    "sslmode",
+    "ssl-mode",
+    "sslrootcert",
+    "sslcert",
+    "sslkey",
+];
+
+/// The TLS mode sqlx reaches the database of `options` in, as a URL spells it, where it
+/// allows no plain text: the URL's `sslmode` (or `ssl-mode`, in any case, its value
+/// decoded), else the environment's `PGSSLMODE`, as sqlx reads them.
+fn demanded_tls(options: &PgConnectOptions) -> Option<&'static str> {
+    match options.get_ssl_mode() {
+        PgSslMode::Require => Some("require"),
+        PgSslMode::VerifyCa => Some("verify-ca"),
+        PgSslMode::VerifyFull => Some("verify-full"),
+        PgSslMode::Disable | PgSslMode::Allow | PgSslMode::Prefer => None,
     }
 }
 
@@ -243,8 +288,114 @@ fn an_address_without_a_port_is_postgresqls_and_the_proxy_asks_for_no_tls() {
     assert_eq!(
         CommitProxy::through(
             9,
-            "postgres://u:p@db.example/fvoci?sslmode=require&application_name=t"
+            "postgres://u:p@db.example/fvoci?sslmode=prefer&application_name=t"
         ),
         "postgres://u:p@127.0.0.1:9/fvoci?application_name=t&sslmode=disable"
     );
+}
+
+#[test]
+#[should_panic(expected = "demands TLS (sslmode=verify-full)")]
+fn a_database_that_demands_tls_is_not_reached_through_the_proxy_in_plain_text() {
+    let _ = CommitProxy::through(9, "postgres://u:p@db.example/fvoci?sslmode=verify-full");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::catch_unwind;
+    use std::process::Command;
+
+    use super::*;
+
+    /// A port the proxy might listen on.
+    const AT: u16 = 6543;
+
+    /// Whether the proxy refuses to reach `url` in plain text.
+    fn refused(url: &str) -> bool {
+        catch_unwind(|| CommitProxy::through(AT, url)).is_err()
+    }
+
+    #[test]
+    fn a_url_that_demands_tls_in_any_way_sqlx_reads_is_refused() {
+        let let_through: Vec<&str> = [
+            "postgres://fvoci@localhost:5432/fvoci?sslmode=require",
+            "postgres://fvoci@localhost:5432/fvoci?sslmode=verify%2Dfull",
+            "postgres://fvoci@localhost:5432/fvoci?ssl-mode=verify-ca",
+            "postgres://fvoci@localhost:5432/fvoci?sslmode=REQUIRE",
+            "postgres://fvoci@localhost:5432/fvoci?sslmode=disable&ssl-mode=Verify-Full",
+        ]
+        .into_iter()
+        .filter(|url| !refused(url))
+        .collect();
+        assert_eq!(let_through, Vec::<&str>::new(), "each demands TLS");
+    }
+
+    #[test]
+    fn the_url_through_the_proxy_reaches_the_proxy_in_plain_text() {
+        let url = "postgres://fvoci@localhost:5432/fvoci?sslmode=prefer&host=/run/postgresql\
+                   &hostaddr=192.0.2.1&port=5433&application_name=lost";
+        let through = CommitProxy::through(AT, url);
+        let options: PgConnectOptions = through.parse().expect("a URL sqlx reads");
+        assert_eq!(
+            (options.get_host(), options.get_port(), options.get_socket()),
+            ("127.0.0.1", AT, None),
+            "{through}"
+        );
+        assert!(
+            matches!(options.get_ssl_mode(), PgSslMode::Disable),
+            "{through}"
+        );
+        assert_eq!(
+            (options.get_username(), options.get_database()),
+            ("fvoci", Some("fvoci"))
+        );
+        let query: Vec<(String, String)> = Url::parse(&through)
+            .expect("a URL")
+            .query_pairs()
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect();
+        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        assert_eq!(
+            query,
+            [pair("application_name", "lost"), pair("sslmode", "disable")],
+            "the caller's other parameters, and no TLS: nothing more"
+        );
+    }
+
+    /// The environment's `PGSSLMODE`, which sqlx takes where the URL names no mode, read
+    /// in a run of this test binary of its own: set here, it would reach the connection
+    /// of every test running beside it.
+    #[test]
+    fn a_tls_mode_the_environment_demands_is_refused_where_the_url_names_none() {
+        let name = format!(
+            "{}::refused_under_pgsslmode",
+            module_path!().split_once("::").map_or("", |(_, path)| path)
+        );
+        let run = Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", &name, "--ignored", "--test-threads=1"])
+            .env("PGSSLMODE", "verify-full")
+            .output()
+            .expect("this test binary runs");
+        let out = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && out.contains("1 passed"),
+            "{out}\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "run by a_tls_mode_the_environment_demands_is_refused_where_the_url_names_none"]
+    fn refused_under_pgsslmode() {
+        assert_eq!(
+            std::env::var("PGSSLMODE").as_deref(),
+            Ok("verify-full"),
+            "run under PGSSLMODE=verify-full"
+        );
+        assert!(refused("postgres://fvoci@localhost:5432/fvoci"));
+        assert!(
+            !refused("postgres://fvoci@localhost:5432/fvoci?sslmode=disable"),
+            "the URL's own mode is taken over the environment's"
+        );
+    }
 }

@@ -420,6 +420,7 @@ export class UndoManager {
       ask.begun = true;
       entry.inForce = action === 'redo';
       const carrying = this.#carryOut(entry, action);
+      // dropped: `carrying` is awaited below, error and all; this only lets the next carry wait for it
       entry.carrying = carrying.catch(() => undefined);
       this.#carried = entry.carrying;
       try {
@@ -428,6 +429,7 @@ export class UndoManager {
         entry.carrying = undefined;
       }
     });
+    // dropped: `turn` is awaited below, error and all; the queue only waits for it
     this.#queue = Promise.race([turn.catch(() => undefined), ask.dropped.promise]);
     try {
       await turn;

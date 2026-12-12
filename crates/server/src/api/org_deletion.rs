@@ -3,8 +3,7 @@
 //! whether the organization requires passkeys (`/org/{orgId}/passkey-policy`).
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, State};
 use fvoci_model::OperatorReasonRequest;
 use fvoci_model::org_deletion::{
     OrgDeletion, OrgPasskeyPolicy, OrgPasskeyPolicyChange, ScheduleOrgDeletionRequest,
@@ -12,15 +11,13 @@ use fvoci_model::org_deletion::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::user_agent;
 use super::contract::params::{DeletedOrgId, MemberOrgId, OrgId, PurgedOrgId};
 use super::contract::tag;
-use super::operator::client_ip_text;
+use super::operator::Operator;
 use super::org::OrgAdmin;
 use super::session::RequiredSession;
 use super::{ApiResult, decode_object, json_response, no_content};
-use crate::app::{App, OperatorContext};
-use crate::client_address::ClientAddress;
+use crate::app::App;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -193,21 +190,12 @@ async fn handle_put_org_passkey_policy(org: OrgAdmin, body: Bytes) -> ApiResult 
 )]
 async fn handle_operator_purge_organization(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(org_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     app.operator_purge_organization(&ctx, &org_id, &request.reason)
         .await?;
     Ok(no_content())

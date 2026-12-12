@@ -8,9 +8,10 @@
  * written, so that a card another person moved meanwhile keeps its place.
  * One write is under way at a time; moves made meanwhile wait for it. Where
  * the plane is looked at from is written as it settles, and is no change undo
- * takes back. A reader who may not change the board moves cards and the plane
- * for themselves alone: none of it is written. Nor is the plane of one who
- * has not joined an open board: looking around joins nobody.
+ * takes back; a refused write of it is said. A reader who may not change the
+ * board moves cards and the plane for themselves alone: none of it is written.
+ * Nor is the plane of one who has not joined an open board: looking around
+ * joins nobody.
  *
  * The board and the view are those the canvas was made for, kept: a write
  * that ends after the canvas is gone still goes to its own view.
@@ -18,6 +19,7 @@
 import { manualComparator } from '$lib/logic/sort.ts';
 import { type Point, type Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
+import { isBackendError } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import {
@@ -56,6 +58,8 @@ export class CanvasState {
   #writing: Promise<void> = Promise.resolve();
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #viewportTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Where one looks from was refused as not theirs to write (403, 404): it is written no more. */
+  #looksRefused = false;
 
   constructor(source: () => CanvasSource) {
     this.#source = source;
@@ -110,6 +114,7 @@ export class CanvasState {
   flush(description = 'moveCanvasCards'): Promise<void> {
     clearTimeout(this.#flushTimer);
     const next = this.#writing.then(() => this.#write(description));
+    // dropped: the queue goes on past a failed write; `next`, returned, carries the error to the caller
     this.#writing = next.catch(() => undefined);
     return next;
   }
@@ -137,7 +142,7 @@ export class CanvasState {
 
   /** Whether where the plane is looked at from is written: by who may change the view, once joined. */
   get #looksAreWritten(): boolean {
-    return this.#editable && !this.#board.joinsOnWrite;
+    return this.#editable && !this.#board.joinsOnWrite && !this.#looksRefused;
   }
 
   /** Looks at the plane from `next`; written once it settles, for a reader who may change the view. */
@@ -159,7 +164,9 @@ export class CanvasState {
     const stored = board.view(this.#viewId)?.fields.canvasViewport;
     const next = viewportOf(shown);
     if (stored?.x === next.x && stored.y === next.y && stored.zoom === next.zoom) return;
-    // Where one looks from is theirs until it is written: one refused stays on this screen.
+    // Where one looks from is theirs until it is written: one refused stays on this screen,
+    // said as a refused write of the board is (the view took its own back), and is written
+    // again at the next look; one refused as not the reader's to write, never again.
     board
       .writeView(
         this.#viewId,
@@ -168,7 +175,12 @@ export class CanvasState {
           ? { updatedFields: { canvasViewport: stored } }
           : { deletedFields: ['canvasViewport'] },
       )
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
+          this.#looksRefused = true;
+        }
+        board.workspace.report('save', error);
+      });
   }
 
   /** Writes what waits, now: the view is left. */

@@ -29,6 +29,7 @@ export class TermsAgreement {
   /** `read` gives the pages (`Account.legalLinks`); none where it gives nothing. */
   constructor(read: () => Promise<LegalLinks> | undefined) {
     this.#read = read;
+    // dropped: this first reading only warms `links`: `check` reads again and rejects for the form to tell
     this.#refresh().catch(() => undefined);
   }
 

@@ -200,6 +200,7 @@ async function send(
     return await backend.batchPatchCards(store.boardId, ids, patch, quiet ? { quiet } : undefined);
   } catch (error) {
     if (!isBackendError(error) || error.status !== 0) throw error;
+    // dropped: unread, the write's own error is thrown on the next line
     const stored = await backend.cards(store.boardId).catch(() => undefined);
     if (!stored || !holds(store, stored, writes, before)) throw error;
     return stored.filter((card) => ids.includes(card.id));

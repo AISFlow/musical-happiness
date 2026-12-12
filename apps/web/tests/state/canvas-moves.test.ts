@@ -5,7 +5,7 @@
  * first once it is told the view changed (409); undo takes back the reader's
  * own move and leaves the other's. Where the plane is looked at from is not
  * written for a reader who has not joined the open board, and a refused
- * write of it is kept quiet.
+ * write of it is said, as a refused write of the board is, the plane staying.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,13 +118,14 @@ describe('where a canvas is looked at from', () => {
     vi.useRealTimers();
   });
 
-  it('is not written before the reader joins the open board, and a refusal is kept quiet', async () => {
+  it('is not written before the reader joins the open board, and a refusal is said', async () => {
     vi.useFakeTimers();
     const view = { id: 'plane', title: 'Plane', fields: { viewType: 'canvas' } } as BoardView;
-    const writeView = vi.fn(() =>
-      Promise.reject(new BackendError(403, { detail: 'access denied to make board changes' })),
-    );
+    const refused = new BackendError(403, { detail: 'access denied to make board changes' });
+    const writeView = vi.fn(() => Promise.reject(refused));
+    const report = vi.fn();
     const board = {
+      workspace: { report },
       canEdit: true,
       joinsOnWrite: true,
       realCards: [],
@@ -143,11 +144,17 @@ describe('where a canvas is looked at from', () => {
     expect(writeView).not.toHaveBeenCalled();
     expect(canvas.viewport).toEqual({ x: 10, y: 20, zoom: 1 });
 
-    // Joined, it is written; refused, the plane stays where it is and nothing is thrown.
+    // Joined, it is written; refused, the plane stays where it is, and the refusal is said.
     board.joinsOnWrite = false;
     canvas.look({ x: 30, y: 20, zoom: 2 });
     await vi.advanceTimersByTimeAsync(2000);
     expect(writeView).toHaveBeenCalledTimes(1);
     expect(canvas.viewport).toEqual({ x: 30, y: 20, zoom: 2 });
+    expect(report).toHaveBeenCalledExactlyOnceWith('save', refused);
+    // Refused as not the reader's to write, it is written no more, nor said again.
+    canvas.look({ x: 40, y: 20, zoom: 2 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(writeView).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledOnce();
   });
 });

@@ -452,19 +452,30 @@ test('unit mention and comment notifications navigate to the unit and watch togg
   await expect(readerPage).toHaveURL(new RegExp(`/courses/${course.id}/${unit.id}$`));
   await expect(readerPage.locator(`[data-comment="${posted.id}"]`)).toBeVisible();
 
-  // Watch toggle toggles subscription on the real server and persists across reload.
+  // Watch toggle toggles subscription on the real server and persists across reload. The
+  // switch shows before the server has it: what leaves the page waits for the server's answer
+  // to it, as a reload or a new address meanwhile would drop the request.
+  const answered = (method: 'POST' | 'DELETE', path: string) =>
+    readerPage.waitForResponse(
+      (answer) =>
+        answer.request().method() === method && new URL(answer.url()).pathname === `${at}${path}`,
+    );
   const watch = readerPage.getByTestId('unit-watch-toggle');
   await expect(watch).toBeVisible();
   await expect(watch).toHaveAttribute('aria-pressed', 'false');
+  const watched = answered('POST', '/subscriptions');
   await watch.click();
   await expect(watch).toHaveAttribute('aria-pressed', 'true');
+  expect((await watched).status()).toBe(201);
   await readerPage.reload();
   await expect(readerPage.getByTestId('unit-watch-toggle')).toHaveAttribute('aria-pressed', 'true');
+  const unwatched = answered('DELETE', `/subscriptions/${unit.id}/${readerMe.id}`);
   await readerPage.getByTestId('unit-watch-toggle').click();
   await expect(readerPage.getByTestId('unit-watch-toggle')).toHaveAttribute(
     'aria-pressed',
     'false',
   );
+  expect((await unwatched).status()).toBe(204);
 
   // Own-space course unit has no watch toggle.
   const readerWorkspaces = (await (

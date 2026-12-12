@@ -254,6 +254,7 @@ async function inflate(
     }
   } catch {
     // Past what was said or the limits, or not deflated data.
+    // dropped: the reading has failed already: `UnreadableFile` is thrown next
     void reader.cancel().catch(() => undefined);
     throw new UnreadableFile();
   }

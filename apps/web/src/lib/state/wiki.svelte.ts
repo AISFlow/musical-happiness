@@ -141,6 +141,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
       const permSeq = this.permGate.nextSeq();
       const permissionsRead = backend.myPermissions(this.wikiId);
       const pagesRead = this.#wikis.pages(this.wikiId);
+      // dropped: `pagesRead` is awaited below, error and all; this keeps it from being unhandled until then
       pagesRead.catch(() => undefined);
       if (initialPageId) this.showPage(initialPageId, speculative);
       else this.speculativePageId = undefined;

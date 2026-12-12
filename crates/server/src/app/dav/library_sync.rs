@@ -8,7 +8,7 @@ use fvoci_model::dav::library_sync::{
     SyncedLibraryItemCursor, SyncedLibraryItemsPage, WorkspaceAnnotationCursor, ZoteroVersion,
 };
 use fvoci_model::search::HitKind;
-use fvoci_model::{ContainerKinds, SearchKind, WorkspaceRole};
+use fvoci_model::{ContainerKinds, SearchKind};
 
 use super::VerifiedDavToken;
 use crate::app::App;
@@ -197,30 +197,7 @@ impl App {
         query: &str,
         limit: usize,
     ) -> Result<LibrarySyncCardsResponse, AppError> {
-        if let Some(pinned) = verified.workspace_id.as_deref()
-            && pinned != workspace_id
-        {
-            return Err(AppError::forbidden(
-                "this WebDAV token is restricted to a different workspace",
-            ));
-        }
-        if !fvoci_model::is_id(workspace_id) {
-            return Err(AppError::not_found("workspace"));
-        }
-        let Some(role_text) = verified
-            .app
-            .store()
-            .dav_workspace_member_role(workspace_id, &verified.user_id)
-            .await?
-        else {
-            return Err(AppError::not_found("workspace"));
-        };
-        let role: WorkspaceRole = role_text
-            .parse()
-            .map_err(|_| AppError::internal("unknown workspace member role"))?;
-        if role == WorkspaceRole::Guest {
-            return Err(AppError::not_found("workspace"));
-        }
+        super::dav_member_role(verified, workspace_id).await?;
         if !(1..=LIBRARY_SYNC_CARDS_MAX_LIMIT).contains(&limit) {
             return Err(AppError::bad_request(format!(
                 "limit must be between 1 and {LIBRARY_SYNC_CARDS_MAX_LIMIT}"

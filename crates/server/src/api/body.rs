@@ -176,26 +176,8 @@ pub(crate) fn decode_with_document<T: DeserializeOwned>(
 /// Returns a bad request if the body is not a JSON object with valid patch fields, if
 /// both `body` and `appendBody` are present, or if either document fails body checks.
 pub(crate) fn decode_diary_entry_patch(body: &[u8]) -> Result<DiaryEntryPatch, AppError> {
-    let (mut patch, (document, appended)): (DiaryEntryPatch, (Option<Value>, Option<Value>)) =
-        decode_object_with(body, |members| {
-            (members.remove("body"), members.remove("appendBody"))
-        })?;
-    if document.is_some() && appended.is_some() {
-        return Err(AppError::bad_request(
-            "`body` and `appendBody` cannot be sent in the same patch",
-        )
-        .with_field("appendBody"));
-    }
-    patch.body = match document {
-        None => BodyChange::Keep,
-        Some(value) => BodyChange::parse(value).map_err(body_refused)?,
-    };
-    patch.append_body = match appended {
-        None => None,
-        Some(value) => {
-            Body::parse(value).map_err(|error| AppError::from_body_error("appendBody", error))?
-        }
-    };
+    let (mut patch, body, append_body) = entry_patch::<DiaryEntryPatch>(body)?;
+    (patch.body, patch.append_body) = (body, append_body);
     Ok(patch)
 }
 
@@ -223,7 +205,17 @@ pub(crate) fn decode_new_journal_entry(body: &[u8]) -> Result<NewJournalEntry, A
 /// Returns a bad request if the body is not a JSON object with valid patch fields, if
 /// both `body` and `appendBody` are present, or if either document fails body checks.
 pub(crate) fn decode_journal_entry_patch(body: &[u8]) -> Result<JournalEntryPatch, AppError> {
-    let (mut patch, (document, appended)): (JournalEntryPatch, (Option<Value>, Option<Value>)) =
+    let (mut patch, body, append_body) = entry_patch::<JournalEntryPatch>(body)?;
+    (patch.body, patch.append_body) = (body, append_body);
+    Ok(patch)
+}
+
+/// An entry's patch decoded from `body`, with its `body` (at `/body`) and `appendBody`
+/// (at `/appendBody`) checked apart; a patch that sends both is refused.
+fn entry_patch<T: DeserializeOwned>(
+    body: &[u8],
+) -> Result<(T, BodyChange, Option<Body>), AppError> {
+    let (patch, (document, appended)): (T, (Option<Value>, Option<Value>)) =
         decode_object_with(body, |members| {
             (members.remove("body"), members.remove("appendBody"))
         })?;
@@ -233,17 +225,17 @@ pub(crate) fn decode_journal_entry_patch(body: &[u8]) -> Result<JournalEntryPatc
         )
         .with_field("appendBody"));
     }
-    patch.body = match document {
+    let change = match document {
         None => BodyChange::Keep,
         Some(value) => BodyChange::parse(value).map_err(body_refused)?,
     };
-    patch.append_body = match appended {
+    let appended = match appended {
         None => None,
         Some(value) => {
             Body::parse(value).map_err(|error| AppError::from_body_error("appendBody", error))?
         }
     };
-    Ok(patch)
+    Ok((patch, change, appended))
 }
 
 #[cfg(test)]

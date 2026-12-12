@@ -181,7 +181,7 @@
     if ((event.ctrlKey || event.metaKey) && !primary) return;
     if (isMoveKey(event.key)) {
       event.preventDefault();
-      // A row gone before it was drawn leaves the focus where it is.
+      // dropped: a row gone before it was drawn leaves the focus where it is.
       void move(cell, event.key, primary).catch(() => undefined);
     } else if (primary) {
       return;

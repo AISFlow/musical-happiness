@@ -317,6 +317,7 @@ function pastedAddresses(name: string, options: ReferenceOptions): Plugin<Pasted
         view.dispatch(view.state.tr.setMeta(pasteKey, { add: pasted } satisfies PasteMeta));
         void options
           .seen(id)
+          // dropped: unknown whether the view was seen: no offer is shown, and the paste stands
           .catch(() => false)
           .then((seen) => {
             if (!view.isDestroyed) settle(view, pasted, seen);

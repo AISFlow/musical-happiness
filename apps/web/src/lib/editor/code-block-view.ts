@@ -158,6 +158,7 @@ export class CodeBlockView implements NodeView {
   #warmTidy(): void {
     if (!this.#editable || this.#tidy.hidden || this.#destroyed || tidyPreloaded) return;
     tidyPreloaded = true;
+    // dropped: a preload that fails is loaded again when tidying is asked for
     void tidyPreloadLoader().catch(() => undefined);
   }
 

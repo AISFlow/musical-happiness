@@ -194,6 +194,7 @@ export class OperatorAdminStore {
       throw error;
     }
     await this.refreshOverview();
+    // dropped: the store keeps the error in `auditError`, which the tab shows
     if (this.auditLoaded) await this.loadAudit({ reset: true }).catch(() => undefined);
     return result;
   }
@@ -341,6 +342,7 @@ export class OperatorAdminStore {
     if (this.selectedUserId === userId) this.selectedUserId = this.searchResults[0]?.id;
     await this.refreshOverview();
     if (this.destructionsLoaded) {
+      // dropped: the store keeps the error in `destructionError`, which the tab shows
       await this.loadDestructions({ reset: true }).catch(() => undefined);
     }
     return true;

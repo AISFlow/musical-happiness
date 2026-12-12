@@ -7,8 +7,7 @@
 //! posted, so that it is in no URL.
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, State};
 use fvoci_model::{
     MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor, MailSuppressionLookup,
     MailSuppressionPage, OperatorReasonRequest,
@@ -16,14 +15,12 @@ use fvoci_model::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::user_agent;
 use super::contract::params::{MailSuppressionBefore, MailSuppressionId, OperatorRegisterLimit};
 use super::contract::tag;
-use super::operator::{RegisterListQuery, client_ip_text, parse_before, parse_limit};
+use super::operator::{Operator, RegisterListQuery, parse_before, parse_limit};
 use super::query::QueryParams;
-use super::{ApiResult, RequiredSession, decode_object, json_response};
-use crate::app::{App, OperatorContext};
-use crate::client_address::ClientAddress;
+use super::{ApiResult, decode_object, json_response};
+use crate::app::App;
 use crate::error::AppError;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -31,15 +28,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(list, suppress))
         .routes(routes!(lookup))
         .routes(routes!(lift))
-}
-
-/// The operator's context of a request.
-fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a> {
-    OperatorContext {
-        actor_user_id: user_id,
-        client_ip: ip,
-        user_agent: ua,
-    }
 }
 
 /// List the suppression list
@@ -56,12 +44,9 @@ fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a
 )]
 async fn list(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
     let before = parse_before(&query.before)
         .map(|raw| {
@@ -71,8 +56,7 @@ async fn list(
             })
         })
         .transpose()?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     let page = app
         .operator_list_mail_suppressions(&ctx, limit, before.as_ref())
         .await?;
@@ -90,17 +74,9 @@ async fn list(
     request_body = MailSuppressionAddressRequest,
     responses((status = 200, description = "What the list holds of the address.", body = MailSuppressionLookup)),
 )]
-async fn lookup(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
+async fn lookup(State(app): State<App>, operator: Operator, body: Bytes) -> ApiResult {
     let request: MailSuppressionAddressRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_lookup_mail_suppression(&ctx, &request).await?,
     ))
@@ -116,17 +92,9 @@ async fn lookup(
     tag = tag::OPERATOR, request_body = MailSuppressionAddressRequest,
     responses((status = 200, description = "The address's suppression.", body = MailSuppression)),
 )]
-async fn suppress(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
+async fn suppress(State(app): State<App>, operator: Operator, body: Bytes) -> ApiResult {
     let request: MailSuppressionAddressRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_suppress_mail_address(&ctx, &request).await?,
     ))
@@ -144,16 +112,12 @@ async fn suppress(
 )]
 async fn lift(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(suppression_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
-    let ctx = context(&session.user_id, &ip, &ua);
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_lift_mail_suppression(&ctx, &suppression_id, &request)
             .await?,

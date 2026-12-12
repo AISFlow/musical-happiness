@@ -227,7 +227,7 @@ function inlineMathView(): NodeViewRenderer {
         dom.setAttribute(attribute, value);
       for (const attribute of ['data-state', 'role', 'aria-label']) dom.removeAttribute(attribute);
       dom.replaceChildren(page.createTextNode(latex));
-      // Without the library the source stays, which is what a failure looks like anyway.
+      // dropped: without the library the source stays, which is what a failure looks like anyway.
       fillMath(dom).catch(() => undefined);
     };
     show();

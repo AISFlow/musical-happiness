@@ -13,8 +13,9 @@ use super::cfb::{
 use super::fixtures::{build_simple_docx, build_simple_hwpx, build_zip};
 use super::hwp::{HWP_SIGNATURE, is_hwp_bytes};
 use super::zip_sniff::{
-    LocalMimetypePeek, ZIP_EOCD_SEARCH_BYTES, ZIP_LOCAL_PEEK_BYTES, ZipDirectoryVerdict,
-    find_eocd_candidates, inspect_local_mimetype_header, scan_central_directory,
+    LocalMimetypePeek, MAX_ZIP_CD_BYTES, ZIP_EOCD_SEARCH_BYTES, ZIP_LOCAL_PEEK_BYTES,
+    ZipDirectoryVerdict, find_eocd_candidates, inspect_local_mimetype_header,
+    scan_central_directory,
 };
 
 /// Prepends `prefix` to `zip_bytes` and shifts EOCD `cd_offset` plus every central directory
@@ -317,6 +318,25 @@ fn zip_sniff_handles_over_50mib_over_10k_entries_and_office_precedence() {
         !sniff_zip_in_memory(&hybrid).0,
         "Office word/document.xml must take precedence over Contents/content.hpf"
     );
+}
+
+/// The central directory a ZIP's end record names is read for at most 4 MiB: an end
+/// record that names a larger one is no candidate, and the file is not read for it.
+#[test]
+fn a_central_directory_past_what_the_sniff_reads_is_no_candidate() {
+    let candidate = |cd_size: u32| {
+        let eocd_abs = 8 * 1024 * 1024_u32;
+        let mut tail = vec![0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 1, 0, 1, 0];
+        tail.extend_from_slice(&cd_size.to_le_bytes());
+        tail.extend_from_slice(&(eocd_abs - cd_size).to_le_bytes());
+        tail.extend_from_slice(&0_u16.to_le_bytes());
+        let file_size = u64::from(eocd_abs) + 22;
+        find_eocd_candidates(&tail, u64::from(eocd_abs), file_size)[0]
+    };
+    let most = u32::try_from(MAX_ZIP_CD_BYTES).expect("4 MiB");
+    let read = candidate(most).expect("a central directory of 4 MiB is read");
+    assert_eq!(read.cd_size, MAX_ZIP_CD_BYTES);
+    assert_eq!(candidate(most + 1), None);
 }
 
 #[derive(Clone, Copy)]

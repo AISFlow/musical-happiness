@@ -4,12 +4,15 @@
 //! whether it succeeds or fails. System and personal organizations return 404. The
 //! instance's own organization needs no approval (`isInstanceOrg: true`).
 
-use fvoci_model::ai::{OperatorOpencodeApproval, OperatorOpencodeApprovalRequest};
-use fvoci_model::{OperatorAuditChannel, OperatorAuditOutcome, is_id, operator_reason};
-use fvoci_store::{NewOperatorAudit, OpencodeApprovalOutcome};
-use serde_json::{Value, json};
+use std::convert::Infallible;
 
-use super::super::operator_compliance::audit_outcome;
+use fvoci_model::OperatorAuditOutcome::Succeeded;
+use fvoci_model::ai::{OperatorOpencodeApproval, OperatorOpencodeApprovalRequest};
+use fvoci_model::{is_id, operator_reason};
+use fvoci_store::OpencodeApprovalOutcome;
+use serde_json::json;
+
+use super::super::operator_compliance::{AuditTarget, web_audit_entry};
 use super::super::{App, OperatorContext};
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -52,32 +55,26 @@ impl App {
         org_id: &str,
         request: &OperatorOpencodeApprovalRequest,
     ) -> Result<OperatorOpencodeApproval, AppError> {
-        let target = is_id(org_id).then_some(org_id);
+        let target = AuditTarget::org(org_id);
         let validated = match request.validate() {
             Ok(v) => v,
             Err(refusals) => {
-                let error = AppError::from(refusals);
                 let audit_reason =
                     operator_reason(&request.reason).unwrap_or_else(|_| REFUSED_REASON.to_owned());
-                self.record_opencode_audit(ctx, ACTION_SET, target, &audit_reason, &error)
-                    .await?;
-                return Err(error);
+                let refused = Err(refusals.into());
+                return self
+                    .audit_failure(ctx, ACTION_SET, target, &audit_reason, refused)
+                    .await;
             }
         };
-        if target.is_none() {
-            let error = not_found();
-            self.record_opencode_audit(ctx, ACTION_SET, None, &validated.reason, &error)
-                .await?;
-            return Err(error);
+        let reason = validated.reason.as_str();
+        if target.target_org_id.is_none() {
+            return self
+                .audit_failure(ctx, ACTION_SET, target, reason, Err(not_found()))
+                .await;
         }
-        let audit = audit_entry(
-            ctx,
-            ACTION_SET,
-            target,
-            &validated.reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({}),
-        );
+        let now = now_millis();
+        let audit = web_audit_entry(ctx, ACTION_SET, target, reason, Succeeded, json!({}), now);
         let outcome = self
             .store()
             .put_opencode_approval(org_id, &validated, Some(ctx.actor_user_id), &audit)
@@ -88,21 +85,15 @@ impl App {
                 OpencodeApprovalOutcome::NotEligible => Err(not_found()),
                 OpencodeApprovalOutcome::IsInstanceOrg => Err(instance_org_conflict()),
             });
-        match outcome {
-            Ok(view) => {
-                tracing::info!(
-                    org_id,
-                    allowed = view.allowed,
-                    "operator recorded an OpenCode written approval"
-                );
-                Ok(view)
-            }
-            Err(error) => {
-                self.record_opencode_audit(ctx, ACTION_SET, target, &validated.reason, &error)
-                    .await?;
-                Err(error)
-            }
-        }
+        let view = self
+            .audit_failure(ctx, ACTION_SET, target, reason, outcome)
+            .await?;
+        tracing::info!(
+            org_id,
+            allowed = view.allowed,
+            "operator recorded an OpenCode written approval"
+        );
+        Ok(view)
     }
 
     /// Withdraws a shared organization's written `OpenCode` approval, turning `OpenCode`
@@ -118,29 +109,25 @@ impl App {
         org_id: &str,
         raw_reason: &str,
     ) -> Result<OperatorOpencodeApproval, AppError> {
-        let target = is_id(org_id).then_some(org_id);
-        let reason = match operator_reason(raw_reason) {
-            Ok(valid) => valid,
-            Err(err) => {
-                let error = AppError::from(err);
-                self.record_opencode_audit(ctx, ACTION_WITHDRAW, target, REFUSED_REASON, &error)
-                    .await?;
-                return Err(error);
-            }
-        };
-        if target.is_none() {
-            let error = not_found();
-            self.record_opencode_audit(ctx, ACTION_WITHDRAW, None, &reason, &error)
-                .await?;
-            return Err(error);
+        let target = AuditTarget::org(org_id);
+        let reason = self
+            .checked_reason(ctx, ACTION_WITHDRAW, target, raw_reason)
+            .await?;
+        if target.target_org_id.is_none() {
+            return self
+                .audit_failure(ctx, ACTION_WITHDRAW, target, &reason, Err(not_found()))
+                .await;
         }
-        let audit = audit_entry(
+        let now = now_millis();
+        let detail = json!({});
+        let audit = web_audit_entry(
             ctx,
             ACTION_WITHDRAW,
             target,
             &reason,
-            OperatorAuditOutcome::Succeeded,
-            json!({}),
+            Succeeded,
+            detail,
+            now,
         );
         let outcome = self
             .store()
@@ -152,20 +139,14 @@ impl App {
                 OpencodeApprovalOutcome::NotEligible => Err(not_found()),
                 OpencodeApprovalOutcome::IsInstanceOrg => Err(instance_org_conflict()),
             });
-        match outcome {
-            Ok(view) => {
-                tracing::info!(
-                    org_id,
-                    "operator withdrew an OpenCode written approval and cleared OpenCode settings"
-                );
-                Ok(view)
-            }
-            Err(error) => {
-                self.record_opencode_audit(ctx, ACTION_WITHDRAW, target, &reason, &error)
-                    .await?;
-                Err(error)
-            }
-        }
+        let view = self
+            .audit_failure(ctx, ACTION_WITHDRAW, target, &reason, outcome)
+            .await?;
+        tracing::info!(
+            org_id,
+            "operator withdrew an OpenCode written approval and cleared OpenCode settings"
+        );
+        Ok(view)
     }
 
     /// Records a record-or-update whose body was refused before it could be read, as a
@@ -200,51 +181,12 @@ impl App {
         org_id: &str,
         error: AppError,
     ) -> AppError {
-        let target = is_id(org_id).then_some(org_id);
-        match self
-            .record_opencode_audit(ctx, action, target, BODY_REFUSED_REASON, &error)
-            .await
-        {
-            Ok(()) => error,
-            Err(unrecorded) => unrecorded,
-        }
-    }
-
-    async fn record_opencode_audit(
-        &self,
-        ctx: &OperatorContext<'_>,
-        action: &'static str,
-        target: Option<&str>,
-        reason: &str,
-        error: &AppError,
-    ) -> Result<(), AppError> {
-        let detail = json!({ "status": error.status() });
-        let entry = audit_entry(ctx, action, target, reason, audit_outcome(error), detail);
-        self.store().record_operator_audit(&entry).await?;
-        Ok(())
-    }
-}
-
-fn audit_entry<'a>(
-    ctx: &OperatorContext<'a>,
-    action: &'a str,
-    target_org_id: Option<&'a str>,
-    reason: &'a str,
-    outcome: OperatorAuditOutcome,
-    detail: Value,
-) -> NewOperatorAudit<'a> {
-    NewOperatorAudit {
-        actor_user_id: Some(ctx.actor_user_id),
-        actor_channel: OperatorAuditChannel::WebAdmin,
-        client_ip: ctx.client_ip,
-        user_agent: ctx.user_agent,
-        action,
-        subject_user_id: None,
-        target_org_id,
-        reason,
-        outcome,
-        detail,
-        created_at: now_millis(),
+        let target = AuditTarget::org(org_id);
+        let refused = Err(error);
+        let Err(error) = self
+            .audit_failure::<Infallible>(ctx, action, target, BODY_REFUSED_REASON, refused)
+            .await;
+        error
     }
 }
 

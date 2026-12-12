@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use crate::app::body_markdown::longest_run;
+
 /// The ASCII letters Markdown (`CommonMark` with GitHub's tables, strikethrough and task
 /// lists, and `[[wikilinks]]`) may read as markup, each written after a `\`.
 const MARKUP: &[char] = &[
@@ -99,18 +101,4 @@ pub(super) fn destination(raw: &str, kind: Destination) -> String {
         }
     }
     out
-}
-
-fn longest_run(text: &str, of: char) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for c in text.chars() {
-        if c == of {
-            run += 1;
-            longest = longest.max(run);
-        } else {
-            run = 0;
-        }
-    }
-    longest
 }

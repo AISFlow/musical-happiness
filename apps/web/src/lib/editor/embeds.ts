@@ -343,7 +343,7 @@ export function drawEmbeds(root: HTMLElement): () => void {
   const undo: (() => void)[] = [];
 
   if (formulas.length > 0) {
-    // A failure to fetch the library leaves the sources as they are.
+    // dropped: a failure to fetch the library leaves the sources as they are.
     fillAllMath(formulas, isCancelled).catch(() => undefined);
     undo.push(watchFormulaFit(root));
   }

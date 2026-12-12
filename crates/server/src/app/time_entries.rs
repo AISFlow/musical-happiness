@@ -47,6 +47,21 @@ struct ResolvedTarget {
     org_app: App,
 }
 
+impl ResolvedTarget {
+    /// An entry of `kind` on the target, with `note`, as the store takes it.
+    fn entry<'a>(&'a self, kind: TimeEntryKind, note: &'a str) -> NewStoredTimeEntry<'a> {
+        NewStoredTimeEntry {
+            workspace_id: self.workspace_id.as_deref(),
+            container_id: self.container_id.as_deref(),
+            block_id: self.block_id.as_deref(),
+            target_kind: self.target_kind,
+            target_title: self.target_title.as_deref(),
+            kind,
+            note,
+        }
+    }
+}
+
 impl App {
     /// Returns the caller's currently active timer, if one is running in an organization
     /// open to this session.
@@ -87,15 +102,7 @@ impl App {
                 request.block_id.as_deref(),
             )
             .await?;
-        let new = NewStoredTimeEntry {
-            workspace_id: target.workspace_id.as_deref(),
-            container_id: target.container_id.as_deref(),
-            block_id: target.block_id.as_deref(),
-            target_kind: target.target_kind,
-            target_title: target.target_title.as_deref(),
-            kind: request.kind,
-            note: &request.note,
-        };
+        let new = target.entry(request.kind, &request.note);
         Ok(self
             .store()
             .start_time_entry(reader(session.into()), &target.org_id, &new, now_millis())
@@ -160,15 +167,7 @@ impl App {
                 request.block_id.as_deref(),
             )
             .await?;
-        let new = NewStoredTimeEntry {
-            workspace_id: target.workspace_id.as_deref(),
-            container_id: target.container_id.as_deref(),
-            block_id: target.block_id.as_deref(),
-            target_kind: target.target_kind,
-            target_title: target.target_title.as_deref(),
-            kind: request.kind,
-            note: &request.note,
-        };
+        let new = target.entry(request.kind, &request.note);
         Ok(target
             .org_app
             .store()
@@ -324,15 +323,7 @@ impl App {
                 org_app: self.clone(),
             }
         };
-        let new = NewStoredTimeEntry {
-            workspace_id: target.workspace_id.as_deref(),
-            container_id: target.container_id.as_deref(),
-            block_id: target.block_id.as_deref(),
-            target_kind: target.target_kind,
-            target_title: target.target_title.as_deref(),
-            kind: request.kind,
-            note: &request.note,
-        };
+        let new = target.entry(request.kind, &request.note);
         Ok(target
             .org_app
             .store()

@@ -118,6 +118,7 @@ function previewer(
     box.append(holder);
     // So that the preview does not blink.
     void fillMath(slot)
+      // dropped: without the library the preview keeps the source
       .catch(() => undefined)
       .then(() => {
         holder.remove();

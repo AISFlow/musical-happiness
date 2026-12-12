@@ -10,6 +10,7 @@ use fvoci_model::{
 use fvoci_store::DiaryMade;
 
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
+use super::journals::{map_entry_patch_error, writing_entry};
 use super::list_page::ListPage;
 use super::{App, Changes, Reached};
 use crate::collab::Deletion;
@@ -26,21 +27,6 @@ pub const DELETE_ENTRY_DENIED: &str = "access denied to delete entry";
 pub const ENTRY_TRASH_DENIED: &str = "access denied to the trash of the diary";
 /// What who may not write in the diary is refused bringing an entry back with.
 pub const UNDELETE_ENTRY_DENIED: &str = "access denied to undelete entry";
-
-/// Checks that the caller may write in the diary `on` reached, refusing in `denial`,
-/// and that `entry`, which the request found by its identifier, is an entry of it.
-fn writing_entry<'on>(
-    on: &'on Reached,
-    entry: &Block,
-    denial: &str,
-) -> Result<&'on Container, AppError> {
-    let diary = on.require(ContainerPermission::ManageCards, denial)?;
-    if on.holds(entry) && entry.block_type == BlockType::Entry {
-        Ok(diary)
-    } else {
-        Err(AppError::not_found("entry"))
-    }
-}
 
 impl App {
     /// Makes a diary in its workspace with `user_id` as its admin, as `making` says,
@@ -198,7 +184,7 @@ impl App {
         patch: &DiaryEntryPatch,
         notification: ChangeNotification,
     ) -> Result<Block, AppError> {
-        let container = writing_entry(on, entry, PATCH_ENTRY_DENIED)?;
+        let container = writing_entry(on, (entry, BlockType::Entry), PATCH_ENTRY_DENIED)?;
         patch.check_request()?;
         let (diary_id, entry_id, modified_by) =
             (on.container_id(), entry.id.as_str(), on.user_id());
@@ -260,7 +246,7 @@ impl App {
         entry: &Block,
         notification: ChangeNotification,
     ) -> Result<(), AppError> {
-        let workspace_id = writing_entry(on, entry, DELETE_ENTRY_DENIED)?
+        let workspace_id = writing_entry(on, (entry, BlockType::Entry), DELETE_ENTRY_DENIED)?
             .workspace_id
             .clone();
         let entry_id = entry.id.as_str();
@@ -334,21 +320,6 @@ impl App {
     fn tell_of_entry(&self, workspace_id: &str, entry: Block) {
         self.tell(Changes::in_workspace(workspace_id).changed([entry]));
     }
-}
-
-/// Maps `BodyFileNotOfContainer` to `body_field` (`"body"` or `"appendBody"`).
-fn map_entry_patch_error(error: fvoci_store::StoreError, body_field: &'static str) -> AppError {
-    if matches!(
-        &error,
-        fvoci_store::StoreError::InvalidBlock {
-            source: fvoci_model::BlockError::BodyFileNotOfContainer,
-            ..
-        }
-    ) {
-        return AppError::bad_request(fvoci_model::BlockError::BodyFileNotOfContainer)
-            .with_field(body_field);
-    }
-    AppError::from(error)
 }
 
 /// What a request for the entry of a day was answered with.

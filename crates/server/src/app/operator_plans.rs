@@ -5,23 +5,21 @@
 //! `operator_audit_log` with it, in the transaction that stores it; one refused or failed
 //! is recorded too. No payment is asked or told: an operator sets a plan by hand.
 
+use fvoci_model::OperatorAuditOutcome::Succeeded;
 use fvoci_model::{
     EntitlementGrantRequest, EntitlementMode, InvalidBillingSelection, InvalidGrant,
-    OperatorAuditChannel, OperatorAuditOutcome, OperatorOrgEntitlements, is_id, operator_reason,
+    OperatorOrgEntitlements,
 };
-use fvoci_store::{NewOperatorAudit, OrgPlan, PlanGrant, PlanGrantOutcome};
-use serde_json::{Value, json};
+use fvoci_store::{OrgPlan, PlanGrant, PlanGrantOutcome};
+use serde_json::json;
 
-use super::operator_compliance::audit_outcome;
+use super::operator_compliance::{AuditTarget, web_audit_entry};
 use super::{App, OperatorContext};
 use crate::auth::now_millis;
 use crate::error::AppError;
 
 /// The action an operator's setting of a plan is recorded as.
 const GRANT: &str = "grant_entitlements";
-
-/// The reason recorded for a setting refused for its reason, which is not recorded.
-const REFUSED_REASON: &str = "(invalid or empty reason refused)";
 
 impl App {
     /// The plan of the shared organization `org_id` as its operator sees it.
@@ -57,42 +55,24 @@ impl App {
         org_id: &str,
         request: EntitlementGrantRequest,
     ) -> Result<OperatorOrgEntitlements, AppError> {
-        let target = is_id(org_id).then_some(org_id);
-        let reason = match operator_reason(&request.reason) {
-            Ok(reason) => reason,
-            Err(error) => {
-                let error = AppError::from(error);
-                self.record_grant(ctx, target, REFUSED_REASON, &error)
-                    .await?;
-                return Err(error);
-            }
-        };
-        let grant = match request.checked() {
-            Ok(grant) => grant,
-            Err(invalid) => {
-                let error = refused_grant(invalid);
-                self.record_grant(ctx, target, &reason, &error).await?;
-                return Err(error);
-            }
-        };
-        let org = match self.operator_org(org_id) {
-            Ok(org) => org,
-            Err(error) => {
-                self.record_grant(ctx, target, &reason, &error).await?;
-                return Err(error);
-            }
-        };
-        let tiers = match self.tier_catalog().await {
-            Ok(tiers) => tiers,
-            Err(error) => {
-                self.record_grant(ctx, target, &reason, &error).await?;
-                return Err(error);
-            }
-        };
+        let target = AuditTarget::org(org_id);
+        let reason = self
+            .checked_reason(ctx, GRANT, target, &request.reason)
+            .await?;
+        let grant = request.checked().map_err(refused_grant);
+        let grant = self
+            .audit_failure(ctx, GRANT, target, &reason, grant)
+            .await?;
+        let org = self.operator_org(org_id);
+        let org = self.audit_failure(ctx, GRANT, target, &reason, org).await?;
+        let tiers = self.tier_catalog().await;
+        let tiers = self
+            .audit_failure(ctx, GRANT, target, &reason, tiers)
+            .await?;
         // The store writes the plan before and after into the record's detail, as they
         // are in the transaction of the grant.
-        let succeeded = OperatorAuditOutcome::Succeeded;
-        let audit = audit_entry(ctx, target, &reason, succeeded, json!({}));
+        let now = now_millis();
+        let audit = web_audit_entry(ctx, GRANT, target, &reason, Succeeded, json!({}), now);
         let granted = org
             .store()
             .grant_plan(&PlanGrant {
@@ -109,24 +89,19 @@ impl App {
                     Err(refused_grant(InvalidGrant::Billing(invalid)))
                 }
             });
-        match granted {
-            Ok(plan) => {
-                self.forget_plans();
-                super::paper_ingest::requeue_plan_limited(self, org_id).await;
-                tracing::info!(
-                    org_id,
-                    tier = %plan.tier,
-                    billing_mode = %plan.billing_mode,
-                    licensed_seats = plan.licensed_seats,
-                    "an operator set the plan of an organization"
-                );
-                Ok(self.operator_view_with_tiers(plan, tiers))
-            }
-            Err(error) => {
-                self.record_grant(ctx, target, &reason, &error).await?;
-                Err(error)
-            }
-        }
+        let plan = self
+            .audit_failure(ctx, GRANT, target, &reason, granted)
+            .await?;
+        self.forget_plans();
+        super::paper_ingest::requeue_plan_limited(self, org_id).await;
+        tracing::info!(
+            org_id,
+            tier = %plan.tier,
+            billing_mode = %plan.billing_mode,
+            licensed_seats = plan.licensed_seats,
+            "an operator set the plan of an organization"
+        );
+        Ok(self.operator_view_with_tiers(plan, tiers))
     }
 
     /// The handle of the organization `org_id`, as the operator's release of its single
@@ -164,43 +139,6 @@ impl App {
             entitlements,
             tiers,
         }
-    }
-
-    /// Records a setting of a plan that was refused or failed with `error`.
-    async fn record_grant(
-        &self,
-        ctx: &OperatorContext<'_>,
-        target: Option<&str>,
-        reason: &str,
-        error: &AppError,
-    ) -> Result<(), AppError> {
-        let detail = json!({ "status": error.status() });
-        let entry = audit_entry(ctx, target, reason, audit_outcome(error), detail);
-        self.store().record_operator_audit(&entry).await?;
-        Ok(())
-    }
-}
-
-/// The record of a setting of a plan in `operator_audit_log`.
-fn audit_entry<'a>(
-    ctx: &OperatorContext<'a>,
-    target_org_id: Option<&'a str>,
-    reason: &'a str,
-    outcome: OperatorAuditOutcome,
-    detail: Value,
-) -> NewOperatorAudit<'a> {
-    NewOperatorAudit {
-        actor_user_id: Some(ctx.actor_user_id),
-        actor_channel: OperatorAuditChannel::WebAdmin,
-        client_ip: ctx.client_ip,
-        user_agent: ctx.user_agent,
-        action: GRANT,
-        subject_user_id: None,
-        target_org_id,
-        reason,
-        outcome,
-        detail,
-        created_at: now_millis(),
     }
 }
 
