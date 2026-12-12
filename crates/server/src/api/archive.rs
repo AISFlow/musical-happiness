@@ -4,8 +4,6 @@ mod diary_import;
 mod import;
 mod obsidian;
 
-use import::import_uploaded;
-
 use axum::Extension;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, State};

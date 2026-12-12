@@ -41,18 +41,6 @@ impl App {
         Ok(self.store().list_catalogs(workspace_id).await?)
     }
 
-    /// The catalog `catalog_id` of `workspace_id`.
-    ///
-    /// # Errors
-    ///
-    /// 404 for a catalog the workspace does not have.
-    pub async fn catalog(&self, workspace_id: &str, catalog_id: &str) -> Result<Catalog, AppError> {
-        self.store()
-            .catalog(workspace_id, catalog_id)
-            .await
-            .map_err(|error| AppError::from(error).context(CATALOG))
-    }
-
     /// Makes a catalog in `workspace_id`, last in its order.
     ///
     /// # Errors

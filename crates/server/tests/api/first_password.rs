@@ -2,9 +2,7 @@
 //! told so, sets one from its session once, and signs in with it from then on, into
 //! its own space and into whatever takes a password.
 
-use fvoci_model::{
-    Block, BlockType, Container, ContainerMember, ContainerVisibility, UserWorkspace, new_id,
-};
+use fvoci_model::{Block, BlockType, Container, ContainerVisibility, UserWorkspace, new_id};
 use fvoci_server::app::ChangeNotification;
 use fvoci_store::Tenant;
 use std::time::Duration;
@@ -50,15 +48,6 @@ pub(crate) async fn board_in_the_space(
         .await
         .expect("a board of the space");
     board.id
-}
-
-/// The boards the session's user is listed as a member of, in every organization.
-pub(crate) async fn boards_of(client: &Client) -> Vec<String> {
-    let members: Vec<ContainerMember> = client.get("/users/me/memberships").await.ok_json();
-    members
-        .into_iter()
-        .map(|member| member.container_id)
-        .collect()
 }
 
 /// How many boards the session is told its account's own space holds, where it asks
@@ -252,7 +241,6 @@ async fn a_space_takes_the_password_alone_once_its_account_has_one() {
     let org_path = format!("/w/{}", listed[0].id);
     client.get(&own_path).await.check_ok();
     let board = board_in_the_space(&ts, &own, &client.me().await.id).await;
-    assert!(boards_of(&client).await.contains(&board), "listed");
     assert_eq!(counted_in_the_space(&client).await, json!(1));
     let opened_board = format!("{own_path}/boards/{board}/snapshot");
     client.get(&opened_board).await.check_ok();
@@ -275,7 +263,6 @@ async fn a_space_takes_the_password_alone_once_its_account_has_one() {
     for suffix in ["/archive/export", "/boards/search?q=board", "/audit"] {
         check_asks_for_the_password(&client, &format!("{own_path}{suffix}")).await;
     }
-    assert!(!boards_of(&client).await.contains(&board), "left out");
     assert_eq!(counted_in_the_space(&client).await, Value::Null);
     client.get(&org_path).await.check_ok();
     // And so is a session made through the provider afterwards.
@@ -290,7 +277,6 @@ async fn a_space_takes_the_password_alone_once_its_account_has_one() {
     assert!(!opened.password_required, "by the password: {opened:?}");
     by_password.get(&own_path).await.check_ok();
     by_password.get(&org_path).await.check_ok();
-    assert!(boards_of(&by_password).await.contains(&board), "listed");
     by_password.get(&opened_board).await.check_ok();
     assert_eq!(counted_in_the_space(&by_password).await, json!(1));
     ts.teardown().await;

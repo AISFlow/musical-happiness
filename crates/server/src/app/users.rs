@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use fvoci_model::InstanceRole;
 use fvoci_model::{
-    ClientStatePatch, ContainerMember, PersonNameChange, Session, User, UserOrganization,
-    UserSettings, UserSettingsPatch, WorkspaceRole,
+    ClientStatePatch, PersonNameChange, User, UserOrganization, UserSettings, UserSettingsPatch,
+    WorkspaceRole,
 };
 use fvoci_store::{AdminChange, Looking, Sight, StoreError, Taken};
 
@@ -15,24 +15,6 @@ use crate::error::{AppError, OrMissing, Reason};
 use crate::permissions;
 
 impl App {
-    /// The session's user's memberships of boards and wikis in their live workspaces,
-    /// across the organizations the session opens: those of one that takes only another
-    /// provider's sessions are left out, as the others still open
-    /// (`sso::require_session_opens`).
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error if the memberships cannot be read.
-    pub async fn container_memberships(
-        &self,
-        session: &Session,
-    ) -> Result<Vec<ContainerMember>, AppError> {
-        Ok(self
-            .store()
-            .container_memberships_of_user(&session.user_id, session.into(), self.allowed_kinds())
-            .await?)
-    }
-
     /// The organizations that people work in together of which `user_id` is a member,
     /// oldest first: includes organizations where the account is in no workspace, and
     /// leaves out personal spaces and organizations where it is only a workspace guest.

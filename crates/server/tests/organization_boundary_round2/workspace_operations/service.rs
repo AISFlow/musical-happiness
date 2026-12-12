@@ -539,11 +539,6 @@ async fn account(case: &mut Case) {
     case.present("getMyWorkspaces", &[], &workspace).await;
     let org = case.org.clone();
     case.present("getMyOrganizations", &[], &org).await;
-    let memberships = case.run("getMyMemberships", &[], json!({})).await.value();
-    assert!(
-        !memberships.as_array().expect("memberships").is_empty(),
-        "founder has board memberships"
-    );
     case.run(
         "patchClientState",
         &[],

@@ -165,7 +165,6 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // Its card templates.
     ("listBoardCardTemplates", Reaches::BOARDS),
     ("createBoardCardTemplate", Reaches::BOARDS),
-    ("getBoardCardTemplate", Reaches::BOARDS),
     ("updateBoardCardTemplate", Reaches::BOARDS),
     ("deleteBoardCardTemplate", Reaches::BOARDS),
     ("instantiateBoardCardTemplate", Reaches::BOARDS),
@@ -326,7 +325,6 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     // What a trip holds.
     ("getTrip", Reaches::TRIPS),
     ("putTripSettings", Reaches::TRIPS),
-    ("listTripTravelers", Reaches::TRIPS),
     ("createTripTraveler", Reaches::TRIPS),
     ("patchTripTraveler", Reaches::TRIPS),
     ("deleteTripTraveler", Reaches::TRIPS),
@@ -344,11 +342,9 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("keepTripNoteBodyVersion", Reaches::TRIPS),
     ("getTripNoteBodyVersion", Reaches::TRIPS),
     ("restoreTripNoteBodyVersion", Reaches::TRIPS),
-    ("listTripExpenses", Reaches::TRIPS),
     ("createTripExpense", Reaches::TRIPS),
     ("patchTripExpense", Reaches::TRIPS),
     ("deleteTripExpense", Reaches::TRIPS),
-    ("getTripSettlement", Reaches::TRIPS),
     ("parseTripLocation", Reaches::TRIPS),
     ("searchTripPlaces", Reaches::TRIPS),
     ("computeTripRoute", Reaches::TRIPS),

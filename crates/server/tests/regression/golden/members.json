@@ -205,24 +205,6 @@
     ]
   },
   {
-    "name": "memberships of the editor",
-    "request": "GET /api/v1/users/me/memberships as members-bob",
-    "status": 200,
-    "content_type": "application/json",
-    "body": [
-      {
-        "containerId": "<id:7>",
-        "role": "admin",
-        "userId": "<id:5>"
-      },
-      {
-        "containerId": "<id:3>",
-        "role": "editor",
-        "userId": "<id:5>"
-      }
-    ]
-  },
-  {
     "name": "update: to commenter",
     "request": "PUT /api/v1/w/<id:1>/containers/<id:3>/members/<id:6> as members-alice",
     "status": 200,
@@ -423,7 +405,7 @@
       "createdBy": "<id:2>",
       "description": "",
       "icon": "",
-      "id": "<id:8>",
+      "id": "<id:7>",
       "isBuiltin": false,
       "isTemplate": false,
       "kind": "board",
@@ -440,7 +422,7 @@
   },
   {
     "name": "minimum role: none",
-    "request": "PATCH /api/v1/w/<id:1>/containers/<id:8> as members-alice",
+    "request": "PATCH /api/v1/w/<id:1>/containers/<id:7> as members-alice",
     "status": 400,
     "content_type": "application/problem+json",
     "body": {
@@ -461,7 +443,7 @@
   },
   {
     "name": "minimum role: admin",
-    "request": "PATCH /api/v1/w/<id:1>/containers/<id:8> as members-alice",
+    "request": "PATCH /api/v1/w/<id:1>/containers/<id:7> as members-alice",
     "status": 400,
     "content_type": "application/problem+json",
     "body": {
@@ -503,7 +485,7 @@
   },
   {
     "name": "minimum role: commenter",
-    "request": "PATCH /api/v1/w/<id:1>/containers/<id:8> as members-alice",
+    "request": "PATCH /api/v1/w/<id:1>/containers/<id:7> as members-alice",
     "status": 200,
     "content_type": "application/json",
     "body": {
@@ -512,7 +494,7 @@
       "createdBy": "<id:2>",
       "description": "",
       "icon": "",
-      "id": "<id:8>",
+      "id": "<id:7>",
       "isBuiltin": false,
       "isTemplate": false,
       "kind": "board",
@@ -529,28 +511,28 @@
   },
   {
     "name": "add below the minimum role: admin adds a viewer",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:8>/members as members-alice",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:7>/members as members-alice",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "viewer",
       "userId": "<id:5>"
     }
   },
   {
     "name": "create a card",
-    "request": "POST /api/v1/w/<id:1>/boards/<id:8>/cards as members-alice",
+    "request": "POST /api/v1/w/<id:1>/boards/<id:7>/cards as members-alice",
     "status": 201,
     "content_type": "application/json",
     "body": {
-      "boardId": "<id:8>",
+      "boardId": "<id:7>",
       "body": null,
       "createdAt": "<ts>",
       "createdBy": "<id:2>",
       "hasBody": false,
       "icon": "",
-      "id": "<id:9>",
+      "id": "<id:8>",
       "isTemplate": false,
       "lastCommentAt": 0,
       "modifiedBy": "<id:2>",
@@ -566,7 +548,7 @@
   },
   {
     "name": "a viewer on the board cannot comment",
-    "request": "POST /api/v1/w/<id:1>/boards/<id:8>/cards/<id:9>/comments as members-bob",
+    "request": "POST /api/v1/w/<id:1>/boards/<id:7>/cards/<id:8>/comments as members-bob",
     "status": 403,
     "content_type": "application/problem+json",
     "body": {
@@ -580,88 +562,88 @@
   },
   {
     "name": "join again: raised to the minimum role",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:8>/join as members-bob",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:7>/join as members-bob",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "commenter",
       "userId": "<id:5>"
     }
   },
   {
     "name": "join once more: nothing changes",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:8>/join as members-bob",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:7>/join as members-bob",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "commenter",
       "userId": "<id:5>"
     }
   },
   {
     "name": "join: a new member gets the minimum role",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:8>/join as members-carol",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:7>/join as members-carol",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "commenter",
       "userId": "<id:6>"
     }
   },
   {
     "name": "make an editor",
-    "request": "PUT /api/v1/w/<id:1>/containers/<id:8>/members/<id:6> as members-alice",
+    "request": "PUT /api/v1/w/<id:1>/containers/<id:7>/members/<id:6> as members-alice",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "editor",
       "userId": "<id:6>"
     }
   },
   {
     "name": "join above the minimum role: not lowered",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:8>/join as members-carol",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:7>/join as members-carol",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "editor",
       "userId": "<id:6>"
     }
   },
   {
     "name": "join: the admin stays the admin",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:8>/join as members-alice",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:7>/join as members-alice",
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "containerId": "<id:8>",
+      "containerId": "<id:7>",
       "role": "admin",
       "userId": "<id:2>"
     }
   },
   {
     "name": "members of the role board",
-    "request": "GET /api/v1/w/<id:1>/containers/<id:8>/members as members-alice",
+    "request": "GET /api/v1/w/<id:1>/containers/<id:7>/members as members-alice",
     "status": 200,
     "content_type": "application/json",
     "body": [
       {
-        "containerId": "<id:8>",
+        "containerId": "<id:7>",
         "role": "admin",
         "userId": "<id:2>"
       },
       {
-        "containerId": "<id:8>",
+        "containerId": "<id:7>",
         "role": "commenter",
         "userId": "<id:5>"
       },
       {
-        "containerId": "<id:8>",
+        "containerId": "<id:7>",
         "role": "editor",
         "userId": "<id:6>"
       }

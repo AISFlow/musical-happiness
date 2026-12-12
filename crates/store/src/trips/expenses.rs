@@ -9,10 +9,7 @@ use fvoci_model::{
 };
 
 use super::guards::{Attach, ensure_room, put_record_files};
-use super::{
-    ensure_traveler_in_trip, lock_trip_container, opt_id_col, parse_string_vec,
-    require_trip_container, to_i32,
-};
+use super::{ensure_traveler_in_trip, lock_trip_container, opt_id_col, parse_string_vec, to_i32};
 use crate::Store;
 use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
@@ -222,25 +219,6 @@ fn splits_to_input(splits: &[TripExpenseSplit]) -> Vec<TripExpenseSplitInput> {
 }
 
 impl Store {
-    /// Lists all expenses of a `Trip` with splits attached, ordered by
-    /// `(expense_date, created_at, id)`, read in one snapshot: each expense with the splits
-    /// it has at that moment.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if `container_id` is not a `Trip`.
-    pub async fn list_trip_expenses(
-        &self,
-        container_id: &str,
-    ) -> Result<Vec<TripExpense>, StoreError> {
-        self.read_snapshot(async |snapshot| {
-            let scope = snapshot.scope();
-            require_trip_container(scope, container_id).await?;
-            read_expenses(scope, container_id).await
-        })
-        .await
-    }
-
     /// Creates a new expense and its splits inside a single transaction.
     ///
     /// # Errors

@@ -54,9 +54,6 @@ pub(super) fn describe_access(reason: Reason) -> Option<&'static str> {
         Reason::NameConflict => {
             "Status 409: a live WebDAV item with the same canonical name already exists in the parent folder."
         }
-        Reason::SystemOrganization => {
-            "Status 409: the server's system organization cannot be deleted."
-        }
         Reason::PersonalExportRateLimited => {
             "Status 429: too many personal data archive exports, or too many of its parts (`workspaceId`), which are counted apart, were requested recently. Wait for `Retry-After` seconds before retrying."
         }

@@ -84,15 +84,16 @@ async fn entries_are_recorded_with_an_offline_place_and_listed_by_filter() {
     record(&th.client, &catalog, json!({"title": "Someday"})).await;
 
     let entries = format!("{TEST_WS}/catalogs/{}/entries", catalog.id);
+    let listed = format!("{TEST_WS}/catalog-entries?catalogId={}", catalog.id);
     let titles = |page: CatalogEntryPage| -> Vec<String> {
         page.entries.into_iter().map(|entry| entry.title).collect()
     };
-    let first: CatalogEntryPage = th.client.get(&format!("{entries}?limit=2")).await.ok_json();
+    let first: CatalogEntryPage = th.client.get(&format!("{listed}&limit=2")).await.ok_json();
     let cursor = first.next_cursor.clone().expect("a next page");
     assert_eq!(titles(first), ["Café Onion", "Fuglen"]);
     let next = th
         .client
-        .get(&format!("{entries}?limit=2&cursor={cursor}"))
+        .get(&format!("{listed}&limit=2&cursor={cursor}"))
         .await
         .ok_json();
     assert_eq!(titles(next), ["Someday"]);
@@ -103,7 +104,7 @@ async fn entries_are_recorded_with_an_offline_place_and_listed_by_filter() {
         ("hasLocation=true", vec!["Café Onion"]),
         ("q=ONION", vec!["Café Onion"]),
     ] {
-        let page = th.client.get(&format!("{entries}?{query}")).await.ok_json();
+        let page = th.client.get(&format!("{listed}&{query}")).await.ok_json();
         assert_eq!(titles(page), expected, "{query}");
     }
     for query in [
@@ -114,7 +115,7 @@ async fn entries_are_recorded_with_an_offline_place_and_listed_by_filter() {
         "limit=501",
     ] {
         th.client
-            .get(&format!("{entries}?{query}"))
+            .get(&format!("{listed}&{query}"))
             .await
             .check_bad_request();
     }
@@ -128,7 +129,7 @@ async fn entries_are_recorded_with_an_offline_place_and_listed_by_filter() {
     let recap: CatalogRecap = th
         .client
         .get(&format!(
-            "{TEST_WS}/catalogs/{}/recap?year=2026",
+            "{TEST_WS}/catalog-recap?year=2026&catalogId={}",
             catalog.id
         ))
         .await
@@ -233,7 +234,7 @@ async fn a_guest_is_answered_as_for_nothing_and_an_own_space_has_catalogs() {
         .await
         .check_not_found();
     guest
-        .get(&format!("{TEST_WS}/catalogs/{}/entries", catalog.id))
+        .get(&format!("{TEST_WS}/catalog-entries"))
         .await
         .check_not_found();
     let at = format!(
@@ -277,11 +278,12 @@ async fn url_label_sanitization_tag_nul_patch_maps_url_and_long_parse() {
         .get(&format!("{TEST_WS}/catalog-entries?tag=%00"))
         .await
         .check_bad_request();
+    let listed = format!("{TEST_WS}/catalog-entries?catalogId={}", catalog.id);
     th.client
-        .get(&format!("{entries}?tag=a%00b"))
+        .get(&format!("{listed}&tag=a%00b"))
         .await
         .check_bad_request();
-    let empty_tag: CatalogEntryPage = th.client.get(&format!("{entries}?tag=%23")).await.ok_json();
+    let empty_tag: CatalogEntryPage = th.client.get(&format!("{listed}&tag=%23")).await.ok_json();
     assert_eq!(empty_tag.entries, Vec::new());
 
     // P2-3: PATCH locationText updates mapsUrl and placeName, and clearing clears mapsUrl.

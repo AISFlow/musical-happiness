@@ -26,7 +26,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
             handle_create_board_card_template
         ))
         .routes(routes!(
-            handle_get_board_card_template,
             handle_update_board_card_template,
             handle_delete_board_card_template
         ))
@@ -84,28 +83,6 @@ async fn handle_create_board_card_template(
     let input: NewBoardCardTemplate = decode_object(&body)?;
     let template = ws.app.create_board_card_template(&on, &input).await?;
     Ok(created(&template))
-}
-
-/// Get one database card template of a board
-///
-/// Reads a single card template by identifier on `boardId`. Available to board viewers
-/// and above; returns 404 if the template belongs to another board or does not exist.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/boards/{boardId}/card-templates/{templateId}",
-    operation_id = "getBoardCardTemplate",
-    tag = tag::CARDS,
-    params(MemberWorkspaceId, BoardId, CardTemplateId),
-    responses((status = 200, description = "The card template.", body = BoardCardTemplate)),
-)]
-async fn handle_get_board_card_template(
-    ws: InWorkspace,
-    Path((_, board_id, template_id)): Path<(String, String, String)>,
-) -> ApiResult {
-    let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
-    on.require(ContainerPermission::View, VIEW_CARD_TEMPLATES_DENIED)?;
-    let template = ws.app.get_board_card_template(&on, &template_id).await?;
-    Ok(json_response(&template))
 }
 
 /// Update a database card template on a board

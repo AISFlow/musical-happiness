@@ -104,42 +104,6 @@ async fn get_members_for_container_should_correctly_return_board_members_for_a_v
     th.teardown().await;
 }
 
-/// `GET /users/me/memberships` returns memberships as stored; they move to trash with
-/// their board and return when it is undeleted.
-#[tokio::test]
-async fn get_members_for_user_returns_the_memberships_as_stored() {
-    let th = Setup::native().start().await.init_basic().await;
-    let user2 = th.client2.me().await;
-    let board = board_with_users(&th).await;
-
-    let memberships: Vec<ContainerMember> = th.client2.get("/users/me/memberships").await.ok_json();
-    assert_eq!(
-        memberships,
-        vec![editor(&board.id, &user2.id)],
-        "an editor, not an admin"
-    );
-
-    th.app
-        .delete_container(&board.id, &user2.id)
-        .await
-        .expect("the board is deleted");
-    let memberships: Vec<ContainerMember> = th.client2.get("/users/me/memberships").await.ok_json();
-    assert_eq!(memberships, [], "a deleted board has no members");
-
-    th.app
-        .undelete_container(&board.id, &user2.id)
-        .await
-        .expect("the board is restored");
-    let memberships: Vec<ContainerMember> = th.client2.get("/users/me/memberships").await.ok_json();
-    assert_eq!(
-        memberships,
-        vec![editor(&board.id, &user2.id)],
-        "the membership is back with the board, as it was"
-    );
-
-    th.teardown().await;
-}
-
 // -- adding a member ------------------------------------------------------------------
 
 /// Unauthenticated `POST /boards/{board_id}/members` is rejected.

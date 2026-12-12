@@ -507,22 +507,6 @@ impl Store {
         .await
     }
 
-    /// Lists travelers of a `Trip` ordered by `(sort_order, id)`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if `container_id` is not a `Trip`.
-    pub async fn list_trip_travelers(
-        &self,
-        container_id: &str,
-    ) -> Result<Vec<TripTraveler>, StoreError> {
-        self.with_conn(async |scope| {
-            require_trip_container(scope, container_id).await?;
-            read_travelers(scope, container_id).await
-        })
-        .await
-    }
-
     /// Creates a new traveler on a `Trip`.
     ///
     /// # Errors

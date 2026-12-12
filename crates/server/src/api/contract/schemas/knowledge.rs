@@ -32,5 +32,4 @@ pub(in crate::api::contract) const KNOWLEDGE: &[(&str, Members)] = &[
     ),
     ("CanvasEdge", Members::Only(&["id", "fromNode", "toNode"])),
     ("CanvasImported", Members::All),
-    ("VaultImport", Members::Only(&["uploadId"])),
 ];

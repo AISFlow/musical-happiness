@@ -177,7 +177,7 @@ an organization's, and whoever holds it could make a session of the account. To 
 session made through a provider that has not given the password, the routes under the \
 space's `/w/{workspaceId}` then answer 401 with the reason \
 `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` \
-true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without \
+true, `getAccountDeletion` names it without \
 what is in it, and the websocket follows nothing of it for such a session \
 (`contracts/websocket.md`). The session stays and opens what it opened of the \
 organizations.

@@ -12,8 +12,8 @@ use fvoci_model::{
     OrgRole, Sha256Digest, new_id,
 };
 use fvoci_store::{
-    BlobAttach, Creator, NewContainers, OrgErasureOutcome, SettleReservation, Store, StoreError,
-    Tenant,
+    BlobAttach, Creator, NewContainers, OrgDeletionAsked, OrgPurger, SettleReservation, Store,
+    StoreError, Tenant,
 };
 use sqlx::PgConnection;
 use tokio::task::JoinHandle;
@@ -323,10 +323,10 @@ async fn wait_for(gate: &mut PgConnection, until: i64, done: &JoinHandle<impl Si
     .expect("the transaction reaches its wait");
 }
 
-/// An organization erased while one of its lapsed listings is given back, whose blob a
-/// live file of the organization shares: the erasure takes the listing before the blob,
+/// An organization purged while one of its lapsed listings is given back, whose blob a
+/// live file of the organization shares: the purge takes the listing before the blob,
 /// as both releases do, so one waits for the other and neither is a deadlock's victim.
-/// The blob is held meanwhile, so that the erasure comes to it first and the release
+/// The blob is held meanwhile, so that the purge comes to it first and the release
 /// after it.
 #[tokio::test]
 async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
@@ -346,6 +346,11 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
             .await
             .expect("the live file is recorded");
         assert_eq!(stage(&org, &lapsed, (250, 9), now).await, blob_id);
+        let asked = org.ask_org_deletion(&admin, "Erased", now, now).await;
+        assert!(
+            matches!(asked, Ok(OrgDeletionAsked::Scheduled(_))),
+            "{asked:?}"
+        );
 
         let mut gate = common::connect_past_the_store(&test.database_connection()).await;
         sqlx::query("BEGIN")
@@ -360,7 +365,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
         let for_erasure = org.clone();
         let erasure = tokio::spawn(async move {
             for_erasure
-                .delete_organization_immediately(&admin, now)
+                .purge_organization(OrgPurger::Housekeeping, now)
                 .await
         });
         wait_for(&mut gate, 1, &erasure).await;
@@ -387,7 +392,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
 
         let erased = erasure.await.expect("the erasure ends");
         assert!(
-            matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
+            matches!(erased, Ok(Some(_))),
             "by the import: {by_the_import}: {erased:?}"
         );
         let released = release.await.expect("the release ends");

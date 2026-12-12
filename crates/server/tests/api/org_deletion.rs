@@ -108,7 +108,7 @@ async fn operator_actions(ts: &TestServer, org_id: &str) -> Vec<String> {
 }
 
 /// Asks to delete the organization as `client`.
-async fn ask(client: &Client, org_id: &str, name: &str) -> crate::common::ApiResponse {
+pub(crate) async fn ask(client: &Client, org_id: &str, name: &str) -> crate::common::ApiResponse {
     client
         .post(
             &format!("/org/{org_id}/deletion"),

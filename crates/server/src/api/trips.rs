@@ -28,13 +28,10 @@ use crate::error::AppError;
 /// The trip's routes, with those of its notes, expenses, workbooks and map.
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
-        .routes(routes!(handle_list_trips, handle_create_trip))
+        .routes(routes!(handle_create_trip))
         .routes(routes!(handle_get_trip))
         .routes(routes!(handle_put_trip_settings))
-        .routes(routes!(
-            handle_list_trip_travelers,
-            handle_create_trip_traveler
-        ))
+        .routes(routes!(handle_create_trip_traveler))
         .routes(routes!(
             handle_patch_trip_traveler,
             handle_delete_trip_traveler
@@ -98,26 +95,6 @@ fn check_dates(start: Option<&str>, end: Option<&str>) -> Result<(), AppError> {
         _ => {}
     }
     Ok(refused.into_result()?)
-}
-
-/// List trips in a workspace
-///
-/// Returns every `ContainerKind::Trip` container the caller can read in the workspace,
-/// ordered by `createdAt` descending, then by `id`.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/trips",
-    operation_id = "listTrips",
-    tag = tag::TRIPS,
-    params(MemberWorkspaceId),
-    responses((status = 200, description = "Trips in the workspace.", body = Vec<Container>)),
-)]
-async fn handle_list_trips(InTrip(ws): InTrip) -> ApiResult {
-    let trips = ws
-        .app
-        .list_trips(&ws.caller.user_id, &ws.workspace_id, ws.role)
-        .await?;
-    Ok(json_response(&trips))
 }
 
 /// Create a trip container
@@ -218,28 +195,6 @@ async fn handle_put_trip_settings(
         .put_trip_settings(&trip_id, &ws.caller.user_id, &update)
         .await?;
     Ok(json_response(&saved))
-}
-
-/// List trip travelers
-///
-/// Returns travelers of the trip ordered by `sortOrder` ascending, then by `id`.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/trips/{tripId}/travelers",
-    operation_id = "listTripTravelers",
-    tag = tag::TRIPS,
-    params(MemberWorkspaceId, TripId),
-    responses((status = 200, description = "Trip travelers.", body = Vec<TripTraveler>)),
-)]
-async fn handle_list_trip_travelers(
-    InTrip(ws): InTrip,
-    Path((_, trip_id)): Path<(String, String)>,
-) -> ApiResult {
-    let list = ws
-        .app
-        .list_trip_travelers(&trip_id, &ws.caller.user_id)
-        .await?;
-    Ok(json_response(&list))
 }
 
 /// Add a traveler to a trip

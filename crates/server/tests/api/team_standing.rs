@@ -237,8 +237,12 @@ async fn a_joined_organization_admin_cannot_add_self_but_another_admin_can() {
         .post_empty(&format!("{joining}/leave"))
         .await
         .check_ok();
+    let teams: Vec<Team> = th.client.get(&path).await.ok_json();
     for id in [&team.id, &prior.id] {
-        let read: Team = th.client.get(&format!("{path}/{id}")).await.ok_json();
+        let read = teams
+            .iter()
+            .find(|listed| &listed.id == id)
+            .expect("listed");
         assert!(read.members.iter().any(|m| m.user_id == manager));
     }
     let members: Vec<WorkspaceMember> = th

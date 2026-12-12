@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::common::ROOT_WORKSPACE_ID;
 use crate::fixtures::{id_of, new_board, new_card};
 use crate::harness::ROOT_API;
-use crate::harness::{API, Session};
+use crate::harness::Session;
 
 pub(crate) async fn boards(s: &mut Session) {
     let [alice, bob] = s.users("boards", ["alice", "bob"]).await;
@@ -208,12 +208,6 @@ pub(crate) async fn members(s: &mut Session) {
         .user(&alice)
         .await;
     s.get("list after adding", &members).user(&bob).await;
-    s.get(
-        "memberships of the editor",
-        &format!("{API}/users/me/memberships"),
-    )
-    .user(&bob)
-    .await;
 
     s.put("update: to commenter", &format!("{members}/{carol_id}"))
         .json(json!({"containerId": board, "userId": carol_id, "role": "commenter"}))

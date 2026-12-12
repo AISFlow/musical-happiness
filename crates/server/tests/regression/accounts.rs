@@ -211,9 +211,6 @@ pub(crate) async fn auth(s: &mut Session) {
     s.get("me with a bad token", &format!("{API}/users/me"))
         .token("not-a-token")
         .await;
-    s.get("my memberships", &format!("{API}/users/me/memberships"))
-        .user(&alice)
-        .await;
     let client_state = format!("{API}/users/me/client-state");
     s.get("my config", &client_state).user(&alice).await;
     let alice_id = s.user_id(&alice).await;

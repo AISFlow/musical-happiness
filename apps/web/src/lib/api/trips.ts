@@ -224,13 +224,6 @@ export class ServerTrips implements Trips {
     );
   }
 
-  settlement(workspaceId: string, tripId: string) {
-    return this.#ask<Schemas['TripSettlementSummary']>('/trips/{tripId}/settlement', {
-      workspaceId,
-      tripId,
-    });
-  }
-
   exportFile(
     workspaceId: string,
     tripId: string,

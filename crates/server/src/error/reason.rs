@@ -416,8 +416,6 @@ reasons! {
     ParentInTrash => "parent_in_trash", "Parent folder is in the trash";
     /// A live item with the same name already exists in the destination folder.
     NameConflict => "name_conflict", "Another item with that name already exists";
-    /// The server's built-in system organization cannot be deleted.
-    SystemOrganization => "system_organization", "The instance organization cannot be deleted";
     /// The user has requested too many self-service portable data exports recently.
     PersonalExportRateLimited => "personal_export_rate_limited", "Too many personal data exports";
     /// The member's own download took longer to write than an export may take.

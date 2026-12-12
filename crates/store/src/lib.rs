@@ -82,7 +82,6 @@ mod loose_objects;
 mod mail_outbox;
 mod mail_suppressions;
 mod members;
-mod memberships_everywhere;
 mod notification_noting;
 mod notification_outbox;
 mod notification_triage;
@@ -254,7 +253,6 @@ pub use operator_compliance::{
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{ApiKeyChange, OpencodeApprovalOutcome, OrgAiChange, OrgAiSave, OrgAiSettings};
 pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
-pub use org_erasure::OrgErasureOutcome;
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::{Written, notes::MentionCandidate, title_links::StubOutcome};

@@ -111,8 +111,12 @@ async fn vault(case: &mut Case, wiki: &str) {
         .header("fvoci-upload-id");
     case.identifiers.push(upload.clone());
     super::files::part(case, &upload, &vault.body).await;
-    case.run("importObsidianVault", &[], json!({"uploadId": upload}))
-        .await;
+    case.run(
+        "importArchive",
+        &[],
+        json!({"uploadId": upload, "format": "obsidian"}),
+    )
+    .await;
 }
 
 /// A canvas of two cards imported onto a board's canvas view, and the view exported.

@@ -39,12 +39,7 @@ const CATALOG: &str = "catalog";
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_list_catalogs, handle_create_catalog))
-        .routes(routes!(
-            handle_get_catalog,
-            handle_update_catalog,
-            handle_delete_catalog
-        ))
-        .routes(routes!(handle_get_catalog_recap))
+        .routes(routes!(handle_update_catalog, handle_delete_catalog))
         .routes(routes!(handle_get_workspace_catalog_recap))
         .routes(routes!(handle_parse_catalog_location))
         .merge(entries::routes())
@@ -137,24 +132,6 @@ async fn handle_create_catalog(InWorkerWorkspace(ws): InWorkerWorkspace, body: B
     Ok(created(&catalog))
 }
 
-/// Read a catalog
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/catalogs/{catalogId}",
-    operation_id = "getCatalog",
-    tag = tag::CATALOGS,
-    params(WorkerWorkspaceId, CatalogId),
-    responses((status = 200, description = "The catalog.", body = Catalog)),
-)]
-async fn handle_get_catalog(
-    InWorkerWorkspace(ws): InWorkerWorkspace,
-    Path((_, catalog_id)): Path<(String, String)>,
-) -> ApiResult {
-    checked_id(&catalog_id, CATALOG)?;
-    let catalog = ws.app.catalog(&ws.workspace_id, &catalog_id).await?;
-    Ok(json_response(&catalog))
-}
-
 /// Change a catalog
 ///
 /// Changes what the body names of a catalog: its title, category, icon, description and
@@ -213,41 +190,12 @@ async fn handle_delete_catalog(
     Ok(no_content())
 }
 
-/// Recap a catalog
+/// Recap the catalogs of a workspace
 ///
-/// What a catalog holds for a year (`year`) or for all time, counted by the server: how
-/// many entries, on the map, rated and with a photo; the mean rating and how many have
-/// each; the five best rated; the countries and regions most are in; and how many fall in
-/// each month.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/catalogs/{catalogId}/recap",
-    operation_id = "getCatalogRecap",
-    tag = tag::CATALOGS,
-    params(WorkerWorkspaceId, CatalogId, CatalogYear),
-    responses((status = 200, description = "The recap.", body = CatalogRecap)),
-)]
-async fn handle_get_catalog_recap(
-    InWorkerWorkspace(ws): InWorkerWorkspace,
-    Path((_, catalog_id)): Path<(String, String)>,
-    QueryParams(query): QueryParams<RecapQuery>,
-) -> ApiResult {
-    checked_id(&catalog_id, CATALOG)?;
-    if !query.catalog_id.is_empty() {
-        return Err(AppError::bad_request("the catalog is the path's").with_parameter("catalogId"));
-    }
-    let year = recap_year(&query.year)?;
-    let recap = ws
-        .app
-        .catalog_recap(&ws.workspace_id, Some(&catalog_id), year)
-        .await?;
-    Ok(json_response(&recap))
-}
-
-/// Recap every catalog of a workspace
-///
-/// The recap of `getCatalogRecap` for the entries of every catalog of the workspace
-/// together, or of the one `catalogId` names.
+/// What the catalogs of the workspace hold together, or the one `catalogId` names, for a
+/// year (`year`) or for all time, counted by the server: how many entries, on the map,
+/// rated and with a photo; the mean rating and how many have each; the five best rated;
+/// the countries and regions most are in; and how many fall in each month.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/catalog-recap",

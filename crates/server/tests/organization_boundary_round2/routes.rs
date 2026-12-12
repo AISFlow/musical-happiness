@@ -134,7 +134,6 @@ const EMPTY_FOR_A_GUEST: &[&str] = &[
     "getWikis",
     "getJournals",
     "getCourses",
-    "listTrips",
     "getWorkspaceTodayReviews",
     "resolveReferences",
     "searchReferences",

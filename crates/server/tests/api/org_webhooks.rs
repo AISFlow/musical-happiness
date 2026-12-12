@@ -82,11 +82,17 @@ async fn deliveries(th: &TestServer, org: &str, endpoint: &str, query: &str) -> 
         .ok_json()
 }
 
+/// The endpoint as the organization lists it (`listWebhooks`).
 async fn endpoint_of(th: &TestServer, org: &str, endpoint: &str) -> Value {
-    th.client
-        .get(&format!("/org/{org}/webhooks/{endpoint}"))
+    let listed: Vec<Value> = th
+        .client
+        .get(&format!("/org/{org}/webhooks"))
         .await
-        .value()
+        .ok_json();
+    listed
+        .into_iter()
+        .find(|listed| listed["id"] == endpoint)
+        .unwrap_or_else(|| panic!("the organization lists the endpoint {endpoint}"))
 }
 
 #[tokio::test]
@@ -157,7 +163,7 @@ async fn an_administrator_registers_an_endpoint_and_is_told_its_secret_once() {
         .await
         .check_no_content();
     th.client
-        .get(&format!("{base}/{id}"))
+        .patch(&format!("{base}/{id}"), &json!({"description": "gone"}))
         .await
         .check_not_found();
     assert_eq!(th.client.get(&base).await.value(), json!([]));

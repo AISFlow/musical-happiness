@@ -199,36 +199,6 @@ async fn a_wiki_is_no_template_and_has_no_card_properties() {
     test.teardown().await;
 }
 
-/// Closed to the session, the workspace gives it no board: neither one the user is
-/// on, nor one a team of theirs is on. `admin` has the organization take its
-/// provider's sessions only, and each of `users` asks with a session made with the
-/// password.
-async fn nothing_is_listed_once_closed(store: &Store, admin: &str, users: [&String; 2]) {
-    store
-        .put_oidc_provider_as_read(
-            &crate::oidc_audit::settings(),
-            None,
-            admin,
-            std::time::Duration::ZERO,
-        )
-        .await
-        .expect("the organization takes its provider's sessions only");
-    for who in users {
-        let listed = store
-            .container_memberships_of_user(
-                who,
-                fvoci_store::Making::with_password(),
-                ContainerKinds::EVERY,
-            )
-            .await
-            .expect("the memberships of a session the workspace is closed to");
-        assert!(
-            listed.is_empty(),
-            "nothing of a closed workspace: {listed:?}"
-        );
-    }
-}
-
 #[tokio::test]
 async fn every_list_of_boards_is_of_the_kinds_it_is_asked_for() {
     let test = common::setup().await;
@@ -297,7 +267,6 @@ async fn every_list_of_boards_is_of_the_kinds_it_is_asked_for() {
         .await;
     }
 
-    nothing_is_listed_once_closed(&test, &admin, [&user_id, &through_team]).await;
     test.teardown().await;
 }
 
@@ -336,29 +305,21 @@ async fn assert_listed_kinds(
         .search_containers_for_user_in_workspace(workspace_id, "find", user_id, kinds)
         .await
         .expect("the boards found in the workspace");
-    let memberships = test
-        .container_memberships_of_user(user_id, fvoci_store::Making::with_password(), kinds)
+    let through = test
+        .get_containers_for_user_and_workspace(
+            through_team,
+            workspace_id,
+            PublicContainers::Include,
+            kinds,
+        )
         .await
-        .expect("the memberships");
-    let member_of: Vec<&str> = memberships
-        .iter()
-        .map(|member| member.container_id.as_str())
-        .collect();
-    let memberships = test
-        .container_memberships_of_user(through_team, fvoci_store::Making::with_password(), kinds)
-        .await
-        .expect("the memberships through the team");
-    let through: Vec<&str> = memberships
-        .iter()
-        .map(|member| member.container_id.as_str())
-        .collect();
+        .expect("the boards a team of the user is on");
     for (list, listed) in [
         ("of the user", ids(&of_user)),
         ("of the workspace", ids(&of_workspace)),
         ("found", ids(&found)),
         ("found in the workspace", ids(&found_there)),
-        ("the user is on", member_of),
-        ("a team is on", through),
+        ("a team is on", ids(&through)),
     ] {
         assert_eq!(&listed, expected, "the boards {list}, of {kinds:?}");
     }

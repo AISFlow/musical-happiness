@@ -62,19 +62,17 @@ async fn who_left_a_workspace_finds_none_of_its_boards() {
         ))
         .await
         .ok_json();
-    let memberships: Vec<ContainerMember> = th.client2.get("/users/me/memberships").await.ok_json();
     let export = th.client2.get(&format!("{TEST_WS}/archive/export")).await;
+    let left_board = th
+        .client2
+        .get(&format!("{TEST_WS}/containers/{}", board.id))
+        .await;
     th.teardown().await;
 
     search_where_left.check_not_found();
     assert!(found_from_root.is_empty(), "{found_from_root:?}");
-    assert!(
-        memberships
-            .iter()
-            .all(|member| member.container_id != board.id),
-        "{memberships:?}"
-    );
     export.check_not_found();
+    left_board.check_not_found();
 }
 
 #[tokio::test]

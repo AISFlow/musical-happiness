@@ -110,9 +110,6 @@ async fn a_space_has_its_first_diary_once_and_so_many_at_most() {
     let again = client.post(&diaries, &first).await;
     again.check_ok();
     assert_eq!(id_of(&again), id_of(&one));
-    // It is its owner's, as a board they made: among their roles.
-    let memberships = client.get("/users/me/memberships").await.text();
-    assert!(memberships.contains(&id_of(&one)), "{memberships}");
 
     let unknown = client.post(&diaries, &json!({"kind": "wiki"})).await;
     unknown.check_bad_request();

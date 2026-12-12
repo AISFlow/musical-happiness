@@ -164,9 +164,9 @@ fn describe_linking_and_enforcing(reason: Reason) -> Option<&'static str> {
             "Status 401, with a session that is good: the organization takes no password \
              (`ssoRequired` of its provider), and the session was not made through its \
              provider. Everything of the organization answers so (the routes under \
-             `/w/{workspaceId}` and `/org/{orgId}`, and `getMyMemberships` and \
-             `setUserAdmin`, which name neither and are of the organization the server \
-             stands in, and `acceptInvitation`, for a link into it, member or not), from \
+             `/w/{workspaceId}` and `/org/{orgId}`, and `setUserAdmin`, which names \
+             neither and is of the organization the server stands in, and \
+             `acceptInvitation`, for a link into it, member or not), from \
              the request after it was switched on; the session \
              stays, and opens what is of other organizations. `orgId` names the \
              organization: start a sign-in through its provider (`startOidcLogin`) and the \

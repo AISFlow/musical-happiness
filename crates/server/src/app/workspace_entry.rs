@@ -16,7 +16,7 @@ use crate::permissions;
 
 /// The kinds whose list an administrator of a workspace is given whole, what they read
 /// and what they only manage ([`App::workspace_containers`]): every kind but the trips,
-/// whose list holds what they read alone ([`App::list_trips`]).
+/// whose list holds what they read alone.
 const LISTED_WHOLE_TO_ADMINS: ContainerKinds = ContainerKinds::BOARDS
     .union(ContainerKinds::WIKIS)
     .union(ContainerKinds::DIARIES)
@@ -43,8 +43,8 @@ impl App {
     /// has it ([`App::user_category_containers`], [`App::category_containers_of_guest`]);
     /// and the containers of the kinds the handle reaches, as `getWorkspaceBoards`,
     /// `getWikis`, `getDiaries` (their own space alone) and `getCourses`
-    /// ([`App::workspace_containers`]) and `listTrips` ([`App::list_trips`]) list them,
-    /// one kind after the other in that order.
+    /// ([`App::workspace_containers`]) list them, and the trips they read, the newest
+    /// first: one kind after the other in that order.
     ///
     /// A member who has no default category yet is given one first, as `getCategories`
     /// gives it ([`App::user_category_containers`]): that writes, and everything is read

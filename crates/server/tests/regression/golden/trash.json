@@ -569,19 +569,6 @@
     }
   },
   {
-    "name": "memberships of a member: none of the board",
-    "request": "GET /api/v1/users/me/memberships as trash-bob",
-    "status": 200,
-    "content_type": "application/json",
-    "body": [
-      {
-        "containerId": "<id:10>",
-        "role": "admin",
-        "userId": "<id:4>"
-      }
-    ]
-  },
-  {
     "name": "boards of the workspace: not listed",
     "request": "GET /api/v1/w/<id:1>/boards as trash-alice",
     "status": 200,
@@ -590,73 +577,73 @@
       {
         "cardProperties": [
           {
-            "id": "<id:11>",
+            "id": "<id:10>",
             "name": "Progress",
             "options": [
               {
                 "color": "gray",
-                "id": "<id:12>",
+                "id": "<id:11>",
                 "label": "To read"
               },
               {
                 "color": "blue",
-                "id": "<id:13>",
+                "id": "<id:12>",
                 "label": "Trying it"
               },
               {
                 "color": "green",
-                "id": "<id:14>",
+                "id": "<id:13>",
                 "label": "Done it"
               }
             ],
             "type": "select"
           },
           {
-            "id": "<id:15>",
+            "id": "<id:14>",
             "name": "Topic",
             "options": [
               {
                 "color": "blue",
-                "id": "<id:16>",
+                "id": "<id:15>",
                 "label": "Boards"
               },
               {
                 "color": "purple",
-                "id": "<id:17>",
+                "id": "<id:16>",
                 "label": "Writing"
               },
               {
                 "color": "orange",
-                "id": "<id:18>",
+                "id": "<id:17>",
                 "label": "Files"
               },
               {
                 "color": "green",
-                "id": "<id:19>",
+                "id": "<id:18>",
                 "label": "Wiki"
               },
               {
                 "color": "pink",
-                "id": "<id:20>",
+                "id": "<id:19>",
                 "label": "Together"
               }
             ],
             "type": "select"
           },
           {
-            "id": "<id:21>",
+            "id": "<id:20>",
             "name": "Day",
             "options": [],
             "type": "date"
           },
           {
-            "id": "<id:22>",
+            "id": "<id:21>",
             "name": "Minutes",
             "options": [],
             "type": "number"
           },
           {
-            "id": "<id:23>",
+            "id": "<id:22>",
             "name": "Read first",
             "options": [],
             "type": "relation"
@@ -667,13 +654,13 @@
         "description": "One card for each thing fvoci does. Open a card to read it, and move it to “Done it” once you have tried it. Delete this board when you are through.",
         "doneWhen": {
           "optionIds": [
-            "<id:14>"
+            "<id:13>"
           ],
-          "propertyId": "<id:11>"
+          "propertyId": "<id:10>"
         },
-        "dueDatePropertyId": "<id:21>",
+        "dueDatePropertyId": "<id:20>",
         "icon": "👋",
-        "id": "<id:24>",
+        "id": "<id:23>",
         "isBuiltin": false,
         "isTemplate": false,
         "kind": "board",
@@ -747,7 +734,7 @@
   },
   {
     "name": "undelete: unknown board",
-    "request": "POST /api/v1/w/<id:1>/containers/<id:25>/restore as trash-alice",
+    "request": "POST /api/v1/w/<id:1>/containers/<id:24>/restore as trash-alice",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {

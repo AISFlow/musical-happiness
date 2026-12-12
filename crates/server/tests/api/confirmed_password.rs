@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::common::{Client, TestServer};
 use crate::fake_oidc::{FakeProvider, Person};
 use crate::first_password::{
-    FIRST_PASSWORD, board_in_the_space, boards_of, card_in_the_space, check_asks_for_the_password,
+    FIRST_PASSWORD, board_in_the_space, card_in_the_space, check_asks_for_the_password,
     counted_in_the_space, login, told_of_the_space, told_on, with_own_address,
 };
 use crate::oidc::{Browser, org_of, server_for, set_provider};
@@ -93,12 +93,9 @@ async fn a_session_that_gave_the_password_opens_the_space_beside_its_organizatio
     let own_path = format!("/w/{}", own.id);
     let org_path = format!("/w/{}", listed[0].id);
     let system = ts.app.store().system();
-    let board = {
-        // Past the routes: the session does not open the space yet.
-        let board = board_in_the_space(&ts, &own, &user_id).await;
-        check_asks_for_the_password(&client, &own_path).await;
-        board
-    };
+    // Past the routes: the session does not open the space yet.
+    board_in_the_space(&ts, &own, &user_id).await;
+    check_asks_for_the_password(&client, &own_path).await;
 
     // A wrong password is the session's to try again, and nothing is recorded.
     let wrong = client
@@ -140,13 +137,11 @@ async fn a_session_that_gave_the_password_opens_the_space_beside_its_organizatio
         .await
         .check_ok();
     confirmed.get(&org_path).await.check_ok();
-    assert!(boards_of(&confirmed).await.contains(&board), "listed");
     assert_eq!(counted_in_the_space(&confirmed).await, json!(1));
 
     // The other session of the account gave nothing, and is where it was.
     check_asks_for_the_password(&later, &own_path).await;
     later.get(&org_path).await.check_ok();
-    assert!(!boards_of(&later).await.contains(&board), "left out");
 
     // A session made with the password opened the space already; giving the
     // password again opens nothing of an organization that takes none.

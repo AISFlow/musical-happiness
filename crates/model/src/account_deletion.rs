@@ -190,24 +190,6 @@ pub struct AccountDeletionAsked {
     pub erased: bool,
 }
 
-/// Request to immediately and permanently erase a shared organization (bypasses Trash).
-#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub struct DeleteOrganizationRequest {
-    /// The organization's current name, typed out to confirm permanent deletion.
-    pub name: String,
-    /// The administrator's password (empty for passwordless SSO accounts with a fresh sign-in).
-    pub password: String,
-}
-
-impl fmt::Debug for DeleteOrganizationRequest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DeleteOrganizationRequest")
-            .field("name", &self.name)
-            .finish_non_exhaustive()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

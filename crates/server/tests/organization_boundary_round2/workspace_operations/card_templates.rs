@@ -42,8 +42,6 @@ pub(super) async fn exercise(case: &mut Case) {
 
     case.present("listBoardCardTemplates", &[("boardId", &board)], &template)
         .await;
-    case.present("getBoardCardTemplate", &params, &template)
-        .await;
     case.run(
         "updateBoardCardTemplate",
         &params,
