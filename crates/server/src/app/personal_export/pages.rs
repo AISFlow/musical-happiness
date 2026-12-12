@@ -1,20 +1,25 @@
-//! A container's blocks of one type, read a page at a time for the member's own
-//! download, so that what it holds of them at once is one page however many there are
-//! and whatever they weigh; and the run of the download they are read for, which is
-//! given up past its time and looks before every read whether the session it was asked
-//! in still lets the member in and whether the member still reads the container.
+//! The blocks of one type that the member wrote in a container, read a page at a time
+//! for their own download, so that what it holds of them at once is one page however
+//! many there are and whatever they weigh; and the run of the download they are read
+//! for, which is given up past its time and looks before every read whether the session
+//! it was asked in still lets the member in, whether the container is still live and
+//! whether they still read it ([`Run::holds`]). Of a container they no longer read,
+//! only the blocks they wrote last as well are given, as they stored them: every byte
+//! of those they saw at their own last write. The others are counted, and left out.
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{Block, BlockType, Session};
-use fvoci_store::personal_export::BlockPage;
+use fvoci_store::personal_export::{BlockPage, OwnBlocks};
 
 use super::Space;
+use super::frame::Frame;
 use crate::app::App;
 use crate::app::sso::Asker;
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
-use crate::permissions::ContainerPermission;
 
 /// How many blocks a page holds at most.
 pub(super) const BLOCK_EXPORT_PAGE_SIZE: i64 = 200;
@@ -40,6 +45,9 @@ pub(super) const EXPORT_RUN_TIME: Duration = Duration::from_mins(10);
 pub(super) struct Run<'a> {
     session: &'a Session,
     deadline: Instant,
+    /// How many blocks the member wrote that the run left out, as another wrote them
+    /// last in a container the member no longer reads.
+    left_out: AtomicU64,
 }
 
 impl<'a> Run<'a> {
@@ -49,7 +57,14 @@ impl<'a> Run<'a> {
         Self {
             session,
             deadline: Instant::now() + app.personal_exports().run_time(),
+            left_out: AtomicU64::new(0),
         }
+    }
+
+    /// How many blocks the member wrote that the run left out because another wrote
+    /// them last, in containers the member no longer reads: counted, never named.
+    pub(super) fn left_out(&self) -> u64 {
+        self.left_out.load(Ordering::Relaxed)
     }
 
     /// Whom the download is for.
@@ -122,29 +137,50 @@ impl<'a> Run<'a> {
         Ok(entered.is_some())
     }
 
-    /// Whether the member still reads the container `container_id` of the workspace
-    /// `workspace_id` through `app` (its organization), as a route that names it would
-    /// decide ([`Run::lets_in`], then who may read the container): asked before each
-    /// read of it, so that a container they stop reading, or that goes to the trash,
-    /// while the run writes is read no further. The containers were listed when the run
-    /// began.
+    /// What the member holds now of the container `container_id` of the workspace
+    /// `workspace_id`, through `app` (its organization): none once the session no
+    /// longer lets them in there ([`Run::lets_in`]) or the container is no longer live,
+    /// and otherwise its frame, shown while they read it ([`App::frame_for`]). Asked
+    /// before each read of it, so that a container that goes to the trash while the run
+    /// writes is read no further, and one they are shut out of is read from then on as
+    /// one they no longer read. The containers were listed when the run began.
     ///
     /// # Errors
     ///
-    /// The errors of [`Run::lets_in`], and the store's error if who may read the
-    /// container cannot be read.
-    pub(super) async fn still_reads(
+    /// The errors of [`Run::lets_in`], and the store's error.
+    pub(super) async fn holds(
         &self,
         app: &App,
         workspace_id: &str,
         container_id: &str,
-    ) -> Result<bool, AppError> {
-        if !self.lets_in(app, workspace_id).await? {
-            return Ok(false);
+    ) -> Result<Option<Frame>, AppError> {
+        if !self.lets_in(app, workspace_id).await?
+            || !app
+                .store()
+                .container_is_live(container_id, workspace_id)
+                .await?
+        {
+            return Ok(None);
         }
-        let reached = app.reach(self.user_id(), container_id).await?;
-        Ok(reached.grant().allows(ContainerPermission::View))
+        Ok(Some(app.frame_for(self.user_id(), container_id).await?))
     }
+}
+
+/// The page `again`, read once what was typed in the blocks of the page `first` was
+/// stored, kept to the blocks of `first`, as the store holds them now. A body that
+/// shrank, or a block made between the reads, lets `again` hold a block past those
+/// of `first`, whose typing was not stored: it is left to the next page, which stores
+/// it first.
+fn within(first: &BlockPage, mut again: BlockPage) -> BlockPage {
+    let stored: HashSet<&str> = first.blocks.iter().map(|block| block.id.as_str()).collect();
+    let read = again.blocks.len();
+    again
+        .blocks
+        .retain(|block| stored.contains(block.id.as_str()));
+    if again.blocks.len() < read {
+        again.more = true;
+    }
+    again
 }
 
 /// The error of a run past its time.
@@ -188,8 +224,8 @@ fn next_look(looked: i64, weighed: Weighed) -> i64 {
     next.clamp(1, BLOCK_EXPORT_PAGE_SIZE)
 }
 
-/// What was written of one container, and whether it was written whole: not if the
-/// member stopped reading it while it was written.
+/// What was written of one container, and whether it was written whole: not if it went
+/// to the trash, or the member's session stopped letting them in, while it was written.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Written<T> {
     pub(super) count: T,
@@ -213,16 +249,19 @@ enum Reading {
     On,
     /// The last was read.
     Read,
-    /// The member stopped reading the container before the last.
+    /// The container stopped being held before the last ([`Run::holds`]).
     Stopped,
 }
 
-/// The live blocks of `kind` of one container in the order they were made
-/// (`created_at`, then `id`), a page at a time: at most [`BLOCK_EXPORT_PAGE_SIZE`] (as
-/// many as [`next_look`] says to look at), and past the first only as many as weigh
-/// [`BLOCK_EXPORT_PAGE_BYTES`] together. What their writers typed and the store does not
-/// hold yet is stored before a page is given, a page at a time. The pages end where the
-/// member stops reading the container ([`Run::still_reads`]).
+/// The live blocks of `kind` of one container that the member wrote, in the order they
+/// were made (`created_at`, then `id`), a page at a time: at most
+/// [`BLOCK_EXPORT_PAGE_SIZE`] (as many as [`next_look`] says to look at), and past the
+/// first only as many as weigh [`BLOCK_EXPORT_PAGE_BYTES`] together. While the member
+/// reads the container, what their writers typed and the store does not hold yet is
+/// stored before a page is given, a page at a time; once they no longer read it, only
+/// the blocks they wrote last too are given, as stored, and the others are counted in
+/// the run ([`Run::left_out`]). The pages end where the container stops being held
+/// ([`Run::holds`]).
 #[derive(Debug)]
 pub(super) struct BlockPages<'a> {
     space: Space<'a>,
@@ -233,6 +272,9 @@ pub(super) struct BlockPages<'a> {
     /// How many blocks the next page looks at.
     look: i64,
     reading: Reading,
+    /// The container's frame as the member held it at the last read: once withheld,
+    /// withheld for the pages after.
+    frame: Frame,
 }
 
 impl<'a> BlockPages<'a> {
@@ -246,17 +288,18 @@ impl<'a> BlockPages<'a> {
             after: None,
             look: FIRST_LOOK,
             reading: Reading::On,
+            frame: Frame::Shown,
         }
     }
 
-    /// Whether the member stopped reading the container before its last page: what was
-    /// read of it is not all of it.
+    /// Whether the container stopped being held before its last page: what was read of
+    /// it is not all of it.
     pub(super) fn stopped(&self) -> bool {
         self.reading == Reading::Stopped
     }
 
-    /// `count` written of the container whose pages these are, whole unless the member
-    /// stopped reading it.
+    /// `count` written of the container whose pages these are, whole unless it stopped
+    /// being held.
     pub(super) fn written<T>(&self, count: T) -> Written<T> {
         Written {
             count,
@@ -265,31 +308,39 @@ impl<'a> BlockPages<'a> {
     }
 
     /// The next page, read through `app` (the organization of the container), or none
-    /// after the last and once the member no longer reads the container.
+    /// after the last and once the container is no longer held.
     ///
     /// # Errors
     ///
-    /// The errors of [`Run::still_reads`], of storing what was typed, and the store's.
+    /// The errors of [`Run::holds`], of storing what was typed, and the store's.
     pub(super) async fn next(&mut self, app: &App) -> Result<Option<Vec<Block>>, AppError> {
         if self.reading != Reading::On {
             return Ok(None);
         }
-        #[cfg(feature = "test-util")]
-        app.personal_exports()
-            .before_read(self.container_id, self.kind)
-            .await;
         let run = self.space.run;
-        if !run
-            .still_reads(app, self.space.reader.workspace_id, self.container_id)
-            .await?
-        {
-            self.reading = Reading::Stopped;
-            return Ok(None);
-        }
-        let mut page = self.read(app).await?;
-        if BlockType::WITH_ROOM.contains(&self.kind) && store_typed(app, &page.blocks).await? {
-            page = self.read(app).await?;
-        }
+        let page = loop {
+            #[cfg(feature = "test-util")]
+            app.personal_exports()
+                .before_read(self.container_id, self.kind)
+                .await;
+            if self.frame_now(app).await?.is_none() {
+                return Ok(None);
+            }
+            let page = self.read(app).await?;
+            if self.frame == Frame::Shown
+                && BlockType::WITH_ROOM.contains(&self.kind)
+                && store_typed(app, &page.blocks).await?
+            {
+                let again = self.read_again(app, &page).await?;
+                // Every block of the first read went meanwhile, and blocks past them
+                // are left: read on from the same place, storing theirs first.
+                if again.blocks.is_empty() && again.more {
+                    continue;
+                }
+                break again;
+            }
+            break page;
+        };
         if !page.more {
             self.reading = Reading::Read;
         }
@@ -298,21 +349,58 @@ impl<'a> BlockPages<'a> {
             return Ok(None);
         };
         self.after = Some((last.created_at, last.id.clone()));
-        Ok(Some(page.blocks))
+        let mut blocks = page.blocks;
+        if self.frame == Frame::Withheld {
+            let read = blocks.len();
+            blocks.retain(|block| block.modified_by == run.user_id());
+            let left = u64::try_from(read - blocks.len()).map_err(AppError::internal)?;
+            run.left_out.fetch_add(left, Ordering::Relaxed);
+        }
+        Ok(Some(blocks))
+    }
+
+    /// The container's frame as the member holds it now, asked again
+    /// ([`Run::holds`]): what a file written after the last page, a course's
+    /// `course.json` or a trip's `trip.json`, may show of it. None, and the pages
+    /// stopped, once it is no longer held.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Run::holds`].
+    pub(super) async fn frame_now(&mut self, app: &App) -> Result<Option<Frame>, AppError> {
+        let run = self.space.run;
+        let Some(now) = run
+            .holds(app, self.space.reader.workspace_id, self.container_id)
+            .await?
+        else {
+            self.reading = Reading::Stopped;
+            return Ok(None);
+        };
+        self.frame = self.frame.narrowed(now);
+        Ok(Some(self.frame))
+    }
+
+    /// The page `first` again, once what was typed in its blocks is stored
+    /// ([`within`]).
+    async fn read_again(&self, app: &App, first: &BlockPage) -> Result<BlockPage, AppError> {
+        #[cfg(feature = "test-util")]
+        app.personal_exports()
+            .before_read(self.container_id, self.kind)
+            .await;
+        Ok(within(first, self.read(app).await?))
     }
 
     /// The page after the one before, as the store holds it now.
     async fn read(&self, app: &App) -> Result<BlockPage, AppError> {
         let after = self.after.as_ref().map(|(at, id)| (*at, id.as_str()));
+        let blocks = OwnBlocks {
+            container_id: self.container_id,
+            block_type: self.kind,
+            written_by: self.space.run.user_id(),
+        };
         Ok(app
             .store()
-            .blocks_for_container_page(
-                self.container_id,
-                self.kind,
-                after,
-                self.look,
-                BLOCK_EXPORT_PAGE_BYTES,
-            )
+            .blocks_for_container_page(blocks, after, self.look, BLOCK_EXPORT_PAGE_BYTES)
             .await?)
     }
 }
@@ -325,59 +413,4 @@ async fn store_typed(app: &App, blocks: &[Block]) -> Result<bool, AppError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{BLOCK_EXPORT_PAGE_SIZE, FIRST_LOOK, Weighed, next_look};
-
-    /// How many bodies the pages weigh to read `blocks` blocks of which a page keeps
-    /// `fit` at most for their weight.
-    fn weighed(blocks: i64, fit: i64) -> i64 {
-        let (mut left, mut look, mut weighed) = (blocks, FIRST_LOOK, 0);
-        while left > 0 {
-            let looked = look.min(left);
-            let kept = looked.min(fit);
-            weighed += looked;
-            left -= kept;
-            let verdict = if kept < looked {
-                Weighed::Cut {
-                    kept: usize::try_from(kept).expect("a count"),
-                }
-            } else {
-                Weighed::Fit
-            };
-            look = next_look(look, verdict);
-        }
-        weighed
-    }
-
-    #[test]
-    fn heavy_bodies_are_weighed_a_few_at_a_time() {
-        assert_eq!(
-            next_look(16, Weighed::Cut { kept: 1 }),
-            2,
-            "twice what was kept"
-        );
-        assert_eq!(
-            next_look(2, Weighed::Cut { kept: 1 }),
-            2,
-            "and no fewer than that"
-        );
-        assert_eq!(next_look(200, Weighed::Cut { kept: 60 }), 120);
-        assert!(
-            weighed(200, 1) <= FIRST_LOOK + 2 * 200,
-            "200 bodies of which one fits a page weigh {} in all",
-            weighed(200, 1)
-        );
-        assert!(weighed(1_000, 3) <= FIRST_LOOK + 3 * 1_000);
-    }
-
-    #[test]
-    fn light_bodies_are_read_as_many_as_a_page_holds() {
-        assert_eq!(next_look(16, Weighed::Fit), 32, "twice as many");
-        assert_eq!(
-            next_look(BLOCK_EXPORT_PAGE_SIZE, Weighed::Fit),
-            BLOCK_EXPORT_PAGE_SIZE,
-            "up to a page"
-        );
-        assert_eq!(weighed(40_000, i64::MAX), 40_000, "each block weighed once");
-    }
-}
+mod tests;

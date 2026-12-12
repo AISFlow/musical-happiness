@@ -18,7 +18,6 @@ import {
   BackendError,
   type CollectionNotice,
   type OperatorAdminApi,
-  type PersonalDataPackage,
   type User,
 } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -281,9 +280,6 @@ describe('the export of personal data', () => {
         me,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: vi.fn<() => Promise<PersonalDataPackage>>(() =>
-          Promise.reject(new Error('unused')),
-        ),
         exportPersonalArchive: vi.fn(() =>
           Promise.reject(
             new BackendError(403, { detail: 'step up', reason: 'password_confirmation_required' }),

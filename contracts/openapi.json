@@ -21300,6 +21300,11 @@
             "type": "/problems/personal-export-too-long"
           },
           {
+            "reason": "personal_export_too_large",
+            "title": "The personal data export is too large",
+            "type": "/problems/personal-export-too-large"
+          },
+          {
             "reason": "step_up_required",
             "title": "Step-up required",
             "type": "/problems/step-up-required"
@@ -39534,11 +39539,11 @@
     },
     "/api/v1/users/me/personal-data/export": {
       "get": {
-        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory (`profile/personal-data.json`; of what the caller may read now, live:\nboards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule\nJSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records\nJSON; and owner-only personal Diary Markdown entries), of every workspace the\nsession lets the caller in, or with `workspaceId` of that one alone: the parts, one\na workspace, hold together what the whole archive holds. `manifest.json` lists under\n`partial` the folders of containers the caller stopped reading while they were\nwritten, which hold what was read of them. Requires recent password confirmation\n(`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is\nrate-limited per user, the whole archive and its parts each by an hourly allowance of\nits own (429 with reason `personal_export_rate_limited`). A run that fails is not\ncounted, but for one given up at its time. Whether the session still lets the\ncaller in, and who may read each container, are asked again before each read: a\nsession that ends, or that a workspace's organization no longer takes, stops the run\n(401). An archive that takes longer to write than an export may take is given up\n(503 with reason `personal_export_too_long`): its parts are to be asked for one at a\ntime.",
+        "description": "Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in\nbounded memory, of the caller's own records and of no one else's\n(`profile/personal-data.json`; of each live container that holds something the\ncaller made or wrote: the cards they wrote (boards JSON), the wiki pages, journal\nentries, course units and trip notes they wrote (Markdown), the outline of what they\nwrote of a course (JSON), and the comments and inline comment messages they wrote\n(JSON). Whether they may read the container now decides what of it goes: while they\nmay, its frame goes with their records (its title, a board's card properties, and\nof a course or trip they made its schedule or `trip.json`, with its settings,\ntravelers and expenses); once they may not, only the blocks they wrote and were the\nlast to write go, as stored, in a folder named by the container's identifier and\nwithout its frame, and `manifest.json` counts the others under `leftOut` without\nnaming them. Their own time, study and course records JSON, with their attendance,\nexam scores and unit notes, name a course, meeting or exam only where they may read\nthe course; and owner-only personal Diary Markdown entries), of every workspace the\nsession lets the caller in, or with `workspaceId` of that one alone: the parts, one\na workspace, hold together what the whole archive holds. What another member wrote\nis in no archive but theirs. `manifest.json` lists under `partial` the folders of\ncontainers that went to the trash while they were written, and of the study data\nof an organization the session stopped opening, which hold what was read of them.\nRequires recent password confirmation (`confirmPassword`) or a fresh SSO sign-in\nfor passwordless accounts (403 with reason `sign_in_again` past it), and is\nrate-limited per user, the whole archive and its parts each by an hourly allowance\nof its own (429 with reason `personal_export_rate_limited`). A run that fails is not\ncounted, but for one given up at its time or its size. Whether the session still\nlets the caller in, whether each container is still live and whether they may read\nit are asked again before each read: a session that ends, or that a workspace's\norganization no longer takes, stops the run (401). An archive that takes longer to\nwrite than an export may take is given up (503 with reason\n`personal_export_too_long`): its parts are to be asked for one at a time. So is one\nthat would hold more than one download may send (503 with reason\n`personal_export_too_large`, whose detail names the size); a part that would alone\nis too large to download at once. The archive is in ZIP64.",
         "operationId": "exportMyPersonalData",
         "parameters": [
           {
-            "description": "The one workspace whose containers the archive holds, with the profile and the\ncaller's own study data of its organization: for an archive too large to write\nwhole. A workspace the session does not let the caller in is 404.",
+            "description": "The one workspace whose containers the archive holds the caller's own records\nof, with the profile and the caller's own study and course records of its\norganization: for an archive too large to write whole. A workspace the session\ndoes not let the caller in is 404.",
             "in": "query",
             "name": "workspaceId",
             "required": false,
@@ -39624,7 +39629,7 @@
                 }
               }
             },
-            "description": "The archive took longer to write than an export may take (`personal_export_too_long`); nothing was sent, and its parts are to be asked for one at a time."
+            "description": "The archive took longer to write than an export may take (`personal_export_too_long`), or would hold more than one download may send (`personal_export_too_large`, its detail naming the size); nothing was sent. The whole archive's parts are to be asked for one at a time; a part too large alone cannot be downloaded at once."
           },
           "default": {
             "content": {

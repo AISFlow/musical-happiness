@@ -91,19 +91,13 @@ const INVITED: CollectionNotice = {
 };
 
 describe('PersonalPrivacySection', () => {
-  it('displays accepted versions, exports JSON package, and shows processing suspension warning when set', async () => {
-    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
-    const clickSpy = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => undefined);
-    const exportPersonalData = vi.fn(() => Promise.resolve(SAMPLE_PACKAGE));
-
+  it('displays accepted versions and the processing suspension warning, and builds no JSON file of its own', () => {
     render(PersonalPrivacySection, {
       props: {
         me: { ...SAMPLE_ME, processingSuspendedAt: Date.UTC(2026, 3, 1, 0, 0, 0) },
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData,
+        exportPersonalArchive: () => Promise.resolve(new Blob()),
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
     });
@@ -113,14 +107,11 @@ describe('PersonalPrivacySection', () => {
     );
     expect(screen.getByTestId('consent-terms-status')).toHaveTextContent('2026-01-01');
     expect(screen.getByTestId('consent-privacy-status')).toHaveTextContent('2026-01-01');
-
-    await fireEvent.click(screen.getByTestId('export-personal-data'));
-    await waitFor(() => {
-      expect(screen.getByTestId('export-personal-data-done')).toBeInTheDocument();
-    });
-    expect(exportPersonalData).toHaveBeenCalledOnce();
-    expect(createUrl).toHaveBeenCalledOnce();
-    expect(clickSpy).toHaveBeenCalledOnce();
+    // The profile's JSON is in the archive the server writes; the browser assembles none.
+    expect(screen.queryByTestId('export-personal-data')).toBeNull();
+    expect(screen.getAllByRole('button').map((button) => button.textContent.trim())).toEqual([
+      'Download my data (.zip)',
+    ]);
   });
 
   it('says what the archive holds beside its button, and nothing where there is none', () => {
@@ -128,14 +119,17 @@ describe('PersonalPrivacySection', () => {
       me: SAMPLE_ME,
       locale: 'en' as const,
       timeZone: 'UTC',
-      exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
       readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
     };
     const archived = render(PersonalPrivacySection, {
       props: { ...props, exportPersonalArchive: () => Promise.resolve(new Blob()) },
     });
-    expect(screen.getByTestId('export-personal-archive-contents')).toHaveTextContent(
-      'the boards, wikis, journals, courses and trips you can read now',
+    const contents = screen.getByTestId('export-personal-archive-contents');
+    expect(contents).toHaveTextContent(
+      'Other than the travelers and expenses others added to a trip you made and can still read, what others wrote is not included',
+    );
+    expect(contents).toHaveTextContent(
+      'Where you no longer can, only what you were the last to change is included, named by its identifier, without its title or settings.',
     );
     archived.unmount();
 
@@ -149,13 +143,12 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive: () => Promise.resolve(new Blob()),
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
     });
     expect(screen.getByTestId('export-personal-archive')).toHaveAccessibleDescription(
-      /the boards, wikis, journals, courses and trips you can read now/,
+      /what others wrote is not included/,
     );
   });
 
@@ -172,7 +165,6 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive,
         archiveSpaces: [
           { id: 'ws-own', name: 'My space' },
@@ -218,7 +210,6 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive,
         archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
@@ -247,7 +238,6 @@ describe('PersonalPrivacySection', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         exportPersonalArchive,
         archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
         confirmPassword,
@@ -267,6 +257,64 @@ describe('PersonalPrivacySection', () => {
     );
     expect(exportPersonalArchive.mock.calls).toEqual([[undefined], ['ws-lab'], ['ws-lab']]);
   });
+
+  it('offers a whole archive too large in parts, and says a part too large alone is', async () => {
+    const tooLarge = new BackendError(503, { reason: 'personal_export_too_large' });
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValue(tooLarge);
+    render(PersonalPrivacySection, {
+      props: {
+        me: SAMPLE_ME,
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalArchive,
+        archiveSpaces: [{ id: 'ws-lab', name: 'Lab' }],
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    const parts = await screen.findByTestId('export-archive-parts');
+    expect(parts).toHaveTextContent('Download it one space at a time instead');
+    expect(screen.queryByTestId('export-personal-data-problem')).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('export-archive-part'));
+    expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
+      'Lab alone is too large to download at once.',
+    );
+    expect(exportPersonalArchive.mock.calls).toEqual([[undefined], ['ws-lab']]);
+  });
+
+  it('sends an account without a password whose sign-in is old to its provider again', async () => {
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
+    const onSignInAgain = vi.fn(() => new Promise<void>(() => undefined));
+    render(PersonalPrivacySection, {
+      props: {
+        me: { ...SAMPLE_ME, hasPassword: false },
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalArchive,
+        onSignInAgain,
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    expect(await screen.findByTestId('export-personal-data-problem')).toHaveTextContent(
+      'Sign in through single sign-on again, then download within five minutes.',
+    );
+    expect(screen.queryByTestId('export-archive-step-up')).toBeNull();
+    const again = screen.getByTestId('export-archive-sign-in-again');
+    expect(again).toHaveTextContent('Sign in through single sign-on again');
+
+    await fireEvent.click(again);
+    expect(onSignInAgain).toHaveBeenCalledTimes(1);
+    expect(again).toBeDisabled();
+    expect(exportPersonalArchive).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('PersonalPrivacySection asked for by name', () => {
@@ -281,7 +329,6 @@ describe('PersonalPrivacySection asked for by name', () => {
         me: SAMPLE_ME,
         locale: 'en',
         timeZone: 'UTC',
-        exportPersonalData: () => Promise.resolve(SAMPLE_PACKAGE),
         readCollectionNotice: () => Promise.resolve(INVITED),
         reveal: true,
       },

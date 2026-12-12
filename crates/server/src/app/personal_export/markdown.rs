@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use fvoci_model::{
-    Block, BlockType, Container, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD,
-    ENTRY_WEATHER_FIELD,
+    Block, BlockType, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD, ENTRY_WEATHER_FIELD,
 };
+use fvoci_store::personal_export::ExportedContainer;
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -110,7 +110,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        container: &ExportedContainer,
         prefix: &str,
         kind: BlockType,
         file_of: impl Fn(&Block) -> Option<MarkdownFile>,

@@ -1,13 +1,16 @@
-//! The journals in the member's own download: each live entry a Markdown file of its
-//! own, named as a journal's own Markdown export names it (the moment it was recorded,
-//! in UTC to the minute, then its title as a link may name it), with its identifier, that moment to the
-//! millisecond as the journal keeps it, its tags and who wrote and last changed it in
-//! the front matter. A file an entry: an entry is what its writers write, tag and seal
-//! one at a time, and the entries are read in the order they were made, so that a day's
-//! file would wait for every page.
+//! The journals in the member's own download: each live entry they wrote a Markdown
+//! file of its own, in a journal of a shared workspace too and in one they no longer
+//! read, as it is theirs; an entry another member wrote is in no archive but its
+//! writer's. A file is named as a journal's own Markdown export names it (the moment it
+//! was recorded, in UTC to the minute, then its title as a link may name it), with its
+//! identifier, that moment to the millisecond as the journal keeps it, its tags and who
+//! wrote and last changed it in the front matter. A file an entry: an entry is what its
+//! writers write, tag and seal one at a time, and the entries are read in the order they
+//! were made, so that a day's file would wait for every page.
 
 use fvoci_model::journal::{journal_entry_recorded_at, journal_entry_tags};
-use fvoci_model::{Block, BlockType, Container};
+use fvoci_model::{Block, BlockType};
+use fvoci_store::personal_export::ExportedContainer;
 use serde_json::Value;
 
 use super::Space;
@@ -42,13 +45,13 @@ fn entry_file(entry: &Block) -> MarkdownFile {
 }
 
 impl App {
-    /// Writes the live entries of the journal `container` into the folder `prefix`, a
-    /// page at a time, and returns how many it wrote.
+    /// Writes the live entries the member wrote in the journal `container` into the
+    /// folder `prefix`, a page at a time, and returns how many it wrote.
     pub(super) async fn archive_journal(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        container: &ExportedContainer,
         prefix: &str,
     ) -> Result<Written<u64>, AppError> {
         self.export_markdown_blocks(

@@ -11,7 +11,7 @@
 use std::io::{Cursor, Read as _};
 use std::path::Path;
 
-use fvoci_model::{ContainerVisibility, UserWorkspace};
+use fvoci_model::{Container, ContainerVisibility, UserWorkspace};
 use reqwest::StatusCode;
 use serde_json::json;
 use zip::ZipArchive;
@@ -706,7 +706,9 @@ async fn native_feedback_persists_lists_in_operator_and_rate_limits() {
 async fn pipa_art35_export_handles_non_portable_names_and_suspended_password_user() {
     let ts = Setup::native().start().await.init_basic().await;
 
-    // Titles no ZIP entry may carry as they are: the export still writes them.
+    // Titles no ZIP entry may carry as they are: the export still writes them. The
+    // member who is suspended below makes the boards and their cards, which are theirs
+    // and so in their download.
     let a79_space = format!("{} x", "a".repeat(79));
     let emoji65 = "🎉".repeat(65);
     for title in [
@@ -716,17 +718,26 @@ async fn pipa_art35_export_handles_non_portable_names_and_suspended_password_use
         a79_space.as_str(),
         emoji65.as_str(),
     ] {
-        let board = ts
-            .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
-            .await;
-        ts.client
+        let board: Container = ts
+            .client2
+            .post(
+                &format!("{ROOT_WS}/boards"),
+                &Container {
+                    workspace_id: ROOT_WORKSPACE_ID.to_owned(),
+                    visibility: ContainerVisibility::Open,
+                    ..Container::default()
+                },
+            )
+            .await
+            .created_json();
+        ts.client2
             .patch(
                 &format!("{ROOT_WS}/containers/{}", board.id),
                 &json!({"title": title}),
             )
             .await
             .check_ok();
-        ts.client
+        ts.client2
             .post(
                 &format!("{ROOT_WS}/boards/{}/cards", board.id),
                 &json!({"title": "Card inside tricky board"}),
