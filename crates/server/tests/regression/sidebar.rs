@@ -5,7 +5,8 @@
     reason = "a scenario is one request sequence; cutting it up would hide the order it pins"
 )]
 
-use serde_json::{Value, json};
+use fvoci_model::CategoryContainers;
+use serde_json::json;
 
 use crate::common::ROOT_WORKSPACE_ID;
 use crate::fixtures::{add_member, id_of, new_board, new_card};
@@ -13,8 +14,8 @@ use crate::harness::ROOT_API;
 use crate::harness::{API, Session};
 
 /// Records the user's sidebar as a step: the `categories` of their entry to the root
-/// workspace, which is where the client reads it.
-pub(crate) async fn sidebar(s: &mut Session, name: &str, user: &str) -> Value {
+/// workspace, which is where the client reads it, as it was answered.
+pub(crate) async fn sidebar(s: &mut Session, name: &str, user: &str) -> Vec<CategoryContainers> {
     let entry = s
         .get(name, &format!("{ROOT_API}/entry"))
         .user(user)
@@ -22,7 +23,7 @@ pub(crate) async fn sidebar(s: &mut Session, name: &str, user: &str) -> Value {
         .await;
     let categories = entry.json()["categories"].clone();
     s.note(name, &categories);
-    categories
+    serde_json::from_value(categories).expect("the sidebar is categories")
 }
 
 pub(crate) async fn categories(s: &mut Session) {
@@ -71,13 +72,11 @@ pub(crate) async fn categories(s: &mut Session) {
         .await;
     let category = id_of(&created);
     let archive = id_of(&second);
-    let listing = sidebar(s, "list", &alice).await;
-    let default = listing
-        .as_array()
-        .expect("the categories are a list")
-        .iter()
-        .find(|category| category["name"] == "Boards")
-        .map(id_of)
+    let default = sidebar(s, "list", &alice)
+        .await
+        .into_iter()
+        .find(|one| one.category.name == "Boards")
+        .map(|one| one.category.id)
         .expect("the default category exists");
 
     s.patch("change", &format!("{path}/{category}"))

@@ -1339,7 +1339,8 @@ fn time_entry_requests() -> Vec<(Method, String, Value)> {
 )]
 async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
     let hidden = Box::pin(Hidden::start()).await;
-    let owner = &hidden.th.client;
+    // Stepped up, as the operator's routes ask before they read what they name.
+    let owner = &crate::trash_valve_feedback::confirm_password(&hidden.th, &hidden.th.client).await;
     let me = &hidden.owner[0];
     let board = &hidden.board[0];
     let card = &hidden.card[0];
@@ -1449,9 +1450,9 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             Value::Null,
         ),
         (
-            Method::PUT,
+            Method::PATCH,
             format!("/w/{workspace}/categories/{{}}"),
-            json!({"id": "{}", "name": "x", "userId": me, "workspaceId": workspace}),
+            json!({"name": "x"}),
         ),
         (
             Method::DELETE,
@@ -1459,29 +1460,19 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             Value::Null,
         ),
         (
-            Method::POST,
+            Method::PUT,
             format!("/w/{workspace}/categories/{{}}/containers/{board}"),
-            Value::Null,
-        ),
-        (
-            Method::POST,
-            format!("/w/{workspace}/categories/{category}/containers/{{}}"),
-            Value::Null,
+            json!({"index": 0}),
         ),
         (
             Method::PUT,
-            format!("/w/{workspace}/categories/{category}/containers/{{}}/hide"),
-            Value::Null,
+            format!("/w/{workspace}/categories/{category}/containers/{{}}"),
+            json!({"index": 0}),
         ),
         (
-            Method::POST,
-            format!("/content-blocks/{{}}/moveto/after/{card}"),
-            Value::Null,
-        ),
-        (
-            Method::POST,
-            format!("/content-blocks/{card}/moveto/after/{{}}"),
-            Value::Null,
+            Method::PUT,
+            format!("/w/{workspace}/categories/{category}/containers/{{}}"),
+            json!({"hidden": true}),
         ),
         (
             Method::POST,
@@ -1516,6 +1507,16 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             "{method} {path}: {}",
             missing.text()
         );
+        // The route is there and reads the identifier: neither the router's 404 or 405 nor
+        // a refusal before the identifier is read, of which the comparison would hold anyway.
+        let routed = missing.status == StatusCode::METHOD_NOT_ALLOWED
+            || missing.status == StatusCode::NOT_FOUND
+                && missing.error_message() == "route not found";
+        let refused = matches!(
+            missing.status,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        );
+        assert!(!routed && !refused, "{method} {path}: {:?}", told(&missing));
         // (An empty value is not in the list: an empty path segment is another route,
         // and an empty member of a body is a missing one.)
         for no_identifier in [
