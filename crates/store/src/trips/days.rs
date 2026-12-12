@@ -17,19 +17,21 @@ use crate::error::StoreError;
 pub(crate) struct DayPlaces(BTreeMap<String, Vec<(String, String)>>);
 
 impl DayPlaces {
-    /// Adds the day note `note_id` of the trip `trip_id`, whose `order` field is `order`
-    /// ([`order_of`]).
-    pub(crate) fn add(&mut self, trip_id: String, note_id: String, order: &str) {
+    /// Adds the day note `note_id` of the trip `trip_id`, whose `order` field is `order`.
+    fn add(&mut self, trip_id: String, note_id: String, order: &str) {
         self.0
             .entry(trip_id)
             .or_default()
             .push((order.to_owned(), note_id));
     }
 
-    /// Adds the day note of a row of [`day_notes_sql`].
-    fn read(&mut self, row: &Row) -> Result<(), StoreError> {
-        let order: Option<Value> = row.opt_json_as(2, "fields")?;
-        self.add(row.id(0)?, row.id(1)?, order_of(order.as_ref()));
+    /// Adds the day note `row` holds in the columns `at`: its trip's id, its id and its
+    /// `order` field (`fields -> 'order'`). An order that is no string is ordered as `""`,
+    /// as a trip's read orders it.
+    pub(crate) fn add_row(&mut self, row: &Row, at: [usize; 3]) -> Result<(), StoreError> {
+        let order: Option<Value> = row.opt_json_as(at[2], "fields")?;
+        let order = order.as_ref().and_then(Value::as_str).unwrap_or_default();
+        self.add(row.id(at[0])?, row.id(at[1])?, order);
         Ok(())
     }
 
@@ -42,12 +44,6 @@ impl DayPlaces {
         }
         out
     }
-}
-
-/// The order a note's `order` field (`fields -> 'order'`) gives it: one that is no string
-/// is ordered as `""`, as a trip's read orders it.
-pub(crate) fn order_of(field: Option<&Value>) -> &str {
-    field.and_then(Value::as_str).unwrap_or_default()
 }
 
 /// The statement that reads the day notes of the trips `trip_ids`, a row each:
@@ -71,7 +67,7 @@ pub(crate) fn day_notes_sql<'a>(
 pub(crate) fn places_of(rows: &[Row]) -> Result<HashMap<String, u32>, StoreError> {
     let mut days = DayPlaces::default();
     for row in rows {
-        days.read(row)?;
+        days.add_row(row, [0, 1, 2])?;
     }
     Ok(days.places())
 }
@@ -103,7 +99,7 @@ mod tests {
         days.add("t1".into(), "n1".into(), "a");
         days.add("t2".into(), "n9".into(), "a");
         days.add("t1".into(), "n2".into(), "a");
-        days.add("t1".into(), "n0".into(), order_of(Some(&Value::from(7))));
+        days.add("t1".into(), "n0".into(), "");
         let places = days.places();
         let at = |id: &str| places.get(id).copied();
         assert_eq!(

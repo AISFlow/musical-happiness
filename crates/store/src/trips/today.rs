@@ -7,9 +7,8 @@ use fvoci_model::{
     ContainerKind, ContainerVisibility, TODAY_SECTION_LIMIT, TodayTripItem, TodayTripNote,
     TodayWorkspaceMeta, WorkspaceRole, add_days, days_between,
 };
-use serde_json::Value;
 
-use super::days::{DayPlaces, order_of};
+use super::days::DayPlaces;
 use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::db::{Id, Scope};
@@ -141,8 +140,7 @@ async fn load_note_tasks(
         entry.done = entry.done.saturating_add(done);
         let is_day = row.opt_text(3)?.as_deref() == Some("day");
         if is_day {
-            let order: Option<Value> = row.opt_json_as(7, "fields")?;
-            days.add(row.id(0)?, row.id(1)?, order_of(order.as_ref()));
+            days.add_row(&row, [0, 1, 7])?;
         }
         if is_day && row.opt_text(4)?.as_deref() == Some(today_str) && entry.today.is_none() {
             entry.today = Some(TodayTripNote {
