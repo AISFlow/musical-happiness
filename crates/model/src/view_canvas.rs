@@ -65,8 +65,9 @@ pub(crate) fn is_canvas_positions(value: &Value) -> bool {
 mod tests {
     use serde_json::{Map, json};
 
-    use super::{CANVAS_POSITIONS_MAX, is_canvas_positions};
-    use crate::new_id;
+    use super::{CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, is_canvas_positions};
+    use crate::view_fields::{ViewFieldsError, drop_malformed_view_fields, validate_view_fields};
+    use crate::{JsonMap, new_id};
 
     #[test]
     fn positions_name_cards_by_identifier_and_hold_points() {
@@ -98,5 +99,32 @@ mod tests {
         assert!(is_canvas_positions(&positions.clone().into()));
         positions.insert(new_id(), point);
         assert!(!is_canvas_positions(&positions.into()));
+    }
+
+    /// Where a reader looks at a canvas from is their device's, no member of the view: a
+    /// write of `canvasViewport` is refused, and a view stored with it is read without it,
+    /// the places of its cards kept.
+    #[test]
+    fn a_canvas_view_holds_no_viewport() {
+        let mut fields = JsonMap::new();
+        fields.insert("viewType".to_owned(), json!("canvas"));
+        fields.insert(CANVAS_POSITIONS_FIELD.to_owned(), json!({}));
+        fields.insert(
+            "canvasViewport".to_owned(),
+            json!({ "x": 1, "y": 2, "zoom": 1 }),
+        );
+        assert_eq!(
+            validate_view_fields(&fields),
+            Err(ViewFieldsError::UnknownField {
+                field: "canvasViewport".to_owned()
+            })
+        );
+        assert_eq!(
+            drop_malformed_view_fields(&mut fields),
+            ["canvasViewport"],
+            "the stored view read"
+        );
+        assert_eq!(validate_view_fields(&fields), Ok(()));
+        assert!(fields.contains_key(CANVAS_POSITIONS_FIELD), "{fields:?}");
     }
 }

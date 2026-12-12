@@ -690,11 +690,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        FILTER_DATE_PERIODS, ViewFieldsError, drop_malformed_view_fields, validate_view_fields,
-        validate_view_filter_values,
+        FILTER_DATE_PERIODS, ViewFieldsError, validate_view_fields, validate_view_filter_values,
     };
+    use crate::JsonMap;
     use crate::card_property::{CardPropertyDefinition, PropertyType};
-    use crate::{CANVAS_POSITIONS_FIELD, JsonMap};
 
     fn fields_with_filter(filter: Value) -> JsonMap {
         let mut fields = JsonMap::new();
@@ -718,33 +717,6 @@ mod tests {
 
     fn check_date(cond: &str, val: &str) -> Result<(), ViewFieldsError> {
         validate_view_filter_values(&date_clause(cond, val), &definitions())
-    }
-
-    /// Where a reader looks at a canvas from is their device's, no member of the view: a
-    /// write of `canvasViewport` is refused, and a view stored with it is read without it,
-    /// the places of its cards kept.
-    #[test]
-    fn a_canvas_view_holds_no_viewport() {
-        let mut fields = JsonMap::new();
-        fields.insert("viewType".to_owned(), json!("canvas"));
-        fields.insert(CANVAS_POSITIONS_FIELD.to_owned(), json!({}));
-        fields.insert(
-            "canvasViewport".to_owned(),
-            json!({ "x": 1, "y": 2, "zoom": 1 }),
-        );
-        assert_eq!(
-            validate_view_fields(&fields),
-            Err(ViewFieldsError::UnknownField {
-                field: "canvasViewport".to_owned()
-            })
-        );
-        assert_eq!(
-            drop_malformed_view_fields(&mut fields),
-            ["canvasViewport"],
-            "the stored view read"
-        );
-        assert_eq!(validate_view_fields(&fields), Ok(()));
-        assert!(fields.contains_key(CANVAS_POSITIONS_FIELD), "{fields:?}");
     }
 
     #[test]
