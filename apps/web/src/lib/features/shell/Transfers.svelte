@@ -70,6 +70,14 @@
   let asking = $state<number | 'group'>();
   /** The group's list of each upload is shown. */
   let opened = $state(false);
+
+  // The server took the one asked about: its Stop is gone, and the question with it, not
+  // to come back (and take the focus) when the server gives it back to wait for room.
+  $effect.pre(() => {
+    const asked = asking;
+    if (typeof asked !== 'number') return;
+    if (shown.some((one) => one.id === asked && one.finishing)) asking = undefined;
+  });
   let stack = $state<HTMLElement>();
   /** Where the focus was when F8 brought it into the stack. */
   let cameFrom: HTMLElement | undefined;
@@ -103,21 +111,39 @@
   const groupTotal = $derived(running.reduce((sum, one) => sum + one.total, 0));
 
   /**
-   * Takes transfers out of sight. Where the focus was on one of them, it goes
-   * to the next one's close, or back to where F8 brought it from, or into the
-   * open dialog: not to the page, from where Escape would close the dialog.
+   * Where the focus goes from transfers that go (`leaving`, or gone already): to the
+   * next one's close, or back to where F8 brought it from, or into the open dialog:
+   * not to the page, from where Escape would close the dialog.
    */
+  function refocus(leaving?: Element): void {
+    const closes = stack?.querySelectorAll<HTMLElement>('[data-close]') ?? [];
+    const next = [...closes].find((one) => !leaving?.contains(one));
+    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const back = next ?? (cameFrom?.isConnected ? cameFrom : [...dialogs].at(-1));
+    if (!next) cameFrom = undefined;
+    back?.focus();
+  }
+
+  // One that goes of itself with the focus in it (an import the server refused once it
+  // held it): the focus goes on before its card does, as it would from a dismissal.
+  $effect.pre(() => {
+    const ids = new Set(shown.map((one) => one.id));
+    untrack(() => {
+      const card = document.activeElement?.closest<HTMLElement>('[data-id]');
+      if (!card || !stack?.contains(card) || ids.has(Number(card.dataset.id))) return;
+      refocus(card);
+    });
+  });
+
+  /** Takes transfers out of sight; where the focus was on one of them, it goes on (`refocus`). */
   function dismiss(ids: readonly number[]): void {
     const had = stack?.contains(document.activeElement) ?? false;
     flushSync(() => {
       for (const id of ids) workspace.transfers.dismiss(id);
     });
-    if (!had || stack?.contains(document.activeElement)) return;
-    const next = stack?.querySelector<HTMLElement>('[data-close]');
-    const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
-    const back = next ?? (cameFrom?.isConnected ? cameFrom : [...dialogs].at(-1));
-    if (!next) cameFrom = undefined;
-    back?.focus();
+    // Moved on already, where its card went before it.
+    if (!had || (document.activeElement && document.activeElement !== document.body)) return;
+    refocus();
   }
 
   /** One under way is asked about first; an ended one goes. */
@@ -145,12 +171,15 @@
     else dismiss(uploads.map((one) => one.id));
   }
 
-  /** F8 brings the focus into the stack, to its first button. */
+  /**
+   * F8 brings the focus into the stack, to its first button, or the line of one the
+   * server is finishing, which has none (TransferCard).
+   */
   function reach(event: KeyboardEvent): void {
     if (event.key !== 'F8' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
-    const first = stack?.querySelector<HTMLElement>('button');
+    const first = stack?.querySelector<HTMLElement>('button, p[tabindex]');
     if (!first) return;
     event.preventDefault();
     const active = document.activeElement;

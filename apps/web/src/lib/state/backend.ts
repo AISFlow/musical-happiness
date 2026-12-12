@@ -61,7 +61,7 @@ import type { KnowledgeOfBackend } from './knowledge-types.ts';
 import type { RoutinesOfBackend } from './routine-types.ts';
 import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
-import type { ImportOptions, ImportSummary } from './import-types.ts';
+import type { ImportOptions, ImportSummary, ImportUploadOptions } from './import-types.ts';
 import type { InlineCommentsOfBackend } from './inline-comments-types.ts';
 import type { JournalsOfBackend } from './journal-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
@@ -413,7 +413,7 @@ export interface Backend
     workspaceId: string,
     diaryId: string,
     file: File,
-    options?: UploadOptions,
+    options?: ImportUploadOptions,
   ): Promise<ImportSummary>;
 
   // Changes as they happen.

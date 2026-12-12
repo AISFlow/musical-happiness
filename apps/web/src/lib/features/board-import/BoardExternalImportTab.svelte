@@ -69,10 +69,27 @@
     try {
       const targetBoardId = mode === 'append' ? board.boardId : undefined;
       const reported = Math.max(0, ...board.workspace.problems.map((problem) => problem.id));
-      const run = () => board.workspace.importArchive(chosen, format, { boardId: targetBoardId });
+      /** Its transfer in the shell's stack, once it began. */
+      let begun: number | undefined;
+      const run = () =>
+        board.workspace.importArchive(
+          chosen,
+          format,
+          { boardId: targetBoardId },
+          {
+            begun: (id) => {
+              begun = id;
+            },
+          },
+        );
       const result = await whileHere(board, () =>
         mode === 'append' ? board.writeJoined(run) : run(),
       );
+      if (board.workspace.transfers.list.some((one) => one.id === begun && one.unanswered)) {
+        // Its answer was lost once the server held it: its card says so too.
+        errorText = m.import_problem_unanswered();
+        return;
+      }
       if (!result) {
         // A failed import is reported as a problem of the workspace: its error says why.
         const problem = board.workspace.problems.findLast(

@@ -8,6 +8,7 @@ import {
   type DownloadOptions,
   type ImportOptions,
   type ImportSummary,
+  type ImportUploadOptions,
   type UploadedFile,
   type UploadOptions,
 } from '../state/backend.ts';
@@ -147,7 +148,7 @@ export class ServerTransfers {
     workspaceId: string,
     diaryId: string,
     file: File,
-    options?: UploadOptions,
+    options?: ImportUploadOptions,
   ): Promise<ImportSummary> {
     const limit = (await this.#config.read()).maxImportBytes;
     if (file.size > limit) throw tooLarge('archive', limit);

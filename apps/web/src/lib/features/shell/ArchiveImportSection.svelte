@@ -31,6 +31,7 @@
   import { ACCEPT_BY_FORMAT, FOLDER_FORMATS, FORMAT_LABELS, importHint } from './import-formats.ts';
   import { migrationOpener } from './migration-opener.ts';
   import SettingChoice from './SettingChoice.svelte';
+  import { underWay } from './transfer-words.ts';
 
   interface Props {
     workspace: Workspace;
@@ -80,7 +81,7 @@
   const activeImport = $derived(
     workspace.transfers
       .of(workspace.info?.id)
-      .find((transfer) => transfer.kind === 'import' && !transfer.finished),
+      .find((transfer) => transfer.kind === 'import' && underWay(transfer)),
   );
 
   const leftOutCount = $derived(summary?.membersLeftOut ?? 0);

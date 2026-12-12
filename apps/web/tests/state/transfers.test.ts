@@ -325,6 +325,216 @@ describe('uploads in the stack', () => {
   });
 });
 
+describe('an import the server holds', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** An import under way, its runner held by the test, and what `run` gave back. */
+  function importing(signal?: AbortSignal) {
+    const { transfers, report } = made();
+    const running = held_<string>();
+    const done = transfers.run('import', 'key', 'boards.fvoci', running.send, { signal });
+    const id = transfers.list[0]?.id ?? -1;
+    const card = () => transfers.list.find((one) => one.id === id);
+    return { transfers, report, running, done, id, card };
+  }
+
+  it('is given up by Stop while its bytes are on their way, and tells nothing', async () => {
+    const { transfers, report, running, done, id } = importing();
+    running.options.onProgress({ sentBytes: 4, totalBytes: 8 });
+    transfers.dismiss(id);
+    expect(running.options.signal.aborted).toBe(true);
+    expect(transfers.list).toEqual([]);
+    running.fail(new DOMException('Aborted', 'AbortError'));
+    expect(await done).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('cannot be stopped once handed over: it stays, says so, and ends as the server answers', async () => {
+    const { transfers, running, done, id, card } = importing();
+    running.options.onHeld(true);
+    expect(card()?.finishing).toBe(true);
+    expect(lastSaid(transfers)?.finishing).toBe(true);
+
+    transfers.dismiss(id);
+    expect(running.options.signal.aborted).toBe(false);
+    expect(card()?.finishing).toBe(true);
+
+    running.finish('summary');
+    expect(await done).toBe('summary');
+    expect(card()).toMatchObject({ finished: true, finishing: undefined });
+    expect(lastSaid(transfers)?.finished).toBe(true);
+  });
+
+  it('is told as a problem when the server it was handed to refuses it', async () => {
+    const { transfers, report, running, done } = importing();
+    running.options.onHeld(true);
+    const refused = new BackendError(422, { detail: 'unreadable' });
+    running.fail(refused);
+    expect(await done).toBeUndefined();
+    expect(report).toHaveBeenCalledWith('import', refused);
+    expect(transfers.list).toEqual([]);
+  });
+
+  it('is not given up by the dialog that started it while the server holds it', async () => {
+    const dialog = new AbortController();
+    const { running, done, card } = importing(dialog.signal);
+    running.options.onHeld(true);
+    dialog.abort();
+    expect(running.options.signal.aborted).toBe(false);
+    expect(card()?.finishing).toBe(true);
+    running.finish('summary');
+    expect(await done).toBe('summary');
+  });
+
+  it('goes on when its dialog closed while the server held it, through a wait for room too', async () => {
+    const dialog = new AbortController();
+    const { transfers, running, card, id } = importing(dialog.signal);
+    running.options.onHeld(true);
+    dialog.abort();
+    running.options.onHeld(false);
+    expect(running.options.signal.aborted).toBe(false);
+    expect(card()?.finishing).toBeUndefined();
+    // Given back for room, it can be stopped again: by its card's Stop.
+    transfers.dismiss(id);
+    expect(running.options.signal.aborted).toBe(true);
+    expect(transfers.list).toEqual([]);
+  });
+
+  it('keeps what it did on its card for the reader who left it, until dismissed', async () => {
+    const { transfers } = made();
+    const told = (summary: { entries: number }) => `${String(summary.entries)} entries`;
+    const dialog = new AbortController();
+    const left = held_<{ entries: number }>();
+    const done = transfers.run('import', 'one', 'Export.zip', left.send, {
+      signal: dialog.signal,
+      told,
+    });
+    left.options.onHeld(true);
+    dialog.abort();
+    left.finish({ entries: 3 });
+    expect(await done).toEqual({ entries: 3 });
+    expect(transfers.list).toMatchObject([{ finished: true, note: '3 entries' }]);
+    expect(lastSaid(transfers)?.note).toBe('3 entries');
+    transfers.restart();
+    await vi.advanceTimersByTimeAsync(TRANSFER_STAYS * 2);
+    expect(transfers.list).toHaveLength(1);
+
+    // Its dialog still open, the dialog tells it: the card goes a moment after.
+    const watched = held_<{ entries: number }>();
+    const seen = transfers.run('import', 'two', 'Two.zip', watched.send, { told });
+    watched.options.onHeld(true);
+    watched.finish({ entries: 1 });
+    await seen;
+    expect(transfers.list.at(-1)).toMatchObject({ finished: true, note: undefined });
+    await vi.advanceTimersByTimeAsync(TRANSFER_STAYS);
+    expect(transfers.list).toHaveLength(1);
+  });
+
+  it('is still given up when its workspace closes or the session ends', async () => {
+    const { transfers, report, running, done } = importing();
+    running.options.onHeld(true);
+    transfers.dismissWorkspace('one');
+    expect(running.options.signal.aborted).toBe(true);
+    expect(transfers.list).toEqual([]);
+    running.fail(new DOMException('Aborted', 'AbortError'));
+    expect(await done).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+  });
+});
+
+describe('an import whose answer was lost once the server held it', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const lost = new BackendError(0, { detail: 'no answer' });
+  /** A gateway's page in the server's place: no problem of the server's own. */
+  const gateway = new BackendError(500);
+  const serverOwn = new BackendError(500, { type: '/problems/internal', detail: 'import failed' });
+
+  it.each([
+    ['no answer', lost],
+    ['a gateway’s answer', gateway],
+  ])('stays, as one that may still be going on, after %s', async (_what, error) => {
+    const { transfers, report } = made();
+    const running = held_<string>();
+    const done = transfers.run('import', 'key', 'boards.fvoci', running.send);
+    running.options.onHeld(true);
+    running.fail(error);
+    expect(await done).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+    expect(transfers.list).toMatchObject([
+      { name: 'boards.fvoci', unanswered: true, finishing: undefined, finished: false },
+    ]);
+    expect(lastSaid(transfers)?.unanswered).toBe(true);
+    await vi.advanceTimersByTimeAsync(TRANSFER_STAYS * 2);
+    expect(transfers.list).toHaveLength(1);
+  });
+
+  it('keeps the same file from being imported again until its card is dismissed', async () => {
+    const { transfers } = made();
+    const running = held_<string>();
+    const first = transfers.run('import', 'key', 'boards.fvoci', running.send);
+    running.options.onHeld(true);
+    running.fail(lost);
+    await first;
+    const again = held_<string>();
+    const begun = vi.fn<(id: number) => void>();
+    expect(
+      await transfers.run('import', 'key', 'boards.fvoci', again.send, { begun }),
+    ).toBeUndefined();
+    expect(() => again.options).toThrow('not sent');
+    expect(transfers.list).toHaveLength(1);
+    // Told which one holds it, for the dialog asked again to say why.
+    expect(begun).toHaveBeenCalledWith(transfers.list[0]?.id);
+
+    transfers.dismiss(transfers.list[0]?.id ?? -1);
+    expect(transfers.list).toEqual([]);
+    void transfers.run('import', 'key', 'boards.fvoci', again.send);
+    expect(again.options.signal.aborted).toBe(false);
+  });
+
+  it('is a failure, told and gone, when the server answered it, or before it held it', async () => {
+    const { transfers, report } = made();
+    const answered = held_<string>();
+    const first = transfers.run('import', 'one', 'one.fvoci', answered.send);
+    answered.options.onHeld(true);
+    answered.fail(serverOwn);
+    expect(await first).toBeUndefined();
+    const before = held_<string>();
+    const second = transfers.run('import', 'two', 'two.fvoci', before.send);
+    before.fail(lost);
+    expect(await second).toBeUndefined();
+    expect(report.mock.calls).toEqual([
+      ['import', serverOwn],
+      ['import', lost],
+    ]);
+    expect(transfers.list).toEqual([]);
+  });
+
+  it('lets the same file be imported again once its card goes with its workspace', async () => {
+    const { transfers } = made();
+    const running = held_<string>();
+    const first = transfers.run('import', 'key', 'boards.fvoci', running.send);
+    running.options.onHeld(true);
+    running.fail(lost);
+    await first;
+    transfers.dismissWorkspace('one');
+    expect(transfers.list).toEqual([]);
+    const again = held_<string>();
+    void transfers.run('import', 'key', 'boards.fvoci', again.send);
+    expect(again.options.signal.aborted).toBe(false);
+  });
+});
+
 describe('why an upload failed', () => {
   it.each([
     [new BackendError(0, { detail: 'no answer' }), { failure: 'network' }],
