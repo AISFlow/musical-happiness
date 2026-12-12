@@ -207,9 +207,13 @@
     void favorites.read();
     recents = [];
     const turn = ++recentsTurn;
-    void shownRecents(workspace).then((shown) => {
-      // Not those of an opening before, nor of the workspace left meanwhile.
-      if (open && turn === recentsTurn && workspace.info?.id === workspaceId) recents = shown;
+    // Not those of an opening before, nor of the workspace left meanwhile.
+    const current = (): boolean =>
+      open && turn === recentsTurn && workspace.info?.id === workspaceId;
+    void shownRecents(workspace, (error) => {
+      if (current()) workspace.report('load', error);
+    }).then((shown) => {
+      if (current()) recents = shown;
     });
     return true;
   }

@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { TableWindow } from '$lib/features/views/table/table-window.svelte.ts';
 import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 
 import { openFirstBoard, setup, settle } from '../../state/support.ts';
@@ -148,6 +149,29 @@ describe('the keys in a long table', () => {
     expect(focusedRow()).toBe(title(COUNT - 1));
     await press('ArrowUp');
     expect(focusedRow()).toBe(title(COUNT - 2));
+  });
+
+  it('leave a move that fails to the page, not dropped as a row gone', async () => {
+    await mountScrolledToTheMiddle();
+    cellIn(title(120)).focus();
+    await press('Home', { ctrlKey: true });
+    const broken = new Error('the row could not be drawn');
+    vi.spyOn(TableWindow.prototype, 'reach').mockImplementationOnce(() => {
+      throw broken;
+    });
+    const caught: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      caught.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await press('ArrowDown');
+      await settle();
+      expect(caught).toEqual([broken]);
+      expect(focusedRow()).toBe('header');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('move by the rows drawn, one by one, through a run that was not drawn', async () => {

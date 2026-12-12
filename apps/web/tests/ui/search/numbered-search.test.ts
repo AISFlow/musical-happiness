@@ -86,11 +86,14 @@ describe('a search with a number', () => {
     }
   });
 
-  it('answers with the words where the number names no card, or cannot be asked', async () => {
+  it('answers with the words where the number names no card', async () => {
     const none = search({ board: 'b', hits: [hit('x')] });
     expect((await findNumbered(none, ask('#3'))).map((one) => one.id)).toEqual(['x']);
+  });
+
+  it('fails where the number cannot be asked: the hits without it are no answer', async () => {
     const failing = search({ board: 'b', card: new Error('offline'), hits: [hit('x')] });
-    expect((await findNumbered(failing, ask('#3'))).map((one) => one.id)).toEqual(['x']);
+    await expect(findNumbered(failing, ask('#3'))).rejects.toThrow('offline');
   });
 
   it('fails as the words fail', async () => {
@@ -127,12 +130,8 @@ describe('a search with a number', () => {
     expect(found).toEqual([currentBoardHit, otherBoardHit]);
     expect(given.asked).toEqual([['b', 12]]);
 
-    // Even if `numbered` fails, hits from the current board with matching number still sort first.
-    const fallback = search({
-      board: 'b',
-      card: new Error('offline'),
-      hits: [otherBoardHit, currentBoardHit],
-    });
+    // Where `numbered` finds no card, hits from the current board with the number still sort first.
+    const fallback = search({ board: 'b', hits: [otherBoardHit, currentBoardHit] });
     expect((await findNumbered(fallback, ask('#12'))).map((one) => one.id)).toEqual([
       'c12',
       'other-12',

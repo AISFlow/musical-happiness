@@ -181,8 +181,9 @@
     if ((event.ctrlKey || event.metaKey) && !primary) return;
     if (isMoveKey(event.key)) {
       event.preventDefault();
-      // dropped: a row gone before it was drawn leaves the focus where it is.
-      void move(cell, event.key, primary).catch(() => undefined);
+      // A row gone before it is drawn leaves the focus where it is (`move` answers);
+      // anything else that fails is the page's, not dropped here.
+      void move(cell, event.key, primary);
     } else if (primary) {
       return;
     } else if (isLetterKey(event, 'x') && table.canEdit) {
