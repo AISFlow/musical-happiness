@@ -325,31 +325,16 @@ async fn statutory_pipa_immediate_erasure_bypasses_trash_for_account_and_org() {
     );
 
     let operator = confirm_password(&ts, &ts.client).await;
-    operator
-        .post(
-            &format!("/org/{org_id}/deletion"),
-            &json!({"organizationName": "Disposable Lab"}),
-        )
+    crate::org_deletion::ask(&operator, &org_id, "Disposable Lab")
         .await
         .check_ok();
-    operator
-        .post(
-            &format!("/operator/organizations/{org_id}/purge"),
-            &json!({"reason": "statutory erasure"}),
-        )
-        .await
-        .check_no_content();
+    let purge = format!("/operator/organizations/{org_id}/purge");
+    let reason = json!({"reason": "statutory erasure"});
+    operator.post(&purge, &reason).await.check_no_content();
     // Its objects are doomed with it, and go at the housekeeping's next run.
-    ts.app
-        .housekeeping()
-        .remove_doomed_objects(fvoci_server::auth::now_millis())
-        .await
-        .expect("the objects go");
-    assert_eq!(
-        stored_blob_count(&ts),
-        0,
-        "the purged organization's blob is removed"
-    );
+    let now = fvoci_server::auth::now_millis();
+    crate::loose_objects::remove_doomed(&ts, now).await;
+    assert_eq!(stored_blob_count(&ts), 0, "the purge's blob goes");
 
     let ledger = operator
         .get("/operator/registers/destructions")
