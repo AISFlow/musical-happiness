@@ -24,6 +24,7 @@ use super::native_stream::{
 };
 use super::pointing::{came_with_more, pointed};
 use super::summary::ImportCounts;
+use crate::app::slots::spawn_blocking_holding;
 use crate::auth::now_millis;
 use crate::error::AppError;
 
@@ -96,7 +97,7 @@ pub(super) fn spawn_archive_streamer(
     shared: ArchiveStreamShared,
 ) -> StreamedBoardHandle {
     let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-    let stats = tokio::task::spawn_blocking(move || {
+    let stats = spawn_blocking_holding(move || {
         let mut combined = StreamedBoardStats::default();
         let now = now_millis();
         let deadline = Instant::now() + IMPORT_STREAM_TIMEOUT;
