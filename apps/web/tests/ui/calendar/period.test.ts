@@ -8,16 +8,19 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { periodTitle } from '$lib/features/views/calendar/period-title.ts';
 import { Period, scales } from '$lib/features/views/calendar/period.svelte.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
-import { signedInHere } from '$lib/state/view-looks.ts';
 
 import { forgetUnscoped } from '../../../src/app/last-workspace.ts';
 
 const day = (text: string): CalendarDate => text as CalendarDate;
+/** The device signed in as `reader`, as the workspace shell notes it (lib/state/view-looks.ts). */
+const signedInAs = (reader: string): void => {
+  localStorage.setItem('fvoci:view:reader', reader);
+};
 const TODAY = day('2026-11-10');
 
 beforeEach(() => {
   localStorage.clear();
-  signedInHere({ id: 'u1' });
+  signedInAs('u1');
 });
 
 describe('month or week', () => {
@@ -39,7 +42,7 @@ describe('month or week', () => {
 
   it('is the reader’s own: nobody else signed in here reads it, and a tab of a session over keeps none', () => {
     new Period('view-own', TODAY, 'u1').scale = 'week';
-    signedInHere({ id: 'u2' });
+    signedInAs('u2');
     expect(new Period('view-own', TODAY, 'u2').scale).toBe('month');
     // Without an account (a public link): for the visit alone.
     const visitor = new Period('view-own', TODAY);

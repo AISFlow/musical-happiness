@@ -19,17 +19,19 @@ const LOOKS = 'fvoci:view:';
 /** Who this device is signed in as, for the ways of looking it keeps. */
 const READER = `${LOOKS}reader`;
 
-/** The account the server last told this page of: noted once, not again as a screen comes back. */
-let noted: object | undefined;
+/** The account this page last noted: noted once, not again as it is read again. */
+let noted: string | undefined;
 
 /**
  * Notes `me`, the account the server says this page is signed in as, as
- * the reader of this device. A screen that comes back on a tab whose session
- * another tab ended notes nothing: its `me` is the one it was told before.
+ * the reader of this device: once an account. Read again (a profile changed,
+ * a screen that comes back), it notes nothing, so that a tab whose session
+ * another tab ended does not note itself back after the forget; signing in
+ * again loads the page anew (app/sign-in-flow.ts).
  */
 export function signedInHere(me: { readonly id: string } | undefined): void {
-  if (!me || me === noted) return;
-  noted = me;
+  if (!me || me.id === noted) return;
+  noted = me.id;
   // Storage off or full: nothing is noted, and no way of looking is kept on this visit.
   writeStored(READER, me.id);
 }

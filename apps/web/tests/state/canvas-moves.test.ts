@@ -20,7 +20,6 @@ import { isBackendError } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
-import { signedInHere } from '$lib/state/view-looks.ts';
 
 import { forgetUnscoped, forgetUser } from '../../src/app/last-workspace.ts';
 import { memoryStorage } from '../../src/editor-frame/storage.ts';
@@ -147,6 +146,11 @@ function onDevice<T>(device: Storage, act: () => T): T {
   }
 }
 
+/** The device signed in as `reader`, as the workspace shell notes it (lib/state/view-looks.ts). */
+const signedInAs = (reader: string): void => {
+  localStorage.setItem('fvoci:view:reader', reader);
+};
+
 /** Where this device keeps where `reader` looked at the canvas `viewId` from. */
 const keptAt = (reader: string, viewId: string): string =>
   `fvoci:view:${reader}:canvas-viewport:${viewId}`;
@@ -160,7 +164,7 @@ const viewKeys = (): string[] =>
 describe('where a canvas is looked at from', () => {
   beforeEach(() => {
     localStorage.clear();
-    signedInHere({ id: 'u1' });
+    signedInAs('u1');
   });
 
   afterEach(() => {
@@ -199,7 +203,7 @@ describe('where a canvas is looked at from', () => {
   it('is kept on the device for the view as it moves, and the view opens there again', () => {
     for (const canEdit of [true, false]) {
       localStorage.clear();
-      signedInHere({ id: 'u1' });
+      signedInAs('u1');
       const { open, writeView } = standIn(canEdit);
       const canvas = open('plane');
       // Seen first on this device: none, and the canvas fits its cards to the screen.
@@ -257,7 +261,7 @@ describe('where a canvas is looked at from', () => {
       forgetUser('u1');
     };
     for (const forget of [forgetUnscoped, forgetMine]) {
-      signedInHere({ id: 'u1' });
+      signedInAs('u1');
       const canvas = open('plane');
       canvas.look({ x: 5, y: 5, zoom: 1 });
       expect(open('plane').viewport).toEqual({ x: 5, y: 5, zoom: 1 });
@@ -279,7 +283,7 @@ describe('where a canvas is looked at from', () => {
       forgetUser('u1');
     };
     for (const forget of [forgetUnscoped, forgetMine]) {
-      signedInHere({ id: 'u1' });
+      signedInAs('u1');
       const { open } = standIn(true);
       const canvas = open('plane');
       canvas.look({ x: 5, y: 5, zoom: 1 });
@@ -291,7 +295,7 @@ describe('where a canvas is looked at from', () => {
       canvas.close();
       expect(viewKeys()).toEqual([]);
       // Someone else signs in on this device: the tab of the session over keeps nothing still.
-      signedInHere({ id: 'u2' });
+      signedInAs('u2');
       canvas.look({ x: 9, y: 9, zoom: 1 });
       expect(viewKeys()).toEqual(['fvoci:view:reader']);
       expect(standIn(true, 'u2').open('plane').viewport).toBeUndefined();
@@ -302,11 +306,11 @@ describe('where a canvas is looked at from', () => {
     const look = { x: 5, y: 5, zoom: 2 };
     standIn(true, 'u1').open('plane').look(look);
     // Signed in as another without the device forgetting (its storage refused): theirs is none.
-    signedInHere({ id: 'u2' });
+    signedInAs('u2');
     const theirs = standIn(true, 'u2').open('plane');
     expect(theirs.viewport).toBeUndefined();
     theirs.look({ x: 1, y: 1, zoom: 1 });
-    signedInHere({ id: 'u1' });
+    signedInAs('u1');
     expect(standIn(true, 'u1').open('plane').viewport).toEqual(look);
     expect(viewKeys()).toEqual(['fvoci:view:reader', keptAt('u1', 'plane'), keptAt('u2', 'plane')]);
     // A reader without an account (a public link) keeps it for the visit alone.
@@ -324,10 +328,10 @@ describe('where a canvas is looked at from', () => {
       const myDevice = memoryStorage();
       const theirDevice = memoryStorage();
       onDevice(myDevice, () => {
-        signedInHere(mine.board.workspace.me);
+        signedInAs(mine.board.workspace.me?.id ?? '');
       });
       onDevice(theirDevice, () => {
-        signedInHere(theirBoard.workspace.me);
+        signedInAs(theirBoard.workspace.me?.id ?? '');
       });
       const myLook = { x: -120, y: 40, zoom: 2 };
       const theirLook = { x: 300, y: -80, zoom: 0.5 };
