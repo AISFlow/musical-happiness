@@ -5135,38 +5135,6 @@
         ],
         "type": "string"
       },
-      "CategoryUpdate": {
-        "description": "What a sidebar category is changed to. The name and the collapsed state are what\nchanges; a system category keeps its name.",
-        "properties": {
-          "collapsed": {
-            "description": "Whether the category is collapsed in the sidebar. Left out, it is not.",
-            "type": "boolean"
-          },
-          "id": {
-            "description": "The category of the path.",
-            "type": "string"
-          },
-          "name": {
-            "description": "The display name; not blank.",
-            "type": "string"
-          },
-          "userId": {
-            "description": "The user of the session.",
-            "type": "string"
-          },
-          "workspaceId": {
-            "description": "The workspace of the path.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "userId",
-          "workspaceId"
-        ],
-        "type": "object"
-      },
       "ChangePasswordRequest": {
         "description": "A request to change a user's password.",
         "properties": {
@@ -29827,10 +29795,10 @@
         "type": "string"
       },
       "WorkspaceEntry": {
-        "description": "A workspace as its member enters it: what `getWorkspaceUsers` (without a search),\n`getCategories` and the list of each kind of container answer, read together.",
+        "description": "A workspace as its member enters it: what `getWorkspaceUsers` (without a search)\nand the list of each kind of container answer, and the member's sidebar, read\ntogether.",
         "properties": {
           "categories": {
-            "description": "The member's categories with the containers filed in each, as `getCategories`\nhas them.",
+            "description": "The member's categories by `sortOrder`, lowest first (the oldest first among\nequals), each with the containers filed in it in the order the member gave them;\na guest's hold only the containers they are on.",
             "items": {
               "$ref": "#/components/schemas/CategoryContainers"
             },
@@ -33424,35 +33392,6 @@
       }
     },
     "/api/v1/operator/signup-valve": {
-      "get": {
-        "operationId": "operatorGetSignupValve",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SignupValveState"
-                }
-              }
-            },
-            "description": "Current signup valve mode."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "Read the active signup valve state",
-        "tags": [
-          "operator"
-        ]
-      },
       "put": {
         "description": "Switches self-service registration between `open`, `edu_and_invite`, and `waitlist`.\nRequires operator step-up authentication and a mandatory audit reason.",
         "operationId": "operatorSetSignupValve",
@@ -48084,50 +48023,6 @@
       }
     },
     "/api/v1/w/{workspaceId}/categories": {
-      "get": {
-        "description": "The user's categories in the workspace, each with the boards filed under it. A user who\nhas none yet gets the default category made. A guest of the workspace has theirs\ntoo, with the boards they are on and no other, whatever they filed before; the\nroutes that change the sidebar are for who works in the workspace.\n\nThe categories come by `sortOrder`, lowest first, and among those with the same one\nthe oldest first. The boards of a category come in the order the user gave them,\nand by identifier among those with the same place.",
-        "operationId": "getCategories",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/CategoryContainers"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "The categories with their boards."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "The user's sidebar",
-        "tags": [
-          "sidebar"
-        ]
-      },
       "post": {
         "description": "Makes a category of the user's sidebar in the workspace. The server makes its\nidentifier, and a request that names one is 400. A `userId` that is not the user of\nthe session is 403. The category is stored with its `sortOrder` raised by 10, and\nevery other category of the user in the workspace moves by 10 as well, so that it keeps\nits place among them.",
         "operationId": "createCategory",
@@ -48283,66 +48178,6 @@
         "tags": [
           "sidebar"
         ]
-      },
-      "put": {
-        "description": "Changes the name of one of the user's categories and whether it is collapsed.\nNothing else changes, and a system category keeps its name. A `userId` that is not\nthe user of the session is 400.",
-        "operationId": "updateCategory",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the category, one of the user's own.",
-            "in": "path",
-            "name": "categoryId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CategoryUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Category"
-                }
-              }
-            },
-            "description": "The category as it is now."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "Change a category",
-        "tags": [
-          "sidebar"
-        ]
       }
     },
     "/api/v1/w/{workspaceId}/categories/{categoryId}/container-order": {
@@ -48414,58 +48249,6 @@
       }
     },
     "/api/v1/w/{workspaceId}/categories/{categoryId}/containers/{containerId}": {
-      "post": {
-        "description": "Puts a board the user may see under one of the user's categories; it leaves the\ncategory it was under. A category takes the boards of its own workspace and the\nbuilt-in templates: a board of another workspace answers as one that is not there.",
-        "operationId": "setContainerCategory",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the category, one of the user's own.",
-            "in": "path",
-            "name": "categoryId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
-            "in": "path",
-            "name": "containerId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "The board is under the category."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "File a board under a category",
-        "tags": [
-          "sidebar"
-        ]
-      },
       "put": {
         "description": "Moves the container into `categoryId` at optional 0-based `index` and/or sets its\n`hidden` flag in one database transaction.",
         "operationId": "putCategoryContainer",
@@ -48524,114 +48307,6 @@
           }
         },
         "summary": "Move and/or hide a container in a category atomically",
-        "tags": [
-          "sidebar"
-        ]
-      }
-    },
-    "/api/v1/w/{workspaceId}/categories/{categoryId}/containers/{containerId}/hide": {
-      "put": {
-        "description": "Hides a board of one of the user's categories from the user's sidebar. The board\nstays where it is filed, and nothing changes for anybody else. For a board that is\nnot filed under the category nothing changes, and the answer is 204 all the same; a\nboard of another workspace than the category's answers as one that is not there.",
-        "operationId": "hideContainer",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the category, one of the user's own.",
-            "in": "path",
-            "name": "categoryId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
-            "in": "path",
-            "name": "containerId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "The board is hidden."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "Hide a board in the sidebar",
-        "tags": [
-          "sidebar"
-        ]
-      }
-    },
-    "/api/v1/w/{workspaceId}/categories/{categoryId}/containers/{containerId}/unhide": {
-      "put": {
-        "description": "Ends the hiding of a board of one of the user's categories. For a board that is not\nfiled under the category nothing changes, and the answer is 204 all the same; a\nboard of another workspace than the category's answers as one that is not there.",
-        "operationId": "unhideContainer",
-        "parameters": [
-          {
-            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
-            "in": "path",
-            "name": "workspaceId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the category, one of the user's own.",
-            "in": "path",
-            "name": "categoryId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The identifier of the board, wiki, diary, journal, course or trip.",
-            "in": "path",
-            "name": "containerId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "The board is shown."
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
-          }
-        },
-        "summary": "Show a hidden board again",
         "tags": [
           "sidebar"
         ]
@@ -55824,7 +55499,7 @@
     },
     "/api/v1/w/{workspaceId}/entry": {
       "get": {
-        "description": "What a client reads of a workspace on entering it, in one answer read in one snapshot\nof the database: the people the user sees there (`users`), as `getWorkspaceUsers`\nlists them without a search; their sidebar (`categories`), as `getCategories` has it,\nthe default category made first if they have none; and the containers they list\n(`containers`): the boards, the wikis, the diaries, the courses and the trips, in\nthat order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,\n`getDiaries` and `getCourses` list them (oldest first), and the trips they read, the\nnewest first. Diaries in the user's own space alone. A session's alone, as the\ndiaries and the trips are: a personal API token is refused (403, reason\n`token_forbidden_endpoint`). 404 unless the user is a member of the workspace.",
+        "description": "What a client reads of a workspace on entering it, in one answer read in one snapshot\nof the database: the people the user sees there (`users`), as `getWorkspaceUsers`\nlists them without a search; their sidebar (`categories`): their categories by\n`sortOrder`, each with its containers in their order, the default one made first if\nthey have none; and the containers they list (`containers`): the boards, the wikis,\nthe diaries, the courses and the trips, those of a kind as `getWorkspaceBoards`,\n`getWikis`, `getDiaries` and `getCourses` list them (oldest first), and the trips\nthey read, the newest first. Diaries in the user's own space alone. A session's\nalone, as the diaries and the trips are: a personal API token is refused (403, reason\n`token_forbidden_endpoint`). 404 unless the user is a member of the workspace.",
         "operationId": "getWorkspaceEntry",
         "parameters": [
           {

@@ -43,13 +43,7 @@ async fn a_second_founder_can_use_the_workspace_app() {
         let own: Vec<UserWorkspace> = client.get("/users/me/workspaces").await.ok_json();
         for (_, workspace) in &workspaces {
             if workspace != &own[0].id {
-                for suffix in [
-                    "",
-                    "/categories",
-                    "/templates",
-                    "/users",
-                    "/trash/containers",
-                ] {
+                for suffix in ["", "/entry", "/templates", "/users", "/trash/containers"] {
                     client
                         .get(&format!("/w/{workspace}{suffix}"))
                         .await
@@ -97,22 +91,10 @@ async fn exercise_workspace(client: &Client, workspace: &str, name: &str) {
         )
         .await
         .check_ok();
-    client
-        .post(
-            &format!("{path}/categories/{}/containers/{board}", category.id),
-            &json!({}),
-        )
-        .await
-        .check_no_content();
-    for action in ["hide", "unhide"] {
+    let place = format!("{path}/categories/{}/containers/{board}", category.id);
+    for hidden in [false, true, false] {
         client
-            .put(
-                &format!(
-                    "{path}/categories/{}/containers/{board}/{action}",
-                    category.id
-                ),
-                &json!({}),
-            )
+            .put(&place, &json!({ "hidden": hidden }))
             .await
             .check_no_content();
     }
@@ -123,10 +105,10 @@ async fn exercise_workspace(client: &Client, workspace: &str, name: &str) {
         )
         .await
         .check_ok();
-    let categories = client.get(&format!("{path}/categories")).await;
-    categories.check_ok();
+    let entry = client.get(&format!("{path}/entry")).await;
+    entry.check_ok();
     assert!(
-        categories.text().contains(&board),
+        entry.value()["categories"].to_string().contains(&board),
         "the board is in its category"
     );
     let found: Vec<Container> = client

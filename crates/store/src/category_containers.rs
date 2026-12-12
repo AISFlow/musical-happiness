@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use fvoci_model::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, CategoryContainerMetadata, CategoryContainerUpdate,
-    CategoryContainers, CategoryType, SidebarVisibility, new_id,
+    CategoryContainers, CategoryType, new_id,
 };
 
 use crate::Store;
@@ -102,32 +102,6 @@ impl Store {
         })
         .await?;
         Ok(new_order)
-    }
-
-    /// Hides a board in a category of a user, or shows it again.
-    ///
-    /// Succeeds and changes nothing if the user does not have the board in the category.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn set_container_visibility(
-        &self,
-        user_id: &str,
-        category_id: &str,
-        container_id: &str,
-        visibility: SidebarVisibility,
-    ) -> Result<(), StoreError> {
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE category_containers SET hidden = ");
-            sql.bind(visibility == SidebarVisibility::Hidden)
-                .push_bind(" WHERE user_id = ", Id(user_id))
-                .push_bind(" AND category_id = ", Id(category_id))
-                .push_bind(" AND container_id = ", Id(container_id));
-            scope.execute(sql).await?;
-            Ok(())
-        })
-        .await
     }
 
     /// Atomically moves `container_id` into `category_id` (belonging to `user_id` in

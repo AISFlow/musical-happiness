@@ -410,7 +410,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("AdminChange", Members::AsWritten),
     ("ContainerPatch", Members::Only(&[])),
     ("CardPatch", Members::Only(&[])),
-    ("CategoryUpdate", Members::AsWritten),
     (
         "ChangePasswordRequest",
         Members::Only(&["oldPassword", "newPassword"]),

@@ -443,8 +443,6 @@ export interface OperatorAdminApi {
   ): Promise<OperatorSecretModules>;
   /** De-identified daily aggregate statistics for the last `days` UTC days (default 30). */
   productStats(days?: number): Promise<OperatorProductStats>;
-  /** Current instance signup valve configuration. */
-  signupValve?(): Promise<SignupValveState>;
   /** Updates the instance signup valve behind step-up + audit reason. */
   updateSignupValve?(valve: SignupValve, reason: string): Promise<SignupValveState>;
   /** Lists recorded waitlist entries newest-first. */

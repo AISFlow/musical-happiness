@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use fvoci_model::PublicContainers;
 use fvoci_model::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, Category, CategoryContainerMetadata, CategoryContainers,
-    CategoryType, Container, ContainerCategoryWebsocketData, SidebarVisibility, WorkspaceRole,
+    CategoryType, Container, ContainerCategoryWebsocketData,
 };
 
 use super::App;
@@ -98,27 +98,6 @@ impl App {
         // Read again: making the category moved the others, and the list is in the
         // order of the categories as they are now.
         self.read_category_containers(user_id, workspace_id).await
-    }
-
-    /// The sidebar of a guest of the workspace: their categories as
-    /// [`App::user_category_containers`] has them, with the boards they are on now and no
-    /// other. A board they filed while they worked in the workspace, or before they
-    /// left it and came back as a guest, is not theirs to know of any more.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error if the categories or the boards cannot be read.
-    pub async fn category_containers_of_guest(
-        &self,
-        user_id: &str,
-        workspace_id: &str,
-    ) -> Result<Vec<CategoryContainers>, AppError> {
-        let mut category_containers = self.user_category_containers(user_id, workspace_id).await?;
-        let on = self
-            .readable_workspace_containers(user_id, workspace_id, WorkspaceRole::Guest)
-            .await?;
-        keep_only_on(&mut category_containers, &on);
-        Ok(category_containers)
     }
 
     /// Creates the default category and files under it every board the user is an
@@ -432,49 +411,6 @@ impl App {
                 .broadcast_category_containers_reorder(workspace_id, user_id, category_id, &order)
                 .await;
         }
-        Ok(())
-    }
-
-    /// Hides a board in one of a user's categories, or shows it again, and tells the
-    /// user's connection about it.
-    ///
-    /// The category must be the user's and the board one of its workspace or a built-in
-    /// template (both checked here), and the route has checked that the user sees the
-    /// board. If the user does not have the board in the category, nothing changes in the
-    /// store, and the user's connection is still notified.
-    ///
-    /// # Errors
-    ///
-    /// Returns a not-found error if the category is not one of the user's categories in
-    /// the workspace, or the board is not there or is one of another workspace; and the store's
-    /// error if the write fails.
-    pub async fn set_sidebar_visibility(
-        &self,
-        workspace_id: &str,
-        user_id: &str,
-        category_id: &str,
-        container_id: &str,
-        visibility: SidebarVisibility,
-    ) -> Result<(), AppError> {
-        self.user_category(workspace_id, user_id, category_id)
-            .await?;
-        self.require_container_of_workspace(workspace_id, container_id)
-            .await?;
-        self.store()
-            .set_container_visibility(user_id, category_id, container_id, visibility)
-            .await
-            .map_err(|error| {
-                AppError::from(error)
-                    .context("SetBoardVisibility: failed to update board visibility")
-            })?;
-        let change = ContainerCategoryWebsocketData {
-            container_id: container_id.to_owned(),
-            category_id: category_id.to_owned(),
-            hidden: visibility == SidebarVisibility::Hidden,
-        };
-        self.ws()
-            .broadcast_category_container_change(workspace_id, user_id, &[change])
-            .await;
         Ok(())
     }
 

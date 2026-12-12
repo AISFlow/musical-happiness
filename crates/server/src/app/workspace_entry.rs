@@ -39,18 +39,16 @@ const fn listed_in(kind: OrgKind) -> ContainerKinds {
 impl App {
     /// What a member reads of a workspace on entering it, read in one snapshot of the
     /// database: the people they see there, as `getWorkspaceUsers` lists them without
-    /// a search ([`App::search_users_in_workspace`]); their sidebar, as `getCategories`
-    /// has it ([`App::user_category_containers`], [`App::category_containers_of_guest`]);
-    /// and the containers of the kinds the handle reaches, as `getWorkspaceBoards`,
-    /// `getWikis`, `getDiaries` (their own space alone) and `getCourses`
-    /// ([`App::workspace_containers`]) list them, and the trips they read, the newest
-    /// first: one kind after the other in that order.
+    /// a search ([`App::search_users_in_workspace`]); their sidebar, as
+    /// [`App::user_category_containers`] has it; and the containers of the kinds the
+    /// handle reaches, as `getWorkspaceBoards`, `getWikis`, `getDiaries` (their own space
+    /// alone) and `getCourses` ([`App::workspace_containers`]) list them, and the trips
+    /// they read, the newest first: one kind after the other in that order.
     ///
-    /// A member who has no default category yet is given one first, as `getCategories`
-    /// gives it ([`App::user_category_containers`]): that writes, and everything is read
+    /// A member who has no default category yet is given one first, as
+    /// [`App::user_category_containers`] gives it: that writes, and everything is read
     /// again, so that what is answered is still one snapshot. A guest's sidebar holds no
-    /// container but those they are on, `readable`
-    /// ([`App::category_containers_of_guest`]).
+    /// container but those they are on, `readable`.
     ///
     /// # Errors
     ///

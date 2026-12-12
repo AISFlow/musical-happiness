@@ -1,7 +1,7 @@
 //! A workspace as its member enters it (`getWorkspaceEntry`): one answer that is what the
-//! lists of the workspace answer one by one, with the trips, which it alone gives, for an
-//! administrator, a member, a guest and the owner of their own space; nothing of a
-//! workspace that is not theirs; and nothing for a personal API token.
+//! lists of the workspace answer one by one, with the sidebar and the trips, which it
+//! alone gives, for an administrator, a member, a guest and the owner of their own
+//! space; nothing of a workspace that is not theirs; and nothing for a personal API token.
 
 use fvoci_model::{Container, ContainerKind, ContainerVisibility, Team, WorkspaceRole};
 use reqwest::StatusCode;
@@ -25,11 +25,10 @@ enum Space {
 }
 
 /// What the lists of a workspace answer one by one, as the web read them before the
-/// entry: the people, the sidebar, and the containers of each kind one after the other;
-/// the diaries only of the user's own space, which alone has them.
+/// entry: the people, and the containers of each kind one after the other; the diaries
+/// only of the user's own space, which alone has them.
 async fn read_one_by_one(client: &Client, ws: &str, space: Space) -> Value {
     let users: Value = client.get(&format!("{ws}/users")).await.ok_json();
-    let categories: Value = client.get(&format!("{ws}/categories")).await.ok_json();
     let mut containers = Vec::new();
     for list in ["boards", "wikis", "diaries", "courses"] {
         if list == "diaries" && space == Space::Shared {
@@ -38,7 +37,7 @@ async fn read_one_by_one(client: &Client, ws: &str, space: Space) -> Value {
         let listed: Vec<Value> = client.get(&format!("{ws}/{list}")).await.ok_json();
         containers.extend(listed);
     }
-    json!({"users": users, "categories": categories, "containers": containers})
+    json!({"users": users, "containers": containers})
 }
 
 /// The entry of the workspace as `client` reads it.
@@ -46,8 +45,8 @@ async fn entry(client: &Client, ws: &str) -> Value {
     client.get(&format!("{ws}/entry")).await.ok_json()
 }
 
-/// Checks that the entry is what the lists answer, but for the trips, which have no list
-/// of their own, and returns it.
+/// Checks that the entry is what the lists answer, but for the sidebar and the trips,
+/// which have no list of their own, and returns it.
 async fn entry_as_listed(client: &Client, ws: &str, space: Space, who: &str) -> Value {
     let entered = entry(client, ws).await;
     let listed = read_one_by_one(client, ws, space).await;
@@ -58,11 +57,7 @@ async fn entry_as_listed(client: &Client, ws: &str, space: Space, who: &str) -> 
         .filter(|container| container["kind"] != "trip")
         .collect();
     assert_eq!(
-        json!({
-            "users": entered["users"],
-            "categories": entered["categories"],
-            "containers": containers,
-        }),
+        json!({"users": entered["users"], "containers": containers}),
         listed,
         "{who}: the entry is what the lists answer"
     );
@@ -368,7 +363,7 @@ async fn a_token_is_refused_the_entry() {
 }
 
 /// A user who enters a workspace for the first time by its entry, before any list of
-/// it, is given their default category there, as `getCategories` gives it.
+/// it, is given their default category there.
 #[tokio::test]
 async fn a_first_entry_makes_the_default_category() {
     let th = Setup::native().start().await.init_basic().await;

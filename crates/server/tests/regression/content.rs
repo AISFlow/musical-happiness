@@ -16,6 +16,7 @@ use crate::common::ROOT_WORKSPACE_ID;
 use crate::fixtures::{PNG, has_extension, id_of, new_board, new_card};
 use crate::harness::ROOT_API;
 use crate::harness::{API, Payload, Session, multipart, string_member};
+use crate::sidebar::sidebar;
 
 pub(crate) async fn templates(s: &mut Session) {
     let [alice] = s.users("tpl", ["alice"]).await;
@@ -96,12 +97,7 @@ pub(crate) async fn templates(s: &mut Session) {
         .user(&alice)
         .unrecorded()
         .await;
-    s.get(
-        "categories after the welcome board",
-        &format!("{ROOT_API}/categories"),
-    )
-    .user(&alice)
-    .await;
+    sidebar(s, "categories after the welcome board", &alice).await;
     s.get(
         "client state after the welcome board",
         &format!("{API}/users/me/client-state"),

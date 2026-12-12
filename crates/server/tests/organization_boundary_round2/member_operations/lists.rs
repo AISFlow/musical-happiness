@@ -146,7 +146,6 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
 /// Read operations a plain member reaches with 200 in their workspace in both organizations.
 pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getWorkspace",
-    "getCategories",
     "getWorkspaceBoards",
     "searchWorkspaceBoards",
     "getContainer",

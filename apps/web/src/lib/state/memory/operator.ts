@@ -444,11 +444,6 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     return Promise.resolve(lifted);
   }
 
-  async signupValve(): Promise<SignupValveState> {
-    this.#requireStepUp();
-    return Promise.resolve({ ...this.#world.signupValve });
-  }
-
   async updateSignupValve(valve: SignupValve, reason: string): Promise<SignupValveState> {
     this.#requireStepUp();
     const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);

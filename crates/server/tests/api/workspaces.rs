@@ -383,13 +383,7 @@ async fn workspace_routes_are_available_to_members_of_another_organization() {
         .add_workspace_member(&their_workspace, &user1, WorkspaceRole::Member)
         .await
         .expect("the user is let into their workspace");
-    for path in [
-        "",
-        "/categories",
-        "/templates",
-        "/users",
-        "/trash/containers",
-    ] {
+    for path in ["", "/entry", "/templates", "/users", "/trash/containers"] {
         ts.client
             .get(&format!("/w/{their_workspace}{path}"))
             .await
@@ -438,7 +432,7 @@ async fn a_workspace_the_user_is_not_in_answers_as_one_that_is_not_there() {
         "",
         "/boards",
         "/boards/search?q=a",
-        "/categories",
+        "/entry",
         "/templates",
         "/trash/containers",
         "/users",
@@ -780,7 +774,7 @@ async fn a_board_takes_the_people_of_its_workspace() {
 async fn a_workspace_that_is_no_text_is_not_there_and_another_parameter_is_malformed() {
     let ts = Setup::native().start().await.init_basic().await;
     for route in [
-        "/w/%FF/categories",
+        "/w/%FF/entry",
         "/w/%FF/boards",
         "/w/%FF/containers/x",
         "/w/%FF",
@@ -791,7 +785,7 @@ async fn a_workspace_that_is_no_text_is_not_there_and_another_parameter_is_malfo
             .check_error(reqwest::StatusCode::NOT_FOUND, "workspace not found");
     }
     ts.client
-        .put(&format!("{ROOT_WS}/categories/%FF"), &json!({"name": "x"}))
+        .patch(&format!("{ROOT_WS}/categories/%FF"), &json!({"name": "x"}))
         .await
         .check_error(reqwest::StatusCode::BAD_REQUEST, "the request is malformed");
     ts.client

@@ -657,11 +657,7 @@ async fn named(ts: &TestServer, org_id: &str) -> Named {
     upload.check_created();
     let upload_id = upload.header("fvoci-upload-id");
     // The category every user has, made when the sidebar is first read.
-    let categories = ts
-        .client
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/categories"))
-        .await
-        .value();
+    let categories = crate::sidebar::category_boards(&ts.client, ROOT_WORKSPACE_ID).await;
     Named {
         org_id: org_id.to_owned(),
         card_id,
@@ -676,7 +672,7 @@ async fn named(ts: &TestServer, org_id: &str) -> Named {
         file_id,
         upload_id,
         user_id: ts.client2.me().await.id,
-        category_id: categories[0]["id"].as_str().expect("a category").to_owned(),
+        category_id: categories[0].category.id.clone(),
         invitation: ts.member_link().await,
     }
 }

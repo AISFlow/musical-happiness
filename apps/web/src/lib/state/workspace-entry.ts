@@ -155,7 +155,7 @@ export async function entryOf(backend: Backend, workspace: WorkspaceInfo): Promi
   const [users, containers, categories] = await Promise.all([
     backend.users(workspace.id),
     modulesOf(backend, workspace),
-    backend.categories(workspace.id),
+    backend.categories?.(workspace.id) ?? [],
   ]);
   return { users, containers, categories };
 }

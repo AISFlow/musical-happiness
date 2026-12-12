@@ -5,12 +5,25 @@
     reason = "a scenario is one request sequence; cutting it up would hide the order it pins"
 )]
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::common::ROOT_WORKSPACE_ID;
-use crate::fixtures::{add_member, id_of, merged, new_board, new_card};
+use crate::fixtures::{add_member, id_of, new_board, new_card};
 use crate::harness::ROOT_API;
 use crate::harness::{API, Session};
+
+/// Records the user's sidebar as a step: the `categories` of their entry to the root
+/// workspace, which is where the client reads it.
+pub(crate) async fn sidebar(s: &mut Session, name: &str, user: &str) -> Value {
+    let entry = s
+        .get(name, &format!("{ROOT_API}/entry"))
+        .user(user)
+        .unrecorded()
+        .await;
+    let categories = entry.json()["categories"].clone();
+    s.note(name, &categories);
+    categories
+}
 
 pub(crate) async fn categories(s: &mut Session) {
     let [alice, bob] = s.users("cat", ["alice", "bob"]).await;
@@ -20,8 +33,8 @@ pub(crate) async fn categories(s: &mut Session) {
     let bob_id = s.user_id(&bob).await;
     let path = format!("{ROOT_API}/categories");
 
-    s.get("list: default only", &path).user(&alice).await;
-    s.get("list: other user", &path).user(&bob).await;
+    sidebar(s, "list: default only", &alice).await;
+    sidebar(s, "list: other user", &bob).await;
     let created = s
         .post("create", &path)
         .json(json!({"name": "Projects", "userId": alice_id, "workspaceId": ROOT_WORKSPACE_ID}))
@@ -58,9 +71,8 @@ pub(crate) async fn categories(s: &mut Session) {
         .await;
     let category = id_of(&created);
     let archive = id_of(&second);
-    let listing = s.get("list", &path).user(&alice).await;
+    let listing = sidebar(s, "list", &alice).await;
     let default = listing
-        .json()
         .as_array()
         .expect("the categories are a list")
         .iter()
@@ -68,50 +80,48 @@ pub(crate) async fn categories(s: &mut Session) {
         .map(id_of)
         .expect("the default category exists");
 
-    s.put("update", &format!("{path}/{category}"))
-        .json(merged(
-            &created,
-            json!({"name": "Projects 2", "collapsed": true}),
-        ))
+    s.patch("change", &format!("{path}/{category}"))
+        .json(json!({"name": "Projects 2", "collapsed": true}))
         .user(&alice)
         .await;
-    s.put("update: id mismatch", &format!("{path}/{category}"))
-        .json(merged(&created, json!({"id": archive})))
-        .user(&alice)
-        .await;
-    s.put("update: other user", &format!("{path}/{category}"))
-        .json(merged(&created, json!({"name": "hijack"})))
+    s.patch("change: other user", &format!("{path}/{category}"))
+        .json(json!({"name": "hijack"}))
         .user(&bob)
         .await;
-    s.put(
-        "update: unknown category",
+    s.patch(
+        "change: unknown category",
         &format!("{path}/unknown-category"),
     )
-    .json(merged(&created, json!({"id": "unknown-category"})))
+    .json(json!({"name": "x"}))
     .user(&alice)
     .await;
-    s.put("update: system category", &format!("{path}/{default}"))
-        .json(json!({
-            "id": default, "name": "Renamed", "userId": alice_id, "workspaceId": ROOT_WORKSPACE_ID, "type": "system",
-        }))
+    s.patch("change: system category", &format!("{path}/{default}"))
+        .json(json!({"name": "Renamed"}))
         .user(&alice)
         .await;
 
     let place = format!("{path}/{category}/containers/{board}");
-    s.post("file a board", &place).user(&alice).await;
-    s.post(
+    s.put("file a board", &place)
+        .json(json!({}))
+        .user(&alice)
+        .await;
+    s.put(
         "file the second board",
         &format!("{path}/{category}/containers/{other}"),
     )
+    .json(json!({}))
     .user(&alice)
     .await;
-    s.get("list after filing", &path).user(&alice).await;
-    s.put("hide", &format!("{place}/hide")).user(&alice).await;
-    s.put("hide: other user", &format!("{place}/hide"))
+    sidebar(s, "list after filing", &alice).await;
+    let hide = json!({"hidden": true});
+    s.put("hide", &place).json(hide.clone()).user(&alice).await;
+    s.put("hide: other user", &place)
+        .json(hide)
         .user(&bob)
         .await;
-    s.get("list after hiding", &path).user(&alice).await;
-    s.put("unhide", &format!("{place}/unhide"))
+    sidebar(s, "list after hiding", &alice).await;
+    s.put("unhide", &place)
+        .json(json!({"hidden": false}))
         .user(&alice)
         .await;
 
@@ -158,7 +168,7 @@ pub(crate) async fn categories(s: &mut Session) {
         .json(json!([archive, category, "unknown"]))
         .user(&alice)
         .await;
-    s.get("list after reorder", &path).user(&alice).await;
+    sidebar(s, "list after reorder", &alice).await;
 
     s.delete("delete: other user", &format!("{path}/{category}"))
         .user(&bob)
@@ -178,31 +188,34 @@ pub(crate) async fn categories(s: &mut Session) {
     s.delete("delete: again", &format!("{path}/{category}"))
         .user(&alice)
         .await;
-    s.put("update: deleted category", &format!("{path}/{category}"))
-        .json(merged(&created, json!({"name": "back"})))
+    s.patch("change: deleted category", &format!("{path}/{category}"))
+        .json(json!({"name": "back"}))
         .user(&alice)
         .await;
-    s.get("list at the end", &path).user(&alice).await;
+    sidebar(s, "list at the end", &alice).await;
 
     // Refused cross-user mutations: pinned last to confirm they leave state unchanged.
-    s.post(
+    s.put(
         "file a board: other user's category",
         &format!("{path}/{archive}/containers/{other}"),
     )
+    .json(json!({}))
     .user(&bob)
     .await;
-    s.get("list after the attempt on another user's category", &path)
-        .user(&alice)
-        .await;
-    s.post(
+    sidebar(
+        s,
+        "list after the attempt on another user's category",
+        &alice,
+    )
+    .await;
+    s.put(
         "file a board: unknown category",
         &format!("{path}/unknown-category/containers/{other}"),
     )
+    .json(json!({}))
     .user(&alice)
     .await;
-    s.get("list after filing into an unknown category", &path)
-        .user(&alice)
-        .await;
+    sidebar(s, "list after filing into an unknown category", &alice).await;
 }
 
 pub(crate) async fn public_links(s: &mut Session) {

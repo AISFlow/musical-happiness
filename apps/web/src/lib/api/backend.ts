@@ -314,9 +314,6 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
     return { ...today, cards: today.cards.map(todayCardOf) };
   }
 
-  categories(workspaceId: string): Promise<Category[]> {
-    return this.#sidebar.categories(workspaceId);
-  }
   createCategory(workspaceId: string, draft: CategoryDraft): Promise<Category> {
     return this.#sidebar.createCategory(workspaceId, draft);
   }

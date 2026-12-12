@@ -53,9 +53,8 @@
   },
   {
     "name": "list: default only",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": false,
@@ -86,9 +85,8 @@
   },
   {
     "name": "list: other user",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-bob",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": false,
@@ -243,9 +241,8 @@
   },
   {
     "name": "list",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
@@ -299,8 +296,8 @@
     ]
   },
   {
-    "name": "update",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10> as cat-alice",
+    "name": "change",
+    "request": "PATCH /api/v1/w/<id:1>/categories/<id:10> as cat-alice",
     "status": 200,
     "content_type": "application/json",
     "body": {
@@ -316,29 +313,8 @@
     }
   },
   {
-    "name": "update: id mismatch",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10> as cat-alice",
-    "status": 400,
-    "content_type": "application/problem+json",
-    "body": {
-      "detail": "the category of the body is not the one of the path",
-      "errors": [
-        {
-          "detail": "the category of the body is not the one of the path",
-          "pointer": "/id",
-          "reason": "invalid"
-        }
-      ],
-      "instance": "urn:uuid:<request-id>",
-      "requestId": "<request-id>",
-      "status": 400,
-      "title": "Bad request",
-      "type": "/problems/bad-request"
-    }
-  },
-  {
-    "name": "update: other user",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10> as cat-bob",
+    "name": "change: other user",
+    "request": "PATCH /api/v1/w/<id:1>/categories/<id:10> as cat-bob",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {
@@ -351,8 +327,8 @@
     }
   },
   {
-    "name": "update: unknown category",
-    "request": "PUT /api/v1/w/<id:1>/categories/unknown-category as cat-alice",
+    "name": "change: unknown category",
+    "request": "PATCH /api/v1/w/<id:1>/categories/unknown-category as cat-alice",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {
@@ -365,8 +341,8 @@
     }
   },
   {
-    "name": "update: system category",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:6> as cat-alice",
+    "name": "change: system category",
+    "request": "PATCH /api/v1/w/<id:1>/categories/<id:6> as cat-alice",
     "status": 200,
     "content_type": "application/json",
     "body": {
@@ -383,21 +359,20 @@
   },
   {
     "name": "file a board",
-    "request": "POST /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3> as cat-alice",
+    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3> as cat-alice",
     "status": 204,
     "body": "<0 bytes>"
   },
   {
     "name": "file the second board",
-    "request": "POST /api/v1/w/<id:1>/categories/<id:10>/containers/<id:4> as cat-alice",
+    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:4> as cat-alice",
     "status": 204,
     "body": "<0 bytes>"
   },
   {
     "name": "list after filing",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
@@ -453,13 +428,13 @@
   },
   {
     "name": "hide",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3>/hide as cat-alice",
+    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3> as cat-alice",
     "status": 204,
     "body": "<0 bytes>"
   },
   {
     "name": "hide: other user",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3>/hide as cat-bob",
+    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3> as cat-bob",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {
@@ -473,9 +448,8 @@
   },
   {
     "name": "list after hiding",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
@@ -531,7 +505,7 @@
   },
   {
     "name": "unhide",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3>/unhide as cat-alice",
+    "request": "PUT /api/v1/w/<id:1>/categories/<id:10>/containers/<id:3> as cat-alice",
     "status": 204,
     "body": "<0 bytes>"
   },
@@ -604,15 +578,15 @@
   {
     "name": "old path: reorder categories",
     "request": "PUT /api/v1/w/<id:1>/categories/reorder as cat-alice",
-    "status": 404,
+    "status": 405,
     "content_type": "application/problem+json",
     "body": {
-      "detail": "category not found",
+      "detail": "method not allowed",
       "instance": "urn:uuid:<request-id>",
       "requestId": "<request-id>",
-      "status": 404,
-      "title": "Not found",
-      "type": "/problems/not-found"
+      "status": 405,
+      "title": "Method not allowed",
+      "type": "/problems/method-not-allowed"
     }
   },
   {
@@ -656,9 +630,8 @@
   },
   {
     "name": "list after reorder",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
@@ -775,8 +748,8 @@
     }
   },
   {
-    "name": "update: deleted category",
-    "request": "PUT /api/v1/w/<id:1>/categories/<id:10> as cat-alice",
+    "name": "change: deleted category",
+    "request": "PATCH /api/v1/w/<id:1>/categories/<id:10> as cat-alice",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {
@@ -790,9 +763,8 @@
   },
   {
     "name": "list at the end",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
@@ -835,7 +807,7 @@
   },
   {
     "name": "file a board: other user's category",
-    "request": "POST /api/v1/w/<id:1>/categories/<id:11>/containers/<id:4> as cat-bob",
+    "request": "PUT /api/v1/w/<id:1>/categories/<id:11>/containers/<id:4> as cat-bob",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {
@@ -849,9 +821,8 @@
   },
   {
     "name": "list after the attempt on another user's category",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
@@ -894,7 +865,7 @@
   },
   {
     "name": "file a board: unknown category",
-    "request": "POST /api/v1/w/<id:1>/categories/unknown-category/containers/<id:4> as cat-alice",
+    "request": "PUT /api/v1/w/<id:1>/categories/unknown-category/containers/<id:4> as cat-alice",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {
@@ -908,9 +879,8 @@
   },
   {
     "name": "list after filing into an unknown category",
-    "request": "GET /api/v1/w/<id:1>/categories as cat-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": true,
