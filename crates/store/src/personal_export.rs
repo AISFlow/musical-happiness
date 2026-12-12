@@ -1,9 +1,15 @@
 //! Bounded keyset-paginated organization-scoped reads powering PIPA Art. 35
-//! self-service portable data export (`GET /users/me/personal-data/export`).
+//! self-service portable data export (`GET /users/me/personal-data/export`): what the
+//! requesting user wrote and recorded, and nothing another person did.
+
+mod course_records;
+mod own;
 
 use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 
+pub use self::course_records::{ExportedAttendance, ExportedExamScore, ExportedUnitNote};
+pub use self::own::ExportedInlineComment;
 pub use crate::trips::TripRecords;
 
 use crate::Store;
@@ -30,6 +36,18 @@ const fn columns_in(list: &str) -> usize {
         at += 1;
     }
     columns
+}
+
+/// The blocks of one type that one user wrote in one container: what a page of
+/// [`Store::blocks_for_container_page`] is read from.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnBlocks<'a> {
+    /// The container the blocks are in.
+    pub container_id: &'a str,
+    /// Their type.
+    pub block_type: BlockType,
+    /// Who wrote them (`blocks.created_by`): blocks of anybody else are not read.
+    pub written_by: &'a str,
 }
 
 /// A page of a container's blocks of one type ([`Store::blocks_for_container_page`]).
@@ -346,8 +364,9 @@ impl Store {
         .await
     }
 
-    /// Reads one page of the live blocks of `block_type` in `container_id`, those after
-    /// `after` (`created_at`, `id`) in the order they were made: at most `limit`
+    /// Reads one page of the live blocks `blocks` names (of one type, in one container, by
+    /// one writer), those after `after` (`created_at`, `id`) in the order they were made:
+    /// at most `limit`
     /// (`1..=500`), and past the first only as many as keep their bodies, as JSON text,
     /// within `budget` bytes together. A body may be up to 8 MiB, so a page of them is
     /// bounded by what they weigh and not by how many they are; the first is read
@@ -359,15 +378,14 @@ impl Store {
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
     pub async fn blocks_for_container_page(
         &self,
-        container_id: &str,
-        block_type: BlockType,
+        blocks: OwnBlocks<'_>,
         after: Option<(i64, &str)>,
         limit: i64,
         budget: i64,
     ) -> Result<BlockPage, StoreError> {
         let limit = limit.clamp(1, 500);
         self.with_conn(async |scope| {
-            let sql = page_sql(scope, container_id, block_type, after, limit, budget);
+            let sql = page_sql(scope, blocks, after, limit, budget);
             let rows = scope.fetch_all(sql).await?;
             let seen = rows.first().map(|row| row.int(PAGE_SEEN)).transpose()?;
             let blocks = rows
@@ -384,13 +402,12 @@ impl Store {
 }
 
 /// The statement of [`Store::blocks_for_container_page`]: a page of `limit` (`1..=500`)
-/// of the blocks of `block_type` in `container_id` after `after`, weighed in it, and of
-/// those the ones within `budget` together past the first; each row with how many the
-/// page looked at ([`PAGE_SEEN`]).
+/// of the blocks `blocks` names after `after`, weighed in it, and of those the ones
+/// within `budget` together past the first; each row with how many the page looked at
+/// ([`PAGE_SEEN`]).
 pub(crate) fn page_sql(
     scope: &Scope<'_>,
-    container_id: &str,
-    block_type: BlockType,
+    blocks: OwnBlocks<'_>,
     after: Option<(i64, &str)>,
     limit: i64,
     budget: i64,
@@ -400,10 +417,12 @@ pub(crate) fn page_sql(
          COALESCE(octet_length(body::text), 0)::bigint AS page_size \
          FROM blocks WHERE container_id = ",
     );
-    sql.bind(Id(container_id))
-        .push_bind(" AND type = ", block_type.as_str());
+    sql.bind(Id(blocks.container_id))
+        .push_bind(" AND type = ", blocks.block_type.as_str())
+        .push_bind(" AND created_by = ", Id(blocks.written_by));
     // One row comparison, which the index on (container_id, type, created_at, id) starts
-    // its scan at: the page reads no row of the pages before it.
+    // its scan at: the page reads no row of the pages before it. Another writer's blocks
+    // are passed over in that scan, as many as the container holds at most.
     if let Some((created_at, block_id)) = after {
         sql.push_bind(" AND (created_at, id) > (", Time(created_at))
             .push_bind(", ", Id(block_id))

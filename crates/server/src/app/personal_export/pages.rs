@@ -1,20 +1,19 @@
-//! A container's blocks of one type, read a page at a time for the member's own
-//! download, so that what it holds of them at once is one page however many there are
-//! and whatever they weigh; and the run of the download they are read for, which is
-//! given up past its time and looks before every read whether the session it was asked
-//! in still lets the member in and whether the member still reads the container.
+//! The blocks of one type that the member wrote in a container, read a page at a time
+//! for their own download, so that what it holds of them at once is one page however
+//! many there are and whatever they weigh; and the run of the download they are read
+//! for, which is given up past its time and looks before every read whether the session
+//! it was asked in still lets the member in and whether the container is still live.
 
 use std::time::{Duration, Instant};
 
 use fvoci_model::{Block, BlockType, Session};
-use fvoci_store::personal_export::BlockPage;
+use fvoci_store::personal_export::{BlockPage, OwnBlocks};
 
 use super::Space;
 use crate::app::App;
 use crate::app::sso::Asker;
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
-use crate::permissions::ContainerPermission;
 
 /// How many blocks a page holds at most.
 pub(super) const BLOCK_EXPORT_PAGE_SIZE: i64 = 200;
@@ -122,18 +121,17 @@ impl<'a> Run<'a> {
         Ok(entered.is_some())
     }
 
-    /// Whether the member still reads the container `container_id` of the workspace
-    /// `workspace_id` through `app` (its organization), as a route that names it would
-    /// decide ([`Run::lets_in`], then who may read the container): asked before each
-    /// read of it, so that a container they stop reading, or that goes to the trash,
-    /// while the run writes is read no further. The containers were listed when the run
-    /// began.
+    /// Whether the container `container_id` is still live in the workspace
+    /// `workspace_id`, through `app` (its organization), and the session still lets the
+    /// member in there ([`Run::lets_in`]): asked before each read of it, so that a
+    /// container that goes to the trash while the run writes is read no further. Who may
+    /// read the container is not asked: what the member wrote in it is theirs, also
+    /// where they no longer read it. The containers were listed when the run began.
     ///
     /// # Errors
     ///
-    /// The errors of [`Run::lets_in`], and the store's error if who may read the
-    /// container cannot be read.
-    pub(super) async fn still_reads(
+    /// The errors of [`Run::lets_in`], and the store's error.
+    pub(super) async fn still_holds(
         &self,
         app: &App,
         workspace_id: &str,
@@ -142,8 +140,10 @@ impl<'a> Run<'a> {
         if !self.lets_in(app, workspace_id).await? {
             return Ok(false);
         }
-        let reached = app.reach(self.user_id(), container_id).await?;
-        Ok(reached.grant().allows(ContainerPermission::View))
+        Ok(app
+            .store()
+            .container_is_live(container_id, workspace_id)
+            .await?)
     }
 }
 
@@ -188,8 +188,8 @@ fn next_look(looked: i64, weighed: Weighed) -> i64 {
     next.clamp(1, BLOCK_EXPORT_PAGE_SIZE)
 }
 
-/// What was written of one container, and whether it was written whole: not if the
-/// member stopped reading it while it was written.
+/// What was written of one container, and whether it was written whole: not if it went
+/// to the trash, or the member's session stopped letting them in, while it was written.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Written<T> {
     pub(super) count: T,
@@ -213,16 +213,16 @@ enum Reading {
     On,
     /// The last was read.
     Read,
-    /// The member stopped reading the container before the last.
+    /// The container stopped being held before the last ([`Run::still_holds`]).
     Stopped,
 }
 
-/// The live blocks of `kind` of one container in the order they were made
-/// (`created_at`, then `id`), a page at a time: at most [`BLOCK_EXPORT_PAGE_SIZE`] (as
-/// many as [`next_look`] says to look at), and past the first only as many as weigh
-/// [`BLOCK_EXPORT_PAGE_BYTES`] together. What their writers typed and the store does not
-/// hold yet is stored before a page is given, a page at a time. The pages end where the
-/// member stops reading the container ([`Run::still_reads`]).
+/// The live blocks of `kind` of one container that the member wrote, in the order they
+/// were made (`created_at`, then `id`), a page at a time: at most
+/// [`BLOCK_EXPORT_PAGE_SIZE`] (as many as [`next_look`] says to look at), and past the
+/// first only as many as weigh [`BLOCK_EXPORT_PAGE_BYTES`] together. What their writers
+/// typed and the store does not hold yet is stored before a page is given, a page at a
+/// time. The pages end where the container stops being held ([`Run::still_holds`]).
 #[derive(Debug)]
 pub(super) struct BlockPages<'a> {
     space: Space<'a>,
@@ -249,14 +249,14 @@ impl<'a> BlockPages<'a> {
         }
     }
 
-    /// Whether the member stopped reading the container before its last page: what was
-    /// read of it is not all of it.
+    /// Whether the container stopped being held before its last page: what was read of
+    /// it is not all of it.
     pub(super) fn stopped(&self) -> bool {
         self.reading == Reading::Stopped
     }
 
-    /// `count` written of the container whose pages these are, whole unless the member
-    /// stopped reading it.
+    /// `count` written of the container whose pages these are, whole unless it stopped
+    /// being held.
     pub(super) fn written<T>(&self, count: T) -> Written<T> {
         Written {
             count,
@@ -265,11 +265,11 @@ impl<'a> BlockPages<'a> {
     }
 
     /// The next page, read through `app` (the organization of the container), or none
-    /// after the last and once the member no longer reads the container.
+    /// after the last and once the container is no longer held.
     ///
     /// # Errors
     ///
-    /// The errors of [`Run::still_reads`], of storing what was typed, and the store's.
+    /// The errors of [`Run::still_holds`], of storing what was typed, and the store's.
     pub(super) async fn next(&mut self, app: &App) -> Result<Option<Vec<Block>>, AppError> {
         if self.reading != Reading::On {
             return Ok(None);
@@ -280,7 +280,7 @@ impl<'a> BlockPages<'a> {
             .await;
         let run = self.space.run;
         if !run
-            .still_reads(app, self.space.reader.workspace_id, self.container_id)
+            .still_holds(app, self.space.reader.workspace_id, self.container_id)
             .await?
         {
             self.reading = Reading::Stopped;
@@ -304,15 +304,14 @@ impl<'a> BlockPages<'a> {
     /// The page after the one before, as the store holds it now.
     async fn read(&self, app: &App) -> Result<BlockPage, AppError> {
         let after = self.after.as_ref().map(|(at, id)| (*at, id.as_str()));
+        let blocks = OwnBlocks {
+            container_id: self.container_id,
+            block_type: self.kind,
+            written_by: self.space.run.user_id(),
+        };
         Ok(app
             .store()
-            .blocks_for_container_page(
-                self.container_id,
-                self.kind,
-                after,
-                self.look,
-                BLOCK_EXPORT_PAGE_BYTES,
-            )
+            .blocks_for_container_page(blocks, after, self.look, BLOCK_EXPORT_PAGE_BYTES)
             .await?)
     }
 }

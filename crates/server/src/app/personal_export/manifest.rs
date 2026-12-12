@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::courses::CourseCount;
+use super::comments::CommentCount;
 use super::json::to_pretty_json;
 use super::pages::Written;
 use super::trips::TripCount;
@@ -36,42 +36,64 @@ pub(super) struct ExportCounts {
     pub(super) unit_progress: u64,
     pub(super) unit_reviews: u64,
     pub(super) fsrs_cards: u64,
-    /// The folders of the containers the member stopped reading while they were
-    /// written, of which something was written: they hold what was read of them before.
+    pub(super) attendance: u64,
+    pub(super) exam_scores: u64,
+    pub(super) unit_notes: u64,
+    pub(super) comments: u64,
+    pub(super) inline_comments: u64,
+    /// The folders of the containers that stopped being held while they were written
+    /// (they went to the trash, or the session stopped letting the member in), of which
+    /// something was written: they hold what was read of them before.
     partial: Vec<String>,
 }
 
+/// What one container counts for once it is written whole, past the files of it that
+/// are counted as they are written.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Whole {
+    Board,
+    Wiki,
+    Diary,
+    Journal,
+    Course { chapters: u64 },
+    Trip(TripCount),
+}
+
 impl ExportCounts {
-    /// Whether the container in the folder `folder`, of which `files` were written, is
-    /// counted: one written whole is. One the member stopped reading while it was
-    /// written is not, and its folder is listed as held in part if any file of it was
-    /// written.
-    pub(super) fn ended(&mut self, folder: &str, files: Written<u64>) -> bool {
-        if !files.whole && files.count > 0 {
-            self.partial.push(folder.to_owned());
+    /// Counts the container in the folder `folder`, of which `files` were written and
+    /// `comments` of the member's comments: written whole, as `whole` says what it is.
+    /// One that stopped being held while it was written is not counted, and its folder
+    /// is listed as held in part if any file of it was written.
+    pub(super) fn add_container(
+        &mut self,
+        folder: &str,
+        files: Written<u64>,
+        comments: CommentCount,
+        whole: Whole,
+    ) {
+        self.comments += comments.comments;
+        self.inline_comments += comments.inline_comments;
+        if !files.whole {
+            if files.count > 0 {
+                self.partial.push(folder.to_owned());
+            }
+            return;
         }
-        files.whole
-    }
-
-    /// Counts the course in the folder `folder` and what it holds: its units' files,
-    /// and, written whole, the course and its chapters.
-    pub(super) fn add_course(&mut self, folder: &str, course: Written<CourseCount>) {
-        self.course_units += course.count.units;
-        if self.ended(folder, course.files(course.count.units)) {
-            self.courses += 1;
-            self.course_chapters += course.count.chapters;
-        }
-    }
-
-    /// Counts the trip in the folder `folder` and what it holds: its notes' files, and,
-    /// written whole, the trip and what its `trip.json` holds.
-    pub(super) fn add_trip(&mut self, folder: &str, trip: Written<TripCount>) {
-        self.trip_notes += trip.count.notes;
-        if self.ended(folder, trip.files(trip.count.notes)) {
-            self.trips += 1;
-            self.trip_places += trip.count.places;
-            self.trip_travelers += trip.count.travelers;
-            self.trip_expenses += trip.count.expenses;
+        match whole {
+            Whole::Board => self.boards += 1,
+            Whole::Wiki => self.wikis += 1,
+            Whole::Diary => self.diaries += 1,
+            Whole::Journal => self.journals += 1,
+            Whole::Course { chapters } => {
+                self.courses += 1;
+                self.course_chapters += chapters;
+            }
+            Whole::Trip(trip) => {
+                self.trips += 1;
+                self.trip_places += trip.places;
+                self.trip_travelers += trip.travelers;
+                self.trip_expenses += trip.expenses;
+            }
         }
     }
 
@@ -111,6 +133,11 @@ impl ExportCounts {
                 "unitProgress": self.unit_progress,
                 "unitReviews": self.unit_reviews,
                 "fsrsCards": self.fsrs_cards,
+                "attendance": self.attendance,
+                "examScores": self.exam_scores,
+                "unitNotes": self.unit_notes,
+                "comments": self.comments,
+                "inlineComments": self.inline_comments,
             }
         });
         if let Some(workspace_id) = part {

@@ -6,6 +6,7 @@
 
 use fvoci_model::{Block, BlockType, Body, ContainerKind, new_id};
 use fvoci_store::Store;
+use fvoci_store::personal_export::OwnBlocks;
 use serde_json::json;
 
 use crate::common;
@@ -35,15 +36,29 @@ async fn page_weighing(store: &Store, wiki_id: &str, user_id: &str, letters: usi
 /// more, and whether their weight cut it short.
 type Page = (Vec<String>, bool, bool);
 
-/// Every page of the pages of the wiki `wiki_id`, read `limit` and `budget` at a time.
-async fn pages_of(store: &Store, wiki_id: &str, limit: i64, budget: i64) -> Vec<Page> {
+/// The pages of the wiki `wiki_id` that `user_id` wrote.
+fn pages_by<'a>(wiki_id: &'a str, user_id: &'a str) -> OwnBlocks<'a> {
+    OwnBlocks {
+        container_id: wiki_id,
+        block_type: BlockType::Page,
+        written_by: user_id,
+    }
+}
+
+/// Every page of the pages `user_id` wrote of the wiki `wiki_id`, read `limit` and
+/// `budget` at a time.
+async fn pages_of(
+    store: &Store,
+    (wiki_id, user_id): (&str, &str),
+    limit: i64,
+    budget: i64,
+) -> Vec<Page> {
     let mut pages = Vec::new();
     let mut after: Option<(i64, String)> = None;
     loop {
         let page = store
             .blocks_for_container_page(
-                wiki_id,
-                BlockType::Page,
+                pages_by(wiki_id, user_id),
                 after.as_ref().map(|(at, id)| (*at, id.as_str())),
                 limit,
                 budget,
@@ -84,7 +99,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     let workspace = common::workspace_of(&test, &[&user]).await;
     let wiki = stored(&test, &workspace, &user, ContainerKind::Wiki).await;
     assert_eq!(
-        shape(&pages_of(&test, &wiki.id, 500, i64::MAX).await),
+        shape(&pages_of(&test, (&wiki.id, &user), 500, i64::MAX).await),
         [(0, false, false)],
         "a wiki of no pages is one empty page"
     );
@@ -93,7 +108,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
         made.push(page_weighing(&test, &wiki.id, &user, 10_000).await);
     }
 
-    let whole = pages_of(&test, &wiki.id, 500, i64::MAX).await;
+    let whole = pages_of(&test, (&wiki.id, &user), 500, i64::MAX).await;
     assert_eq!(
         shape(&whole),
         [(5, false, false)],
@@ -106,7 +121,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     assert_eq!(stored_ids, made, "every page of the wiki");
 
     // Two bodies of 10,000 letters weigh less than 25,000 bytes together; three more.
-    let weighed = pages_of(&test, &wiki.id, 500, 25_000).await;
+    let weighed = pages_of(&test, (&wiki.id, &user), 500, 25_000).await;
     assert_eq!(
         shape(&weighed),
         [(2, true, true), (2, true, true), (1, false, false)],
@@ -115,7 +130,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     assert_eq!(joined(&weighed), order, "every block once, in order");
 
     // A body that weighs more than the budget is read alone, and the pages move on.
-    let alone = pages_of(&test, &wiki.id, 500, 1_000).await;
+    let alone = pages_of(&test, (&wiki.id, &user), 500, 1_000).await;
     assert_eq!(
         shape(&alone),
         [
@@ -129,7 +144,7 @@ async fn a_page_of_bodies_holds_what_its_budget_of_bytes_allows() {
     );
     assert_eq!(joined(&alone), order, "every block once, in order");
 
-    let counted = pages_of(&test, &wiki.id, 2, i64::MAX).await;
+    let counted = pages_of(&test, (&wiki.id, &user), 2, i64::MAX).await;
     assert_eq!(
         shape(&counted),
         [(2, true, false), (2, true, false), (1, false, false)],
@@ -162,10 +177,10 @@ async fn a_page_reads_no_row_of_the_pages_before_it() {
     for _ in 0..300 {
         page_weighing(&test, &wiki.id, &user, 10).await;
     }
-    let read = pages_of(&test, &wiki.id, 250, i64::MAX).await;
+    let read = pages_of(&test, (&wiki.id, &user), 250, i64::MAX).await;
     let last = read[0].0.last().expect("a page of 250");
     let blocks = test
-        .blocks_for_container_page(&wiki.id, BlockType::Page, None, 250, i64::MAX)
+        .blocks_for_container_page(pages_by(&wiki.id, &user), None, 250, i64::MAX)
         .await
         .expect("the first page")
         .blocks;
@@ -176,7 +191,7 @@ async fn a_page_reads_no_row_of_the_pages_before_it() {
         .created_at;
 
     let plan = test
-        .plan_of_a_block_page(&wiki.id, BlockType::Page, (at, last), 16)
+        .plan_of_a_block_page(pages_by(&wiki.id, &user), (at, last), 16)
         .await
         .expect("the plan");
     assert!(

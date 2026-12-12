@@ -1,9 +1,11 @@
-//! The trips in the member's own download: each live note's body a Markdown file in
-//! `notes/` (its section, day and order in the front matter), and `trip.json` with the
-//! trip's parts as the contract has them: its settings (dates, currencies, rates and
-//! budget), its travelers, each note with the places its body names and, for a day,
-//! the route they make (estimated offline, as a trip's own exports are: nothing asks
-//! the map proxy), and its expenses with their splits.
+//! The trips in the member's own download: each live note they wrote a Markdown file in
+//! `notes/` (its section, day and order in the front matter), in any trip; and, of a
+//! trip they made, `trip.json` with the trip's parts as the contract has them: its
+//! settings (dates, currencies, rates and budget), its travelers, each of their notes
+//! with the places its body names and, for a day, the route they make (estimated
+//! offline, as a trip's own exports are: nothing asks the map proxy), and its expenses
+//! with their splits. Another member's trip has no `trip.json`, and another member's
+//! note is in no archive but its writer's.
 //!
 //! The settings, travelers and expenses are read in one statement, so that every
 //! expense, its splits and the travelers they name are of one moment, and held whole as
@@ -111,13 +113,13 @@ fn note_file(page: &Block) -> Option<MarkdownFile> {
 }
 
 impl App {
-    /// Writes the trip `container` (of the workspace `space`) into the folder `dir`: its
-    /// notes' Markdown a page at a time, then its `trip.json`. Its settings, travelers
-    /// and expenses are held whole as every read of a trip holds them (at most 200
-    /// travelers and 5,000 expenses, with their splits), and the notes' lines without
-    /// their bodies (at most 200). Nothing if the trip went to the trash since the run
-    /// listed it; its notes written so far and no `trip.json` if the member stops
-    /// reading it while it is written.
+    /// Writes the trip `container` (of the workspace `space`) into the folder `dir`: the
+    /// Markdown of the notes the member wrote a page at a time, then, if they made the
+    /// trip, its `trip.json`. Its settings, travelers and expenses are held whole as
+    /// every read of a trip holds them (at most 200 travelers and 5,000 expenses, with
+    /// their splits), and the notes' lines without their bodies (at most 200). Nothing
+    /// if the trip they made went to the trash since the run listed it; its notes written
+    /// so far and no `trip.json` if it stops being held while it is written.
     pub(super) async fn archive_trip(
         &self,
         writer: &mut ArchiveWriter,
@@ -125,10 +127,14 @@ impl App {
         container: &Container,
         dir: &str,
     ) -> Result<Option<Written<TripCount>>, AppError> {
-        let records = match self.store().read_trip_records(&container.id).await {
-            Ok(records) => records,
-            Err(error) if error.is_not_found() => return Ok(None),
-            Err(error) => return Err(error.into()),
+        let records = if container.created_by == space.run.user_id() {
+            match self.store().read_trip_records(&container.id).await {
+                Ok(records) => Some(records),
+                Err(error) if error.is_not_found() => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            None
         };
         let mut folder = MarkdownFolder::new(format!("{dir}/notes"), "untitled");
         let mut lines = Vec::new();
@@ -144,13 +150,13 @@ impl App {
                 lines.push(NoteLine::from(TripNote::from(block)));
             }
         }
-        if pages.stopped() {
+        let Some(records) = records.filter(|_| !pages.stopped()) else {
             let notes = u64::try_from(lines.len()).map_err(AppError::internal)?;
             return Ok(Some(pages.written(TripCount {
                 notes,
                 ..TripCount::default()
             })));
-        }
+        };
         lines.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
         let count = write_trip_json(
             writer,

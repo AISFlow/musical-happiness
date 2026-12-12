@@ -4329,23 +4329,28 @@ export interface paths {
         /**
          * Download own portable personal data archive (PIPA Article 35)
          * @description Streams a UTF-8 NFC `.zip` archive directly to the authenticated owner's browser in
-         *     bounded memory (`profile/personal-data.json`; of what the caller may read now, live:
-         *     boards/cards JSON, wikis Markdown, journals Markdown, courses (outline and schedule
-         *     JSON, units Markdown) and trips (JSON, notes Markdown); personal time/study records
-         *     JSON; and owner-only personal Diary Markdown entries), of every workspace the
+         *     bounded memory, of the caller's own records and of no one else's
+         *     (`profile/personal-data.json`; of each live container that holds something the
+         *     caller made or wrote, whether or not they may still read it: the cards they wrote
+         *     (boards JSON, with the board's title and card properties), the wiki pages, journal
+         *     entries, course units and trip notes they wrote (Markdown), the outline of what they
+         *     wrote of a course (JSON, with its schedule if they made it), `trip.json` of a trip
+         *     they made, and the comments and inline comment messages they wrote (JSON); their own
+         *     time, study and course records JSON, with their attendance, exam scores and unit
+         *     notes; and owner-only personal Diary Markdown entries), of every workspace the
          *     session lets the caller in, or with `workspaceId` of that one alone: the parts, one
-         *     a workspace, hold together what the whole archive holds. `manifest.json` lists under
-         *     `partial` the folders of containers the caller stopped reading while they were
-         *     written, which hold what was read of them. Requires recent password confirmation
-         *     (`confirmPassword`) or a fresh SSO sign-in for passwordless accounts, and is
-         *     rate-limited per user, the whole archive and its parts each by an hourly allowance of
-         *     its own (429 with reason `personal_export_rate_limited`). A run that fails is not
-         *     counted, but for one given up at its time. Whether the session still lets the
-         *     caller in, and who may read each container, are asked again before each read: a
-         *     session that ends, or that a workspace's organization no longer takes, stops the run
-         *     (401). An archive that takes longer to write than an export may take is given up
-         *     (503 with reason `personal_export_too_long`): its parts are to be asked for one at a
-         *     time.
+         *     a workspace, hold together what the whole archive holds. What another member wrote
+         *     is in no archive but theirs. `manifest.json` lists under `partial` the folders of
+         *     containers that went to the trash while they were written, which hold what was read
+         *     of them. Requires recent password confirmation (`confirmPassword`) or a fresh SSO
+         *     sign-in for passwordless accounts, and is rate-limited per user, the whole archive
+         *     and its parts each by an hourly allowance of its own (429 with reason
+         *     `personal_export_rate_limited`). A run that fails is not counted, but for one given
+         *     up at its time. Whether the session still lets the caller in, and whether each
+         *     container is still live, are asked again before each read: a session that ends, or
+         *     that a workspace's organization no longer takes, stops the run (401). An archive
+         *     that takes longer to write than an export may take is given up (503 with reason
+         *     `personal_export_too_long`): its parts are to be asked for one at a time.
          */
         get: operations["exportMyPersonalData"];
         put?: never;
@@ -34442,9 +34447,10 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description The one workspace whose containers the archive holds, with the profile and the
-                 *     caller's own study data of its organization: for an archive too large to write
-                 *     whole. A workspace the session does not let the caller in is 404.
+                 * @description The one workspace whose containers the archive holds the caller's own records
+                 *     of, with the profile and the caller's own study and course records of its
+                 *     organization: for an archive too large to write whole. A workspace the session
+                 *     does not let the caller in is 404.
                  */
                 workspaceId?: string;
             };

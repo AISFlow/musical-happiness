@@ -1,6 +1,7 @@
 //! The member's own data download (`GET /users/me/personal-data/export`) while what it
-//! reads changes under it: a container the member stops reading is read no further and
-//! one stopped partway is listed as held in part, a course's outline and a trip's notes
+//! reads changes under it: a container that goes to the trash is read no further and
+//! one stopped partway is listed as held in part, while one the member stops reading
+//! is still read, a course's outline and a trip's notes
 //! in their JSON tell of the very units and notes their Markdown holds, what was typed
 //! is in it, a session that ends or that the organization no longer takes stops it, and
 //! a run that takes longer than an export may is given up and gives its export slots
@@ -12,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use fvoci_model::{Block, BlockType, Body, JsonMap, UserWorkspace, new_id};
+use fvoci_model::{
+    Block, BlockType, Body, ContainerMember, ContainerRole, JsonMap, UserWorkspace, new_id,
+};
 use fvoci_server::app::{App, ArchiveStep, Release};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -112,18 +115,44 @@ fn json_ids(
         .collect()
 }
 
-/// A container the member stops reading while the download writes is read no further
-/// from then on, and one they stopped reading before the download came to it is not in
-/// the archive at all: who may read what is asked before each read, not once when the
-/// download begins.
+/// Trashes the container `container_id` as `client`, who may.
+async fn trash(client: &Client, container_id: &str) {
+    client
+        .delete(&format!("{TEST_WS}/containers/{container_id}"))
+        .await
+        .check_no_content();
+}
+
+/// A container that goes to the trash while the download writes is read no further
+/// from then on, and one that went before the download came to it is not in the
+/// archive at all: whether it is live is asked before each read, not once when the
+/// download begins. Who may read it is not asked: a journal the member is shut out of
+/// meanwhile still gives the entries they wrote there.
 #[tokio::test]
-async fn a_container_the_member_stops_reading_is_read_no_further() {
+async fn a_container_that_goes_to_the_trash_is_read_no_further() {
     let ts = Setup::native().start().await.init_basic().await;
     let first = confirm_password(&ts, &ts.client).await;
     let second = &ts.client2;
-    let shared = journal_with(second, TEST_WS, "Shared Log", &["Shared words"]).await;
-    let later = journal_with(second, TEST_WS, "Later Log", &["Later words"]).await;
+    let shared = journal_with(&first, TEST_WS, "Shared Log", &["Shared words"]).await;
+    let later = journal_with(&first, TEST_WS, "Later Log", &["Later words"]).await;
     journal_with(&first, TEST_WS, "Own Log", &["Own words"]).await;
+    let theirs = journal_with(second, TEST_WS, "Their Log", &["Their words"]).await;
+    let first_id = first.me().await.id;
+    second
+        .add_member(&ContainerMember::new(
+            &theirs,
+            &first_id,
+            ContainerRole::Editor,
+        ))
+        .await
+        .check_ok();
+    let entry = json!({"title": "Mine in theirs", "body": doc("Mine in theirs")});
+    made(
+        &first,
+        &format!("{TEST_WS}/journals/{theirs}/entries"),
+        &entry,
+    )
+    .await;
 
     let (waiting, go) = ts
         .app
@@ -131,25 +160,30 @@ async fn a_container_the_member_stops_reading_is_read_no_further() {
     let download = downloading(&first);
     waiting.notified().await;
     for journal in [&shared, &later] {
-        second
-            .patch(
-                &format!("{TEST_WS}/containers/{journal}"),
-                &json!({"visibility": "private"}),
-            )
-            .await
-            .check_ok();
+        trash(&first, journal).await;
     }
+    second
+        .patch(
+            &format!("{TEST_WS}/containers/{theirs}"),
+            &json!({"visibility": "private"}),
+        )
+        .await
+        .check_ok();
+    second
+        .delete(&format!("{TEST_WS}/containers/{theirs}/members/{first_id}"))
+        .await
+        .check_no_content();
     go.notify_one();
     let entries = download.await.expect("the download ends");
 
     let paths: Vec<&String> = entries.keys().collect();
     assert!(
         held_in(&entries, "journals", "Shared Log").is_empty(),
-        "the entries of the journal made private as the download came to them: {paths:?}"
+        "the entries of the journal trashed as the download came to them: {paths:?}"
     );
     assert!(
         held_in(&entries, "journals", "Later Log").is_empty(),
-        "the journal made private before the download came to it: {paths:?}"
+        "the journal trashed before the download came to it: {paths:?}"
     );
     assert!(
         !entries
@@ -159,12 +193,17 @@ async fn a_container_the_member_stops_reading_is_read_no_further() {
     );
     assert!(
         !held_in(&entries, "journals", "Own Log").is_empty(),
-        "what the member still reads is there: {paths:?}"
+        "what is still live is there: {paths:?}"
+    );
+    assert_eq!(
+        held_in(&entries, "journals", "Their Log").len(),
+        1,
+        "the member's entry in the journal they were shut out of: {paths:?}"
     );
     let manifest = json_entry(&entries, "manifest.json");
     assert_eq!(
-        manifest["counts"]["journals"], 1,
-        "the member's own journal alone: {manifest}"
+        manifest["counts"]["journals"], 2,
+        "the live journals alone: {manifest}"
     );
     assert_eq!(
         manifest["partial"],
@@ -174,17 +213,16 @@ async fn a_container_the_member_stops_reading_is_read_no_further() {
     ts.teardown().await;
 }
 
-/// A container the member stops reading partway through is held in part: the files
+/// A container that goes to the trash partway through is held in part: the files
 /// written of it before stay and are counted, the container is not, and its folder is
 /// listed under `partial` in the manifest.
 #[tokio::test]
 async fn a_container_stopped_partway_is_listed_as_held_in_part() {
     let ts = Setup::native().start().await.init_basic().await;
     let first = confirm_password(&ts, &ts.client).await;
-    let second = &ts.client2;
     let titles: Vec<String> = (0..17).map(|index| format!("Entry {index:02}")).collect();
     let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
-    let shared = journal_with(second, TEST_WS, "Shared Log", &titles).await;
+    let shared = journal_with(&first, TEST_WS, "Shared Log", &titles).await;
 
     // The first page looks at 16 entries: the second read is of the 17th.
     let (waiting, go) = ts
@@ -192,13 +230,7 @@ async fn a_container_stopped_partway_is_listed_as_held_in_part() {
         .pause_personal_export(&shared, BlockType::JournalEntry, 2);
     let download = downloading(&first);
     waiting.notified().await;
-    second
-        .patch(
-            &format!("{TEST_WS}/containers/{shared}"),
-            &json!({"visibility": "private"}),
-        )
-        .await
-        .check_ok();
+    trash(&first, &shared).await;
     go.notify_one();
     let entries = download.await.expect("the download ends");
 
@@ -217,30 +249,23 @@ async fn a_container_stopped_partway_is_listed_as_held_in_part() {
     ts.teardown().await;
 }
 
-/// Who may read a container is asked again before anything of it is written, also of
-/// one the download comes to after others: a board made private while the download
+/// Whether a container is live is asked again before anything of it is written, also
+/// of one the download comes to after others: a board trashed while the download
 /// writes a journal listed before it has no `cards.json`, which would name it.
 #[tokio::test]
 async fn a_container_is_asked_for_again_before_anything_of_it_is_written() {
     let ts = Setup::native().start().await.init_basic().await;
     let first = confirm_password(&ts, &ts.client).await;
-    let second = &ts.client2;
-    let journal = journal_with(second, TEST_WS, "Early Log", &["Early words"]).await;
+    let journal = journal_with(&first, TEST_WS, "Early Log", &["Early words"]).await;
     let board = json!({"title": "Later Board", "visibility": "open"});
-    let board = id_of(&made(second, &format!("{TEST_WS}/boards"), &board).await);
+    let board = id_of(&made(&first, &format!("{TEST_WS}/boards"), &board).await);
 
     let (waiting, go) = ts
         .app
         .pause_personal_export(&journal, BlockType::JournalEntry, 1);
     let download = downloading(&first);
     waiting.notified().await;
-    second
-        .patch(
-            &format!("{TEST_WS}/containers/{board}"),
-            &json!({"visibility": "private"}),
-        )
-        .await
-        .check_ok();
+    trash(&first, &board).await;
     go.notify_one();
     let entries = download.await.expect("the download ends");
 
@@ -248,7 +273,7 @@ async fn a_container_is_asked_for_again_before_anything_of_it_is_written() {
     assert!(
         held_in(&entries, "boards", "Later Board").is_empty()
             && !entries.values().any(|text| text.contains("Later Board")),
-        "nothing of the board made private: {paths:?}"
+        "nothing of the trashed board: {paths:?}"
     );
     assert!(
         !held_in(&entries, "journals", "Early Log").is_empty(),

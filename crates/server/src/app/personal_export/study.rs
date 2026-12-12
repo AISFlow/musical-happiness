@@ -1,6 +1,7 @@
 //! The member's own study and time data in their download, organization by
-//! organization: time entries, unit progress, unit reviews and FSRS cards, each a JSON
-//! array read a page at a time.
+//! organization: time entries, unit progress, unit reviews and FSRS cards, and their
+//! own course records (attendance, exam scores and unit notes), each a JSON array read a
+//! page at a time.
 
 use super::ExportCounts;
 use super::json::write_json_array_entry;
@@ -75,6 +76,64 @@ impl App {
                 Ok(org_app
                     .store()
                     .export_user_fsrs_cards_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
+                    .await?)
+            },
+            |row| row.id.clone(),
+        )
+        .await?;
+        self.export_org_course_records(writer, org_app, (&prefix, workspace_id), run, counts)
+            .await
+    }
+
+    /// Writes the member's own course records of the organization `org_app` is scoped
+    /// to into the folder `prefix`, and counts them, as [`App::export_org_study_data`]
+    /// writes the rest: their attendance at the meetings of its courses, their scores in
+    /// its exams with the notes they keep with them, and the notes they wrote on its
+    /// units. Each row names what it is of (the meeting's title and time, the exam's
+    /// title, day and most score); nothing another member recorded is in it.
+    async fn export_org_course_records(
+        &self,
+        writer: &mut ArchiveWriter,
+        org_app: &Self,
+        (prefix, workspace_id): (&str, &str),
+        run: &Run<'_>,
+        counts: &mut ExportCounts,
+    ) -> Result<(), AppError> {
+        let user_id = run.user_id();
+        counts.attendance += write_json_array_entry(
+            writer,
+            (&format!("{prefix}/attendance.json"), STREAM_PAGE_SIZE),
+            |cursor| async move {
+                run.lets_in(org_app, workspace_id).await?;
+                Ok(org_app
+                    .store()
+                    .export_user_attendance_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
+                    .await?)
+            },
+            |row| row.meeting_id.clone(),
+        )
+        .await?;
+        counts.exam_scores += write_json_array_entry(
+            writer,
+            (&format!("{prefix}/exam-scores.json"), STREAM_PAGE_SIZE),
+            |cursor| async move {
+                run.lets_in(org_app, workspace_id).await?;
+                Ok(org_app
+                    .store()
+                    .export_user_exam_scores_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
+                    .await?)
+            },
+            |row| row.exam_id.clone(),
+        )
+        .await?;
+        counts.unit_notes += write_json_array_entry(
+            writer,
+            (&format!("{prefix}/unit-notes.json"), STREAM_PAGE_SIZE),
+            |cursor| async move {
+                run.lets_in(org_app, workspace_id).await?;
+                Ok(org_app
+                    .store()
+                    .export_user_unit_notes_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
                     .await?)
             },
             |row| row.id.clone(),

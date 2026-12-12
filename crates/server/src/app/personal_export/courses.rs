@@ -1,9 +1,11 @@
-//! The courses in the member's own download: `course.json` holds the course's outline
-//! and shared schedule as the contract has them (`getUnitTree`, `getCourseSchedule`),
-//! and each live unit's body is a Markdown file, in `units/` at the top of the course or
-//! in `chapters/{chapter}/` below its chapter. The outline is made of the rows the
-//! Markdown is made of: a unit is in both or in neither. The member's own progress, reviews and
-//! FSRS cards are in `study/` already, and not written twice.
+//! The courses in the member's own download: `course.json` holds the outline of the
+//! chapters and units they wrote as the contract has it (`getUnitTree`), and the shared
+//! schedule (`getCourseSchedule`) of a course they made; each live unit they wrote is a
+//! Markdown file, in `units/` at the top of the course or in `chapters/{chapter}/` below
+//! a chapter they wrote. The outline is made of the rows the Markdown is made of: a unit
+//! is in both or in neither. What another member wrote of a course is in neither. The
+//! member's own progress, reviews, attendance, scores, unit notes and FSRS cards are in
+//! `study/`, and not written twice.
 
 use std::collections::HashMap;
 
@@ -36,7 +38,7 @@ struct CourseHead<'a> {
     id: &'a str,
     title: &'a str,
     kind: ContainerKind,
-    /// The course's shared schedule, if it keeps one.
+    /// The course's shared schedule, if it keeps one and the member made the course.
     schedule: Option<&'a CourseSchedule>,
 }
 
@@ -76,13 +78,14 @@ async fn write_course_json(
 
 impl App {
     /// Writes the course `container` (of the workspace `space`) into the folder `dir`:
-    /// each live unit's Markdown a page at a time, in `chapters/{chapter}/` below a
-    /// chapter or in `units/`, then `course.json` with the course's schedule and its
-    /// outline made of the very rows the Markdown is made of (its chapters, read first,
-    /// and its units), so that the two never tell of different units. The outline has no
+    /// the Markdown of each live unit the member wrote a page at a time, in
+    /// `chapters/{chapter}/` below a chapter they wrote or in `units/`, then
+    /// `course.json` with the course's schedule if they made it, and the outline made of
+    /// the very rows the Markdown is made of (the chapters they wrote, read first, and
+    /// their units), so that the two never tell of different units. The outline has no
     /// bodies, is held whole, and is bounded by the limits of a course (2,000 units and
-    /// 200 chapters). Its units written so far and no `course.json` if the member stops
-    /// reading it while it is written.
+    /// 200 chapters). Its units written so far and no `course.json` if it stops being
+    /// held while it is written.
     pub(super) async fn archive_course(
         &self,
         writer: &mut ArchiveWriter,
@@ -90,7 +93,11 @@ impl App {
         container: &Container,
         dir: &str,
     ) -> Result<Written<CourseCount>, AppError> {
-        let schedule = self.store().get_course_schedule(&container.id).await?;
+        let schedule = if container.created_by == space.run.user_id() {
+            self.store().get_course_schedule(&container.id).await?
+        } else {
+            None
+        };
         let mut outline = Vec::new();
         let mut pages = BlockPages::new(space, &container.id, BlockType::Chapter);
         while let Some(page) = pages.next(self).await? {
@@ -124,8 +131,8 @@ impl App {
                     .write(self, writer, space, &container.id, &unit, file)
                     .await?;
                 let mut node = UnitNode::from(unit);
-                // Below a chapter made after the chapters were read: at the top of the
-                // course, in the outline as in the Markdown.
+                // Below a chapter another member wrote, or made after the chapters were
+                // read: at the top of the course, in the outline as in the Markdown.
                 if !chapters.contains_key(&node.parent_id) {
                     node.parent_id.clear();
                 }

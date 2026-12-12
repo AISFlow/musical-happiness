@@ -1,7 +1,8 @@
 //! The member's own data download (`GET /users/me/personal-data/export`) and what it holds
-//! besides the boards, wikis and diary: the journals, courses and trips the member may
-//! read now, live, in the workspaces the download already walks. What came before them
-//! keeps its bytes.
+//! besides the boards, wikis and diary: the journal entries, course units and trip notes
+//! the member wrote, and the courses and trips they made, live, in the workspaces the
+//! download already walks; nothing another member wrote. What came before them keeps its
+//! bytes.
 
 use std::collections::BTreeMap;
 
@@ -570,11 +571,12 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     ts.teardown().await;
 }
 
-/// What the member may not read now is not in their archive: another member's private
-/// journal, course and trip, and what is in another member's own space. A guest's
-/// archive holds what it was let into and nothing else of the workspace.
+/// What another member wrote is not in the member's archive, whether the member may read
+/// it or not: another member's private journal, course and trip, what is in another
+/// member's own space, and their open journal. A guest's archive holds what the guest
+/// wrote in what it was let into, and nothing a member wrote there.
 #[tokio::test]
-async fn what_the_member_may_not_read_is_left_out() {
+async fn another_members_records_are_left_out_whatever_the_member_reads() {
     let ts = crate::common::Setup::native()
         .start()
         .await
@@ -588,8 +590,6 @@ async fn what_the_member_may_not_read_is_left_out() {
         let private = json!({"title": format!("Private {kind}"), "visibility": "private"});
         made(second, &format!("{TEST_WS}/{kind}"), &private).await;
     }
-    // A journal of no entry has no file: the private one has one, and the member reads
-    // none of it.
     let private = journal_with(second, TEST_WS, "Private journals", &["Private words"]).await;
     second
         .patch(
@@ -598,20 +598,13 @@ async fn what_the_member_may_not_read_is_left_out() {
         )
         .await
         .check_ok();
-    let refused = first
-        .get(&format!("{TEST_WS}/journals/{private}/entries"))
-        .await;
-    assert!(
-        matches!(
-            refused.status,
-            StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
-        ),
-        "the member does not read the private journal: {}",
-        refused.text()
-    );
     let their_space = format!("/w/{}", own_workspace(second).await.id);
     journal_with(second, &their_space, "Their Own Log", &["Their own words"]).await;
-    journal_with(second, TEST_WS, "Open Journal", &["Open words"]).await;
+    let open = journal_with(second, TEST_WS, "Open Journal", &["Open words"]).await;
+    first
+        .get(&format!("{TEST_WS}/journals/{open}/entries"))
+        .await
+        .check_ok();
 
     let entries = archive(first).await;
     let paths: Vec<&String> = entries.keys().collect();
@@ -620,22 +613,19 @@ async fn what_the_member_may_not_read_is_left_out() {
         "Private courses",
         "Private trips",
         "Their Own Log",
+        "Open Journal",
     ] {
         assert!(
             !paths.iter().any(|path| path.contains(hidden)),
-            "{hidden} is not the first member's to read: {paths:?}"
+            "{hidden} is the other member's: {paths:?}"
         );
     }
-    assert!(
-        !entries
-            .values()
-            .any(|text| text.contains("Their own words") || text.contains("Private words")),
-        "nothing of another member's own space or private journal"
-    );
-    assert!(
-        entries.values().any(|text| text.contains("Open words")),
-        "what the member may read is there, by its entry's words: {paths:?}"
-    );
+    for words in ["Their own words", "Private words", "Open words"] {
+        assert!(
+            !entries.values().any(|text| text.contains(words)),
+            "nothing the other member wrote ({words}): {paths:?}"
+        );
+    }
 
     let guest = guest_of_the_workspace(&ts).await;
     let invited = journal_with(first, TEST_WS, "Invited Journal", &["For the guest"]).await;
@@ -644,19 +634,37 @@ async fn what_the_member_may_not_read_is_left_out() {
         .add_member(&ContainerMember::new(
             &invited,
             &guest,
-            ContainerRole::Viewer,
+            ContainerRole::Editor,
         ))
         .await
         .check_ok();
-    let entries = archive(&confirm_password(&ts, second).await).await;
-    assert!(
-        !held_in(&entries, "journals", "Invited Journal").is_empty(),
-        "the guest's invited journal: {:?}",
+    let second = &confirm_password(&ts, second).await;
+    let words = json!({"title": "Guest words", "recordedAt": RECORDED, "body": doc("Guest words")});
+    made(
+        second,
+        &format!("{TEST_WS}/journals/{invited}/entries"),
+        &words,
+    )
+    .await;
+    let entries = archive(second).await;
+    let invited_files = held_in(&entries, "journals", "Invited Journal");
+    assert_eq!(
+        invited_files.len(),
+        1,
+        "the guest's own entry: {:?}",
         entries.keys().collect::<Vec<_>>()
     );
     assert!(
-        held_in(&entries, "journals", "Uninvited Journal").is_empty(),
-        "a guest is let into what it was invited to alone"
+        invited_files
+            .values()
+            .all(|text| text.contains("Guest words")),
+        "{invited_files:?}"
+    );
+    assert!(
+        !entries
+            .values()
+            .any(|text| text.contains("For the guest") || text.contains("Not for the guest")),
+        "nothing the member wrote where the guest was let in"
     );
     assert!(
         !held_in(&entries, "journals", "Their Own Log").is_empty(),
