@@ -29,22 +29,27 @@
     'hangul-off': m.viewer_hangul_off,
   } as const;
 
-  /** Whether the last download found the version's bytes unreadable. */
-  let unread = $state(false);
+  /**
+   * The document whose last download found its version's bytes unreadable: said on its own
+   * pane alone (the pane stays as another document that failed takes its place).
+   */
+  let unread = $state.raw<StudioDocument>();
+  /** Counts the downloads asked for: one answered after a later one was asked is let go. */
+  let asked = 0;
 
   /** The newest version, saved under the document's name; said so where it cannot be read. */
   async function download(): Promise<void> {
-    const { name, source } = doc;
-    const current = doc.list?.current;
+    const asking = doc;
+    const { name, source } = asking;
+    const current = asking.list?.current;
     if (!current || !source) return;
-    unread = false;
-    try {
-      const blob = await source.bytes(current.version);
-      if (blob) saveBlob(blob, name);
-      else unread = true;
-    } catch {
-      unread = true;
-    }
+    const turn = (asked += 1);
+    unread = undefined;
+    // dropped: bytes that fail are unread, as bytes that do not come are
+    const blob = await source.bytes(current.version).catch(() => undefined);
+    if (turn !== asked) return;
+    if (blob) saveBlob(blob, name);
+    else unread = asking;
   }
 </script>
 
@@ -68,7 +73,7 @@
         <DownloadIcon data-icon="inline-start" aria-hidden="true" />
         {m.viewer_download()}
       </Button>
-      {#if unread}
+      {#if unread === doc}
         <p class="text-muted-foreground" data-testid="studio-download-unread">
           {m.documentStudio_failed_unreadable()}
         </p>
