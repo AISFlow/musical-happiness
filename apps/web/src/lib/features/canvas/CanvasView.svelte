@@ -7,8 +7,10 @@
   together, or the buttons zoom it; "Fit to screen" shows every card. A card
   dragged stays where it is dropped (canvas-state.svelte.ts writes it, undo
   takes it back); one pressed and let go opens. Arrow keys move the card that
-  has the focus; Tab to a card out of sight moves the plane to show it. A double
-  click on an empty place, or "Add card", makes a card there.
+  has the focus; Tab to a card out of sight moves the plane to show it. A
+  double click on an empty place, or "Add card", makes a card there. Where
+  the plane is looked at from is this device's, for the view: it opens there
+  again (canvas-state.svelte.ts keeps it), and moves nobody else's.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -313,6 +315,13 @@
   );
   const percent = $derived(Math.round(shown.zoom * 100));
 </script>
+
+<!-- The page is left without the canvas going: where it was looked at from is kept now. -->
+<svelte:window
+  onpagehide={() => {
+    canvas.keep();
+  }}
+/>
 
 <div class="relative h-full overflow-hidden" data-testid="canvas">
   <div

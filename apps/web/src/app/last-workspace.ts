@@ -33,6 +33,15 @@ const STUDIO_DRAFTS = `${STUDIO_KEYS}draft:`;
 
 const KEY = 'fvoci:last-workspace:';
 
+/**
+ * How this browser looks at each view, by view: a calendar's month or week
+ * (features/views/calendar/period.svelte.ts), where a canvas is looked at from
+ * (features/canvas/canvas-state.svelte.ts). The reader's way of looking, kept
+ * for no account: it goes when they sign out. Written out rather than
+ * imported, as `STUDIO_KEYS` is.
+ */
+const VIEW_KEYS = 'fvoci:view:';
+
 /** None without storage: the first workspace then. */
 export function lastWorkspace(userId: string): string | undefined {
   return readStored(`${KEY}${userId}`) ?? undefined;
@@ -64,8 +73,8 @@ export function rememberPlace(userId: string, workspaceId: string, boardId: stri
 /**
  * Clears unscoped UI state in `localStorage` on sign-out while preserving per-user workspace memory.
  * The quick filters go too, from storage and from the page: they narrow what the next reader sees;
- * and what each reader opened last, which the search starts with (`recent-places.ts`). The studio's
- * open tabs go; its drafts stay (`STUDIO_DRAFTS`).
+ * and what each reader opened last, which the search starts with (`recent-places.ts`), and how they
+ * looked at each view (`VIEW_KEYS`). The studio's open tabs go; its drafts stay (`STUDIO_DRAFTS`).
  */
 export function forgetUnscoped(): void {
   quickFilters.forget();
@@ -75,7 +84,7 @@ export function forgetUnscoped(): void {
   forgetWriteToday();
   forgetStored(
     (key) =>
-      key.startsWith('fvoci.calendar.scale.') ||
+      key.startsWith(VIEW_KEYS) ||
       key.startsWith(QUICK_FILTERS_KEY) ||
       (key.startsWith(STUDIO_KEYS) && !key.startsWith(STUDIO_DRAFTS)),
   );
@@ -104,6 +113,6 @@ export function forgetUser(userId: string): void {
       key.startsWith(`fvoci:course-open:${userId}:`) ||
       key.startsWith(`${QUICK_FILTERS_KEY}${userId}:`) ||
       key.startsWith(`${STUDIO_DRAFTS}${userId}:`) ||
-      key.startsWith('fvoci.calendar.scale.'),
+      key.startsWith(VIEW_KEYS),
   );
 }

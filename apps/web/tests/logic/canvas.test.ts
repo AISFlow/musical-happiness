@@ -57,11 +57,14 @@ describe('the places a canvas keeps', () => {
     });
   });
 
-  it('reads a viewport within the zoom it allows, and home where it says nothing that can be', () => {
+  it('reads a viewport kept within the zoom it allows, and none where it says nothing that can be', () => {
     expect(storedViewport({ x: 5, y: 6, zoom: 99 })).toEqual({ x: 5, y: 6, zoom: CANVAS_ZOOM.max });
     expect(storedViewport({ x: 5, y: 6, zoom: 0 })).toEqual({ x: 5, y: 6, zoom: CANVAS_ZOOM.min });
-    expect(storedViewport({ x: 'a', y: 6, zoom: 1 })).toEqual(HOME_VIEWPORT);
-    expect(storedViewport(undefined)).toEqual(HOME_VIEWPORT);
+    expect(storedViewport({ x: 'a', y: 6, zoom: 1 })).toBeUndefined();
+    expect(storedViewport({ x: CANVAS_COORDINATE_MAX + 1, y: 6, zoom: 1 })).toBeUndefined();
+    expect(storedViewport({ x: 5, y: 6 })).toBeUndefined();
+    expect(storedViewport('{"x":5,"y":6,"zoom":1}')).toBeUndefined();
+    expect(storedViewport(undefined)).toBeUndefined();
     expect(viewportOf({ x: 1.4, y: 2.6, zoom: 1.23456 })).toEqual({ x: 1, y: 3, zoom: 1.235 });
   });
 });

@@ -3,20 +3,24 @@
  * canvas-writes.ts), on the backend in memory: two editors who read the view
  * at once and move a card each keep both moves, the second written over the
  * first once it is told the view changed (409); undo takes back the reader's
- * own move and leaves the other's. Where the plane is looked at from is not
- * written for a reader who has not joined the open board, and a refused
- * write of it is said, as a refused write of the board is, the plane staying.
+ * own move and leaves the other's. Where the plane is looked at from is each
+ * device's own, by view: kept as it settles, for any reader, read back when
+ * the canvas opens again, and never written to the view, so that two
+ * editors' pans of one canvas move neither's.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { storedPositions } from '$lib/features/canvas/canvas.ts';
-import { CanvasState } from '$lib/features/canvas/canvas-state.svelte.ts';
+import { CanvasState, VIEWPORT_KEY } from '$lib/features/canvas/canvas-state.svelte.ts';
+import type { Viewport } from '$lib/logic/viewport.ts';
 import type { BoardView } from '$lib/logic/wire.ts';
-import { BackendError, isBackendError } from '$lib/state/backend.ts';
+import { isBackendError } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
 
+import { forgetUnscoped, forgetUser } from '../../src/app/last-workspace.ts';
+import { memoryStorage } from '../../src/editor-frame/storage.ts';
 import { openFirstBoard, settle, boardOpened } from './support.ts';
 
 /** The canvas of the view `viewId` of `board`, as CanvasView makes it. */
@@ -54,30 +58,49 @@ async function storedPlaces(
   return views.find((view) => view.id === viewId)?.fields.canvasPositions;
 }
 
+/**
+ * The first board of the seed with a canvas view, open for its owner and for the other
+ * member, made an editor of it, in a workspace of their own: what `act` does with it,
+ * before the other's workspace is closed.
+ */
+async function withTwoEditorsOnACanvas(
+  act: (two: {
+    mine: Awaited<ReturnType<typeof openFirstBoard>>;
+    theirBoard: BoardStore;
+    plane: BoardView;
+  }) => Promise<void>,
+): Promise<void> {
+  const mine = await openFirstBoard();
+  const boardId = mine.board.boardId;
+  mine.world.members.set(
+    boardId,
+    (mine.world.members.get(boardId) ?? []).map((member) =>
+      member.userId === mine.other.userId ? { ...member, role: 'editor' } : member,
+    ),
+  );
+  const plane = await mine.board.createView({
+    title: 'Plane',
+    fields: { ...mine.board.views[0]?.fields, viewType: 'canvas' } as BoardView['fields'],
+  });
+  if (!plane) throw new Error('the canvas view was not made');
+  const theirWorkspace = new Workspace({ backend: mine.other, locale: () => 'en' });
+  try {
+    await theirWorkspace.load();
+    const theirBoard = await boardOpened(theirWorkspace, boardId);
+    await settle();
+    expect(theirBoard.view(plane.id)).toBeDefined();
+    await act({ mine, theirBoard, plane });
+  } finally {
+    theirWorkspace.close();
+  }
+}
+
 describe('cards moved on a canvas by two editors at once', () => {
   it('keeps both moves, and undo takes back only the reader’s own', async () => {
-    const mine = await openFirstBoard();
-    const boardId = mine.board.boardId;
-    // The other member of the board edits it too.
-    mine.world.members.set(
-      boardId,
-      (mine.world.members.get(boardId) ?? []).map((member) =>
-        member.userId === mine.other.userId ? { ...member, role: 'editor' } : member,
-      ),
-    );
-    const [first, second] = mine.board.cards.map((card) => card.id);
-    if (!first || !second) throw new Error('the board has fewer than two cards');
-    const plane = await mine.board.createView({
-      title: 'Plane',
-      fields: { ...mine.board.views[0]?.fields, viewType: 'canvas' } as BoardView['fields'],
-    });
-    if (!plane) throw new Error('the canvas view was not made');
-    const theirWorkspace = new Workspace({ backend: mine.other, locale: () => 'en' });
-    try {
-      await theirWorkspace.load();
-      const theirBoard = await boardOpened(theirWorkspace, boardId);
-      await settle();
-      expect(theirBoard.view(plane.id)).toBeDefined();
+    await withTwoEditorsOnACanvas(async ({ mine, theirBoard, plane }) => {
+      const boardId = mine.board.boardId;
+      const [first, second] = mine.board.cards.map((card) => card.id);
+      if (!first || !second) throw new Error('the board has fewer than two cards');
 
       // Each write takes a moment: both are sent from the same reading of the view.
       mine.backend.latency = 5;
@@ -107,54 +130,151 @@ describe('cards moved on a canvas by two editors at once', () => {
       expect(await storedPlaces(mine.backend, boardId, plane.id)).toEqual({
         [second]: both[second],
       });
-    } finally {
-      theirWorkspace.close();
-    }
+    });
   });
 });
 
+/** What `act` does on the device whose storage is `device`: the browser's own again after. */
+function onDevice<T>(device: Storage, act: () => T): T {
+  vi.stubGlobal('localStorage', device);
+  try {
+    return act();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
 describe('where a canvas is looked at from', () => {
-  afterEach(() => {
-    vi.useRealTimers();
+  beforeEach(() => {
+    localStorage.clear();
   });
 
-  it('is not written before the reader joins the open board, and a refusal is said', async () => {
-    vi.useFakeTimers();
-    const view = { id: 'plane', title: 'Plane', fields: { viewType: 'canvas' } } as BoardView;
-    const refused = new BackendError(403, { detail: 'access denied to make board changes' });
-    const writeView = vi.fn(() => Promise.reject(refused));
-    const report = vi.fn();
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  /** A canvas view of a board whose writes go to `writeView`, for a reader who may change it or not. */
+  function standIn(canEdit: boolean) {
+    const writeView = vi.fn(() => Promise.resolve());
+    const views = new Map(
+      ['plane', 'other'].map((id) => [
+        id,
+        { id, title: id, fields: { viewType: 'canvas' } } as BoardView,
+      ]),
+    );
     const board = {
-      workspace: { report },
-      canEdit: true,
+      workspace: { report: vi.fn() },
+      canEdit,
+      // Not joined to the open board yet: looking around joins nobody.
       joinsOnWrite: true,
       realCards: [],
       cards: [],
       board: undefined,
-      view: () => view,
+      view: (id: string) => views.get(id),
       writeView,
-    };
-    const canvas = new CanvasState(() => ({
-      board: board as unknown as BoardStore,
-      view,
-      cards: [],
-    }));
-    canvas.look({ x: 10, y: 20, zoom: 1 });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(writeView).not.toHaveBeenCalled();
-    expect(canvas.viewport).toEqual({ x: 10, y: 20, zoom: 1 });
+    } as unknown as BoardStore;
+    const open = (id: string) => canvasOf(board, id);
+    return { open, writeView };
+  }
 
-    // Joined, it is written; refused, the plane stays where it is, and the refusal is said.
-    board.joinsOnWrite = false;
-    canvas.look({ x: 30, y: 20, zoom: 2 });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(writeView).toHaveBeenCalledTimes(1);
-    expect(canvas.viewport).toEqual({ x: 30, y: 20, zoom: 2 });
-    expect(report).toHaveBeenCalledExactlyOnceWith('save', refused);
-    // Refused as not the reader's to write, it is written no more, nor said again.
-    canvas.look({ x: 40, y: 20, zoom: 2 });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(writeView).toHaveBeenCalledTimes(1);
-    expect(report).toHaveBeenCalledOnce();
+  it('is kept on the device for the view as it settles, and the view opens there again', async () => {
+    vi.useFakeTimers();
+    for (const canEdit of [true, false]) {
+      localStorage.clear();
+      const { open, writeView } = standIn(canEdit);
+      const canvas = open('plane');
+      // Seen first on this device: none, and the canvas fits its cards to the screen.
+      expect(canvas.viewport).toBeUndefined();
+      canvas.look({ x: 10.4, y: 20, zoom: 1.23456 });
+      expect(localStorage.getItem(`${VIEWPORT_KEY}plane`)).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      const kept: Viewport = { x: 10, y: 20, zoom: 1.235 };
+      expect(JSON.parse(localStorage.getItem(`${VIEWPORT_KEY}plane`) ?? 'null')).toEqual(kept);
+      expect(open('plane').viewport, `canEdit ${String(canEdit)}`).toEqual(kept);
+      // Another view of the board opens where it opens, and a fit to the screen at first sight
+      // is not kept: the next opening fits again, to the cards there are then.
+      const other = open('other');
+      expect(other.viewport).toBeUndefined();
+      other.look({ x: 1, y: 1, zoom: 1 }, false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(localStorage.getItem(`${VIEWPORT_KEY}other`)).toBeNull();
+      // Left before it settled, it is kept all the same.
+      canvas.look({ x: 30, y: 20, zoom: 2 });
+      canvas.close();
+      expect(open('plane').viewport).toEqual({ x: 30, y: 20, zoom: 2 });
+      expect(writeView).not.toHaveBeenCalled();
+    }
+  });
+
+  it('opens as one seen first where what the device kept is no viewport', () => {
+    const { open } = standIn(true);
+    for (const kept of ['not json', '{"x":1,"y":2}', '{"x":"1","y":2,"zoom":1}', '[1,2,1]']) {
+      localStorage.setItem(`${VIEWPORT_KEY}plane`, kept);
+      expect(open('plane').viewport, kept).toBeUndefined();
+    }
+  });
+
+  it('goes with how the reader looked at every view when they sign out or their account goes', () => {
+    const { open } = standIn(true);
+    const calendar = 'fvoci:view:calendar-scale:cal';
+    const forgetMine = (): void => {
+      forgetUser('u1');
+    };
+    for (const forget of [forgetUnscoped, forgetMine]) {
+      const canvas = open('plane');
+      canvas.look({ x: 5, y: 5, zoom: 1 });
+      canvas.close();
+      localStorage.setItem(calendar, 'week');
+      localStorage.setItem('fvoci:locale', 'ko');
+      forget();
+      expect(open('plane').viewport).toBeUndefined();
+      expect(localStorage.getItem(calendar)).toBeNull();
+      expect(localStorage.getItem('fvoci:locale')).toBe('ko');
+    }
+  });
+
+  it('of two editors on their own devices moves neither’s, and each opens where they left it', async () => {
+    await withTwoEditorsOnACanvas(async ({ mine, theirBoard, plane }) => {
+      const myAnswers = answersOf(mine.backend);
+      const theirAnswers = answersOf(mine.other);
+      const myDevice = memoryStorage();
+      const theirDevice = memoryStorage();
+      const myLook = { x: -120, y: 40, zoom: 2 };
+      const theirLook = { x: 300, y: -80, zoom: 0.5 };
+      const myCanvas = onDevice(myDevice, () => canvasOf(mine.board, plane.id));
+      const theirCanvas = onDevice(theirDevice, () => canvasOf(theirBoard, plane.id));
+      onDevice(myDevice, () => {
+        myCanvas.look(myLook);
+        myCanvas.close();
+      });
+      onDevice(theirDevice, () => {
+        theirCanvas.look(theirLook);
+        theirCanvas.close();
+      });
+      await settle();
+
+      expect(myCanvas.viewport).toEqual(myLook);
+      expect(theirCanvas.viewport).toEqual(theirLook);
+      // Nothing of it was written: the view holds no viewport, stored or as either reads it.
+      expect([...myAnswers, ...theirAnswers]).toEqual([]);
+      const stored = (await mine.backend.views(mine.board.boardId)).find(
+        (view) => view.id === plane.id,
+      );
+      for (const fields of [
+        stored?.fields,
+        mine.board.view(plane.id)?.fields,
+        theirBoard.view(plane.id)?.fields,
+      ]) {
+        expect(fields).toBeDefined();
+        expect(fields).not.toHaveProperty('canvasViewport');
+      }
+      // Opened again, as after a reload: each where they left it.
+      expect(onDevice(myDevice, () => canvasOf(mine.board, plane.id).viewport)).toEqual(myLook);
+      expect(onDevice(theirDevice, () => canvasOf(theirBoard, plane.id).viewport)).toEqual(
+        theirLook,
+      );
+    });
   });
 });

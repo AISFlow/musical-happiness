@@ -3,10 +3,11 @@
  * (lib/api/block-requests.ts, lib/state/write.ts), against a stand-in for
  * `fetch` that keeps the server's rule: a view write sent with `readAt` is
  * refused (409) when the view changed since. A move that waits behind the
- * reader's own write of where the plane is looked at from does not take the
- * answer to that write for its reading when another editor moved a card
- * meanwhile: it is refused, the view is read again and both moves are kept.
- * With nobody else writing, it goes out once, over that answer.
+ * reader's own write of the view sent without `readAt` (a setting of it, such
+ * as what its cards show) does not take the answer to that write for its
+ * reading when another editor moved a card meanwhile: it is refused, the view
+ * is read again and both moves are kept. With nobody else writing, it goes
+ * out once, over that answer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +24,8 @@ const BOARD = 'b';
 const VIEW = 'plane';
 const MINE = 'mine';
 const THEIRS = 'theirs';
+/** The reader's own write of the view, sent without `readAt`: what its cards show. */
+const SHOWN = { updatedFields: { shownProperties: ['p1'] } } satisfies BlockPatch;
 
 /** A PATCH of the view as the stand-in took it: what it named, its `readAt`, its answer. */
 interface Patched {
@@ -198,6 +201,7 @@ describe('a canvas move written through the server backend', () => {
   let server: StandIn;
   let backend: ServerBackend;
   let reports: unknown[];
+  let board: BoardStore;
   let canvas: CanvasState;
 
   beforeEach(async () => {
@@ -209,7 +213,8 @@ describe('a canvas move written through the server backend', () => {
     const [first] = await backend.views(BOARD);
     if (!first) throw new Error('no view read');
     reports = [];
-    canvas = canvasOf(boardOver(backend, first, reports));
+    board = boardOver(backend, first, reports);
+    canvas = canvasOf(board);
     server.asked.length = 0;
   });
 
@@ -218,11 +223,12 @@ describe('a canvas move written through the server backend', () => {
     vi.unstubAllGlobals();
   });
 
-  /** Pans the plane and lets the write of it go out, to wait on the wire. */
-  async function viewportOnTheWire(): Promise<void> {
+  /** Lets the reader's own write of the view go out, to wait on the wire. */
+  async function ownWriteOnTheWire(): Promise<{ own: Promise<void> }> {
     server.hold();
-    canvas.look({ x: 10, y: 20, zoom: 1 });
+    const own = board.writeView(VIEW, SHOWN, { deletedFields: ['shownProperties'] });
     await until(() => server.waiting === 1);
+    return { own };
   }
 
   /** Moves my card and lets the write of it be queued behind the one on the wire. */
@@ -235,19 +241,19 @@ describe('a canvas move written through the server backend', () => {
     return { written };
   }
 
-  it('waits behind its own viewport write, and keeps the move another editor made meanwhile', async () => {
-    await viewportOnTheWire();
+  it('waits behind its own write of the view, and keeps the move another editor made meanwhile', async () => {
+    const { own } = await ownWriteOnTheWire();
     const { written } = await myMoveQueued();
-    // The other editor's move reaches the view before my viewport write does.
+    // The other editor's move reaches the view before my own write does.
     server.theirs({ canvasPositions: { [THEIRS]: THEIR_PLACE } });
     server.release();
-    await written;
+    await Promise.all([own, written]);
 
     expect(server.fields.canvasPositions).toEqual({ [MINE]: MY_PLACE, [THEIRS]: THEIR_PLACE });
-    expect(server.fields.canvasViewport).toEqual({ x: 10, y: 20, zoom: 1 });
+    expect(server.fields.shownProperties).toEqual(['p1']);
     expect(server.patched).toEqual([
-      { fields: ['canvasViewport'], status: 200 },
-      // Sent from my reading (100), not from the answer to my viewport write (120).
+      { fields: ['shownProperties'], status: 200 },
+      // Sent from my reading (100), not from the answer to my own write (120).
       { fields: ['canvasPositions'], readAt: 100, status: 409 },
       { fields: ['canvasPositions'], readAt: 120, status: 200 },
     ]);
@@ -255,15 +261,15 @@ describe('a canvas move written through the server backend', () => {
     expect(reports).toEqual([]);
   });
 
-  it('goes out once over the answer to its own viewport write when nobody else wrote', async () => {
-    await viewportOnTheWire();
+  it('goes out once over the answer to its own write of the view when nobody else wrote', async () => {
+    const { own } = await ownWriteOnTheWire();
     const { written } = await myMoveQueued();
     server.release();
-    await written;
+    await Promise.all([own, written]);
 
     expect(server.fields.canvasPositions).toEqual({ [MINE]: MY_PLACE });
     expect(server.patched).toEqual([
-      { fields: ['canvasViewport'], status: 200 },
+      { fields: ['shownProperties'], status: 200 },
       { fields: ['canvasPositions'], readAt: 110, status: 200 },
     ]);
     expect(server.asked).toEqual(['PATCH', 'PATCH']);
@@ -300,12 +306,10 @@ describe('a view write queued behind an unconditional one on the server backend'
     vi.unstubAllGlobals();
   });
 
-  /** A viewport write and a move sent back to back, the move from the reading at 100. */
+  /** A write of what the view shows and a move sent back to back, the move from the reading at 100. */
   async function backToBack(): Promise<PromiseSettledResult<BoardView>[]> {
     return Promise.allSettled([
-      backend.patchView(BOARD, VIEW, {
-        updatedFields: { canvasViewport: { x: 1, y: 2, zoom: 1 } },
-      }),
+      backend.patchView(BOARD, VIEW, SHOWN),
       backend.patchView(BOARD, VIEW, {
         updatedFields: { canvasPositions: { [MINE]: MY_PLACE } },
         readAt: 100,
@@ -317,9 +321,9 @@ describe('a view write queued behind an unconditional one on the server backend'
     server.onNextArrival(() => {
       server.theirs({ canvasPositions: { [THEIRS]: THEIR_PLACE } });
     });
-    const [viewport, move] = await backToBack();
+    const [own, move] = await backToBack();
 
-    expect(viewport?.status).toBe('fulfilled');
+    expect(own?.status).toBe('fulfilled');
     expect(move?.status === 'rejected' && isBackendError(move.reason) && move.reason.status).toBe(
       409,
     );
@@ -334,9 +338,9 @@ describe('a view write queued behind an unconditional one on the server backend'
 
   it('is refused when another write landed before the reading of the view (control)', async () => {
     server.theirs({ canvasPositions: { [THEIRS]: THEIR_PLACE } });
-    const [viewport, move] = await backToBack();
+    const [own, move] = await backToBack();
 
-    expect(viewport?.status).toBe('fulfilled');
+    expect(own?.status).toBe('fulfilled');
     expect(move?.status === 'rejected' && isBackendError(move.reason) && move.reason.status).toBe(
       409,
     );
@@ -347,9 +351,9 @@ describe('a view write queued behind an unconditional one on the server backend'
     server.onNextArrival(() => {
       server.theirs({ hiddenGroups: ['o1'] });
     });
-    const [viewport, move] = await backToBack();
+    const [own, move] = await backToBack();
 
-    expect(viewport?.status).toBe('fulfilled');
+    expect(own?.status).toBe('fulfilled');
     expect(move?.status).toBe('fulfilled');
     expect(server.patched.at(-1)).toEqual({
       fields: ['canvasPositions'],

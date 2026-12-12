@@ -23,13 +23,13 @@ describe('month or week', () => {
     period.scale = 'week';
     expect(new Period('view-a', TODAY).scale).toBe('week');
     expect(new Period('view-b', TODAY).scale).toBe('month');
-    expect(localStorage.getItem('fvoci.calendar.scale.view-a')).toBe('week');
+    expect(localStorage.getItem('fvoci:view:calendar-scale:view-a')).toBe('week');
   });
 
   it('is read from the device when it was chosen in an earlier visit', () => {
-    localStorage.setItem('fvoci.calendar.scale.view-c', 'week');
+    localStorage.setItem('fvoci:view:calendar-scale:view-c', 'week');
     expect(scales.get('view-c')).toBe('week');
-    localStorage.setItem('fvoci.calendar.scale.view-d', 'year');
+    localStorage.setItem('fvoci:view:calendar-scale:view-d', 'year');
     expect(scales.get('view-d')).toBe('month');
   });
 });
@@ -144,10 +144,10 @@ describe('time-grid scales (week-time & day-time)', () => {
   it('remembers week-time and day-time scales per view in localStorage', () => {
     const period = new Period('view-tg', TODAY);
     period.scale = 'week-time';
-    expect(localStorage.getItem('fvoci.calendar.scale.view-tg')).toBe('week-time');
+    expect(localStorage.getItem('fvoci:view:calendar-scale:view-tg')).toBe('week-time');
     expect(scales.get('view-tg')).toBe('week-time');
     period.scale = 'day-time';
-    expect(localStorage.getItem('fvoci.calendar.scale.view-tg')).toBe('day-time');
+    expect(localStorage.getItem('fvoci:view:calendar-scale:view-tg')).toBe('day-time');
     expect(new Period('view-tg', TODAY).scale).toBe('day-time');
   });
 

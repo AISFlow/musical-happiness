@@ -1,9 +1,10 @@
-//! The canvas view of a board through the API: who may write where its cards lie and where
-//! it is looked at from (the board's editors, nobody else, and the view is as it was after
-//! every refusal), what such a write may hold (a malformed one is 400 and stores nothing),
-//! two editors moving cards from one reading of the view (`readAt` tells the second, who
-//! reads again and loses no move), and a copied board, whose canvas places the copies of
-//! its cards where the cards stood.
+//! The canvas view of a board through the API: who may write where its cards lie (the
+//! board's editors, nobody else, and the view is as it was after every refusal), what such
+//! a write may hold (a malformed one is 400 and stores nothing, and where a reader looks at
+//! the canvas from is no member of it: their device keeps that), two editors moving cards
+//! from one reading of the view (`readAt` tells the second, who reads again and loses no
+//! move), and a copied board, whose canvas places the copies of its cards where the cards
+//! stood.
 
 use fvoci_model::{ContainerMember, ContainerRole, new_id};
 use reqwest::{Method, StatusCode};
@@ -69,14 +70,7 @@ async fn canvas_writes(
             "places",
             json!({"updatedFields": {"canvasPositions": {card: {"x": 7, "y": 7}}}}),
         ),
-        (
-            "viewport",
-            json!({"updatedFields": {"canvasViewport": {"x": 1, "y": 2, "zoom": 2}}}),
-        ),
-        (
-            "cleared",
-            json!({"deletedFields": ["canvasPositions", "canvasViewport"]}),
-        ),
+        ("cleared", json!({"deletedFields": ["canvasPositions"]})),
     ];
     for (what, body) in &writes {
         answered.push(((*what).to_owned(), client.patch(&path, body).await.status));
@@ -112,10 +106,7 @@ async fn only_the_boards_editors_write_its_canvas() {
     let user2 = th.client2.me().await.id;
     let (board, view, first, _) = canvas_board(&th, "private").await;
     let (open_board, open_view, open_first, _) = canvas_board(&th, "open").await;
-    let seed = json!({"updatedFields": {
-        "canvasPositions": {first.clone(): {"x": 1, "y": 1}},
-        "canvasViewport": {"x": 0, "y": 0, "zoom": 1},
-    }});
+    let seed = json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 1, "y": 1}}}});
     th.client
         .patch(&view_path(&board, &view), &seed)
         .await
@@ -227,7 +218,8 @@ async fn an_administrator_not_on_the_board_is_refused(th: &TestServer) {
 
 /// Raw bodies of canvas writes the server refuses (400), each with what is wrong with it:
 /// places out of bounds or not numbers, members missing or too many, keys that are no card
-/// identifier, more places than a view keeps, zooms out of bounds, an unknown member.
+/// identifier, more places than a view keeps, an unknown member, and where the canvas is
+/// looked at from, which is the reader's device's and no member of the view.
 fn malformed_canvas_bodies(first: &str) -> Vec<(&'static str, String)> {
     let place = |x: &str, y: &str| {
         format!(r#"{{"updatedFields":{{"canvasPositions":{{"{first}":{{"x":{x},"y":{y}}}}}}}}}"#)
@@ -235,8 +227,6 @@ fn malformed_canvas_bodies(first: &str) -> Vec<(&'static str, String)> {
     let placed_as =
         |value: &str| format!(r#"{{"updatedFields":{{"canvasPositions":{{"{first}":{value}}}}}}}"#);
     let positions = |value: &str| format!(r#"{{"updatedFields":{{"canvasPositions":{value}}}}}"#);
-    let viewport = |value: &str| format!(r#"{{"updatedFields":{{"canvasViewport":{value}}}}}"#);
-    let zoom = |zoom: &str| viewport(&format!(r#"{{"x":0,"y":0,"zoom":{zoom}}}"#));
     let too_many: Map<String, Value> = (0..5001)
         .map(|_| (new_id(), json!({"x": 0, "y": 0})))
         .collect();
@@ -275,25 +265,13 @@ fn malformed_canvas_bodies(first: &str) -> Vec<(&'static str, String)> {
             "5001 places",
             json!({"updatedFields": {"canvasPositions": too_many}}).to_string(),
         ),
-        ("zoom under", zoom("0.0999")),
-        ("zoom over", zoom("4.0001")),
-        ("zoom negative", zoom("-1")),
-        ("zoom NaN", zoom("NaN")),
-        ("zoom text", zoom(r#""1""#)),
-        ("zoom null", zoom("null")),
-        (
-            "viewport x over",
-            viewport(r#"{"x":1000001,"y":0,"zoom":1}"#),
-        ),
-        ("viewport without zoom", viewport(r#"{"x":0,"y":0}"#)),
-        (
-            "viewport a fourth member",
-            viewport(r#"{"x":0,"y":0,"zoom":1,"w":1}"#),
-        ),
-        ("viewport a list", viewport("[0,0,1]")),
         (
             "an unknown member",
             r#"{"updatedFields":{"canvasNodes":{}}}"#.to_owned(),
+        ),
+        (
+            "a viewport",
+            r#"{"updatedFields":{"canvasViewport":{"x":0,"y":0,"zoom":1}}}"#.to_owned(),
         ),
     ]
 }
@@ -328,25 +306,15 @@ fn canvas_bodies_within_bounds(first: &str, second: &str) -> Vec<(&'static str, 
             "null clears",
             json!({"updatedFields": {"canvasPositions": null}}),
         ),
-        (
-            "the zoom bounds",
-            json!({"updatedFields": {"canvasViewport": {"x": -1e6, "y": 1e6, "zoom": 0.1}}}),
-        ),
-        (
-            "the other zoom bound",
-            json!({"updatedFields": {"canvasViewport": {"x": 0, "y": 0, "zoom": 4}}}),
-        ),
-        (
-            "removed",
-            json!({"deletedFields": ["canvasPositions", "canvasViewport"]}),
-        ),
+        ("removed", json!({"deletedFields": ["canvasPositions"]})),
     ]
 }
 
-/// What a canvas write may hold: every malformed place, viewport or member is 400 and
-/// changes nothing, never 500; what is within bounds is stored, as is a view made with it.
+/// What a canvas write may hold: every malformed place or member, a viewport among them, is
+/// 400 and changes nothing, never 500; what is within bounds is stored, as is a view made
+/// with it.
 #[tokio::test]
-async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
+async fn a_canvas_holds_only_places_within_bounds() {
     let th = Setup::native().start().await.init_basic().await;
     let (board, view, first, second) = canvas_board(&th, "open").await;
     let path = view_path(&board, &view);
@@ -399,6 +367,76 @@ async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
     let fields = &stored_view(&th, &board, &view).await["fields"];
     assert!(fields.get("canvasPositions").is_none(), "{fields}");
     assert!(fields.get("canvasViewport").is_none(), "{fields}");
+    th.teardown().await;
+}
+
+/// A canvas view stored with where it was looked at from (`canvasViewport`, as a view
+/// stored when that was the view's may hold) is read without it, alone or with the other
+/// views of its board, and a copy of it has none; a move of its cards is taken, answered
+/// without it, and takes it out of what is stored.
+#[tokio::test]
+async fn a_canvas_stored_with_a_viewport_is_read_without_it() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (board, view, first, _) = canvas_board(&th, "open").await;
+    let path = view_path(&board, &view);
+    let store = th.app.store().system();
+    let holds_viewport = async || {
+        store
+            .texts_unchecked(&format!(
+                "SELECT CAST(fields->'canvasViewport' IS NOT NULL AS TEXT) FROM blocks \
+                 WHERE id = '{view}'"
+            ))
+            .await
+            .expect("the view's row")
+    };
+    store
+        .execute_unchecked(&format!(
+            "UPDATE blocks SET fields = jsonb_set(fields, '{{canvasViewport}}', \
+             '{{\"x\": 5, \"y\": 6, \"zoom\": 2}}') WHERE id = '{view}'"
+        ))
+        .await
+        .expect("stored as before");
+    assert_eq!(holds_viewport().await, ["true"], "stored with a viewport");
+    let without = |fields: &Value, what: &str| {
+        assert_eq!(fields["viewType"], "canvas", "{what}: {fields}");
+        assert!(fields.get("canvasViewport").is_none(), "{what}: {fields}");
+    };
+
+    without(&stored_view(&th, &board, &view).await["fields"], "one view");
+    let views = th
+        .client
+        .get(&format!("{TEST_WS}/boards/{board}/views"))
+        .await
+        .value();
+    let listed = views
+        .as_array()
+        .and_then(|all| all.iter().find(|one| one["id"] == json!(view)))
+        .unwrap_or_else(|| panic!("the view among {views}"));
+    without(&listed["fields"], "the views of the board");
+    let (copied, _) = copied_canvas(&th.client, &board).await;
+    without(&copied, "a copy of the board");
+    let twin = th
+        .client
+        .post(&format!("{path}/duplicate"), &json!({}))
+        .await;
+    assert!(twin.status.is_success(), "{}", twin.text());
+    without(&twin.value()["view"]["fields"], "a copy of the view");
+
+    let moved = th
+        .client
+        .patch(
+            &path,
+            &json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 4, "y": 4}}}}),
+        )
+        .await;
+    moved.check_ok();
+    let moved = moved.value();
+    without(&moved["fields"], "a move");
+    assert_eq!(
+        moved["fields"]["canvasPositions"],
+        json!({first: {"x": 4, "y": 4}})
+    );
+    assert_eq!(holds_viewport().await, ["false"], "written again");
     th.teardown().await;
 }
 
@@ -504,21 +542,18 @@ async fn copied_canvas(client: &Client, board: &str) -> (Value, Vec<String>) {
 }
 
 /// A copied board's canvas places the copies of its cards where the cards stood, though
-/// nothing else names them, with the same viewport, and keeps no place of a card that was
-/// not copied; a view copied on its own board keeps its places.
+/// nothing else names them, and keeps no place of a card that was not copied; a view
+/// copied on its own board keeps its places.
 #[tokio::test]
 async fn a_copied_board_keeps_its_canvas() {
     let th = Setup::native().start().await.init_basic().await;
     let (board, view, first, second) = canvas_board(&th, "open").await;
     let path = view_path(&board, &view);
-    let places = json!({"updatedFields": {
-        "canvasPositions": {
-            first.clone(): {"x": 11, "y": 12},
-            second.clone(): {"x": 21, "y": 22},
-            UNKNOWN_ID: {"x": 31, "y": 32},
-        },
-        "canvasViewport": {"x": 5, "y": 6, "zoom": 2},
-    }});
+    let places = json!({"updatedFields": {"canvasPositions": {
+        first.clone(): {"x": 11, "y": 12},
+        second.clone(): {"x": 21, "y": 22},
+        UNKNOWN_ID: {"x": 31, "y": 32},
+    }}});
     th.client.patch(&path, &places).await.check_ok();
     let (fields, cards) = copied_canvas(&th.client, &board).await;
     let [copy_first, copy_second] = cards.as_slice() else {
@@ -528,7 +563,6 @@ async fn a_copied_board_keeps_its_canvas() {
         fields["canvasPositions"],
         json!({copy_first.clone(): {"x": 11, "y": 12}, copy_second.clone(): {"x": 21, "y": 22}})
     );
-    assert_eq!(fields["canvasViewport"], json!({"x": 5, "y": 6, "zoom": 2}));
 
     // One of three cards named by a relation, the others by nothing.
     let related = th

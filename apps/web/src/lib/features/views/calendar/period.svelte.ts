@@ -29,7 +29,8 @@ export function isTimeGrid(scale: Scale): boolean {
 }
 
 const VALID_SCALES = new Set<string>(['month', 'week', 'week-time', 'day-time']);
-const STORAGE_PREFIX = 'fvoci.calendar.scale.';
+/** A key of the views' family (`fvoci:view:`), which signing out forgets (app/last-workspace.ts). */
+const STORAGE_PREFIX = 'fvoci:view:calendar-scale:';
 
 /** Month, week, or time-grid scale for each view, as this device remembers it. */
 class Scales {

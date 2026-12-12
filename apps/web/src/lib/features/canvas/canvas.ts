@@ -1,8 +1,10 @@
 /**
  * The canvas view of a board: its cards laid freely on a plane without
  * edges. Where each card lies is kept in the view (`canvasPositions`, card
- * by card), and where the plane is looked at from (`canvasViewport`); the
- * server holds both to the bounds below (crates/model/src/view_canvas.rs).
+ * by card), which the server holds to the bounds below
+ * (crates/model/src/view_canvas.rs). Where the plane is looked at from is
+ * the reader's, kept by their device (canvas-state.svelte.ts), within the
+ * same bounds.
  *
  * A card the view has no place for yet is drawn in a slot of a grid from the
  * origin, the slot of its place in the board's order: that place is drawn and
@@ -10,13 +12,7 @@
  * card jumps when another one is placed, moved, made, or hidden by a filter.
  */
 import { parseRelationValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
-import {
-  HOME_VIEWPORT,
-  clampZoom,
-  type Point,
-  type Viewport,
-  type ZoomRange,
-} from '$lib/logic/viewport.ts';
+import { clampZoom, type Point, type Viewport, type ZoomRange } from '$lib/logic/viewport.ts';
 
 /** The most cards a view keeps a place for, and how far from the middle a place may be. */
 export const CANVAS_POSITIONS_MAX = 5000;
@@ -57,15 +53,15 @@ export function storedPositions(stored: unknown): Record<string, Point> {
   return places;
 }
 
-/** Where the view was looked at from; home where it says nothing that can be. */
-export function storedViewport(stored: unknown): Viewport {
-  if (typeof stored !== 'object' || stored === null) return HOME_VIEWPORT;
+/** Where the plane was looked at from, as kept; none where what was kept says nothing that can be. */
+export function storedViewport(stored: unknown): Viewport | undefined {
+  if (typeof stored !== 'object' || stored === null) return undefined;
   const { x, y, zoom } = stored as Record<string, unknown>;
-  if (!isCoordinate(x) || !isCoordinate(y) || typeof zoom !== 'number') return HOME_VIEWPORT;
+  if (!isCoordinate(x) || !isCoordinate(y) || typeof zoom !== 'number') return undefined;
   return { x, y, zoom: clampZoom(zoom, CANVAS_ZOOM) };
 }
 
-/** A viewport as it may be stored. */
+/** A viewport as it is kept: a whole place within bounds, and a zoom to a thousandth. */
 export function viewportOf(view: Viewport): Viewport {
   const { x, y } = placeOf(view);
   return { x, y, zoom: Math.round(clampZoom(view.zoom, CANVAS_ZOOM) * 1000) / 1000 };
