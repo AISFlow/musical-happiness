@@ -68,14 +68,14 @@ async fn the_role_of_the_tests_owns_nothing_and_is_held_by_the_wall() {
         .await
         .expect("the workspaces are read");
     conn.close().await.expect("the connection closes");
-    let mut administrator = sqlx::PgConnection::connect(database.owner_database_connection())
+    let mut admin = sqlx::PgConnection::connect(database.administrator_database_connection())
         .await
-        .expect("the owner connects");
+        .expect("the administrator connects");
     let past: i64 = sqlx::query_scalar("SELECT count(*) FROM workspaces")
-        .fetch_one(&mut administrator)
+        .fetch_one(&mut admin)
         .await
         .expect("the workspaces are read");
-    administrator.close().await.expect("the connection closes");
+    admin.close().await.expect("the connection closes");
     database.remove().await;
     assert_eq!(held, 0, "the wall holds the role");
     assert!(past > 0, "the owner, a superuser, reads past it: {past}");
@@ -1070,7 +1070,7 @@ async fn a_row_of_one_organization_under_anothers_parent_counts_for_nothing() {
         assert!(refused.to_string().contains("foreign key"), "{refused}");
     }
 
-    let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let mut conn = common::connect_past_the_store(&test.administrator_database_connection()).await;
     sqlx::raw_sql(
         "ALTER TABLE workspace_members DROP CONSTRAINT workspace_members_workspace_org_fkey; \
          ALTER TABLE public_links DROP CONSTRAINT public_links_container_org_fkey",

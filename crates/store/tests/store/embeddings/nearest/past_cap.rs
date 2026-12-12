@@ -29,7 +29,7 @@ async fn five_chunks_get_their_full_top_k_past_the_20000_scan_cap() {
     let query_vec = vector(7);
     let q_text = query_vec.to_sql_text();
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         &format!(
             "WITH ids AS (SELECT gen_random_uuid() AS id FROM generate_series(1, 400)), \
              ins_b AS (INSERT INTO blocks (id, org_id, container_id, type, title, fields, created_at, updated_at) \
@@ -58,7 +58,7 @@ async fn five_chunks_get_their_full_top_k_past_the_20000_scan_cap() {
     let anti: Vec<f32> = query_vec.components().iter().map(|c| -c).collect();
     let anti_emb = fvoci_model::search::embedding::Embedding::parse(&anti).expect("anti");
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         &format!(
             "UPDATE block_vectors SET embedding = '{}'::halfvec(1024) WHERE org_id = '{}'; \
              ANALYZE block_vectors;",
@@ -73,7 +73,7 @@ async fn five_chunks_get_their_full_top_k_past_the_20000_scan_cap() {
     let beside_user = common::user(&big, "beside25k").await;
     let beside_cards = five_cards(&big, &big_org, &beside, &beside_user).await;
     common::execute_raw(
-        &test.owner_database_connection(),
+        &test.administrator_database_connection(),
         &format!(
             "UPDATE block_vectors SET embedding = '{}'::halfvec(1024) \
              WHERE org_id = '{big_org}' AND block_id IN (SELECT id FROM blocks WHERE container_id IN (SELECT id FROM containers WHERE workspace_id = '{beside}')); \
@@ -161,7 +161,7 @@ async fn assert_the_reads(
 /// How often `workspace_search_nearest`, asked as its owner for `workspace`, read all of
 /// `block_vectors` and its key `block_vectors_pkey`, as the transaction's statistics count.
 async fn scans_of_a_search(test: &TestStore, org: &str, workspace: &str, q: &str) -> (i64, i64) {
-    let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let mut conn = common::connect_past_the_store(&test.administrator_database_connection()).await;
     let answered = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "BEGIN; SET LOCAL fvoci.org = '{org}'; \
          SELECT count(*) FROM workspace_search_nearest('{workspace}', NULL, ARRAY['card'], \
@@ -209,7 +209,7 @@ fn exact_read(org: &str, workspace: &str, q_text: &str) -> String {
 
 /// The plan of `select` as the function's owner makes it, under the function's settings.
 async fn plan(test: &TestStore, select: &str) -> String {
-    let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let mut conn = common::connect_past_the_store(&test.administrator_database_connection()).await;
     let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "BEGIN; SET LOCAL hnsw.iterative_scan = 'relaxed_order'; \
          SET LOCAL hnsw.ef_search = 100; SET LOCAL hnsw.max_scan_tuples = 20000; \

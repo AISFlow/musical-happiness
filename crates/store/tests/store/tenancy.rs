@@ -759,8 +759,13 @@ pub(crate) async fn in_the_files(store: &Store, user_id: &str, board_id: &str, u
     let p = fvoci_model::BlobKey::for_id(&blob_id);
     store.mark_writing(&p, i64::MAX).await.expect("mark");
     let settle = Some(fvoci_store::SettleReservation::new(&res.id, 1024));
+    // Staged as an import stages it, for a file yet to be recorded.
+    let staged = fvoci_store::BlobAttach::Staged {
+        file_id: &id_b,
+        release_after: i64::MAX,
+    };
     store
-        .commit_uploaded_blob(&blob_id, d, 16, settle, None)
+        .commit_uploaded_blob(&blob_id, d, 16, settle, Some(staged))
         .await
         .expect("blob");
     store

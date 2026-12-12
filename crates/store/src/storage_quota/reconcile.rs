@@ -1,6 +1,7 @@
 //! The recount of an organization's storage from what it keeps: its files, their
-//! versions, the files of deleted containers kept for restore, and the covers of its
-//! catalog entries and of its pages and boards, each counted at its logical size.
+//! versions, the files of deleted containers kept for restore, the covers of its catalog
+//! entries and of its pages and boards, and the blobs its imports staged for files yet
+//! to be recorded, each counted at its logical size.
 
 use super::init_org_storage;
 use crate::catalogs;
@@ -46,6 +47,12 @@ pub(super) async fn reconcile_one_org(
         .push(
             "), 0) + COALESCE((SELECT SUM(pa.cover_size) FROM page_appearances AS pa \
               WHERE pa.cover_kind = 'blob' AND pa.org_id = ",
+        )
+        .bind(Id(org_id))
+        .push(
+            "), 0) + COALESCE((SELECT SUM(b.size) FROM staged_blob_refs AS sr \
+              JOIN blobs AS b ON b.org_id = sr.org_id AND b.blob_id = sr.blob_id \
+              WHERE sr.org_id = ",
         )
         .bind(Id(org_id))
         .push(

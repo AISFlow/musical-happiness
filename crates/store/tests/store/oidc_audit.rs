@@ -142,7 +142,11 @@ async fn a_release_or_removal_without_its_record_rolls_back() {
             .expect("stored")
             .expect("new");
         // The owner of the tables takes the log away: recording fails.
-        common::execute_raw(&test.owner_database_connection(), "DROP TABLE audit_log").await;
+        common::execute_raw(
+            &test.administrator_database_connection(),
+            "DROP TABLE audit_log",
+        )
+        .await;
         if required {
             assert!(test.release_sso_by_operator(None).await.is_err());
         } else {

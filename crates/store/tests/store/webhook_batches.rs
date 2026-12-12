@@ -14,7 +14,7 @@ use crate::webhooks::{admin, board, card, endpoint, rows};
 
 /// Counts the statements that write to `webhook_deliveries` from now on, as the owner of
 /// the tables: a trigger of each statement, which the role of the tests cannot make.
-async fn count_outbox_statements(owner: &mut sqlx::PgConnection) {
+async fn count_outbox_statements(administrator: &mut sqlx::PgConnection) {
     sqlx::raw_sql(
         "CREATE SEQUENCE outbox_statements; \
          CREATE FUNCTION count_outbox_statement() RETURNS trigger LANGUAGE plpgsql \
@@ -23,17 +23,17 @@ async fn count_outbox_statements(owner: &mut sqlx::PgConnection) {
          CREATE TRIGGER count_outbox_statement AFTER INSERT ON webhook_deliveries \
          FOR EACH STATEMENT EXECUTE FUNCTION count_outbox_statement()",
     )
-    .execute(owner)
+    .execute(administrator)
     .await
     .expect("the test-only counter is installed");
 }
 
 /// How many statements wrote to `webhook_deliveries` since [`count_outbox_statements`].
-async fn outbox_statements(owner: &mut sqlx::PgConnection) -> i64 {
+async fn outbox_statements(administrator: &mut sqlx::PgConnection) -> i64 {
     sqlx::query_scalar(
         "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM outbox_statements",
     )
-    .fetch_one(owner)
+    .fetch_one(administrator)
     .await
     .expect("counted")
 }
@@ -48,8 +48,9 @@ async fn a_batch_notes_the_changes_of_its_cards_in_one_statement() {
     test.insert_blocks(&mut cards, &alice)
         .await
         .expect("stored");
-    let mut owner = common::connect_past_the_store(&test.owner_database_connection()).await;
-    count_outbox_statements(&mut owner).await;
+    let mut administrator =
+        common::connect_past_the_store(&test.administrator_database_connection()).await;
+    count_outbox_statements(&mut administrator).await;
 
     let batch = BlockPatchBatch {
         block_ids: cards.iter().map(|card| card.id.clone()).collect(),
@@ -63,7 +64,7 @@ async fn a_batch_notes_the_changes_of_its_cards_in_one_statement() {
     };
     test.patch_blocks(&batch, &alice).await.expect("patched");
     assert_eq!(
-        outbox_statements(&mut owner).await,
+        outbox_statements(&mut administrator).await,
         1,
         "five changes, one statement"
     );
@@ -76,7 +77,7 @@ async fn a_batch_notes_the_changes_of_its_cards_in_one_statement() {
     test.insert_blocks(&mut cards, &alice)
         .await
         .expect("stored again");
-    assert_eq!(outbox_statements(&mut owner).await, 2);
+    assert_eq!(outbox_statements(&mut administrator).await, 2);
     assert_eq!(rows(&test).await, 5);
 }
 
@@ -136,8 +137,9 @@ async fn cards_moved_to_another_group_of_a_view_are_noted_in_one_statement() {
     endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
     let (board_id, view_id) = board_with_a_status(&test, &alice).await;
     let ids = five_cards(&test, &board_id, &alice).await;
-    let mut owner = common::connect_past_the_store(&test.owner_database_connection()).await;
-    count_outbox_statements(&mut owner).await;
+    let mut administrator =
+        common::connect_past_the_store(&test.administrator_database_connection()).await;
+    count_outbox_statements(&mut administrator).await;
 
     let moves = CardMovesRequest {
         card_ids: ids,
@@ -149,7 +151,7 @@ async fn cards_moved_to_another_group_of_a_view_are_noted_in_one_statement() {
         .await
         .expect("moved");
     assert_eq!(
-        outbox_statements(&mut owner).await,
+        outbox_statements(&mut administrator).await,
         1,
         "five moved, one statement"
     );
@@ -163,8 +165,9 @@ async fn cards_set_back_at_once_are_noted_in_one_statement() {
     endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
     let (board_id, _) = board_with_a_status(&test, &alice).await;
     let ids = five_cards(&test, &board_id, &alice).await;
-    let mut owner = common::connect_past_the_store(&test.owner_database_connection()).await;
-    count_outbox_statements(&mut owner).await;
+    let mut administrator =
+        common::connect_past_the_store(&test.administrator_database_connection()).await;
+    count_outbox_statements(&mut administrator).await;
 
     let batch = CardRevertBatch {
         cards: ids
@@ -182,7 +185,7 @@ async fn cards_set_back_at_once_are_noted_in_one_statement() {
         .await
         .expect("set back");
     assert_eq!(
-        outbox_statements(&mut owner).await,
+        outbox_statements(&mut administrator).await,
         1,
         "five set back, one statement"
     );

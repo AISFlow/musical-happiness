@@ -137,9 +137,9 @@ impl<'a, E> NewContainers<'a, E> {
         self
     }
 
-    /// Records `files` whose blobs were already committed by `StreamingBlobSink`.
+    /// Records `files` whose blobs an import staged (`StreamingBlobSink::finish_staged`).
     pub fn recording_committed_blobs(mut self, files: &'a [FileRecord]) -> Self {
-        (self.files, self.blobs) = (files, BlobAccounting::AlreadyCommitted);
+        (self.files, self.blobs) = (files, BlobAccounting::Staged);
         self
     }
 
@@ -364,6 +364,8 @@ pub(crate) async fn create_containers<E>(
     // below finds them held.
     containers::lock_containers(scope, containers.iter().map(|made| made.id.as_str())).await?;
     loose_objects::stage_written_files(scope, files, "imported").await?;
+    crate::synced_blocks::expect_turns_of_containers(scope, containers);
+    let how = (body_files, Telling::Nobody);
     let mut mapped_authors: BTreeSet<(String, String)> = BTreeSet::new();
     match blocks {
         NewBlocks::Whole(blocks) => {
@@ -371,7 +373,6 @@ pub(crate) async fn create_containers<E>(
                 members::collect_mapped_authors(containers, blocks, user_id, &mut mapped_authors);
                 members::check_mapped_authors(scope, &mapped_authors).await?;
             }
-            let how = (body_files, Telling::Nobody);
             blocks::store_blocks(
                 scope,
                 blocks,
@@ -402,7 +403,6 @@ pub(crate) async fn create_containers<E>(
                 first.container_id, first.id
             )));
         };
-        let how = (body_files, Telling::Nobody);
         blocks::store_new_cards(
             scope,
             board,

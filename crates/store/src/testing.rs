@@ -24,7 +24,9 @@ mod trips;
 
 use sqlx::types::Uuid;
 
-pub use self::databases::{TableOwner, TestDatabase, connect_to_the_server, store_on_the_server};
+pub use self::databases::{
+    Administrator, TestDatabase, connect_to_the_server, store_on_the_server,
+};
 use crate::Store;
 use crate::error::StoreError;
 

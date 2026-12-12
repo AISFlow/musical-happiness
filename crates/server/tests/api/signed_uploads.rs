@@ -585,12 +585,12 @@ async fn signed_upload_cancel_is_of_its_own_workspace_and_says_what_it_did() {
         .delete(&format!("{ROOT_WS}/containers/{}", elsewhere.id))
         .await
         .check_no_content();
-    ts.execute_as_owner(
+    ts.execute_as_administrator(
         "CREATE FUNCTION closes_nothing() RETURNS trigger LANGUAGE plpgsql AS \
          $$ BEGIN RAISE EXCEPTION 'closing is refused'; END $$",
     )
     .await;
-    ts.execute_as_owner(
+    ts.execute_as_administrator(
         "CREATE TRIGGER closes_nothing BEFORE UPDATE OF closed_at ON signed_uploads \
          FOR EACH ROW WHEN (NEW.closed_at IS NOT NULL) EXECUTE FUNCTION closes_nothing()",
     )
@@ -598,7 +598,7 @@ async fn signed_upload_cancel_is_of_its_own_workspace_and_says_what_it_did() {
     let cancel = format!("{ROOT_WS}/signed-uploads/{id}");
     ts.client.delete(&cancel).await.check_internal_error();
     assert!(row_of(&ts, id).await.closed_at.is_none(), "open still");
-    ts.execute_as_owner("DROP TRIGGER closes_nothing ON signed_uploads")
+    ts.execute_as_administrator("DROP TRIGGER closes_nothing ON signed_uploads")
         .await;
     ts.client.delete(&cancel).await.check_no_content();
     assert!(row_of(&ts, id).await.closed_at.is_some());
@@ -736,12 +736,12 @@ async fn signed_upload_sweep_takes_ten_batches_at_once_and_moves_on_what_fails()
             row.expect("a row that is due");
         }
     }
-    ts.execute_as_owner(
+    ts.execute_as_administrator(
         "CREATE FUNCTION stuck() RETURNS trigger LANGUAGE plpgsql AS \
          $$ BEGIN RAISE EXCEPTION 'this row is stuck'; END $$",
     )
     .await;
-    ts.execute_as_owner(
+    ts.execute_as_administrator(
         "CREATE TRIGGER stuck BEFORE DELETE ON signed_uploads \
          FOR EACH ROW WHEN (OLD.name = 'stuck.txt') EXECUTE FUNCTION stuck()",
     )
@@ -753,7 +753,7 @@ async fn signed_upload_sweep_takes_ten_batches_at_once_and_moves_on_what_fails()
     assert_eq!(row_of(&ts, &stuck.id).await.sweep_after, now + 900_000);
     let second = ts.app.clean_up_uploads(now).await.expect("swept");
     assert_eq!((second.removed, second.left), (2, 0));
-    ts.execute_as_owner("DROP TRIGGER stuck ON signed_uploads")
+    ts.execute_as_administrator("DROP TRIGGER stuck ON signed_uploads")
         .await;
     let third = ts.app.clean_up_uploads(now + 900_000).await.expect("swept");
     assert_eq!((third.removed, third.left), (1, 0));

@@ -42,6 +42,14 @@ pub enum BlobAttach<'a> {
     },
     /// The cover photo of a catalog entry, which replaces and gives back the cover it had.
     CatalogCover(&'a CatalogCoverTarget),
+    /// Nothing yet: the reference is listed for the file `file_id`, which an import's
+    /// transaction records later, and given back from `release_after` if none has.
+    Staged {
+        /// The file the reference is counted for.
+        file_id: &'a str,
+        /// When the reference may be given back, in milliseconds.
+        release_after: i64,
+    },
 }
 
 /// What the commit holds before it takes the blob, in the order of the lock ranks.
@@ -55,6 +63,8 @@ pub(crate) enum Held<'a> {
     SignedFile(&'a FileRecord, &'a str, &'a str, (i64, i64, i64)),
     /// A cover, its entry and the blobs of its old and new photo held.
     Cover(&'a CatalogCoverTarget, HeldCover),
+    /// A listing of the reference for a file yet to be recorded, and when it lapses.
+    Staged(&'a str, i64),
 }
 
 /// Whether [`hold`] already locked the `blobs` rows for the upload's digest.
@@ -75,7 +85,9 @@ impl Held<'_> {
                 Some(blob) => PrelockedBlob::Hit(blob),
                 None => PrelockedBlob::Miss,
             },
-            Self::Nothing | Self::File(..) | Self::SignedFile(..) => PrelockedBlob::NotLocked,
+            Self::Nothing | Self::File(..) | Self::SignedFile(..) | Self::Staged(..) => {
+                PrelockedBlob::NotLocked
+            }
         }
     }
 }
@@ -113,6 +125,10 @@ pub(crate) async fn hold<'a>(
             let held = catalogs::hold_cover_target(scope, target, sha256).await?;
             Ok(Held::Cover(target, held))
         }
+        Some(BlobAttach::Staged {
+            file_id,
+            release_after,
+        }) => Ok(Held::Staged(file_id, release_after)),
     }
 }
 
@@ -152,6 +168,10 @@ pub(crate) async fn attach_in_tx(
             Ok(0)
         }
         Held::Cover(target, held) => catalogs::attach_cover_in_tx(scope, target, held, blob).await,
+        Held::Staged(file_id, release_after) => {
+            super::staged::list_in_tx(scope, blob, file_id, release_after).await?;
+            Ok(0)
+        }
     }
 }
 

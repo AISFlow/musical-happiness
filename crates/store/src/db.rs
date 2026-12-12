@@ -109,6 +109,10 @@ pub(crate) struct Scope<'c> {
     /// one is written ([`crate::webhook_outbox::hold_changes`]); `None` while they are
     /// noted as they come.
     held_changes: Option<Vec<crate::webhook_outbox::HeldChange>>,
+    /// The workspaces whose synced blocks' turns this transaction's writes may take, in
+    /// their order, as it declared them before it took any: the first turn it takes
+    /// takes them all ([`crate::synced_blocks::take_turn`]).
+    synced_block_turns: Vec<String>,
     /// The locks taken in this scope, for debug lock-order assertions.
     #[cfg(debug_assertions)]
     locks: Vec<locks::TakenLock>,
@@ -166,6 +170,7 @@ impl<'c> Scope<'c> {
             rules_of_values: Vec::new(),
             renumbered: std::collections::BTreeSet::new(),
             held_changes: None,
+            synced_block_turns: Vec::new(),
             #[cfg(debug_assertions)]
             locks: Vec::new(),
         }
@@ -212,6 +217,22 @@ impl<'c> Scope<'c> {
     /// Whether the store's handle names an organization.
     pub(crate) fn has_org(&self) -> bool {
         matches!(self.tenant, Tenant::Org(_))
+    }
+
+    /// Declares that this transaction's writes may take the turns of the synced blocks
+    /// of `workspaces`: the first turn it takes takes them too, in their order.
+    pub(crate) fn expect_synced_block_turns(
+        &mut self,
+        workspaces: impl IntoIterator<Item = String>,
+    ) {
+        self.synced_block_turns.extend(workspaces);
+        self.synced_block_turns.sort_unstable();
+        self.synced_block_turns.dedup();
+    }
+
+    /// The turns declared and not taken yet, in their order, and none from now on.
+    pub(crate) fn take_expected_synced_block_turns(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.synced_block_turns)
     }
 
     /// Runs `operation` as the organization `org_id`, which this transaction makes, in

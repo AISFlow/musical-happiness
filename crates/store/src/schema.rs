@@ -181,6 +181,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "routines",
     "search_blocks",
     "signed_uploads",
+    "staged_blob_refs",
     "storage_reservations",
     "subscriptions",
     "synced_block_usages",
