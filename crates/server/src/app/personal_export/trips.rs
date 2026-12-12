@@ -101,7 +101,8 @@ impl From<TripNote> for NoteLine {
 
 /// The Markdown file of a page of the trip titled `trip`, if it is one of its notes: a
 /// page at the top, named and headed by its title, or as a file names an untitled day
-/// ([`file_label`], its place among the trip's days in `places`).
+/// ([`file_label`], its place among the trip's days in `places`). `trip` is empty while
+/// the trip's frame is withheld.
 fn note_file(page: &Block, trip: &str, places: &HashMap<String, u32>) -> Option<HeadedFile> {
     if !page.parent_id.is_empty() {
         return None;
@@ -155,8 +156,10 @@ impl App {
         let mut pages = BlockPages::new(space, &container.id, BlockType::Page, frame);
         let places = self.store().trip_day_places(&container.id).await?;
         while let Some(page) = pages.next(self).await? {
+            // The trip's title names an untitled note only while its frame is shown.
+            let trip = pages.frame().shows(container.title.as_str()).unwrap_or("");
             for block in page {
-                let Some(file) = note_file(&block, &container.title, &places) else {
+                let Some(file) = note_file(&block, trip, &places) else {
                     continue;
                 };
                 folder
