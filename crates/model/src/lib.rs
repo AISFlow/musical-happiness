@@ -390,7 +390,7 @@ pub use relation::{
     check_relation_value, closes_relation_cycle, parse_relation_link, relation_link_card,
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
-pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
+pub use search::{SearchHit, SearchKind, SearchTripDay, SnippetPart, UnknownSearchKind};
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,

@@ -25001,12 +25001,28 @@ export interface components {
             snippet: components["schemas"]["SnippetPart"][];
             /** @description Its title as it is now; of an entry, its day (`2026-11-21`). */
             title: string;
+            tripDay?: components["schemas"]["SearchTripDay"] | null;
         };
         /**
          * @description The kind of thing a search finds.
          * @enum {string}
          */
         SearchKind: "card" | "page" | "entry" | "unit" | "trip" | "journal_entry";
+        /**
+         * @description The day of a trip a note found is: what a reader's language names it by when it has no
+         *     title, as the trip's screen names it.
+         */
+        SearchTripDay: {
+            /** @description Its day (`2026-07-10`), if it has one. */
+            date?: string;
+            /**
+             * Format: int32
+             * @description Its place among the trip's days in their order, from 1.
+             */
+            place: number;
+            /** @description The trip's first day, if the trip has one. */
+            tripStart?: string;
+        };
         /** @description What `ping` reports about the server. */
         ServerMetadata: {
             /** @description The build date; empty unless set at build time. */
@@ -26088,6 +26104,12 @@ export interface components {
             noteId: string;
             /**
              * Format: int32
+             * @description The note's place among the trip's days in their order, from 1: what an untitled
+             *     day is named by when the trip has no first day on or before it.
+             */
+            place: number;
+            /**
+             * Format: int32
              * @description The checklist items of the note that are checked.
              */
             tasksDone: number;
@@ -26096,7 +26118,10 @@ export interface components {
              * @description The checklist items of the note.
              */
             tasksTotal: number;
-            /** @description The note's title (`Day 3`, or what its writers renamed it to). */
+            /**
+             * @description The note's title: empty for a day its writers did not name, which the reader's
+             *     language names.
+             */
             title: string;
         };
         /** @description An enrolled course unit scheduled for today or overdue, paired with its workspace. */

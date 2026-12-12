@@ -27,6 +27,7 @@ import { BackendError, problemOf } from '../backend.ts';
 import {
   asksForCards,
   MAX_SEARCH_CHARS,
+  type BlockHit,
   type ContentSearch,
   type SearchAsk,
   type SearchHit,
@@ -37,6 +38,7 @@ import {
 
 import { reads } from './container-access.ts';
 import { checkWorkspace } from './spaces.ts';
+import { notesOf } from './trip-notes.ts';
 import type { StoredBlock, World } from './world.ts';
 
 /** About how many characters of a body a snippet shows, as the server's. */
@@ -59,6 +61,26 @@ const KIND_OF_SCOPE: Readonly<Partial<Record<SearchScope, SearchKind>>> = {
   boards: 'card',
   wikis: 'page',
 };
+
+/**
+ * What a block of a trip is found as: a note (a page at its top) as the trip's, as the
+ * server finds them (`trips/search.rs`); nothing else, nor in the files of a scope of files.
+ */
+function tripKindOf(block: StoredBlock, scope: SearchScope): SearchKind | undefined {
+  return block.type === 'page' && block.parentId === '' && scope !== 'files' ? 'trip' : undefined;
+}
+
+/** The day of its trip the note `noteId` is, if it is one of the trip's days, as the server gives it. */
+function tripDayOf(world: World, tripId: string, noteId: string): Pick<BlockHit, 'tripDay'> {
+  const days = notesOf(world, tripId).filter((note) => note.sectionKind === 'day');
+  const at = days.findIndex((note) => note.id === noteId);
+  if (at < 0) return {};
+  const date = days[at]?.dayDate;
+  const tripStart = world.trips.get(tripId)?.settings.startDate;
+  return {
+    tripDay: { place: at + 1, ...(date ? { date } : {}), ...(tripStart ? { tripStart } : {}) },
+  };
+}
 
 /** The kind `ask` finds, if one: refused where its scope and its kind say otherwise. */
 function kindAsked(ask: SearchAsk): SearchKind | undefined {
@@ -194,7 +216,7 @@ export class MemoryContentSearch implements ContentSearch {
       if (board.workspaceId !== workspaceId || board.isTemplate) continue;
       if (!reads(world, this.#userId, board.id)) continue;
       for (const block of world.blocksOf(board.id)) {
-        const found = this.#kindOf(block);
+        const found = board.kind === 'trip' ? tripKindOf(block, scope) : this.#kindOf(block);
         if (found === undefined || (kind !== undefined && kind !== found)) continue;
         world.bodyFlushed?.(block.id);
         const text = block.body ? plainText(block.body) : '';
@@ -217,6 +239,7 @@ export class MemoryContentSearch implements ContentSearch {
               ? { cardKey: formatCardKey(board.cardIdPrefix, block.number) }
               : {}),
             ...(file === undefined ? {} : { file }),
+            ...(found === 'trip' ? tripDayOf(world, board.id, block.id) : {}),
             snippet: snippetOf(text, words),
           },
           inTitle: words.filter((word) => holds(block.title, word)).length,

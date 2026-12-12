@@ -2,7 +2,8 @@
   The notes of a trip, in their order: the overview, a note a day and the Plan
   B, each with its day, the places it names and the way between them. A list
   down the side of a wide screen, a row of chips above the note on a narrower
-  one. An editor adds a day after the last (the day after it, if it has one).
+  one. A day without a title is named in the reader's language. An editor adds
+  a day after the last (the day after it, if it has one), untitled.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -11,18 +12,20 @@
   import { addDays, parseCalendarDate } from '$lib/logic/dates.ts';
   import type { TripDaySummary, TripNote } from '$lib/state/trip-types.ts';
 
-  import { km, shortDate } from './trip-format.ts';
+  import { km, noteName, shortDate } from './trip-format.ts';
 
   interface Props {
     notes: readonly TripNote[];
     days: readonly TripDaySummary[];
+    /** The trip's first day, which an untitled day is counted from. */
+    startDate: string | null | undefined;
     selected: string | undefined;
     onSelect: (noteId: string) => void;
     /** Adds a note of a day; none where the reader may not. */
-    onAddDay?: ((draft: { title: string; dayDate?: string; after?: string }) => void) | undefined;
+    onAddDay?: ((draft: { dayDate?: string; after?: string }) => void) | undefined;
   }
 
-  let { notes, days, selected, onSelect, onAddDay }: Props = $props();
+  let { notes, days, startDate, selected, onSelect, onAddDay }: Props = $props();
 
   const dayOf = $derived(new Map(days.map((day) => [day.noteId, day])));
   const MARK = { overview: '📋', day: '📅', plan_b: '🅱️' } as const;
@@ -40,13 +43,10 @@
   }
 
   /** The day after the last day note, and the note it goes after. */
-  function nextDay(): { title: string; dayDate?: string; after?: string } {
-    const dayNotes = notes.filter((note) => note.sectionKind === 'day');
-    const last = dayNotes.at(-1);
+  function nextDay(): { dayDate?: string; after?: string } {
+    const last = notes.filter((note) => note.sectionKind === 'day').at(-1);
     const date = last?.dayDate ? parseCalendarDate(last.dayDate) : undefined;
-    const title = `Day ${String(dayNotes.length + 1)}`;
     return {
-      title,
       ...(date ? { dayDate: addDays(date, 1) } : {}),
       ...(last ? { after: last.id } : {}),
     };
@@ -70,7 +70,7 @@
         >
           <span class="note-title">
             <span aria-hidden="true">{MARK[note.sectionKind]}</span>
-            {note.title || m.trip_untitled_note()}
+            {noteName(note, notes, startDate)}
           </span>
           <span class="note-meta">{metaOf(note, day)}</span>
         </button>

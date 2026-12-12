@@ -10,6 +10,7 @@ import type {
   TripDaySummary,
   TripExpenseCategory,
   TripGeoStatus,
+  TripNote,
   TripNotePlace,
   TripSettings,
   TripSettingsUpdate,
@@ -17,6 +18,7 @@ import type {
   TripSnapshot,
   TripTransitMode,
 } from '$lib/state/trip-types.ts';
+import { tripNoteName } from '$lib/state/trip-note-name.ts';
 
 /** The pane a narrow screen shows: the notes, the map, or the money. */
 export type TripTabName = 'notes' | 'map' | 'money';
@@ -75,6 +77,22 @@ export function modeName(mode: TripTransitMode): string {
 /** ①…⑳ for 1…20, the number itself past them. */
 export function circled(number: number): string {
   return number >= 1 && number <= 20 ? String.fromCodePoint(0x2460 + number - 1) : String(number);
+}
+
+/**
+ * What a note is called: its title, or for a day without one which day of the
+ * trip it is, in the reader's language (`Day 3`, `3일차`). That is counted from
+ * the trip's first day when both have a date, else by its place among the days.
+ */
+export function noteName(
+  note: TripNote,
+  notes: readonly TripNote[],
+  startDate: string | null | undefined,
+): string {
+  if (note.sectionKind !== 'day') return tripNoteName(note.title);
+  const days = notes.filter((one) => one.sectionKind === 'day');
+  const place = days.findIndex((one) => one.id === note.id) + 1;
+  return tripNoteName(note.title, { place, date: note.dayDate, tripStart: startDate });
 }
 
 /** `5/1` of `2027-05-01`. */

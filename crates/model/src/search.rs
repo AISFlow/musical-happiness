@@ -229,6 +229,24 @@ pub struct PaperPlace {
     pub dav_node_id: Option<String>,
 }
 
+/// The day of a trip a note found is: what a reader's language names it by when it has no
+/// title, as the trip's screen names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchTripDay {
+    /// Its place among the trip's days in their order, from 1.
+    #[schema(minimum = 1)]
+    pub place: u32,
+    /// Its day (`2026-07-10`), if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub date: Option<String>,
+    /// The trip's first day, if the trip has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub trip_start: Option<String>,
+}
+
 /// A stretch of a snippet: text as it is in the body, never markup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -281,6 +299,9 @@ pub struct SearchHit {
     /// How the library opens a paper; absent for what is no paper.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<PaperPlace>,
+    /// The day of its trip a note of a trip's days is; absent for what is no such note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trip_day: Option<SearchTripDay>,
     /// A piece of its body around what matched, in stretches that follow one
     /// another; empty where the body has changed since it was indexed, or has nothing
     /// to show.

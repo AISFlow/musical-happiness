@@ -542,6 +542,16 @@ async fn the_archive_holds_the_journals_courses_and_trips_the_member_reads() {
     ] {
         assert!(day_file.contains(line), "{line:?} in {day_file}");
     }
+    // The day the trip was made with has no title: no reader's language names it in a
+    // file, so it is named and headed by its trip and its place among the days.
+    let seeded = entry(&trip_files, "notes/Seoul Walk · #1.md");
+    for line in [
+        "title: \"\"\n",
+        "section: \"day\"\n",
+        "\n# Seoul Walk · #1\n",
+    ] {
+        assert!(seeded.contains(line), "{line:?} in {seeded}");
+    }
     assert_eq!(
         trip_files
             .keys()

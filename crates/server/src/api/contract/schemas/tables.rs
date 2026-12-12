@@ -29,7 +29,12 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(sites::SITES)
         .chain(synced_blocks::SYNCED_BLOCKS)
         .chain(SIGNED_UPLOADS)
+        .chain(SEARCH_TRIP_DAY)
 }
+
+/// The day of a trip that a search hit of a trip's day note carries (`SearchHit.tripDay`).
+const SEARCH_TRIP_DAY: &[(&str, Members)] =
+    &[("SearchTripDay", Members::AllBut(&["date", "tripStart"]))];
 
 /// The schemas of the uploads the browser sends to the bucket itself.
 const SIGNED_UPLOADS: &[(&str, Members)] = &[

@@ -92,10 +92,13 @@ impl FormulaValue {
     }
 
     /// How it reads in a text (`concat`, a cell of a table): a number in its shortest
-    /// form to ten decimals, a day as `YYYY-MM-DD`, a moment as `YYYY-MM-DD HH:MM` in
-    /// `zone`, nothing as the empty text.
+    /// form to ten decimals, a day as `YYYY-MM-DD`, a moment as `YYYY-MM-DD HH:MM UTC`,
+    /// nothing as the empty text.
+    ///
+    /// A text is the same for every reader of the board, so a moment in it is written in
+    /// UTC and says so; where a moment is shown as a date, the reader's clock shows it.
     #[must_use]
-    pub fn to_text(&self, zone: &TimeZone) -> String {
+    pub fn to_text(&self) -> String {
         match self {
             Self::Empty | Self::Fault(_) => String::new(),
             Self::Number(number) => format_number(*number),
@@ -105,7 +108,7 @@ impl FormulaValue {
             Self::Date(DatePoint::Instant(millis)) => jiff::Timestamp::from_millisecond(*millis)
                 .map_or_else(
                     |_| String::new(),
-                    |at| zone.to_datetime(at).strftime("%Y-%m-%d %H:%M").to_string(),
+                    |at| at.strftime("%Y-%m-%d %H:%M UTC").to_string(),
                 ),
         }
     }

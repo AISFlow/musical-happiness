@@ -103,6 +103,129 @@ fn a_label_cannot_add_a_calendar_property() {
     assert_eq!(ics.matches("\r\nBEGIN:VEVENT\r\n").count(), 2, "{ics}");
 }
 
+/// A trip titled `title` of two untitled days, a dated one and one without a day, each
+/// with a route, and an untitled overview with a place.
+fn untitled_days(title: &str) -> ExportSource {
+    let mut day = note(
+        "d1",
+        TripSectionKind::Day,
+        Some("2026-07-10"),
+        &["09:00 Rim 36.0617, -112.1079", "Lodge 36.0571, -112.1419"],
+    );
+    day.title.clear();
+    let mut undated = day.clone();
+    undated.id = "d2".to_owned();
+    undated.day_date = None;
+    let mut overview = note(
+        "o1",
+        TripSectionKind::Overview,
+        None,
+        &["Inn 36.1000, -112.2000"],
+    );
+    overview.title.clear();
+    let notes = vec![overview, day, undated];
+    let plan = extract_trip_note_places(&notes);
+    ExportSource {
+        title: title.to_owned(),
+        notes,
+        plan,
+    }
+}
+
+/// What each export names the notes of `source` by: the dated day's event, the
+/// waypoints' descriptions, the undated day's track, and the `GeoJSON`'s note titles.
+fn names_in(source: &ExportSource) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+    let ics = render_ics(source, "20260701T000000Z");
+    let summaries = ics
+        .split("\r\n")
+        .filter_map(|line| line.strip_prefix("SUMMARY:"))
+        .filter(|name| !["Rim", "Lodge"].contains(name))
+        .map(str::to_owned)
+        .collect();
+    let gpx = render_gpx(source);
+    let between = |text: &str, open: &str, close: &str| -> Vec<String> {
+        text.split(open)
+            .skip(1)
+            .filter_map(|rest| rest.split(close).next())
+            .map(str::to_owned)
+            .collect()
+    };
+    let descriptions = between(&gpx, "<desc>", "</desc>");
+    let tracks = between(&gpx, "<trk>\n    <name>", "</name>");
+    let geojson: Value =
+        serde_json::from_str(&render_geojson(source).expect("geojson")).expect("valid JSON");
+    let titles = geojson["features"]
+        .as_array()
+        .expect("features")
+        .iter()
+        .map(|feature| {
+            feature["properties"]["noteTitle"]
+                .as_str()
+                .unwrap_or("?")
+                .to_owned()
+        })
+        .collect();
+    (summaries, descriptions, tracks, titles)
+}
+
+#[test]
+fn a_day_without_a_title_is_named_in_a_file_by_its_trip_and_its_day() {
+    let (summaries, descriptions, tracks, titles) = names_in(&untitled_days("Jeju"));
+    assert_eq!(summaries, ["Jeju · 2026-07-10"]);
+    assert_eq!(
+        descriptions,
+        [
+            "Jeju",
+            "Jeju · 2026-07-10 09:00",
+            "Jeju · 2026-07-10",
+            "Jeju · #2 09:00",
+            "Jeju · #2"
+        ]
+    );
+    assert_eq!(tracks, ["2026-07-10", "Jeju · #2"]);
+    assert_eq!(
+        titles,
+        [
+            "Jeju",
+            "Jeju · 2026-07-10",
+            "Jeju · 2026-07-10",
+            "Jeju · #2",
+            "Jeju · #2",
+            "Jeju · 2026-07-10",
+            "Jeju · #2"
+        ]
+    );
+}
+
+#[test]
+fn a_day_of_an_untitled_trip_is_named_in_a_file_by_its_day_alone() {
+    let (summaries, descriptions, tracks, titles) = names_in(&untitled_days(" "));
+    assert_eq!(summaries, ["2026-07-10"]);
+    assert_eq!(
+        descriptions,
+        [
+            "overview",
+            "2026-07-10 09:00",
+            "2026-07-10",
+            "#2 09:00",
+            "#2"
+        ]
+    );
+    assert_eq!(tracks, ["2026-07-10", "#2"]);
+    assert_eq!(
+        titles,
+        [
+            "overview",
+            "2026-07-10",
+            "2026-07-10",
+            "#2",
+            "#2",
+            "2026-07-10",
+            "#2"
+        ]
+    );
+}
+
 #[test]
 fn an_export_is_named_by_its_trips_title() {
     assert_eq!(

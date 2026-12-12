@@ -7,6 +7,8 @@
 
 import type { ContainerKind } from '../logic/wire.ts';
 
+import type { TripDayOf } from './trip-note-name.ts';
+
 /** What a search finds in a container: a card of a board, a page of a wiki, an entry of a diary or of a journal, a unit of a course, or a trip. */
 export type SearchKind = 'card' | 'page' | 'entry' | 'journal_entry' | 'unit' | 'trip';
 
@@ -40,6 +42,8 @@ export interface BlockHit {
   cardKey?: string;
   /** The name of the file it shows whose name or text matched; none where its own text did. */
   file?: string;
+  /** The day of its trip a note of a trip's days is, which names it when it has no title. */
+  tripDay?: TripDayOf;
   /**
    * A piece of its body around what matched, its stretches one after the
    * other; empty for a body that changed a moment ago, or has nothing to show.

@@ -394,6 +394,7 @@ pub(super) fn found_hit(
         page: None,
         file,
         paper: None,
+        trip_day: None,
         snippet,
     }
 }
