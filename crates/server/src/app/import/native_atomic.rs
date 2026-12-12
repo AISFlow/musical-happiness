@@ -174,7 +174,9 @@ impl App {
         let Ok(write_result) = tokio::time::timeout(IMPORT_STREAM_TIMEOUT, write_future).await
         else {
             streamer_handle.abort();
-            written.give_up().await;
+            written
+                .give_up_with(crate::app::loose_objects::Written::Unsettled)
+                .await;
             return Err(AppError::bad_request(
                 "archive import exceeded maximum transaction time limit",
             ));
@@ -186,8 +188,10 @@ impl App {
                 members
             }
             Err(error) => {
-                written.give_up().await;
-                return Err(map_stream_write_error(error));
+                let error = map_stream_write_error(error);
+                let how = crate::app::loose_objects::Written::of_app_error(&error);
+                written.give_up_with(how).await;
+                return Err(error);
             }
         };
         let stats = streamer_outcome.map_err(|error| {

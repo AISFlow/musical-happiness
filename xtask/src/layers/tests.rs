@@ -1,6 +1,7 @@
 use super::{scan::read_source, walk::walk_crate, *};
 use crate::files::testing::{scratch, write};
 
+mod aliases;
 mod readers;
 mod workspace;
 
@@ -16,8 +17,7 @@ fn sources(files: &[(&str, &str)]) -> Sources {
     sources
 }
 
-/// What the module `module` names against the rule in a workspace made of `files`:
-/// `from>to named`.
+/// What `module` names against the rule in a workspace of `files`: `from>to named`.
 fn broken_in(files: &[(&str, &str)], module: &str) -> Vec<String> {
     sources(files)
         .violations()

@@ -25,8 +25,9 @@ use crate::error::AppError;
 /// How much of an entry is gathered before it is handed to the archive writer.
 const WRITE_CHUNK_BYTES: usize = 1024 * 1024;
 
-/// How long a writer that is discarded waits for the step under way: one that takes
-/// longer ends on its own and closes what it holds, the file being removed meanwhile.
+/// How long the end of a discarded writer is waited for: past it, the run answers, and
+/// the closing goes on by itself, holding the slot until the step ends and the file is
+/// gone.
 const STEP_WAIT: Duration = Duration::from_secs(30);
 
 /// The ZIP writer of an archive.
@@ -301,9 +302,16 @@ impl ArchiveWriter {
     }
 
     /// Ends a writer whose export failed or was given up, and removes its file, and
-    /// waits for that ([`Left::close`]).
+    /// waits for that ([`Left::close`]) for at most [`STEP_WAIT`]. The closing runs on a
+    /// task of its own, so neither that wait nor a dropped request lets the slot go
+    /// before the file is gone.
     pub(crate) async fn discard(mut self) {
-        self.left().close().await;
+        let closing = tokio::spawn(self.left().close());
+        match tokio::time::timeout(STEP_WAIT, closing).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "the closing of a discarded archive failed"),
+            Err(_) => tracing::warn!("a step of a discarded archive outlasted its wait"),
+        }
     }
 
     /// What the writer leaves to close, taken from it.
@@ -396,23 +404,21 @@ struct Left {
 }
 
 impl Left {
-    /// Waits for the step under way, for at most [`STEP_WAIT`], so that nothing writes
-    /// to the file after; then closes the writer, removes the file and waits for that,
-    /// and lets the slot go.
+    /// Waits for the step under way, however long it takes, so that nothing writes to
+    /// the file after; then closes the writer, removes the file and waits for that, a
+    /// removal that fails tried again ([`Doomed::remove_patiently`]), and lets the slot
+    /// go.
     async fn close(mut self) {
         if let Some(step) = self.step.take() {
-            match tokio::time::timeout(STEP_WAIT, step).await {
-                Ok(Ok(Ok(Handed { zip, path, .. }))) => {
+            match step.await {
+                Ok(Ok(Handed { zip, path, .. })) => {
                     self.zip = zip.or(self.zip.take());
                     self.path = path.or(self.path.take());
                 }
-                Ok(Ok(Err(error))) => {
+                Ok(Err(error)) => {
                     tracing::debug!(%error, "a step of a discarded archive failed");
                 }
-                Ok(Err(error)) => tracing::warn!(%error, "a step of a discarded archive failed"),
-                Err(_elapsed) => {
-                    tracing::warn!("a step of a discarded archive outlasted its wait");
-                }
+                Err(error) => tracing::warn!(%error, "a step of a discarded archive failed"),
             }
         }
         if let Some(zip) = self.zip.take() {
@@ -422,7 +428,7 @@ impl Left {
             }
         }
         if let Some(path) = self.path.take() {
-            path.remove().await;
+            path.remove_patiently().await;
         }
         drop(self.slot.take());
     }

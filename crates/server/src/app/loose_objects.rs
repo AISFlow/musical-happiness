@@ -11,11 +11,13 @@
 //! failing do not hold back the others. One at a place no storage takes is taken off
 //! the list with an error logged.
 
-use std::collections::BTreeSet;
-use std::time::Duration;
+mod place;
 
-use fvoci_model::FileRecord;
-use tokio::io::AsyncRead;
+use std::collections::BTreeSet;
+
+pub(crate) use place::{
+    MarkedPlace, WRITE_SETTLE_MILLIS, Written, WrittenPlace, finish_failed_places,
+};
 
 use super::App;
 use super::uploads::UPLOAD_LIFETIME_MILLIS;
@@ -57,156 +59,6 @@ pub struct RemovedObjects {
     pub kept: usize,
 }
 
-/// How far a write that is given up got: whether its object may yet appear.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Written {
-    /// The write is over, and what is there is all there will be: the record failed.
-    Settled,
-    /// The write failed, and the storage may have taken it all the same, its answer
-    /// lost; an object may yet appear.
-    Unsettled,
-}
-
-/// How long the object of a write that failed is left before it is removed: what the
-/// storage took with its answer lost is there by then.
-pub(crate) const WRITE_SETTLE_MILLIS: i64 = 60 * 60 * 1000;
-
-/// The longest a write or a copy of an object may take before it is given up: an upload
-/// session's life, well within [`WRITING_GRACE_MILLIS`], so that no write goes on
-/// after the housekeeping took it for stopped.
-pub(crate) const WRITE_TIMEOUT: Duration =
-    Duration::from_millis(UPLOAD_LIFETIME_MILLIS.unsigned_abs());
-
-/// A storage key marked in `loose_objects` as being written, awaiting bytes or copy.
-#[must_use = "a marked object place must be written or given up"]
-pub(crate) struct MarkedPlace {
-    app: App,
-    path: String,
-}
-
-/// A storage key whose bytes were written under a `loose_objects` mark, awaiting its DB
-/// record or batch transaction commit.
-#[must_use = "a written object place must be recorded in the store or given up"]
-pub(crate) struct WrittenPlace {
-    app: App,
-    path: String,
-    size: u64,
-}
-
-impl MarkedPlace {
-    /// Writes `reader` to the marked storage key within [`WRITE_TIMEOUT`]. On timeout or
-    /// storage failure, dooms the mark as unsettled.
-    pub(crate) async fn write(
-        self,
-        reader: &mut (dyn AsyncRead + Send + Unpin),
-    ) -> Result<WrittenPlace, AppError> {
-        let Self { app, path } = self;
-        match tokio::time::timeout(WRITE_TIMEOUT, app.files().write(&path, reader)).await {
-            Ok(Ok(size)) => Ok(WrittenPlace::unheld(app, path, size)),
-            failed => {
-                app.give_up_writing(&path, Written::Unsettled).await;
-                let error = match failed {
-                    Ok(Err(error)) => error.to_string(),
-                    _ => "it took longer than a write may take".to_owned(),
-                };
-                Err(AppError::internal(format_args!(
-                    "unable to store the file in the files storage: {error}"
-                )))
-            }
-        }
-    }
-
-    /// Writes `reader` within `timeout`, dooming the mark as unsettled on failure or
-    /// timeout and returning `Err(None)` on timeout or `Err(Some(StorageError))` on I/O
-    /// error.
-    pub(crate) async fn write_within(
-        self,
-        reader: &mut (dyn AsyncRead + Send + Unpin),
-        timeout: Duration,
-    ) -> Result<WrittenPlace, Option<StorageError>> {
-        let Self { app, path } = self;
-        match tokio::time::timeout(timeout, app.files().write(&path, reader)).await {
-            Ok(Ok(size)) => Ok(WrittenPlace::unheld(app, path, size)),
-            Ok(Err(error)) => {
-                app.give_up_writing(&path, Written::Unsettled).await;
-                Err(Some(error))
-            }
-            Err(_) => {
-                app.give_up_writing(&path, Written::Unsettled).await;
-                Err(None)
-            }
-        }
-    }
-
-    /// Copies `from`, of `size` bytes, to this marked storage key within
-    /// [`WRITE_TIMEOUT`]. On timeout or storage failure, dooms the mark as unsettled.
-    pub(crate) async fn copy_from(
-        self,
-        from: &str,
-        size: u64,
-    ) -> Result<WrittenPlace, StorageError> {
-        let Self { app, path } = self;
-        let copied = tokio::time::timeout(WRITE_TIMEOUT, app.files().copy_sized(from, &path, size))
-            .await
-            .unwrap_or_else(|_| Err(StorageError::Io(std::io::ErrorKind::TimedOut.into())));
-        match copied {
-            Ok(()) => Ok(WrittenPlace::unheld(app, path, size)),
-            Err(error) => {
-                app.give_up_writing(&path, Written::Unsettled).await;
-                Err(error)
-            }
-        }
-    }
-
-    /// Releases a marked key before any write to storage was started.
-    pub(crate) async fn give_up_unused(self) {
-        self.app.give_up_writing(&self.path, Written::Settled).await;
-    }
-}
-
-impl WrittenPlace {
-    fn unheld(app: App, path: String, size: u64) -> Self {
-        Self { app, path, size }
-    }
-
-    /// Number of bytes written to storage.
-    #[must_use]
-    pub(crate) fn size(&self) -> u64 {
-        self.size
-    }
-
-    /// Storage key where the object was written.
-    #[must_use]
-    pub(crate) fn path(&self) -> &str {
-        &self.path
-    }
-
-    /// Records the file (`Store::record_written_file`), dooming the object if that fails.
-    pub(crate) async fn record(self, record: &FileRecord) -> Result<(), AppError> {
-        match self.app.store().record_written_file(record).await {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(AppError::internal(
-                "the file was given up while it was written",
-            )),
-            Err(error) => {
-                self.app.give_up_writing(&self.path, Written::Settled).await;
-                Err(error.into())
-            }
-        }
-    }
-
-    /// Dooms the written object when validation or a batch transaction rolls back.
-    pub(crate) async fn give_up(self) {
-        self.app.give_up_writing(&self.path, Written::Settled).await;
-    }
-
-    /// Consumes the witness after a multi-file database transaction atomically recorded
-    /// the file and cleared its `writing` mark (`loose_objects::record_written`).
-    pub(crate) fn settled_in_transaction(self) {
-        drop(self);
-    }
-}
-
 /// What became of one doomed object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Removal {
@@ -216,10 +68,11 @@ enum Removal {
 }
 
 impl App {
-    /// Dooms the objects whose writing stopped long ago, then removes the doomed
-    /// objects that are due at `now`, up to 5,000 a run, and counts what is listed
-    /// into the metrics. What cannot be removed is noted with the kind of its error and
-    /// tried again later.
+    /// Judges the staged blobs of this process's imports whose commit is not known
+    /// (`app::import::staged_blobs::UnsettledStaged`). Then
+    /// dooms the objects whose writing stopped long ago, removes the doomed objects that
+    /// are due at `now`, up to 5,000 a run, and counts what is listed into the metrics.
+    /// What cannot be removed is noted with the kind of its error and tried again later.
     ///
     /// # Errors
     ///
@@ -227,6 +80,9 @@ impl App {
     /// once it lost it during the run), and the store's error if the list cannot be
     /// read, or counted for the metrics.
     pub async fn remove_doomed_objects(&self, now: i64) -> Result<RemovedObjects, AppError> {
+        // This process's own: judged whether or not it holds the lock.
+        let unsettled = self.upload_concurrency().unsettled_staged();
+        unsettled.judge(self, now).await;
         self.require_server_lock()?;
         // While rows name places otherwise than the one way, every place counts as held
         // (`Store::held_objects`): the doomed objects wait, listed, for those rows to be
@@ -468,36 +324,4 @@ fn retry_delay(attempts: i64) -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_kind_of_error_is_one_the_metrics_name() {
-        let errors = [
-            StorageError::NotFound(String::new()),
-            StorageError::InvalidPath(String::new()),
-            StorageError::Config(String::new()),
-            StorageError::Io(std::io::Error::other("io")),
-            StorageError::ObjectStore(object_store::Error::NotImplemented {
-                operation: String::new(),
-                implementer: String::new(),
-            }),
-        ];
-        for error in &errors {
-            assert!(
-                crate::metrics::REMOVAL_ERRORS.contains(&error_kind(error)),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_removal_is_tried_again_later_each_time_up_to_a_day() {
-        assert_eq!(retry_delay(1), RETRY_BASE_MILLIS, "after the first failure");
-        assert_eq!(retry_delay(2), 2 * RETRY_BASE_MILLIS, "then twice as long");
-        assert_eq!(retry_delay(3), 4 * RETRY_BASE_MILLIS, "and so on");
-        assert_eq!(retry_delay(6), RETRY_CAP_MILLIS, "up to a day");
-        assert_eq!(retry_delay(i64::MAX), RETRY_CAP_MILLIS, "however many");
-        assert_eq!(retry_delay(0), RETRY_BASE_MILLIS, "never sooner");
-    }
-}
+mod tests;

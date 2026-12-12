@@ -43,7 +43,7 @@ fn sheet_xml(rows: &[&[Option<&str>]]) -> String {
 
 /// A workbook as a person fills in the template: a day of one place, a traveler and an
 /// expense.
-fn build_synthetic_xlsx() -> Vec<u8> {
+pub(crate) fn build_synthetic_xlsx() -> Vec<u8> {
     let workbook = r#"<workbook xmlns:r="r"><sheets>
 <sheet name="00_안내" sheetId="1" r:id="rId1"/><sheet name="1_일정_노트" sheetId="2" r:id="rId2"/>
 <sheet name="2_경비_정산" sheetId="3" r:id="rId3"/></sheets></workbook>"#;

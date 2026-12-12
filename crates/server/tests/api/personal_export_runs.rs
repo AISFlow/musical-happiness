@@ -45,7 +45,7 @@ fn answered(client: &Client) -> JoinHandle<ApiResponse> {
 }
 
 /// The temporary files of the exports of `app` being written.
-fn exports_being_written(app: &App) -> Vec<String> {
+pub(crate) fn exports_being_written(app: &App) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(app.config().tmp_dir().join("exports")) else {
         return Vec::new();
     };
@@ -61,7 +61,7 @@ fn exports_being_written(app: &App) -> Vec<String> {
 
 /// Checks that the export of the member `user_id` and those of the server are free: a
 /// run that ended holds neither.
-fn check_slots_free(ts: &TestServer, user_id: &str, other_id: &str) {
+pub(crate) fn check_slots_free(ts: &TestServer, user_id: &str, other_id: &str) {
     let mine = ts
         .app
         .start_export(user_id)
@@ -637,7 +637,7 @@ async fn stored_session(ts: &TestServer, client: &Client) -> fvoci_model::Sessio
 
 /// Waits until no export of `app` has a file being written: what removes a file runs
 /// off the runtime's workers.
-async fn no_exports_left(app: &App) {
+pub(crate) async fn no_exports_left(app: &App) {
     for _ in 0..1000 {
         if exports_being_written(app).is_empty() {
             return;
@@ -652,7 +652,7 @@ async fn no_exports_left(app: &App) {
 
 /// Waits until the slots of a dropped run are free: its writer lets them go once its
 /// file is gone, on a task of its own.
-async fn slots_come_back(ts: &TestServer, user_id: &str, other_id: &str) {
+pub(crate) async fn slots_come_back(ts: &TestServer, user_id: &str, other_id: &str) {
     for _ in 0..500 {
         if ts.app.start_export(user_id).is_ok() {
             break;
@@ -673,7 +673,7 @@ async fn a_run_dropped_while_its_archive_is_made_leaves_no_file() {
     let other = ts.client2.me().await.id;
     let session = stored_session(&ts, &first).await;
 
-    let (reached, go) = ts.app.pause_personal_archive(ArchiveStep::Create);
+    let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Create);
     let app = ts.app.clone();
     let run =
         tokio::spawn(async move { app.export_my_personal_data(&session, None).await.map(drop) });
@@ -702,7 +702,7 @@ async fn a_run_dropped_during_a_blocked_write_holds_its_file_and_slots_until_it_
     let other = ts.client2.me().await.id;
     let session = stored_session(&ts, &first).await;
 
-    let (reached, go) = ts.app.pause_personal_archive(ArchiveStep::Write);
+    let (reached, go) = ts.app.pause_export_archive(ArchiveStep::Write);
     let app = ts.app.clone();
     let run =
         tokio::spawn(async move { app.export_my_personal_data(&session, None).await.map(drop) });
@@ -739,7 +739,7 @@ async fn a_run_given_up_during_a_blocked_write_answers_once_the_write_ended() {
     let other = ts.client2.me().await.id;
 
     ts.app.set_personal_export_run_time(Duration::from_secs(3));
-    let (mut reached, go) = ts.app.pause_personal_archive(ArchiveStep::Write);
+    let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Write);
     let mut download = answered(&first);
     tokio::select! {
         here = &mut reached => here.expect("the first write is reached"),
@@ -785,7 +785,7 @@ async fn a_run_past_its_time_while_its_archive_is_opened_again_is_given_up() {
     let other = ts.client2.me().await.id;
 
     ts.app.set_personal_export_run_time(Duration::from_secs(3));
-    let (mut reached, go) = ts.app.pause_personal_archive(ArchiveStep::Open);
+    let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
     let mut download = answered(&first);
     tokio::select! {
         here = &mut reached => here.expect("the opening is reached"),
@@ -822,7 +822,7 @@ async fn a_run_whose_archive_cannot_be_opened_again_removes_it_before_it_answers
     let me = first.me().await.id;
     let other = ts.client2.me().await.id;
 
-    let (mut reached, go) = ts.app.pause_personal_archive(ArchiveStep::Open);
+    let (mut reached, go) = ts.app.pause_export_archive(ArchiveStep::Open);
     let mut download = answered(&first);
     tokio::select! {
         here = &mut reached => here.expect("the opening is reached"),

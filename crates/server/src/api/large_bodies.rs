@@ -46,6 +46,8 @@ use super::limits::UNAUTHENTICATED_BODY_LIMIT;
 use crate::config::large_bodies::LargeBodySettings;
 use crate::error::AppError;
 
+pub(crate) mod slot_pace;
+
 /// The longest a body may send nothing, below the line or past it.
 pub(crate) const LARGE_BODY_IDLE: Duration = Duration::from_secs(5);
 

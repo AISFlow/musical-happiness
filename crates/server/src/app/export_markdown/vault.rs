@@ -17,9 +17,9 @@ use fvoci_model::{Block, Container, ContainerKind, PAGE_ICON_FIELD};
 use super::layout::{Placed, layout};
 use super::names::{name_of, yaml_text};
 use super::{file_places, kind_name};
-use crate::app::App;
 use crate::app::body_markdown::{Exported, MarkdownReader};
 use crate::app::export::{ExportedArchive, utc};
+use crate::app::{App, Slot};
 use crate::error::AppError;
 use crate::metrics::ContainerWork;
 
@@ -28,7 +28,8 @@ pub(crate) const VAULT_FILES_FOLDER: &str = "attachments";
 
 impl App {
     /// Builds the export of the wiki `container` as a vault of notes, as `reader` reads
-    /// it, in a temporary file, and returns it open, as [`App::export_markdown`] does.
+    /// it, in a temporary file, and returns it open with the export's `slot`, as
+    /// [`App::export_markdown`] does.
     ///
     /// # Errors
     ///
@@ -38,7 +39,8 @@ impl App {
         &self,
         reader: MarkdownReader<'_>,
         container: &Container,
-    ) -> Result<ExportedArchive, AppError> {
+        slot: Option<Slot>,
+    ) -> Result<(ExportedArchive, Option<Slot>), AppError> {
         if container.kind != ContainerKind::Wiki {
             return Err(AppError::bad_request("only a wiki is exported as a vault"));
         }
@@ -60,7 +62,7 @@ impl App {
         places.wiki_links = true;
         let places = Arc::new(places);
 
-        let mut writer = self.new_archive("zip").await?;
+        let mut writer = self.new_archive("zip", slot).await?;
         for one in &entries {
             let exported = Exported {
                 from: one.folder.clone(),
@@ -91,7 +93,7 @@ impl App {
             ContainerWork::Export,
             super::super::container_copies::counted_as(container.kind),
         );
-        Ok(archive)
+        Ok((archive, writer.take_slot()))
     }
 }
 
