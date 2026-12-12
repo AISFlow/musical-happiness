@@ -11,9 +11,11 @@ import { createBoard, createCard, type Block } from '$lib/logic/wire.ts';
 import { BackendError, type SearchAsk, type SearchHit } from '$lib/state/backend.ts';
 import { MemoryBackend, memberOf } from '$lib/state/memory/backend.ts';
 import { markedParts, SNIPPET_CHARS, snippetOf } from '$lib/state/memory/content-search.ts';
+import { notesOf } from '$lib/state/memory/trip-notes.ts';
 import { World } from '$lib/state/memory/world.ts';
+import { createTrip } from '$lib/state/trip.svelte.ts';
 
-import { serverBackend, text } from './support.ts';
+import { serverBackend, setup, text } from './support.ts';
 
 const NOW = Date.UTC(2026, 10, 15, 3);
 
@@ -399,6 +401,24 @@ describe('the search on the server', () => {
     expect(await backend.search.enabled()).toBe(true);
     expect(await backend.search.enabled()).toBe(true);
     expect(asked.filter((url) => url.endsWith('/client-config'))).toHaveLength(1);
+  });
+});
+
+describe('the notes of a trip in memory', () => {
+  it("are found as the trip's, a day with its place, its day and the trip's first day", async () => {
+    const { backend, world } = setup();
+    const space = world.workspace.id;
+    const draft = { startDate: '2026-07-10', endDate: '2026-07-12' };
+    const trip = await createTrip(backend, space, { title: 'Jeju', visibility: 'open', ...draft });
+    const days = notesOf(world, trip.id).filter((note) => note.sectionKind === 'day');
+    const second = world.blocks.get(days[1]?.id ?? '');
+    if (!second) throw new Error('the trip has no second day');
+    second.body = text('Hallasan at sunrise');
+    const hits = await backend.search.find(space, { query: 'hallasan' });
+    expect(
+      hits.map((one) => [one.id, one.kind, one.title, 'tripDay' in one && one.tripDay]),
+    ).toEqual([[second.id, 'trip', '', { place: 2, date: '2026-07-11', tripStart: '2026-07-10' }]]);
+    expect(await backend.search.find(space, { query: 'hallasan', kind: 'page' })).toEqual([]);
   });
 });
 

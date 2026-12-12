@@ -4,7 +4,6 @@
  * carries whether it is the reader's (`TripSnapshot`) or read by its link.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { daysBetween, parseCalendarDate } from '$lib/logic/dates.ts';
 import { rebasedRates } from '$lib/logic/trip-settle.ts';
 import type {
   SharedTripSnapshot,
@@ -19,6 +18,7 @@ import type {
   TripSnapshot,
   TripTransitMode,
 } from '$lib/state/trip-types.ts';
+import { tripNoteName } from '$lib/state/trip-note-name.ts';
 
 /** The pane a narrow screen shows: the notes, the map, or the money. */
 export type TripTabName = 'notes' | 'map' | 'money';
@@ -89,16 +89,10 @@ export function noteName(
   notes: readonly TripNote[],
   startDate: string | null | undefined,
 ): string {
-  if (note.title) return note.title;
-  if (note.sectionKind !== 'day') return m.trip_untitled_note();
-  const start = startDate ? parseCalendarDate(startDate) : undefined;
-  const date = note.dayDate ? parseCalendarDate(note.dayDate) : undefined;
-  const fromStart = start && date ? daysBetween(start, date) + 1 : 0;
-  if (fromStart >= 1) return m.trip_day_name({ day: fromStart });
-  const place = notes
-    .filter((one) => one.sectionKind === 'day')
-    .findIndex((one) => one.id === note.id);
-  return place >= 0 ? m.trip_day_name({ day: place + 1 }) : m.trip_untitled_note();
+  if (note.sectionKind !== 'day') return tripNoteName(note.title);
+  const days = notes.filter((one) => one.sectionKind === 'day');
+  const place = days.findIndex((one) => one.id === note.id) + 1;
+  return tripNoteName(note.title, { place, date: note.dayDate, tripStart: startDate });
 }
 
 /** `5/1` of `2027-05-01`. */
