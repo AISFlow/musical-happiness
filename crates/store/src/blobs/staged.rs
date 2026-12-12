@@ -31,29 +31,21 @@ pub(crate) struct Taken {
 }
 
 /// Lists the reference to `blob` the transaction of `scope` counted for the file
-/// `file_id`, to be given back from `release_after` if no file takes it by then.
+/// `file_id`, to be given back from `release_after` if no file takes it by then. The
+/// transaction holds its organization's row first ([`super::hold_organization_in_tx`]):
+/// an erasure that reads the listings comes before it or finds this one.
 pub(crate) async fn list_in_tx(
     scope: &mut Scope<'_>,
     blob: &BlobRef,
     file_id: &str,
     release_after: i64,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql("INSERT INTO staged_blob_refs (file_id, blob_id, release_after");
-    sql.push(if scope.has_org() {
-        ") VALUES ("
-    } else {
-        ", org_id) VALUES ("
-    })
-    .bind(Id(file_id))
-    .push_bind(", ", Id(&blob.blob_id))
-    .push_bind(", ", Time(release_after));
-    if !scope.has_org() {
-        // A handle of every organization names the blob's: the one row of its id.
-        sql.push(", (SELECT org_id FROM blobs WHERE blob_id = ")
-            .bind(Id(&blob.blob_id))
-            .push(")");
-    }
-    sql.push(")");
+    let mut sql =
+        scope.sql("INSERT INTO staged_blob_refs (file_id, blob_id, release_after) VALUES (");
+    sql.bind(Id(file_id))
+        .push_bind(", ", Id(&blob.blob_id))
+        .push_bind(", ", Time(release_after))
+        .push(")");
     scope.execute(sql).await?;
     Ok(())
 }

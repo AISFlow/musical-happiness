@@ -3,13 +3,14 @@
 //! is refused without it; what is still listed is given back once, by the import or past
 //! its time by the housekeeping, with its bytes, whatever process lists or releases it.
 //! The housekeeping waits for no row another transaction holds, and an organization's
-//! erasure takes its listings before its blobs, as the releases do.
+//! erasure takes its listings before its blobs, as the releases do. A blob's commit holds
+//! the organization's row against its erasure, which lets the other writes under way end.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fvoci_model::{
-    BlobKey, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks, FileRecord,
-    OrgRole, Sha256Digest, new_id,
+    BlobKey, Block, BlockPatch, BlockType, Container, ContainerKind, ContainerVisibility,
+    ContainersAndBlocks, FileRecord, OrgRole, Sha256Digest, new_id,
 };
 use fvoci_store::{
     BlobAttach, Creator, NewContainers, OrgErasureOutcome, SettleReservation, Store, StoreError,
@@ -40,6 +41,18 @@ async fn stage(
     (size, seed): (i64, u8),
     release_after: i64,
 ) -> String {
+    try_stage(store, file_id, (size, seed), release_after)
+        .await
+        .expect("the staged blob is committed")
+}
+
+/// As [`stage`], with the commit's error.
+async fn try_stage(
+    store: &Store,
+    file_id: &str,
+    (size, seed): (i64, u8),
+    release_after: i64,
+) -> Result<String, StoreError> {
     let blob_id = new_id();
     let path = BlobKey::for_id(&blob_id);
     let expires = now_millis() + 60_000;
@@ -63,9 +76,8 @@ async fn stage(
                 release_after,
             }),
         )
-        .await
-        .expect("the staged blob is committed");
-    outcome.blob_ref().blob_id.clone()
+        .await?;
+    Ok(outcome.blob_ref().blob_id.clone())
 }
 
 /// The files whose references are listed, of every organization.
@@ -398,6 +410,182 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
         assert_eq!(listed(&test).await, Vec::<String>::new());
         test.teardown().await;
     }
+}
+
+/// Begins a transaction on `conn` that holds the row `statement` reads of `key`.
+async fn hold(conn: &mut PgConnection, statement: &str, key: &str) {
+    sqlx::query("BEGIN")
+        .execute(&mut *conn)
+        .await
+        .expect("begin");
+    sqlx::query(sqlx::AssertSqlSafe(statement.to_owned()))
+        .bind(key)
+        .execute(&mut *conn)
+        .await
+        .expect("the row is held");
+}
+
+async fn let_go(conn: &mut PgConnection) {
+    sqlx::query("ROLLBACK")
+        .execute(conn)
+        .await
+        .expect("rollback");
+}
+
+/// Waits until another connection waits for what `gate`'s transaction holds.
+async fn wait_behind(gate: &mut PgConnection) {
+    let statement = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+         AND pg_backend_pid() = ANY (pg_blocking_pids(pid))";
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let behind: i64 = sqlx::query_scalar(statement)
+                .fetch_one(&mut *gate)
+                .await
+                .expect("the waiting connections are read");
+            if behind > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a connection waits for the gate");
+}
+
+/// An import's blob committed into an organization under erasure: the commit holds the
+/// organization's row before any other, so it waits for the erasure and is refused once
+/// the organization is gone, listing nothing, and the import's release finds nothing to
+/// take. The erasure is held at a blob that sorts before the import's, once it has read
+/// the listings, and then at the organization's storage, once it holds the import's
+/// blob: so that the release comes while it does.
+#[tokio::test]
+async fn an_import_committing_into_an_organization_under_erasure_waits_and_lists_nothing() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "erased-admin").await;
+    let (org_id, workspace_id) = common::organization(&test.scoped(Tenant::Unset), "Erased").await;
+    let org = test.for_org(&org_id).expect("org");
+    org.add_organization_member(&admin, OrgRole::Admin)
+        .await
+        .expect("join org");
+    let now = now_millis();
+    let mut blobs = Vec::new();
+    for seed in [8, 9] {
+        let file_id = new_id();
+        let blob_id = stage(&org, &file_id, (250, seed), now + 1_000).await;
+        record_imported(&org, &workspace_id, &admin, (&file_id, &blob_id, 250))
+            .await
+            .expect("the live file is recorded");
+        blobs.push((blob_id, seed));
+    }
+    blobs.sort();
+    let (first_blob, later_seed) = (blobs[0].0.clone(), blobs[1].1);
+
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let mut storage = common::connect_past_the_store(&test.database_connection()).await;
+    let blob = "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE";
+    hold(&mut gate, blob, &first_blob).await;
+    let for_erasure = org.clone();
+    let erasure = tokio::spawn(async move {
+        for_erasure
+            .delete_organization_immediately(&admin, now)
+            .await
+    });
+    wait_for(&mut gate, 1, &erasure).await;
+    let file_id = new_id();
+    let (for_import, file) = (org.clone(), file_id.clone());
+    let import =
+        tokio::spawn(
+            async move { try_stage(&for_import, &file, (250, later_seed), now + 1_000).await },
+        );
+    wait_for(&mut gate, 2, &import).await;
+    let org_storage = "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE";
+    hold(&mut storage, org_storage, &org_id).await;
+    let_go(&mut gate).await;
+    wait_behind(&mut storage).await;
+    let before = waiting(&mut storage).await;
+    let for_release = org.clone();
+    let release = tokio::spawn(async move { for_release.release_staged_blobs(&[file_id]).await });
+    wait_for(&mut storage, before + 1, &release).await;
+    let_go(&mut storage).await;
+
+    let erased = erasure.await.expect("the erasure ends");
+    assert!(
+        matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
+        "{erased:?}"
+    );
+    let released = release.await.expect("the release ends");
+    assert_eq!(released.expect("the release"), Vec::<String>::new());
+    let imported = import.await.expect("the import ends");
+    assert!(
+        matches!(imported, Err(StoreError::NotFound(_))),
+        "{imported:?}"
+    );
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    test.teardown().await;
+}
+
+/// A card of an organization changed while the organization is erased: the change,
+/// which refers to the organization as it records the card's line (`FOR KEY SHARE`),
+/// ends, and so does the erasure, which waits for the board the change holds. The
+/// erasure holds the organization's row against blobs' commits alone (`FOR NO KEY
+/// UPDATE`): held against every reference, it would be a deadlock's victim here. The
+/// card is held meanwhile, so that the change holds its board when the erasure comes.
+#[tokio::test]
+async fn an_erasure_lets_a_change_of_a_card_under_way_end() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "erased-admin").await;
+    let (org_id, workspace_id) = common::organization(&test.scoped(Tenant::Unset), "Erased").await;
+    let org = test.for_org(&org_id).expect("org");
+    org.add_organization_member(&admin, OrgRole::Admin)
+        .await
+        .expect("join org");
+    let mut board = Container {
+        id: new_id(),
+        workspace_id,
+        visibility: ContainerVisibility::Open,
+        title: "board".to_owned(),
+        ..Container::default()
+    };
+    org.insert_container(&mut board, &admin)
+        .await
+        .expect("the board is stored");
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "card".to_owned(),
+        ..Block::default()
+    };
+    org.insert_block(&mut card, &admin)
+        .await
+        .expect("the card is stored");
+
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let block = "SELECT 1 FROM blocks WHERE id = $1::uuid FOR UPDATE";
+    hold(&mut gate, block, &card.id).await;
+    let (for_change, card_id, changer) = (org.clone(), card.id.clone(), admin.clone());
+    let change = tokio::spawn(async move {
+        let patch = BlockPatch {
+            title: Some("changed".to_owned()),
+            ..BlockPatch::default()
+        };
+        for_change.patch_block(&card_id, &patch, &changer).await
+    });
+    wait_for(&mut gate, 1, &change).await;
+    let now = now_millis();
+    let erasure =
+        tokio::spawn(async move { org.delete_organization_immediately(&admin, now).await });
+    wait_for(&mut gate, 2, &erasure).await;
+    let_go(&mut gate).await;
+
+    let patched = change.await.expect("the change ends");
+    assert!(patched.is_ok(), "{patched:?}");
+    let erased = erasure.await.expect("the erasure ends");
+    assert!(
+        matches!(erased, Ok(OrgErasureOutcome::Erased(_))),
+        "{erased:?}"
+    );
+    test.teardown().await;
 }
 
 /// Sweeps the lapsed listings of the organization `org_id` at `now`, and fails if the

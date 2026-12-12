@@ -66,6 +66,26 @@ pub(crate) async fn settle_written_blob_in_tx(
     }
 }
 
+/// Holds the row of the handle's organization against its erasure (`FOR SHARE`), first
+/// in a transaction that commits a blob into it, and with it any listing of an import's
+/// reference: an erasure under way (`FOR NO KEY UPDATE`) is waited for, and the commit
+/// then refused ([`StoreError::NotFound`]), the organization gone; one that comes after
+/// the commit waits for it, and finds what it made. Not `FOR KEY SHARE`, which each row
+/// that refers to the organization takes, and which an erasure lets pass.
+pub(crate) async fn hold_organization_in_tx(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let org_key = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    let mut sql = scope.sql("SELECT id FROM organizations WHERE id = ");
+    sql.bind(scope.org()?).push_lock(scope.row_lock(
+        LockRank::Organization,
+        &org_key,
+        RowLock::Share,
+    ));
+    match scope.fetch_optional(sql).await? {
+        Some(_) => Ok(()),
+        None => Err(StoreError::not_found("organization")),
+    }
+}
+
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobCommitOutcome {
@@ -373,6 +393,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
+            hold_organization_in_tx(scope).await?;
             let held = attach::hold(scope, attach, sha256).await?;
             let Some(blob) = find_and_inc_in_tx(scope, sha256, held.prelocked_blob()).await? else {
                 return Ok(None);
@@ -401,6 +422,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
+            hold_organization_in_tx(scope).await?;
             let held = attach::hold(scope, attach, sha256).await?;
             let path = BlobKey::for_id(new_blob_id);
             let mut clear_mark = scope.sql("DELETE FROM loose_objects WHERE path = ");

@@ -322,6 +322,7 @@ impl Store {
         attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobRef, StoreError> {
         self.transaction(async |scope| {
+            blobs::hold_organization_in_tx(scope).await?;
             let held =
                 blobs::attach::hold(scope, attach, fvoci_model::dav::empty_blob_sha256()).await?;
             let blob = blobs::acquire_empty_blob_in_tx(scope, held.prelocked_blob()).await?;
@@ -359,6 +360,7 @@ impl Store {
         params: CommitDavShortHit<'_>,
     ) -> Result<Option<PutDavOutcome>, StoreError> {
         self.transaction(async |scope| {
+            blobs::hold_organization_in_tx(scope).await?;
             if let Some(complete) = params.complete_upload {
                 uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
             }
@@ -401,6 +403,7 @@ impl Store {
         params: CommitDavUploaded<'_>,
     ) -> Result<PutDavOutcome, StoreError> {
         self.transaction(async |scope| {
+            blobs::hold_organization_in_tx(scope).await?;
             if let Some(complete) = params.complete_upload {
                 uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
             }
