@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{
-    AccountToday, Body, Container, ContainerKind, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
-    TripSectionKind, TripSnapshot, UserWorkspace, WorkspaceEntry, WorkspaceToday,
+    AccountToday, Body, Container, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
+    TripSectionKind, TripSettlementSummary, TripSnapshot, UserWorkspace, WorkspaceToday,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -80,22 +80,22 @@ fn sorted_ids(trips: &[Container]) -> Vec<&str> {
     ids
 }
 
-/// A guest lists the trips it was added to, open or private, and no other open trip of the
-/// workspace: none crosses the wire to it, as no other open board, wiki or course does.
 /// The trips `client` lists in the test workspace, as its entry has them, and the
 /// entry's answer whole.
 async fn trips_listed(client: &Client) -> (Vec<Container>, String) {
     let answer = client.get(&format!("{TEST_WS}/entry")).await;
     let body = answer.text();
-    let entry: WorkspaceEntry = answer.ok_json();
+    let entry: fvoci_model::WorkspaceEntry = answer.ok_json();
     let trips = entry
         .containers
         .into_iter()
-        .filter(|container| container.kind == ContainerKind::Trip)
+        .filter(|container| container.kind == fvoci_model::ContainerKind::Trip)
         .collect();
     (trips, body)
 }
 
+/// A guest lists the trips it was added to, open or private, and no other open trip of the
+/// workspace: none crosses the wire to it, as no other open board, wiki or course does.
 /// Whoever works in the workspace lists the open trips it has not joined.
 #[tokio::test]
 async fn a_guest_lists_only_the_trips_it_was_added_to() {
@@ -348,7 +348,7 @@ async fn trip_settlement_budget_duplicate_and_trash_restore() {
             .check_created();
     }
     let settled: TripSnapshot = ts.client.get(&base).await.ok_json();
-    let settlement = settled.settlement;
+    let settlement: TripSettlementSummary = settled.settlement;
     assert_eq!(settlement.total_home_minor, 180_000, "140k + 10k + 30k");
     let owed: i64 = settlement
         .traveler_balances
