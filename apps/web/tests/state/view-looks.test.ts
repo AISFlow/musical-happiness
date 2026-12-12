@@ -8,10 +8,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as ViewLooks from '$lib/state/view-looks.ts';
+
 import { forgetUnscoped } from '../../src/app/last-workspace.ts';
 
 /** The module as a page that was just loaded has it. */
-async function freshPage(): Promise<typeof import('$lib/state/view-looks.ts')> {
+async function freshPage(): Promise<typeof ViewLooks> {
   vi.resetModules();
   return import('$lib/state/view-looks.ts');
 }
