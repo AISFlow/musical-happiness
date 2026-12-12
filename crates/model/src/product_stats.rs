@@ -57,6 +57,19 @@ impl UtcDay {
         (1..=9999).contains(&date.year()).then_some(Self(date))
     }
 
+    /// Returns the epoch milliseconds of this day's midnight, UTC: the day of any year
+    /// it holds, [`PeriodYm`]'s or not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseUtcDayError`] if that instant is outside `jiff::Timestamp`'s range.
+    pub fn midnight_millis(self) -> Result<i64, ParseUtcDayError> {
+        Ok(jiff::tz::Offset::UTC
+            .to_timestamp(self.0.at(0, 0, 0, 0))
+            .map_err(|_| ParseUtcDayError(self.to_string()))?
+            .as_millisecond())
+    }
+
     /// Returns this UTC day's [`PeriodYm`] and half-open `[start_ms, end_ms)`
     /// epoch-millisecond window.
     ///
@@ -64,10 +77,7 @@ impl UtcDay {
     ///
     /// Returns [`ParseUtcDayError`] if the day falls outside [`PeriodYm`]'s supported years.
     pub fn window(self) -> Result<(PeriodYm, i64, i64), ParseUtcDayError> {
-        let start_ms = jiff::tz::Offset::UTC
-            .to_timestamp(self.0.at(0, 0, 0, 0))
-            .map_err(|_| ParseUtcDayError(self.to_string()))?
-            .as_millisecond();
+        let start_ms = self.midnight_millis()?;
         let period =
             PeriodYm::of_millis(start_ms).map_err(|_| ParseUtcDayError(self.to_string()))?;
         Ok((period, start_ms, start_ms.saturating_add(MILLIS_PER_DAY)))

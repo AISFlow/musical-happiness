@@ -113,8 +113,8 @@ impl Type<Postgres> for PgDate {
 
 impl Encode<'_, Postgres> for PgDate {
     fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
-        let (_, start_ms, _) = self.0.window()?;
-        let days = (start_ms - POSTGRES_EPOCH_MILLIS).div_euclid(MILLIS_A_DAY);
+        // Its midnight, not its month's window: a `date` of any year a day holds binds.
+        let days = (self.0.midnight_millis()? - POSTGRES_EPOCH_MILLIS).div_euclid(MILLIS_A_DAY);
         let days = i32::try_from(days)?;
         <i32 as Encode<'_, Postgres>>::encode_by_ref(&days, buf)
     }
