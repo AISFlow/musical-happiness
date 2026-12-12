@@ -181,8 +181,11 @@
     if ((event.ctrlKey || event.metaKey) && !primary) return;
     if (isMoveKey(event.key)) {
       event.preventDefault();
-      // dropped: a row gone before it was drawn leaves the focus where it is.
-      void move(cell, event.key, primary).catch(() => undefined);
+      // A row gone before it is drawn leaves the focus where it is (`move` answers);
+      // anything else that fails is told as a problem of the workspace, as a failed read is.
+      move(cell, event.key, primary).catch((error: unknown) => {
+        board.workspace.report('load', error);
+      });
     } else if (primary) {
       return;
     } else if (isLetterKey(event, 'x') && table.canEdit) {
