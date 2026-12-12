@@ -4,7 +4,7 @@
 //! where its objects are marked, with the `COMMIT` itself lost (the rows are not): the
 //! sweep keeps what a row holds and removes the rest, both only after the settle window.
 
-use fvoci_model::{Block, BlockType, ContainerVisibility, JsonMap, new_id};
+use fvoci_model::{BlobKey, Block, BlockType, ContainerVisibility, JsonMap, new_id};
 use fvoci_server::app::{ImportFormat, NoteGrouping, NoteImport, WRITING_GRACE_MILLIS};
 use fvoci_server::auth::now_millis;
 use fvoci_store::testing::CONN_STRING_ENV;
@@ -335,6 +335,10 @@ async fn an_imports_staged_blobs_are_given_back_by_their_listings_after_a_restar
             "kept within their time"
         );
         assert_eq!(staged_listings(&ts).await, listed, "{lost:?}");
+        for blob_id in &staged {
+            let path = BlobKey::for_id(blob_id);
+            assert!(exists(&ts, &path).await, "{path} is kept within its time");
+        }
         remove_doomed(&ts, now_millis() + PAST_THE_GRACE).await;
         assert_eq!(
             blobs_no_row_holds(&ts).await,
@@ -342,6 +346,13 @@ async fn an_imports_staged_blobs_are_given_back_by_their_listings_after_a_restar
             "{lost:?}"
         );
         assert_eq!(staged_listings(&ts).await, Vec::<String>::new());
+        for blob_id in &staged {
+            let path = BlobKey::for_id(blob_id);
+            assert!(
+                !exists(&ts, &path).await,
+                "{path} is given back and still stored"
+            );
+        }
         every_record_has_its_object(&ts).await;
         std::fs::remove_dir_all(&dir).expect("the directory goes");
         ts.teardown().await;

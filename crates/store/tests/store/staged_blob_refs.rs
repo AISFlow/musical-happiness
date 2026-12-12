@@ -25,8 +25,8 @@ fn now_millis() -> i64 {
 }
 
 /// Commits a blob of `size` bytes as an import stages it, its reference listed for the
-/// file `file_id` until `release_after`, and returns the blob's identifier. Its content
-/// is told apart by `seed`.
+/// file `file_id` until `release_after`, and returns the identifier of the blob it
+/// references: an earlier blob of the same content, `seed`, if there is one.
 async fn stage(
     store: &Store,
     file_id: &str,
@@ -45,7 +45,7 @@ async fn stage(
         .await
         .expect("mark writing");
     let digest = Sha256Digest::from([seed; 32]);
-    store
+    let outcome = store
         .commit_uploaded_blob(
             &blob_id,
             digest,
@@ -58,7 +58,7 @@ async fn stage(
         )
         .await
         .expect("the staged blob is committed");
-    blob_id
+    outcome.blob_ref().blob_id.clone()
 }
 
 /// The files whose references are listed, of every organization.
@@ -242,5 +242,43 @@ async fn a_file_whose_reference_was_given_back_is_not_recorded() {
         .expect("the files are read");
     assert_eq!(files, Vec::<String>::new());
     assert_eq!(used_bytes(&test).await, 0);
+    test.teardown().await;
+}
+
+/// Two files of an import with the same bytes reference one blob, each listed: what gives
+/// the listings back, the import or the housekeeping, gives back both references and the
+/// bytes of both files.
+#[tokio::test]
+async fn two_files_of_one_blob_give_back_both_references() {
+    let test = common::setup().await;
+    let now = now_millis();
+    for by_the_import in [true, false] {
+        let files = [new_id(), new_id()];
+        let blob_id = stage(&test, &files[0], (250, 7), now + 1_000).await;
+        let again = stage(&test, &files[1], (250, 7), now + 1_000).await;
+        assert_eq!(
+            again, blob_id,
+            "the second file's bytes are the first's blob"
+        );
+        assert_eq!(test.blob_ref_count(&blob_id).await.expect("read"), Some(2));
+        assert_eq!(used_bytes(&test).await, 500);
+
+        let zeroed = if by_the_import {
+            test.release_staged_blobs(&files).await.expect("released")
+        } else {
+            let swept = test.system().release_lapsed_staged_blobs(now + 1_000).await;
+            let (taken, zeroed) = swept.expect("swept");
+            assert_eq!(taken, 2);
+            zeroed
+        };
+        assert_eq!(
+            zeroed,
+            [BlobKey::for_id(&blob_id)],
+            "by the import: {by_the_import}"
+        );
+        assert_eq!(test.blob_ref_count(&blob_id).await.expect("read"), None);
+        assert_eq!(used_bytes(&test).await, 0);
+        assert_eq!(listed(&test).await, Vec::<String>::new());
+    }
     test.teardown().await;
 }
