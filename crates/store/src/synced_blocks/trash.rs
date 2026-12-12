@@ -187,8 +187,8 @@ pub(crate) async fn take_turn(
 }
 
 /// Declares the workspaces of `containers`, made in this transaction, as
-/// [`expect_turns_of_boards`] does: all at once, before their blocks, which come in
-/// batches.
+/// [`expect_turns_of_boards`] does: all at once, before any of their blocks, which may
+/// come in batches, and their new cards after them.
 pub(crate) fn expect_turns_of_containers(scope: &mut Scope<'_>, containers: &[Container]) {
     let workspaces: BTreeSet<&str> = containers
         .iter()
@@ -201,7 +201,8 @@ pub(crate) fn expect_turns_of_containers(scope: &mut Scope<'_>, containers: &[Co
 
 /// Declares the workspaces of the boards `board_ids` whose synced blocks' turns this
 /// transaction's writes may take ([`take_turn`]), when there are two or more: a batch
-/// writes its blocks in the order it is given, which is not theirs.
+/// writes its blocks in the order it is given, which is not theirs, and the cards their
+/// two-way links write in that order too, of the same workspaces.
 ///
 /// # Errors
 ///

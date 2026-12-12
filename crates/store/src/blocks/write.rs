@@ -218,14 +218,13 @@ pub(crate) async fn store_blocks(
         blocks.iter().map(|block| block.container_id.as_str()),
     )
     .await?;
-    let embeds = |block: &Block| block.body.as_ref().is_some_and(Body::has_synced_blocks);
-    if blocks.iter().any(embeds) {
-        let boards: Vec<&str> = blocks
-            .iter()
-            .map(|block| block.container_id.as_str())
-            .collect();
-        crate::synced_blocks::expect_turns_of_boards(scope, &boards).await?;
-    }
+    // Whether or not a body of theirs embeds one: the cards their two-way links write,
+    // of the workspaces of their boards, may.
+    let boards: Vec<&str> = blocks
+        .iter()
+        .map(|block| block.container_id.as_str())
+        .collect();
+    crate::synced_blocks::expect_turns_of_boards(scope, &boards).await?;
     let now = scope.now_millis();
     let mut named = Vec::new();
     let mut rooms = CardRooms::default();
@@ -276,7 +275,6 @@ pub(crate) async fn stream_block_batches<E>(
     mapped_authors: &mut BTreeSet<(String, String)>,
     abort: &mut Option<StreamAbort<E>>,
 ) -> Result<(), StoreError> {
-    crate::synced_blocks::expect_turns_of_containers(scope, containers);
     let now = scope.now_millis();
     let mut named = Vec::new();
     let mut finished = false;
