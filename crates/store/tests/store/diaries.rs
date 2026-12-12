@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use fvoci_model::{
     Block, BlockError, BlockPatch, BlockType, Container, ContainerError, ContainerKind,
-    ContainerVisibility, DIARIES_PER_SPACE, DiaryDate, DiaryMaking, ENTRIES_PER_DIARY, MonthDay,
-    Mood, NewDiaryEntry, PublicLinkChange, new_id,
+    ContainerRole, ContainerVisibility, DIARIES_PER_SPACE, DiaryDate, DiaryMaking,
+    ENTRIES_PER_DIARY, MonthDay, Mood, NewDiaryEntry, PublicLinkChange, new_id,
 };
 use fvoci_store::{Store, StoreError, Tenant};
 use serde_json::json;
@@ -35,6 +35,17 @@ async fn writer(test: &TestStore, username: &str) -> (String, Store, String, Str
         .await
         .expect("a diary is made in the space");
     assert!(made.made.is_some(), "the diary is made: {made:?}");
+    // Its maker is its one member, as its administrator.
+    let members = own
+        .get_members_for_container(&made.diary.id)
+        .await
+        .expect("its members are read");
+    let roles: Vec<_> = members.iter().map(|one| (&one.user_id, one.role)).collect();
+    assert_eq!(
+        roles,
+        [(&user_id, ContainerRole::Admin)],
+        "its maker administers it"
+    );
     (user_id, own, workspace_id, made.diary.id)
 }
 
