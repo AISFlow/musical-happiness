@@ -273,6 +273,12 @@ fn malformed_canvas_bodies(first: &str) -> Vec<(&'static str, String)> {
             "a viewport",
             r#"{"updatedFields":{"canvasViewport":{"x":0,"y":0,"zoom":1}}}"#.to_owned(),
         ),
+        (
+            "a viewport set and taken away at once, with a place",
+            format!(
+                r#"{{"updatedFields":{{"canvasViewport":{{"x":0,"y":0,"zoom":1}},"canvasPositions":{{"{first}":{{"x":9,"y":9}}}}}},"deletedFields":["canvasViewport"]}}"#
+            ),
+        ),
     ]
 }
 
@@ -311,8 +317,8 @@ fn canvas_bodies_within_bounds(first: &str, second: &str) -> Vec<(&'static str, 
 }
 
 /// What a canvas write may hold: every malformed place or member, a viewport among them, is
-/// 400 and changes nothing, never 500; what is within bounds is stored, as is a view made
-/// with it.
+/// 400 and changes nothing, never 500, even with the member taken away again in the same
+/// write; what is within bounds is stored, as is a view made with it.
 #[tokio::test]
 async fn a_canvas_holds_only_places_within_bounds() {
     let th = Setup::native().start().await.init_basic().await;
@@ -320,7 +326,7 @@ async fn a_canvas_holds_only_places_within_bounds() {
     let path = view_path(&board, &view);
     let seed = json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 1, "y": 1}}}});
     th.client.patch(&path, &seed).await.check_ok();
-    let was = stored_view(&th, &board, &view).await["fields"].clone();
+    let was = stored_view(&th, &board, &view).await;
 
     let refused = malformed_canvas_bodies(&first);
     for (what, body) in &refused {
@@ -331,11 +337,9 @@ async fn a_canvas_holds_only_places_within_bounds() {
             "{what}: {}",
             answered.text()
         );
-        assert_eq!(
-            stored_view(&th, &board, &view).await["fields"],
-            was,
-            "{what}"
-        );
+        let now = stored_view(&th, &board, &view).await;
+        assert_eq!(now["fields"], was["fields"], "{what}");
+        assert_eq!(now["updatedAt"], was["updatedAt"], "{what}");
     }
     let made_bad = th
         .client

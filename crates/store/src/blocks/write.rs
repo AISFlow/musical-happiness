@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use fvoci_model::Container;
+use fvoci_model::{BlockType, Container, validate_view_fields};
 
 use super::{
     BLOCK_COLUMNS, BODY_SUMMARY_COLUMNS, BODY_VERSION, Before, Block, BlockPatch, Body, BodyWrite,
@@ -382,10 +382,17 @@ pub(crate) fn parents_first(blocks: &[Block]) -> Vec<usize> {
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::InvalidBlock`] if the block it leaves fails validation.
+/// Returns [`StoreError::InvalidBlock`] if the block it leaves fails validation, or if
+/// what it sets on a view is no member of a view, though it deletes it again.
 pub(crate) fn patched(existing: &Block, patch: &BlockPatch) -> Result<Block, StoreError> {
     let mut block = existing.clone();
     block.drop_malformed_fields();
+    if block.block_type == BlockType::View {
+        validate_view_fields(&patch.updated_fields).map_err(|source| StoreError::InvalidBlock {
+            id: block.id.clone(),
+            source: source.into(),
+        })?;
+    }
     patch.apply(&mut block);
     block
         .validate()
