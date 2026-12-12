@@ -80,7 +80,9 @@ impl Store {
     /// - Expense `title` and `notes`
     ///
     /// Caller MUST pass only `readable_trip_ids` that the authenticated user is permitted to read.
-    /// Each statement is stopped at `by`: `None` if one was.
+    /// Its statements read one snapshot, so a day's date and its place among the trip's days
+    /// are of one moment, as a trip's read has them. Each statement is stopped at `by`: `None`
+    /// if one was.
     ///
     /// # Errors
     ///
@@ -104,7 +106,8 @@ impl Store {
         let capped = limit.min(MAX_TRIP_SEARCH_LIMIT);
         let capped_i64 = i64::try_from(capped).unwrap_or(100);
 
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             let mut hits = Vec::new();
             let trips = (workspace_id, readable_trip_ids);
             if !search_trip_titles(scope, trips, &words, (capped_i64, by), &mut hits).await? {
@@ -277,8 +280,9 @@ async fn search_trip_rows(
 }
 
 /// Gives each day of a trip among `hits` its place among the trip's days, read in one
-/// statement for their trips, by `by`: whether it ended by then. A day that is no
-/// longer one of its trip's when the statement reads them is left without its day.
+/// statement for their trips, by `by`: whether it ended by then. `scope` is the snapshot
+/// the hits were read in, so each day found is among them; one that were not would be
+/// left without its day.
 async fn place_trip_days(
     scope: &mut Scope<'_>,
     hits: &mut [SearchHit],
