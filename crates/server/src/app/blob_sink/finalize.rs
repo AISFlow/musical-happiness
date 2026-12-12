@@ -82,7 +82,8 @@ impl StreamingBlobSink {
     /// Finalizes the upload for a staged import's file `file_id`, returning both the
     /// committed deduplicated [`BlobRef`] and bounded extracted search text without
     /// inserting a `files` row yet. The reference is listed for the file, to be taken by
-    /// the import's transaction or given back once [`WRITING_GRACE_MILLIS`] has passed.
+    /// the import's transaction or given back from `release_after` on, which the import
+    /// may put later while it goes on.
     ///
     /// # Errors
     ///
@@ -90,6 +91,7 @@ impl StreamingBlobSink {
     pub(in crate::app) async fn finish_staged(
         mut self,
         file_id: &str,
+        release_after: i64,
     ) -> Result<StagedBlobOutcome, AppError> {
         let captured = match self.capture.take() {
             Some(spill) => spill.into_captured().await,
@@ -98,7 +100,7 @@ impl StreamingBlobSink {
         let extraction = extract_captured_upload(&self.app, captured).await;
         let staged = BlobAttach::Staged {
             file_id,
-            release_after: now_millis().saturating_add(WRITING_GRACE_MILLIS),
+            release_after,
         };
         match self.finish_inner(Some(staged), Reservation::Settle).await {
             Ok(outcome) => {

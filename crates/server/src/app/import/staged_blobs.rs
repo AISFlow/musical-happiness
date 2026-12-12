@@ -4,7 +4,8 @@
 //! SHA-256 content deduplication, and atomic organization storage reservations without
 //! spilling bundle entries to temporary files. Each committed reference is listed under
 //! its file (`fvoci_store::Store::release_staged_blobs`): the import's transaction takes
-//! the listings as it records the files. Any failure before or during that transaction
+//! the listings as it records the files, and the import keeps them listed until then, for
+//! as long as it goes on (`StagedBlobs::keep_listed`). Any failure before or during that transaction
 //! gives back what is still listed, restores `org_storage.used_bytes`, and deletes
 //! newly-zeroed objects immediately. A commit whose outcome is unknown leaves the
 //! listings to the housekeeping, which gives back those still there once their time
@@ -13,7 +14,7 @@
 use crate::app::App;
 use crate::app::blob_sink::{BlobCapture, StreamingBlobSink};
 use crate::app::files::apply_text_extraction;
-use crate::app::loose_objects::Written;
+use crate::app::loose_objects::{WRITING_GRACE_MILLIS, Written};
 use crate::error::{AppError, Reason};
 
 use super::bundle_stream::EntryStream;
@@ -26,6 +27,9 @@ pub(crate) struct StagedBlobs {
     /// The files whose blobs were committed, or may have been: what of their listings is
     /// still there is given back.
     staged: Vec<String>,
+    /// How many of `staged`, from the first, are listed, and when the first of their
+    /// listings lapses.
+    listed: (usize, i64),
     settled: bool,
 }
 
@@ -44,6 +48,7 @@ impl StagedBlobs {
         let mut staged = Self {
             app: app.clone(),
             staged: Vec::with_capacity(files.len()),
+            listed: (0, i64::MAX),
             settled: false,
         };
         for prepared in files {
@@ -54,7 +59,46 @@ impl StagedBlobs {
                 return Err(error);
             }
         }
+        // The import's transaction comes next: it finds them listed for a while yet.
+        if let Err(error) = staged.keep_listed().await {
+            staged.give_up().await;
+            return Err(error);
+        }
         Ok(staged)
+    }
+
+    /// Lists for [`WRITING_GRACE_MILLIS`] from now the references listed so far, once
+    /// less than half that time is left before the first of them lapses: an import that
+    /// goes on, file by file and chunk by chunk, never leaves one to the housekeeping,
+    /// however long it takes. One the housekeeping gave back already, while the import
+    /// stood still for longer, fails it: its transaction would not find the listing.
+    async fn keep_listed(&mut self) -> Result<(), AppError> {
+        let (listed, lapses_at) = self.listed;
+        let now = self.app.store().now_millis();
+        if listed == 0 || now < lapses_at.saturating_sub(WRITING_GRACE_MILLIS / 2) {
+            return Ok(());
+        }
+        let release_after = now.saturating_add(WRITING_GRACE_MILLIS);
+        let files = &self.staged[..listed];
+        let kept = self
+            .app
+            .store()
+            .keep_staged_blobs(files, release_after)
+            .await?;
+        if kept < listed {
+            return Err(AppError::internal(format_args!(
+                "{} staged import files were given back before the import recorded them",
+                listed - kept
+            )));
+        }
+        self.listed = (listed, release_after);
+        Ok(())
+    }
+
+    /// Notes that the last of the files staged is listed until `release_after`.
+    fn note_listed(&mut self, release_after: i64) {
+        let (_, lapses_at) = self.listed;
+        self.listed = (self.staged.len(), lapses_at.min(release_after));
     }
 
     /// Marks the staged blobs as owned by the committed `files` rows.
@@ -144,13 +188,24 @@ async fn stream_one_file(
     while let Some(chunk) = entry.next().await {
         // A failed write aborts the sink; the decompressor stops at its next chunk.
         sink.write(&chunk).await?;
+        if let Err(error) = staged.keep_listed().await {
+            sink.abort().await;
+            return Err(error);
+        }
     }
     // The channel closed: only a decompressor that read the whole entry makes it a blob.
     if let Err(error) = entry.finish().await {
         sink.abort().await;
         return Err(error);
     }
-    let outcome = sink.finish_staged(&prepared.record.id).await?;
+    let release_after = app
+        .store()
+        .now_millis()
+        .saturating_add(WRITING_GRACE_MILLIS);
+    let outcome = sink
+        .finish_staged(&prepared.record.id, release_after)
+        .await?;
+    staged.note_listed(release_after);
     prepared.record.path = outcome.blob.path();
     prepared.record.size = outcome.blob.size;
     prepared.record.blob_id = Some(outcome.blob.blob_id.clone());

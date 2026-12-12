@@ -180,6 +180,63 @@ impl Store {
         .await
     }
 
+    /// Lists until `release_after` the references still listed for the files
+    /// `file_ids` whose time comes earlier, and returns how many of them are still
+    /// listed: an import keeps what it counted while it goes on, and learns of what the
+    /// housekeeping gave back. Takes the listings as a release does, in the order of the
+    /// files.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on transaction failure.
+    pub async fn keep_staged_blobs(
+        &self,
+        file_ids: &[String],
+        release_after: i64,
+    ) -> Result<usize, StoreError> {
+        let mut sorted: Vec<&str> = file_ids.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        self.transaction(async |scope| {
+            let mut kept = 0;
+            for batch in sorted.chunks(PER_STATEMENT) {
+                let mut sql =
+                    scope.sql("SELECT org_id, file_id FROM staged_blob_refs WHERE file_id IN (");
+                sql.bind_list(batch.iter().map(|id| Id(id))).push(")");
+                if let Some(org) = scope.named_org() {
+                    sql.push_bind(" AND org_id = ", org);
+                }
+                sql.push(" ORDER BY file_id").push_lock(scope.rows_lock(
+                    LockRank::StagedBlob,
+                    batch.iter().copied(),
+                    RowLock::Update,
+                ));
+                let mut listed = Vec::new();
+                for row in scope.fetch_all(sql).await? {
+                    listed.push((row.id(0)?, row.id(1)?));
+                }
+                if listed.is_empty() {
+                    continue;
+                }
+                kept += listed.len();
+                let mut sql = scope.sql("UPDATE staged_blob_refs SET release_after = ");
+                sql.bind(Time(release_after))
+                    .push(" WHERE release_after < ")
+                    .bind(Time(release_after))
+                    .push(" AND (org_id, file_id) IN (");
+                for (index, (org, file)) in listed.iter().enumerate() {
+                    sql.push_bind(if index == 0 { "(" } else { ", (" }, Id(org))
+                        .push_bind(", ", Id(file))
+                        .push(")");
+                }
+                sql.push(")");
+                scope.execute(sql).await?;
+            }
+            Ok(kept)
+        })
+        .await
+    }
+
     /// Gives back up to a thousand references still listed at `now` past their
     /// `release_after`, of every organization, with their bytes: their imports either
     /// recorded no file or never will. Leaves those a transaction holds, which it is
