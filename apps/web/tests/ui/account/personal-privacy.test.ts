@@ -125,7 +125,9 @@ describe('PersonalPrivacySection', () => {
       props: { ...props, exportPersonalArchive: () => Promise.resolve(new Blob()) },
     });
     const contents = screen.getByTestId('export-personal-archive-contents');
-    expect(contents).toHaveTextContent('What others wrote is not included');
+    expect(contents).toHaveTextContent(
+      'Other than the travelers and expenses others added to a trip you made and can still read, what others wrote is not included',
+    );
     expect(contents).toHaveTextContent(
       'Where you no longer can, only what you were the last to change is included, named by its identifier, without its title or settings.',
     );
@@ -146,7 +148,7 @@ describe('PersonalPrivacySection', () => {
       },
     });
     expect(screen.getByTestId('export-personal-archive')).toHaveAccessibleDescription(
-      /What others wrote is not included/,
+      /what others wrote is not included/,
     );
   });
 
