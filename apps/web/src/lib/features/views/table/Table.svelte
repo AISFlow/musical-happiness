@@ -182,8 +182,10 @@
     if (isMoveKey(event.key)) {
       event.preventDefault();
       // A row gone before it is drawn leaves the focus where it is (`move` answers);
-      // anything else that fails is the page's, not dropped here.
-      void move(cell, event.key, primary);
+      // anything else that fails is told as a problem of the workspace, as a failed read is.
+      move(cell, event.key, primary).catch((error: unknown) => {
+        board.workspace.report('load', error);
+      });
     } else if (primary) {
       return;
     } else if (isLetterKey(event, 'x') && table.canEdit) {
