@@ -354,6 +354,8 @@ fn over(bytes: &[u8], trip: TripSettings) -> Result<ParsedWorkbook, AppError> {
 
 #[test]
 fn a_day_without_a_title_is_left_for_the_reader_s_language_to_name() {
+    use fvoci_model::TripSectionKind;
+
     let notes = inline_sheet(&[
         &["구분/날짜", "시각", "장소 또는 내용"],
         &["2026-07-01", "", ""],
@@ -362,8 +364,6 @@ fn a_day_without_a_title_is_left_for_the_reader_s_language_to_name() {
     ]);
     let bytes = workbook(&[("1_일정_노트", notes)], "<sst/>");
     let parsed = parse(&bytes).expect("read");
-    use fvoci_model::TripSectionKind;
-
     let titles: Vec<_> = parsed
         .bundle
         .notes
