@@ -2,12 +2,15 @@
  * Archives on the real server: a board exported from its menu, every board
  * from the settings, both read with their progress and saved as the
  * server names them; an archive imported in parts makes its boards again;
- * a file that is no archive is refused and told.
+ * a file that is no archive is refused and told. An import the server has
+ * claimed offers no Stop: its card says the server is finishing it, until
+ * the server's answer says how it ended, the focus moving to its Dismiss; with
+ * that answer lost, the card stays and says the server may still be at it.
  */
 import { readFile } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
 
 import { boardLink, boardMenu, chooseFromMenu, sidebar } from '../e2e/shell.support.ts';
 
@@ -254,6 +257,138 @@ test('Trello JSON and Notion ZIP imports create boards/wikis and render structur
   await expect(settings).toBeHidden();
   await expect(boardLink(page, 'Trello Live Board')).toBeVisible();
   await expect(boardLink(page, 'Milestones')).toBeVisible();
+
+  await api.dispose();
+  expect(errors).toEqual([]);
+});
+
+/**
+ * A Trello import from the settings whose answer `settle` gives the page, once the
+ * server answered it (`answer`, its status): the server claims the upload and imports
+ * it all the same. Gives its card in the stack, and the board's title.
+ */
+async function heldImport(
+  page: Page,
+  baseURL: string | undefined,
+  who: string,
+  settle: (route: Route, response: Awaited<ReturnType<Route['fetch']>>) => Promise<void>,
+) {
+  const base = baseURL ?? '';
+  const owner = person(who);
+  await register(base, owner);
+  const api = await signedIn(base, owner);
+  const seed = await makeBoard(api, { title: 'Seed Board', cards: [] });
+  const title = `Held ${Date.now().toString(36)}`;
+  await page.goto(boardPath(seed, seed.viewId));
+  await signInOnPage(page, owner);
+
+  const importPath = `**/api/v1/w/${seed.workspaceId}/archive/import`;
+  let answered = (_status: number): void => undefined;
+  const answer = new Promise<number>((resolve) => {
+    answered = resolve;
+  });
+  await page.route(importPath, async (route) => {
+    const response = await route.fetch();
+    answered(response.status());
+    await settle(route, response);
+  });
+
+  await sidebar(page).getByTestId('open-settings').click();
+  const settings = page.getByTestId('settings-dialog');
+  await settings.getByRole('radio', { name: /Trello/i }).click();
+  await settings.getByTestId('import-archive').setInputFiles({
+    name: 'held.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        id: 'tr-held',
+        name: title,
+        lists: [{ id: 'l1', name: 'To Do', closed: false, pos: 1 }],
+        cards: [{ id: 'c1', name: 'Only', idList: 'l1', closed: false, pos: 1 }],
+      }),
+      'utf8',
+    ),
+  });
+  const card = page
+    .getByTestId('transfers')
+    .locator('[data-transfer="import"][data-name="held.json"]');
+  const unroute = () => page.unroute(importPath);
+  return { api, seed, title, card, answer, unroute };
+}
+
+test('an import the server holds offers no Stop, and its card waits for how it ended', async ({
+  page,
+  baseURL,
+}) => {
+  const errors = watchErrors(page);
+  // The server's answer waits here until the test lets it through.
+  let letThrough = (): void => undefined;
+  const through = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  const { api, seed, title, card, answer, unroute } = await heldImport(
+    page,
+    baseURL,
+    'finisher',
+    async (route, response) => {
+      await through;
+      await route.fulfill({ response });
+    },
+  );
+
+  await expect(card).toHaveAttribute('data-finishing', '');
+  await expect(card).toContainText('The server is finishing held.json.');
+  await expect(card).toContainText('It can no longer be stopped.');
+  await expect(card.getByRole('button')).toHaveCount(0);
+
+  // Past the claim: the server made the board while the card still waits, Stop gone.
+  expect(await answer).toBe(200);
+  await expect.poll(async () => (await boardsTitled(api, seed.workspaceId, title)).length).toBe(1);
+  await expect(card).toHaveAttribute('data-finishing', '');
+  await expect(card.getByRole('button')).toHaveCount(0);
+
+  // F8 from the settings reaches the card's line; as the server's answer comes, the focus
+  // goes to its Dismiss, not to the page (where Escape would close the settings).
+  await page.keyboard.press('F8');
+  await expect(card.locator('p[tabindex]')).toBeFocused();
+  letThrough();
+  await expect(card).toHaveAttribute('data-finished', '');
+  await expect(card).not.toHaveAttribute('data-finishing', '');
+  await expect(card).toContainText('held.json is imported.');
+  await expect(card.getByRole('button', { name: 'Dismiss held.json' })).toBeFocused();
+  await unroute();
+
+  await api.dispose();
+  expect(errors).toEqual([]);
+});
+
+test('an import whose answer is lost once the server holds it stays, as one that may still be going on', async ({
+  page,
+  baseURL,
+}) => {
+  const errors = watchErrors(page);
+  // The server imports it; its answer never reaches the page.
+  const { api, seed, title, card, answer, unroute } = await heldImport(
+    page,
+    baseURL,
+    'unanswered',
+    (route) => route.abort('connectionreset'),
+  );
+
+  expect(await answer).toBe(200);
+  await expect(card).toHaveAttribute('data-unanswered', '');
+  await expect(card).toContainText('The server may still be importing held.json.');
+  await expect(card).toContainText('Look at what came in before you import it again.');
+  // Not the connection's problem, whose words ask to try again.
+  await expect(page.getByTestId('problems').locator('[data-problem="import"]')).toHaveCount(0);
+  await expect.poll(async () => (await boardsTitled(api, seed.workspaceId, title)).length).toBe(1);
+
+  // It stays past the moment a finished one goes, until dismissed.
+  await page.waitForTimeout(7000);
+  await expect(card).toHaveAttribute('data-unanswered', '');
+  await card.getByRole('button', { name: 'Dismiss held.json' }).click();
+  await expect(card).toHaveCount(0);
+  await unroute();
 
   await api.dispose();
   expect(errors).toEqual([]);

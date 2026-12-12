@@ -6,11 +6,11 @@
 //! reference and its bytes back. A process that stops between the two leaves the list,
 //! not the reference, to the housekeeping.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use fvoci_model::BlobRef;
 
-use super::{apply_locked_deltas_in_tx, lock_blobs_in_tx, lock_free_blobs_in_tx};
+use super::{apply_locked_deltas_in_tx, lock_blobs_in_tx};
 use crate::Store;
 use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
@@ -31,29 +31,22 @@ pub(crate) struct Taken {
 }
 
 /// Lists the reference to `blob` the transaction of `scope` counted for the file
-/// `file_id`, to be given back from `release_after` if no file takes it by then.
+/// `file_id`, to be given back from `release_after` if no file takes it by then. The
+/// transaction takes the turn of its organization's blobs first
+/// ([`super::share_blobs_turn_in_tx`]): a removal that reads the listings comes before it
+/// or finds this one.
 pub(crate) async fn list_in_tx(
     scope: &mut Scope<'_>,
     blob: &BlobRef,
     file_id: &str,
     release_after: i64,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql("INSERT INTO staged_blob_refs (file_id, blob_id, release_after");
-    sql.push(if scope.has_org() {
-        ") VALUES ("
-    } else {
-        ", org_id) VALUES ("
-    })
-    .bind(Id(file_id))
-    .push_bind(", ", Id(&blob.blob_id))
-    .push_bind(", ", Time(release_after));
-    if !scope.has_org() {
-        // A handle of every organization names the blob's: the one row of its id.
-        sql.push(", (SELECT org_id FROM blobs WHERE blob_id = ")
-            .bind(Id(&blob.blob_id))
-            .push(")");
-    }
-    sql.push(")");
+    let mut sql =
+        scope.sql("INSERT INTO staged_blob_refs (file_id, blob_id, release_after) VALUES (");
+    sql.bind(Id(file_id))
+        .push_bind(", ", Id(&blob.blob_id))
+        .push_bind(", ", Time(release_after))
+        .push(")");
     scope.execute(sql).await?;
     Ok(())
 }
@@ -289,10 +282,13 @@ impl Store {
     /// Gives back up to a thousand references of the organization `org_id` still listed
     /// at `now` past their `release_after`, with their bytes: their imports either
     /// recorded no file or never will. Waits for no row: what another transaction holds
-    /// (a listing it is taking off, a blob, or the organization's storage, and with it
+    /// (a blob, a listing it is taking off, or the organization's storage, and with it
     /// every listing of the organization) is left to the next run, and the rest given
-    /// back. Returns how many it gave back and the places of the blobs no reference holds
-    /// any more, doomed and due now.
+    /// back. One statement locks the pairs of a blob and its listing it takes, in the
+    /// order of the files, the blob first: a pair passed for its blob leaves the listing
+    /// unlocked, and is not counted. Returns how many it gave back and the places of the
+    /// blobs no reference holds any more, doomed and due now: none once nothing is left to
+    /// give back, or none could be.
     ///
     /// # Errors
     ///
@@ -303,22 +299,36 @@ impl Store {
         now: i64,
     ) -> Result<(usize, Vec<String>), StoreError> {
         self.transaction(async |scope| {
-            let mut sql =
-                scope.sql("SELECT org_id, file_id, blob_id FROM staged_blob_refs WHERE org_id = ");
+            let mut sql = scope.sql(
+                "SELECT s.org_id, s.file_id, s.blob_id, b.org_id, b.ref_count, b.size \
+                 FROM blobs AS b JOIN staged_blob_refs AS s \
+                 ON s.org_id = b.org_id AND s.blob_id = b.blob_id WHERE s.org_id = ",
+            );
             sql.bind(Id(org_id))
-                .push_bind(" AND release_after <= ", Time(now))
-                .push(" ORDER BY file_id LIMIT ")
+                .push_bind(" AND s.release_after <= ", Time(now))
+                .push(" ORDER BY s.file_id LIMIT ")
                 .bind(i64::try_from(PER_STATEMENT).unwrap_or(i64::MAX))
-                .push_lock(scope.skipping_held(RowLock::Update));
-            let lapsed = read_taken(scope, sql).await?;
-            let ids: Vec<&str> = lapsed.iter().map(|t| t.blob.as_str()).collect();
-            let locked = lock_free_blobs_in_tx(scope, &ids).await?;
-            let free: BTreeSet<&str> = locked.iter().map(|(blob, ..)| blob.as_str()).collect();
-            let taken: Vec<Taken> = lapsed
+                .push_lock(scope.skipping_held(RowLock::Update.of("b, s")));
+            let mut taken = Vec::new();
+            // Once a blob, however many of its listings are taken.
+            let mut locked = BTreeMap::new();
+            for row in scope.fetch_all(sql).await? {
+                let listing = Taken {
+                    org: row.id(0)?,
+                    file: row.id(1)?,
+                    blob: row.id(2)?,
+                };
+                locked.insert(listing.blob.clone(), (row.id(3)?, row.int(4)?, row.int(5)?));
+                taken.push(listing);
+            }
+            if taken.is_empty() {
+                return Ok((0, Vec::new()));
+            }
+            let locked: Vec<(String, String, i64, i64)> = locked
                 .into_iter()
-                .filter(|listing| free.contains(listing.blob.as_str()))
+                .map(|(blob, (org, count, size))| (blob, org, count, size))
                 .collect();
-            if taken.is_empty() || !hold_free_storage(scope, org_id).await? {
+            if !hold_free_storage(scope, org_id).await? {
                 return Ok((0, Vec::new()));
             }
             remove_in_tx(scope, &taken).await?;

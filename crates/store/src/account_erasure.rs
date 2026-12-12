@@ -49,8 +49,7 @@ use crate::operator_compliance::{self, ErasureAudit, NewOperatorAudit};
 use crate::sessions::{self, SessionsEnded};
 use crate::trash::{self, Purged, TrashedRoles};
 use crate::{
-    Store, email_revert, link_locks, members, org_admin, password_reset, users,
-    workspace_membership,
+    Store, email_revert, link_locks, members, password_reset, users, workspace_membership,
 };
 
 /// On whose word an account is erased.
@@ -342,22 +341,22 @@ impl Store {
             Erasing::AtOnce => AuditActor::ServerOperator,
         };
         self.transaction(async |scope| {
-            let held_org = org_admin::hold_organization_row(scope).await?;
+            let held = crate::org_erasure::hold_for_removal(scope).await?;
+            let held_org = held.org();
             if !is_being_erased(scope, user_id).await? {
                 return Ok(LeftFrom::default());
             }
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             let mut erased = LeftFrom::default();
             if is_own_space_of(scope, user_id).await? {
-                erased.removed =
-                    Some(crate::org_erasure::remove_organization(scope, held_org).await?);
+                erased.removed = Some(crate::org_erasure::remove_organization(scope, held).await?);
                 erased.removed_own_space = true;
                 return Ok(erased);
             }
             if is_out_of_use(scope).await? && administers_organization(scope, user_id).await? {
                 if !account_deletion::has_other_people(scope, &org_id, user_id).await? {
                     erased.removed =
-                        Some(crate::org_erasure::remove_organization(scope, held_org).await?);
+                        Some(crate::org_erasure::remove_organization(scope, held).await?);
                     return Ok(erased);
                 }
                 // Somebody came in between the question and the mark: the

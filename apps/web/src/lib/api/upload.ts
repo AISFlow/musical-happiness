@@ -8,6 +8,7 @@
 import {
   BackendError,
   type ImportOptions,
+  type ImportUploadOptions,
   type UploadedFile,
   type UploadOptions,
 } from '../state/backend.ts';
@@ -312,7 +313,7 @@ export async function importInParts(
     return await http.request<Schemas['ImportSummary']>(
       underWorkspace('/archive/import'),
       { workspaceId },
-      { method: 'POST', json: request, signal: options.signal },
+      { method: 'POST', json: request, signal: options.signal, onOut: options.onHeld },
     );
   } catch (error) {
     if (!(error instanceof BackendError && error.status === 0)) {
@@ -328,7 +329,7 @@ export async function importDiaryDayOneInParts(
   workspaceId: string,
   diaryId: string,
   file: File,
-  options: UploadOptions = {},
+  options: ImportUploadOptions = {},
 ): Promise<Schemas['ImportSummary']> {
   const { uploadId } = await sendTus(
     http,
@@ -346,7 +347,7 @@ export async function importDiaryDayOneInParts(
     return await http.request<Schemas['ImportSummary']>(
       underWorkspace('/diaries/import'),
       { workspaceId },
-      { method: 'POST', json: request, signal: options.signal },
+      { method: 'POST', json: request, signal: options.signal, onOut: options.onHeld },
     );
   } catch (error) {
     if (!(error instanceof BackendError && error.status === 0)) {

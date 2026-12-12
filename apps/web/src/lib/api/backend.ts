@@ -52,6 +52,7 @@ import type {
   DownloadedFile,
   DownloadOptions,
   ImportOptions,
+  ImportUploadOptions,
   MapBasemapConfig,
   PersonalPrivacy,
   PublicLink,
@@ -470,7 +471,12 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   importArchive(workspaceId: string, file: File, options?: ImportOptions) {
     return this.#transfers.importArchive(workspaceId, file, options);
   }
-  importDiaryDayOne(workspaceId: string, diaryId: string, file: File, options?: UploadOptions) {
+  importDiaryDayOne(
+    workspaceId: string,
+    diaryId: string,
+    file: File,
+    options?: ImportUploadOptions,
+  ) {
     return this.#transfers.importDiaryDayOne(workspaceId, diaryId, file, options);
   }
 

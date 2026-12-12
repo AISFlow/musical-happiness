@@ -163,7 +163,20 @@ export interface RequestOptions {
   resends?: boolean;
   /** The account the request is sent as, sent again by its writer (`ACCOUNT_HEADER`). */
   account?: string;
+  /**
+   * Told `true` each time the request goes out, and `false` when its answer is a refusal
+   * it waits to be sent again after: between the two the server may be acting on it.
+   */
+  onOut?: (out: boolean) => void;
 }
+
+/** How `Http.#send` sends: what of `RequestOptions` its loop reads, and whether an abort is thrown. */
+type SendOptions = Pick<RequestOptions, 'rotates' | 'signal' | 'resends' | 'onOut'> & {
+  rethrowAbort: boolean;
+  conditional?: boolean;
+  /** Carries a file's bytes: not sent again for the server's room (`import-room.ts`). */
+  bytes?: boolean;
+};
 
 /**
  * Maximum retries a request may make for back-to-back session-cookie rotations
@@ -286,11 +299,12 @@ export class Http {
     epoch: number,
     pending: readonly Promise<void>[],
     noAnswer: string,
-    signal: AbortSignal | undefined,
-    rethrowAbort: boolean,
+    { signal, rethrowAbort, onOut }: SendOptions,
   ): Promise<boolean> {
     const waiting = new Set([...pending, ...this.#rotations]);
     if (waiting.size > 0) {
+      // Refused, the request holds nothing at the server while it waits to be sent again.
+      onOut?.(false);
       try {
         await waitWithAbort(Promise.all(waiting), signal);
       } catch (error) {
@@ -327,15 +341,7 @@ export class Http {
   async #send(
     send: (account?: string) => Promise<Response>,
     noAnswer: string,
-    options: {
-      rotates?: boolean;
-      signal?: AbortSignal;
-      rethrowAbort: boolean;
-      conditional?: boolean;
-      resends?: boolean;
-      /** Carries a file's bytes: not sent again for the server's room (`import-room.ts`). */
-      bytes?: boolean;
-    },
+    options: SendOptions,
   ): Promise<Response> {
     const answered = (response: Response) =>
       response.ok || (options.conditional === true && response.status === 304);
@@ -353,6 +359,7 @@ export class Http {
     for (;;) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
+      options.onOut?.(true);
       const response = await this.#fetch(
         () => send(account),
         noAnswer,
@@ -361,18 +368,22 @@ export class Http {
       );
       if (answered(response)) return response;
       const error = await errorOf(response);
+      const again = (): void => {
+        options.onOut?.(false);
+      };
       if (
         rotationRetries < MAX_ROTATION_RETRIES &&
         sessionOver(error) === 'signedOut' &&
-        (await this.#rotatedSince(epoch, pending, noAnswer, options.signal, options.rethrowAbort))
+        (await this.#rotatedSince(epoch, pending, noAnswer, options))
       ) {
         rotationRetries += 1;
         continue;
       }
-      if (await importRoom.resendAfter(error, options.signal)) continue;
+      if (await importRoom.resendAfter(error, options.signal, again)) continue;
       const wait = options.resends === false ? undefined : resends.next(error);
       if (wait === undefined) throw error;
       account ??= this.account();
+      again();
       await waitToResend(wait, options.signal);
     }
   }
@@ -444,6 +455,7 @@ export class Http {
         conditional: asksIfChanged(headers),
         resends: options.resends,
         bytes: options.form !== undefined || options.bytes !== undefined,
+        onOut: options.onOut,
       },
     );
   }

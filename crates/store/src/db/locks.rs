@@ -99,14 +99,14 @@ impl RowLock {
     }
 
     /// This lock on the rows of `table` alone (`OF table`), a table or an alias of the
-    /// statement's join.
+    /// statement's join, or of several (`b, s`): of each row, tried in that order.
     ///
     /// # Panics
     ///
     /// Panics if `table` is no plain name.
     pub(crate) fn of(self, table: &'static str) -> Locking {
         assert!(
-            is_sql_ident(table),
+            table.split(", ").all(is_sql_ident),
             "invalid SQL table alias in a row lock: {table:?}"
         );
         Locking {
@@ -277,6 +277,8 @@ pub(crate) enum LockRank {
     /// The turn of EDU self-service anti-Sybil verification (`edu::lock_edu_verification`).
     EduTurn,
     LinkTurn,
+    /// The turn of an organization's blobs (`blobs::share_blobs_turn_in_tx`), before its row.
+    OrgBlobs,
     Organization,
     /// The pending settings of an organization's provider, keyed by the organization:
     /// a trial holds them before the provider it writes them to.
@@ -366,8 +368,7 @@ impl OrganizationHeld<'_> {
     }
 }
 
-/// Compile-time witness that [`crate::trash::hold_deleted_containers`] holds a
-/// workspace's trashed containers in this transaction scope.
+/// Witness that [`crate::trash::hold_deleted_containers`] holds a workspace's trash.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DeletedContainersHeld<'c>(PhantomData<fn(&'c ()) -> &'c ()>);
 
@@ -377,11 +378,10 @@ impl DeletedContainersHeld<'_> {
     }
 }
 
-/// The lock a pass of `rank` goes under, for the ranks a transaction takes again after
-/// deeper locks: the rows of several organizations under the turn of several links, in
-/// any order, since the turn lets one such transaction through at a time; and the
-/// workspaces of an organization under its row, one pass a workspace in the order of
-/// their keys, each with what it holds under it.
+/// The lock a pass of `rank` goes under, for the ranks a transaction takes again after deeper
+/// locks: the rows of several organizations under the turn of several links, in any order,
+/// since the turn lets one such transaction through at a time; and the workspaces of an
+/// organization under its row, one pass a workspace in their keys' order, with what it holds.
 #[cfg(debug_assertions)]
 const fn pass_under(rank: LockRank) -> Option<LockRank> {
     match rank {

@@ -12,6 +12,7 @@
 use std::path::Path;
 
 mod housekeeping_reach;
+mod organization_removal;
 
 /// The Rust files below a directory.
 pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>) {

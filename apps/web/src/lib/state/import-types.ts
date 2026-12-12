@@ -135,8 +135,18 @@ export interface ImportSummary {
 /** Alias kept for callers that refer to the completed import summary as `Imported`. */
 export type Imported = ImportSummary;
 
+/** Options for uploading a file for the server to import, and asking it to. */
+export interface ImportUploadOptions extends UploadOptions {
+  /**
+   * Told `true` as the import is asked for: from then on the server may hold the
+   * upload, and giving the request up would not stop the import. Told `false` when the
+   * server had no room and the import waits to be asked for again: nothing holds it then.
+   */
+  onHeld?: (held: boolean) => void;
+}
+
 /** Options for uploading and importing an archive or external export. */
-export interface ImportOptions extends UploadOptions {
+export interface ImportOptions extends ImportUploadOptions {
   /** Source format; defaults to `'fvoci'` when omitted. */
   format?: ImportFormat;
   /** Optional target board ID when appending `.ics` or task-manager items onto an existing board. */

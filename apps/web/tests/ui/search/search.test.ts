@@ -19,6 +19,7 @@ import {
 } from '$lib/features/search/search-session.svelte.ts';
 import { RETRY_SECONDS, SearchSwitch } from '$lib/features/search/search-switch.svelte.ts';
 import SearchHitRow from '$lib/features/search/SearchHitRow.svelte';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { BackendError, type BlockHit, type SearchAsk, type SearchHit } from '$lib/state/backend.ts';
 
 const hit = (id: string, title = id): BlockHit => ({
@@ -395,6 +396,36 @@ describe('a row of what was found', () => {
       'Saturday, November 21, 2026',
     );
     expect(container.querySelector('[role="option"]')?.textContent).toContain('Diary entry:');
+  });
+
+  it("names a note of a trip as the trip does: an untitled day by its day, in the reader's language", async () => {
+    const titleOf = (found: SearchHit): string | null | undefined => {
+      const { container } = render(SearchHitRow, {
+        props: {
+          hit: found,
+          id: `row-${found.id}`,
+          href: '/somewhere',
+          container: 'Jeju',
+          locale: 'en',
+          active: false,
+          onGo: () => undefined,
+          onPoint: () => undefined,
+        },
+      });
+      return container.querySelector('[data-hit-title]')?.textContent;
+    };
+    const note = { ...hit('n', ''), kind: 'trip' as const, containerKind: 'trip' as const };
+    const dated = { place: 3, date: '2026-07-11', tripStart: '2026-07-10' };
+    try {
+      expect(titleOf({ ...note, tripDay: dated })).toBe('Day 2');
+      expect(titleOf({ ...note, id: 'u', tripDay: { place: 3 } })).toBe('Day 3');
+      expect(titleOf({ ...note, id: 'r', title: 'Rest', tripDay: dated })).toBe('Rest');
+      expect(titleOf({ ...note, id: 'o' })).toBe('(Untitled note)');
+      await setLocale('ko', { reload: false });
+      expect(titleOf({ ...note, id: 'k', tripDay: dated })).toBe('2일차');
+    } finally {
+      await setLocale('en', { reload: false });
+    }
   });
 
   it('says the page of a paper, and the file a card shows that matched', () => {

@@ -3,10 +3,11 @@
 //! no trip's (`search_docs`): what a trip holds is read only by who reads the trip.
 
 use fvoci_model::search::HitKind;
-use fvoci_model::{ContainerKind, SearchHit, SnippetPart};
+use fvoci_model::{ContainerKind, SearchHit, SearchTripDay, SnippetPart};
 
 use std::time::Instant;
 
+use super::notes::days::{day_notes_sql, places_of};
 use crate::Store;
 use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
@@ -79,7 +80,9 @@ impl Store {
     /// - Expense `title` and `notes`
     ///
     /// Caller MUST pass only `readable_trip_ids` that the authenticated user is permitted to read.
-    /// Each statement is stopped at `by`: `None` if one was.
+    /// Its statements read one snapshot, so a day's date and its place among the trip's days
+    /// are of one moment, as a trip's read has them. Each statement is stopped at `by`: `None`
+    /// if one was.
     ///
     /// # Errors
     ///
@@ -103,7 +106,8 @@ impl Store {
         let capped = limit.min(MAX_TRIP_SEARCH_LIMIT);
         let capped_i64 = i64::try_from(capped).unwrap_or(100);
 
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             let mut hits = Vec::new();
             let trips = (workspace_id, readable_trip_ids);
             if !search_trip_titles(scope, trips, &words, (capped_i64, by), &mut hits).await? {
@@ -167,6 +171,7 @@ async fn search_trip_titles(
             page: None,
             file: None,
             paper: None,
+            trip_day: None,
             snippet: build_snippet(&title, words),
         });
     }
@@ -174,8 +179,8 @@ async fn search_trip_titles(
 }
 
 /// One table of trip content [`search_trip_rows`] reads: what it selects as
-/// `(id, container_id, title, text)`, from where, and what of it the words are looked
-/// for in.
+/// `(id, container_id, trip title, title, text, section, day, trip's first day)`, from
+/// where, and what of it the words are looked for in.
 struct Rows {
     select: &'static str,
     alias: &'static str,
@@ -185,7 +190,10 @@ struct Rows {
 
 /// The notes of trips: their titles and their bodies' text.
 const NOTES: Rows = Rows {
-    select: "SELECT r.id, r.container_id, c.title, r.title, COALESCE(r.body_text, '') \
+    select: "SELECT r.id, r.container_id, c.title, r.title, COALESCE(r.body_text, ''), \
+             r.fields ->> 'tripSectionKind', r.fields ->> 'dayDate', \
+             (SELECT s.start_date FROM trip_settings AS s \
+              WHERE s.container_id = r.container_id AND s.org_id = r.org_id) \
              FROM blocks AS r JOIN containers AS c ON c.id = r.container_id",
     alias: "r",
     filter: " AND r.type = 'page' AND r.parent_id IS NULL",
@@ -194,7 +202,8 @@ const NOTES: Rows = Rows {
 
 /// The expenses of trips: their titles and notes.
 const EXPENSES: Rows = Rows {
-    select: "SELECT r.id, r.container_id, c.title, r.title, r.notes \
+    select: "SELECT r.id, r.container_id, c.title, r.title, r.notes, \
+             NULL::text, NULL::text, NULL::text \
              FROM trip_expenses AS r JOIN containers AS c ON c.id = r.container_id",
     alias: "r",
     filter: "",
@@ -233,6 +242,7 @@ async fn search_trip_rows(
     let Some(found) = scope.fetch_all_by(sql, by).await? else {
         return Ok(false);
     };
+    let first = hits.len();
     for row in found {
         let title = row.text(3)?;
         let text = row.text(4)?;
@@ -242,6 +252,14 @@ async fn search_trip_rows(
             &text
         };
         let snippet = build_snippet(source, words);
+        let trip_day = match row.opt_text(5)?.as_deref() {
+            Some("day") => Some(SearchTripDay {
+                place: 0,
+                date: row.opt_text(6)?,
+                trip_start: row.opt_text(7)?,
+            }),
+            _ => None,
+        };
         hits.push(SearchHit {
             id: row.id(0)?,
             kind: HitKind::Trip,
@@ -254,7 +272,41 @@ async fn search_trip_rows(
             page: None,
             file: None,
             paper: None,
+            trip_day,
             snippet,
+        });
+    }
+    place_trip_days(scope, &mut hits[first..], by).await
+}
+
+/// Gives each day of a trip among `hits` its place among the trip's days, read in one
+/// statement for their trips, by `by`: whether it ended by then. `scope` is the snapshot
+/// the hits were read in, so each day found is among them; one that were not would be
+/// left without its day.
+async fn place_trip_days(
+    scope: &mut Scope<'_>,
+    hits: &mut [SearchHit],
+    by: Instant,
+) -> Result<bool, StoreError> {
+    let mut trips: Vec<&str> = hits
+        .iter()
+        .filter(|hit| hit.trip_day.is_some())
+        .filter_map(|hit| hit.container_id.as_deref())
+        .collect();
+    if trips.is_empty() {
+        return Ok(true);
+    }
+    trips.sort_unstable();
+    trips.dedup();
+    let sql = day_notes_sql(scope, trips)?;
+    let Some(rows) = scope.fetch_all_by(sql, by).await? else {
+        return Ok(false);
+    };
+    let places = places_of(&rows)?;
+    for hit in hits {
+        hit.trip_day = hit.trip_day.take().and_then(|day| {
+            let place = *places.get(&hit.id)?;
+            Some(SearchTripDay { place, ..day })
         });
     }
     Ok(true)

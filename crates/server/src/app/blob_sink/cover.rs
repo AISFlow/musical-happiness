@@ -4,16 +4,13 @@
 //! is always held in the sink's buffer and written with one `PutObject` on a miss, never
 //! in parts nor spooled; a sink that did either is refused.
 
-use bytes::Bytes;
 use fvoci_model::Sha256Digest;
 use fvoci_model::appearance::{AppearanceTargetKind, CoverMime};
 use fvoci_store::{AppearanceMutation, CommitCover, SettleReservation};
 use sha2::Digest as _;
 
 use super::StreamingBlobSink;
-use super::finalize::abort_reason_for;
-use crate::app::loose_objects::{WRITING_GRACE_MILLIS, Written};
-use crate::auth::now_millis;
+use super::finalize::{Held, abort_reason_for, recorded_or_given_up};
 use crate::error::AppError;
 
 /// The page or board a streamed cover image goes to, and the type its bytes showed.
@@ -80,38 +77,15 @@ impl StreamingBlobSink {
             },
         };
         if let Some(outcome) = self.app.store().commit_cover_blob_hit(cover).await? {
-            self.reservation_id = None;
-            self.buffer.clear();
+            self.forget_held().await;
             return Ok(outcome);
         }
-        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
-        self.app
-            .store()
-            .mark_writing(&self.blob_path, doom_at)
-            .await?;
-        let bytes = Bytes::from(std::mem::take(&mut self.buffer));
-        if let Err(error) = self.app.files().put_bytes(&self.blob_path, bytes).await {
-            self.app
-                .give_up_writing(&self.blob_path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        match self
-            .app
-            .store()
+        self.write_held(Held::Buffered).await?;
+        let recorded = (self.app.store())
             .commit_uploaded_cover(cover, &self.blob_id)
-            .await
-        {
-            Ok(outcome) => {
-                self.reservation_id = None;
-                Ok(outcome)
-            }
-            Err(error) => {
-                self.app
-                    .give_up_writing(&self.blob_path, Written::of_store_error(&error))
-                    .await;
-                Err(error.into())
-            }
-        }
+            .await;
+        let outcome = recorded_or_given_up(&self.app, &self.blob_path, recorded).await?;
+        self.reservation_id = None;
+        Ok(outcome)
     }
 }

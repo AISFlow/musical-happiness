@@ -114,6 +114,7 @@ fn paper_hit(id: String, page: PaperSearchHit) -> SearchHit {
             item_key: page.item_key,
             dav_node_id: page.dav_node_id,
         }),
+        trip_day: None,
         snippet,
     }
 }

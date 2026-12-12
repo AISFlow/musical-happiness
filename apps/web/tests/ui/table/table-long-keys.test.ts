@@ -7,6 +7,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { TableWindow } from '$lib/features/views/table/table-window.svelte.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
 import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 
 import { openFirstBoard, setup, settle } from '../../state/support.ts';
@@ -88,7 +90,7 @@ async function press(key: string, init: KeyboardEventInit = {}): Promise<void> {
   await tick();
 }
 
-async function mountScrolledToTheMiddle(): Promise<void> {
+async function mountScrolledToTheMiddle(): Promise<BoardStore> {
   const { board } = await openFirstBoard(setup([template()]));
   render(TableHarness, { props: { board, viewId: board.orderedViews[0]?.id ?? '' } });
   await tick();
@@ -103,6 +105,7 @@ async function mountScrolledToTheMiddle(): Promise<void> {
   box.scrollTop = 120 * 37;
   await fireEvent.scroll(box);
   await tick();
+  return board;
 }
 
 beforeAll(() => {
@@ -148,6 +151,33 @@ describe('the keys in a long table', () => {
     expect(focusedRow()).toBe(title(COUNT - 1));
     await press('ArrowUp');
     expect(focusedRow()).toBe(title(COUNT - 2));
+  });
+
+  it('tell a move that fails as a problem of the workspace, not dropped as a row gone', async () => {
+    const board = await mountScrolledToTheMiddle();
+    cellIn(title(120)).focus();
+    await press('Home', { ctrlKey: true });
+    const broken = new Error('the row could not be drawn');
+    vi.spyOn(TableWindow.prototype, 'reach').mockImplementationOnce(() => {
+      throw broken;
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const caught: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      caught.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await press('ArrowDown');
+      await settle();
+      expect(board.workspace.problems.map((problem) => problem.action)).toEqual(['load']);
+      expect(logged).toHaveBeenCalledWith(broken);
+      expect(caught).toEqual([]);
+      expect(focusedRow()).toBe('header');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      logged.mockRestore();
+    }
   });
 
   it('move by the rows drawn, one by one, through a run that was not drawn', async () => {

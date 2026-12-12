@@ -1,9 +1,10 @@
 //! TUS v1.0.0 `PATCH` persistence and final atomic zero-re-read blob deduplication commit.
 
+use std::mem;
+
 use bytes::Bytes;
 use fvoci_model::{
-    BLOB_PART_BYTES, BlobRef, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag,
-    UploadPurpose, new_id,
+    BLOB_PART_BYTES, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag, UploadPurpose, new_id,
 };
 use fvoci_store::{BlobAttach, CompleteTusUpload, SettleReservation, TusPatchAdvance};
 use sha2::{Digest as _, Sha256};
@@ -12,11 +13,12 @@ use tokio::io::AsyncWriteExt as _;
 
 use super::PatchLeaseGuard;
 use super::patch::{CompletedTusFile, TusPatchOutcome, TusStreamState};
-use crate::app::blob_sink::finish_blob_outcome;
+use crate::app::blob_sink::{Held, finish_blob_outcome};
+use crate::app::blob_sink::{recorded_or_given_up, written_or_given_up};
 use crate::app::files::{
     StoredTextExtraction, apply_text_extraction, extract_captured_upload, stored_extension,
 };
-use crate::app::loose_objects::{WRITE_SETTLE_MILLIS, Written};
+use crate::app::loose_objects::WRITE_SETTLE_MILLIS;
 use crate::app::upload_limits::{remove_local_file, serialize_sha256};
 use crate::app::uploads::extraction_without_capture;
 use crate::auth::now_millis;
@@ -24,7 +26,17 @@ use crate::auth::secret::new_secret;
 use crate::error::AppError;
 use crate::file_text::CaptureSpill;
 
-impl TusStreamState<'_> {
+/// What the commit of a completed upload settles: the digest of its bytes, the blob they
+/// make, the reservation that held them, and when.
+#[derive(Clone, Copy)]
+pub(super) struct Completion<'a> {
+    pub(super) digest: Sha256Digest,
+    pub(super) blob_id: &'a str,
+    pub(super) reservation: SettleReservation<'a>,
+    pub(super) now: i64,
+}
+
+impl<'a> TusStreamState<'a> {
     pub(super) async fn flush_full_10mib_part(&mut self) -> Result<(), AppError> {
         debug_assert_eq!(
             self.buffer.len(),
@@ -35,31 +47,41 @@ impl TusStreamState<'_> {
             .assert_tus_lease_held(&self.upload.id, &self.lease)
             .await?;
         self.part_hasher.update(&self.buffer);
-        if let Some(s3) = self.app.files().multipart() {
-            if self.multipart_id.is_empty() {
-                let id = s3.create_multipart(&self.upload.path).await?;
-                self.app.upload_concurrency().register_sink_multipart(&id);
-                self.multipart_id = id;
-                self.created_uncommitted_multipart = true;
-            }
-            let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
-            let index = self.part_etags.len();
-            let payload = Bytes::from(std::mem::take(&mut self.buffer));
-            let size = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-            let etag = s3
-                .put_part(&self.upload.path, &self.multipart_id, index, vec![payload])
-                .await?;
-            self.part_etags.push(UploadPartEtag {
-                part_number: index + 1,
-                etag,
-                size,
-            });
+        if self.app.files().multipart().is_some() {
+            self.put_part().await?;
         } else if let Some(file) = &mut self.local_file {
             file.write_all(&self.buffer)
                 .await
                 .map_err(|e| AppError::internal(format_args!("tus local write: {e}")))?;
             self.buffer.clear();
         }
+        Ok(())
+    }
+
+    /// Sends the buffer as the next part of the upload's multipart upload, which the first
+    /// part begins.
+    async fn put_part(&mut self) -> Result<(), AppError> {
+        let app = self.app;
+        let s3 =
+            (app.files().multipart()).ok_or_else(|| AppError::internal("S3 backend missing"))?;
+        if self.multipart_id.is_empty() {
+            let id = s3.create_multipart(&self.upload.path).await?;
+            app.upload_concurrency().register_sink_multipart(&id);
+            self.multipart_id = id;
+            self.created_uncommitted_multipart = true;
+        }
+        let _permit = app.upload_concurrency().acquire_s3_part().await?;
+        let index = self.part_etags.len();
+        let payload = Bytes::from(mem::take(&mut self.buffer));
+        let size = u64::try_from(payload.len()).unwrap_or(u64::MAX);
+        let etag = s3
+            .put_part(&self.upload.path, &self.multipart_id, index, vec![payload])
+            .await?;
+        self.part_etags.push(UploadPartEtag {
+            part_number: index + 1,
+            etag,
+            size,
+        });
         Ok(())
     }
 
@@ -87,12 +109,7 @@ impl TusStreamState<'_> {
                 .advance_tus_patch(&self.upload.id, &self.lease, self.upload.offset, &advance)
                 .await?;
             lease.disarm();
-            return Ok(TusPatchOutcome {
-                offset: self.new_offset,
-                expires_at: self.upload.expires_at,
-                completed_file: None,
-                completed_dav_etag: None,
-            });
+            return Ok(self.patched());
         }
         if self.new_offset < self.upload.size {
             return self.commit_intermediate(lease).await;
@@ -140,7 +157,7 @@ impl TusStreamState<'_> {
             offset: self.new_offset,
             sha256_state: Some(serialize_sha256(&self.part_hasher)),
             multipart_id: self.multipart_id.clone(),
-            part_etags: std::mem::take(&mut self.part_etags),
+            part_etags: mem::take(&mut self.part_etags),
             staged_tail_bytes: tail_len,
             tail_lease,
             tail_sha256,
@@ -170,12 +187,7 @@ impl TusStreamState<'_> {
             remove_local_file(&self.app.tus_tail_path(&self.upload.id, old_lease)).await;
         }
         lease.disarm();
-        Ok(TusPatchOutcome {
-            offset: self.new_offset,
-            expires_at: self.upload.expires_at,
-            completed_file: None,
-            completed_dav_etag: None,
-        })
+        Ok(self.patched())
     }
 
     async fn commit_final_file(
@@ -186,81 +198,107 @@ impl TusStreamState<'_> {
             .map_err(|e| AppError::internal(format_args!("stored TUS filename invalid: {e}")))?;
         let extension = stored_extension(filename.as_str());
         let stored_name = format!("{}{extension}", new_secret());
-        let part_i64 = i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
 
         // Extract searchable text before moving `self.buffer` into storage (zero S3 GET).
         let extraction = self.extract_text_without_reread(&extension).await;
-
-        let mut final_hasher = self.part_hasher.clone();
-        final_hasher.update(&self.buffer);
-        let digest = Sha256Digest::from(<[u8; 32]>::from(final_hasher.finalize()));
-        let blob_id = self
-            .upload
-            .blob_id
-            .as_deref()
-            .ok_or_else(|| AppError::internal("file upload missing blob_id"))?;
-        let res_id = self
-            .upload
-            .reservation_id
-            .as_deref()
-            .ok_or_else(|| AppError::internal("file upload missing reservation_id"))?;
-        let cap = self.app.file_limits().await?.max_storage_bytes;
-        let res = SettleReservation::new(res_id, cap);
-        let now = now_millis();
+        let at = self.completion().await?;
+        let upload = self.upload;
 
         let mut record = FileRecord {
             id: new_id(),
-            container_id: self.upload.container_id.clone(),
+            container_id: upload.container_id.clone(),
             stored_name: stored_name.clone(),
             name: filename.as_str().to_owned(),
             extension,
-            size: self.upload.size,
-            path: self.upload.path.clone(),
-            created_at: now,
+            size: upload.size,
+            path: upload.path.clone(),
+            created_at: at.now,
             updated_at: None,
             version: 1,
-            created_by: self.upload.user_id.clone(),
+            created_by: upload.user_id.clone(),
             search_text: String::new(),
             search_text_extracted: false,
             search_text_truncated: false,
-            blob_id: Some(blob_id.to_owned()),
+            blob_id: Some(at.blob_id.to_owned()),
         };
         apply_text_extraction(&mut record, extraction);
         let patch_lease = self.lease.clone();
-        let attach = BlobAttach::File {
+        let attach = Some(BlobAttach::File {
             file: &record,
             complete_upload: Some(CompleteTusUpload {
-                upload_id: &self.upload.id,
+                upload_id: &upload.id,
                 patch_lease: &patch_lease,
-                expected_offset: self.upload.offset,
-                completed_at: now,
+                expected_offset: upload.offset,
+                completed_at: at.now,
             }),
-        };
+        });
+        let (app, settle) = (self.app, Some(at.reservation));
 
-        let _blob: BlobRef = if self.upload.size <= part_i64 {
-            self.finalize_short_blob(blob_id, digest, res, attach)
-                .await?
-        } else if self.app.files().multipart().is_some() {
-            self.finalize_s3_multipart_blob(blob_id, digest, res, attach)
-                .await?
-        } else {
-            self.finalize_local_long_blob(blob_id, digest, res, attach)
-                .await?
+        let held = self.hold_all().await?;
+        let hit = match held {
+            Held::Buffered | Held::Spooled => {
+                (app.store())
+                    .commit_short_blob_hit(at.digest, upload.size, settle, attach)
+                    .await?
+            }
+            Held::Parts => None,
         };
+        if hit.is_some() {
+            self.buffer.clear();
+        } else {
+            self.write_held(held).await?;
+            let recorded = (app.store())
+                .commit_uploaded_blob(at.blob_id, at.digest, upload.size, settle, attach)
+                .await;
+            let outcome = recorded_or_given_up(app, &upload.path, recorded).await?;
+            finish_blob_outcome(app, outcome).await;
+        }
+        self.completed(lease).await;
+        Ok(TusPatchOutcome {
+            completed_file: Some(CompletedTusFile {
+                file_id: stored_name,
+                name: record.name,
+            }),
+            ..self.patched()
+        })
+    }
+
+    /// The answer to a `PATCH` that reached `new_offset`, of no file or resource completed.
+    pub(super) const fn patched(&self) -> TusPatchOutcome {
+        TusPatchOutcome {
+            offset: self.new_offset,
+            expires_at: self.upload.expires_at,
+            completed_file: None,
+            completed_dav_etag: None,
+        }
+    }
+
+    /// What the commit of the completed upload settles ([`Completion`]).
+    pub(super) async fn completion(&self) -> Result<Completion<'a>, AppError> {
+        let upload = self.upload;
+        let mut hasher = self.part_hasher.clone();
+        hasher.update(&self.buffer);
+        let blob_id = (upload.blob_id.as_deref())
+            .ok_or_else(|| AppError::internal("upload missing blob_id"))?;
+        let res_id = (upload.reservation_id.as_deref())
+            .ok_or_else(|| AppError::internal("upload missing reservation_id"))?;
+        let cap = self.app.file_limits().await?.max_storage_bytes;
+        Ok(Completion {
+            digest: Sha256Digest::from(<[u8; 32]>::from(hasher.finalize())),
+            blob_id,
+            reservation: SettleReservation::new(res_id, cap),
+            now: now_millis(),
+        })
+    }
+
+    /// Removes what the completed upload left locally, its staged tail and its spooled
+    /// file, and keeps the lease of this `PATCH`, which the commit closed.
+    pub(super) async fn completed(&self, lease: &mut PatchLeaseGuard) {
         if let Some(old_lease) = self.upload.tail_lease.as_deref() {
             remove_local_file(&self.app.tus_tail_path(&self.upload.id, old_lease)).await;
         }
         remove_local_file(&self.app.tus_local_path(&self.upload.id)).await;
         lease.disarm();
-        Ok(TusPatchOutcome {
-            offset: self.new_offset,
-            expires_at: self.upload.expires_at,
-            completed_file: Some(CompletedTusFile {
-                file_id: stored_name,
-                name: record.name,
-            }),
-            completed_dav_etag: None,
-        })
     }
 
     /// The text of the file, read from the bytes the last `PATCH` holds when the file is
@@ -296,130 +334,24 @@ impl TusStreamState<'_> {
         Ok(())
     }
 
-    async fn finalize_short_blob(
-        &mut self,
-        blob_id: &str,
-        digest: Sha256Digest,
-        res: SettleReservation<'_>,
-        attach: BlobAttach<'_>,
-    ) -> Result<BlobRef, AppError> {
-        if let Some(existing) = self
-            .app
-            .store()
-            .commit_short_blob_hit(digest, self.upload.size, Some(res), Some(attach))
-            .await?
-        {
-            self.buffer.clear();
-            return Ok(existing);
+    /// Holds all of the completed upload's bytes where its earlier ones went: one of a
+    /// part at most keeps them in the buffer; a longer one, its lease checked once more,
+    /// sends the buffer as the last part of its multipart upload, or writes it to the end
+    /// of its local file.
+    pub(super) async fn hold_all(&mut self) -> Result<Held, AppError> {
+        let part = i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
+        if self.upload.size <= part {
+            return Ok(Held::Buffered);
         }
-        self.mark_place().await?;
-        let payload = Bytes::from(std::mem::take(&mut self.buffer));
-        if let Err(error) = self.app.files().put_bytes(&self.upload.path, payload).await {
-            self.app
-                .give_up_writing(&self.upload.path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        let outcome = match self
-            .app
-            .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let written = Written::of_store_error(&error);
-                self.app.give_up_writing(&self.upload.path, written).await;
-                return Err(error.into());
-            }
-        };
-        Ok(finish_blob_outcome(self.app, outcome).await)
-    }
-
-    async fn finalize_s3_multipart_blob(
-        &mut self,
-        blob_id: &str,
-        digest: Sha256Digest,
-        res: SettleReservation<'_>,
-        attach: BlobAttach<'_>,
-    ) -> Result<BlobRef, AppError> {
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
             .await?;
-        let s3 = self
-            .app
-            .files()
-            .multipart()
-            .ok_or_else(|| AppError::internal("S3 backend missing"))?;
-        if !self.buffer.is_empty() {
-            if self.multipart_id.is_empty() {
-                let id = s3.create_multipart(&self.upload.path).await?;
-                self.app.upload_concurrency().register_sink_multipart(&id);
-                self.multipart_id = id;
-                self.created_uncommitted_multipart = true;
+        if self.app.files().multipart().is_some() {
+            if !self.buffer.is_empty() {
+                self.put_part().await?;
             }
-            let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
-            let index = self.part_etags.len();
-            let payload = Bytes::from(std::mem::take(&mut self.buffer));
-            let size = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-            let etag = s3
-                .put_part(&self.upload.path, &self.multipart_id, index, vec![payload])
-                .await?;
-            self.part_etags.push(UploadPartEtag {
-                part_number: index + 1,
-                etag,
-                size,
-            });
+            return Ok(Held::Parts);
         }
-        self.mark_place().await?;
-        let etags: Vec<String> = self.part_etags.iter().map(|p| p.etag.clone()).collect();
-        let sizes: Vec<u64> = self.part_etags.iter().map(|p| p.size).collect();
-        if let Err(error) = s3
-            .complete_multipart_with_sizes(
-                &self.upload.path,
-                &self.multipart_id,
-                etags,
-                Some(&sizes),
-            )
-            .await
-        {
-            self.app
-                .give_up_writing(&self.upload.path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        if self.created_uncommitted_multipart {
-            self.app
-                .upload_concurrency()
-                .unregister_sink_multipart(&self.multipart_id);
-            self.created_uncommitted_multipart = false;
-        }
-        let outcome = match self
-            .app
-            .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let written = Written::of_store_error(&error);
-                self.app.give_up_writing(&self.upload.path, written).await;
-                return Err(error.into());
-            }
-        };
-        Ok(finish_blob_outcome(self.app, outcome).await)
-    }
-
-    async fn finalize_local_long_blob(
-        &mut self,
-        blob_id: &str,
-        digest: Sha256Digest,
-        res: SettleReservation<'_>,
-        attach: BlobAttach<'_>,
-    ) -> Result<BlobRef, AppError> {
-        self.app
-            .assert_tus_lease_held(&self.upload.id, &self.lease)
-            .await?;
         if let Some(mut file) = self.local_file.take() {
             if !self.buffer.is_empty() {
                 file.write_all(&self.buffer)
@@ -431,38 +363,47 @@ impl TusStreamState<'_> {
                 .await
                 .map_err(|e| AppError::internal(format_args!("tus local flush: {e}")))?;
         }
-        if let Some(existing) = self
-            .app
-            .store()
-            .commit_short_blob_hit(digest, self.upload.size, Some(res), Some(attach))
-            .await?
-        {
-            return Ok(existing);
-        }
+        Ok(Held::Spooled)
+    }
+
+    /// Writes the bytes [`Self::hold_all`] held to the upload's place, marked first
+    /// ([`Self::mark_place`]); a write that fails gives the place up.
+    pub(super) async fn write_held(&mut self, held: Held) -> Result<(), AppError> {
         self.mark_place().await?;
-        let mut reader = File::open(self.app.tus_local_path(&self.upload.id))
-            .await
-            .map_err(|e| AppError::internal(format_args!("tus local open: {e}")))?;
-        if let Err(error) = self.app.files().write(&self.upload.path, &mut reader).await {
-            self.app
-                .give_up_writing(&self.upload.path, Written::Unsettled)
-                .await;
-            return Err(error.into());
-        }
-        let outcome = match self
-            .app
-            .store()
-            .commit_uploaded_blob(blob_id, digest, self.upload.size, Some(res), Some(attach))
-            .await
-        {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let written = Written::of_store_error(&error);
-                self.app.give_up_writing(&self.upload.path, written).await;
-                return Err(error.into());
+        let (app, upload) = (self.app, self.upload);
+        let written = match held {
+            Held::Buffered => {
+                let payload = Bytes::from(mem::take(&mut self.buffer));
+                app.files().put_bytes(&upload.path, payload).await
+            }
+            Held::Parts => {
+                let s3 = (app.files().multipart())
+                    .ok_or_else(|| AppError::internal("S3 backend missing"))?;
+                let (etags, sizes): (Vec<String>, Vec<u64>) = (self.part_etags.iter())
+                    .map(|part| (part.etag.clone(), part.size))
+                    .unzip();
+                let completed = s3
+                    .complete_multipart_with_sizes(
+                        &upload.path,
+                        &self.multipart_id,
+                        etags,
+                        Some(&sizes),
+                    )
+                    .await;
+                if completed.is_ok() && self.created_uncommitted_multipart {
+                    (app.upload_concurrency()).unregister_sink_multipart(&self.multipart_id);
+                    self.created_uncommitted_multipart = false;
+                }
+                completed
+            }
+            Held::Spooled => {
+                let mut reader = File::open(app.tus_local_path(&upload.id))
+                    .await
+                    .map_err(|e| AppError::internal(format_args!("tus local open: {e}")))?;
+                app.files().write(&upload.path, &mut reader).await.map(drop)
             }
         };
-        Ok(finish_blob_outcome(self.app, outcome).await)
+        written_or_given_up(app, &upload.path, written).await
     }
 }
 
@@ -473,7 +414,7 @@ impl Drop for TusStreamState<'_> {
         }
         let app = self.app.clone();
         let path = self.upload.path.clone();
-        let mp_id = std::mem::take(&mut self.multipart_id);
+        let mp_id = mem::take(&mut self.multipart_id);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
                 if let Some(s3) = app.files().multipart()

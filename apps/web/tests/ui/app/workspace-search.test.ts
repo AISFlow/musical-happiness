@@ -8,9 +8,10 @@
  * and a guest asks for no boards at all.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import WorkspaceSearch from '../../../src/app/WorkspaceSearch.svelte';
+import { forgetRecentPlaces, rememberRecent } from '../../../src/app/recent-places.ts';
 import { Router } from '../../../src/app/router.svelte.ts';
 import { TYPING_PAUSE } from '$lib/features/search/search-session.svelte.ts';
 import type { Container } from '$lib/logic/wire.ts';
@@ -26,6 +27,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  forgetRecentPlaces();
 });
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,13 +43,42 @@ const NARWHAL: SearchHit = {
   snippet: [{ text: 'a narwhal of a body', matched: false }],
 };
 
-/** A promise and the way to settle it. */
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+/** A promise and the ways to settle it. */
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+} {
   let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((settle) => {
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<T>((settle, refuse) => {
     resolve = settle;
+    reject = refuse;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
+}
+
+/** A search opened where a card was read last, whose lookup fails when `refuse` is called. */
+async function openedOverRecents(): Promise<{
+  workspace: Workspace;
+  report: MockInstance<Workspace['report']>;
+  refuse: (error: unknown) => void;
+  unmount: () => void;
+}> {
+  const { workspace } = await openFirstBoard(setup(await loadTemplates()));
+  rememberRecent(workspace.me?.id ?? '', workspace.info?.id ?? '', {
+    id: NARWHAL.id,
+    kind: 'card',
+  });
+  const lookup = deferred<never>();
+  const resolve = vi.spyOn(workspace.backend.references, 'resolve').mockReturnValue(lookup.promise);
+  const report = vi.spyOn(workspace, 'report');
+  const { unmount } = await opened(workspace);
+  await waitFor(() => {
+    // The favorites ask too, and say nothing of a failure.
+    expect(resolve).toHaveBeenCalledWith(workspace.info?.id, [NARWHAL.id]);
+  });
+  return { workspace, report, refuse: lookup.reject, unmount };
 }
 
 async function opened(workspace: Workspace): Promise<{
@@ -132,6 +163,25 @@ describe('the end of the search', () => {
     unmount();
     await wait(TYPING_PAUSE * 2);
     expect(find).not.toHaveBeenCalled();
+  });
+
+  it('says the places read last could not be looked up, while it is open', async () => {
+    const { report, refuse } = await openedOverRecents();
+    const offline = new Error('offline');
+
+    refuse(offline);
+    await waitFor(() => {
+      expect(report).toHaveBeenCalledWith('load', offline);
+    });
+  });
+
+  it('says nothing of the places read last once it is gone, though they fail after', async () => {
+    const { report, refuse, unmount } = await openedOverRecents();
+
+    unmount();
+    refuse(new Error('offline'));
+    await wait(0);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('offers no board of a workspace locked while the boards were asked for', async () => {

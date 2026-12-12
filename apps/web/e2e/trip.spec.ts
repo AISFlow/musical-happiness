@@ -152,10 +152,13 @@ test('a day is added after the last, renamed, dated, and deleted once confirmed'
     .toISOString()
     .slice(0, 10);
   await expect(page.getByTestId('trip-note-day')).toHaveValue(after);
+  // An added day has no title: the reader's language names it.
   const title = page.getByTestId('trip-note-title');
+  await expect(title).toHaveValue('');
+  await expect(title).toHaveAttribute('placeholder', 'Day 4');
   await title.fill('   ');
   await title.press('Enter');
-  await expect(title).toHaveValue('Day 4');
+  await expect(title).toHaveValue('');
   await title.fill('Rest day');
   await title.press('Enter');
   await expect(noteItem(page, 'Rest day')).toBeVisible();
@@ -174,6 +177,32 @@ test('a day is added after the last, renamed, dated, and deleted once confirmed'
   await confirm.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByTestId('trip-note-item')).toHaveCount(5);
   await expect(noteItem(page, 'Rest day')).toHaveCount(0);
+});
+
+test('a day whose title is cleared goes back to the name the reader’s language gives it', async ({
+  page,
+}) => {
+  const trip = await openSeededTrip(page);
+  await noteItem(page, 'Day 2').click();
+  await expect(page.getByTestId('trip-note')).toHaveAttribute('data-note', trip.notes.days[1]);
+  const title = page.getByTestId('trip-note-title');
+  await title.fill('Hallasan');
+  await title.press('Enter');
+  await expect(noteItem(page, 'Hallasan')).toBeVisible();
+  await title.fill('');
+  await title.press('Enter');
+  await expect(noteItem(page, 'Day 2')).toBeVisible();
+  await expect(noteItem(page, 'Hallasan')).toHaveCount(0);
+  await expect(title).toHaveValue('');
+  await expect(title).toHaveAttribute('placeholder', 'Day 2');
+  await expect
+    .poll(
+      async () =>
+        (await snapshotOf<Snapshot>(page, trip)).notes.find(
+          (note) => note.id === trip.notes.days[1],
+        )?.title,
+    )
+    .toBe('');
 });
 
 test('the money: a day shared among those there that day, rates, and a payer kept', async ({

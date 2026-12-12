@@ -409,6 +409,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   }
   async importArchive(w: string, file: File, options?: ImportOptions): Promise<ImportSummary> {
     await this.gate('importArchive', options?.signal);
+    options?.onHeld?.(true);
     return containerOps.importMemoryArchive(this, w, file, options);
   }
 

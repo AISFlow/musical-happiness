@@ -4,6 +4,8 @@
  * and where a board is shown (also for bare `12`), puts that board's card
  * numbered 12 first (`References.numbered`) without listing it twice.
  * Elsewhere, or for another text, what `ContentSearch.find` answers alone.
+ * Where the number cannot be asked, the search fails as it does where the
+ * words cannot: the hits without the card are not shown as all there is.
  */
 import { cardNumberOf, hashCardNumberOf } from '$lib/logic/card-numbers.ts';
 import {
@@ -30,11 +32,8 @@ export async function findNumbered(search: NumberedSearch, ask: SearchAsk): Prom
   if (number === undefined || boardId === undefined || !asksForCards(ask)) {
     return search.find(ask);
   }
-  const [hits, card] = await Promise.all([
-    search.find(ask),
-    // dropped: a numbered card unread leaves the hits as found, those of the board first
-    search.numbered(boardId, number).catch(() => undefined),
-  ]);
+  // A number that names no card is `undefined`; one that cannot be asked fails the search.
+  const [hits, card] = await Promise.all([search.find(ask), search.numbered(boardId, number)]);
   if (!card) {
     const isCurrentNumbered = (hit: SearchHit): boolean =>
       hit.kind === 'card' && hit.containerId === boardId && hit.number === number;

@@ -13,7 +13,7 @@ use crate::Store;
 use crate::blocks::{self, BLOCK_COLUMNS, fetch_blocks, patch_block};
 use crate::body_versions::BodyWrite;
 use crate::comment_versions::EDITED_AT_COLUMN;
-use crate::db::{Id, Scope};
+use crate::db::{Id, Param, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
 
@@ -228,10 +228,18 @@ async fn write_companion_view_orders(
             ", ",
             EDITED_AT_COLUMN,
         ]);
-        let view = fetch_blocks(scope, sql)
+        let mut view = fetch_blocks(scope, sql)
             .await?
             .pop()
             .ok_or_else(|| StoreError::not_found(format_args!("view ID={sibling_id}")))?;
+        // A view stored long ago may hold what no view holds now (a viewport): written again,
+        // it is written without it, as a patch writes it. The board is locked meanwhile.
+        if !view.drop_malformed_fields().is_empty() {
+            let mut sql = scope.sql("UPDATE blocks SET fields = ");
+            sql.bind(Param::jsonb(&view.fields)?)
+                .push_bind(" WHERE id = ", Id(&sibling_id));
+            scope.execute(sql).await?;
+        }
         updated.push(view);
     }
     Ok(updated)
