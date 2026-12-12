@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 import { BackendError } from '$lib/state/backend.ts';
+import { READ_AGAIN_AFTER } from '$lib/state/card.svelte.ts';
 import { bodyOf, FIELD, roomsOf } from '$lib/state/memory/rooms.ts';
 
 import { openFirstBoard, settle, text } from './support.ts';
@@ -78,6 +79,29 @@ describe('an open card', () => {
     await settle();
     await settle();
     expect(card.body).toEqual(text('news'));
+  });
+
+  it("reads somebody else's change again a while after its read failed", async () => {
+    const { card, other, board, cardId, backend } = await openAlpha();
+    vi.useFakeTimers();
+    try {
+      const reads = vi
+        .spyOn(backend, 'card')
+        .mockRejectedValueOnce(new BackendError(0, { detail: 'no answer' }));
+      const read = await other.card(board.boardId, cardId);
+      await other.writeCardBody(board.boardId, cardId, {
+        body: text('news'),
+        readAt: read.updatedAt,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads).toHaveBeenCalledOnce();
+      expect(card.body).toEqual(text('first body'));
+      await vi.advanceTimersByTimeAsync(READ_AGAIN_AFTER);
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(card.body).toEqual(text('news'));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens the body in its room, where the room's document wins over the card's body, and leaves it when closed", async () => {
