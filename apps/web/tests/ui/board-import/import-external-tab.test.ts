@@ -109,10 +109,12 @@ describe('the tabs of the import dialog', () => {
 
   it('say that an import whose answer was lost may still be going on', async () => {
     const { board } = await openFirstBoard();
-    vi.spyOn(board.workspace.backend, 'importArchive').mockImplementation((_ws, _file, options) => {
-      options?.onHeld?.(true);
-      return Promise.reject(new BackendError(0, { detail: 'no answer' }));
-    });
+    const importing = vi
+      .spyOn(board.workspace.backend, 'importArchive')
+      .mockImplementation((_ws, _file, options) => {
+        options?.onHeld?.(true);
+        return Promise.reject(new BackendError(0, { detail: 'no answer' }));
+      });
     render(ImportSpreadsheetDialog, { props: { open: true, board } });
     await fireEvent.click(await screen.findByTestId('import-source-external'));
     await chooseFile('import-external-file', calendar());
@@ -122,5 +124,15 @@ describe('the tabs of the import dialog', () => {
     const said = await screen.findByTestId('import-external-error');
     expect(said.textContent.trim()).toBe(m.import_problem_unanswered());
     expect(board.workspace.problems).toEqual([]);
+
+    // Sent again, it is not: the same words say why, not that it failed.
+    await fireEvent.click(screen.getByTestId('import-external-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('import-external-submit')).not.toBeDisabled();
+    });
+    expect(screen.getByTestId('import-external-error').textContent.trim()).toBe(
+      m.import_problem_unanswered(),
+    );
+    expect(importing).toHaveBeenCalledTimes(1);
   });
 });

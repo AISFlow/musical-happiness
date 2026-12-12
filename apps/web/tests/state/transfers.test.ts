@@ -487,9 +487,14 @@ describe('an import whose answer was lost once the server held it', () => {
     running.fail(lost);
     await first;
     const again = held_<string>();
-    expect(await transfers.run('import', 'key', 'boards.fvoci', again.send)).toBeUndefined();
+    const begun = vi.fn<(id: number) => void>();
+    expect(
+      await transfers.run('import', 'key', 'boards.fvoci', again.send, { begun }),
+    ).toBeUndefined();
     expect(() => again.options).toThrow('not sent');
     expect(transfers.list).toHaveLength(1);
+    // Told which one holds it, for the dialog asked again to say why.
+    expect(begun).toHaveBeenCalledWith(transfers.list[0]?.id);
 
     transfers.dismiss(transfers.list[0]?.id ?? -1);
     expect(transfers.list).toEqual([]);

@@ -118,10 +118,15 @@ describe('a Day One import closed while it waits for the server’s room', () =>
     };
   }
 
+  /** Gives the dialog rendered last new props: opens it again. */
+  let rerender: ((props: { open: boolean; diary: DiaryStore }) => Promise<void>) | undefined;
+
   async function submitted(diary: DiaryStore): Promise<void> {
-    render(ImportDayOneDialog, { props: { open: true, diary } });
+    const shown = render(ImportDayOneDialog, { props: { open: true, diary } });
+    rerender = (props) => shown.rerender(props);
     const input = await screen.findByTestId<HTMLInputElement>('import-dayone-file');
-    const zip = new File(['PK'], 'Export.zip', { type: 'application/zip' });
+    // The same file each time: the same import, which is not sent twice at once.
+    const zip = new File(['PK'], 'Export.zip', { type: 'application/zip', lastModified: 1 });
     Object.defineProperty(input, 'files', { value: [zip], configurable: true });
     await fireEvent.change(input);
     await fireEvent.click(screen.getByTestId('import-dayone-submit'));
@@ -224,6 +229,41 @@ describe('a Day One import closed while it waits for the server’s room', () =>
     await waitFor(() => {
       expect(reload).toHaveBeenCalled();
     });
+  });
+
+  it('opened again while it goes on, still offers Close, and Cancel once the server lets it go', async () => {
+    const { diary, sent } = await held();
+    await fireEvent.click(footerButton());
+    await waitFor(() => {
+      expect(screen.queryByTestId('import-dayone-dialog')).toBeNull();
+    });
+    await rerender?.({ open: true, diary });
+    await screen.findByTestId('import-dayone-dialog');
+    expect(footerButton()).toHaveTextContent(m.ui_close());
+    expect(screen.getByTestId('import-dayone-finishing')).toBeVisible();
+    // Given back to wait for room: its Cancel gives it up, its first signal spent already.
+    flushSync(() => {
+      sent()[0]?.onHeld(false);
+    });
+    expect(footerButton()).toHaveTextContent(m.shared_cancel());
+    await fireEvent.click(footerButton());
+    expect(sent()[0]?.signal.aborted).toBe(true);
+    expect(diary.workspace.transfers.list).toEqual([]);
+  });
+
+  it('sent again from a dialog mounted anew, follows the one going on and says so', async () => {
+    const { diary, sent } = await held();
+    await fireEvent.click(footerButton());
+    await waitFor(() => {
+      expect(screen.queryByTestId('import-dayone-dialog')).toBeNull();
+    });
+    cleanup();
+    await submitted(diary);
+    expect(await screen.findByTestId('import-dayone-error')).toHaveTextContent(
+      m.import_problem_busy(),
+    );
+    expect(footerButton()).toHaveTextContent(m.ui_close());
+    expect(sent()).toHaveLength(1);
   });
 
   it('says it may still be going on when its answer was lost, not to try again', async () => {

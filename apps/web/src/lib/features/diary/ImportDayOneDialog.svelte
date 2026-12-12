@@ -29,8 +29,11 @@
   let submitting = $state(false);
   let errorText = $derived<string | undefined>(session ? undefined : undefined);
   let summary = $derived<ImportSummary | undefined>(session ? undefined : undefined);
-  /** The import's transfer in the shell's stack (`Transfers.run`), once it began. */
-  let transferId = $derived<number | undefined>(session ? undefined : undefined);
+  /**
+   * The import's transfer in the shell's stack (`Transfers.run`), once it began: kept as
+   * the dialog closes and opens again while it goes on.
+   */
+  let transferId = $state<number>();
   const transfer = $derived(
     transferId === undefined
       ? undefined
@@ -41,8 +44,19 @@
   /** Gives up the import under way: the reader closed the dialog while it was sent or waited. */
   let cancel: AbortController | undefined;
 
-  function close(): void {
+  /**
+   * Closing gives the import up while it can be (Cancel): by its transfer too, where the
+   * dialog was closed once the server held it, and opened again. Held, it goes on.
+   */
+  function giveUp(): void {
+    if (submitting && !held && transferId !== undefined) {
+      diary.workspace.transfers.dismiss(transferId);
+    }
     cancel?.abort();
+  }
+
+  function close(): void {
+    giveUp();
     open = false;
   }
 
@@ -81,6 +95,7 @@
     if (!chosen || submitting) return;
     submitting = true;
     errorText = undefined;
+    transferId = undefined;
     const stop = new AbortController();
     cancel = stop;
     try {
@@ -96,14 +111,19 @@
           told,
         }),
       );
-      if (stop.signal.aborted) {
-        // Given up, or left to its card: it may have gone in all the same.
-        await target.reload();
-        return;
-      }
       if (transfer?.unanswered) {
         errorText = m.import_problem_unanswered();
         await target.reload();
+        return;
+      }
+      if (!result && stop.signal.aborted) {
+        // Given up, it says nothing; it may have gone in all the same as it was given up.
+        await target.reload();
+        return;
+      }
+      if (!result && transfer && !transfer.finished) {
+        // The same file goes in already (the dialog that sent it was closed): this follows it.
+        errorText = m.import_problem_busy();
         return;
       }
       if (!result) {
@@ -128,7 +148,7 @@
 <Dialog.Root
   bind:open
   onOpenChange={(next: boolean) => {
-    if (!next) cancel?.abort();
+    if (!next) giveUp();
   }}
 >
   <Dialog.Content

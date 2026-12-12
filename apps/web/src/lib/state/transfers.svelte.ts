@@ -112,7 +112,10 @@ export interface RunWatch<T> {
    * holds it, the reader left it to its card: it goes on, and is not given up after.
    */
   readonly signal?: AbortSignal;
-  /** Told its id as it begins: its transfer in `list`. */
+  /**
+   * Told its transfer's id in `list` as it begins; asked again for what is moved already
+   * (`key`), the id of that one, and nothing more is done.
+   */
   readonly begun?: (id: number) => void;
   /** What it did, in words, for its card to keep when the reader left it so. */
   readonly told?: (result: T) => string;
@@ -244,7 +247,12 @@ export class Transfers {
     run: (options: TransferOptions) => Promise<T>,
     { signal, begun, told }: RunWatch<T> = {},
   ): Promise<T | undefined> {
-    if (signal?.aborted || [...this.#keys.values()].includes(key)) return undefined;
+    if (signal?.aborted) return undefined;
+    const moving = [...this.#keys].find(([, held]) => held === key);
+    if (moving) {
+      begun?.(moving[0]);
+      return undefined;
+    }
     const id = this.#begin({ kind, name, total: 0 });
     this.#keys.set(id, key);
     begun?.(id);
