@@ -2,11 +2,13 @@
 //! when its commit fails, whichever step fails, and holds it open no longer than it writes
 //! to it.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bytes::Bytes;
 use fvoci_model::{BLOB_PART_BYTES, ContainerVisibility};
+use reqwest::StatusCode;
 
 use super::{
     MIB, delete_and_purge, multipart_prefix, multipart_suffix, pattern, post_multipart_bytes,
@@ -14,24 +16,34 @@ use super::{
 };
 use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
 
-/// The temporary files the uploads streaming now are spooled to.
+/// The temporary files the uploads streaming now are spooled to: none before the first
+/// makes their directory.
 fn spooled(ts: &TestServer) -> Vec<PathBuf> {
-    std::fs::read_dir(ts.app.config().tmp_dir().join("blob-streams"))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .collect()
+    let dir = ts.app.config().tmp_dir().join("blob-streams");
+    match std::fs::read_dir(&dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+        listed => listed
+            .unwrap_or_else(|error| panic!("{} is listed: {error}", dir.display()))
+            .map(|entry| {
+                let entry =
+                    entry.unwrap_or_else(|error| panic!("{} is read: {error}", dir.display()));
+                entry.path()
+            })
+            .collect(),
+    }
 }
 
 /// How many of this process's open files are the file at `path`.
 #[cfg(target_os = "linux")]
 fn opened(path: &Path) -> usize {
-    std::fs::read_dir("/proc/self/fd")
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == path))
+    let fds = std::fs::read_dir("/proc/self/fd").expect("this process's open files are listed");
+    fds.map(|fd| fd.expect("an open file is listed").path())
+        .filter(|fd| match std::fs::read_link(fd) {
+            Ok(target) => target == path,
+            // A file closed while they were listed.
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => panic!("{} is read: {error}", fd.display()),
+        })
         .count()
 }
 
@@ -70,11 +82,8 @@ async fn a_spooled_upload_whose_commit_finds_its_bytes_and_fails_leaves_no_tempo
     drop(tx);
 
     let answered = upload.await.expect("the upload answers");
-    assert!(
-        !answered.status.is_success(),
-        "a file of a board purged is refused: {}",
-        answered.status
-    );
+    // The board is gone: not a body that came too slowly (400) or any other failure.
+    answered.check_status(StatusCode::NOT_FOUND);
     assert_eq!(
         spooled(&ts),
         Vec::<PathBuf>::new(),

@@ -139,18 +139,32 @@ fn declaration_type(before: &str) -> Option<&str> {
 
 /// Where the last `,` of `text` outside brackets is: the one that parts two declarators,
 /// not one between a type's arguments (`Map<string, number>`) or a function's parameters.
-/// Type arguments follow a name (`Map<`, `make<T>(`), where a comparison, as Prettier
-/// writes it, follows a space; a `>` closes an open `<` alone, so not that of an arrow
-/// (`=>`) or of a comparison; and a `)` or `]` closes what was left open inside it.
+/// Where a declarator's type is read (after its `:`, before its `=`), every `<` opens type
+/// arguments, after a comment or a name in any script too; in an initializer one does
+/// right after a name alone (`make<T>(`), where a comparison, as Prettier writes it,
+/// follows a space. A `>` closes an open `<` alone, so not that of an arrow (`=>`) or of a
+/// comparison, and a `)` or `]` closes what was left open inside it.
 fn last_parting_comma(text: &str) -> Option<usize> {
     let (mut open, mut last, mut before) = (Vec::new(), None, ' ');
-    for (at, c) in text.char_indices() {
+    let (mut typed, mut initialized) = (false, false);
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        let next = chars.peek().map_or(' ', |&(_, after)| after);
+        let named = before.is_alphanumeric() || matches!(before, '_' | '$');
         match c {
-            '<' if before.is_ascii_alphanumeric() || matches!(before, '_' | '$') => open.push(c),
+            '<' if named || (typed && !initialized) => open.push(c),
             '(' | '[' => open.push(c),
             '>' if before != '=' && open.last() == Some(&'<') => drop(open.pop()),
             ')' | ']' => while open.pop().is_some_and(|opened| opened == '<') {},
-            ',' if open.is_empty() => last = Some(at),
+            ':' if open.is_empty() && !initialized => typed = true,
+            // The `=` of the initializer: not that of `=>`, `==`, `!=`, `<=` or `>=`.
+            '=' if open.is_empty()
+                && !matches!(next, '>' | '=')
+                && !matches!(before, '!' | '<' | '>' | '=') =>
+            {
+                initialized = true;
+            }
+            ',' if open.is_empty() => (last, typed, initialized) = (Some(at), false, false),
             _ => {}
         }
         before = c;
@@ -216,6 +230,14 @@ mod tests {
                 "let n: number = $state(0), w: Worker | null = $state(null);\n",
                 "Worker",
             ),
+            (
+                "let n = 0, w: Map /* key, then value */ <string, number> | null = $state(null);\n",
+                "Map",
+            ),
+            (
+                "let n = 0, m: 선택<string, number> | Worker = $state(null);\n",
+                "Worker",
+            ),
         ] {
             let places = found(text);
             assert_eq!(places.len(), 1, "{text}: {places:?}");
@@ -244,6 +266,8 @@ mod tests {
             "let f: (s: Set<string>, n: number) => void = $state.raw(go), g = $state(1);\n",
             "let cache: Map<string, number> = makeCache(entries.length < 2), count = $state(0);\n",
             "let few: Set<string> = pick(n<2, a > b), count = $state(0);\n",
+            "let few: Set<string> = ready ? a : b < c, count = $state(0);\n",
+            "let 표: Map<string, number> = 만들기<string>(a, b), count = $state(0);\n",
         ] {
             assert_eq!(found(text), Vec::<String>::new(), "{text}");
         }

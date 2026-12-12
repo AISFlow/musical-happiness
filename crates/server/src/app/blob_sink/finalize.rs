@@ -166,8 +166,8 @@ impl StreamingBlobSink {
     }
 
     /// Writes the bytes [`Self::hold_all`] held to the blob's place, marked first as being
-    /// written; a write that fails gives the place up. The temporary file is gone after;
-    /// until then an abort removes it, whatever fails.
+    /// written; a write that fails gives the place up. The temporary file is removed after;
+    /// until it is gone an abort removes it, whatever fails.
     pub(super) async fn write_held(&mut self, held: Held) -> Result<(), AppError> {
         let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
         let path = &self.blob_path;
@@ -201,8 +201,10 @@ impl StreamingBlobSink {
                     .map_err(|e| AppError::internal(format_args!("blob temp open: {e}")))?;
                 let written = self.app.files().write(path, &mut reader).await;
                 drop(reader);
-                self.local_temp = None;
-                remove_local_file(&temp_path).await;
+                // Until it is gone the file stays the sink's, for an abort to try again.
+                if remove_local_file(&temp_path).await {
+                    self.local_temp = None;
+                }
                 written.map(drop)
             }
         };

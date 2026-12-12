@@ -189,11 +189,16 @@ pub(crate) fn deserialize_sha256(bytes: &[u8]) -> Result<sha2::Sha256, AppError>
 }
 
 /// Removes a local scratch/tail file, logging any unexpected error without panicking.
-pub(crate) async fn remove_local_file(path: &std::path::Path) {
-    if let Err(error) = tokio::fs::remove_file(path).await
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
+/// Answers whether the file is gone, removed now or not there: where it is not, a caller
+/// that keeps its path can try again.
+pub(crate) async fn remove_local_file(path: &std::path::Path) -> bool {
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
+            false
+        }
     }
 }
 
@@ -260,5 +265,30 @@ impl super::App {
     pub(crate) fn try_acquire_large_upload_slot(&self) -> Result<LargeUploadSlot, AppError> {
         self.upload_concurrency()
             .try_acquire_large(self.store().tenant().org_id().as_deref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::new_id;
+
+    use super::remove_local_file;
+
+    #[tokio::test]
+    async fn a_file_is_gone_once_removed_or_not_there_and_not_where_it_cannot_be() {
+        let dir = std::env::temp_dir().join(format!("fvoci-{}", new_id()));
+        std::fs::create_dir(&dir).expect("a scratch directory is made");
+        let file = dir.join("a.part");
+        std::fs::write(&file, b"spooled").expect("a scratch file is written");
+
+        assert!(remove_local_file(&file).await, "{file:?} is removed");
+        assert!(!file.exists(), "{file:?} is gone");
+        assert!(remove_local_file(&file).await, "{file:?} was not there");
+        // A directory is no file to unlink, whoever runs the test: its path is still there.
+        assert!(
+            !remove_local_file(&dir).await,
+            "{dir:?} is not removed as a file"
+        );
+        std::fs::remove_dir(&dir).expect("the scratch directory is removed");
     }
 }

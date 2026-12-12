@@ -173,11 +173,12 @@ fn colours(text: &str) -> Vec<(usize, String)> {
     found
 }
 
-/// Whether the `#` at `at` opens the argument of a `url(…)`, quoted or not: there it
-/// names an element (`fill="url(#fade)"`, `mask: url('#cut')`), not a colour.
+/// Whether the `#` at `at` opens the argument of a `url(…)`, quoted or not and after any
+/// of CSS's white space: there it names an element (`fill="url(#fade)"`,
+/// `mask: url('#cut')`), not a colour.
 fn references(text: &str, at: usize) -> bool {
     let opened = text[..at]
-        .trim_end_matches([' ', '\t', '\n', '\'', '"'])
+        .trim_end_matches([' ', '\t', '\n', '\r', '\x0c', '\'', '"'])
         .as_bytes();
     opened
         .len()
@@ -277,6 +278,17 @@ mod tests {
                 "apps/web/src/A.svelte:3: the colour #123"
             ],
             "a paint's fallback and a gradient's stop are colours; the element referenced is not"
+        );
+    }
+
+    #[test]
+    fn a_reference_after_a_carriage_return_or_a_form_feed_is_no_colour() {
+        let text = "<style>\r\n  .a { mask: url(\r\n '#abc'), linear-gradient(#fff, var(--b)); }\r\n\
+                    \x20 .b { fill: url(\x0c#ace); }\r\n</style>\r\n";
+        assert_eq!(
+            found(text),
+            ["apps/web/src/A.svelte:3: the colour #fff"],
+            "CSS spaces a url( from its argument with any of its white space"
         );
     }
 }
