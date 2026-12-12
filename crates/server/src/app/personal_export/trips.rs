@@ -12,19 +12,23 @@
 //! read once, a page at a time, and listed in `trip.json` in the trip's order (`order`,
 //! then `id`), as `getTrip` lists them.
 
+use std::collections::HashMap;
+
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, NotePlace, PAGE_ORDER_FIELD, TRIP_DAY_DATE_FIELD,
     TRIP_SECTION_FIELD, TripDaySummary, TripNote, TripSectionKind, extract_trip_note_places,
+    note_fields,
 };
 use fvoci_store::personal_export::TripRecords;
 use serde::Serialize;
 
 use super::Space;
 use super::json::{to_json, write_item};
-use super::markdown::{MarkdownFile, MarkdownFolder, field_lines, quoted};
+use super::markdown::{HeadedFile, MarkdownFile, MarkdownFolder, field_lines, quoted};
 use super::pages::{BlockPages, Written};
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
+use crate::app::trip_exports::file_label;
 use crate::error::AppError;
 
 /// What the download counts of one trip.
@@ -90,8 +94,10 @@ impl From<TripNote> for NoteLine {
     }
 }
 
-/// The Markdown file of a page of a trip, if it is one of its notes: a page at the top.
-fn note_file(page: &Block) -> Option<MarkdownFile> {
+/// The Markdown file of a page of the trip titled `trip`, if it is one of its notes: a
+/// page at the top, named and headed by its title, or as a file names an untitled day
+/// ([`file_label`], its place among the trip's days in `places`).
+fn note_file(page: &Block, trip: &str, places: &HashMap<String, u32>) -> Option<HeadedFile> {
     if !page.parent_id.is_empty() {
         return None;
     }
@@ -104,9 +110,12 @@ fn note_file(page: &Block) -> Option<MarkdownFile> {
             ("order", PAGE_ORDER_FIELD),
         ],
     ));
-    Some(MarkdownFile {
-        stem: page.title.clone(),
-        front,
+    let (section, day) = note_fields(&page.fields);
+    let place = places.get(&page.id).copied().unwrap_or_default();
+    let label = file_label(trip, &page.title, section, day.as_deref(), place);
+    Some(HeadedFile {
+        heading: Some(label.clone()),
+        file: MarkdownFile { stem: label, front },
     })
 }
 
@@ -133,9 +142,10 @@ impl App {
         let mut folder = MarkdownFolder::new(format!("{dir}/notes"), "untitled");
         let mut lines = Vec::new();
         let mut pages = BlockPages::new(space, &container.id, BlockType::Page);
+        let places = self.store().trip_day_places(&container.id).await?;
         while let Some(page) = pages.next(self).await? {
             for block in page {
-                let Some(file) = note_file(&block) else {
+                let Some(file) = note_file(&block, &container.title, &places) else {
                     continue;
                 };
                 folder
