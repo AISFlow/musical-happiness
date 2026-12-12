@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use fvoci_model::reader::{CONTENT_MAX_CHARS, IMPORT_MAX_BOOKMARKS, MAX_TAGS, URL_MAX_CHARS};
 
+use super::super::held::Held;
 use super::bookmarks::{Bookmarks, NotBookmarks};
 use super::csv_rows::Rows;
 use super::drafts::{Draft, FolderPath, MOST_HELD_BYTES, MOST_TEXT_CHARS, keep};
@@ -119,17 +120,31 @@ impl Columns {
 ///
 /// Returns why the file is no CSV of bookmarks: it has no column of addresses.
 pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotBookmarks> {
+    read_holding(bytes, addresses, MOST_HELD_BYTES)
+}
+
+/// [`read`], its bookmarks holding at most `most` bytes: a row whose draft would hold
+/// more is left out, and the rows after it too.
+///
+/// # Errors
+///
+/// As [`read`].
+pub(crate) fn read_holding(
+    bytes: &[u8],
+    addresses: Addresses,
+    most: usize,
+) -> Result<Bookmarks, NotBookmarks> {
     let (mut rows, names) = Rows::new(bytes);
     let columns = Columns::of(&names)?;
     columns.read_in(&mut rows);
     let mut report = Report::default();
     let mut drafts = Vec::new();
-    let mut held = 0_usize;
+    let mut held = Held::new(most);
     while rows.advance() {
         if rows.is_blank() {
             continue;
         }
-        if drafts.len() >= IMPORT_MAX_BOOKMARKS || held >= MOST_HELD_BYTES {
+        if drafts.len() >= IMPORT_MAX_BOOKMARKS || held.is_spent() {
             report.skipped = report.skipped.saturating_add(1);
             report.notice(ColdStartWarningCode::LeftOut);
             continue;
@@ -139,8 +154,12 @@ pub(crate) fn read(bytes: &[u8], addresses: Addresses) -> Result<Bookmarks, NotB
         if address.is_cut() {
             report.skip(ColdStartWarningCode::TooLong, &shown());
         } else if let Some(draft) = draft(&rows, &columns, &mut report) {
-            held += draft.bytes() + draft.folders.bytes();
-            drafts.push(draft);
+            if held.take(draft.bytes() + draft.folders.bytes()).is_ok() {
+                drafts.push(draft);
+            } else {
+                report.skipped = report.skipped.saturating_add(1);
+                report.notice(ColdStartWarningCode::LeftOut);
+            }
         } else {
             report.skip(ColdStartWarningCode::Unreadable, &shown());
         }

@@ -23,7 +23,7 @@ use super::archive::{
 use super::bundle_path::{
     PathCheck, has_drive_prefix, is_control_or_bidi, join_bundle_prefix, validate_bundle_path,
 };
-use super::bundle_stream::{check_parse_deadline, parse_timeout_error, remaining_timeout};
+use super::bundle_stream::{blocking_within, check_parse_deadline};
 use super::summary::BundleLimits;
 use super::zip_name::{EntryName, EntryPath, EntryPaths, Head, entry_name, is_apple_double_name};
 use crate::app::doomed::Doomed;
@@ -98,15 +98,11 @@ impl SafeBundle {
         limits: BundleLimits,
     ) -> Result<Self, AppError> {
         let deadline = Instant::now() + limits.parse_timeout;
-        let remain = remaining_timeout(deadline, limits.parse_timeout)?;
-        let path = path.to_owned();
-        let temp_root = temp_root.to_owned();
-        let task =
-            tokio::task::spawn_blocking(move || open_blocking(&path, &temp_root, limits, deadline));
-        tokio::time::timeout(remain, task)
-            .await
-            .map_err(|_| parse_timeout_error(limits.parse_timeout))?
-            .map_err(|error| AppError::internal(format_args!("bundle scan task failed: {error}")))?
+        let (path, temp_root) = (path.to_owned(), temp_root.to_owned());
+        blocking_within(deadline, limits.parse_timeout, "bundle scan", move || {
+            open_blocking(&path, &temp_root, limits, deadline)
+        })
+        .await?
     }
 
     pub(super) fn opened_archive(&self, entry: &BundleEntry) -> OpenedArchive {
@@ -152,11 +148,10 @@ impl SafeBundle {
         limit: u64,
         deadline: Instant,
     ) -> Result<String, AppError> {
-        let remain = remaining_timeout(deadline, self.limits.parse_timeout)?;
         let mut opened = self.archives[entry.archive_index].clone();
         let entry_index = entry.entry_index;
         let limits = self.limits;
-        let task = tokio::task::spawn_blocking(move || {
+        blocking_within(deadline, limits.parse_timeout, "bundle read", move || {
             let mut bytes = Vec::new();
             let mut budget = BundleBudget::default();
             stream_decompress(
@@ -179,11 +174,8 @@ impl SafeBundle {
                 ));
             }
             Ok(text)
-        });
-        tokio::time::timeout(remain, task)
-            .await
-            .map_err(|_| parse_timeout_error(self.limits.parse_timeout))?
-            .map_err(|error| AppError::internal(format_args!("bundle read task failed: {error}")))?
+        })
+        .await?
     }
 }
 

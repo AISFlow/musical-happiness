@@ -7,12 +7,13 @@ use axum::extract::Path;
 use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
-use fvoci_model::Problem;
 use fvoci_model::wiki_seal::{
     CounterSignSealRequest, CreateRevisionSealRequest, SEAL_LIST_MAX, SealVerification,
     WikiRevisionDiff, WikiRevisionSeal,
 };
+use fvoci_model::{CleanFilename, Problem};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -34,19 +35,21 @@ use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 const SEAL_DENIED: &str = "access denied to seal a revision of the page";
-const COUNTER_SIGN_DENIED: &str = "access denied to counter-sign a revision seal";
+pub(super) const COUNTER_SIGN_DENIED: &str = "access denied to counter-sign a revision seal";
 const RECEIPT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'";
 
+/// A page of a seal list: `before` a version, `limit` seals (a wiki page's and a journal
+/// entry's alike).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct ListSealsQuery {
+pub(super) struct ListSealsQuery {
     before: String,
     limit: String,
 }
 
 impl ListSealsQuery {
     /// The version the page starts below, if one is named, and how many it holds.
-    fn page(&self) -> Result<(Option<i64>, u32), AppError> {
+    pub(super) fn page(&self) -> Result<(Option<i64>, u32), AppError> {
         let before = if self.before.is_empty() {
             None
         } else {
@@ -173,11 +176,7 @@ async fn handle_seal_page_body_version(page: ItemOf<PageItem>, body: Bytes) -> A
         .reach(ContainerPermission::ManageCards, SEAL_DENIED)
         .await?;
     let version = version_number(page.path.version()?)?;
-    let request: CreateRevisionSealRequest = if body.is_empty() {
-        CreateRevisionSealRequest::default()
-    } else {
-        decode_object(&body)?
-    };
+    let request: CreateRevisionSealRequest = optional_request(&body)?;
     let seal = page
         .ws
         .app
@@ -240,11 +239,7 @@ async fn handle_counter_sign_page_revision_seal(page: ItemOf<PageItem>, body: By
         .reach(ContainerPermission::ManageCards, COUNTER_SIGN_DENIED)
         .await?;
     let version = version_number(page.path.version()?)?;
-    let request: CounterSignSealRequest = if body.is_empty() {
-        CounterSignSealRequest::default()
-    } else {
-        decode_object(&body)?
-    };
+    let request: CounterSignSealRequest = optional_request(&body)?;
     let seal = page
         .ws
         .app
@@ -283,18 +278,27 @@ async fn handle_download_page_revision_seal_receipt(
             accept_language(&headers),
         )
         .await?;
-    let disposition = content_disposition(Disposition::Attachment, &filename)?;
+    receipt(&filename, html)
+}
+
+/// A seal's request from `body`, or the default one where the body is empty.
+pub(super) fn optional_request<T: Default + DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
+    if body.is_empty() {
+        Ok(T::default())
+    } else {
+        decode_object(body)
+    }
+}
+
+/// A verification receipt `html` as a download named `filename`, which may run nothing.
+pub(super) fn receipt(filename: &CleanFilename, html: String) -> ApiResult {
+    let disposition = content_disposition(Disposition::Attachment, filename)?;
     let csp = HeaderValue::from_static(RECEIPT_CSP);
     let content_type = HeaderValue::from_static("text/html; charset=utf-8");
-    let response = (
-        StatusCode::OK,
-        [
-            (CONTENT_TYPE, content_type),
-            (CONTENT_SECURITY_POLICY, csp),
-            disposition,
-        ],
-        html,
-    )
-        .into_response();
-    Ok(response)
+    let headers = [
+        (CONTENT_TYPE, content_type),
+        (CONTENT_SECURITY_POLICY, csp),
+        disposition,
+    ];
+    Ok((StatusCode::OK, headers, html).into_response())
 }

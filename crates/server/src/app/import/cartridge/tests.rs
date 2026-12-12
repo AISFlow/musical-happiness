@@ -342,6 +342,27 @@ async fn files_named_with_a_hash_or_a_percent_and_an_escaped_file_base_are_kept(
     );
 }
 
+/// The first organization keeps at most 4,000 items: the one past them is left out and
+/// counted, and so are the items it holds.
+#[test]
+fn items_past_the_most_a_manifest_keeps_are_left_out_and_counted() {
+    use std::fmt::Write as _;
+    let mut manifest = String::from("<manifest><organizations><organization>");
+    for index in 0..4_001 {
+        write!(
+            manifest,
+            "<item identifier=\"i{index}\"><title>t{index}</title></item>"
+        )
+        .expect("an item");
+    }
+    manifest.push_str("</organization></organizations><resources/></manifest>");
+    let read = super::manifest::read_manifest(manifest.as_bytes()).expect("a manifest");
+    assert_eq!(read.items.len(), 4_000);
+    let last = read.items.last().map(|item| item.title.as_str());
+    assert_eq!(last, Some("t3999"));
+    assert_eq!(read.left_out, 1);
+}
+
 /// A manifest whose walk is long: `bulk` elements the reader passes over, and an
 /// outline of 2,000 units.
 fn long_manifest(bulk: usize) -> String {

@@ -6,6 +6,8 @@ use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use serde_json::Value;
 
+pub(crate) use crate::app::body_markdown::longest_run;
+
 /// The most bytes of one description or comment converted (of JSON, or of a CSV cell):
 /// twice what a body holds ([`BODY_MAX_BYTES`]), so that no text read of one is larger
 /// than that allows. A longer one is left out of its issue, and the summary tells so.
@@ -22,18 +24,6 @@ pub(crate) fn escape_markdown(text: &str) -> String {
         out.push(letter);
     }
     out
-}
-
-/// The longest run of `letter` in `text`: a fence or code span of more is not closed by
-/// any of it.
-pub(crate) fn longest_run(text: &str, letter: char) -> usize {
-    let mut longest = 0;
-    let mut run = 0;
-    for found in text.chars() {
-        run = if found == letter { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    longest
 }
 
 /// Plain text as Markdown: each line escaped ([`escape_markdown`]) and its leading

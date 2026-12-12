@@ -13,10 +13,10 @@ use fvoci_model::{BODY_MAX_BYTES, new_id};
 use jiff::civil::Date;
 
 use super::super::bundle::{SafeBundle, percent_decode_utf8};
+use super::super::held::Held;
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
 use super::bear_apple::common_root;
 use super::google_keep::has_extension;
-use super::held::Held;
 use super::outline::{
     Dialect, Outline, References, Referred, outline_bytes, parse_outline, plain_bytes,
     reference_text, render,

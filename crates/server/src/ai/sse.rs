@@ -140,7 +140,16 @@ pub(crate) fn error_kind(kind: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameSplitter, MOST_PENDING, Malformed};
+    use super::{FrameSplitter, MOST_ERROR_KIND, MOST_PENDING, Malformed, error_kind};
+
+    /// A provider's error kind is logged when it is a short identifier of at most 64
+    /// bytes; a longer one is logged as `unknown`, never cut to a prefix.
+    #[test]
+    fn an_error_kind_past_the_most_logged_is_unknown() {
+        let most = "k".repeat(MOST_ERROR_KIND);
+        assert_eq!(error_kind(Some(&most)), most);
+        assert_eq!(error_kind(Some(&format!("{most}k"))), "unknown");
+    }
 
     #[test]
     fn max_size_frame_matches_when_delimiter_is_joined_or_split_for_lf_and_crlf() {

@@ -7,8 +7,8 @@
 //! customer workspace content, personal spaces, or diaries.
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Extension, FromRequestParts, Path, State};
+use axum::http::request::Parts;
 use fvoci_model::{
     AdminPrivilegePage, OPERATOR_REGISTER_DEFAULT_LIMIT, OPERATOR_REGISTER_MAX_LIMIT,
     OperatorAuditInspectRequest, OperatorAuditInspectResult, OperatorAuditPage, OperatorOverview,
@@ -100,6 +100,45 @@ pub(super) fn client_ip_text(client: Option<Extension<ClientAddress>>) -> String
     address_of(client).map_or_default(|ip| ip.to_string())
 }
 
+/// An administrator of the instance who stepped up of late
+/// ([`App::require_operator_step_up`]), and where the request came from: who an
+/// operator's action is recorded of. Extraction fails as that check does.
+pub(super) struct Operator {
+    user_id: String,
+    client_ip: String,
+    user_agent: String,
+}
+
+impl Operator {
+    /// The operator as their action records them.
+    pub(super) fn ctx(&self) -> OperatorContext<'_> {
+        OperatorContext {
+            actor_user_id: &self.user_id,
+            client_ip: &self.client_ip,
+            user_agent: &self.user_agent,
+        }
+    }
+}
+
+impl FromRequestParts<App> for Operator {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, AppError> {
+        let RequiredSession(session) = RequiredSession::from_request_parts(parts, app).await?;
+        app.require_operator_step_up(&session).await?;
+        let client = parts
+            .extensions
+            .get::<ClientAddress>()
+            .copied()
+            .map(Extension);
+        Ok(Self {
+            user_id: session.user_id,
+            client_ip: client_ip_text(client),
+            user_agent: user_agent(&parts.headers),
+        })
+    }
+}
+
 /// Operator compliance overview
 ///
 /// Returns active/suspended/pending-deletion user counts, shared organization count
@@ -114,11 +153,7 @@ pub(super) fn client_ip_text(client: Option<Extension<ClientAddress>>) -> String
     tag = tag::OPERATOR,
     responses((status = 200, description = "Operator compliance overview.", body = OperatorOverview)),
 )]
-async fn handle_operator_overview(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
+async fn handle_operator_overview(State(app): State<App>, _: Operator) -> ApiResult {
     Ok(json_response(&app.operator_overview().await?))
 }
 
@@ -138,20 +173,11 @@ async fn handle_operator_overview(
 )]
 async fn handle_operator_search_users(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorUserSearchRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_search_users(&ctx, &request).await?,
     ))
@@ -174,21 +200,12 @@ async fn handle_operator_search_users(
 )]
 async fn handle_operator_personal_data_package(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(user_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_personal_data_package(&ctx, &user_id, &request.reason)
             .await?,
@@ -212,21 +229,12 @@ async fn handle_operator_personal_data_package(
 )]
 async fn handle_operator_suspension(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(user_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorSuspensionRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_set_suspension(&ctx, &user_id, &request)
             .await?,
@@ -249,21 +257,12 @@ async fn handle_operator_suspension(
 )]
 async fn handle_operator_erase_user(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(user_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     app.operator_erase_user(&ctx, &user_id, &request.reason)
         .await?;
     Ok(no_content())
@@ -284,21 +283,12 @@ async fn handle_operator_erase_user(
 )]
 async fn handle_operator_verify_email(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(user_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     app.operator_verify_email(&ctx, &user_id, &request.reason)
         .await?;
     Ok(no_content())
@@ -319,21 +309,12 @@ async fn handle_operator_verify_email(
 )]
 async fn handle_operator_release_sso(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    operator: Operator,
     Path(org_id): Path<String>,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorReasonRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     app.operator_release_sso(&ctx, &org_id, &request.reason)
         .await?;
     Ok(no_content())
@@ -357,10 +338,9 @@ async fn handle_operator_release_sso(
 )]
 async fn handle_operator_list_audit(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    _: Operator,
     QueryParams(query): QueryParams<AuditListQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
     let filter = parse_uninspected_only(&query.uninspected_only)?;
     let page = app
@@ -390,20 +370,11 @@ async fn handle_operator_list_audit(
 )]
 async fn handle_operator_inspect_audit(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorAuditInspectRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_inspect_audit(&ctx, &request).await?,
     ))
@@ -424,20 +395,11 @@ async fn handle_operator_inspect_audit(
 )]
 async fn handle_operator_list_privileges(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     let page = app
         .operator_list_privileges(
             &ctx,
@@ -464,10 +426,9 @@ async fn handle_operator_list_privileges(
 )]
 async fn handle_operator_list_destructions(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    _: Operator,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
     let page = app
         .operator_list_destructions(OperatorRegisterQuery {
@@ -492,20 +453,11 @@ async fn handle_operator_list_destructions(
 )]
 async fn handle_operator_update_policies(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-    client: Option<Extension<ClientAddress>>,
-    headers: HeaderMap,
+    operator: Operator,
     body: Bytes,
 ) -> ApiResult {
-    app.require_operator_step_up(&session).await?;
     let request: OperatorPoliciesRequest = decode_object(&body)?;
-    let ip = client_ip_text(client);
-    let ua = user_agent(&headers);
-    let ctx = OperatorContext {
-        actor_user_id: &session.user_id,
-        client_ip: &ip,
-        user_agent: &ua,
-    };
+    let ctx = operator.ctx();
     Ok(json_response(
         &app.operator_update_policies(&ctx, &request).await?,
     ))

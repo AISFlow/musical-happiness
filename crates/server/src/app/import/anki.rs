@@ -34,6 +34,7 @@ use self::media::stage_media;
 use self::schedule::anki_schedule;
 use super::bundle::{BundleEntry, SafeBundle};
 use super::bundle_stream::parse_timeout_error;
+use super::held::Held;
 use super::staged::StagedFile;
 use super::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use crate::app::doomed::Doomed;
@@ -278,7 +279,7 @@ fn draft_deck(
             &unread.reason,
         );
     }
-    let mut spent = 0_usize;
+    let mut held = Held::new(MAX_DRAFT_BYTES);
     // A deck's tag is made once, as its name is read: not once a card.
     let mut deck_tags: HashMap<i64, Option<String>> = HashMap::new();
     for card in &collection.cards {
@@ -293,12 +294,9 @@ fn draft_deck(
         let drafted = draft_card(collection, card, deck_tag.as_deref()).and_then(|(new, media)| {
             let bytes =
                 new.front.len() + new.back.len() + media.iter().map(String::len).sum::<usize>();
-            spent = spent.saturating_add(bytes);
-            if spent > MAX_DRAFT_BYTES {
-                return Err(format!(
-                    "past the {MAX_DRAFT_BYTES} bytes of cards a deck is read with"
-                ));
-            }
+            held.take(bytes).map_err(|_| {
+                format!("past the {MAX_DRAFT_BYTES} bytes of cards a deck is read with")
+            })?;
             Ok((new, media))
         });
         match drafted {

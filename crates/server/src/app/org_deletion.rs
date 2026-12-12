@@ -11,12 +11,11 @@ use fvoci_model::org_deletion::{
     ScheduleOrgDeletionRequest,
 };
 use fvoci_model::passkey::{PASSKEY_PASSWORD_COOLDOWN_MILLIS, PasskeyMadeBy};
-use fvoci_model::{Capability, Session, is_id};
+use fvoci_model::{Capability, Session};
 use fvoci_store::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger, SessionTaken, Tenant};
-use serde_json::json;
 
 use super::App;
-use super::operator_compliance::{AuditTarget, OperatorContext, audit_outcome};
+use super::operator_compliance::{AuditTarget, OperatorContext};
 use super::sso;
 use super::step_up::{StepUpRule, require_step_up};
 use crate::auth::now_millis;
@@ -394,26 +393,13 @@ impl App {
         org_id: &str,
         raw_reason: &str,
     ) -> Result<(), AppError> {
-        let target = AuditTarget {
-            subject_user_id: None,
-            target_org_id: is_id(org_id).then_some(org_id),
-        };
+        let target = AuditTarget::org(org_id);
         let reason = self
             .checked_reason(ctx, ORG_PURGED, target, raw_reason)
             .await?;
         let result = self.purge_for_operator(ctx, org_id, &reason).await;
-        if let Err(error) = &result {
-            self.write_web_audit(
-                ctx,
-                ORG_PURGED,
-                target,
-                &reason,
-                audit_outcome(error),
-                json!({ "status": error.status() }),
-            )
-            .await?;
-        }
-        result
+        self.audit_failure(ctx, ORG_PURGED, target, &reason, result)
+            .await
     }
 
     async fn purge_for_operator(

@@ -18,6 +18,7 @@ use super::{
     normalize_match_key, strip_extension, strip_notion_id,
 };
 use crate::app::files::stored_extension;
+use crate::app::slots::spawn_blocking_holding;
 use crate::error::AppError;
 
 pub(in crate::app::import) async fn convert_markdown_off_thread(
@@ -36,7 +37,7 @@ pub(in crate::app::import) async fn convert_markdown_off_thread(
     ),
     AppError,
 > {
-    tokio::task::spawn_blocking(move || {
+    spawn_blocking_holding(move || {
         let mut resolver = BundleAssetResolver {
             base_dir: &base_dir,
             lookup: &lookup,

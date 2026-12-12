@@ -6,10 +6,18 @@
 //! a limit is refused at once (429) rather than queued: the client says when to try
 //! again. A job whose input is still to arrive claims the user's place alone
 //! ([`Slots::claim`]) and takes one of the server's once it has it ([`Claim::start`]):
-//! a client that sends its file slowly holds no place of anyone else's.
+//! a client that sends its file slowly holds no place of anyone else's. Blocking work a
+//! job leaves running past its deadline keeps the job's place ([`Slot::hold`]).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::task::JoinHandle;
+
+tokio::task_local! {
+    /// The place of the job this task runs, for the blocking work it starts.
+    static HOLDING: Arc<Running>;
+}
 
 /// Why a slot was not given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +107,9 @@ impl Claim {
             }
             held.running += 1;
         }
-        Ok(Slot { claim: self })
+        Ok(Slot {
+            running: Arc::new(Running { claim: self }),
+        })
     }
 }
 
@@ -110,17 +120,51 @@ impl Drop for Claim {
 }
 
 /// A running job's place, the user's and one of the server's; both are given back when
-/// this is dropped, also when the request that holds it is cancelled.
+/// this and every share of it are dropped, also when the request that holds it is
+/// cancelled.
 #[derive(Debug)]
 pub struct Slot {
+    running: Arc<Running>,
+}
+
+#[derive(Debug)]
+struct Running {
     claim: Claim,
 }
 
-impl Drop for Slot {
+impl Drop for Running {
     fn drop(&mut self) {
         let mut held = lock(&self.claim.slots);
         held.running = held.running.saturating_sub(1);
     }
+}
+
+impl Slot {
+    /// Another hold of the same place.
+    pub(crate) fn share(&self) -> Self {
+        Self {
+            running: Arc::clone(&self.running),
+        }
+    }
+
+    /// Runs `job` holding this place. The blocking work it starts with
+    /// [`spawn_blocking_holding`] holds the place too, so work a deadline leaves running
+    /// keeps it until that work ends, and the user's next job is refused until then.
+    pub(crate) async fn hold<F: Future>(self, job: F) -> F::Output {
+        HOLDING.scope(self.running, job).await
+    }
+}
+
+/// [`tokio::task::spawn_blocking`] of `work`, which holds the place of the job this task
+/// runs ([`Slot::hold`]), if it runs one, until it ends.
+pub(crate) fn spawn_blocking_holding<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> JoinHandle<T> {
+    let place = HOLDING.try_with(Arc::clone).ok();
+    tokio::task::spawn_blocking(move || {
+        let _place = place;
+        work()
+    })
 }
 
 #[cfg(test)]

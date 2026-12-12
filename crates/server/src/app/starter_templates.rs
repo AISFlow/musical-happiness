@@ -8,12 +8,14 @@
 mod edu;
 mod irb;
 mod team;
+#[cfg(test)]
+mod tests;
 
 use fvoci_model::starter_template::{StarterTemplateCreated, StarterTemplatePreset};
 use fvoci_model::{
     Block, BlockType, BoardForm, Body, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD,
     CardPropertyDefinition, ContainerVisibility, ContainersAndBlocks, JsonMap, OrgKind,
-    PAGE_ORDER_FIELD, PropertyColor, PropertyOption, PropertyType, new_id,
+    PAGE_ORDER_FIELD, PropertyColor, PropertyOption, PropertyType, ViewType, new_id,
 };
 use serde_json::{Value, json};
 
@@ -134,56 +136,64 @@ pub(super) fn board_view(
     option_ids: &[String],
     shown: &[String],
 ) -> Block {
-    let fields = json!({
-        "viewType": "board",
-        "groupBy": group_by,
-        "visibleGroups": option_ids,
-        "hiddenGroups": [],
-        "collapsedGroups": [],
-        "shownProperties": shown,
-        "sort": [],
-        "filter": {"operation": "and", "filters": []},
-        "columnWidths": {},
-        "columnCalculations": {},
-        "groupCalculations": {},
-        "defaultTemplateId": "",
-    });
-    Block {
-        id: new_id(),
-        container_id: board_id.to_owned(),
-        block_type: BlockType::View,
-        title: title.to_owned(),
-        fields: match fields {
-            Value::Object(m) => m,
-            _ => JsonMap::new(),
-        },
-        ..Block::default()
-    }
+    let shape = ViewShape {
+        view_type: ViewType::Board,
+        group_by: Some(group_by),
+        visible_groups: option_ids,
+        shown,
+    };
+    view(board_id, title, &shape)
 }
 
 pub(super) fn table_view(board_id: &str, title: &str, shown: &[String]) -> Block {
-    let fields = json!({
-        "viewType": "table",
-        "visibleGroups": [],
-        "hiddenGroups": [],
-        "collapsedGroups": [],
-        "shownProperties": shown,
-        "sort": [],
-        "filter": {"operation": "and", "filters": []},
-        "columnWidths": {},
-        "columnCalculations": {},
-        "groupCalculations": {},
-        "defaultTemplateId": "",
-    });
+    let shape = ViewShape {
+        view_type: ViewType::Table,
+        group_by: None,
+        visible_groups: &[],
+        shown,
+    };
+    view(board_id, title, &shape)
+}
+
+/// What tells one starter view from another: the rest of its fields start empty.
+struct ViewShape<'a> {
+    /// Its layout.
+    view_type: ViewType,
+    /// The property a board view groups its cards by.
+    group_by: Option<&'a str>,
+    /// The groups it shows, in order.
+    visible_groups: &'a [String],
+    /// The properties its cards show.
+    shown: &'a [String],
+}
+
+/// A view of the board `board_id` called `title`, shaped as `shape` says.
+fn view(board_id: &str, title: &str, shape: &ViewShape<'_>) -> Block {
+    let mut fields: JsonMap = [
+        ("viewType", json!(shape.view_type)),
+        ("visibleGroups", json!(shape.visible_groups)),
+        ("hiddenGroups", json!([])),
+        ("collapsedGroups", json!([])),
+        ("shownProperties", json!(shape.shown)),
+        ("sort", json!([])),
+        ("filter", json!({"operation": "and", "filters": []})),
+        ("columnWidths", json!({})),
+        ("columnCalculations", json!({})),
+        ("groupCalculations", json!({})),
+        ("defaultTemplateId", json!("")),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value))
+    .collect();
+    if let Some(group_by) = shape.group_by {
+        fields.insert("groupBy".to_owned(), json!(group_by));
+    }
     Block {
         id: new_id(),
         container_id: board_id.to_owned(),
         block_type: BlockType::View,
         title: title.to_owned(),
-        fields: match fields {
-            Value::Object(m) => m,
-            _ => JsonMap::new(),
-        },
+        fields,
         ..Block::default()
     }
 }

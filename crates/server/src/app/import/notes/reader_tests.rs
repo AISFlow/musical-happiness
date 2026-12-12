@@ -20,6 +20,7 @@ use super::google_keep::read_keep;
 use super::outliners::read_outliner;
 use super::pages::{Grouping, stage};
 use super::{Exported, off_runtime};
+use crate::app::slots::{Busy, Slots};
 use crate::error::AppError;
 
 /// A folder of its own for the files of a test, removed with it.
@@ -172,6 +173,30 @@ async fn work_off_the_runtime_runs_on_a_thread_of_its_own_and_is_not_waited_for_
         "not waited for"
     );
     release.send(()).expect("release the work");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn work_left_running_past_its_deadline_holds_the_imports_slot_until_it_ends() {
+    let (slots, limits) = (Slots::new(4), BundleLimits::default());
+    let slot = slots.take("a").expect("a's slot");
+    let (release, held) = mpsc::channel::<()>();
+    let late = off_runtime(
+        &limits,
+        Instant::now() + Duration::from_millis(50),
+        move || held.recv().map_err(AppError::internal),
+    );
+    assert!(is_late(&slot.hold(late).await), "past its time");
+    assert_eq!(
+        slots.take("a").err(),
+        Some(Busy::User),
+        "the work still going holds a's slot"
+    );
+    release.send(()).expect("release the work");
+    let given_back = Instant::now() + Duration::from_secs(10);
+    while slots.take("a").is_err() {
+        assert!(Instant::now() < given_back, "the slot is given back");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test]

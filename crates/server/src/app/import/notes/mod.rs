@@ -12,10 +12,10 @@
 
 mod bear_apple;
 mod enex_data;
+mod enex_metered;
 mod enex_note;
 mod evernote_enex;
 mod google_keep;
-mod held;
 mod html;
 mod html_parts;
 mod markdown_text;
@@ -41,14 +41,19 @@ pub(crate) use enex_data::Base64Span;
 
 use super::ImportOptions;
 use super::bundle::{BundleEntry, SafeBundle};
-use super::bundle_stream::{parse_timeout_error, remaining_timeout};
+use super::bundle_stream::{blocking_within, parse_timeout_error};
 use super::exports::{ExportFiles, StagedExport};
+use super::held::Held;
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, NoteGrouping};
 use crate::app::{App, Device};
 use crate::error::AppError;
-use held::Held;
 use pages::Grouping;
 use resolve::Assets;
+
+/// The most bytes the readers of one export hold at once: the Markdown of its notes, and
+/// the outlines of an outliner's pages with each block's own size. The bodies of an import
+/// hold a million nodes at most: this is room for that many of a few hundred bytes each.
+const MOST_HELD_BYTES: usize = 256 * 1024 * 1024;
 
 /// What an import of notes is asked beyond its format.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -120,7 +125,7 @@ impl Exported {
             assets: Assets::default(),
             summary: ImportSummary::new(format),
             growth: MOST_GROWTH_BYTES,
-            held: Held::default(),
+            held: Held::new(MOST_HELD_BYTES),
         }
     }
 
@@ -137,19 +142,14 @@ impl Exported {
     }
 }
 
-/// Runs `work` off the runtime within what is left of the import's `deadline`. Past it the
-/// import fails; `work` is not stopped, so it is bounded itself.
+/// Runs `work` off the runtime within what is left of the import's `deadline`
+/// ([`blocking_within`]).
 async fn off_runtime<T: Send + 'static>(
     limits: &BundleLimits,
     deadline: Instant,
     work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
-    let remain = remaining_timeout(deadline, limits.parse_timeout)?;
-    let task = tokio::task::spawn_blocking(work);
-    tokio::time::timeout(remain, task)
-        .await
-        .map_err(|_| parse_timeout_error(limits.parse_timeout))?
-        .map_err(|error| AppError::internal(format_args!("note import task failed: {error}")))?
+    blocking_within(deadline, limits.parse_timeout, "note import", work).await?
 }
 
 /// The text of `entry`, a file of the export that may be a note, read within the import's

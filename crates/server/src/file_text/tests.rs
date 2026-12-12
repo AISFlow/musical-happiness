@@ -10,7 +10,10 @@ use super::fixtures::{
 };
 use super::normalize::TextCollector;
 use super::xml::{TagKind, TextMode, XmlHandler, parse_xml};
-use super::{MAX_EXTRACTED_BYTES, extract_file_text, may_have_extractable_text};
+use super::{
+    ExtractDocumentError, MAX_EXTRACTED_BYTES, extract_document, extract_file_text,
+    may_have_extractable_text,
+};
 
 #[test]
 fn docx_extracts_body_tables_headers_footers_and_notes() {
@@ -139,6 +142,43 @@ fn doc_extracts_mixed_utf16_korean_and_cp1252_english_pieces_and_skips_field_cod
             "table={table:?}"
         );
     }
+}
+
+/// A section of `empty` records that carry nothing, then a paragraph of `text`.
+fn hwp_after_empty_records(empty: usize, text: &str) -> Vec<u8> {
+    let mut section = hwp_record(66, 0, &[]).repeat(empty);
+    section.extend_from_slice(&hwp_para_text(text));
+    build_hwp(1, &[&section])
+}
+
+/// A section is read for at most 500,000 records: the paragraph that is the 500,000th is
+/// read, the one after it is not, and the structured reading refuses the document.
+#[test]
+fn hwp_records_past_the_most_a_section_is_read_for_are_not_read() {
+    let within = hwp_after_empty_records(499_999, "last");
+    let past = hwp_after_empty_records(500_000, "past");
+    assert_eq!(extract_file_text(&within), "last");
+    assert_eq!(extract_file_text(&past), "");
+    assert!(extract_document(&within).is_ok());
+    assert!(matches!(
+        extract_document(&past),
+        Err(ExtractDocumentError::LimitsExceeded)
+    ));
+}
+
+/// A paragraph's text record is held whole up to 1 MiB: one past that is skipped, and
+/// the paragraphs after it are still read.
+#[test]
+fn an_hwp_paragraph_record_past_what_is_held_whole_is_skipped() {
+    let after = hwp_para_text("after");
+    let paragraph = |units: usize, letter: u8| {
+        let mut section = hwp_record(67, 0, &[letter, 0].repeat(units));
+        section.extend_from_slice(&after);
+        build_hwp(1, &[&section])
+    };
+    let held = extract_file_text(&paragraph(512 * 1024, b'a'));
+    assert!(held.starts_with("aaaa"), "{:?}", &held[..held.len().min(8)]);
+    assert_eq!(extract_file_text(&paragraph(512 * 1024 + 1, b'b')), "after");
 }
 
 #[test]

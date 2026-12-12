@@ -3,74 +3,31 @@
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::IntoResponse;
+use axum::http::HeaderMap;
 use fvoci_model::Problem;
 use fvoci_model::wiki_seal::{
-    CounterSignSealRequest, CreateRevisionSealRequest, SEAL_LIST_MAX, SealVerification,
-    WikiRevisionDiff, WikiRevisionSeal,
+    CounterSignSealRequest, CreateRevisionSealRequest, SealVerification, WikiRevisionDiff,
+    WikiRevisionSeal,
 };
-use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{READ_DENIED, journal_entry_reached};
-use crate::api::body::decode_object;
 use crate::api::body_versions::version_number;
 use crate::api::contract::params::{
     AcceptLanguage, JournalDiffFromVersion, JournalDiffToVersion, JournalEntryId, JournalId,
     JournalVersionNumber, MemberWorkspaceId, SealsBefore, SealsLimit,
 };
 use crate::api::contract::tag;
-use crate::api::disposition::{Disposition, content_disposition};
 use crate::api::items::{ItemOf, JournalEntryItem};
 use crate::api::query::QueryParams;
+use crate::api::wiki_seals::{COUNTER_SIGN_DENIED, ListSealsQuery, optional_request, receipt};
 use crate::api::workspace::InJournal;
 use crate::api::{ApiResult, Delegated, Read, accept_language, created, json_response};
 use crate::app::App;
-use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 const SEAL_DENIED: &str = "access denied to seal a revision of the journal entry";
-const COUNTER_SIGN_DENIED: &str = "access denied to counter-sign a revision seal";
-const RECEIPT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'";
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct ListSealsQuery {
-    before: String,
-    limit: String,
-}
-
-impl ListSealsQuery {
-    fn page(&self) -> Result<(Option<i64>, u32), AppError> {
-        let before = if self.before.is_empty() {
-            None
-        } else {
-            match self.before.parse::<i64>() {
-                Ok(version) => Some(version),
-                Err(error) => {
-                    return Err(AppError::bad_request(format_args!(
-                        "before must be a version number: {error}"
-                    ))
-                    .with_parameter("before"));
-                }
-            }
-        };
-        if self.limit.is_empty() {
-            return Ok((before, SEAL_LIST_MAX));
-        }
-        match self.limit.parse::<u32>() {
-            Ok(limit) if (1..=SEAL_LIST_MAX).contains(&limit) => Ok((before, limit)),
-            _ => Err(AppError::bad_request(format_args!(
-                "limit must be between 1 and {SEAL_LIST_MAX}"
-            ))
-            .with_parameter("limit")),
-        }
-    }
-}
-
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_journal_entry_body_version_diff))
@@ -165,11 +122,7 @@ async fn handle_seal_journal_entry_body_version(
         .reach(ContainerPermission::ManageCards, SEAL_DENIED)
         .await?;
     let version = version_number(entry.path.version()?)?;
-    let request: CreateRevisionSealRequest = if body.is_empty() {
-        CreateRevisionSealRequest::default()
-    } else {
-        decode_object(&body)?
-    };
+    let request: CreateRevisionSealRequest = optional_request(&body)?;
     let seal = entry
         .ws
         .app
@@ -228,11 +181,7 @@ async fn handle_counter_sign_journal_entry_revision_seal(
         .reach(ContainerPermission::ManageCards, COUNTER_SIGN_DENIED)
         .await?;
     let version = version_number(entry.path.version()?)?;
-    let request: CounterSignSealRequest = if body.is_empty() {
-        CounterSignSealRequest::default()
-    } else {
-        decode_object(&body)?
-    };
+    let request: CounterSignSealRequest = optional_request(&body)?;
     let seal = entry
         .ws
         .app
@@ -274,18 +223,5 @@ async fn handle_download_journal_entry_revision_seal_receipt(
             accept_language(&headers),
         )
         .await?;
-    let disposition = content_disposition(Disposition::Attachment, &filename)?;
-    let csp = HeaderValue::from_static(RECEIPT_CSP);
-    let content_type = HeaderValue::from_static("text/html; charset=utf-8");
-    let response = (
-        StatusCode::OK,
-        [
-            (CONTENT_TYPE, content_type),
-            (CONTENT_SECURITY_POLICY, csp),
-            disposition,
-        ],
-        html,
-    )
-        .into_response();
-    Ok(response)
+    receipt(&filename, html)
 }

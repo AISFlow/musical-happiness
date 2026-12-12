@@ -10,7 +10,7 @@ use super::{
     RandomAssignment, is_asked_type,
 };
 use crate::{
-    CardPropertyDefinition, JsonMap, PropertyType, RefusalReason, Refusals,
+    CardPropertyDefinition, JsonMap, PropertyType, RefusalReason, Refusals, allowlist::holds_nul,
     clear_values_of_another_kind, validate_card_property_kinds, validate_card_property_values,
 };
 
@@ -367,17 +367,5 @@ fn check_assignment(
                 "names an option of the property, once",
             );
         }
-    }
-}
-
-/// Whether a text of `value`, or a name of a member of it, holds the character U+0000.
-fn holds_nul(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.contains('\0'),
-        Value::Array(items) => items.iter().any(holds_nul),
-        Value::Object(members) => members
-            .iter()
-            .any(|(name, member)| name.contains('\0') || holds_nul(member)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
