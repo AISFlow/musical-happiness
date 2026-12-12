@@ -10,55 +10,30 @@ import { importProblem } from '$lib/state/import-problem.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError } from '$lib/state/problems.ts';
 import type { FsrsCardKind } from '$lib/state/fsrs-types.ts';
-import type {
-  HighlightColor,
-  ReaderApi,
-  ReaderCounts,
-  ReaderFeed,
-  ReaderHighlight,
-  ReaderItem,
-  ReaderItemChange,
-  ReaderItemDetail,
-  ReaderImported,
-  ReaderView,
+import {
+  inView,
+  NO_READER_COUNTS,
+  SNAPSHOTS_AT_ONCE,
+  wantsSnapshot,
+  type HighlightColor,
+  type ReaderApi,
+  type ReaderFeed,
+  type ReaderFilter,
+  type ReaderHighlight,
+  type ReaderItem,
+  type ReaderItemChange,
+  type ReaderItemDetail,
+  type ReaderImported,
 } from '$lib/state/reader-types.ts';
-import { SNAPSHOTS_AT_ONCE, wantsSnapshot } from '$lib/state/reader-types.ts';
 
-export interface ReaderFilter {
-  view: ReaderView;
-  feedId?: string | undefined;
-  tag?: string | undefined;
-  q?: string | undefined;
-}
-
-const NO_COUNTS: ReaderCounts = { inboxUnread: 0, inbox: 0, starred: 0, archived: 0, total: 0 };
-
-/** What a failure says to the reader, calmly. */
-export function readerProblem(error: unknown): string {
-  if (!isBackendError(error)) return m.reader_problem_offline();
-  if (error.reason === 'reader_url_refused') return m.reader_problem_refused();
-  if (error.reason === 'reader_fetch_failed') return m.reader_problem_unreadable();
-  if (error.reason === 'plan_limit') return m.reader_problem_plan();
-  if (error.status === 429) return m.reader_problem_busy();
-  if (error.status === 400) return m.reader_problem_invalid();
-  if (error.status === 403) return m.reader_problem_forbidden();
-  if (error.status === 404) return m.reader_problem_gone();
-  return m.reader_problem_offline();
-}
-
-function matchesView(item: ReaderItem, view: ReaderView): boolean {
-  if (view === 'inbox') return !item.isArchived;
-  if (view === 'starred') return item.isStarred;
-  if (view === 'archive') return item.isArchived;
-  return true;
-}
+import { readerProblem } from './reader-problem.ts';
 
 export class ReaderStore {
   readonly workspaceId: string;
   readonly #api: () => Promise<ReaderApi>;
 
   feeds = $state.raw<ReaderFeed[]>([]);
-  counts = $state.raw<ReaderCounts>(NO_COUNTS);
+  counts = $state.raw(NO_READER_COUNTS);
   filter = $state.raw<ReaderFilter>({ view: 'inbox' });
   items = $state.raw<ReaderItem[]>([]);
   nextCursor = $state<string | null>(null);
@@ -224,7 +199,7 @@ export class ReaderStore {
   }
 
   #replace(item: ReaderItem): void {
-    this.items = matchesView(item, this.filter.view)
+    this.items = inView(item, this.filter.view)
       ? this.items.map((one) => (one.id === item.id ? item : one))
       : this.items.filter((one) => one.id !== item.id);
     if (this.open?.item.id === item.id) this.open = { ...this.open, item };
@@ -386,6 +361,34 @@ export class ReaderStore {
     );
     if (!done || this.#isLeft()) return;
     this.#withHighlights(highlight.itemId, (all) => all.filter((one) => one.id !== highlight.id));
+  }
+
+  /** Changes the note or the colour of the reader's own highlight; whether it was kept. */
+  async editHighlight(
+    highlight: ReaderHighlight,
+    change: { note: string; color: HighlightColor },
+  ): Promise<boolean> {
+    const place = { itemId: highlight.itemId, highlightId: highlight.id };
+    const kept = await this.#doing(
+      (api) => api.patchHighlight(this.workspaceId, place, change),
+      () => m.reader_notice_highlight_saved(),
+    );
+    if (!kept || this.#isLeft()) return false;
+    this.#withHighlights(highlight.itemId, (all) =>
+      all.map((one) => (one.id === kept.id ? kept : one)),
+    );
+    return true;
+  }
+
+  /** Renames a feed or files it under another folder (empty for none); whether it was kept. */
+  async editFeed(feed: ReaderFeed, patch: { title: string; folder: string }): Promise<boolean> {
+    const kept = await this.#doing(
+      (api) => api.patchFeed(this.workspaceId, feed.id, patch),
+      (saved) => m.reader_notice_feed_saved({ title: saved.title }),
+    );
+    if (!kept || this.#isLeft()) return false;
+    this.feeds = this.feeds.map((one) => (one.id === kept.id ? kept : one));
+    return true;
   }
 
   async makeCard(highlight: ReaderHighlight, kind: FsrsCardKind = 'qa'): Promise<void> {

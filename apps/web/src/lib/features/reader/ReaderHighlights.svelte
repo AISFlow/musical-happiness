@@ -3,10 +3,11 @@
   note, a way to it in the text, its quote copied as Markdown
   (`> 인용문 — [제목](url)`) and, for the one who marked it, "FSRS 카드 만들기",
   which makes a card of it in one press (a second press finds the same card),
-  and a way to take it away.
+  a way to change its note and colour, and a way to take it away.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
+  import PencilIcon from '@lucide/svelte/icons/pencil';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
@@ -15,9 +16,13 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { quoteMarkdown } from './reader-markdown.ts';
+  import ReaderHighlightEdit from './ReaderHighlightEdit.svelte';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
   let { store, detail }: { store: ReaderStore; detail: ReaderItemDetail } = $props();
+
+  /** The highlight whose note and colour are being changed. */
+  let editing = $state<string | undefined>(undefined);
 
   const highlights = $derived([...detail.highlights].sort((a, b) => a.startOffset - b.startOffset));
 
@@ -58,7 +63,9 @@
           >
             {highlight.quoteText}
           </button>
-          {#if highlight.note}
+          {#if editing === highlight.id}
+            <ReaderHighlightEdit {store} {highlight} onDone={() => (editing = undefined)} />
+          {:else if highlight.note}
             <p class="note">{highlight.note}</p>
           {/if}
           <div class="actions">
@@ -82,6 +89,14 @@
               <CopyIcon />
             </IconButton>
             {#if highlight.mine}
+              <IconButton
+                label={m.reader_highlight_edit()}
+                disabled={store.busy || editing === highlight.id}
+                data-testid="reader-highlight-edit-open"
+                onclick={() => (editing = highlight.id)}
+              >
+                <PencilIcon />
+              </IconButton>
               <IconButton
                 label={m.reader_highlight_delete()}
                 disabled={store.busy}

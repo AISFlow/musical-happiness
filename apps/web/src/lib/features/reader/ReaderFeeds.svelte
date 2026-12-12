@@ -1,11 +1,13 @@
 <!--
   The feeds of the workspace: each with what is unread in it and how its last
   refresh went, a refresh of its own and a way to leave it (for whoever added
-  it, or an admin: the server says no to anyone else); "+ 피드 구독" opens the
+  it, or an admin: the server says no to anyone else), and a way to rename it or
+  file it under a folder (for anyone who reads); "+ 피드 구독" opens the
   field for the address of another, and one button refreshes them all. Choosing
   a feed lists its articles (`onChose`, for the sheet it may be in).
 -->
 <script lang="ts">
+  import PencilIcon from '@lucide/svelte/icons/pencil';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import XIcon from '@lucide/svelte/icons/x';
 
@@ -17,6 +19,7 @@
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
+  import ReaderFeedEdit from './ReaderFeedEdit.svelte';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
   let { store, onChose }: { store: ReaderStore; onChose?: () => void } = $props();
@@ -24,11 +27,16 @@
   let adding = $state(false);
   let address = $state('');
   let problem = $state('');
+  /** The feed whose name and folder are being changed. */
+  let editing = $state<string | undefined>(undefined);
 
   function statusOf(feed: ReaderFeed): string {
-    if (feed.lastError) return m.reader_feed_failed();
-    if (feed.lastFetchedAt === null) return m.reader_feed_never();
-    return m.reader_feed_fetched({ time: relativeTime(feed.lastFetchedAt, getLocale()) });
+    const status = feed.lastError
+      ? m.reader_feed_failed()
+      : feed.lastFetchedAt === null
+        ? m.reader_feed_never()
+        : m.reader_feed_fetched({ time: relativeTime(feed.lastFetchedAt, getLocale()) });
+    return feed.folder ? m.reader_feed_in_folder({ folder: feed.folder, status }) : status;
   }
 
   async function subscribe(event: SubmitEvent): Promise<void> {
@@ -67,42 +75,57 @@
     <ul class="feed-list">
       {#each store.feeds as feed (feed.id)}
         <li class="feed" data-testid="reader-feed">
-          <button
-            type="button"
-            class="feed-choose"
-            aria-current={store.filter.feedId === feed.id ? 'page' : undefined}
-            onclick={() => {
-              void store.list({ view: 'inbox', feedId: feed.id });
-              onChose?.();
-            }}
-          >
-            <span class="feed-title">{feed.title}</span>
-            <span class={['feed-status', { failed: Boolean(feed.lastError) }]}>
-              {statusOf(feed)}
-            </span>
-          </button>
-          {#if feed.unreadCount > 0}
-            <span
-              class="feed-unread"
-              aria-label={m.reader_unread_count({ count: feed.unreadCount })}
+          {#if editing === feed.id}
+            <ReaderFeedEdit {store} {feed} onDone={() => (editing = undefined)} />
+          {:else}
+            <button
+              type="button"
+              class="feed-choose"
+              aria-current={store.filter.feedId === feed.id ? 'page' : undefined}
+              onclick={() => {
+                void store.list({ view: 'inbox', feedId: feed.id });
+                onChose?.();
+              }}
             >
-              {feed.unreadCount}
-            </span>
+              <span class="feed-title">{feed.title}</span>
+              <span class={['feed-status', { failed: Boolean(feed.lastError) }]}>
+                {statusOf(feed)}
+              </span>
+            </button>
+            {#if feed.unreadCount > 0}
+              <span
+                class="feed-unread"
+                aria-label={m.reader_unread_count({ count: feed.unreadCount })}
+              >
+                {feed.unreadCount}
+              </span>
+            {/if}
+            <IconButton
+              label={m.reader_feed_refresh({ title: feed.title })}
+              disabled={store.busy}
+              onclick={() => void refreshOne(feed)}
+            >
+              <RefreshCwIcon />
+            </IconButton>
+            <IconButton
+              label={m.reader_feed_edit({ title: feed.title })}
+              disabled={store.busy}
+              data-testid="reader-feed-edit-open"
+              onclick={() => {
+                problem = '';
+                editing = feed.id;
+              }}
+            >
+              <PencilIcon />
+            </IconButton>
+            <IconButton
+              label={m.reader_feed_unsubscribe({ title: feed.title })}
+              disabled={store.busy}
+              onclick={() => void unsubscribeOne(feed)}
+            >
+              <XIcon />
+            </IconButton>
           {/if}
-          <IconButton
-            label={m.reader_feed_refresh({ title: feed.title })}
-            disabled={store.busy}
-            onclick={() => void refreshOne(feed)}
-          >
-            <RefreshCwIcon />
-          </IconButton>
-          <IconButton
-            label={m.reader_feed_unsubscribe({ title: feed.title })}
-            disabled={store.busy}
-            onclick={() => void unsubscribeOne(feed)}
-          >
-            <XIcon />
-          </IconButton>
         </li>
       {/each}
     </ul>

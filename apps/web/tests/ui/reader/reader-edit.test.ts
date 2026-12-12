@@ -1,0 +1,184 @@
+/**
+ * Changing what is kept of a feed (its name, its folder) and of one's own highlight (its
+ * note, its colour) in the reader: what is sent, what is shown after, and a refusal said
+ * under the fields with what was typed still there.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import ReaderFeeds from '$lib/features/reader/ReaderFeeds.svelte';
+import ReaderHighlights from '$lib/features/reader/ReaderHighlights.svelte';
+import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
+import { BackendError } from '$lib/state/backend.ts';
+import type {
+  ReaderApi,
+  ReaderFeed,
+  ReaderHighlight,
+  ReaderItemDetail,
+} from '$lib/state/reader-types.ts';
+
+afterEach(cleanup);
+
+const feed: ReaderFeed = {
+  id: 'feed-1',
+  workspaceId: 'ws',
+  feedUrl: 'https://example.com/feed.xml',
+  siteUrl: 'https://example.com',
+  title: 'Example news',
+  folder: '',
+  lastFetchedAt: null,
+  lastError: '',
+  unreadCount: 0,
+  createdBy: 'u1',
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+function highlightOf(id: string, mine: boolean): ReaderHighlight {
+  return {
+    id,
+    itemId: 'art',
+    createdBy: mine ? 'u1' : 'u2',
+    mine,
+    quoteText: `Passage ${id}`,
+    note: 'first note',
+    color: 'yellow',
+    startOffset: mine ? 0 : 20,
+    endOffset: mine ? 10 : 30,
+    fsrsCardId: null,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
+
+function apiWith(overrides: Partial<ReaderApi>): ReaderApi {
+  return {
+    feeds: vi.fn(() =>
+      Promise.resolve({
+        feeds: [feed],
+        counts: { inboxUnread: 0, inbox: 0, starred: 0, archived: 0, total: 0 },
+        feedLimit: 200,
+        itemLimit: 20000,
+      }),
+    ),
+    ...overrides,
+  } as unknown as ReaderApi;
+}
+
+const forbidden = () => new BackendError(403, { detail: 'not yours', reason: 'forbidden' });
+
+describe('a feed of the reader', () => {
+  it('is renamed and filed under a folder in its place in the list', async () => {
+    const patchFeed = vi.fn((_ws: string, _id: string, patch: { title?: string; folder?: string }) =>
+      Promise.resolve({ ...feed, title: patch.title ?? feed.title, folder: patch.folder ?? '' }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(apiWith({ patchFeed })));
+    await store.loadFeeds();
+    render(ReaderFeeds, { props: { store } });
+
+    await fireEvent.click(screen.getByTestId('reader-feed-edit-open'));
+    await fireEvent.input(screen.getByTestId('reader-feed-edit-title'), {
+      target: { value: '  Morning news ' },
+    });
+    await fireEvent.input(screen.getByTestId('reader-feed-edit-folder'), {
+      target: { value: 'Daily' },
+    });
+    await fireEvent.submit(screen.getByTestId('reader-feed-edit'));
+
+    expect(patchFeed).toHaveBeenCalledWith('ws', 'feed-1', {
+      title: 'Morning news',
+      folder: 'Daily',
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-feed-edit')).toBeNull();
+    });
+    expect(screen.getByTestId('reader-feed').textContent).toContain('Morning news');
+    expect(screen.getByTestId('reader-feed').textContent).toContain('Daily');
+  });
+
+  it('keeps what was typed and says why when the change is refused', async () => {
+    const patchFeed = vi.fn(() => Promise.reject(forbidden()));
+    const store = new ReaderStore('ws', () => Promise.resolve(apiWith({ patchFeed })));
+    await store.loadFeeds();
+    render(ReaderFeeds, { props: { store } });
+
+    await fireEvent.click(screen.getByTestId('reader-feed-edit-open'));
+    const title = screen.getByTestId<HTMLInputElement>('reader-feed-edit-title');
+    await fireEvent.input(title, { target: { value: 'Mine now' } });
+    await fireEvent.submit(screen.getByTestId('reader-feed-edit'));
+
+    const problem = await screen.findByTestId('reader-feed-edit-problem');
+    expect(problem.textContent).toBe('Only its creator or an admin can do this.');
+    expect(title.value).toBe('Mine now');
+    expect(store.feeds[0]?.title).toBe('Example news');
+  });
+});
+
+describe('a highlight in the reader', () => {
+  async function opened(api: ReaderApi): Promise<{ store: ReaderStore; detail: ReaderItemDetail }> {
+    const store = new ReaderStore('ws', () => Promise.resolve(api));
+    await store.show('art');
+    if (!store.open) throw new Error('the article did not open');
+    return { store, detail: store.open };
+  }
+
+  const itemOf = (highlights: ReaderHighlight[]) =>
+    vi.fn(() =>
+      Promise.resolve({
+        item: { id: 'art', title: 'Article', url: '', canonicalUrl: '', isRead: true },
+        contentMarkdown: 'Body.',
+        highlights,
+      }),
+    );
+
+  it('offers its change only to the one who marked it, and keeps the new note and colour', async () => {
+    const patchHighlight = vi.fn(
+      (_ws: string, _place: unknown, change: { note?: string; color?: string }) =>
+        Promise.resolve({ ...highlightOf('mine', true), ...change }),
+    );
+    const api = apiWith({
+      item: itemOf([highlightOf('mine', true), highlightOf('theirs', false)]),
+      patchHighlight,
+    } as Partial<ReaderApi>);
+    const { store, detail } = await opened(api);
+    render(ReaderHighlights, { props: { store, detail } });
+
+    expect(screen.getAllByTestId('reader-highlight-edit-open')).toHaveLength(1);
+    await fireEvent.click(screen.getByTestId('reader-highlight-edit-open'));
+    await fireEvent.input(screen.getByTestId('reader-highlight-edit-note'), {
+      target: { value: 'second note' },
+    });
+    await fireEvent.click(screen.getByLabelText('Green'));
+    await fireEvent.submit(screen.getByTestId('reader-highlight-edit'));
+
+    expect(patchHighlight).toHaveBeenCalledWith(
+      'ws',
+      { itemId: 'art', highlightId: 'mine' },
+      { note: 'second note', color: 'green' },
+    );
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
+    });
+    const kept = store.open?.highlights.find((one) => one.id === 'mine');
+    expect(kept).toMatchObject({ note: 'second note', color: 'green' });
+  });
+
+  it('keeps the note typed and says why when the change is refused', async () => {
+    const api = apiWith({
+      item: itemOf([highlightOf('mine', true)]),
+      patchHighlight: vi.fn(() => Promise.reject(forbidden())),
+    } as Partial<ReaderApi>);
+    const { store, detail } = await opened(api);
+    render(ReaderHighlights, { props: { store, detail } });
+
+    await fireEvent.click(screen.getByTestId('reader-highlight-edit-open'));
+    const note = screen.getByTestId<HTMLTextAreaElement>('reader-highlight-edit-note');
+    await fireEvent.input(note, { target: { value: 'kept here' } });
+    await fireEvent.submit(screen.getByTestId('reader-highlight-edit'));
+
+    expect((await screen.findByTestId('reader-highlight-edit-problem')).textContent).toBe(
+      'Only its creator or an admin can do this.',
+    );
+    expect(note.value).toBe('kept here');
+  });
+});
