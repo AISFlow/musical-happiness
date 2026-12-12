@@ -5,7 +5,7 @@ import type { TripNote } from '$lib/state/trip-types.ts';
 
 import { noteName } from '../../src/lib/features/trip/trip-format.ts';
 
-function note(id: string, fields: Partial<TripNote> = {}): TripNote {
+function note(id: string, over: Partial<TripNote> = {}): TripNote {
   return {
     id,
     tripId: 'trip-1',
@@ -19,7 +19,7 @@ function note(id: string, fields: Partial<TripNote> = {}): TripNote {
     modifiedBy: 'u1',
     createdAt: 0,
     updatedAt: 0,
-    ...fields,
+    ...over,
   };
 }
 
