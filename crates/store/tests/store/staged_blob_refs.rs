@@ -339,7 +339,8 @@ async fn wait_for(gate: &mut PgConnection, until: i64, done: &JoinHandle<impl Si
 /// live file of the organization shares: the erasure takes the listing before the blob,
 /// as both releases do, so one waits for the other and neither is a deadlock's victim.
 /// The blob is held meanwhile, so that the erasure comes to it first and the release
-/// after it.
+/// after it; the housekeeping's sweep passes the listing the erasure holds, and ends
+/// before the blob is let go of.
 #[tokio::test]
 async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
     for by_the_import in [true, false] {
@@ -379,19 +380,21 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
         let for_release = org.clone();
         let release = tokio::spawn(async move {
             if by_the_import {
-                for_release
-                    .release_staged_blobs(&[lapsed])
-                    .await
-                    .map(|_| ())
+                let released = for_release.release_staged_blobs(&[lapsed]).await;
+                released.map(|zeroed| zeroed.len())
             } else {
                 let swept = for_release
                     .system()
                     .release_lapsed_staged_blobs(&org_id, now)
                     .await;
-                swept.map(|_| ())
+                swept.map(|(taken, _)| taken)
             }
         });
         wait_for(&mut gate, 2, &release).await;
+        assert!(
+            by_the_import || release.is_finished(),
+            "the sweep waits for no row"
+        );
         sqlx::query("ROLLBACK")
             .execute(&mut gate)
             .await
@@ -404,7 +407,7 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
         );
         let released = release.await.expect("the release ends");
         assert!(
-            released.is_ok(),
+            matches!(released, Ok(0)),
             "by the import: {by_the_import}: {released:?}"
         );
         assert_eq!(listed(&test).await, Vec::<String>::new());
@@ -646,6 +649,30 @@ async fn a_sweep_leaves_what_another_transaction_holds_and_gives_back_the_rest()
         .execute(&mut gate)
         .await
         .expect("rollback");
+
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&held_blob)]));
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    assert_eq!(used_bytes(&test).await, 0);
+    test.teardown().await;
+}
+
+/// A listing another transaction is taking off: the sweep passes it, and gives back the
+/// rest at once; the next one gives it back once it is let go of.
+#[tokio::test]
+async fn a_sweep_passes_a_listing_another_transaction_holds() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let (held, free) = (new_id(), new_id());
+    let held_blob = stage(&test, &held, (100, 3), now).await;
+    let free_blob = stage(&test, &free, (200, 4), now).await;
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    let listing = "SELECT 1 FROM staged_blob_refs WHERE file_id = $1::uuid FOR UPDATE";
+    hold(&mut gate, listing, &held).await;
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&free_blob)]));
+    assert_eq!(listed(&test).await, std::slice::from_ref(&held));
+    let_go(&mut gate).await;
 
     let swept = sweep(&test, &test.org_id, now).await;
     assert_eq!(swept, (1, vec![BlobKey::for_id(&held_blob)]));
