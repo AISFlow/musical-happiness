@@ -653,3 +653,39 @@ async fn a_sweep_leaves_what_another_transaction_holds_and_gives_back_the_rest()
     assert_eq!(used_bytes(&test).await, 0);
     test.teardown().await;
 }
+
+/// A thousand listings of a blob another transaction holds come before one of a blob
+/// that none does: the sweep reads on past them in the order of the files, and gives
+/// the last one back.
+#[tokio::test]
+async fn a_sweep_reads_on_past_a_thousand_listings_of_a_held_blob() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let held_blob = stage(&test, &new_id(), (100, 3), now).await;
+    let mut more: Vec<String> = (0..1_000).map(|_| new_id()).collect();
+    more.sort();
+    let last = new_id();
+    assert!(more.iter().all(|file| *file < last), "{last}");
+    let free_blob = stage(&test, &last, (200, 4), now).await;
+    let mut gate = common::connect_past_the_store(&test.database_connection()).await;
+    sqlx::query(
+        "INSERT INTO staged_blob_refs (org_id, file_id, blob_id, release_after) \
+         SELECT $1::uuid, file::uuid, $2::uuid, now() - interval '1 hour' \
+         FROM unnest($3::text[]) AS file",
+    )
+    .bind(&test.org_id)
+    .bind(&held_blob)
+    .bind(&more)
+    .execute(&mut gate)
+    .await
+    .expect("the listings are stored");
+    let blob = "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE";
+    hold(&mut gate, blob, &held_blob).await;
+
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&free_blob)]));
+    assert_eq!(listed(&test).await.len(), 1_001);
+    assert_eq!(used_bytes(&test).await, 100);
+    let_go(&mut gate).await;
+    test.teardown().await;
+}

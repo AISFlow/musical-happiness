@@ -23,6 +23,10 @@ const PER_STATEMENT: usize = 1_000;
 /// time.
 const ORGANIZATIONS_AT_ONCE: i64 = 100;
 
+/// The most statements in which the housekeeping reads an organization's lapsed listings
+/// in one transaction, past those whose blobs another transaction holds.
+const READS_AT_ONCE: usize = 10;
+
 /// A listing taken off: its organization, its file and its blob.
 pub(crate) struct Taken {
     org: String,
@@ -283,8 +287,10 @@ impl Store {
     /// recorded no file or never will. Waits for no row: what another transaction holds
     /// (a listing it is taking off, a blob, or the organization's storage, and with it
     /// every listing of the organization) is left to the next run, and the rest given
-    /// back. Returns how many it gave back and the places of the blobs no reference holds
-    /// any more, doomed and due now.
+    /// back. Reads on in the order of the files past listings whose blobs are held, ten
+    /// thousand at most. Returns how many it gave back and the places of the blobs no
+    /// reference holds any more, doomed and due now: none once nothing is left to give
+    /// back, or none could be.
     ///
     /// # Errors
     ///
@@ -295,22 +301,38 @@ impl Store {
         now: i64,
     ) -> Result<(usize, Vec<String>), StoreError> {
         self.transaction(async |scope| {
-            let mut sql =
-                scope.sql("SELECT org_id, file_id, blob_id FROM staged_blob_refs WHERE org_id = ");
-            sql.bind(Id(org_id))
-                .push_bind(" AND release_after <= ", Time(now))
-                .push(" ORDER BY file_id LIMIT ")
-                .bind(i64::try_from(PER_STATEMENT).unwrap_or(i64::MAX))
-                .push_lock(scope.skipping_held(RowLock::Update));
-            let lapsed = read_taken(scope, sql).await?;
-            let ids: Vec<&str> = lapsed.iter().map(|t| t.blob.as_str()).collect();
-            let locked = lock_free_blobs_in_tx(scope, &ids).await?;
-            let free: BTreeSet<&str> = locked.iter().map(|(blob, ..)| blob.as_str()).collect();
-            let taken: Vec<Taken> = lapsed
-                .into_iter()
-                .filter(|listing| free.contains(listing.blob.as_str()))
-                .collect();
-            if taken.is_empty() || !hold_free_storage(scope, org_id).await? {
+            let mut after: Option<String> = None;
+            let mut reads = 0;
+            let (taken, locked) = loop {
+                let mut sql = scope
+                    .sql("SELECT org_id, file_id, blob_id FROM staged_blob_refs WHERE org_id = ");
+                sql.bind(Id(org_id))
+                    .push_bind(" AND release_after <= ", Time(now));
+                if let Some(after) = &after {
+                    sql.push_bind(" AND file_id > ", Id(after));
+                }
+                sql.push(" ORDER BY file_id LIMIT ")
+                    .bind(i64::try_from(PER_STATEMENT).unwrap_or(i64::MAX))
+                    .push_lock(scope.skipping_held(RowLock::Update));
+                let lapsed = read_taken(scope, sql).await?;
+                reads += 1;
+                let ids: Vec<&str> = lapsed.iter().map(|t| t.blob.as_str()).collect();
+                let locked = lock_free_blobs_in_tx(scope, &ids).await?;
+                let free: BTreeSet<&str> = locked.iter().map(|(blob, ..)| blob.as_str()).collect();
+                let read_all = lapsed.len() < PER_STATEMENT;
+                after = lapsed.last().map(|listing| listing.file.clone());
+                let taken: Vec<Taken> = lapsed
+                    .into_iter()
+                    .filter(|listing| free.contains(listing.blob.as_str()))
+                    .collect();
+                if !taken.is_empty() {
+                    break (taken, locked);
+                }
+                if read_all || reads == READS_AT_ONCE {
+                    return Ok((0, Vec::new()));
+                }
+            };
+            if !hold_free_storage(scope, org_id).await? {
                 return Ok((0, Vec::new()));
             }
             remove_in_tx(scope, &taken).await?;
