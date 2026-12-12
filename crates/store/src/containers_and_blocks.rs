@@ -137,9 +137,9 @@ impl<'a, E> NewContainers<'a, E> {
         self
     }
 
-    /// Records `files` whose blobs were already committed by `StreamingBlobSink`.
+    /// Records `files` whose blobs an import staged (`StreamingBlobSink::finish_staged`).
     pub fn recording_committed_blobs(mut self, files: &'a [FileRecord]) -> Self {
-        (self.files, self.blobs) = (files, BlobAccounting::AlreadyCommitted);
+        (self.files, self.blobs) = (files, BlobAccounting::Staged);
         self
     }
 

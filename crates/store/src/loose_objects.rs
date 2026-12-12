@@ -413,6 +413,9 @@ pub(crate) enum BlobAccounting {
     IncrementNew,
     /// Blobs were already ref-counted and quota-settled by `StreamingBlobSink`.
     AlreadyCommitted,
+    /// As [`Self::AlreadyCommitted`], for an import: each reference listed for its file
+    /// (`staged_blob_refs`), which the file takes, and must find.
+    Staged,
 }
 
 /// Completes a batch staged with [`stage_written_files`] at the end of the transaction:

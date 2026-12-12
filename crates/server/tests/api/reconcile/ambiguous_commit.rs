@@ -5,7 +5,7 @@
 //! sweep keeps what a row holds and removes the rest, both only after the settle window.
 
 use fvoci_model::{Block, BlockType, ContainerVisibility, JsonMap, new_id};
-use fvoci_server::app::{ImportFormat, NoteGrouping, NoteImport};
+use fvoci_server::app::{ImportFormat, NoteGrouping, NoteImport, WRITING_GRACE_MILLIS};
 use fvoci_server::auth::now_millis;
 use fvoci_store::testing::CONN_STRING_ENV;
 use reqwest::StatusCode;
@@ -23,6 +23,9 @@ const RECORDS_A_FILE: &str = "INSERT INTO files (";
 
 /// Past the settle window of an unsettled object (`WRITE_SETTLE_MILLIS`, an hour).
 const PAST_THE_WINDOW: i64 = 61 * 60 * 1000;
+
+/// Past the time of a staged blob reference's listing (`WRITING_GRACE_MILLIS`).
+const PAST_THE_GRACE: i64 = WRITING_GRACE_MILLIS + 60 * 1000;
 
 /// A server whose every connection to its database goes through a [`CommitProxy`].
 async fn proxied() -> (CommitProxy, TestServer) {
@@ -133,6 +136,16 @@ async fn every_record_has_its_object(ts: &TestServer) {
     for path in recorded_paths(ts).await {
         assert!(exists(ts, &path).await, "{path} is recorded and gone");
     }
+}
+
+/// The files whose staged blob references are still listed (`staged_blob_refs`).
+async fn staged_listings(ts: &TestServer) -> Vec<String> {
+    ts.app
+        .store()
+        .system()
+        .texts_unchecked("SELECT file_id::text FROM staged_blob_refs ORDER BY 1")
+        .await
+        .expect("the listings are read")
 }
 
 /// A board with a card whose attachment is an uploaded file.
@@ -278,11 +291,12 @@ async fn a_restored_version_whose_commit_answer_is_lost_keeps_its_object() {
     ts.teardown().await;
 }
 
-/// An import's blobs, whose references are counted before its transaction: with its
-/// `COMMIT` lost they are given back once the settle window ends with its files still not
-/// recorded, and with the answer lost its files hold them and nothing is given back.
+/// An import's blobs, whose references are counted before its transaction and listed
+/// for its files: with its `COMMIT` lost they stay listed, and a server started again
+/// within their time, which knows nothing of the import, gives them back once it has
+/// passed; with the answer lost its files took the listings, and nothing is given back.
 #[tokio::test]
-async fn an_imports_staged_blobs_are_judged_by_whether_its_files_are_recorded() {
+async fn an_imports_staged_blobs_are_given_back_by_their_listings_after_a_restart() {
     for lost in [Lost::Commit, Lost::Answer] {
         let (proxy, ts) = proxied().await;
         let dir = std::env::temp_dir().join(format!("fvoci-unsettled-{}", new_id()));
@@ -311,18 +325,23 @@ async fn an_imports_staged_blobs_are_judged_by_whether_its_files_are_recorded() 
         assert!(outcome.is_err(), "{lost:?}");
         let staged = blobs_no_row_holds(&ts).await;
         assert_eq!(staged.is_empty(), lost == Lost::Answer, "{lost:?}");
-        remove_doomed(&ts, now_millis()).await;
+        let listed = staged_listings(&ts).await;
+        assert_eq!(listed.is_empty(), lost == Lost::Answer, "{lost:?}");
+        let ts = ts.killed_and_started_again(async |_| {}).await;
+        remove_doomed(&ts, now_millis() + PAST_THE_WINDOW).await;
         assert_eq!(
             blobs_no_row_holds(&ts).await,
             staged,
-            "kept within the window"
+            "kept within their time"
         );
-        remove_doomed(&ts, now_millis() + PAST_THE_WINDOW).await;
+        assert_eq!(staged_listings(&ts).await, listed, "{lost:?}");
+        remove_doomed(&ts, now_millis() + PAST_THE_GRACE).await;
         assert_eq!(
             blobs_no_row_holds(&ts).await,
             Vec::<String>::new(),
             "{lost:?}"
         );
+        assert_eq!(staged_listings(&ts).await, Vec::<String>::new());
         every_record_has_its_object(&ts).await;
         std::fs::remove_dir_all(&dir).expect("the directory goes");
         ts.teardown().await;

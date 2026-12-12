@@ -79,6 +79,41 @@ impl StreamingBlobSink {
         }
     }
 
+    /// Finalizes the upload for a staged import's file `file_id`, returning both the
+    /// committed deduplicated [`BlobRef`] and bounded extracted search text without
+    /// inserting a `files` row yet. The reference is listed for the file, to be taken by
+    /// the import's transaction or given back once [`WRITING_GRACE_MILLIS`] has passed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
+    pub(in crate::app) async fn finish_staged(
+        mut self,
+        file_id: &str,
+    ) -> Result<StagedBlobOutcome, AppError> {
+        let captured = match self.capture.take() {
+            Some(spill) => spill.into_captured().await,
+            None => CapturedUpload::NotCandidate,
+        };
+        let extraction = extract_captured_upload(&self.app, captured).await;
+        let staged = BlobAttach::Staged {
+            file_id,
+            release_after: now_millis().saturating_add(WRITING_GRACE_MILLIS),
+        };
+        match self.finish_inner(Some(staged), Reservation::Settle).await {
+            Ok(outcome) => {
+                self.finished = true;
+                let blob = outcome.blob;
+                Ok(StagedBlobOutcome { blob, extraction })
+            }
+            Err(error) => {
+                let reason = abort_reason_for(&error);
+                self.abort_internal(reason).await;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) async fn finish_inner(
         &mut self,
         attach: Option<BlobAttach<'_>>,

@@ -68,10 +68,10 @@ enum Removal {
 }
 
 impl App {
-    /// Judges the staged blobs of this process's imports whose commit is not known
-    /// (`app::import::staged_blobs::UnsettledStaged`). Then
-    /// dooms the objects whose writing stopped long ago, removes the doomed objects that
-    /// are due at `now`, up to 5,000 a run, and counts what is listed into the metrics.
+    /// Gives back the blob references that imports staged and no file took by their
+    /// time (`Store::release_lapsed_staged_blobs`), up to 5,000 a run. Then dooms the
+    /// objects whose writing stopped long ago, removes the doomed objects that are due
+    /// at `now`, up to 5,000 a run, and counts what is listed into the metrics.
     /// What cannot be removed is noted with the kind of its error and tried again later.
     ///
     /// # Errors
@@ -80,10 +80,8 @@ impl App {
     /// once it lost it during the run), and the store's error if the list cannot be
     /// read, or counted for the metrics.
     pub async fn remove_doomed_objects(&self, now: i64) -> Result<RemovedObjects, AppError> {
-        // This process's own: judged whether or not it holds the lock.
-        let unsettled = self.upload_concurrency().unsettled_staged();
-        unsettled.judge(self, now).await;
         self.require_server_lock()?;
+        self.release_lapsed_staged_blobs(now).await;
         // While rows name places otherwise than the one way, every place counts as held
         // (`Store::held_objects`): the doomed objects wait, listed, for those rows to be
         // written the one way, rather than be taken off the list as kept.
@@ -179,6 +177,27 @@ impl App {
 
     /// Keeps a doomed object that something holds, and takes it off the list: whatever
     /// doomed it was wrong, which is logged as an error.
+    /// Gives back the staged blob references still listed past their time at `now`, up
+    /// to [`DOOMED_PER_RUN`]; their blobs no reference holds any more are doomed, due
+    /// now. What fails is logged and left listed for the next run.
+    async fn release_lapsed_staged_blobs(&self, now: i64) {
+        let mut released = 0;
+        while released < DOOMED_PER_RUN {
+            match self.store().release_lapsed_staged_blobs(now).await {
+                Ok((0, _)) => break,
+                Ok((taken, zeroed)) => {
+                    released += taken;
+                    let zeroed = zeroed.len();
+                    tracing::warn!(taken, zeroed, "gave back staged import blobs no file took");
+                }
+                Err(error) => {
+                    tracing::error!(%error, "unable to give back lapsed staged import blobs");
+                    break;
+                }
+            }
+        }
+    }
+
     async fn keep_held(&self, path: &str, now: i64) -> Removal {
         tracing::error!(
             path,

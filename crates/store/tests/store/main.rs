@@ -148,6 +148,7 @@ mod sessions;
 mod setup;
 mod signup_lock_order;
 mod signups;
+mod staged_blob_refs;
 mod stats_days;
 mod storage_quota_and_blobs;
 mod subscriptions;

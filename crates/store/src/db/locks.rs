@@ -338,6 +338,8 @@ pub(crate) enum LockRank {
     LibraryItem,
     /// Annotation (`library_annotations`), sorted, after the [`Self::LibraryItem`] it is of.
     LibraryAnnotation,
+    /// A reference counted for an import's file (`staged_blob_refs`), held before its blob.
+    StagedBlob,
     /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
     Blob,
     /// Organization storage counter and reservations (`org_storage`, `storage_reservations`).
@@ -407,13 +409,12 @@ impl TakenLock {
     }
 }
 
-/// Records the lock of `key` at `rank`, asserting that it comes after what `locks` holds:
-/// a deeper rank than the last lock, or the same rank and a greater key (any key for
-/// [`LockRank::WorkspaceMembers`]). A new pass ([`pass_under`]) is checked against the
-/// previous pass under the same lock, and nothing recorded is forgotten: what each pass
-/// takes is checked within it, and a lock that is not a new pass against the last.
-/// Nothing is a new pass once [`LockRank::Users`] is held. A lock held already is
-/// taken again as [`strengthen`] says.
+/// Records the lock of `key` at `rank`, asserting that it comes after what `locks` holds: a deeper
+/// rank than the last lock, or the same rank and a greater key (any key for
+/// [`LockRank::WorkspaceMembers`]). A new pass ([`pass_under`]) is checked against the previous
+/// pass under the same lock, and nothing recorded is forgotten: what each pass takes is checked
+/// within it, and a lock that is not a new pass against the last. Nothing is a new pass once
+/// [`LockRank::Users`] is held. A lock held already is taken again as [`strengthen`] says.
 #[cfg(debug_assertions)]
 pub(super) fn push_checked_lock(
     locks: &mut Vec<TakenLock>,

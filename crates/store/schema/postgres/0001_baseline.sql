@@ -3938,6 +3938,29 @@ CREATE POLICY org_wall ON blobs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- A reference to a blob, and its bytes in `org_storage.used_bytes`, counted for a file
+-- an import has yet to record (`file_id`). The transaction that records the file takes
+-- the row off, and fails if it is gone; the import gives back what it still lists when
+-- it fails, and the housekeeping what is still listed at `release_after`.
+CREATE TABLE staged_blob_refs (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    file_id uuid NOT NULL,
+    blob_id uuid NOT NULL,
+    release_after timestamptz NOT NULL,
+    CONSTRAINT staged_blob_refs_pkey PRIMARY KEY (org_id, file_id),
+    CONSTRAINT staged_blob_refs_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT staged_blob_refs_blob_org_fkey
+        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id) ON DELETE CASCADE
+);
+CREATE INDEX staged_blob_refs_blob_idx ON staged_blob_refs (org_id, blob_id);
+CREATE INDEX staged_blob_refs_release_after_idx ON staged_blob_refs (release_after);
+ALTER TABLE staged_blob_refs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE staged_blob_refs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON staged_blob_refs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- The keys of tables made before the tables they name.
 ALTER TABLE files ADD CONSTRAINT files_blob_org_fkey
     FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
