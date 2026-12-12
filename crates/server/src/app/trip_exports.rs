@@ -8,6 +8,7 @@
 //! What the notes' editors typed is written to the notes first; no export makes an
 //! outbound request.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use fvoci_model::{
@@ -111,21 +112,56 @@ fn place_name(place: &TripNotePlace) -> String {
     }
 }
 
-/// The name a day's note goes by in an export: its title, or its trip's for a day without
-/// one, which a reader's language names on the screen but a file has no language for.
-fn day_name<'s>(source: &'s ExportSource, note: &'s TripNote) -> &'s str {
-    if note.title.trim().is_empty() {
-        &source.title
+/// The name the note titled `title` of the section `section` (and the day `day`) goes
+/// by in a file, which has no reader's language to name an untitled day in as the trip's
+/// screen does: its title; else, for a day, its trip's title and its day
+/// (`Jeju · 2026-07-10`), or its `place` among the trip's days where it has none
+/// (`Jeju · #2`), either alone for a trip without a title; else its trip's title, or its
+/// section (`overview`) for a trip without one. Never empty.
+pub(crate) fn file_label(
+    trip_title: &str,
+    title: &str,
+    section: TripSectionKind,
+    day: Option<&str>,
+    place: u32,
+) -> String {
+    if !title.trim().is_empty() {
+        return title.to_owned();
+    }
+    let trip = trip_title.trim();
+    let own = match section {
+        TripSectionKind::Day => day.map_or_else(|| format!("#{place}"), str::to_owned),
+        _ if !trip.is_empty() => return trip.to_owned(),
+        section => section.as_str().to_owned(),
+    };
+    if trip.is_empty() {
+        own
     } else {
-        &note.title
+        format!("{trip} · {own}")
     }
 }
 
-fn note_title<'n>(notes: &'n [TripNote], note_id: &str) -> &'n str {
-    notes
+/// The name each note of `source` goes by in a file ([`file_label`]), by its id: each
+/// resolved once, a day's place counted in the notes' order.
+fn note_labels(source: &ExportSource) -> HashMap<&str, String> {
+    let mut days = 0_u32;
+    source
+        .notes
         .iter()
-        .find(|note| note.id == note_id)
-        .map_or("", |note| note.title.as_str())
+        .map(|note| {
+            if note.section_kind == TripSectionKind::Day {
+                days += 1;
+            }
+            let day = note.day_date.as_deref();
+            let label = file_label(&source.title, &note.title, note.section_kind, day, days);
+            (note.id.as_str(), label)
+        })
+        .collect()
+}
+
+/// The label of the note `note_id` among `labels` ([`note_labels`]).
+fn label_of<'l>(labels: &'l HashMap<&str, String>, note_id: &str) -> &'l str {
+    labels.get(note_id).map_or("", String::as_str)
 }
 
 /// The places of each day's note, in the notes' order, with the note.
@@ -156,13 +192,14 @@ pub(crate) fn render_gpx(source: &ExportSource) -> String {
     );
     push_xml_escaped(&mut xml, &source.title);
     xml.push_str("</name>\n  </metadata>\n");
+    let labels = note_labels(source);
     for place in &source.plan.places {
         let (lat, lng) = (place.place.lat, place.place.lng);
         let _ = writeln!(xml, "  <wpt lat=\"{lat:.6}\" lon=\"{lng:.6}\">");
         xml.push_str("    <name>");
         push_xml_escaped(&mut xml, &place_name(place));
         xml.push_str("</name>\n    <desc>");
-        let mut desc = note_title(&source.notes, &place.note_id).to_owned();
+        let mut desc = label_of(&labels, &place.note_id).to_owned();
         if let Some(time) = &place.place.time {
             let _ = write!(desc, " {time}");
         }
@@ -178,7 +215,7 @@ pub(crate) fn render_gpx(source: &ExportSource) -> String {
             &mut xml,
             note.day_date
                 .as_deref()
-                .unwrap_or_else(|| day_name(source, note)),
+                .unwrap_or_else(|| label_of(&labels, &note.id)),
         );
         xml.push_str("</name>\n    <trkseg>\n");
         for place in places {
@@ -193,6 +230,7 @@ pub(crate) fn render_gpx(source: &ExportSource) -> String {
 
 /// Renders an RFC 7946 `FeatureCollection`: `[lng, lat]` points and each day's route.
 fn render_geojson(source: &ExportSource) -> Result<String, AppError> {
+    let labels = note_labels(source);
     let mut features: Vec<Value> = source
         .plan
         .places
@@ -203,7 +241,7 @@ fn render_geojson(source: &ExportSource) -> Result<String, AppError> {
                 "geometry": { "type": "Point", "coordinates": [place.place.lng, place.place.lat] },
                 "properties": {
                     "noteId": place.note_id,
-                    "noteTitle": note_title(&source.notes, &place.note_id),
+                    "noteTitle": label_of(&labels, &place.note_id),
                     "sectionKind": place.section_kind.as_str(),
                     "dayDate": place.day_date,
                     "ordinal": place.place.ordinal,
@@ -225,7 +263,11 @@ fn render_geojson(source: &ExportSource) -> Result<String, AppError> {
         features.push(json!({
             "type": "Feature",
             "geometry": { "type": "LineString", "coordinates": line },
-            "properties": { "noteId": note.id, "noteTitle": note.title, "dayDate": note.day_date },
+            "properties": {
+                "noteId": note.id,
+                "noteTitle": label_of(&labels, &note.id),
+                "dayDate": note.day_date,
+            },
         }));
     }
     let collection = json!({
@@ -251,6 +293,7 @@ pub(crate) fn render_ics(source: &ExportSource, dtstamp: &str) -> String {
         &mut out,
         &format!("X-WR-CALNAME:{}", escape_ics(&source.title)),
     );
+    let labels = note_labels(source);
     for (note, places) in day_routes(source) {
         let Some(day) = note.day_date.as_deref().map(compact_date) else {
             continue;
@@ -259,7 +302,7 @@ pub(crate) fn render_ics(source: &ExportSource, dtstamp: &str) -> String {
         push_ics_line(&mut out, &format!("UID:trip-note-{}@fvoci", note.id));
         push_ics_line(&mut out, &format!("DTSTAMP:{dtstamp}"));
         push_ics_line(&mut out, &format!("DTSTART;VALUE=DATE:{day}"));
-        let summary = escape_ics(day_name(source, note));
+        let summary = escape_ics(label_of(&labels, &note.id));
         push_ics_line(&mut out, &format!("SUMMARY:{summary}"));
         push_ics_line(&mut out, "END:VEVENT");
         for place in places {
