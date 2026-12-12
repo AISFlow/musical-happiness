@@ -54,6 +54,16 @@ use super::Layer;
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
+/// The layers whose tests alone may name another, `(layer, named)`: the tests are the
+/// modules named `tests` in the layer's code. The child's tests read the collections the
+/// fixtures write; the child itself names none.
+const TESTS_MAY_USE: &[(&str, &str)] = &[("anki_child", "anki_fixtures")];
+
+/// Whether the tests of `from` may name `to` ([`TESTS_MAY_USE`]).
+pub(crate) fn tests_may_name(from: &Layer, to: &Layer) -> bool {
+    TESTS_MAY_USE.contains(&(from.name, to.name))
+}
+
 pub(crate) const LAYERS: &[Layer] = &[
     Layer {
         name: "http",
@@ -293,13 +303,7 @@ pub(crate) const LAYERS: &[Layer] = &[
     Layer {
         name: "anki_child",
         owns: &["fvoci_anki_collection::child"],
-        may_use: &[
-            "sqlite",
-            "confine",
-            "model",
-            "anki_collection",
-            "anki_fixtures",
-        ],
+        may_use: &["sqlite", "confine", "model", "anki_collection"],
         handles: &[],
         // The child reads the copy from its standard input into SQLite's memory and
         // writes records to its standard output. It names no file and no socket.

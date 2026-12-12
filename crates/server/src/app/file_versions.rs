@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::App;
 use super::blocks::ChangeNotification;
 use super::files::{FILE, StoredTextExtraction, stored_extension};
-use super::loose_objects::WrittenPlace;
+use super::loose_objects::{Written, WrittenPlace, finish_failed_places};
 use super::plans::StorageReservationGuard;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{ExtractedText, compute_line_diff, is_text_diffable_extension};
@@ -411,11 +411,12 @@ impl App {
                 ))
             }
             Ok(VersionRestored::Stale { current }) => {
-                abort_restore(reservation, written).await;
+                finish_failed_places(written, Some(reservation), Written::Settled).await;
                 Err(stale(base, current))
             }
             Err(error) => {
-                abort_restore(reservation, written).await;
+                let how = Written::of_store_error(&error);
+                finish_failed_places(written, Some(reservation), how).await;
                 Err(restore_store_error(error))
             }
         }
@@ -438,14 +439,6 @@ impl App {
             .await?;
         let copy_path = place.path().to_owned();
         Ok((Some(place), copy_path))
-    }
-}
-
-/// Releases the storage reservation and gives up any copied loose object on failed restore.
-async fn abort_restore(reservation: StorageReservationGuard, written: Option<WrittenPlace>) {
-    reservation.release().await;
-    if let Some(w) = written {
-        w.give_up().await;
     }
 }
 

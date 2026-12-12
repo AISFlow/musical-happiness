@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 
 use super::accept_language::{Device, Reader};
 use super::container_copies::{counted_as, titles_in};
-use super::loose_objects::WrittenPlace;
+use super::loose_objects::{Written, WrittenPlace, finish_failed_places};
 use super::pages::refused_without_member;
 use super::plans::StorageReservationGuard;
 use super::templates::{TEMPLATE_MARKS, changes_of_copy};
@@ -328,7 +328,7 @@ impl App {
             user_id,
             now,
         ) {
-            release_written_places(written_places, reservation).await;
+            finish_failed_places(written_places, reservation, Written::Settled).await;
             return Err(error);
         }
         let ordered_blocks = order_parents_before_children(blocks, &new_container_id);
@@ -635,22 +635,13 @@ async fn commit_copied_stream(
             Ok(members)
         }
         Err(error) => {
-            release_written_places(written_places, reservation).await;
-            Err(match error {
+            let error = match error {
                 StreamCreateError::Producer(err) => err,
                 StreamCreateError::Incomplete => AppError::internal("copy stream incomplete"),
                 StreamCreateError::Store(err) => AppError::from(err),
-            })
+            };
+            finish_failed_places(written_places, reservation, Written::of_app_error(&error)).await;
+            Err(error)
         }
     }
-}
-
-async fn release_written_places(
-    places: Vec<WrittenPlace>,
-    reservation: Option<StorageReservationGuard>,
-) {
-    for place in places {
-        place.give_up().await;
-    }
-    StorageReservationGuard::release_optional(reservation).await;
 }

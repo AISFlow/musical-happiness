@@ -35,16 +35,17 @@ use unicode_normalization::UnicodeNormalization as _;
 use self::board_csv::{CellNames, board_csv, computed_cell, related_cards};
 use self::layout::{FILES_FOLDER, Placed, layout};
 use self::names::{Folder, file_name_of, front_matter, name_of};
-use super::App;
 use super::body_markdown::{ExportPlaces, Exported, MarkdownReader, relative};
 use super::export::{ExportedArchive, is_stored_name, utc};
 use super::references::MAX_REFERENCE_IDS;
+use super::{App, Slot};
 use crate::error::AppError;
 use crate::metrics::ContainerWork;
 
 impl App {
     /// Builds the export of `container` in Markdown files, as `reader` reads it, in a
-    /// temporary file, and returns it open (as [`App::export_archive`] does an archive).
+    /// temporary file, and returns it open with the export's `slot` (as
+    /// [`App::export_archive_holding`] does an archive).
     ///
     /// # Errors
     ///
@@ -54,7 +55,8 @@ impl App {
         &self,
         reader: MarkdownReader<'_>,
         container: &Container,
-    ) -> Result<ExportedArchive, AppError> {
+        slot: Option<Slot>,
+    ) -> Result<(ExportedArchive, Option<Slot>), AppError> {
         self.write_container_bodies(&container.id).await?;
         let blocks = self.blocks_for_container(&container.id).await?;
         let root = vec![name_of(&container.title, kind_name(container.kind))];
@@ -68,7 +70,7 @@ impl App {
                 .await?,
         );
 
-        let mut writer = self.new_archive("zip").await?;
+        let mut writer = self.new_archive("zip", slot).await?;
         for one in &entries {
             let text = self
                 .exported_file(reader, container, one, &attachments, &places)
@@ -103,7 +105,7 @@ impl App {
             ContainerWork::Export,
             super::container_copies::counted_as(container.kind),
         );
-        Ok(archive)
+        Ok((archive, writer.take_slot()))
     }
 
     /// What the export holds and where (its files, its pages, cards and units), and the

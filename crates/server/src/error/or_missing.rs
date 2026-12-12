@@ -64,6 +64,19 @@ impl<T> OrMissing<T> for Result<T, AppError> {
     }
 }
 
+impl AppError {
+    /// Whether this error came from a transaction whose `COMMIT` outcome is unknown.
+    #[must_use]
+    pub(crate) fn is_commit_outcome_unknown(&self) -> bool {
+        self.cause
+            .as_ref()
+            .into_iter()
+            .flat_map(anyhow::Error::chain)
+            .filter_map(|cause| cause.downcast_ref::<StoreError>())
+            .any(StoreError::is_commit_outcome_unknown)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

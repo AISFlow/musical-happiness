@@ -1,7 +1,7 @@
 //! Development tasks of the fvoci workspace, run as `cargo xtask <command>`.
 //!
-//! * `cargo xtask check` — formatting, lints, unit tests, documentation, names, layers,
-//!   lengths, the contract and licenses. Starts no external service.
+//! * `cargo xtask check` — formatting, lints, unit tests, documentation, names, secrets,
+//!   layers, lengths, the contract and licenses. Starts no external service.
 //! * `cargo xtask test` — every test on PostgreSQL, and the S3 storage test, in units of
 //!   which none stops the others. Prepares the containers the tests need. `--part` and
 //!   `--unit` choose fewer, `--s3` the S3 storage test alone.
@@ -37,6 +37,7 @@ mod openapi;
 mod production;
 mod r2_simulator;
 mod search_engines;
+mod secrets;
 mod steps;
 mod swallowed;
 mod test;
@@ -62,8 +63,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Formatting, lints, unit tests, documentation, names, layers, lengths, the
-    /// contract and licenses. Starts no external service.
+    /// Formatting, lints, unit tests, documentation, names, secrets, layers, lengths,
+    /// the contract and licenses. Starts no external service.
     Check {
         /// Leaves out the dependency check (`cargo deny`), which reads the advisory
         /// database from the network.
@@ -195,7 +196,7 @@ fn main() -> ExitCode {
             zotero_plugin::run(&root, mode)
         }
         Command::R2Simulator => r2_simulator::run(&root),
-        Command::Guards => guards::list(&root),
+        Command::Guards => guards::list(&root).and(guards::list_web(&root)),
         Command::Docker { push_plan: true } => docker::print_push_plan(&root),
         Command::Docker { push_plan: false } => docker::run(&root),
     };

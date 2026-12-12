@@ -16,6 +16,7 @@ use super::contract::bodies::Binary;
 use super::contract::params::{AcceptLanguage, MemberWorkspaceId, TripId};
 use super::contract::tag;
 use super::file_part::file_name_of;
+use super::large_bodies::slot_pace::SlotPace;
 use super::limits;
 use super::trip_geo::attachment_response;
 use super::workspace::InTrip;
@@ -234,7 +235,9 @@ async fn read_upload(
         }
         return Err(AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge));
     }
-    match read_xlsx_form(&mut multipart, max_bytes).await {
+    // The import's slot is held from here: the workbook comes at a large body's pace.
+    let mut pace = SlotPace::start();
+    match read_xlsx_form(&mut multipart, max_bytes, &mut pace).await {
         Ok(data) => Ok(data),
         Err(err) => {
             limits::discard(&mut multipart, 0).await;
@@ -246,15 +249,15 @@ async fn read_upload(
 async fn read_xlsx_form(
     multipart: &mut Multipart,
     max_file_bytes: u64,
+    pace: &mut SlotPace,
 ) -> Result<(String, Vec<u8>, Option<String>), AppError> {
     let mut file_part: Option<(String, Vec<u8>)> = None;
     let mut title: Option<String> = None;
     let mut seen = 0_usize;
-    while let Some(field) =
-        tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
-            .await
-            .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
-            .map_err(|err| AppError::bad_request(err.to_string()))?
+    while let Some(field) = pace
+        .wait_for(multipart.next_field())
+        .await?
+        .map_err(|err| AppError::bad_request(err.to_string()))?
     {
         seen += 1;
         if seen > MAX_IMPORT_FIELDS {
@@ -272,18 +275,18 @@ async fn read_xlsx_form(
                     return Err(AppError::bad_request("missing `file` upload part")
                         .with_parameter(IMPORT_FILE_FIELD));
                 };
-                let bytes = read_bounded_bytes(field, max_file_bytes).await?;
+                let bytes = read_bounded_bytes(field, max_file_bytes, pace).await?;
                 file_part = Some((filename.into_string(), bytes));
             }
             Some("title") => {
                 let limit = u64::try_from(MAX_IMPORT_TITLE_BYTES).unwrap_or(1024);
-                let raw = read_bounded_bytes(field, limit).await?;
+                let raw = read_bounded_bytes(field, limit, pace).await?;
                 title = Some(String::from_utf8(raw).map_err(|_| {
                     AppError::bad_request("`title` must be valid UTF-8").with_field("title")
                 })?);
             }
             _ => {
-                let _ = read_bounded_bytes(field, 1024).await?;
+                let _ = read_bounded_bytes(field, 1024, pace).await?;
             }
         }
     }
@@ -295,14 +298,19 @@ async fn read_xlsx_form(
     Ok((filename, bytes, title))
 }
 
-async fn read_bounded_bytes(mut field: Field<'_>, max_bytes: u64) -> Result<Vec<u8>, AppError> {
+async fn read_bounded_bytes(
+    mut field: Field<'_>,
+    max_bytes: u64,
+    pace: &mut SlotPace,
+) -> Result<Vec<u8>, AppError> {
     let mut out = Vec::new();
     let mut received = 0_u64;
-    while let Some(chunk) = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk())
-        .await
-        .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
+    while let Some(chunk) = pace
+        .wait_for(field.chunk())
+        .await?
         .map_err(|_| AppError::bad_request("the upload field could not be read"))?
     {
+        pace.came(chunk.len());
         received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
         if received > max_bytes {
             return Err(AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge));

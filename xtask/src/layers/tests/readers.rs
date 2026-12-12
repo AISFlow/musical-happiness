@@ -187,6 +187,19 @@ fn only_the_child_and_the_tests_writer_of_collections_name_sqlite() {
 }
 
 #[test]
+fn of_the_child_only_its_tests_name_the_writer_of_collections() {
+    let uses = "fn f() { let _ = crate::fixtures::base(); }\n";
+    assert_eq!(
+        broken("fvoci_anki_collection::child::read::tests", uses),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        broken("fvoci_anki_collection::child::read", uses),
+        ["anki_child>anki_fixtures fvoci_anki_collection::fixtures::base"]
+    );
+}
+
+#[test]
 fn of_the_server_only_main_names_the_childs_entry() {
     let crate_root = (
         "fvoci_anki_collection",

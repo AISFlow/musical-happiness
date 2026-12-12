@@ -292,7 +292,7 @@ mod pointing;
 pub(crate) mod spreadsheet;
 pub(crate) mod staged;
 pub(crate) mod staged_authors;
-mod staged_blobs;
+pub(crate) mod staged_blobs;
 pub(crate) mod summary;
 #[cfg(test)]
 mod tests;

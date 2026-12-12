@@ -15,6 +15,7 @@ use super::accept_language::{Device, Reader};
 use super::board_ops::remap_copied_block_files;
 use super::container_copies::{Stored, titles_in};
 use super::language::Language;
+use super::loose_objects::{Written, finish_failed_places};
 use super::templates::{
     changes_of_copy, is_onboarding_template, is_personal_onboarding_template, written_in,
 };
@@ -183,10 +184,7 @@ impl App {
             .pre_copy_files_to_container(self, &template_id, org_id, &board_id, &file_ids, user_id)
             .await?;
         if let Err(error) = remap_copied_block_files(&mut copies.blocks, &file_map) {
-            for place in written_places {
-                place.give_up().await;
-            }
-            super::plans::StorageReservationGuard::release_optional(reservation).await;
+            finish_failed_places(written_places, reservation, Written::Settled).await;
             return Err(error);
         }
         let settlement = super::plans::StorageReservationGuard::settlement_of(reservation.as_ref());
@@ -218,10 +216,8 @@ impl App {
                 return Ok(None);
             }
             Err(error) => {
-                super::plans::StorageReservationGuard::release_optional(reservation).await;
-                for place in written_places {
-                    place.give_up().await;
-                }
+                finish_failed_places(written_places, reservation, Written::of_store_error(&error))
+                    .await;
                 return Err(error.into());
             }
         };

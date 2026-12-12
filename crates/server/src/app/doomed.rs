@@ -10,6 +10,9 @@ use std::time::Duration;
 /// How long after a removal that failed it is tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(1);
 
+/// How many times [`Doomed::remove_patiently`] tries in all.
+const TRIES: u32 = 3;
+
 /// A temporary file or directory, removed when this is dropped.
 #[derive(Debug)]
 pub(crate) struct Doomed {
@@ -54,15 +57,37 @@ impl Doomed {
     /// fails for another reason than the path being gone, the drop tries again a little
     /// later, and what a stopped server leaves is removed when it starts again.
     pub(crate) async fn remove(mut self) {
-        let removed = match self.kind {
-            Kind::File => tokio::fs::remove_file(&self.path).await,
-            Kind::Directory => tokio::fs::remove_dir_all(&self.path).await,
-        };
-        if report(&self.path, removed) {
+        if self.removed().await {
             self.path = PathBuf::new();
         } else {
             self.retry = true;
         }
+    }
+
+    /// Removes the path and waits for it as [`Doomed::remove`] does, and tries again
+    /// after [`RETRY_AFTER`], [`TRIES`] times in all, before it returns: for work that
+    /// holds something until the path is gone. A path that will not go is left to the
+    /// drop's last try and to the server's next start.
+    pub(crate) async fn remove_patiently(mut self) {
+        for tried in 1..=TRIES {
+            if self.removed().await {
+                self.path = PathBuf::new();
+                return;
+            }
+            if tried < TRIES {
+                tokio::time::sleep(RETRY_AFTER).await;
+            }
+        }
+        self.retry = true;
+    }
+
+    /// Whether one try removed the path, or it was gone already.
+    async fn removed(&self) -> bool {
+        let removed = match self.kind {
+            Kind::File => tokio::fs::remove_file(&self.path).await,
+            Kind::Directory => tokio::fs::remove_dir_all(&self.path).await,
+        };
+        report(&self.path, removed)
     }
 }
 
@@ -155,6 +180,28 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(!file.exists(), "the file went at the second try");
+        std::fs::remove_dir_all(&directory).expect("cleaned up");
+    }
+
+    /// A patient removal returns only once the path is gone: here a directory stands
+    /// where the file was at the first try, and the file is there by the second.
+    #[tokio::test]
+    async fn a_patient_removal_returns_once_the_path_is_gone() {
+        let directory = std::env::temp_dir().join(format!("doomed-patient-{}", std::process::id()));
+        let file = directory.join("archive");
+        std::fs::create_dir_all(file.join("inside")).expect("a directory in the file's place");
+
+        let swap = {
+            let file = file.clone();
+            tokio::task::spawn_blocking(move || {
+                std::thread::sleep(RETRY_AFTER / 2);
+                std::fs::remove_dir_all(&file).expect("the directory went");
+                std::fs::write(&file, b"x").expect("a file");
+            })
+        };
+        Doomed::file(file.clone()).remove_patiently().await;
+        assert!(!file.exists(), "the file went before the removal returned");
+        swap.await.expect("the swap ended");
         std::fs::remove_dir_all(&directory).expect("cleaned up");
     }
 }

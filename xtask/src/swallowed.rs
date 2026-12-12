@@ -21,6 +21,83 @@ pub(crate) const GUARD: Guard = Guard {
           success) or let it propagate; a comment is no handling",
 };
 
+/// The guard of a `.catch(` whose function answers a value in place of the error, as
+/// `.catch(() => undefined)` or `.catch(() => [])` do: the caller cannot tell the failure
+/// from an empty answer. Off until the web app's own cleanup (29-1B) is on master.
+pub(crate) const VALUES: Guard = Guard {
+    name: "errors caught and answered as a value",
+    switch: Switch::Off,
+    fix: "handle the error or let it propagate; a value that stands for the failure on \
+          purpose says why on its line or the line before: `// dropped: <why>`",
+};
+
+/// The mark of a value answered for an error on purpose.
+const DROPPED_ON_PURPOSE: &str = "// dropped:";
+
+/// The values a function passed to `.catch(` may answer that say nothing of the error.
+const EMPTY_VALUES: [&str; 11] = [
+    "undefined",
+    "null",
+    "[]",
+    "({})",
+    "false",
+    "0",
+    "''",
+    "\"\"",
+    "void 0",
+    "new Map()",
+    "new Set()",
+];
+
+/// The places of [`VALUES`] in the workspace.
+///
+/// # Errors
+///
+/// Fails if a source cannot be read.
+pub(crate) fn value_places(workspace: &Workspace) -> Result<Found> {
+    let web = workspace.web()?;
+    let places = web.iter().flat_map(value_source_places).collect();
+    Ok((format!("{} web sources", web.len()), places))
+}
+
+/// The `.catch(` of a web source whose function answers an empty value, but those
+/// marked [`DROPPED_ON_PURPOSE`].
+pub(crate) fn value_source_places(source: &WebSource) -> Vec<Place> {
+    let mut places = Vec::new();
+    for (first_line, script) in source.scripts() {
+        let lexed = web_sources::lex(script);
+        let masked = lexed.masked;
+        for (at, _) in masked.match_indices(".catch(") {
+            let open = at + ".catch".len();
+            let Some(close) = closing(&masked, open, b'(', b')') else {
+                continue;
+            };
+            let Some(arrow) = masked[open..close].find("=>") else {
+                continue;
+            };
+            let body = masked[open + arrow + 2..close].trim();
+            if !EMPTY_VALUES.contains(&body) {
+                continue;
+            }
+            let line = web_sources::line_of(script, at);
+            // A comment that says so, on the line or the line before: not a string.
+            let marker = DROPPED_ON_PURPOSE.trim_start_matches("//");
+            let on_purpose = lexed.comments.iter().any(|comment| {
+                (comment.line == line || comment.line + 1 == line)
+                    && comment.text.trim_start().starts_with(marker.trim_start())
+            });
+            if !on_purpose {
+                places.push(Place::new(
+                    &source.file,
+                    first_line + line - 1,
+                    format!("an error is caught and answered as `{body}`"),
+                ));
+            }
+        }
+    }
+    places
+}
+
 /// The guard's places in the workspace.
 ///
 /// # Errors
@@ -151,6 +228,58 @@ mod tests {
             &found("try {} catch {\n  // x\n}\n"),
             &[("apps/web/src/a.ts:1", "caught and dropped")],
         );
+    }
+
+    fn found_values(text: &str) -> Vec<String> {
+        let source = WebSource {
+            file: "apps/web/src/a.ts".to_owned(),
+            text: text.to_owned(),
+        };
+        value_source_places(&source)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_catch_that_answers_an_empty_value_is_refused_unless_marked() {
+        assert_places(
+            &found_values(
+                "const a = await load().catch(() => undefined);
+                 const b = await list().catch((error) => []);
+                 const c = await get().catch(() => null);
+",
+            ),
+            &[
+                ("apps/web/src/a.ts:1", "answered as `undefined`"),
+                ("apps/web/src/a.ts:2", "answered as `[]`"),
+                ("apps/web/src/a.ts:3", "answered as `null`"),
+            ],
+        );
+        // The marker in a string on the line before is no comment.
+        assert_places(
+            &found_values(
+                "const label = \"// dropped: optional\";
+const a = load().catch(() => undefined);
+",
+            ),
+            &[("apps/web/src/a.ts:2", "answered as `undefined`")],
+        );
+        for text in [
+            "// dropped: the preview is optional
+const a = await load().catch(() => undefined);
+",
+            "const a = await load().catch(() => null); // dropped: a missing file is no error
+",
+            "const a = await load().catch((error) => fallback(error));
+",
+            "const a = await load().catch(report);
+",
+            "const a = load().catch(() => { shown = true; });
+",
+        ] {
+            assert_eq!(found_values(text), NONE, "{text}");
+        }
     }
 
     #[test]

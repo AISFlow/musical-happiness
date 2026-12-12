@@ -16,6 +16,7 @@ use super::contract::params::{AcceptLanguage, WorkspaceId};
 use super::contract::tag;
 use super::file_part::file_name_of;
 use super::files::NOT_MULTIPART;
+use super::large_bodies::slot_pace::SlotPace;
 use super::limits;
 use super::wikis::read_text_field_bounded;
 use super::workspace::InContainer;
@@ -260,7 +261,9 @@ async fn stream_inspect_multipart(
     let mut multipart = Multipart::from_request(request, app)
         .await
         .map_err(|_| AppError::bad_request(NOT_MULTIPART))?;
-    match extract_multipart_to_scratch(&mut multipart, app).await {
+    // The import's slot is held from here: the form comes at a large body's pace.
+    let mut pace = SlotPace::start();
+    match extract_multipart_to_scratch(&mut multipart, app, &mut pace).await {
         Ok(file) => Ok(file),
         Err(error) => {
             limits::discard(&mut multipart, 0).await;
@@ -272,13 +275,14 @@ async fn stream_inspect_multipart(
 async fn extract_multipart_to_scratch(
     multipart: &mut Multipart,
     app: &App,
+    pace: &mut SlotPace,
 ) -> Result<(String, u64, InspectScratch), AppError> {
     let mut found: Option<(String, u64, InspectScratch)> = None;
     let mut fields_seen = 0_usize;
     loop {
-        let field = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
-            .await
-            .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
+        let field = pace
+            .wait_for(multipart.next_field())
+            .await?
             .map_err(|error| multipart_error(&error, &error.to_string()))?;
         let Some(field) = field else {
             break;
@@ -298,10 +302,12 @@ async fn extract_multipart_to_scratch(
                 return Err(AppError::bad_request(NO_FILE_PART).with_parameter(FILE_FIELD));
             };
             let (byte_len, scratch) =
-                stream_file_field_to_scratch(field, app, MAX_INSPECT_MULTIPART_BYTES).await?;
+                stream_file_field_to_scratch(field, app, MAX_INSPECT_MULTIPART_BYTES, pace).await?;
             found = Some((name.into_string(), byte_len, scratch));
         } else {
-            let _ = read_text_field_bounded(field, MAX_TEXT_FIELD_BYTES, "field").await?;
+            let text = read_text_field_bounded(field, MAX_TEXT_FIELD_BYTES, "field");
+            let text = pace.wait_for(text).await??;
+            pace.came(text.len());
         }
     }
     found.ok_or_else(|| AppError::bad_request(NO_FILE_PART).with_parameter(FILE_FIELD))
@@ -311,15 +317,17 @@ async fn stream_file_field_to_scratch(
     mut field: Field<'_>,
     app: &App,
     max_bytes: u64,
+    pace: &mut SlotPace,
 ) -> Result<(u64, InspectScratch), AppError> {
     let (scratch, file) = app.open_inspect_scratch().await?;
     let mut writer = BufWriter::with_capacity(SCRATCH_WRITE_BUF_BYTES, file);
     let mut received = 0_u64;
-    while let Some(chunk) = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk())
-        .await
-        .map_err(|_| AppError::bad_request("the upload timed out waiting for data"))?
+    while let Some(chunk) = pace
+        .wait_for(field.chunk())
+        .await?
         .map_err(|error| multipart_error(&error, "the file could not be read"))?
     {
+        pace.came(chunk.len());
         received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
         if received > max_bytes {
             return Err(AppError::payload_too_large(max_bytes).with_reason(Reason::FileTooLarge));

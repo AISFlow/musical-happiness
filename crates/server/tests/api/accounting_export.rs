@@ -7,6 +7,8 @@ use fvoci_model::{Container, ListedFile};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use fvoci_store::testing::CONN_STRING_ENV;
+
 use crate::accounting_data::{enabled_with, routes, sent, spec, switch, switched_on};
 use crate::board_broadcasts::WorkspaceSocket;
 use crate::board_forms::select;
@@ -15,6 +17,8 @@ use crate::fake_accounting::{ExportBody, FakeAccounting, RELEASE_ID, SMALL_CSV, 
 use crate::fake_oidc::FakeProvider;
 use crate::oidc::{org_of, set_provider, with_key_and_private_addresses};
 use crate::plans::operator;
+use crate::reconcile::ambiguous_commit::blobs_no_row_holds;
+use crate::reconcile::commit_proxy::{CommitProxy, Lost, host_of};
 use crate::sso::{Passwords, admin_through_provider, require_sso};
 
 /// One byte over what an export may be.
@@ -375,5 +379,52 @@ async fn a_status_counts_both_of_its_calls_against_the_caps() {
         done.check_created();
     }
     client.get(&status).await.check_ok();
+    ts.teardown().await;
+}
+
+/// The blob held for a file is given back whatever became of the `COMMIT` that was to
+/// record it, as its reservation allows only once: with the `COMMIT` lost nothing is
+/// left of the blob, and with its answer lost the recorded file keeps it.
+#[tokio::test]
+async fn a_lost_commit_gives_the_held_blob_back_and_a_lost_answer_keeps_it() {
+    let bridge = FakeAccounting::start().await;
+    let upstream = std::env::var(CONN_STRING_ENV).expect("the database of the tests");
+    let proxy = CommitProxy::start(host_of(&upstream)).await;
+    let (port, settings) = (proxy.port(), bridge.settings());
+    let ts = Setup::native()
+        .configure(move |config| {
+            config.accounting_data = settings;
+            config.database_connection = CommitProxy::through(port, &config.database_connection);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let op = operator(&ts, &ts.client).await;
+    switch(&op, &org_id, &switched_on("research pilot"))
+        .await
+        .check_ok();
+    let drive = board(&op).await;
+    for (lost, files) in [(Lost::Commit, 0), (Lost::Answer, 1)] {
+        proxy.lose(lost, "INSERT INTO files (");
+        let status = export(&op, &drive.id).await.status;
+        assert!(proxy.lost(), "the file's transaction was the one lost");
+        assert!(status.is_server_error(), "{lost:?}: {status}");
+        assert_eq!(
+            blobs_no_row_holds(&ts).await,
+            Vec::<String>::new(),
+            "{lost:?}"
+        );
+        let reservations = ts
+            .app
+            .store()
+            .system()
+            .texts_unchecked("SELECT id::text FROM storage_reservations")
+            .await
+            .expect("the reservations are read");
+        assert_eq!(reservations, Vec::<String>::new(), "{lost:?}");
+        assert_eq!(files_of(&op, &drive.id).await.len(), files, "{lost:?}");
+    }
     ts.teardown().await;
 }
