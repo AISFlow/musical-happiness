@@ -1,7 +1,9 @@
 //! An upload spooled to a temporary file (past one part, with no S3) leaves none behind
-//! when its commit fails, whichever step fails.
+//! when its commit fails, whichever step fails, and holds it open no longer than it writes
+//! to it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bytes::Bytes;
 use fvoci_model::{BLOB_PART_BYTES, ContainerVisibility};
@@ -20,6 +22,17 @@ fn spooled(ts: &TestServer) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .collect()
+}
+
+/// How many of this process's open files are the file at `path`.
+#[cfg(target_os = "linux")]
+fn opened(path: &Path) -> usize {
+    std::fs::read_dir("/proc/self/fd")
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == path))
+        .count()
 }
 
 #[tokio::test]
@@ -66,6 +79,53 @@ async fn a_spooled_upload_whose_commit_finds_its_bytes_and_fails_leaves_no_tempo
         spooled(&ts),
         Vec::<PathBuf>::new(),
         "the commit that failed left its temporary file"
+    );
+    ts.teardown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_spooled_upload_closes_its_temporary_file_once_all_of_its_bytes_are_there() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let (tx, upload) = spawn_stream_upload(&ts.client, &board.id);
+    tx.send(Ok(Bytes::from(multipart_prefix("closed.bin"))))
+        .await
+        .expect("prefix sent");
+    let data = pattern(BLOB_PART_BYTES + MIB, 10);
+    tx.send(Ok(Bytes::from(data))).await.expect("bytes sent");
+    wait_until(async || !spooled(&ts).is_empty()).await;
+    let part = spooled(&ts).first().map(std::fs::canonicalize);
+    let part = part
+        .expect("a part past the first is spooled")
+        .expect("its path");
+    assert_eq!(opened(&part), 1, "the file is written as the bytes come");
+    // The commit waits to mark the blob's place, with all of the bytes in the file.
+    let held = crate::search_bounds::hold(&ts, "loose_objects").await;
+    tx.send(Ok(Bytes::from(multipart_suffix())))
+        .await
+        .expect("suffix sent");
+    drop(tx);
+
+    let closed = tokio::time::timeout(Duration::from_secs(3), async {
+        while opened(&part) > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the file stays open while its commit waits");
+    assert!(
+        part.exists(),
+        "the commit waits still, its file not yet written"
+    );
+    held.await.expect("the table is let go");
+    upload.await.expect("the upload answers").check_created();
+    assert_eq!(
+        spooled(&ts),
+        Vec::<PathBuf>::new(),
+        "the file is gone once written"
     );
     ts.teardown().await;
 }

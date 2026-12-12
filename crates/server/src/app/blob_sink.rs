@@ -65,7 +65,9 @@ pub(super) struct StagedBlobOutcome {
 
 struct LocalTempStream {
     path: PathBuf,
-    file: File,
+    /// Written to while bytes come; closed once all of them are there, while the path
+    /// stays the sink's until the file is written or removed.
+    file: Option<File>,
 }
 
 /// Constant-memory streaming writer for one upload into `blobs/{uuid}`.
@@ -434,8 +436,8 @@ impl StreamingBlobSink {
             self.buffer.reserve_exact(BLOB_PART_BYTES);
         } else {
             let chunk = std::mem::take(&mut self.buffer);
-            let temp = self.ensure_local_temp().await?;
-            temp.file
+            self.ensure_local_temp()
+                .await?
                 .write_all(&chunk)
                 .await
                 .map_err(|error| AppError::internal(format_args!("blob temp write: {error}")))?;
@@ -445,7 +447,8 @@ impl StreamingBlobSink {
         Ok(())
     }
 
-    async fn ensure_local_temp(&mut self) -> Result<&mut LocalTempStream, AppError> {
+    /// The writer of the sink's temporary file, made with it the first time.
+    async fn ensure_local_temp(&mut self) -> Result<&mut File, AppError> {
         if self.local_temp.is_none() {
             let dir = self.app.config().tmp_dir().join("blob-streams");
             fs::create_dir_all(&dir)
@@ -455,9 +458,11 @@ impl StreamingBlobSink {
             let file = File::create(&path)
                 .await
                 .map_err(|error| AppError::internal(format_args!("blob temp file: {error}")))?;
+            let file = Some(file);
             self.local_temp = Some(LocalTempStream { path, file });
         }
-        Ok(self.local_temp.as_mut().expect("just initialized"))
+        (self.local_temp.as_mut().and_then(|temp| temp.file.as_mut()))
+            .ok_or_else(|| AppError::internal("blob temp closed"))
     }
 }
 

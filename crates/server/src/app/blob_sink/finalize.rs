@@ -124,7 +124,8 @@ impl StreamingBlobSink {
 
     /// Holds all of the sink's bytes where its earlier ones went: what the buffer holds is
     /// sent as the last part of the multipart upload, or written to the end of the
-    /// temporary file. A sink of one part at most keeps it in the buffer.
+    /// temporary file, whose writer then closes. A sink of one part at most keeps it in
+    /// the buffer.
     pub(super) async fn hold_all(&mut self) -> Result<Held, AppError> {
         if let Some(multipart_id) = self.multipart_id.clone() {
             if !self.buffer.is_empty() {
@@ -135,15 +136,15 @@ impl StreamingBlobSink {
         let Some(temp) = self.local_temp.as_mut() else {
             return Ok(Held::Buffered);
         };
+        // The path stays the sink's, for an abort to remove the file; the writer goes.
+        let mut file = (temp.file.take()).ok_or_else(|| AppError::internal("blob temp closed"))?;
         if !self.buffer.is_empty() {
-            temp.file
-                .write_all(&self.buffer)
+            file.write_all(&self.buffer)
                 .await
                 .map_err(|e| AppError::internal(format_args!("blob temp write: {e}")))?;
             self.buffer.clear();
         }
-        temp.file
-            .flush()
+        file.flush()
             .await
             .map_err(|e| AppError::internal(format_args!("blob temp flush: {e}")))?;
         Ok(Held::Spooled)
