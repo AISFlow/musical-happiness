@@ -43,14 +43,23 @@ function asKept({ zoom, x, y }: Look): Look {
   return { zoom, x: Math.round(x), y: Math.round(y) };
 }
 
-/** `who`, signed in in a browser of their own, on the canvas at `path` with its cards drawn. */
-async function onCanvas(browser: Browser, path: string, who: Person): Promise<Page> {
+/**
+ * `who`, signed in in a browser of their own, on the canvas at `path` with
+ * its cards drawn, and what the page threw or had refused, watched from
+ * before it loaded (errors.support.ts).
+ */
+async function onCanvas(
+  browser: Browser,
+  path: string,
+  who: Person,
+): Promise<{ page: Page; errors: string[] }> {
   const page = await (await browser.newContext({ locale: 'en-US' })).newPage();
+  const errors = watchErrors(page);
   await page.goto(path);
   await signInOnPage(page, who);
   await expect(page.getByTestId('canvas-surface')).toBeVisible();
   await expect(page.getByTestId('canvas-card').first()).toBeVisible();
-  return page;
+  return { page, errors };
 }
 
 /**
@@ -91,8 +100,7 @@ test('two editors look at one canvas each from where they left it, and the view 
     ((await (await api.get(`${viewPath}/${view.id}`)).json()) as Schemas['Block']).fields;
   const path = boardPath(board, view.id);
 
-  const mine = await onCanvas(browser, path, owner);
-  const errors = [watchErrors(mine)];
+  const { page: mine, errors: myErrors } = await onCanvas(browser, path, owner);
   const myFirst = await lookOf(mine);
   const myLook = await lookAround(mine, 3, 120, 80);
   expect(myLook).not.toEqual(myFirst);
@@ -111,8 +119,7 @@ test('two editors look at one canvas each from where they left it, and the view 
 
   // The other editor's canvas opens where it opens on their device, not where the owner
   // looks from; their own look moves nothing on the owner's screen.
-  const theirs = await onCanvas(browser, path, helper);
-  errors.push(watchErrors(theirs));
+  const { page: theirs, errors: theirErrors } = await onCanvas(browser, path, helper);
   expect(await lookOf(theirs)).not.toEqual(asKept(myLook));
   const theirLook = await lookAround(theirs, -2, -60, 40);
   expect(theirLook).not.toEqual(myLook);
@@ -132,5 +139,5 @@ test('two editors look at one canvas each from where they left it, and the view 
 
   for (const page of [mine, theirs]) await page.context().close();
   await api.dispose();
-  expect(errors.flat()).toEqual([]);
+  expect([...myErrors, ...theirErrors]).toEqual([]);
 });
