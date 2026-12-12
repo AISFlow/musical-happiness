@@ -24,8 +24,9 @@ const MAX_LABEL_ASPECT: f32 = 3.0;
 /// region, inserted into `regions` there; the indices returned are those of the grown list.
 ///
 /// Left without a region, and so not read: a vertical line, a line over a skipped graphic,
-/// and a graphic's label (see [`is_graphic_label`]). With no layout region at all, nothing
-/// is added: every line is read and kept by the whole-page fallback.
+/// and a graphic's label drawn outside its box (a few glyphs beside the graphic, nearer to
+/// it than to any region read). With no layout region at all, nothing is added: every line
+/// is read and kept by the whole-page fallback.
 pub fn place_lines(lines: &[LineQuad], regions: &mut Vec<LayoutRegion>) -> Vec<Option<usize>> {
     let assignments = assign_lines_to_regions(lines, regions);
     if regions.is_empty() {

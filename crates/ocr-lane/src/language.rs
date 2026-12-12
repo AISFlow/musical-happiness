@@ -13,7 +13,7 @@ const MIN_NATIVE_CHARS_FOR_DECISION: usize = 3;
 /// Least confidence at which a recognized character is evidence of its script: the score
 /// under which a whole line is dropped as unread. Glyphs a recognizer guessed below it (a
 /// rotated or garbled line read as a few Hanzi) leave the page to the hint.
-const MIN_EVIDENCE_CHAR_CONF: f32 = DEFAULT_TEXT_SCORE;
+pub const MIN_EVIDENCE_CHAR_CONF: f32 = DEFAULT_TEXT_SCORE;
 
 /// Minimum Kana count or Kana fraction of CJK+Kana text to classify a CJK page as Japanese.
 const MIN_KANA_COUNT: usize = 3;
