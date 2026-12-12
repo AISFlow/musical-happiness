@@ -11,7 +11,9 @@
  * upload stays, with why, until it is dismissed, and one that can be sent
  * again says so (`retry`); a failed archive is told where problems are. One
  * dismissed while under way is given up and told nothing, unless what it did
- * by then could not be taken back (`UploadKept`): it comes back to say so.
+ * by then could not be taken back (`UploadKept`): it comes back to say so. An
+ * import the server holds (`finishing`) is not given up: nothing stops it there,
+ * so it stays until the server answers how it ended.
  * Each belongs to the workspace it was started in and is shown only there; it
  * goes on meanwhile.
  *
@@ -65,6 +67,11 @@ export interface Transfer {
   readonly workspaceId?: string;
   /** The card a file is attached to: its list of attachments shows it in place. */
   readonly card?: string;
+  /**
+   * The server may hold it (an import asked for): giving up the wait would not stop
+   * it, so it is not given up, and goes on until the server answers.
+   */
+  readonly finishing?: boolean;
 }
 
 /** One start, end or failure, as it was when it was said; `key` tells each from the others. */
@@ -88,6 +95,8 @@ export class UploadKept extends Error {
 /** What a transfer is given to report how far it is, and to be given up by. */
 export interface TransferOptions {
   onProgress: (progress: { sentBytes: number; totalBytes: number }) => void;
+  /** Whether the server may hold it now (`ImportUploadOptions.onHeld`): it is `finishing`. */
+  onHeld: (held: boolean) => void;
   signal: AbortSignal;
 }
 
@@ -200,7 +209,8 @@ export class Transfers {
    * Runs an export or an import that the reader can watch. A failed one is
    * told as a problem, and goes; one given up is told nothing. The same thing
    * (`key`) is not moved twice at once: asked again meanwhile, nothing more is done.
-   * `signal` gives it up as the shell's own stop does (a dialog the reader closed).
+   * `signal` gives it up as the shell's own stop does (a dialog the reader closed):
+   * given while the server holds it, once the server gives it back, if it does.
    */
   async run<T>(
     kind: 'export' | 'import',
@@ -216,11 +226,15 @@ export class Transfers {
       this.dismiss(id);
     };
     signal?.addEventListener('abort', giveUp, { once: true });
+    const released = (): void => {
+      if (signal?.aborted) giveUp();
+    };
     try {
-      return await this.#send(id, run, (error) => {
-        this.dismiss(id);
+      const failed = (error: unknown): void => {
+        this.#remove(id);
         this.#shell.report(kind, error);
-      });
+      };
+      return await this.#send(id, run, failed, released);
     } finally {
       signal?.removeEventListener('abort', giveUp);
       this.#keys.delete(id);
@@ -255,8 +269,16 @@ export class Transfers {
     this.#say(id);
   }
 
-  /** Takes a transfer out of sight; one under way is given up. */
+  /**
+   * Takes a transfer out of sight; one under way is given up. One the server holds
+   * (`finishing`) stays: giving up the wait would not stop it.
+   */
   dismiss(id: number): void {
+    if (this.list.some((one) => one.id === id && one.finishing)) return;
+    this.#remove(id);
+  }
+
+  #remove(id: number): void {
     this.#running.get(id)?.stop.abort();
     clearTimeout(this.#going.get(id));
     this.#going.delete(id);
@@ -353,11 +375,15 @@ export class Transfers {
     });
   }
 
-  /** Runs one transfer: its progress, its end; `failed` is told how it failed, unless given up. */
+  /**
+   * Runs one transfer: its progress, its end; `failed` is told how it failed, unless
+   * given up, and `released` when the server gave back what it held.
+   */
   async #send<T>(
     id: number,
     run: (options: TransferOptions) => Promise<T>,
     failed: (error: unknown) => void,
+    released?: () => void,
   ): Promise<T | undefined> {
     const stop = new AbortController();
     const begun = this.list.find((one) => one.id === id);
@@ -367,10 +393,16 @@ export class Transfers {
         onProgress: ({ sentBytes, totalBytes }) => {
           this.#change(id, { done: sentBytes, total: totalBytes });
         },
+        onHeld: (held) => {
+          if (stop.signal.aborted) return;
+          this.#change(id, { finishing: held || undefined });
+          if (held) this.#say(id);
+          else released?.();
+        },
         signal: stop.signal,
       });
       if (stop.signal.aborted || this.#purged.has(id)) return undefined;
-      this.#change(id, { finished: true });
+      this.#change(id, { finished: true, finishing: undefined });
       this.#say(id);
       this.#goLater(id);
       return result;
@@ -410,7 +442,7 @@ export class Transfers {
       id,
       setTimeout(() => {
         if (this.#held()) this.#goLater(id);
-        else this.dismiss(id);
+        else this.#remove(id);
       }, TRANSFER_STAYS),
     );
   }

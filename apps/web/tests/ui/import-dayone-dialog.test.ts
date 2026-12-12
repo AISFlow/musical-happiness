@@ -2,7 +2,8 @@
  * `ImportDayOneDialog` when the import is refused: the file is blamed for a file
  * the server could not read (400) alone. A full storage or an import that waits its
  * turn is said as the shell's problem line says it, not as a file to check. Closed
- * while it waits for the server's room, the import is given up and says nothing.
+ * while it waits for the server's room, the import is given up and says nothing;
+ * closed once the server holds it, it is not, and its card follows it to the end.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -141,5 +142,22 @@ describe('a Day One import closed while it waits for the server’s room', () =>
       expect(screen.queryByTestId('import-dayone-dialog')).toBeNull();
     });
     expect(sent()[0]?.signal.aborted).toBe(true);
+  });
+
+  it('is not given up once the server holds it: its card follows it to the end', async () => {
+    const { diary, sent } = await waitingDiary();
+    await submitted(diary);
+    await waitFor(() => {
+      expect(sent()).toHaveLength(1);
+    });
+    sent()[0]?.onHeld(true);
+    await fireEvent.click(screen.getByRole('button', { name: m.shared_cancel() }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('import-dayone-dialog')).toBeNull();
+    });
+    expect(sent()[0]?.signal.aborted).toBe(false);
+    expect(diary.workspace.transfers.list).toMatchObject([
+      { kind: 'import', name: 'Export.zip', finishing: true },
+    ]);
   });
 });

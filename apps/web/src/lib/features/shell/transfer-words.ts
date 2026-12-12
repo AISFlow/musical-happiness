@@ -30,6 +30,7 @@ export function transferLabel(transfer: Transfer): string {
       ? m.shell_transfer_done_export({ name })
       : m.shell_transfer_done_import({ name });
   }
+  if (transfer.finishing) return m.shell_transfer_finishing({ name });
   if (transfer.kind === 'upload') return m.shell_transfer_upload({ name });
   return transfer.kind === 'export'
     ? m.shell_transfer_export({ name })
@@ -77,3 +78,6 @@ export function progressText(transfer: Transfer): string {
 
 /** Under way: neither finished nor failed. */
 export const underWay = (transfer: Transfer): boolean => !transfer.finished && !transfer.failure;
+
+/** Under way and not yet held by the server: Stop gives it up. */
+export const stoppable = (transfer: Transfer): boolean => underWay(transfer) && !transfer.finishing;

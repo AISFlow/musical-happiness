@@ -325,6 +325,101 @@ describe('uploads in the stack', () => {
   });
 });
 
+describe('an import the server holds', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** An import under way, its runner held by the test, and what `run` gave back. */
+  function importing(signal?: AbortSignal) {
+    const { transfers, report } = made();
+    const running = held_<string>();
+    const done = transfers.run('import', 'key', 'boards.fvoci', running.send, signal);
+    const id = transfers.list[0]?.id ?? -1;
+    const card = () => transfers.list.find((one) => one.id === id);
+    return { transfers, report, running, done, id, card };
+  }
+
+  it('is given up by Stop while its bytes are on their way, and tells nothing', async () => {
+    const { transfers, report, running, done, id } = importing();
+    running.options.onProgress({ sentBytes: 4, totalBytes: 8 });
+    transfers.dismiss(id);
+    expect(running.options.signal.aborted).toBe(true);
+    expect(transfers.list).toEqual([]);
+    running.fail(new DOMException('Aborted', 'AbortError'));
+    expect(await done).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('cannot be stopped once handed over: it stays, says so, and ends as the server answers', async () => {
+    const { transfers, running, done, id, card } = importing();
+    running.options.onHeld(true);
+    expect(card()?.finishing).toBe(true);
+    expect(lastSaid(transfers)?.finishing).toBe(true);
+
+    transfers.dismiss(id);
+    expect(running.options.signal.aborted).toBe(false);
+    expect(card()?.finishing).toBe(true);
+
+    running.finish('summary');
+    expect(await done).toBe('summary');
+    expect(card()).toMatchObject({ finished: true, finishing: undefined });
+    expect(lastSaid(transfers)?.finished).toBe(true);
+  });
+
+  it('is told as a problem when the server it was handed to refuses it', async () => {
+    const { transfers, report, running, done } = importing();
+    running.options.onHeld(true);
+    const refused = new BackendError(422, { detail: 'unreadable' });
+    running.fail(refused);
+    expect(await done).toBeUndefined();
+    expect(report).toHaveBeenCalledWith('import', refused);
+    expect(transfers.list).toEqual([]);
+  });
+
+  it('is not given up by the dialog that started it while the server holds it', async () => {
+    const dialog = new AbortController();
+    const { running, done, card } = importing(dialog.signal);
+    running.options.onHeld(true);
+    dialog.abort();
+    expect(running.options.signal.aborted).toBe(false);
+    expect(card()?.finishing).toBe(true);
+    running.finish('summary');
+    expect(await done).toBe('summary');
+  });
+
+  it('can be stopped again when the server gives it back to wait for room, as its dialog asked', async () => {
+    const dialog = new AbortController();
+    const { transfers, running, done, card } = importing(dialog.signal);
+    running.options.onHeld(true);
+    running.options.onHeld(false);
+    expect(card()?.finishing).toBeUndefined();
+
+    running.options.onHeld(true);
+    dialog.abort();
+    expect(running.options.signal.aborted).toBe(false);
+    running.options.onHeld(false);
+    expect(running.options.signal.aborted).toBe(true);
+    expect(transfers.list).toEqual([]);
+    running.fail(new DOMException('Aborted', 'AbortError'));
+    expect(await done).toBeUndefined();
+  });
+
+  it('is still given up when its workspace closes or the session ends', async () => {
+    const { transfers, report, running, done } = importing();
+    running.options.onHeld(true);
+    transfers.dismissWorkspace('one');
+    expect(running.options.signal.aborted).toBe(true);
+    expect(transfers.list).toEqual([]);
+    running.fail(new DOMException('Aborted', 'AbortError'));
+    expect(await done).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+  });
+});
+
 describe('why an upload failed', () => {
   it.each([
     [new BackendError(0, { detail: 'no answer' }), { failure: 'network' }],

@@ -2,7 +2,9 @@
  * Archives on the real server: a board exported from its menu, every board
  * from the settings, both read with their progress and saved as the
  * server names them; an archive imported in parts makes its boards again;
- * a file that is no archive is refused and told.
+ * a file that is no archive is refused and told. An import the server has
+ * claimed offers no Stop: its card says the server is finishing it, until
+ * the server's answer says how it ended.
  */
 import { readFile } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
@@ -254,6 +256,81 @@ test('Trello JSON and Notion ZIP imports create boards/wikis and render structur
   await expect(settings).toBeHidden();
   await expect(boardLink(page, 'Trello Live Board')).toBeVisible();
   await expect(boardLink(page, 'Milestones')).toBeVisible();
+
+  await api.dispose();
+  expect(errors).toEqual([]);
+});
+
+test('an import the server holds offers no Stop, and its card waits for how it ended', async ({
+  page,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  const owner = person('finisher');
+  await register(base, owner);
+  const api = await signedIn(base, owner);
+  const seed = await makeBoard(api, { title: 'Seed Board', cards: [] });
+  const title = `Held ${Date.now().toString(36)}`;
+
+  const errors = watchErrors(page);
+  await page.goto(boardPath(seed, seed.viewId));
+  await signInOnPage(page, owner);
+
+  // The server's answer to the import waits here until the test lets it through: the
+  // server claims the upload and imports it all the same.
+  const importPath = `**/api/v1/w/${seed.workspaceId}/archive/import`;
+  let letThrough = (): void => undefined;
+  const through = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  let answered = (_status: number): void => undefined;
+  const answer = new Promise<number>((resolve) => {
+    answered = resolve;
+  });
+  await page.route(importPath, async (route) => {
+    const response = await route.fetch();
+    answered(response.status());
+    await through;
+    await route.fulfill({ response });
+  });
+
+  await sidebar(page).getByTestId('open-settings').click();
+  const settings = page.getByTestId('settings-dialog');
+  await settings.getByRole('radio', { name: /Trello/i }).click();
+  await settings.getByTestId('import-archive').setInputFiles({
+    name: 'held.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        id: 'tr-held',
+        name: title,
+        lists: [{ id: 'l1', name: 'To Do', closed: false, pos: 1 }],
+        cards: [{ id: 'c1', name: 'Only', idList: 'l1', closed: false, pos: 1 }],
+      }),
+      'utf8',
+    ),
+  });
+
+  const card = page
+    .getByTestId('transfers')
+    .locator('[data-transfer="import"][data-name="held.json"]');
+  await expect(card).toHaveAttribute('data-finishing', '');
+  await expect(card).toContainText('The server is finishing held.json.');
+  await expect(card).toContainText('It can no longer be stopped.');
+  await expect(card.getByRole('button')).toHaveCount(0);
+
+  // Past the claim: the server made the board while the card still waits, Stop gone.
+  expect(await answer).toBe(200);
+  await expect.poll(async () => (await boardsTitled(api, seed.workspaceId, title)).length).toBe(1);
+  await expect(card).toHaveAttribute('data-finishing', '');
+  await expect(card.getByRole('button')).toHaveCount(0);
+
+  letThrough();
+  await expect(card).toHaveAttribute('data-finished', '');
+  await expect(card).not.toHaveAttribute('data-finishing', '');
+  await expect(card).toContainText('held.json is imported.');
+  await expect(card.getByRole('button', { name: 'Dismiss held.json' })).toBeVisible();
+  await page.unroute(importPath);
 
   await api.dispose();
   expect(errors).toEqual([]);

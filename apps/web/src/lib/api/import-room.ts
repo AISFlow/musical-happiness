@@ -69,10 +69,16 @@ export class ImportRoom {
    * Waits out this refusal, then resolves `true` for the request to be sent again, or
    * `false` at once for one not to wait out. Rejects with the refusal when the time
    * is up by the end of the wait, and with the signal's reason when it is given up.
+   * `waiting` is told as the wait begins.
    */
-  async resendAfter(error: BackendError, signal?: AbortSignal): Promise<boolean> {
+  async resendAfter(
+    error: BackendError,
+    signal?: AbortSignal,
+    waiting?: () => void,
+  ): Promise<boolean> {
     const wait = this.next(error);
     if (wait === undefined) return false;
+    waiting?.();
     await waitToResend(wait, signal);
     if ((this.#elapsed?.() ?? 0) > GIVE_UP_AFTER_MS) throw error;
     return true;

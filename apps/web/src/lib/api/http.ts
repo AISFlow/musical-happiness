@@ -163,6 +163,11 @@ export interface RequestOptions {
   resends?: boolean;
   /** The account the request is sent as, sent again by its writer (`ACCOUNT_HEADER`). */
   account?: string;
+  /**
+   * Told `true` each time the request goes out, and `false` when its answer is a refusal
+   * it waits to be sent again after: between the two the server may be acting on it.
+   */
+  onOut?: (out: boolean) => void;
 }
 
 /**
@@ -335,6 +340,7 @@ export class Http {
       resends?: boolean;
       /** Carries a file's bytes: not sent again for the server's room (`import-room.ts`). */
       bytes?: boolean;
+      onOut?: (out: boolean) => void;
     },
   ): Promise<Response> {
     const answered = (response: Response) =>
@@ -353,6 +359,7 @@ export class Http {
     for (;;) {
       const epoch = this.#rotation;
       const pending = [...this.#rotations];
+      options.onOut?.(true);
       const response = await this.#fetch(
         () => send(account),
         noAnswer,
@@ -361,6 +368,9 @@ export class Http {
       );
       if (answered(response)) return response;
       const error = await errorOf(response);
+      const again = (): void => {
+        options.onOut?.(false);
+      };
       if (
         rotationRetries < MAX_ROTATION_RETRIES &&
         sessionOver(error) === 'signedOut' &&
@@ -369,10 +379,11 @@ export class Http {
         rotationRetries += 1;
         continue;
       }
-      if (await importRoom.resendAfter(error, options.signal)) continue;
+      if (await importRoom.resendAfter(error, options.signal, again)) continue;
       const wait = options.resends === false ? undefined : resends.next(error);
       if (wait === undefined) throw error;
       account ??= this.account();
+      again();
       await waitToResend(wait, options.signal);
     }
   }
@@ -444,6 +455,7 @@ export class Http {
         conditional: asksIfChanged(headers),
         resends: options.resends,
         bytes: options.form !== undefined || options.bytes !== undefined,
+        onOut: options.onOut,
       },
     );
   }

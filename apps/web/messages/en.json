@@ -1226,6 +1226,8 @@
   "shell_transfer_ask": "Stop it? What went is thrown away.",
   "shell_transfer_ask_stop": "Stop",
   "shell_transfer_ask_keep": "Keep going",
+  "shell_transfer_finishing": "The server is finishing {name}.",
+  "shell_transfer_finishing_note": "It can no longer be stopped. This card says how it ends.",
   "shell_uploads_running": "Uploading {count} files",
   "shell_uploads_running_one": "Uploading 1 file",
   "shell_uploads_done": "{count} files are uploaded.",
