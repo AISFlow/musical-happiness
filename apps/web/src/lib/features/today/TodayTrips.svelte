@@ -2,11 +2,14 @@
   The trips of the hub of today, calm: one card for each trip under way or
   starting within a week, with the note of today, if the trip has one, and how
   much of its checklists is ticked. A card opens the trip, at today's note when
-  there is one.
+  there is one. Today's note without a title is named as the trip names it
+  (`tripNoteName`): from the trip's first day, else by its place among the days.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { TodayTripItem } from '$lib/state/backend.ts';
+  import { addDays, parseCalendarDate } from '$lib/logic/dates.ts';
+  import type { TodayTripItem, TodayTripNote } from '$lib/state/backend.ts';
+  import { tripNoteName } from '$lib/state/trip-note-name.ts';
 
   interface Props {
     trips: readonly TodayTripItem[];
@@ -21,6 +24,16 @@
     return trip.daysUntilStart > 0
       ? m.today_trip_starts_in({ days: trip.daysUntilStart })
       : m.today_trip_under_way({ day: 1 - trip.daysUntilStart });
+  }
+
+  /**
+   * Today's note: its title, or its day of the trip (`Day 3`, `3일차`) as the trip
+   * names it. Its day is today, `daysUntilStart` days before the trip's first.
+   */
+  function noteOf(trip: TodayTripItem, note: TodayTripNote): string {
+    const start = parseCalendarDate(trip.startDate);
+    const date = start && addDays(start, -trip.daysUntilStart);
+    return tripNoteName(note.title, { place: note.place, date, tripStart: trip.startDate });
   }
 </script>
 
@@ -47,7 +60,7 @@
             </span>
             {#if trip.todayNote}
               <span class="block w-full min-w-0 truncate text-sm" data-testid="today-trip-note">
-                📝 {trip.todayNote.title}{trip.todayNote.tasksTotal > 0
+                📝 {noteOf(trip, trip.todayNote)}{trip.todayNote.tasksTotal > 0
                   ? ` · ${String(trip.todayNote.tasksDone)}/${String(trip.todayNote.tasksTotal)}`
                   : ''}
               </span>

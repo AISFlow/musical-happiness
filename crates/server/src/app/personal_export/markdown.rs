@@ -6,13 +6,14 @@
 use std::sync::Arc;
 
 use fvoci_model::{
-    Block, BlockType, Container, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD,
-    ENTRY_WEATHER_FIELD,
+    Block, BlockType, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD, ENTRY_PLACE_FIELD, ENTRY_WEATHER_FIELD,
 };
+use fvoci_store::personal_export::ExportedContainer;
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::Space;
+use super::frame::Frame;
 use super::pages::{BlockPages, Written};
 use super::support::UniqueNames;
 use crate::app::App;
@@ -31,6 +32,24 @@ pub(super) type FrontMatter = Vec<(&'static str, String)>;
 pub(super) struct MarkdownFile {
     pub(super) stem: String,
     pub(super) front: FrontMatter,
+}
+
+/// A block's Markdown file and the heading it is written under where that is not the
+/// block's title: a trip's untitled day, which a file names without a reader's language
+/// to name it in. The front matter keeps the title as it is stored.
+#[derive(Debug)]
+pub(super) struct HeadedFile {
+    pub(super) file: MarkdownFile,
+    pub(super) heading: Option<String>,
+}
+
+impl From<MarkdownFile> for HeadedFile {
+    fn from(file: MarkdownFile) -> Self {
+        Self {
+            file,
+            heading: None,
+        }
+    }
 }
 
 /// `text` in NFC as a JSON string: how a front matter quotes what a person wrote.
@@ -88,11 +107,12 @@ impl MarkdownFolder {
         space: Space<'_>,
         container_id: &str,
         block: &Block,
-        file: MarkdownFile,
+        file: impl Into<HeadedFile>,
     ) -> Result<(), AppError> {
-        let name = self.names.claim(&file.stem, self.fallback);
+        let file = file.into();
+        let name = self.names.claim(&file.file.stem, self.fallback);
         let text = app
-            .render_block_markdown(space.reader, container_id, block, &self.places, &file.front)
+            .render_block_markdown(space.reader, container_id, block, &self.places, &file)
             .await?;
         writer
             .start_entry(&format!("{}/{name}.md", self.prefix))
@@ -110,14 +130,14 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &Container,
+        (container, frame): (&ExportedContainer, &mut Frame),
         prefix: &str,
         kind: BlockType,
         file_of: impl Fn(&Block) -> Option<MarkdownFile>,
     ) -> Result<Written<u64>, AppError> {
         let mut folder = MarkdownFolder::new(prefix.to_owned(), "untitled");
         let mut count = 0_u64;
-        let mut pages = BlockPages::new(space, &container.id, kind);
+        let mut pages = BlockPages::new(space, &container.id, kind, frame);
         while let Some(page) = pages.next(self).await? {
             for block in &page {
                 let Some(file) = file_of(block) else {
@@ -133,15 +153,15 @@ impl App {
     }
 
     /// `block` of the container `container_id` as one Markdown file: its front matter
-    /// (title, times, a diary entry's day, mood, weather and place, then `front`), its
-    /// title as a heading, and its body as `reader` reads it.
+    /// (title, times, a diary entry's day, mood, weather and place, then `file`'s), its
+    /// title (or `file`'s heading) as a heading, and its body as `reader` reads it.
     pub(super) async fn render_block_markdown(
         &self,
         reader: MarkdownReader<'_>,
         container_id: &str,
         block: &Block,
         places: &Arc<ExportPlaces>,
-        front: &[(&'static str, String)],
+        file: &HeadedFile,
     ) -> Result<String, AppError> {
         let mut text = String::from("---\n");
         let title_nfc: String = block.title.nfc().collect();
@@ -164,11 +184,15 @@ impl App {
                 push_line(&mut text, key, &quoted(val));
             }
         }
-        for (key, value) in front {
+        for (key, value) in &file.file.front {
             push_line(&mut text, key, value);
         }
         text.push_str("---\n\n");
-        let heading = title_nfc.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ");
+        let heading_nfc = file
+            .heading
+            .as_ref()
+            .map_or(title_nfc, |heading| heading.nfc().collect());
+        let heading = heading_nfc.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ");
         if !heading.trim().is_empty() {
             text.push_str("# ");
             text.push_str(heading.trim());

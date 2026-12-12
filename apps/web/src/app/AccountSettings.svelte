@@ -43,6 +43,7 @@
     type Account,
     type LinkedIdentity,
     type PersonalPrivacy,
+    type SignInOrganization,
     type UserOrganization,
   } from '$lib/state/backend.ts';
   import { leaveOrganization } from '$lib/state/workspace-entry.ts';
@@ -62,6 +63,8 @@
     signedIn: <T>(doing: () => Promise<T>) => Promise<T>;
     /** Connects a sign-in through the organization's provider, which the browser goes to. */
     onLink: (orgId: string, password: string) => Promise<void>;
+    /** Signs in through the organization's provider again, which the browser goes to. */
+    onProvider?: ((orgId: string) => Promise<void>) | undefined;
     onUnlink: (identity: LinkedIdentity, password: string) => Promise<void>;
     /** A sign-in was connected just now. */
     justLinked: boolean;
@@ -86,6 +89,7 @@
     router,
     signedIn,
     onLink,
+    onProvider,
     onUnlink,
     justLinked,
     linkedAsked,
@@ -158,6 +162,19 @@
     }
     forget(orgId, shown);
   }
+
+  /**
+   * The reader's organizations that sign in through a provider, for the archive's
+   * sign-in again: the account may be connected to one of them only, so each is
+   * offered and the reader chooses.
+   */
+  function providerOrganizations(): Promise<SignInOrganization[]> {
+    const current = account;
+    if (!current) return Promise.resolve([]);
+    return signInOrganizations(workspace.workspaces, (orgId: string) =>
+      current.loginOptions(orgId),
+    );
+  }
 </script>
 
 {#if account && workspace.me?.processingSuspendedAt === undefined}
@@ -225,7 +242,6 @@
     me={workspace.me}
     locale={workspace.locale}
     timeZone={workspace.regional.timeZone}
-    exportPersonalData={() => signedIn(() => currentPrivacy.personalData())}
     exportPersonalArchive={currentPrivacy.exportPersonalArchive
       ? (workspaceId?: string) =>
           signedIn(
@@ -236,6 +252,10 @@
       : undefined}
     {archiveSpaces}
     confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
+    signInOrganizations={workspace.me.hasPassword === false && onProvider
+      ? providerOrganizations
+      : undefined}
+    onSignInAgain={onProvider}
     readCollectionNotice={() =>
       signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
     reveal={privacyAsked}

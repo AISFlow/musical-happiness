@@ -390,7 +390,7 @@ pub use relation::{
     check_relation_value, closes_relation_cycle, parse_relation_link, relation_link_card,
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
-pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
+pub use search::{SearchHit, SearchKind, SearchTripDay, SnippetPart, UnknownSearchKind};
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -468,8 +468,7 @@ pub use unit_review::{
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
 pub use view_canvas::{
-    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CANVAS_VIEWPORT_FIELD,
-    CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN, CanvasPoint, CanvasViewport,
+    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CanvasPoint,
 };
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,

@@ -2,7 +2,8 @@
  * The members of a view's `fields` that a view has only where it was given
  * a value for them: what it is grouped by, the date it is placed by, for a
  * Gantt view the card relation it reads and its zoom, and for a canvas
- * where its cards lie and where it is looked at from.
+ * where its cards lie. Where a canvas is looked at from is no member: each
+ * device keeps its own (features/canvas/canvas-state.svelte.ts).
  *
  * A view is copied from what was stored member by member (wire.ts,
  * `createBoardView`). These members are copied only where they are there: a
@@ -29,8 +30,6 @@ export interface GanttViewFields {
 export interface CanvasViewFields {
   /** Where each card placed lies on the plane, by its identifier. */
   canvasPositions?: Record<string, { x: number; y: number }>;
-  /** Where the plane is looked at from. */
-  canvasViewport?: { x: number; y: number; zoom: number };
 }
 
 export interface OptionalViewFields extends GanttViewFields, CanvasViewFields {
@@ -50,7 +49,6 @@ const OPTIONAL: Record<keyof OptionalViewFields, true> = {
   dependencyPropertyId: true,
   ganttZoom: true,
   canvasPositions: true,
-  canvasViewport: true,
   order: true,
 };
 

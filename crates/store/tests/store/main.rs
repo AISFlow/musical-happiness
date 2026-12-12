@@ -123,6 +123,7 @@ mod paper_rag;
 mod password_reset;
 mod person_names;
 mod personal_board_imports;
+mod personal_export_containers;
 mod personal_export_pages;
 mod postgres_catalog_security;
 mod privacy_notice_races;

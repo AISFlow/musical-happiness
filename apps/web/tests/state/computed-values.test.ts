@@ -261,6 +261,15 @@ describe('a computed value as text', () => {
     expect(displayComputed(undefined, context)).toBe('');
   });
 
+  it('shows a moment on the reader’s clock, where a formula’s text holds it in UTC', () => {
+    // 2026-03-05 16:00 UTC is 2026-03-06 01:00 in Seoul.
+    const moment = { type: 'date', value: { from: Date.UTC(2026, 2, 5, 16) } } as const;
+    expect(displayComputed(moment, context)).toMatch(/March 05.*4:00/);
+    expect(displayComputed(moment, { ...context, timeZone: 'Asia/Seoul' })).toMatch(
+      /March 06.*1:00/,
+    );
+  });
+
   it('goes into a CSV file as the server writes it: numbers, ISO dates, booleans, and blank faults', () => {
     expect(exportComputed({ type: 'number', value: 1234.5 })).toBe(1234.5);
     expect(exportComputed({ type: 'text', value: 'late' })).toBe('late');

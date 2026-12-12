@@ -33,6 +33,15 @@ const STEP_WAIT: Duration = Duration::from_secs(30);
 /// The ZIP writer of an archive.
 type Zip = ZipWriter<BufWriter<std::fs::File>>;
 
+/// How much the entries of an archive may hold together, as written to them before
+/// compression, and the error of an archive that would hold more: given the budget's
+/// bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Budget {
+    pub(crate) bytes: u64,
+    pub(crate) overrun: fn(u64) -> AppError,
+}
+
 /// A step of the writer a test pauses at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveStep {
@@ -102,6 +111,12 @@ pub(crate) struct ArchiveWriter {
     step: Option<JoinHandle<Result<Handed, AppError>>>,
     /// What is gathered for the current entry and not yet written.
     pending: Vec<u8>,
+    /// What the entries hold so far, as written to them.
+    written: u64,
+    /// What they may hold together, if the writer is bounded.
+    budget: Option<Budget>,
+    /// Whether each entry is written in ZIP64, so that none is cut at 4 GiB.
+    large_entries: bool,
     /// The export slot of the writer's run, if it holds it: let go only once the file
     /// is gone, however the writer ends.
     slot: Option<Slot>,
@@ -118,10 +133,20 @@ impl ArchiveWriter {
             path: None,
             step: None,
             pending: Vec::new(),
+            written: 0,
+            budget: None,
+            large_entries: false,
             slot: None,
             #[cfg(feature = "test-util")]
             pause: None,
         }
+    }
+
+    /// Bounds what the entries hold together by `budget`, and writes each in ZIP64:
+    /// past the budget, [`ArchiveWriter::write`] fails with its error.
+    pub(crate) fn bound(&mut self, budget: Budget) {
+        self.budget = Some(budget);
+        self.large_entries = true;
     }
 
     /// Holds `slot` until the file is gone, or until [`ArchiveWriter::take_slot`].
@@ -177,7 +202,8 @@ impl ArchiveWriter {
 
     /// Starts a new entry, compressed with DEFLATE, at `name`, which must be of names every
     /// system takes, in NFC ([`is_portable_path`]): an internal error otherwise. The writer
-    /// marks a name outside ASCII as UTF-8 (bit 11).
+    /// marks a name outside ASCII as UTF-8 (bit 11), and writes the entry in ZIP64 once
+    /// it is bounded ([`ArchiveWriter::bound`]).
     pub(crate) async fn start_entry(&mut self, name: &str) -> Result<(), AppError> {
         if !is_portable_path(name) {
             return Err(AppError::internal(format_args!(
@@ -186,9 +212,11 @@ impl ArchiveWriter {
         }
         self.flush().await?;
         let name = name.to_owned();
+        let large = self.large_entries;
         self.blocking(move |zip| {
-            let options =
-                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let options = SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .large_file(large);
             zip.start_file(name, options).map_err(|error| {
                 AppError::internal(format_args!("cannot create archive entry: {error}"))
             })
@@ -197,7 +225,22 @@ impl ArchiveWriter {
     }
 
     /// Writes bytes to the current entry.
+    ///
+    /// # Errors
+    ///
+    /// The budget's error once the entries would hold more than it
+    /// ([`ArchiveWriter::bound`]), with nothing of `bytes` written; and the error of
+    /// writing.
     pub(crate) async fn write(&mut self, bytes: &[u8]) -> Result<(), AppError> {
+        let written = self
+            .written
+            .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        if let Some(budget) = self.budget
+            && written > budget.bytes
+        {
+            return Err((budget.overrun)(budget.bytes));
+        }
+        self.written = written;
         self.pending.extend_from_slice(bytes);
         if self.pending.len() >= WRITE_CHUNK_BYTES {
             self.flush().await?;

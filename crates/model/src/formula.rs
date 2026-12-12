@@ -139,7 +139,8 @@ pub(crate) enum Function {
     Min,
     /// `max(a, …)` of numbers or of dates, the empty ones left out.
     Max,
-    /// `concat(a, …)`: the texts of any values, one after the other.
+    /// `concat(a, …)`: the texts of any values, one after the other, a moment in UTC
+    /// ([`FormulaValue::to_text`]).
     Concat,
     /// `len(text)`: its characters.
     Len,

@@ -202,12 +202,13 @@ fn body_of(lines: Vec<(Option<bool>, Vec<Value>)>) -> Value {
     json!({ "type": "doc", "content": blocks })
 }
 
-/// The title a note without one takes.
-fn default_title(section: TripSectionKind, days: usize) -> String {
+/// The title a note without one takes: a day keeps none, for each reader's language
+/// names it.
+fn default_title(section: TripSectionKind) -> String {
     match section {
         TripSectionKind::Overview => "개요".to_owned(),
         TripSectionKind::PlanB => "후보 (Plan B)".to_owned(),
-        TripSectionKind::Day => format!("Day {days}"),
+        TripSectionKind::Day => String::new(),
     }
 }
 
@@ -241,7 +242,6 @@ pub(super) fn import_notes(sheet: &ParsedSheet, w: &mut Warnings) -> SheetNotes 
     let cols = Columns::of(header);
     let mut reading: Option<Reading> = None;
     let mut skipping = false;
-    let mut days = 0_usize;
     for (index, row) in data.iter().enumerate() {
         let at = |col| cell_at(row, col);
         if let Some(cell) = at(cols.section).filter(|cell| !cell.text.trim().is_empty()) {
@@ -249,11 +249,10 @@ pub(super) fn import_notes(sheet: &ParsedSheet, w: &mut Warnings) -> SheetNotes 
                 finish(done, &mut out, w);
             }
             let (section, day) = section_of(cell);
-            days += usize::from(section == TripSectionKind::Day);
             let title = text_at(row, cols.content);
             let new = NewTripNote {
                 title: if title.trim().is_empty() {
-                    default_title(section, days)
+                    default_title(section)
                 } else {
                     title
                 },

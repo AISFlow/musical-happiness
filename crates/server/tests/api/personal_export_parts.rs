@@ -2,19 +2,20 @@
 //! workspaceId=…`), for an archive too large to write whole within its time: a part
 //! holds one workspace's containers with the profile and the study data of its
 //! organization, the parts hold together what the whole archive holds, a guest takes
-//! the part of what it may read, a workspace the session does not let in is none, and
+//! the part of what it wrote, a workspace the session does not let in is none, and
 //! the parts have an hourly allowance of their own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{ContainerMember, ContainerRole, UserWorkspace, new_id};
 use reqwest::StatusCode;
+use serde_json::json;
 
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::guests::guest_of_the_workspace;
 use crate::own_space::own_workspace;
 use crate::personal_export_kinds::{
-    EXPORT, archive, archive_at, held_in, journal_with, json_entry,
+    EXPORT, archive, archive_at, doc, held_in, journal_with, json_entry, made,
 };
 use crate::trash_valve_feedback::confirm_password;
 
@@ -75,10 +76,10 @@ async fn the_parts_hold_together_what_the_whole_archive_holds() {
     ts.teardown().await;
 }
 
-/// A guest takes the part of the workspace it is a guest of: what it was let into, and
-/// nothing else of the workspace or of its other workspaces.
+/// A guest takes the part of the workspace it is a guest of: what it wrote in what it
+/// was let into, and nothing a member wrote there nor anything of its other workspaces.
 #[tokio::test]
-async fn a_guest_takes_the_part_of_what_it_may_read() {
+async fn a_guest_takes_the_part_of_what_it_wrote() {
     let ts = Setup::native().start().await.init_basic().await;
     let first = &confirm_password(&ts, &ts.client).await;
     let guest = guest_of_the_workspace(&ts).await;
@@ -88,23 +89,33 @@ async fn a_guest_takes_the_part_of_what_it_may_read() {
         .add_member(&ContainerMember::new(
             &invited,
             &guest,
-            ContainerRole::Viewer,
+            ContainerRole::Editor,
         ))
         .await
         .check_ok();
     let second = &confirm_password(&ts, &ts.client2).await;
+    let words = json!({"title": "Guest words", "body": doc("Guest words")});
+    made(
+        second,
+        &format!("{TEST_WS}/journals/{invited}/entries"),
+        &words,
+    )
+    .await;
     let theirs = format!("/w/{}", own_workspace(second).await.id);
     journal_with(second, &theirs, "Their Own Log", &["Their own words"]).await;
 
     let part = archive_at(second, &part_of(TEST_WORKSPACE_ID)).await;
     let paths: Vec<&String> = part.keys().collect();
-    assert!(
-        !held_in(&part, "journals", "Invited Journal").is_empty(),
-        "the journal the guest was let into: {paths:?}"
+    assert_eq!(
+        held_in(&part, "journals", "Invited Journal").len(),
+        1,
+        "the guest's entry in the journal it was let into: {paths:?}"
     );
     assert!(
-        held_in(&part, "journals", "Uninvited Journal").is_empty(),
-        "nothing else of the workspace: {paths:?}"
+        !part
+            .values()
+            .any(|text| text.contains("For the guest") || text.contains("Not for the guest")),
+        "nothing a member wrote: {paths:?}"
     );
     assert!(
         held_in(&part, "journals", "Their Own Log").is_empty(),
