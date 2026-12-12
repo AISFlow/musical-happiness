@@ -269,6 +269,30 @@ fn dates_count_days_in_the_readers_time_zone() {
 }
 
 #[test]
+fn a_moment_in_a_text_reads_the_same_for_every_reader() {
+    let joined = formula("concat(\"due \", $d)").expect("checked");
+    // 2026-03-05 16:00 UTC: already 2026-03-06 01:00 in Seoul.
+    let at = [FormulaValue::Date(DatePoint::Instant(NOW + 4 * 3_600_000))];
+    let seoul = TimeZone::get("Asia/Seoul").expect("bundled");
+    let read_in = |zone: &TimeZone| joined.evaluate(&at, Clock { now: NOW, zone });
+    let want = FormulaValue::Text("due 2026-03-05 16:00 UTC".to_owned());
+    assert_eq!(read_in(&TimeZone::UTC), want, "a reader in UTC");
+    assert_eq!(read_in(&seoul), want, "a reader in Seoul");
+    let day = [FormulaValue::Date(DatePoint::Day(date(2026, 3, 5)))];
+    assert_eq!(
+        joined.evaluate(
+            &day,
+            Clock {
+                now: NOW,
+                zone: &seoul
+            }
+        ),
+        FormulaValue::Text("due 2026-03-05".to_owned()),
+        "a day has no zone to name"
+    );
+}
+
+#[test]
 fn types_are_checked_before_a_formula_is_stored() {
     assert_eq!(refused("$t * 2"), (FormulaErrorKind::TypeMismatch, 0));
     assert_eq!(refused("if($a, 1, 2)").0, FormulaErrorKind::TypeMismatch);

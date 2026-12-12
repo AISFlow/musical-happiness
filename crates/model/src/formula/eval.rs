@@ -48,7 +48,8 @@ enum Join {
 pub struct Clock<'z> {
     /// Now, in milliseconds since the Unix epoch.
     pub now: i64,
-    /// The time zone the reader's days are in.
+    /// The time zone the reader's days are in: what days count in, never how a moment
+    /// is written into a text ([`FormulaValue::to_text`]).
     pub zone: &'z TimeZone,
 }
 
@@ -271,7 +272,7 @@ fn call(
                 if let FormulaValue::Fault(fault) = value {
                     return FormulaValue::Fault(fault);
                 }
-                text.push_str(&value.to_text(clock.zone));
+                text.push_str(&value.to_text());
                 if text.len() > 4 * super::FORMULA_MAX_TEXT_CHARS {
                     return FormulaValue::Fault(FormulaFault::TextTooLong);
                 }
