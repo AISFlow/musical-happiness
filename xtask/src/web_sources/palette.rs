@@ -5,7 +5,8 @@
 //! `style` attribute that writes a colour itself (a hex literal, `rgb(…)`, `hsl(…)` and
 //! their kin with numbers) holds a colour no theme reaches. The guard refuses those in
 //! the `.svelte` components: in their `<style>` blocks, and in their markup's `style`,
-//! `style:…`, `fill`, `stroke`, `color` and `background` attributes.
+//! `style:…`, `fill`, `stroke`, `color` and `background` attributes. A `#…` in a
+//! `url(…)` names an SVG element (`fill="url(#fade)"`): it is no colour.
 
 use anyhow::Result;
 
@@ -149,7 +150,7 @@ fn colours(text: &str) -> Vec<(usize, String)> {
         let before = at.checked_sub(1).map(|index| bytes[index]);
         let ends = !after.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
         let starts = before.is_none_or(|byte| b" \t\n:(,'\"".contains(&byte));
-        if matches!(digits, 3 | 4 | 6 | 8) && ends && starts {
+        if matches!(digits, 3 | 4 | 6 | 8) && ends && starts && !references(text, at) {
             found.push((at, text[at..=at + digits].to_owned()));
         }
     }
@@ -170,6 +171,18 @@ fn colours(text: &str) -> Vec<(usize, String)> {
     }
     found.sort();
     found
+}
+
+/// Whether the `#` at `at` opens the argument of a `url(…)`, quoted or not: there it
+/// names an element (`fill="url(#fade)"`, `mask: url('#cut')`), not a colour.
+fn references(text: &str, at: usize) -> bool {
+    let opened = text[..at]
+        .trim_end_matches([' ', '\t', '\n', '\'', '"'])
+        .as_bytes();
+    opened
+        .len()
+        .checked_sub(b"url(".len())
+        .is_some_and(|start| opened[start..].eq_ignore_ascii_case(b"url("))
 }
 
 #[cfg(test)]
@@ -246,8 +259,24 @@ mod tests {
             "<style>\n  #abc { color: var(--fg); }\n  #abc, a:hover #def {\n    color: var(--fg);\n  }\n</style>\n",
             "<!-- <div style=\"color: #fff\"></div> -->\n<p>x</p>\n",
             "<div style:color data-note=\"#abc\"></div>\n",
+            "<svg><rect fill=\"url(#abc)\" /><path stroke=\"url( '#fade' )\" /></svg>\n",
+            "<style>\n  .a { mask: url(#cafe); filter: URL(\"#beef\"); }\n</style>\n",
         ] {
             assert_eq!(found(text), Vec::<String>::new(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_colour_beside_an_svg_reference_is_refused() {
+        let text = "<svg><rect fill=\"url(#abc) #fff\" /></svg>\n\
+                    <style>\n  .a { background: url(#ace), linear-gradient(#123, var(--b)); }\n</style>\n";
+        assert_eq!(
+            found(text),
+            [
+                "apps/web/src/A.svelte:1: the colour #fff",
+                "apps/web/src/A.svelte:3: the colour #123"
+            ],
+            "a paint's fallback and a gradient's stop are colours; the element referenced is not"
+        );
     }
 }

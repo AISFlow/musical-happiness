@@ -128,11 +128,31 @@ fn call_end(rest: &str) -> usize {
 }
 
 /// The type of the declaration a `$state` at the end of `before` initializes: the text
-/// between the name's `:` and the `=`, on the statement's line.
+/// between the name's `:` and the `=`, on the statement's line. Of a statement that
+/// declares several (`let a: Set<string> = …, b = $state(0)`), that of the one at hand.
 fn declaration_type(before: &str) -> Option<&str> {
     let statement = &before[before.rfind([';', '\n', '{', '}']).map_or(0, |end| end + 1)..];
     let (head, _) = statement.rsplit_once('=')?;
-    head.split_once(':').map(|(_, declared)| declared)
+    let declarator = &head[last_parting_comma(head).map_or(0, |at| at + 1)..];
+    declarator.split_once(':').map(|(_, declared)| declared)
+}
+
+/// Where the last `,` of `text` outside brackets is: the one that parts two declarators,
+/// not one between a type's arguments (`Map<string, number>`) or a function's parameters.
+/// The `>` of an arrow (`=>`) closes nothing.
+fn last_parting_comma(text: &str) -> Option<usize> {
+    let (mut depth, mut last, mut before) = (0_usize, None, ' ');
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' | '(' | '[' => depth += 1,
+            '>' if before == '=' => {}
+            '>' | ')' | ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => last = Some(at),
+            _ => {}
+        }
+        before = c;
+    }
+    last
 }
 
 /// The first class `text` names as a word that is a handle: one of [`HEAVY`], or a name
@@ -185,6 +205,14 @@ mod tests {
             ),
             ("const w: Worker | null = $state(null);\n", "Worker"),
             ("let map = $state<Map<string, number>>(new Map());\n", "Map"),
+            (
+                "let n = 0, d: Map<string, number> | null = $state(null);\n",
+                "Map",
+            ),
+            (
+                "let n: number = $state(0), w: Worker | null = $state(null);\n",
+                "Worker",
+            ),
         ] {
             let places = found(text);
             assert_eq!(places.len(), 1, "{text}: {places:?}");
@@ -208,6 +236,9 @@ mod tests {
             "let mapped = $state(false);\nconst m = new Map();\n",
             "let value = $state(new Date()), lookup = new Map();\n",
             "let at = $state<(a: number) => Date>(() => new Date()), m = new Map();\n",
+            "let seen: Set<string> = $state.raw(new Set()), count = $state(0);\n",
+            "let a: Map<string, number> = $state.raw(new Map()), b: number = $state(0);\n",
+            "let f: (s: Set<string>, n: number) => void = $state.raw(go), g = $state(1);\n",
         ] {
             assert_eq!(found(text), Vec::<String>::new(), "{text}");
         }
