@@ -10,7 +10,8 @@
   import { saveBlob } from '$lib/save.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import type { OpenStatus, StudioDocument } from './studio-document.svelte.ts';
+  import type { StudioDocument } from './studio-document.svelte.ts';
+  import type { OpenStatus } from './studio-status.ts';
 
   interface Props {
     doc: StudioDocument;

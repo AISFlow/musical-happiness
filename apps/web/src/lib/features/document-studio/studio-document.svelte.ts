@@ -34,36 +34,10 @@ import {
 } from './studio-drafts.ts';
 import { openPackage, savePackage, type StudioPackage } from './studio-package.ts';
 import { studioVersions, writesOnJoin, type StudioFile } from './studio-source.ts';
+import type { OpenFailure, OpenStatus, ReadVersion, SaveStatus } from './studio-status.ts';
 
 /** The largest text file edited here, in bytes. */
 export const TEXT_LIMIT_BYTES = 5 * 1024 * 1024;
-
-/** Why a document could not be opened (`hangul-off`: server disables Hangul preview). */
-export type OpenFailure =
-  'missing' | 'unreadable' | 'unsupported' | 'encoding' | 'too-large' | 'hangul-off';
-
-export type OpenStatus =
-  | { readonly name: 'loading' }
-  | { readonly name: 'ready' }
-  | { readonly name: 'failed'; readonly reason: OpenFailure };
-
-export type SaveStatus =
-  | { readonly name: 'idle' }
-  | { readonly name: 'saving' }
-  | { readonly name: 'saved'; readonly version: number }
-  /** A newer version than `base` is there: saving over `base` again is refused before it goes. */
-  | { readonly name: 'stale'; readonly base: number }
-  | {
-      readonly name: 'failed';
-      readonly reason: 'export' | 'too-large' | 'upload' | 'plan' | 'refused';
-    };
-
-/** What a version holds, read: its text, or its paragraphs. */
-export interface ReadVersion {
-  readonly version: number;
-  readonly text: string;
-  readonly document: StudioPackage | undefined;
-}
 
 const encoder = new TextEncoder();
 const MIME: Record<string, string> = {
@@ -114,6 +88,8 @@ export class StudioDocument {
   #showing = 0;
   /** Whether `open` ran already: the list reads itself once, made, for the first open alone. */
   #listed = false;
+  /** What was typed while a save went up that could not be read back here, to put back over it. */
+  #typedOver: { version: number; count: number; edits: [number, string][] } | undefined;
 
   constructor(workspace: Workspace, file: StudioFile, keepsDrafts: boolean) {
     this.#workspace = workspace;
@@ -237,7 +213,19 @@ export class StudioDocument {
     this.#take(read);
     this.status = { name: 'ready' };
     this.#lookForDrafts();
+    this.#putBack();
     return undefined;
+  }
+
+  /** Puts back what was typed while a save went up, once the version saved is open as saved. */
+  #putBack(): void {
+    const typed = this.#typedOver;
+    if (!typed || this.base < typed.version) return;
+    this.#typedOver = undefined;
+    if (this.base !== typed.version || this.document?.blocks.length !== typed.count) return;
+    for (const [index, value] of typed.edits) this.edits.set(index, value);
+    this.offer = undefined;
+    this.#keeper.schedule();
   }
 
   /**
@@ -427,17 +415,27 @@ export class StudioDocument {
     text: string,
     edits: ReadonlyMap<number, string>,
   ): Promise<void> {
-    if (this.#place) dropDraft(this.#place, base, this.#writer);
     const document =
       // dropped: a package that cannot be opened is said on the next lines
       this.kind === 'text' ? undefined : await openPackage(bytes).catch(() => undefined);
+    const typed = [...this.edits].filter(([index, value]) => edits.get(index) !== value);
     if (this.kind !== 'text' && !document) {
-      // Saved, but not to be read back here: the newest version is opened from the server.
+      // Saved, but not to be read back here: the newest version is opened from the server. What
+      // was typed since is kept first, as the draft of the version saved (offered there, or in
+      // conflict over a newer one), and put back over that version once it opens.
+      const count = this.document?.blocks.length ?? 0;
+      this.#typedOver =
+        typed.length > 0 ? { version: version.version, count, edits: typed } : undefined;
+      if (this.#place && typed.length > 0) {
+        const body: DraftBody = { kind: 'blocks', count, edits: typed };
+        this.unkept = !keepDraft(this.#place, version.version, body, this.#writer);
+      }
+      if (this.#place) dropDraft(this.#place, base, this.#writer);
       this.saving = { name: 'saved', version: version.version };
       await this.open();
       return;
     }
-    const typed = [...this.edits].filter(([index, value]) => edits.get(index) !== value);
+    if (this.#place) dropDraft(this.#place, base, this.#writer);
     const current = this.text;
     this.#take({ version: version.version, text, document });
     this.text = current;
