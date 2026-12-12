@@ -35,7 +35,9 @@ export function memoryTodayTrips(
     if (!trip) continue;
     const { startDate, endDate } = trip.settings;
     const notes = notesOf(ctx.world, container.id);
-    const todayNote = notes.find((note) => note.sectionKind === 'day' && note.dayDate === today);
+    const days = notes.filter((note) => note.sectionKind === 'day');
+    const todayAt = days.findIndex((note) => note.dayDate === today);
+    const todayNote = days[todayAt];
     const shown =
       startDate && endDate
         ? startDate <= soon && endDate >= today
@@ -60,6 +62,7 @@ export function memoryTodayTrips(
             todayNote: {
               noteId: todayNote.id,
               title: todayNote.title,
+              place: todayAt + 1,
               tasksDone: todayNote.tasksDone,
               tasksTotal: todayNote.tasksTotal,
             },

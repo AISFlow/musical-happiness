@@ -296,7 +296,7 @@ pub enum TripSeedLanguage {
 /// A note a new trip starts with: its title, section, day and body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TripNoteSeed {
-    /// The note's title.
+    /// The note's title: empty for a day, which each reader's language names.
     pub title: String,
     /// Which section it is.
     pub section_kind: TripSectionKind,
@@ -309,7 +309,8 @@ pub struct TripNoteSeed {
 /// The notes a new trip from `start` to `end` starts with: the overview with a short
 /// checklist, a note for each day (at most [`TRIP_MAX_SEEDED_DAYS`]; one undated day
 /// without dates) and the Plan B. A range that is no range (an end before its start, a
-/// date that is none) is the trip without dates.
+/// date that is none) is the trip without dates. A day has no title: each reader's
+/// language names it from its section and its day.
 #[must_use]
 pub fn seed_trip_notes(
     start: Option<&str>,
@@ -339,9 +340,9 @@ pub fn seed_trip_notes(
                 .unwrap_or(usize::MAX)
                 .saturating_add(1)
                 .min(TRIP_MAX_SEEDED_DAYS);
-            for (index, offset) in (0_i64..).take(count).enumerate() {
+            for offset in (0_i64..).take(count) {
                 seeds.push(TripNoteSeed {
-                    title: format!("Day {}", index + 1),
+                    title: String::new(),
                     section_kind: TripSectionKind::Day,
                     day_date: add_days(start, offset),
                     body: None,
@@ -349,7 +350,7 @@ pub fn seed_trip_notes(
             }
         }
         _ => seeds.push(TripNoteSeed {
-            title: "Day 1".to_owned(),
+            title: String::new(),
             section_kind: TripSectionKind::Day,
             day_date: None,
             body: None,
@@ -420,7 +421,8 @@ mod tests {
             ]
         );
         assert_eq!(seeds[3].day_date.as_deref(), Some("2027-01-01"));
-        assert_eq!(seeds[3].title, "Day 3");
+        let days = &seeds[1..4];
+        assert!(days.iter().all(|day| day.title.is_empty()), "{days:?}");
         let tasks = seeds[0].body.as_ref().expect("a checklist").summary().tasks;
         assert_eq!((tasks.total, tasks.done), (4, 0));
     }
@@ -435,7 +437,10 @@ mod tests {
         assert_eq!(long.len(), TRIP_MAX_SEEDED_DAYS + 2);
         let undated = seed_trip_notes(None, None, TripSeedLanguage::Korean);
         assert_eq!(undated.len(), 3);
-        assert_eq!(undated[1].day_date, None);
+        assert_eq!(
+            (undated[1].day_date.as_deref(), undated[1].title.as_str()),
+            (None, "")
+        );
         let inverted = seed_trip_notes(
             Some("2026-01-05"),
             Some("2026-01-01"),

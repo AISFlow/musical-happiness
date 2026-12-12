@@ -25,6 +25,7 @@
   import { parseCalendarDate } from '$lib/logic/dates.ts';
   import { displayDayWithYear } from '$lib/logic/format.ts';
   import type { SearchHit } from '$lib/state/content-search.ts';
+  import { tripNoteName } from '$lib/state/trip-note-name.ts';
 
   interface Props {
     hit: SearchHit;
@@ -48,16 +49,20 @@
 
   /** An entry's title is its day (`2026-11-21`), written as the reader reads a day. */
   const day = $derived(hit.kind === 'entry' ? parseCalendarDate(hit.title) : undefined);
+  /** A note of a trip is named as the trip names it: an untitled day by its day of the trip. */
+  const tripDay = $derived(hit.kind === 'paper' ? undefined : hit.tripDay);
   const title = $derived(
     (day && displayDayWithYear(day, locale)) ||
-      hit.title ||
+      (tripDay ? tripNoteName(hit.title, tripDay) : hit.title) ||
       (hit.kind === 'page'
         ? m.search_untitled_page()
         : hit.kind === 'journal_entry'
           ? m.journal_entry_untitled()
           : hit.kind === 'unit'
             ? m.search_untitled_unit()
-            : m['KanbanCard.untitled']()),
+            : hit.kind === 'trip'
+              ? m.trip_untitled_note()
+              : m['KanbanCard.untitled']()),
   );
 
   function onclick(event: MouseEvent): void {
