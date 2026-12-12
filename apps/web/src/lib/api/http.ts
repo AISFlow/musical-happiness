@@ -170,6 +170,14 @@ export interface RequestOptions {
   onOut?: (out: boolean) => void;
 }
 
+/** How `Http.#send` sends: what of `RequestOptions` its loop reads, and whether an abort is thrown. */
+type SendOptions = Pick<RequestOptions, 'rotates' | 'signal' | 'resends' | 'onOut'> & {
+  rethrowAbort: boolean;
+  conditional?: boolean;
+  /** Carries a file's bytes: not sent again for the server's room (`import-room.ts`). */
+  bytes?: boolean;
+};
+
 /**
  * Maximum retries a request may make for back-to-back session-cookie rotations
  * (e.g. setting a first password immediately followed by confirming it).
@@ -291,11 +299,12 @@ export class Http {
     epoch: number,
     pending: readonly Promise<void>[],
     noAnswer: string,
-    signal: AbortSignal | undefined,
-    rethrowAbort: boolean,
+    { signal, rethrowAbort, onOut }: SendOptions,
   ): Promise<boolean> {
     const waiting = new Set([...pending, ...this.#rotations]);
     if (waiting.size > 0) {
+      // Refused, the request holds nothing at the server while it waits to be sent again.
+      onOut?.(false);
       try {
         await waitWithAbort(Promise.all(waiting), signal);
       } catch (error) {
@@ -332,16 +341,7 @@ export class Http {
   async #send(
     send: (account?: string) => Promise<Response>,
     noAnswer: string,
-    options: {
-      rotates?: boolean;
-      signal?: AbortSignal;
-      rethrowAbort: boolean;
-      conditional?: boolean;
-      resends?: boolean;
-      /** Carries a file's bytes: not sent again for the server's room (`import-room.ts`). */
-      bytes?: boolean;
-      onOut?: (out: boolean) => void;
-    },
+    options: SendOptions,
   ): Promise<Response> {
     const answered = (response: Response) =>
       response.ok || (options.conditional === true && response.status === 304);
@@ -374,7 +374,7 @@ export class Http {
       if (
         rotationRetries < MAX_ROTATION_RETRIES &&
         sessionOver(error) === 'signedOut' &&
-        (await this.#rotatedSince(epoch, pending, noAnswer, options.signal, options.rethrowAbort))
+        (await this.#rotatedSince(epoch, pending, noAnswer, options))
       ) {
         rotationRetries += 1;
         continue;
