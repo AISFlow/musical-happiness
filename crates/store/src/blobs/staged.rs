@@ -6,11 +6,11 @@
 //! reference and its bytes back. A process that stops between the two leaves the list,
 //! not the reference, to the housekeeping.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::BlobRef;
 
-use super::{apply_locked_deltas_in_tx, lock_blobs_in_tx};
+use super::{apply_locked_deltas_in_tx, lock_blobs_in_tx, lock_free_blobs_in_tx};
 use crate::Store;
 use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
@@ -18,6 +18,10 @@ use crate::storage_quota;
 
 /// The most listings one statement names, and the housekeeping takes at once.
 const PER_STATEMENT: usize = 1_000;
+
+/// The most organizations the housekeeping reads at once whose listings are past their
+/// time.
+const ORGANIZATIONS_AT_ONCE: i64 = 100;
 
 /// A listing taken off: its organization, its file and its blob.
 pub(crate) struct Taken {
@@ -104,10 +108,20 @@ pub(crate) async fn give_back_in_tx(
     if taken.is_empty() {
         return Ok(Vec::new());
     }
-    let named = scope.has_org();
-    let of_org = |taken: &Taken| (!named).then(|| taken.org.clone());
     let ids: Vec<&str> = taken.iter().map(|t| t.blob.as_str()).collect();
     let locked = lock_blobs_in_tx(scope, &ids).await?;
+    give_back_locked_in_tx(scope, taken, &locked).await
+}
+
+/// Gives back as [`give_back_in_tx`] does the listings `taken`, whose blobs' rows
+/// `locked` holds.
+async fn give_back_locked_in_tx(
+    scope: &mut Scope<'_>,
+    taken: &[Taken],
+    locked: &[(String, String, i64, i64)],
+) -> Result<Vec<String>, StoreError> {
+    let named = scope.has_org();
+    let of_org = |taken: &Taken| (!named).then(|| taken.org.clone());
     let sizes: BTreeMap<(&str, &str), i64> = locked
         .iter()
         .map(|(blob_id, org_id, _, size)| ((blob_id.as_str(), org_id.as_str()), *size))
@@ -120,7 +134,7 @@ pub(crate) async fn give_back_in_tx(
         *bytes.entry(listing.org.as_str()).or_default() += size;
         deltas.push((listing.blob.clone(), of_org(listing), -1));
     }
-    let zeroed = apply_locked_deltas_in_tx(scope, &locked, &deltas).await?;
+    let zeroed = apply_locked_deltas_in_tx(scope, locked, &deltas).await?;
     for (org_id, size) in bytes {
         let org = (!named).then_some(org_id);
         storage_quota::adjust_used_bytes_in_tx(scope, org, -size).await?;
@@ -141,6 +155,15 @@ async fn remove_in_tx(scope: &mut Scope<'_>, taken: &[Taken]) -> Result<(), Stor
         scope.execute(sql).await?;
     }
     Ok(())
+}
+
+/// Locks the storage row of the organization `org_id` unless another transaction holds
+/// it, and says whether it did.
+async fn hold_free_storage(scope: &mut Scope<'_>, org_id: &str) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("SELECT org_id FROM org_storage WHERE org_id = ");
+    sql.bind(Id(org_id))
+        .push_lock(scope.skipping_held(RowLock::Update));
+    Ok(scope.fetch_optional(sql).await?.is_some())
 }
 
 async fn read_taken(scope: &mut Scope<'_>, sql: crate::db::Sql) -> Result<Vec<Taken>, StoreError> {
@@ -237,30 +260,69 @@ impl Store {
         .await
     }
 
-    /// Gives back up to a thousand references still listed at `now` past their
-    /// `release_after`, of every organization, with their bytes: their imports either
-    /// recorded no file or never will. Leaves those a transaction holds, which it is
-    /// taking off. Returns how many it gave back and the places of the blobs no reference
-    /// holds any more, doomed and due now.
+    /// The organizations with references still listed at `now` past their
+    /// `release_after`, after `after` in their order, at most a hundred: the housekeeping
+    /// gives back each one's apart ([`Store::release_lapsed_staged_blobs`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if they cannot be read.
+    pub async fn lapsed_staged_organizations(
+        &self,
+        now: i64,
+        after: Option<&str>,
+    ) -> Result<Vec<String>, StoreError> {
+        self.transaction(async |scope| {
+            let mut sql =
+                scope.sql("SELECT DISTINCT org_id FROM staged_blob_refs WHERE release_after <= ");
+            sql.bind(Time(now));
+            if let Some(after) = after {
+                sql.push_bind(" AND org_id > ", Id(after));
+            }
+            sql.push(" ORDER BY org_id LIMIT ")
+                .bind(ORGANIZATIONS_AT_ONCE);
+            scope.all(sql).await
+        })
+        .await
+    }
+
+    /// Gives back up to a thousand references of the organization `org_id` still listed
+    /// at `now` past their `release_after`, with their bytes: their imports either
+    /// recorded no file or never will. Waits for no row: what another transaction holds
+    /// (a listing it is taking off, a blob, or the organization's storage, and with it
+    /// every listing of the organization) is left to the next run, and the rest given
+    /// back. Returns how many it gave back and the places of the blobs no reference holds
+    /// any more, doomed and due now.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] on transaction failure.
     pub async fn release_lapsed_staged_blobs(
         &self,
+        org_id: &str,
         now: i64,
     ) -> Result<(usize, Vec<String>), StoreError> {
         self.transaction(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT org_id, file_id, blob_id FROM staged_blob_refs WHERE release_after <= ",
-            );
-            sql.bind(Time(now))
-                .push(" ORDER BY org_id, file_id LIMIT ")
+            let mut sql =
+                scope.sql("SELECT org_id, file_id, blob_id FROM staged_blob_refs WHERE org_id = ");
+            sql.bind(Id(org_id))
+                .push_bind(" AND release_after <= ", Time(now))
+                .push(" ORDER BY file_id LIMIT ")
                 .bind(i64::try_from(PER_STATEMENT).unwrap_or(i64::MAX))
                 .push_lock(scope.skipping_held(RowLock::Update));
-            let taken = read_taken(scope, sql).await?;
+            let lapsed = read_taken(scope, sql).await?;
+            let ids: Vec<&str> = lapsed.iter().map(|t| t.blob.as_str()).collect();
+            let locked = lock_free_blobs_in_tx(scope, &ids).await?;
+            let free: BTreeSet<&str> = locked.iter().map(|(blob, ..)| blob.as_str()).collect();
+            let taken: Vec<Taken> = lapsed
+                .into_iter()
+                .filter(|listing| free.contains(listing.blob.as_str()))
+                .collect();
+            if taken.is_empty() || !hold_free_storage(scope, org_id).await? {
+                return Ok((0, Vec::new()));
+            }
             remove_in_tx(scope, &taken).await?;
-            let zeroed = give_back_in_tx(scope, &taken).await?;
+            let zeroed = give_back_locked_in_tx(scope, &taken, &locked).await?;
             Ok((taken.len(), zeroed))
         })
         .await

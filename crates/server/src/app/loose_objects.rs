@@ -78,16 +78,19 @@ impl App {
     ///
     /// Returns a 503 error if this process does not hold the lock of the server (also
     /// once it lost it during the run), and the store's error if the list cannot be
-    /// read, or counted for the metrics.
+    /// read, or counted for the metrics, or if what imports left listed could not all be
+    /// given back (once the objects are removed).
     pub async fn remove_doomed_objects(&self, now: i64) -> Result<RemovedObjects, AppError> {
         self.require_server_lock()?;
-        self.release_lapsed_staged_blobs(now).await;
+        // What it could not give back fails the run, once the removals are done.
+        let staged = self.release_lapsed_staged_blobs(now).await;
         // While rows name places otherwise than the one way, every place counts as held
         // (`Store::held_objects`): the doomed objects wait, listed, for those rows to be
         // written the one way, rather than be taken off the list as kept.
         if self.store().other_spellings_stored().await? {
             tracing::warn!("doomed objects are not removed while rows name places another way");
             self.count_loose_objects().await?;
+            staged?;
             return Ok(RemovedObjects::default());
         }
         // What cannot be doomed now is doomed by a later run; the removals go on.
@@ -154,6 +157,7 @@ impl App {
             }
         }
         self.count_loose_objects().await?;
+        staged?;
         Ok(done)
     }
 
@@ -175,29 +179,67 @@ impl App {
         Ok(())
     }
 
-    /// Keeps a doomed object that something holds, and takes it off the list: whatever
-    /// doomed it was wrong, which is logged as an error.
     /// Gives back the staged blob references still listed past their time at `now`, up
-    /// to [`DOOMED_PER_RUN`]; their blobs no reference holds any more are doomed, due
-    /// now. What fails is logged and left listed for the next run.
-    async fn release_lapsed_staged_blobs(&self, now: i64) {
+    /// to [`DOOMED_PER_RUN`], each organization's apart; their blobs no reference holds
+    /// any more are doomed, due now. What a transaction holds is left for the next run,
+    /// and so is what fails, which is logged: the other organizations go on.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's first error, once the others are done: the run is a failed
+    /// one.
+    async fn release_lapsed_staged_blobs(&self, now: i64) -> Result<(), AppError> {
         let mut released = 0;
-        while released < DOOMED_PER_RUN {
-            match self.store().release_lapsed_staged_blobs(now).await {
-                Ok((0, _)) => break,
-                Ok((taken, zeroed)) => {
-                    released += taken;
-                    let zeroed = zeroed.len();
-                    tracing::warn!(taken, zeroed, "gave back staged import blobs no file took");
-                }
+        let mut failed = None;
+        let mut after: Option<String> = None;
+        'run: while released < DOOMED_PER_RUN {
+            let orgs = match self
+                .store()
+                .lapsed_staged_organizations(now, after.as_deref())
+                .await
+            {
+                Ok(orgs) => orgs,
                 Err(error) => {
-                    tracing::error!(%error, "unable to give back lapsed staged import blobs");
+                    failed = Some(error);
                     break;
                 }
+            };
+            for org in &orgs {
+                loop {
+                    match self.store().release_lapsed_staged_blobs(org, now).await {
+                        Ok((0, _)) => break,
+                        Ok((taken, zeroed)) => {
+                            released += taken;
+                            let zeroed = zeroed.len();
+                            tracing::warn!(
+                                taken,
+                                zeroed,
+                                "gave back staged import blobs no file took"
+                            );
+                            if released >= DOOMED_PER_RUN {
+                                break 'run;
+                            }
+                        }
+                        Err(error) => {
+                            tracing::error!(%error, "unable to give back lapsed staged import blobs");
+                            failed.get_or_insert(error);
+                            break;
+                        }
+                    }
+                }
             }
+            let Some(last) = orgs.into_iter().last() else {
+                break;
+            };
+            after = Some(last);
         }
+        failed.map_or(Ok(()), |error| {
+            Err(AppError::from(error).context("lapsed staged import blobs were left listed"))
+        })
     }
 
+    /// Keeps a doomed object that something holds, and takes it off the list: whatever
+    /// doomed it was wrong, which is logged as an error.
     async fn keep_held(&self, path: &str, now: i64) -> Removal {
         tracing::error!(
             path,

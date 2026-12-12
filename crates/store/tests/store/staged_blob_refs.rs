@@ -2,6 +2,8 @@
 //! (`staged_blob_refs`): the transaction that records a file takes its listing off, and
 //! is refused without it; what is still listed is given back once, by the import or past
 //! its time by the housekeeping, with its bytes, whatever process lists or releases it.
+//! The housekeeping waits for no row another transaction holds, and an organization's
+//! erasure takes its listings before its blobs, as the releases do.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -152,7 +154,7 @@ async fn a_reference_no_file_took_is_given_back_once_its_time_has_passed() {
     assert_eq!(report.total_abs_drift_bytes, 0, "{report:?}");
     let housekeeping = test.system();
     let early = housekeeping
-        .release_lapsed_staged_blobs(now)
+        .release_lapsed_staged_blobs(&test.org_id, now)
         .await
         .expect("early");
     assert_eq!(early, (0, Vec::new()), "kept until its time");
@@ -161,7 +163,7 @@ async fn a_reference_no_file_took_is_given_back_once_its_time_has_passed() {
     }
 
     let (released, zeroed) = housekeeping
-        .release_lapsed_staged_blobs(now + 1_000)
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
         .await
         .expect("released");
     assert_eq!(released, 2);
@@ -176,7 +178,9 @@ async fn a_reference_no_file_took_is_given_back_once_its_time_has_passed() {
     assert_eq!(listed(&test).await, Vec::<String>::new());
     assert_eq!(used_bytes(&test).await, 0);
 
-    let again = housekeeping.release_lapsed_staged_blobs(now + 1_000).await;
+    let again = housekeeping
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await;
     assert_eq!(again.expect("nothing listed"), (0, Vec::new()));
     let by_the_import = test.release_staged_blobs(&files).await.expect("released");
     assert_eq!(
@@ -204,7 +208,10 @@ async fn a_recorded_file_takes_the_reference_listed_for_it() {
         .expect("the import is recorded");
     assert_eq!(listed(&test).await, Vec::<String>::new());
 
-    let swept = test.system().release_lapsed_staged_blobs(now + 1_000).await;
+    let swept = test
+        .system()
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await;
     assert_eq!(swept.expect("swept"), (0, Vec::new()));
     let released = test
         .release_staged_blobs(&[file_id])
@@ -226,7 +233,10 @@ async fn a_file_whose_reference_was_given_back_is_not_recorded() {
     let now = now_millis();
     let file_id = new_id();
     let blob_id = stage(&test, &file_id, (500, 1), now + 1_000).await;
-    let swept = test.system().release_lapsed_staged_blobs(now + 1_000).await;
+    let swept = test
+        .system()
+        .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+        .await;
     assert_eq!(swept.expect("swept").0, 1);
 
     let refused = record_imported(&test, &workspace_id, &user_id, (&file_id, &blob_id, 500)).await;
@@ -271,7 +281,10 @@ async fn two_files_of_one_blob_give_back_both_references() {
         let zeroed = if by_the_import {
             test.release_staged_blobs(&files).await.expect("released")
         } else {
-            let swept = test.system().release_lapsed_staged_blobs(now + 1_000).await;
+            let swept = test
+                .system()
+                .release_lapsed_staged_blobs(&test.org_id, now + 1_000)
+                .await;
             let (taken, zeroed) = swept.expect("swept");
             assert_eq!(taken, 2);
             zeroed
@@ -360,7 +373,10 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
                     .await
                     .map(|_| ())
             } else {
-                let swept = for_release.system().release_lapsed_staged_blobs(now).await;
+                let swept = for_release
+                    .system()
+                    .release_lapsed_staged_blobs(&org_id, now)
+                    .await;
                 swept.map(|_| ())
             }
         });
@@ -383,4 +399,70 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
         assert_eq!(listed(&test).await, Vec::<String>::new());
         test.teardown().await;
     }
+}
+
+/// Sweeps the lapsed listings of the organization `org_id` at `now`, and fails if the
+/// sweep waits for a row.
+async fn sweep(store: &Store, org_id: &str, now: i64) -> (usize, Vec<String>) {
+    let housekeeping = store.system();
+    let swept = housekeeping.release_lapsed_staged_blobs(org_id, now);
+    tokio::time::timeout(Duration::from_secs(10), swept)
+        .await
+        .expect("the sweep waits for no row")
+        .expect("the sweep ends")
+}
+
+/// The housekeeping's sweep of an organization's lapsed listings waits for no row
+/// another transaction holds: the listing whose blob is held stays listed while the
+/// others are given back, and none is while the organization's storage is held. The
+/// next sweep gives back what was held.
+#[tokio::test]
+async fn a_sweep_leaves_what_another_transaction_holds_and_gives_back_the_rest() {
+    let test = common::setup().await;
+    let now = now_millis();
+    let (held, free) = (new_id(), new_id());
+    let held_blob = stage(&test, &held, (100, 3), now).await;
+    let free_blob = stage(&test, &free, (200, 4), now).await;
+    let mut gate = common::connect_past_the_store(&test.administrator_database_connection()).await;
+    let lock = async |gate: &mut PgConnection, statement: &str, key: &str| {
+        sqlx::query("BEGIN")
+            .execute(&mut *gate)
+            .await
+            .expect("begin");
+        sqlx::query(sqlx::AssertSqlSafe(statement.to_owned()))
+            .bind(key)
+            .execute(&mut *gate)
+            .await
+            .expect("the row is held");
+    };
+
+    lock(
+        &mut gate,
+        "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE",
+        &held_blob,
+    )
+    .await;
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&free_blob)]));
+    assert_eq!(listed(&test).await, std::slice::from_ref(&held));
+    assert_eq!(used_bytes(&test).await, 100);
+    sqlx::query("ROLLBACK")
+        .execute(&mut gate)
+        .await
+        .expect("rollback");
+
+    let storage = "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE";
+    lock(&mut gate, storage, &test.org_id).await;
+    assert_eq!(sweep(&test, &test.org_id, now).await, (0, Vec::new()));
+    assert_eq!(listed(&test).await, std::slice::from_ref(&held));
+    sqlx::query("ROLLBACK")
+        .execute(&mut gate)
+        .await
+        .expect("rollback");
+
+    let swept = sweep(&test, &test.org_id, now).await;
+    assert_eq!(swept, (1, vec![BlobKey::for_id(&held_blob)]));
+    assert_eq!(listed(&test).await, Vec::<String>::new());
+    assert_eq!(used_bytes(&test).await, 0);
+    test.teardown().await;
 }

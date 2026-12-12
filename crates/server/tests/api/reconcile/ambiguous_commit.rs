@@ -3,6 +3,7 @@
 //! staged objects is run with the answer of its `COMMIT` lost (the rows are there) and,
 //! where its objects are marked, with the `COMMIT` itself lost (the rows are not): the
 //! sweep keeps what a row holds and removes the rest, both only after the settle window.
+//! A run that cannot give back what an import left listed is a failed one.
 
 use fvoci_model::{BlobKey, Block, BlockType, ContainerVisibility, JsonMap, new_id};
 use fvoci_server::app::{ImportFormat, NoteGrouping, NoteImport, WRITING_GRACE_MILLIS};
@@ -357,4 +358,60 @@ async fn an_imports_staged_blobs_are_given_back_by_their_listings_after_a_restar
         std::fs::remove_dir_all(&dir).expect("the directory goes");
         ts.teardown().await;
     }
+}
+
+/// A run of the housekeeping that cannot give back lapsed listings is a failed one, not
+/// only in its log; the next run that can gives them back.
+#[tokio::test]
+async fn a_run_that_cannot_give_back_lapsed_listings_is_a_failed_one() {
+    let (proxy, ts) = proxied().await;
+    let dir = std::env::temp_dir().join(format!("fvoci-refused-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let path = dir.join("Recipes.enex");
+    std::fs::write(&path, enex(&enex_note_with_files(), ENEX_DOCTYPE)).expect("the file");
+    let notes = NoteImport {
+        grouping: NoteGrouping::None,
+        file_name: Some("Recipes.enex".to_owned()),
+        ..NoteImport::default()
+    };
+    let importer = ts.client.me().await.id;
+    proxy.lose(Lost::Commit, RECORDS_A_FILE);
+    let outcome = ts
+        .app
+        .import_notes(
+            &path,
+            ImportFormat::Evernote,
+            TEST_WORKSPACE_ID,
+            &importer,
+            &notes,
+        )
+        .await;
+    assert!(
+        outcome.is_err() && proxy.lost(),
+        "the import's transaction was lost"
+    );
+    let listed = staged_listings(&ts).await;
+    assert_eq!(listed.len(), 2, "both files stay listed");
+
+    ts.execute_as_administrator(
+        "CREATE FUNCTION refuses_to_give_back() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'giving back is refused'; END $$",
+    )
+    .await;
+    ts.execute_as_administrator(
+        "CREATE TRIGGER refuses_to_give_back BEFORE DELETE ON staged_blob_refs \
+         FOR EACH ROW EXECUTE FUNCTION refuses_to_give_back()",
+    )
+    .await;
+    let past = now_millis() + PAST_THE_GRACE;
+    let run = ts.app.housekeeping().remove_doomed_objects(past).await;
+    assert!(run.is_err(), "{run:?}");
+    assert_eq!(staged_listings(&ts).await, listed);
+
+    ts.execute_as_administrator("DROP TRIGGER refuses_to_give_back ON staged_blob_refs")
+        .await;
+    remove_doomed(&ts, past).await;
+    assert_eq!(staged_listings(&ts).await, Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+    ts.teardown().await;
 }
