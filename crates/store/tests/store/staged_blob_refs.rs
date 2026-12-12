@@ -345,16 +345,22 @@ async fn an_erasure_and_a_release_of_a_shared_blob_take_it_in_one_order() {
             .execute(&mut gate)
             .await
             .expect("the blob is held");
-        let eraser = org.clone();
-        let erasure =
-            tokio::spawn(async move { eraser.delete_organization_immediately(&admin, now).await });
+        let for_erasure = org.clone();
+        let erasure = tokio::spawn(async move {
+            for_erasure
+                .delete_organization_immediately(&admin, now)
+                .await
+        });
         wait_for(&mut gate, 1, &erasure).await;
-        let releaser = org.clone();
+        let for_release = org.clone();
         let release = tokio::spawn(async move {
             if by_the_import {
-                releaser.release_staged_blobs(&[lapsed]).await.map(|_| ())
+                for_release
+                    .release_staged_blobs(&[lapsed])
+                    .await
+                    .map(|_| ())
             } else {
-                let swept = releaser.system().release_lapsed_staged_blobs(now).await;
+                let swept = for_release.system().release_lapsed_staged_blobs(now).await;
                 swept.map(|_| ())
             }
         });
