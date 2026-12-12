@@ -299,8 +299,10 @@ export class CardStore {
         this.#takeDetail(detail);
         this.#commentThread.takeReactions(detail.reactions, mark);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (this.#closed || deletionGen !== this.#deletions) return;
+        // Not the reader's to read (403), or gone (404): the card is told so otherwise.
+        if (isBackendError(error) && (error.status === 403 || error.status === 404)) return;
         this.#readLater(card);
       });
   }

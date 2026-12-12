@@ -83,6 +83,9 @@ describe('an open card', () => {
 
   it("reads somebody else's change again a while after its read failed", async () => {
     const { card, other, board, cardId, backend } = await openAlpha();
+    // Out of the body's room, nothing but the wait reads the change again.
+    card.closeBody();
+    await settle();
     vi.useFakeTimers();
     try {
       const reads = vi
@@ -99,6 +102,29 @@ describe('an open card', () => {
       await vi.advanceTimersByTimeAsync(READ_AGAIN_AFTER);
       expect(reads).toHaveBeenCalledTimes(2);
       expect(card.body).toEqual(text('news'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads a change no more where its read was refused as not the reader’s', async () => {
+    const { card, other, board, cardId, backend } = await openAlpha();
+    // Out of the body's room, nothing but the wait reads the change again.
+    card.closeBody();
+    await settle();
+    vi.useFakeTimers();
+    try {
+      const reads = vi
+        .spyOn(backend, 'card')
+        .mockRejectedValueOnce(new BackendError(403, { detail: 'not yours' }));
+      const read = await other.card(board.boardId, cardId);
+      await other.writeCardBody(board.boardId, cardId, {
+        body: text('news'),
+        readAt: read.updatedAt,
+      });
+      await vi.advanceTimersByTimeAsync(READ_AGAIN_AFTER * 30);
+      expect(reads).toHaveBeenCalledOnce();
+      expect(card.body).toEqual(text('first body'));
     } finally {
       vi.useRealTimers();
     }
