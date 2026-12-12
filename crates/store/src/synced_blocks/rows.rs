@@ -2,7 +2,6 @@
 
 use fvoci_model::synced_block::{SYNCED_BLOCK_USAGES_MAX, SyncedBlockUsage};
 use fvoci_model::{Body, ContainerKind};
-use serde_json::Value;
 
 use crate::blocks::block_type_column;
 use crate::db::{Id, Row, Scope};
@@ -135,10 +134,7 @@ pub(super) fn decode_synced_block(
         workspace_id: row.id(1)?,
         source_container_id: row.id(2)?,
         title: row.text(3)?,
-        body_json: match row.json(4, "synced_blocks.body_json")? {
-            Value::Null => None,
-            document => Some(Body::from_stored(document)),
-        },
+        body_json: row.opt_body(4, "synced_blocks.body_json")?,
         version: row.int(5)?,
         created_by: row.opt_id(6)?.unwrap_or_default(),
         created_at: row.time(7)?,

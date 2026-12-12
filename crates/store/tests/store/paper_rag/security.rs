@@ -796,7 +796,7 @@ pub(super) async fn read_pg_scan_stats(conn: &mut sqlx::PgConnection) -> (i64, i
     clippy::print_stdout,
     reason = "explicit --ignored --nocapture EXPLAIN benchmark output"
 )]
-pub(super) async fn explain_via_app_role(
+pub(super) async fn explain_as_fvoci(
     db_url: &str,
     org_id: &str,
     alice: &str,
@@ -808,7 +808,7 @@ pub(super) async fn explain_via_app_role(
 
     let mut conn = sqlx::PgConnection::connect(db_url)
         .await
-        .expect("app role connect");
+        .expect("fvoci connect");
     let mut tx = conn.begin().await.expect("begin");
     sqlx::query(
         "SELECT set_config('fvoci.org', $1, true), set_config('fvoci.system', 'off', true)",

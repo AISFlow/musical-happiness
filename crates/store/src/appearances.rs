@@ -11,7 +11,7 @@ use fvoci_model::{ContainerKind, Refusals};
 
 pub use self::cover::CommitCover;
 pub(crate) use self::row::{
-    delete_appearance_in_tx, forget_block_in_tx, take_orphaned_in_tx,
+    delete_appearance_in_tx, forget_block_in_tx, take_purged_in_tx,
     take_workspace_appearances_in_tx,
 };
 use self::row::{lock_target_in_tx, read_stored_in_tx, upsert_resolved_in_tx};

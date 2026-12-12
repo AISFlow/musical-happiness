@@ -1,14 +1,17 @@
 //! Page-level NFC text and `tsvector` persistence (`library_pages`) and bounded page reads.
 
-use fvoci_model::dav::{DavNode, DavNodeKind, DavRootKind};
+use fvoci_model::dav::{DavNode, DavNodeKind};
 use fvoci_model::new_id;
 use fvoci_model::paper::{PAPER_READ_MAX_BYTES, PageRange, PaperPageView};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::Store;
-use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::find_child_in_tx;
-use crate::db::{Id, LockRank, OptId, RowLock, Scope, Time};
+pub(super) use crate::dav::nodes::{
+    ensure_personal_root_in_tx, ensure_workspace_root_in_tx, find_root_in_tx,
+    insert_collection_in_tx,
+};
+use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::paper::{MAX_ANALYZED_INPUT_BYTES, MAX_LEXEMES_BYTES, truncate_lexemes, truncate_utf8};
 
@@ -97,16 +100,20 @@ async fn insert_pages_chunk_in_tx(
         if idx > 0 {
             sql.push(", ");
         }
+        let pn = i32::try_from(page.page_number).map_err(|_| StoreError::Corrupt {
+            column: "page_number",
+            reason: "page_number out of i32 range".to_owned(),
+        })?;
         sql.push("(")
             .bind(Id(dav_node_id))
-            .push_bind(", ", i64::from(page.page_number))
+            .push_bind(", ", pn)
             .push_bind(", ", &page.content_text)
             .push_bind(", setweight(to_tsvector('simple', ", &page.best_lexemes)
             .push_bind(
                 "), 'B') || setweight(to_tsvector('simple', ",
                 &page.added_lexemes,
             )
-            .push_bind("), 'D'), ", i64::from(page.analyzer_version))
+            .push_bind("), 'D'), ", page.analyzer_version)
             .push_bind(", ", source_etag)
             .push_bind(", ", Time(now))
             .push(")");
@@ -162,17 +169,20 @@ impl Store {
         pages: &[PreparedPage],
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
-            let mut check = scope.sql("SELECT etag FROM dav_nodes WHERE id = ");
+            let org = scope.org()?;
+            let mut check = scope.sql("SELECT etag FROM dav_nodes WHERE org_id = ");
             check
-                .bind(Id(dav_node_id))
+                .bind(org.clone())
+                .push_bind(" AND id = ", Id(dav_node_id))
                 .push(" AND kind = 'resource' AND NOT is_metadata_hidden")
                 .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share));
             let current_etag: Option<String> = scope.first(check).await?;
             if current_etag.as_deref() != Some(expected_etag) {
                 return Ok(false);
             }
-            let mut del = scope.sql("DELETE FROM library_pages WHERE dav_node_id = ");
-            del.bind(Id(dav_node_id));
+            let mut del = scope.sql("DELETE FROM library_pages WHERE org_id = ");
+            del.bind(org)
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id));
             scope.execute(del).await?;
             let now = scope.now_millis();
             for chunk in pages.chunks(50) {
@@ -197,11 +207,14 @@ impl Store {
         dav_node_id: &str,
         range: PageRange,
     ) -> Result<Option<ReadPagesResult>, StoreError> {
+        let from_pn = i32::try_from(range.from_page()).unwrap_or(i32::MAX);
+        let to_pn = i32::try_from(range.to_page()).unwrap_or(i32::MAX);
         self.with_conn(async |scope| {
-            let mut visible =
-                scope.sql("SELECT 1 FROM dav_nodes WHERE deleted_at IS NULL AND id = ");
+            let org = scope.org()?;
+            let mut visible = scope.sql("SELECT 1 FROM dav_nodes WHERE org_id = ");
             visible
-                .bind(Id(dav_node_id))
+                .bind(org.clone())
+                .push_bind(" AND deleted_at IS NULL AND id = ", Id(dav_node_id))
                 .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
                 .push_bind("(root_kind = 'personal' AND owner_id = ", Id(caller_id))
                 .push_bind(
@@ -213,26 +226,27 @@ impl Store {
                 return Ok(None);
             }
             let mut count_sql =
-                scope.sql("SELECT count(*)::bigint FROM library_pages WHERE dav_node_id = ");
-            count_sql.bind(Id(dav_node_id));
+                scope.sql("SELECT count(*)::bigint FROM library_pages WHERE org_id = ");
+            count_sql
+                .bind(org.clone())
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id));
             let total_i64: i64 = scope.first(count_sql).await?.unwrap_or(0);
             let total_pages = u32::try_from(total_i64.max(0)).unwrap_or(u32::MAX);
 
-            let mut page_sql = scope.sql(
-                "SELECT page_number::bigint, content_text FROM library_pages \
-                 WHERE dav_node_id = ",
-            );
+            let mut page_sql =
+                scope.sql("SELECT page_number, content_text FROM library_pages WHERE org_id = ");
             page_sql
-                .bind(Id(dav_node_id))
-                .push_bind(" AND page_number >= ", i64::from(range.from_page()))
-                .push_bind(" AND page_number <= ", i64::from(range.to_page()))
+                .bind(org)
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
+                .push_bind(" AND page_number >= ", from_pn)
+                .push_bind(" AND page_number <= ", to_pn)
                 .push(" ORDER BY page_number ASC");
             let rows: Vec<(u32, String)> = scope
                 .fetch_all(page_sql)
                 .await?
                 .iter()
                 .map(|r| {
-                    let pn = u32::try_from(r.int(0)?).map_err(|_| StoreError::Corrupt {
+                    let pn = u32::try_from(r.int32(0)?).map_err(|_| StoreError::Corrupt {
                         column: "page_number",
                         reason: "page_number out of u32 range".to_owned(),
                     })?;
@@ -255,17 +269,17 @@ impl Store {
         dav_node_id: &str,
     ) -> Result<Vec<(u32, String)>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT page_number::bigint, content_text FROM library_pages \
-                 WHERE dav_node_id = ",
-            );
-            sql.bind(Id(dav_node_id)).push(" ORDER BY page_number ASC");
+            let mut sql =
+                scope.sql("SELECT page_number, content_text FROM library_pages WHERE org_id = ");
+            sql.bind(scope.org()?)
+                .push_bind(" AND dav_node_id = ", Id(dav_node_id))
+                .push(" ORDER BY page_number ASC");
             scope
                 .fetch_all(sql)
                 .await?
                 .iter()
                 .map(|r| {
-                    let pn = u32::try_from(r.int(0)?).map_err(|_| StoreError::Corrupt {
+                    let pn = u32::try_from(r.int32(0)?).map_err(|_| StoreError::Corrupt {
                         column: "page_number",
                         reason: "page_number out of u32 range".to_owned(),
                     })?;
@@ -297,7 +311,7 @@ impl Store {
                    ON j.org_id = p.org_id AND j.dav_node_id = p.dav_node_id \
                  WHERE p.analyzer_version < ",
             );
-            sql.bind(i64::from(current_version))
+            sql.bind(current_version)
                 .push(" AND (j.id IS NULL OR j.status NOT IN ('pending', 'running'))")
                 .push_bind(" LIMIT ", limit.clamp(1, 200));
             scope
@@ -315,115 +329,6 @@ impl Store {
         })
         .await
     }
-}
-
-pub(super) async fn find_root_in_tx(
-    scope: &mut Scope<'_>,
-    root_kind: DavRootKind,
-    owner_or_ws_id: &str,
-) -> Result<Option<DavNode>, StoreError> {
-    let col = match root_kind {
-        DavRootKind::Personal => "owner_id",
-        DavRootKind::Workspace => "workspace_id",
-    };
-    let mut sel = scope.sql([
-        "SELECT ",
-        DAV_NODE_COLUMNS,
-        " FROM dav_nodes WHERE parent_id IS NULL AND root_kind = ",
-    ]);
-    sel.bind(root_kind.as_str())
-        .push(" AND ")
-        .push(col)
-        .push_bind(" = ", Id(owner_or_ws_id));
-    scope.first(sel).await
-}
-
-async fn insert_collection_in_tx(
-    scope: &mut Scope<'_>,
-    root_kind: DavRootKind,
-    owner_id: Option<&str>,
-    workspace_id: Option<&str>,
-    parent_id: Option<&str>,
-    name: &str,
-    actor_id: &str,
-) -> Result<(), StoreError> {
-    let now = scope.now_millis();
-    let (id, etag) = (new_id(), new_id());
-    let mut ins = scope.sql(
-        "INSERT INTO dav_nodes \
-         (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, size, etag, \
-          content_type, is_metadata_hidden, created_by, created_at, updated_at) VALUES (",
-    );
-    ins.bind(Id(&id))
-        .push_bind(", ", root_kind.as_str())
-        .push_bind(", ", OptId(owner_id.unwrap_or_default()))
-        .push_bind(", ", OptId(workspace_id.unwrap_or_default()))
-        .push_bind(", ", OptId(parent_id.unwrap_or_default()))
-        .push_bind(", ", name)
-        .push(", 'collection', NULL, 0")
-        .push_bind(", ", &etag)
-        .push(", 'httpd/unix-directory', false")
-        .push_bind(", ", OptId(actor_id))
-        .push_bind(", ", Time(now))
-        .push_bind(", ", Time(now))
-        .push(") ON CONFLICT DO NOTHING");
-    scope
-        .execute(ins)
-        .await
-        .map_err(|e| e.missing_reference("workspace"))?;
-    Ok(())
-}
-
-pub(super) async fn ensure_personal_root_in_tx(
-    scope: &mut Scope<'_>,
-    owner_id: &str,
-) -> Result<DavNode, StoreError> {
-    if let Some(root) = find_root_in_tx(scope, DavRootKind::Personal, owner_id).await? {
-        return Ok(root);
-    }
-    let mut member = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
-    member
-        .bind(scope.org()?)
-        .push_bind(" AND user_id = ", Id(owner_id));
-    if !crate::users::hold_in_use(scope, owner_id).await? || !scope.exists(member).await? {
-        return Err(StoreError::not_found("organization_member"));
-    }
-    insert_collection_in_tx(
-        scope,
-        DavRootKind::Personal,
-        Some(owner_id),
-        None,
-        None,
-        "",
-        owner_id,
-    )
-    .await?;
-    find_root_in_tx(scope, DavRootKind::Personal, owner_id)
-        .await?
-        .ok_or(StoreError::NoRows)
-}
-
-pub(super) async fn ensure_workspace_root_in_tx(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    actor_id: &str,
-) -> Result<DavNode, StoreError> {
-    if let Some(root) = find_root_in_tx(scope, DavRootKind::Workspace, workspace_id).await? {
-        return Ok(root);
-    }
-    insert_collection_in_tx(
-        scope,
-        DavRootKind::Workspace,
-        None,
-        Some(workspace_id),
-        None,
-        "",
-        actor_id,
-    )
-    .await?;
-    find_root_in_tx(scope, DavRootKind::Workspace, workspace_id)
-        .await?
-        .ok_or(StoreError::NoRows)
 }
 
 pub(super) async fn ensure_managed_collection_in_tx(
@@ -463,6 +368,7 @@ pub(super) async fn copy_pages_and_job_in_tx(
     dst_etag: &str,
     now: i64,
 ) -> Result<(), StoreError> {
+    let org = scope.org()?;
     let mut cp_pages = scope.sql(
         "INSERT INTO library_pages \
          (dav_node_id, page_number, content_text, search_vector, analyzer_version, source_etag, updated_at) \
@@ -473,7 +379,8 @@ pub(super) async fn copy_pages_and_job_in_tx(
         .push(", page_number, content_text, search_vector, analyzer_version, ")
         .bind(dst_etag)
         .push_bind(", ", Time(now))
-        .push_bind(" FROM library_pages WHERE dav_node_id = ", Id(src_id));
+        .push_bind(" FROM library_pages WHERE org_id = ", org.clone())
+        .push_bind(" AND dav_node_id = ", Id(src_id));
     scope.execute(cp_pages).await?;
     let mut cp_job = scope.sql(
         "INSERT INTO library_ingest_jobs \
@@ -493,7 +400,8 @@ pub(super) async fn copy_pages_and_job_in_tx(
         .push(", NULL, skip_reason, dead_letter_reason, page_count, ")
         .bind(Time(now))
         .push_bind(", ", Time(now))
-        .push_bind(" FROM library_ingest_jobs WHERE dav_node_id = ", Id(src_id));
+        .push_bind(" FROM library_ingest_jobs WHERE org_id = ", org)
+        .push_bind(" AND dav_node_id = ", Id(src_id));
     scope.execute(cp_job).await?;
     Ok(())
 }

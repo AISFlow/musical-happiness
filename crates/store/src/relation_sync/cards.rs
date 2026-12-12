@@ -32,7 +32,7 @@ pub(crate) async fn read_paired_boards(
     let mut sql = scope.sql("SELECT card_properties FROM containers WHERE id IN (");
     sql.bind_list(board_ids.iter().map(|id| Id(id))).push(")");
     for row in scope.fetch_all(sql).await? {
-        let defs = containers::card_properties_from_json(row.json(0, "card_properties")?)?;
+        let defs = containers::card_properties_from_row(&row, 0)?;
         for def in defs {
             if def.property_type == PropertyType::Relation
                 && let Some(target) = def.paired_board_id

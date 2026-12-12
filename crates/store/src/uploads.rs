@@ -388,11 +388,7 @@ impl FromRow for Upload {
             UploadPurpose::Import => (String::new(), target),
         };
         let raw_sha = row.bytes(13)?;
-        let part_etags: Vec<UploadPartEtag> = serde_json::from_value(row.json(16, "part_etags")?)
-            .map_err(|error| StoreError::Corrupt {
-            column: "part_etags",
-            reason: error.to_string(),
-        })?;
+        let part_etags: Vec<UploadPartEtag> = row.json_as(16, "part_etags")?;
         let raw_tail_sha = row.bytes(22)?;
         let tail_sha256 = if raw_tail_sha.is_empty() {
             None

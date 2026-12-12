@@ -39,10 +39,7 @@ fn parsed<T: DeserializeOwned>(
     index: usize,
     column: &'static str,
 ) -> Result<T, StoreError> {
-    serde_json::from_value(row.json(index, column)?).map_err(|error| StoreError::Corrupt {
-        column,
-        reason: error.to_string(),
-    })
+    row.json_as(index, column)
 }
 
 /// A rule as the admins read it, with whether its stored time zone is no longer known

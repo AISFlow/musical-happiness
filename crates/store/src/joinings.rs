@@ -7,16 +7,14 @@
 
 use fvoci_model::{ContainerMember, ContainerRole};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::containers;
 use crate::db::{Id, Param, Scope};
 use crate::error::StoreError;
-use crate::trash;
 
 /// One role on a board as it was held: the board, and the membership's direct role.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct HeldRole(String, ContainerRole);
+pub(crate) struct HeldRole(String, ContainerRole);
 
 /// The user's memberships of the boards of the workspace, those in the trash among them,
 /// as the list the joining keeps (`workspace_members.prior_container_roles`), by board.
@@ -27,10 +25,12 @@ pub(crate) async fn held_roles(
 ) -> Result<Param, StoreError> {
     let mut sql = scope.sql(
         "SELECT bm.container_id, bm.role \
-         FROM container_members AS bm JOIN containers AS b ON b.id = bm.container_id \
-         WHERE b.workspace_id = ",
+         FROM container_members AS bm \
+         JOIN containers AS b ON b.org_id = bm.org_id AND b.id = bm.container_id \
+         WHERE b.org_id = ",
     );
-    sql.bind(Id(workspace_id))
+    sql.bind(scope.org()?)
+        .push_bind(" AND b.workspace_id = ", Id(workspace_id))
         .push_bind(" AND bm.user_id = ", Id(user_id))
         .push(" ORDER BY bm.container_id");
     let mut held: Vec<HeldRole> = scope
@@ -59,20 +59,15 @@ pub(crate) async fn give_back_roles(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,
-    held: Value,
+    held: Vec<HeldRole>,
 ) -> Result<(), StoreError> {
-    let held: Vec<HeldRole> = if held.is_null() {
-        Vec::new()
-    } else {
-        serde_json::from_value(held).map_err(|error| StoreError::Corrupt {
-            column: "workspace_members.prior_container_roles",
-            reason: error.to_string(),
-        })?
-    };
-    let mut sql = scope.sql("DELETE FROM container_members WHERE user_id = ");
-    sql.bind(Id(user_id))
-        .push(" AND container_id IN (SELECT id FROM containers WHERE workspace_id = ")
-        .bind(Id(workspace_id))
+    let org = scope.org()?;
+    let mut sql = scope.sql("DELETE FROM container_members WHERE org_id = ");
+    sql.bind(org.clone())
+        .push_bind(" AND user_id = ", Id(user_id))
+        .push(" AND container_id IN (SELECT id FROM containers WHERE org_id = ")
+        .bind(org.clone())
+        .push_bind(" AND workspace_id = ", Id(workspace_id))
         .push(")");
     scope.execute(sql).await?;
     give_back_roles_in_the_trash(scope, workspace_id, user_id, &held).await?;
@@ -81,7 +76,8 @@ pub(crate) async fn give_back_roles(
             scope.sql("INSERT INTO container_members (container_id, user_id, role) SELECT id, ");
         sql.bind(Id(user_id))
             .push_bind(", ", role.as_str())
-            .push_bind(" FROM containers WHERE id = ", Id(&container_id))
+            .push_bind(" FROM containers WHERE org_id = ", org.clone())
+            .push_bind(" AND id = ", Id(&container_id))
             .push_bind(" AND workspace_id = ", Id(workspace_id));
         scope.execute(sql).await?;
     }
@@ -109,7 +105,8 @@ async fn give_back_roles_in_the_trash(
         }
         let mut sql = scope.sql("UPDATE deleted_containers SET members = ");
         sql.bind(Param::jsonb(&members)?)
-            .push_bind(" WHERE id = ", Id(&container_id));
+            .push_bind(" WHERE org_id = ", scope.org()?)
+            .push_bind(" AND id = ", Id(&container_id));
         scope.execute(sql).await?;
     }
     Ok(())
@@ -120,12 +117,19 @@ async fn trashed_members(
     scope: &mut Scope<'_>,
     workspace_id: &str,
 ) -> Result<Vec<(String, Vec<ContainerMember>)>, StoreError> {
-    let mut sql = scope.sql("SELECT id, members FROM deleted_containers WHERE workspace_id = ");
-    sql.bind(Id(workspace_id)).push(" ORDER BY id");
+    let mut sql = scope.sql("SELECT id, members FROM deleted_containers WHERE org_id = ");
+    sql.bind(scope.org()?)
+        .push_bind(" AND workspace_id = ", Id(workspace_id))
+        .push(" ORDER BY id");
     scope
         .fetch_all(sql)
         .await?
         .iter()
-        .map(|row| Ok((row.id(0)?, trash::from_json(row, 1, "members")?)))
+        .map(|row| {
+            Ok((
+                row.id(0)?,
+                row.opt_json_as(1, "members")?.unwrap_or_default(),
+            ))
+        })
         .collect()
 }

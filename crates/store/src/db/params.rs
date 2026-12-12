@@ -3,6 +3,7 @@
 //! keeps them ([`Bound`]).
 
 use fvoci_model::is_id;
+use fvoci_model::product_stats::UtcDay;
 use sqlx::types::Uuid;
 
 use crate::error::StoreError;
@@ -11,6 +12,8 @@ use crate::error::StoreError;
 #[derive(Debug, Clone)]
 pub(crate) enum Param {
     Text(String),
+    SmallInt(i16),
+    Int32(i32),
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -22,6 +25,8 @@ pub(crate) enum Param {
     OptJsonb(Option<String>),
     /// A floating-point number that may be `NULL`.
     OptFloat(Option<f64>),
+    /// A 32-bit integer (`integer`) that may be `NULL`.
+    OptInt32(Option<i32>),
     /// An integer that may be `NULL`.
     OptInt(Option<i64>),
     /// A boolean that may be `NULL`.
@@ -30,6 +35,8 @@ pub(crate) enum Param {
     OptText(Option<String>),
     /// Bytes, bound to a `bytea` column.
     Bytes(Vec<u8>),
+    /// A UTC calendar day bound to a PostgreSQL `date` column.
+    Date(UtcDay),
     /// A time in milliseconds since the Unix epoch, bound to a `timestamptz` column.
     /// Made by [`Time`].
     Time(i64),
@@ -37,6 +44,9 @@ pub(crate) enum Param {
     OptTime(Option<i64>),
     /// Identifiers bound to one `uuid[]`, for `= ANY(...)`. Made by [`Ids`].
     Ids(Vec<Uuid>),
+    /// Integers bound to one `bigint[]`, beside an [`Self::Ids`] of the same length in
+    /// `unnest(...)`, which pairs them.
+    Ints(Vec<i64>),
 }
 
 /// An identifier as a query parameter.
@@ -196,9 +206,27 @@ impl From<String> for Param {
     }
 }
 
+impl From<i16> for Param {
+    fn from(value: i16) -> Self {
+        Self::SmallInt(value)
+    }
+}
+
+impl From<i32> for Param {
+    fn from(value: i32) -> Self {
+        Self::Int32(value)
+    }
+}
+
 impl From<i64> for Param {
     fn from(value: i64) -> Self {
         Self::Int(value)
+    }
+}
+
+impl From<UtcDay> for Param {
+    fn from(value: UtcDay) -> Self {
+        Self::Date(value)
     }
 }
 

@@ -27,12 +27,9 @@ use crate::trash;
 use crate::webhook_outbox::Posting;
 use crate::workspace_membership;
 
-/// Message sent from a streaming block producer into [`Store::create_containers`]
-/// ([`NewContainers::streamed`]).
-///
-/// The producer must send [`StreamBatch::Done`] once all batches have been emitted; if the
-/// channel closes without [`StreamBatch::Done`] (e.g., because the producer task panicked),
-/// the transaction rolls back and returns [`StreamCreateError::Incomplete`].
+/// Message sent from a streaming block producer into [`Store::create_containers`].
+/// If the channel closes without [`StreamBatch::Done`], the transaction rolls back with
+/// [`StreamCreateError::Incomplete`].
 #[derive(Debug)]
 pub enum StreamBatch<E> {
     /// A batch of blocks to validate and insert in this transaction.
@@ -62,7 +59,7 @@ pub(crate) enum StreamAbort<E> {
     Incomplete,
 }
 
-/// Boards and what is made with them in one transaction, all or none ([`Store::create_containers`]).
+/// Boards and what is made with them in one transaction ([`Store::create_containers`]).
 #[derive(Debug)]
 #[must_use = "nothing is made until it is given to `Store::create_containers`"]
 pub struct NewContainers<'a, E = Infallible> {
@@ -79,15 +76,11 @@ pub struct NewContainers<'a, E = Infallible> {
     new_cards: &'a mut [Block],
 }
 
-/// The blocks of [`NewContainers`], which its constructors choose.
 #[derive(Debug)]
 pub(crate) enum NewBlocks<'a, E> {
-    /// All of them at once, inserted or updated as [`Store::insert_block`] does each,
-    /// parents first wherever in the list they are, and left as they were stored.
+    /// All at once, parents first wherever in the list they are.
     Whole(&'a mut Vec<Block>),
-    /// Batch after batch from a producer, each block new and made at the same time as
-    /// the others, so that ordering by creation time and identifier stays the same; the
-    /// cards their values name across batches are asked after the last.
+    /// Streaming batches from a producer, all stamped with one creation timestamp.
     Streamed(Receiver<StreamBatch<E>>),
 }
 
@@ -224,7 +217,13 @@ impl Store {
             files::check_new_path(&file.path)?;
         }
         self.transaction(async |scope| {
-            scope.wait_for_turn(BUILTIN_TEMPLATES_LOCK).await?;
+            scope
+                .wait_for_turn(
+                    crate::db::LockRank::BuiltinTemplates,
+                    "builtin_templates",
+                    BUILTIN_TEMPLATES_LOCK,
+                )
+                .await?;
             // Under READ COMMITTED, the default, the read below sees what the transaction
             // that held the lock before committed. A stricter isolation level would take
             // its snapshot before the lock is granted, and miss that.

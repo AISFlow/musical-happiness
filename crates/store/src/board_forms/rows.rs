@@ -2,7 +2,6 @@
 //! columns of [`FORM_COLUMNS`] hold it.
 
 use fvoci_model::{BoardForm, BoardFormSettings, Container, ContainerKind};
-use serde_json::Value;
 
 use crate::containers;
 use crate::db::{Id, OptId, Param, Row, Scope, Time};
@@ -123,16 +122,11 @@ pub(crate) async fn find_form(
 }
 
 fn from_json<T: serde::de::DeserializeOwned + Default>(
-    value: Value,
+    row: &Row,
+    index: usize,
     column: &'static str,
 ) -> Result<T, StoreError> {
-    if value.is_null() {
-        return Ok(T::default());
-    }
-    serde_json::from_value(value).map_err(|error| StoreError::Corrupt {
-        column,
-        reason: error.to_string(),
-    })
+    Ok(row.opt_json_as(index, column)?.unwrap_or_default())
 }
 
 pub(crate) fn form_of_row(row: &Row) -> Result<BoardForm, StoreError> {
@@ -147,13 +141,13 @@ pub(crate) fn form_of_row(row: &Row) -> Result<BoardForm, StoreError> {
             submit_label: row.text(6)?,
             thank_you_message: row.text(7)?,
             title_field_label: row.text(8)?,
-            fields: from_json(row.json(9, "fields")?, "fields")?,
+            fields: from_json(row, 9, "fields")?,
             default_properties: row.json_map(10, "default_properties")?,
             consent_required: row.bool(11)?,
             consent_text: row.text(12)?,
-            random_assignment: from_json(row.json(13, "random_assignment")?, "random_assignment")?,
+            random_assignment: from_json(row, 13, "random_assignment")?,
         },
-        assignment_counts: from_json(row.json(14, "assignment_counts")?, "assignment_counts")?,
+        assignment_counts: from_json(row, 14, "assignment_counts")?,
         submission_count: u64::try_from(row.int(15)?).unwrap_or_default(),
         created_by: row.id(16)?,
         created_at: row.time(17)?,

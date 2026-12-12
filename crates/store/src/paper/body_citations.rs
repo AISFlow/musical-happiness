@@ -22,6 +22,7 @@ use crate::Store;
 use crate::block_derived::Refreshing;
 use crate::db::{Id, Scope, SqlFragment};
 use crate::error::StoreError;
+use crate::pages::front_matter::push_org;
 
 /// How long a question about the blocks citing a key may take before it is given up:
 /// the rows read are bounded by the containers asked and [`MAX_BACKLINKS`], and a slow
@@ -57,9 +58,12 @@ pub(crate) async fn refresh(
     _: Refreshing,
 ) -> Result<(), StoreError> {
     let cited = cited_by(block);
+    // The writer of a body may be the server's own, of no organization: the documents'
+    // upkeep writes what their editors typed.
     let mut sql = scope
         .sql("SELECT citekey, CAST(container_id AS TEXT) FROM body_citations WHERE source_id = ");
     sql.bind(Id(&block.id));
+    push_org(scope, &mut sql, "org_id");
     let rows = scope.fetch_all(sql).await?;
     let mut held = BTreeMap::new();
     let mut moved = false;
@@ -75,8 +79,9 @@ pub(crate) async fn refresh(
         .collect();
     for batch in gone.chunks(BATCH) {
         let mut sql = scope.sql("DELETE FROM body_citations WHERE source_id = ");
-        sql.bind(Id(&block.id))
-            .push(" AND citekey IN (")
+        sql.bind(Id(&block.id));
+        push_org(scope, &mut sql, "org_id");
+        sql.push(" AND citekey IN (")
             .bind_list(batch.iter().copied())
             .push(")");
         scope.execute(sql).await?;
@@ -85,6 +90,7 @@ pub(crate) async fn refresh(
         let mut sql = scope.sql("UPDATE body_citations SET container_id = ");
         sql.bind(Id(&block.container_id))
             .push_bind(" WHERE source_id = ", Id(&block.id));
+        push_org(scope, &mut sql, "org_id");
         scope.execute(sql).await?;
     }
     let new: Vec<&str> = cited
@@ -138,6 +144,7 @@ async fn insert(scope: &mut Scope<'_>, rows: &[(&Block, Vec<&str>)]) -> Result<(
 pub(crate) async fn forget_block(scope: &mut Scope<'_>, block_id: &str) -> Result<(), StoreError> {
     let mut sql = scope.sql("DELETE FROM body_citations WHERE source_id = ");
     sql.bind(Id(block_id));
+    push_org(scope, &mut sql, "org_id");
     scope.execute(sql).await?;
     Ok(())
 }
@@ -186,10 +193,11 @@ impl Store {
                  JOIN containers AS c ON c.org_id = bc.org_id AND c.id = bc.container_id \
                  JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
                  JOIN blocks AS b ON b.org_id = bc.org_id AND b.id = bc.source_id \
-                 WHERE w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') \
-                 AND lower(bc.citekey) = ",
+                 WHERE bc.org_id = ",
             );
-            sql.bind(key.folded())
+            sql.bind(scope.org()?)
+                .push(" AND w.deleted_at IS NULL AND c.kind IN ('board', 'wiki') AND lower(bc.citekey) = ")
+                .bind(key.folded())
                 .push(" AND bc.container_id IN (")
                 .bind_list(container_ids.iter().map(|id| Id(id)))
                 .push_bind(") ORDER BY b.updated_at DESC, b.id LIMIT ", MAX_BACKLINKS);
@@ -244,8 +252,10 @@ impl Store {
             }
             sql.push(
                 ") AS n (citekey, owner_id, library_id, item_key) \
-                 ON lower(bc.citekey) = n.citekey WHERE bc.container_id IN (",
+                 ON lower(bc.citekey) = n.citekey WHERE bc.org_id = ",
             )
+            .bind(scope.org()?)
+            .push(" AND bc.container_id IN (")
             .bind_list(container_ids.iter().map(|id| Id(id)))
             .push(
                 ") AND NOT EXISTS (SELECT 1 FROM paper_citations AS pc \

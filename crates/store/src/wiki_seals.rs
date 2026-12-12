@@ -1,20 +1,23 @@
 //! Append-only immutable ELN revision seals (`wiki_revision_seals`) and the counter-signs
 //! of reviewers (`wiki_revision_seal_signoffs`).
 
-use std::collections::{HashMap, HashSet};
+mod bytes;
+
+use std::collections::HashMap;
 
 use fvoci_model::lower_hex;
 use fvoci_model::wiki_seal::{
     MAX_SEALS_PER_PAGE, SEAL_LIST_MAX, SealSignOff, SealedAttachment, WikiRevisionSeal,
 };
 
+use self::bytes::{attachments_kept, resolve_sealed_bytes_batch};
 use crate::Store;
 use crate::containers;
 use crate::db::{Id, Ids, Param, Scope, Time};
 use crate::error::StoreError;
 
 const SEAL_COLUMNS: &str = "SELECT id, wiki_id, block_id, version, content_sha256, \
-     attachments, sealed_by, sealed_at, note FROM wiki_revision_seals WHERE block_id = ";
+     attachments, sealed_by, sealed_at, note FROM wiki_revision_seals WHERE org_id = ";
 
 /// A file a revision's body refers to, as its newest version is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,7 +238,8 @@ impl Store {
         let limit = i64::from(limit.clamp(1, SEAL_LIST_MAX));
         self.with_conn(async |scope| {
             let mut sql = scope.sql(SEAL_COLUMNS);
-            sql.bind(Id(block_id));
+            sql.bind(scope.org()?)
+                .push_bind(" AND block_id = ", Id(block_id));
             if let Some(before) = before {
                 sql.push_bind(" AND version < ", before);
             }
@@ -262,7 +266,9 @@ impl Store {
     ) -> Result<Option<WikiRevisionSeal>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(SEAL_COLUMNS);
-            sql.bind(Id(block_id)).push_bind(" AND version = ", version);
+            sql.bind(scope.org()?)
+                .push_bind(" AND block_id = ", Id(block_id))
+                .push_bind(" AND version = ", version);
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
             };
@@ -285,14 +291,11 @@ impl Store {
         &self,
         attachments: &[SealedAttachment],
     ) -> Result<Vec<SealedBytes>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut found = Vec::with_capacity(attachments.len());
-            for attachment in attachments {
-                found.push(sealed_bytes_of(scope, attachment).await?);
-            }
-            Ok(found)
-        })
-        .await
+        if attachments.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_conn(async |scope| resolve_sealed_bytes_batch(scope, attachments).await)
+            .await
     }
 
     /// Appends an immutable reviewer/PI counter-sign for `signoff.seal_id`.
@@ -305,8 +308,10 @@ impl Store {
         signoff: &NewSealSignOff<'_>,
     ) -> Result<AddSignOffOutcome, StoreError> {
         self.transaction(async |scope| {
-            let mut exists = scope.sql("SELECT 1 FROM wiki_revision_seals WHERE id = ");
-            exists.bind(Id(signoff.seal_id));
+            let mut exists = scope.sql("SELECT 1 FROM wiki_revision_seals WHERE org_id = ");
+            exists
+                .bind(scope.org()?)
+                .push_bind(" AND id = ", Id(signoff.seal_id));
             if !scope.exists(exists).await? {
                 return Ok(AddSignOffOutcome::SealNotFound);
             }
@@ -341,9 +346,11 @@ async fn seal_refusal(
     scope: &mut Scope<'_>,
     seal: &NewRevisionSeal<'_>,
 ) -> Result<Option<CreateSealOutcome>, StoreError> {
-    let mut check = scope.sql("SELECT 1 FROM body_versions WHERE block_id = ");
+    let org = scope.org()?;
+    let mut check = scope.sql("SELECT 1 FROM body_versions WHERE org_id = ");
     check
-        .bind(Id(seal.block_id))
+        .bind(org.clone())
+        .push_bind(" AND block_id = ", Id(seal.block_id))
         .push_bind(" AND version = ", seal.version);
     if !scope.exists(check).await? {
         return Ok(Some(CreateSealOutcome::VersionNotFound));
@@ -351,8 +358,9 @@ async fn seal_refusal(
     let mut count = scope.sql("SELECT count(*), COALESCE(bool_or(version = ");
     count
         .bind(seal.version)
-        .push("), false) FROM wiki_revision_seals WHERE block_id = ")
-        .bind(Id(seal.block_id));
+        .push("), false) FROM wiki_revision_seals WHERE org_id = ")
+        .bind(org)
+        .push_bind(" AND block_id = ", Id(seal.block_id));
     let (held, sealed_already) = match scope.fetch_optional(count).await? {
         Some(row) => (row.int(0)?, row.bool(1)?),
         None => (0, false),
@@ -369,94 +377,14 @@ async fn seal_refusal(
     Ok(None)
 }
 
-/// Whether every file version `attachments` names is still kept in `wiki_id`: as the
-/// file's newest version, or as a row of its versions.
-async fn attachments_kept(
-    scope: &mut Scope<'_>,
-    wiki_id: &str,
-    attachments: &[SealedAttachment],
-) -> Result<bool, StoreError> {
-    if attachments.is_empty() {
-        return Ok(true);
-    }
-    let file_ids: Vec<&str> = attachments.iter().map(|a| a.file_id.as_str()).collect();
-    let mut sql = scope.sql("SELECT id, version, blob_id FROM files WHERE container_id = ");
-    sql.bind(Id(wiki_id))
-        .push(" AND id = ANY(")
-        .bind(Ids(&file_ids))
-        .push(
-            ") UNION ALL SELECT file_id, version, blob_id FROM file_versions WHERE file_id = ANY(",
-        )
-        .bind(Ids(&file_ids))
-        .push(")");
-    let mut kept = HashSet::new();
-    for row in scope.fetch_all(sql).await? {
-        kept.insert((row.id(0)?, row.int(1)?, row.opt_id(2)?));
-    }
-    Ok(attachments.iter().all(|attachment| {
-        kept.contains(&(
-            attachment.file_id.clone(),
-            attachment.file_version,
-            attachment.blob_id.clone(),
-        ))
-    }))
-}
-
-async fn sealed_bytes_of(
-    scope: &mut Scope<'_>,
-    attachment: &SealedAttachment,
-) -> Result<SealedBytes, StoreError> {
-    if attachment.blob_id.is_some() {
-        let Some(sha256) = sha256_bytes(&attachment.sha256) else {
-            return Ok(SealedBytes::Missing);
-        };
-        let mut sql = scope.sql("SELECT 1 FROM blobs WHERE sha256 = ");
-        sql.bind(Param::Bytes(sha256)).push(" AND ref_count > 0");
-        return Ok(if scope.exists(sql).await? {
-            SealedBytes::Blob
-        } else {
-            SealedBytes::Missing
-        });
-    }
-    let mut sql = scope.sql("SELECT path FROM file_versions WHERE file_id = ");
-    sql.bind(Id(&attachment.file_id))
-        .push_bind(" AND version = ", attachment.file_version)
-        .push(" UNION ALL SELECT path FROM files WHERE id = ")
-        .bind(Id(&attachment.file_id))
-        .push_bind(" AND version = ", attachment.file_version)
-        .push(" LIMIT 1");
-    Ok(match scope.fetch_optional(sql).await? {
-        Some(row) => SealedBytes::Loose(row.text(0)?),
-        None => SealedBytes::Missing,
-    })
-}
-
-/// The 32 bytes a lowercase hex SHA-256 spells, if it spells them.
-fn sha256_bytes(hex: &str) -> Option<Vec<u8>> {
-    if hex.len() != 64 {
-        return None;
-    }
-    (0..hex.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
-        .collect()
-}
-
 fn decode_seal_row(row: &crate::db::Row) -> Result<WikiRevisionSeal, StoreError> {
-    let attachments: Vec<SealedAttachment> = serde_json::from_value(
-        row.json(5, "wiki_revision_seals.attachments")?,
-    )
-    .map_err(|error| StoreError::Corrupt {
-        column: "wiki_revision_seals.attachments",
-        reason: error.to_string(),
-    })?;
     Ok(WikiRevisionSeal {
         id: row.id(0)?,
         wiki_id: row.id(1)?,
         page_id: row.id(2)?,
         version: row.int(3)?,
         content_sha256: row.text(4)?,
-        attachments,
+        attachments: row.json_as(5, "wiki_revision_seals.attachments")?,
         sealed_by: row.id(6)?,
         sealed_at: row.time(7)?,
         note: row.text(8)?,
@@ -476,9 +404,10 @@ async fn attach_signoffs(
     let seal_ids: Vec<&str> = seals.iter().map(|seal| seal.id.as_str()).collect();
     let mut sql = scope.sql(
         "SELECT id, seal_id, reviewer_id, signed_at, note \
-         FROM wiki_revision_seal_signoffs WHERE seal_id = ANY(",
+         FROM wiki_revision_seal_signoffs WHERE org_id = ",
     );
-    sql.bind(Ids(&seal_ids))
+    sql.bind(scope.org()?)
+        .push_bind(" AND seal_id = ANY(", Ids(&seal_ids))
         .push(") ORDER BY signed_at ASC, id ASC");
     let mut by_seal: HashMap<String, Vec<SealSignOff>> = HashMap::new();
     for row in scope.fetch_all(sql).await? {

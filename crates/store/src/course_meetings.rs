@@ -653,13 +653,7 @@ async fn fetch_attendance_map(
 
 impl FromRow for CourseMeeting {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let unit_ids: Vec<String> =
-            serde_json::from_value(row.json(5, "course_meetings.unit_ids")?).map_err(|error| {
-                StoreError::Corrupt {
-                    column: "course_meetings.unit_ids",
-                    reason: error.to_string(),
-                }
-            })?;
+        let unit_ids: Vec<String> = row.json_as(5, "course_meetings.unit_ids")?;
         let presenter_id = non_empty(row.id(6)?);
         let host_id = non_empty(row.id(7)?);
         Ok(CourseMeeting {

@@ -95,7 +95,7 @@ pub(crate) async fn insert_card_row(
                 Some(anchor.kind.as_str().to_owned()),
                 anchor.container_id.as_deref().unwrap_or(""),
                 Some(anchor.target_id.clone()),
-                anchor.page_number.map(i64::from),
+                anchor.page_number,
                 anchor.section_anchor.as_str(),
                 anchor.quote.as_str(),
             ),
@@ -119,21 +119,21 @@ pub(crate) async fn insert_card_row(
         .push_bind(", ", new.card_kind.as_str())
         .push_bind(", ", new.front.as_str())
         .push_bind(", ", new.back.as_str())
-        .push_bind(", ", i64::from(new.cloze_index))
+        .push_bind(", ", new.cloze_index)
         .push_bind(", ", Param::jsonb(&new.tags)?)
         .push_bind(", ", Param::OptText(src_kind))
         .push_bind(", ", OptId(src_container))
         .push_bind(", ", Param::OptText(src_target))
-        .push_bind(", ", Param::OptInt(src_page))
+        .push_bind(", ", Param::OptInt32(src_page))
         .push_bind(", ", src_section)
         .push_bind(", ", src_quote)
-        .push_bind(", ", i64::from(start.state.code()))
+        .push_bind(", ", start.state.code())
         .push_bind(", ", start.stability)
         .push_bind(", ", start.difficulty)
         .push_bind(", ", start.elapsed_days)
         .push_bind(", ", start.scheduled_days)
-        .push_bind(", ", i64::from(start.reps))
-        .push_bind(", ", i64::from(start.lapses))
+        .push_bind(", ", start.reps)
+        .push_bind(", ", start.lapses)
         .push_bind(", ", Time(start.due_at))
         .push_bind(", ", OptTime(start.last_review_at))
         .push_bind(", ", Time(now_ms))

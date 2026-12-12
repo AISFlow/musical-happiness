@@ -97,6 +97,18 @@ pub(crate) async fn release_deleted_container_rows(
     })
 }
 
+/// Extracts `(org_id, target_id)` pairs from `deleted_containers` rows returned with
+/// `RETURNING id, files[, org_id]`.
+pub(super) fn container_targets(
+    containers: &[crate::db::Row],
+    org: Option<&'static str>,
+) -> Result<Vec<(Option<String>, String)>, StoreError> {
+    containers
+        .iter()
+        .map(|row| Ok((org.map(|_| row.id(2)).transpose()?, row.id(0)?)))
+        .collect()
+}
+
 /// Removes boards from the trash for good and dooms the objects of their files: the
 /// one way a board and its files go. What people were told of them goes too. Returns
 /// how many went, their file records, and any blob paths whose `ref_count` hit `0`.
@@ -104,11 +116,19 @@ pub(crate) async fn remove_containers(
     scope: &mut Scope<'_>,
     which: Trashed<'_>,
 ) -> Result<Purged, StoreError> {
+    remove_containers_with_blocks(scope, which, &[]).await
+}
+
+async fn remove_containers_with_blocks(
+    scope: &mut Scope<'_>,
+    which: Trashed<'_>,
+    prior_gone_blocks: &[(Option<String>, String)],
+) -> Result<Purged, StoreError> {
     let org = loose_objects::org_column(scope);
     let mut sql = scope.sql("DELETE FROM deleted_containers WHERE ");
     match which {
         Trashed::Due(cutoff) => {
-            sql.push("id IN (SELECT id FROM deleted_containers WHERE ");
+            sql.push("(org_id, id) IN (SELECT org_id, id FROM deleted_containers WHERE ");
             cutoff.push_expired(
                 &mut sql,
                 "deleted_containers.org_id",
@@ -129,70 +149,89 @@ pub(crate) async fn remove_containers(
         sql.push([", ", column]);
     }
     let containers = scope.fetch_all(sql).await?;
-    let left = remove_what_they_left(scope).await?;
+    let left_blocks = remove_left_blocks(scope).await?;
+    let left = u64::try_from(left_blocks.len()).unwrap_or(u64::MAX);
     let mut extra_deltas = Vec::new();
     let mut extra_freed = Vec::new();
-    collect_sidecar_blobs(scope, which, &mut extra_deltas, &mut extra_freed).await?;
+    match which {
+        Trashed::OfWorkspace(workspace_id) => {
+            collect_workspace_sidecar_blobs(
+                scope,
+                workspace_id,
+                &mut extra_deltas,
+                &mut extra_freed,
+            )
+            .await?;
+        }
+        Trashed::Due(_) => {
+            let gone_containers = container_targets(&containers, org)?;
+            let mut gone_blocks = Vec::with_capacity(prior_gone_blocks.len() + left_blocks.len());
+            gone_blocks.extend_from_slice(prior_gone_blocks);
+            gone_blocks.extend(left_blocks);
+            let (of_appearances, appearance_bytes) =
+                crate::appearances::take_purged_in_tx(scope, &gone_containers, &gone_blocks)
+                    .await?;
+            extra_deltas.extend(of_appearances);
+            extra_freed.extend(appearance_bytes);
+        }
+    }
     let mut purged =
         release_deleted_container_rows(scope, &containers, org, extra_deltas, extra_freed).await?;
     purged.records = purged.records.saturating_add(left);
     Ok(purged)
 }
 
-/// Gives back the blobs that go with the containers besides their files, in the same
-/// pass: a workspace that goes takes its catalog covers, its WebDAV drive and the covers
-/// of its pages and boards along; a due purge, the covers whose page or board went.
-async fn collect_sidecar_blobs(
+/// Gives back the blobs that go with a deleted workspace besides its containers' files:
+/// its catalog covers, its WebDAV drive and the covers of its pages and boards.
+async fn collect_workspace_sidecar_blobs(
     scope: &mut Scope<'_>,
-    which: Trashed<'_>,
+    workspace_id: &str,
     deltas: &mut crate::dav::tree::BlobDeltas,
     freed: &mut Vec<(Option<String>, i64)>,
 ) -> Result<(), StoreError> {
-    match which {
-        Trashed::OfWorkspace(workspace_id) => {
-            let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
-            for (blob, org_id, bytes) in covers {
-                deltas.push((blob, org_id.clone(), -1));
-                freed.push((org_id, bytes));
-            }
-            let (of_drive, drive_bytes) =
-                crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
-            let (of_appearances, appearance_bytes) =
-                crate::appearances::take_workspace_appearances_in_tx(scope, workspace_id).await?;
-            deltas.extend(of_drive);
-            deltas.extend(of_appearances);
-            freed.push((None, drive_bytes.saturating_add(appearance_bytes)));
-        }
-        Trashed::Due(_) => {
-            let (of_appearances, appearance_bytes) =
-                crate::appearances::take_orphaned_in_tx(scope).await?;
-            deltas.extend(of_appearances);
-            freed.extend(appearance_bytes);
-        }
+    let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
+    for (blob, org_id, bytes) in covers {
+        deltas.push((blob, org_id.clone(), -1));
+        freed.push((org_id, bytes));
     }
+    let (of_drive, drive_bytes) =
+        crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
+    let (of_appearances, appearance_bytes) =
+        crate::appearances::take_workspace_appearances_in_tx(scope, workspace_id).await?;
+    deltas.extend(of_drive);
+    deltas.extend(of_appearances);
+    freed.push((None, drive_bytes.saturating_add(appearance_bytes)));
     Ok(())
 }
 
-/// Runs `sql`, a statement that removes blocks from the trash for good and returns
-/// their identifiers, and forgets what people were told of them. Returns how many went.
-pub(super) async fn remove_blocks(scope: &mut Scope<'_>, sql: Sql) -> Result<u64, StoreError> {
-    let gone = scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(|row| row.id(0))
-        .collect::<Result<Vec<String>, _>>()?;
-    told::forget_told_of(scope, Gone::Blocks(&gone)).await?;
-    Ok(u64::try_from(gone.len()).unwrap_or(u64::MAX))
+/// Runs `sql` (ending at `RETURNING id`), appends `, org_id` under system scope, forgets
+/// notifications for the deleted block IDs, and returns `(org_id, block_id)` pairs.
+pub(super) async fn remove_blocks_returning(
+    scope: &mut Scope<'_>,
+    mut sql: Sql,
+) -> Result<Vec<(Option<String>, String)>, StoreError> {
+    let org = loose_objects::org_column(scope);
+    if let Some(col) = org {
+        sql.push([", ", col]);
+    }
+    let rows = scope.fetch_all(sql).await?;
+    let mut ids = Vec::with_capacity(rows.len());
+    let mut pairs = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let id = row.id(0)?;
+        let org_id = org.map(|_| row.id(1)).transpose()?;
+        ids.push(id.clone());
+        pairs.push((org_id, id));
+    }
+    told::forget_told_of(scope, Gone::Blocks(&ids)).await?;
+    Ok(pairs)
 }
 
-/// Removes what boards that went for good leave behind: the blocks deleted on their
-/// own from them, what those showed and the texts of their comments. Returns how many
-/// blocks went.
-pub(crate) async fn remove_what_they_left(scope: &mut Scope<'_>) -> Result<u64, StoreError> {
-    // A block that was deleted on its own while its board existed has nothing to come
-    // back to once the board is neither there nor in the trash of the block's
-    // organization.
+/// Removes what boards that went for good leave behind, returning `(org_id, block_id)` of
+/// each orphaned trashed block deleted.
+pub(super) async fn remove_left_blocks(
+    scope: &mut Scope<'_>,
+) -> Result<Vec<(Option<String>, String)>, StoreError> {
     let mut orphans = SqlFragment::of(&[
         "DELETE FROM deleted_blocks WHERE NOT EXISTS (SELECT 1 FROM containers b \
          WHERE b.id = deleted_blocks.container_id",
@@ -203,12 +242,20 @@ pub(crate) async fn remove_what_they_left(scope: &mut Scope<'_>) -> Result<u64, 
         .push_fragment(&scope.same_organization(&[("d", "deleted_blocks")]))
         .push(") RETURNING id");
     let sql = scope.sql(&orphans);
-    let records = remove_blocks(scope, sql).await?;
+    let pairs = remove_blocks_returning(scope, sql).await?;
     block_derived::forget_gone_blocks(scope).await?;
     crate::course_meetings::forget_gone_containers(scope).await?;
     crate::course_exams::forget_gone_containers(scope).await?;
     crate::course_schedules::forget_gone_containers(scope).await?;
-    Ok(records)
+    Ok(pairs)
+}
+
+/// Removes what boards that went for good leave behind: the blocks deleted on their
+/// own from them, what those showed and the texts of their comments. Returns how many
+/// blocks went.
+pub(crate) async fn remove_what_they_left(scope: &mut Scope<'_>) -> Result<u64, StoreError> {
+    let pairs = remove_left_blocks(scope).await?;
+    Ok(u64::try_from(pairs.len()).unwrap_or(u64::MAX))
 }
 /// What a purge of the trash removed for good.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -284,10 +331,11 @@ impl Store {
 
     pub(super) async fn purge_trash_with(&self, cutoff: TrashCutoff) -> Result<Purged, StoreError> {
         self.transaction(async |scope| {
-            // Blocks first, so the one pass that releases blobs below also finds the
-            // covers of blocks gone in this sweep.
+            // Blocks first, so the one pass that releases blobs below also takes the
+            // covers of blocks deleted in this sweep by their exact IDs.
             let mut sql = scope.sql(
-                "DELETE FROM deleted_blocks WHERE id IN (SELECT id FROM deleted_blocks WHERE ",
+                "DELETE FROM deleted_blocks WHERE (org_id, id) IN \
+                 (SELECT org_id, id FROM deleted_blocks WHERE ",
             );
             cutoff.push_expired(
                 &mut sql,
@@ -296,8 +344,10 @@ impl Store {
             );
             sql.push_bind(" ORDER BY deleted_at ASC, id ASC LIMIT ", PURGE_BLOCK_BATCH)
                 .push(") RETURNING id");
-            let block_records = remove_blocks(scope, sql).await?;
-            let mut purged = remove_containers(scope, Trashed::Due(cutoff)).await?;
+            let gone_blocks = remove_blocks_returning(scope, sql).await?;
+            let block_records = u64::try_from(gone_blocks.len()).unwrap_or(u64::MAX);
+            let mut purged =
+                remove_containers_with_blocks(scope, Trashed::Due(cutoff), &gone_blocks).await?;
             purged.records = purged.records.saturating_add(block_records);
             Ok(purged)
         })

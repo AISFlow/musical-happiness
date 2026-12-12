@@ -47,8 +47,7 @@ impl FromRow for LibraryAnnotation {
             .map(|raw| AnnotationColor::parse(&raw))
             .transpose()
             .map_err(|e| corrupt("color", e.to_string()))?;
-        let position: AnnotationPosition = serde_json::from_value(row.json(11, "position")?)
-            .map_err(|e| corrupt("position", e.to_string()))?;
+        let position: AnnotationPosition = row.json_as(11, "position")?;
         let item_version = ZoteroVersion::try_from(row.int(12)?)
             .map_err(|e| corrupt("item_version", e.to_string()))?;
         Ok(Self {

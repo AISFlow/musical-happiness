@@ -1,11 +1,14 @@
 //! Result-row decoding.
 
+use fvoci_model::Body;
+use fvoci_model::product_stats::UtcDay;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use sqlx::postgres::{PgRow, Postgres};
-use sqlx::types::Uuid;
+use sqlx::types::{Json, Uuid};
 use sqlx::{Column as _, Row as _};
 
-use super::time::PgTime;
+use super::time::{PgDate, PgTime};
 use crate::error::StoreError;
 
 /// A result row, read by column position.
@@ -45,9 +48,40 @@ impl Row {
         Ok(self.0.try_get(index)?)
     }
 
+    /// Reads a 32-bit integer (`integer`) column.
+    pub(crate) fn int32(&self, index: usize) -> Result<i32, StoreError> {
+        let value: Option<i32> = self.0.try_get(index)?;
+        Ok(value.unwrap_or_default())
+    }
+
+    /// Reads a 32-bit integer (`integer`) column that may be `NULL`, as `None`.
+    pub(crate) fn opt_int32(&self, index: usize) -> Result<Option<i32>, StoreError> {
+        Ok(self.0.try_get(index)?)
+    }
+
+    /// Reads a 16-bit integer (`smallint`) column.
+    pub(crate) fn smallint(&self, index: usize) -> Result<i16, StoreError> {
+        let value: Option<i16> = self.0.try_get(index)?;
+        Ok(value.unwrap_or_default())
+    }
+
     /// Reads a 16-bit integer (`smallint`) column that may be `NULL`, as `None`.
     pub(crate) fn opt_smallint(&self, index: usize) -> Result<Option<i16>, StoreError> {
         Ok(self.0.try_get(index)?)
+    }
+
+    /// Reads a PostgreSQL `date` column as a [`UtcDay`].
+    pub(crate) fn utc_day(&self, index: usize) -> Result<UtcDay, StoreError> {
+        let value: Option<PgDate> = self
+            .0
+            .try_get(index)
+            .map_err(|error| decode_corrupt(error, "day"))?;
+        value
+            .map(|PgDate(day)| day)
+            .ok_or_else(|| StoreError::Corrupt {
+                column: "day",
+                reason: format!("column {index} is NULL"),
+            })
     }
 
     /// Reads an identifier column, a `uuid`, in its canonical text. `NULL` reads as the
@@ -119,6 +153,50 @@ impl Row {
         Ok(self.0.try_get(index)?)
     }
 
+    /// Reads a JSON column directly into `T` without an intermediate [`Value`] tree.
+    pub(crate) fn json_as<T: DeserializeOwned>(
+        &self,
+        index: usize,
+        column: &'static str,
+    ) -> Result<T, StoreError> {
+        let value: Option<Json<T>> = self
+            .0
+            .try_get(index)
+            .map_err(|error| decode_corrupt(error, column))?;
+        match value {
+            Some(Json(inner)) => Ok(inner),
+            None => serde_json::from_str("null").map_err(|error| StoreError::Corrupt {
+                column,
+                reason: error.to_string(),
+            }),
+        }
+    }
+
+    /// Reads a nullable JSON column (`SQL NULL` or JSON `null`) directly into `Option<T>`.
+    pub(crate) fn opt_json_as<T: DeserializeOwned>(
+        &self,
+        index: usize,
+        column: &'static str,
+    ) -> Result<Option<T>, StoreError> {
+        let value: Option<Json<Option<T>>> = self
+            .0
+            .try_get(index)
+            .map_err(|error| decode_corrupt(error, column))?;
+        Ok(value.and_then(|Json(inner)| inner))
+    }
+
+    /// Reads an optional rich-text [`Body`] column (`SQL NULL` or JSON `null` -> `None`).
+    pub(crate) fn opt_body(
+        &self,
+        index: usize,
+        column: &'static str,
+    ) -> Result<Option<Body>, StoreError> {
+        Ok(match self.json(index, column)? {
+            Value::Null => None,
+            value => Some(Body::from_stored(value)),
+        })
+    }
+
     /// Reads a JSON column: `jsonb`, or a `json` value a statement makes.
     ///
     /// `NULL` reads as JSON `null`.
@@ -128,13 +206,10 @@ impl Row {
     /// Returns [`StoreError::Corrupt`], naming `column`, if what the column holds does
     /// not decode as JSON, and [`StoreError::Database`] if there is no such column.
     pub(crate) fn json(&self, index: usize, column: &'static str) -> Result<Value, StoreError> {
-        let value: Option<Value> = self.0.try_get(index).map_err(|error| match error {
-            sqlx::Error::ColumnDecode { source, .. } => StoreError::Corrupt {
-                column,
-                reason: source.to_string(),
-            },
-            other => StoreError::from(other),
-        })?;
+        let value: Option<Value> = self
+            .0
+            .try_get(index)
+            .map_err(|error| decode_corrupt(error, column))?;
         Ok(value.unwrap_or(Value::Null))
     }
 
@@ -149,6 +224,16 @@ impl Row {
             Value::Object(map) => Ok(map),
             _ => Ok(fvoci_model::JsonMap::new()),
         }
+    }
+}
+
+fn decode_corrupt(error: sqlx::Error, column: &'static str) -> StoreError {
+    match error {
+        sqlx::Error::ColumnDecode { source, .. } => StoreError::Corrupt {
+            column,
+            reason: source.to_string(),
+        },
+        other => StoreError::from(other),
     }
 }
 

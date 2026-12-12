@@ -36,7 +36,7 @@ fn is_restrict_violation(err: &StoreError) -> bool {
     }
 }
 
-async fn create_wiki_page_v1(
+pub(crate) async fn create_wiki_page_v1(
     store: &Store,
     workspace_id: &str,
     user_id: &str,
@@ -73,7 +73,7 @@ async fn create_wiki_page_v1(
 }
 
 /// A file of the wiki `wiki_id` stored as `stored_name`, at its first version.
-fn file_record(wiki_id: &str, stored_name: &str) -> FileRecord {
+pub(crate) fn file_record(wiki_id: &str, stored_name: &str) -> FileRecord {
     FileRecord {
         id: new_id(),
         container_id: wiki_id.to_owned(),

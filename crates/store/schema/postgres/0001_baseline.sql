@@ -560,6 +560,15 @@ CREATE TABLE organizations (
     allow_api_tokens boolean NOT NULL DEFAULT false,
     hide_form_badge boolean NOT NULL DEFAULT false,
     secret_accounting_enabled boolean NOT NULL DEFAULT false,
+    -- An organization its administrator asked to delete is out of use (`deleted_at`) and
+    -- is removed for good once `purge_after` passes, unless the asking is taken back:
+    -- never the server's own organization, never an account's own space.
+    -- `require_passkey` makes its administrators show a passkey, not a password, for what
+    -- changes its security.
+    purge_after timestamptz,
+    deletion_requested_by uuid,
+    require_passkey boolean NOT NULL DEFAULT false,
+    require_passkey_at timestamptz,
     CONSTRAINT organizations_pkey PRIMARY KEY (id),
     CONSTRAINT organizations_kind_check CHECK (kind IN ('shared', 'personal')),
     CONSTRAINT organizations_owner_of_personal
@@ -567,12 +576,22 @@ CREATE TABLE organizations (
     CONSTRAINT organizations_system_is_no_ones CHECK ((NOT is_system) OR kind = 'shared'),
     CONSTRAINT organizations_secret_modules_of_shared
         CHECK ((NOT secret_accounting_enabled) OR (kind = 'shared' AND NOT is_system)),
+    CONSTRAINT organizations_purge_check CHECK (purge_after IS NULL
+        OR (deleted_at IS NOT NULL AND kind = 'shared' AND NOT is_system)),
+    CONSTRAINT organizations_require_passkey_at_check
+        CHECK (require_passkey OR require_passkey_at IS NULL),
     CONSTRAINT organizations_created_by_fkey
         FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
-    CONSTRAINT organizations_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users (id)
+    CONSTRAINT organizations_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users (id),
+    CONSTRAINT organizations_deletion_requested_by_fkey
+        FOREIGN KEY (deletion_requested_by) REFERENCES users (id) ON DELETE SET NULL
 );
 CREATE INDEX organizations_created_by_idx ON organizations (created_by)
     WHERE created_by IS NOT NULL;
+CREATE INDEX organizations_purge_after_idx ON organizations (purge_after)
+    WHERE purge_after IS NOT NULL;
+CREATE INDEX organizations_deletion_requested_by_idx ON organizations (deletion_requested_by)
+    WHERE deletion_requested_by IS NOT NULL;
 CREATE INDEX organizations_of_people_idx ON organizations (created_at, id)
     WHERE kind = 'shared';
 CREATE UNIQUE INDEX organizations_owner_id_key ON organizations (owner_id)
@@ -867,6 +886,8 @@ CREATE TABLE blocks (
 );
 CREATE UNIQUE INDEX blocks_container_id_number_idx ON blocks (container_id, number);
 CREATE INDEX blocks_container_id_parent_id_idx ON blocks (container_id, parent_id);
+-- The titled blocks of a board, the latest first: the list is the store's
+-- `blocks::TITLED_BLOCK_TYPES_SQL`, which its statements name for this index to serve them.
 CREATE INDEX blocks_container_titled_updated_at_idx
     ON blocks (container_id, updated_at DESC, id)
     WHERE type IN ('card', 'page', 'unit', 'journal_entry');
@@ -1634,6 +1655,11 @@ CREATE TABLE course_exams (
     published_average_score double precision,
     published_score_bucket bigint,
     published_submission_count bigint,
+    -- The day of a course's exam ends where its course says (`local`: wherever one is;
+    -- `utc`; `aoe`: Anywhere on Earth, UTC-12), as a board's due property's days do.
+    deadline_tz_mode text NOT NULL DEFAULT 'local'
+        CONSTRAINT course_exams_deadline_tz_mode_check
+            CHECK (deadline_tz_mode IN ('local', 'utc', 'aoe')),
     CONSTRAINT course_exams_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT course_exams_max_score_check CHECK ((max_score > (0)::double precision)
         AND (max_score <= (1000000000)::double precision))
@@ -1881,8 +1907,10 @@ CREATE TABLE file_versions (
     search_text text,
     search_text_truncated boolean NOT NULL DEFAULT false,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    blob_id uuid,
     CONSTRAINT file_versions_pkey PRIMARY KEY (file_id, org_id, version)
 );
+CREATE INDEX file_versions_blob_id_idx ON file_versions (org_id, blob_id) WHERE blob_id IS NOT NULL;
 CREATE INDEX file_versions_created_by_idx ON file_versions (created_by);
 CREATE INDEX file_versions_path_idx ON file_versions (path);
 ALTER TABLE file_versions ENABLE ROW LEVEL SECURITY;
@@ -1910,6 +1938,7 @@ CREATE TABLE files (
     search_text_truncated boolean NOT NULL DEFAULT false,
     search_vector tsvector,
     analyzer_version integer NOT NULL DEFAULT 0,
+    blob_id uuid,
     CONSTRAINT files_pkey PRIMARY KEY (id),
     CONSTRAINT files_analyzer_version_check CHECK (analyzer_version >= 0),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
@@ -1917,6 +1946,7 @@ CREATE TABLE files (
     CONSTRAINT files_container_org_fkey
         FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
 );
+CREATE INDEX files_blob_id_idx ON files (org_id, blob_id) WHERE blob_id IS NOT NULL;
 CREATE INDEX files_created_by_idx ON files (created_by);
 CREATE INDEX files_path_idx ON files (path);
 CREATE INDEX files_unreferenced_at_idx ON files (unreferenced_at);
@@ -2111,7 +2141,20 @@ CREATE TABLE notifications (
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled'))
+        'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled')),
+    -- Who did it, each once, and the [source, doer] pairs counted: lists of at most
+    -- `MOST_DOERS` (`fvoci_store::notification_outbox`), of strings and of pairs of
+    -- strings, as the store reads them.
+    CONSTRAINT notifications_doers_check
+        CHECK (jsonb_typeof(doers) = 'array' AND jsonb_array_length(doers) <= 100
+            AND NOT jsonb_path_exists(doers,
+                'strict $ ? (@.type() == "array")[*] ? (@.type() != "string")')),
+    CONSTRAINT notifications_counted_check
+        CHECK (jsonb_typeof(counted) = 'array' AND jsonb_array_length(counted) <= 100
+            AND NOT jsonb_path_exists(counted,
+                'strict $ ? (@.type() == "array")[*] ? (@.type() != "array" || @.size() != 2)')
+            AND NOT jsonb_path_exists(counted,
+                'strict $ ? (@.type() == "array")[*] ? (@.type() == "array")[*] ? (@.type() != "string")'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
@@ -2569,12 +2612,16 @@ CREATE TABLE mail_outbox (
     outcome text,
     outcome_at timestamptz,
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
+    -- The confirmation of a booked slot goes to the address its guest gave, queued with
+    -- the slot in the claim's transaction, in the lane of invitations and of the
+    -- organization.
     CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
         'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
-        'form_quota', 'edu_verification')),
+        'form_quota', 'edu_verification', 'booking_confirmation')),
     CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
-        WHEN kind IN ('invitation', 'due_reminder', 'form_quota') THEN 1
+        WHEN kind IN ('invitation', 'due_reminder', 'form_quota', 'booking_confirmation')
+            THEN 1
         WHEN kind = 'privacy_notice' THEN 2
         ELSE 0 END),
     CONSTRAINT mail_outbox_recipient_check
@@ -2583,8 +2630,8 @@ CREATE TABLE mail_outbox (
                    AND length(recipient) BETWEEN 3 AND 320
                    AND recipient !~ '[[:space:][:cntrl:]]')),
     CONSTRAINT mail_outbox_org_check
-        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification'))
-               = (org_id IS NOT NULL)),
+        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification',
+                         'booking_confirmation')) = (org_id IS NOT NULL)),
     CONSTRAINT mail_outbox_notice_year_check
         CHECK ((kind = 'privacy_notice') = (notice_year IS NOT NULL)
                AND (notice_year IS NULL OR notice_year BETWEEN 2000 AND 9999)),
@@ -2654,6 +2701,8 @@ CREATE TABLE webhook_endpoints (
     -- When the drain last claimed a row of it: the organization whose endpoints were
     -- served the longest ago has its turn first. NULL before the first.
     served_at timestamptz,
+    -- The payload's preset: `fvoci` native JSON, Slack Block Kit or Discord Embeds.
+    payload_format text NOT NULL DEFAULT 'fvoci',
     CONSTRAINT webhook_endpoints_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT webhook_endpoints_url_check CHECK (char_length(url) BETWEEN 1 AND 2048),
     CONSTRAINT webhook_endpoints_description_check CHECK (char_length(description) <= 500),
@@ -2666,6 +2715,8 @@ CREATE TABLE webhook_endpoints (
         OR (NOT enabled AND disabled_reason IN ('manual', 'failing')
             AND disabled_at IS NOT NULL)),
     CONSTRAINT webhook_endpoints_failures_check CHECK (failures >= 0),
+    CONSTRAINT webhook_endpoints_payload_format_check
+        CHECK (payload_format IN ('fvoci', 'slack', 'discord')),
     CONSTRAINT webhook_endpoints_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT webhook_endpoints_workspace_org_fkey
@@ -2807,6 +2858,13 @@ CREATE TABLE sessions (
     login_revision bigint,
     login_subject text,
     password_confirmed_at timestamptz,
+    -- A session made with a passkey names it, and ends with it. What a session showed
+    -- last of the account (its password or a passkey), and when, is its step-up: what an
+    -- operator's console, an organization's deletion and the like ask to be recent.
+    login_passkey_id uuid,
+    stepped_up_at timestamptz,
+    step_up_method text,
+    step_up_passkey_id uuid,
     CONSTRAINT sessions_pkey PRIMARY KEY (id),
     CONSTRAINT sessions_login_origin_check CHECK (
         (login_provider_id IS NULL AND login_org_id IS NULL AND login_issuer IS NULL)
@@ -2815,12 +2873,24 @@ CREATE TABLE sessions (
         OR login_issuer IS NOT NULL),
     CONSTRAINT sessions_login_subject_check CHECK (login_subject IS NULL
         OR login_issuer IS NOT NULL),
+    CONSTRAINT sessions_step_up_check
+        CHECK ((stepped_up_at IS NULL) = (step_up_method IS NULL)),
+    CONSTRAINT sessions_step_up_method_check
+        CHECK (step_up_method IN ('password', 'passkey')),
+    CONSTRAINT sessions_step_up_passkey_check
+        CHECK (step_up_passkey_id IS NULL OR step_up_method = 'passkey'),
+    CONSTRAINT sessions_login_passkey_check
+        CHECK (login_passkey_id IS NULL OR login_provider_id IS NULL),
     CONSTRAINT sessions_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
         autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX sessions_login_origin_idx ON sessions (login_org_id, login_issuer)
     WHERE login_issuer IS NOT NULL;
+CREATE INDEX sessions_login_passkey_id_idx ON sessions (login_passkey_id)
+    WHERE login_passkey_id IS NOT NULL;
+CREATE INDEX sessions_step_up_passkey_id_idx ON sessions (step_up_passkey_id)
+    WHERE step_up_passkey_id IS NOT NULL;
 CREATE UNIQUE INDEX sessions_token_hash_key ON sessions (token_hash);
 CREATE INDEX sessions_user_id_idx ON sessions (user_id);
 
@@ -3082,31 +3152,6 @@ CREATE POLICY org_wall ON booking_slots USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- The confirmation of a booked slot goes to the address its guest gave, queued with the
--- slot in the claim's transaction, in the lane of invitations and of the organization.
-ALTER TABLE mail_outbox
-    DROP CONSTRAINT mail_outbox_kind_check,
-    DROP CONSTRAINT mail_outbox_lane_check,
-    DROP CONSTRAINT mail_outbox_org_check,
-    ADD CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
-        'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'passkey_added', 'invitation', 'due_reminder', 'privacy_notice',
-        'form_quota', 'edu_verification', 'booking_confirmation')),
-    ADD CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
-        WHEN kind IN ('invitation', 'due_reminder', 'form_quota', 'booking_confirmation')
-            THEN 1
-        WHEN kind = 'privacy_notice' THEN 2
-        ELSE 0 END),
-    ADD CONSTRAINT mail_outbox_org_check
-        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification',
-                         'booking_confirmation')) = (org_id IS NOT NULL));
-
--- The day of a course's exam ends where its course says (`local`: wherever one is;
--- `utc`; `aoe`: Anywhere on Earth, UTC-12), as a board's due property's days do.
-ALTER TABLE course_exams ADD COLUMN deadline_tz_mode text NOT NULL DEFAULT 'local'
-    CONSTRAINT course_exams_deadline_tz_mode_check
-        CHECK (deadline_tz_mode IN ('local', 'utc', 'aoe'));
-
 CREATE TABLE trip_settings (
     container_id uuid NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -3318,11 +3363,33 @@ CREATE TABLE uploads (
     path text NOT NULL DEFAULT '',
     purpose text NOT NULL DEFAULT 'file',
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    upload_offset bigint NOT NULL DEFAULT 0,
+    sha256_state bytea,
+    blob_id uuid,
+    reservation_id uuid,
+    part_etags jsonb NOT NULL DEFAULT '[]'::jsonb,
+    staged_tail_bytes bigint NOT NULL DEFAULT 0,
+    patching boolean NOT NULL DEFAULT false,
+    patching_since timestamptz,
+    patch_lease uuid,
+    tail_lease uuid,
+    tail_sha256 bytea,
+    completed_file_id text NOT NULL DEFAULT '',
+    client_mtime timestamptz,
     CONSTRAINT uploads_pkey PRIMARY KEY (id),
     CONSTRAINT uploads_id_org_id_key UNIQUE (id, org_id),
+    CONSTRAINT uploads_purpose_check CHECK (purpose IN ('file', 'import', 'dav')),
+    CONSTRAINT uploads_offset_check CHECK (upload_offset >= 0 AND upload_offset <= size),
+    CONSTRAINT uploads_staged_tail_check
+        CHECK (staged_tail_bytes >= 0 AND staged_tail_bytes < 10485760),
+    CONSTRAINT uploads_tail_lease_check CHECK (staged_tail_bytes = 0 OR tail_lease IS NOT NULL),
+    CONSTRAINT uploads_tail_sha256_check
+        CHECK (tail_sha256 IS NULL OR octet_length(tail_sha256) = 32),
     CONSTRAINT uploads_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
+CREATE INDEX uploads_reservation_id_idx ON uploads (org_id, reservation_id)
+    WHERE reservation_id IS NOT NULL;
 CREATE INDEX uploads_expires_at_idx ON uploads (expires_at);
 CREATE INDEX uploads_path_idx ON uploads (path);
 CREATE INDEX uploads_user_id_idx ON uploads (user_id);
@@ -3871,41 +3938,14 @@ CREATE POLICY org_wall ON blobs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
-ALTER TABLE files
-    ADD COLUMN blob_id uuid,
-    ADD CONSTRAINT files_blob_org_fkey
-        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
-CREATE INDEX files_blob_id_idx ON files (org_id, blob_id) WHERE blob_id IS NOT NULL;
-
-ALTER TABLE file_versions
-    ADD COLUMN blob_id uuid,
-    ADD CONSTRAINT file_versions_blob_org_fkey
-        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
-CREATE INDEX file_versions_blob_id_idx ON file_versions (org_id, blob_id) WHERE blob_id IS NOT NULL;
-
-ALTER TABLE uploads
-    ADD COLUMN upload_offset bigint NOT NULL DEFAULT 0,
-    ADD COLUMN sha256_state bytea,
-    ADD COLUMN blob_id uuid,
-    ADD COLUMN reservation_id uuid,
-    ADD COLUMN part_etags jsonb NOT NULL DEFAULT '[]'::jsonb,
-    ADD COLUMN staged_tail_bytes bigint NOT NULL DEFAULT 0,
-    ADD COLUMN patching boolean NOT NULL DEFAULT false,
-    ADD COLUMN patching_since timestamptz,
-    ADD COLUMN patch_lease uuid,
-    ADD COLUMN tail_lease uuid,
-    ADD COLUMN tail_sha256 bytea,
-    ADD COLUMN completed_file_id text NOT NULL DEFAULT '',
-    ADD COLUMN client_mtime timestamptz,
-    ADD CONSTRAINT uploads_purpose_check CHECK (purpose IN ('file', 'import', 'dav')),
-    ADD CONSTRAINT uploads_offset_check CHECK (upload_offset >= 0 AND upload_offset <= size),
-    ADD CONSTRAINT uploads_staged_tail_check CHECK (staged_tail_bytes >= 0 AND staged_tail_bytes < 10485760),
-    ADD CONSTRAINT uploads_tail_lease_check CHECK (staged_tail_bytes = 0 OR tail_lease IS NOT NULL),
-    ADD CONSTRAINT uploads_tail_sha256_check CHECK (tail_sha256 IS NULL OR octet_length(tail_sha256) = 32),
-    ADD CONSTRAINT uploads_reservation_org_fkey
-        FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
-        ON DELETE SET NULL (reservation_id);
-CREATE INDEX uploads_reservation_id_idx ON uploads (org_id, reservation_id) WHERE reservation_id IS NOT NULL;
+-- The keys of tables made before the tables they name.
+ALTER TABLE files ADD CONSTRAINT files_blob_org_fkey
+    FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
+ALTER TABLE file_versions ADD CONSTRAINT file_versions_blob_org_fkey
+    FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
+ALTER TABLE uploads ADD CONSTRAINT uploads_reservation_org_fkey
+    FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
+    ON DELETE SET NULL (reservation_id);
 
 -- A file a browser sends to the bucket itself on URLs the server signs, until the server
 -- makes it a file (`completed_file_id`) or gives it up. `path` is the fresh key of its
@@ -3992,12 +4032,7 @@ CREATE POLICY org_wall ON signed_uploads USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- Organization webhook payload presets (`fvoci` native JSON, Slack Block Kit, Discord
--- Embeds) and verified email-domain claims for ENTERPRISE OIDC SSO discovery.
-ALTER TABLE webhook_endpoints
-    ADD COLUMN payload_format text NOT NULL DEFAULT 'fvoci',
-    ADD CONSTRAINT webhook_endpoints_payload_format_check
-        CHECK (payload_format IN ('fvoci', 'slack', 'discord'));
+-- Verified email-domain claims for ENTERPRISE OIDC SSO discovery.
 
 CREATE FUNCTION org_verified_domains_of_shared_organizations() RETURNS trigger
     LANGUAGE plpgsql
@@ -4421,6 +4456,12 @@ CREATE TABLE library_items (
     dav_node_id uuid,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
+    -- Where an item's key came from: 'source' only for the key a bibliography's entry gave
+    -- (BibTeX's key, RIS's `ID` or `LB`, EndNote's `%F`), stored as given; 'generated' for
+    -- any other: made from the work's author, year and title, settled to another
+    -- candidate, or written by one that does not say. An import matches an item by its key
+    -- only when both keys are their sources', as two works may generate one key.
+    citekey_origin text NOT NULL DEFAULT 'generated',
     CONSTRAINT library_items_pkey PRIMARY KEY (org_id, owner_id, library_id, item_key),
     CONSTRAINT library_items_library_check
         CHECK (library_id ~ '^(users|groups)/[1-9][0-9]{0,18}$'),
@@ -4436,6 +4477,13 @@ CREATE TABLE library_items (
         AND (venue IS NULL OR char_length(venue) <= 1000)
         AND (citekey IS NULL OR char_length(citekey) <= 256)),
     CONSTRAINT library_items_year_check CHECK (year IS NULL OR year BETWEEN 0 AND 9999),
+    -- A citation key is what `\cite{…}`, `@article{…,` and `[@…]` take verbatim: ASCII
+    -- letters, digits and `_`, with `:` `.` `+` `-` inside it, at most 100 characters.
+    CONSTRAINT library_items_citekey_check CHECK (
+        citekey IS NULL OR (char_length(citekey) <= 100
+            AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$')),
+    CONSTRAINT library_items_citekey_origin_check CHECK (
+        citekey_origin = 'generated' OR (citekey_origin = 'source' AND citekey IS NOT NULL)),
     CONSTRAINT library_items_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT library_items_owner_id_fkey
@@ -4662,50 +4710,12 @@ CREATE INDEX webauthn_challenges_user_id_idx ON webauthn_challenges (user_id)
 CREATE INDEX webauthn_challenges_session_id_idx ON webauthn_challenges (session_id)
     WHERE session_id IS NOT NULL;
 
--- A session made with a passkey names it, and ends with it. What a session showed last of
--- the account (its password or a passkey), and when, is its step-up: what an operator's
--- console, an organization's deletion and the like ask to be recent.
+-- The keys of sessions to the passkeys, made before them.
 ALTER TABLE sessions
-    ADD COLUMN login_passkey_id uuid,
-    ADD COLUMN stepped_up_at timestamptz,
-    ADD COLUMN step_up_method text,
-    ADD COLUMN step_up_passkey_id uuid,
-    ADD CONSTRAINT sessions_step_up_check
-        CHECK ((stepped_up_at IS NULL) = (step_up_method IS NULL)),
-    ADD CONSTRAINT sessions_step_up_method_check
-        CHECK (step_up_method IN ('password', 'passkey')),
-    ADD CONSTRAINT sessions_step_up_passkey_check
-        CHECK (step_up_passkey_id IS NULL OR step_up_method = 'passkey'),
-    ADD CONSTRAINT sessions_login_passkey_check
-        CHECK (login_passkey_id IS NULL OR login_provider_id IS NULL),
     ADD CONSTRAINT sessions_login_passkey_id_fkey
         FOREIGN KEY (login_passkey_id) REFERENCES user_passkeys (id) ON DELETE CASCADE,
     ADD CONSTRAINT sessions_step_up_passkey_id_fkey
         FOREIGN KEY (step_up_passkey_id) REFERENCES user_passkeys (id) ON DELETE SET NULL;
-CREATE INDEX sessions_login_passkey_id_idx ON sessions (login_passkey_id)
-    WHERE login_passkey_id IS NOT NULL;
-CREATE INDEX sessions_step_up_passkey_id_idx ON sessions (step_up_passkey_id)
-    WHERE step_up_passkey_id IS NOT NULL;
-
--- An organization its administrator asked to delete is out of use (`deleted_at`) and is
--- removed for good once `purge_after` passes, unless the asking is taken back: never the
--- server's own organization, never an account's own space. `require_passkey` makes its
--- administrators show a passkey, not a password, for what changes its security.
-ALTER TABLE organizations
-    ADD COLUMN purge_after timestamptz,
-    ADD COLUMN deletion_requested_by uuid,
-    ADD COLUMN require_passkey boolean NOT NULL DEFAULT false,
-    ADD COLUMN require_passkey_at timestamptz,
-    ADD CONSTRAINT organizations_purge_check CHECK (purge_after IS NULL
-        OR (deleted_at IS NOT NULL AND kind = 'shared' AND NOT is_system)),
-    ADD CONSTRAINT organizations_require_passkey_at_check
-        CHECK (require_passkey OR require_passkey_at IS NULL),
-    ADD CONSTRAINT organizations_deletion_requested_by_fkey
-        FOREIGN KEY (deletion_requested_by) REFERENCES users (id) ON DELETE SET NULL;
-CREATE INDEX organizations_purge_after_idx ON organizations (purge_after)
-    WHERE purge_after IS NOT NULL;
-CREATE INDEX organizations_deletion_requested_by_idx ON organizations (deletion_requested_by)
-    WHERE deletion_requested_by IS NOT NULL;
 
 -- The reader of a workspace: the feeds its members subscribe to (RSS 2.0 and Atom 1.0),
 -- read by the server through the guard of the addresses people name, at most 200 for a
@@ -6362,13 +6372,9 @@ CREATE INDEX feedback_submissions_user_id_idx
 -- Wave 28A: citation keys of library items and inline `[@citekey]` citations
 -- ============================================================================
 
--- A citation key is what `\cite{…}`, `@article{…,` and `[@…]` take verbatim: ASCII
--- letters, digits and `_`, with `:` `.` `+` `-` inside it, at most 100 characters. One
--- member's keys differ in more than case, as BibTeX reads `Kim2026` and `kim2026` as one
--- (the store gives `-b`, `-c`… to a key taken, `fvoci_store::paper::citekeys`).
-ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_check CHECK (
-    citekey IS NULL OR (char_length(citekey) <= 100
-        AND citekey ~ '^[A-Za-z0-9_]([A-Za-z0-9_:.+-]*[A-Za-z0-9_])?$'));
+-- One member's keys of library items differ in more than case, as BibTeX reads
+-- `Kim2026` and `kim2026` as one (the store gives `-b`, `-c`… to a key taken,
+-- `fvoci_store::paper::citekeys`).
 CREATE UNIQUE INDEX library_items_owner_citekey_key
     ON library_items (org_id, owner_id, lower(citekey)) WHERE citekey IS NOT NULL;
 -- The items shared into one workspace differ in their keys too, so that `[@key]` names one
@@ -6377,14 +6383,6 @@ CREATE UNIQUE INDEX library_items_owner_citekey_key
 CREATE UNIQUE INDEX library_items_workspace_citekey_key
     ON library_items (org_id, workspace_id, lower(citekey))
     WHERE visibility = 'workspace' AND citekey IS NOT NULL;
--- Where an item's key came from: 'source' only for the key a bibliography's entry gave
--- (BibTeX's key, RIS's `ID` or `LB`, EndNote's `%F`), stored as given; 'generated' for
--- any other: made from the work's author, year and title, settled to another candidate,
--- or written by one that does not say. An import matches an item by its key only when
--- both keys are their sources', as two works may generate one key.
-ALTER TABLE library_items ADD COLUMN citekey_origin text NOT NULL DEFAULT 'generated';
-ALTER TABLE library_items ADD CONSTRAINT library_items_citekey_origin_check CHECK (
-    citekey_origin = 'generated' OR (citekey_origin = 'source' AND citekey IS NOT NULL));
 
 -- The keys the body of a card or a wiki page cites (`[@key]`), put down again with every
 -- write of the body, as `body_links` are: a row says what the body says. Which item a key

@@ -154,33 +154,6 @@ impl Store {
         })
         .await
     }
-
-    /// Up to `limit` documents of the blocks of a board or a wiki, by identifier, those after
-    /// the identifier `after` (`None` for the first): for sending a board whole, a page
-    /// at a time. A board that is a template, or is not there, has none.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn search_documents_of_container(
-        &self,
-        container_id: &str,
-        after: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<SearchDocument>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = select_documents(scope, DOCUMENT_COLUMNS);
-            sql.push_bind(" AND b.container_id = ", Id(container_id));
-            if let Some(after) = after {
-                sql.push_bind(" AND b.id > ", Id(after));
-            }
-            sql.push_bind(" ORDER BY b.id LIMIT ", limit);
-            let mut documents: Vec<SearchDocument> = scope.all(sql).await?;
-            attach_files(scope, &mut documents).await?;
-            Ok(documents)
-        })
-        .await
-    }
 }
 
 /// Streams active (`in_block = true`) attachments for `documents` (both direct body file

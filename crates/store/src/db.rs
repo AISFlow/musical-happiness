@@ -190,10 +190,17 @@ impl<'c> Scope<'c> {
     ///
     /// Returns [`StoreError::NoOrganization`] if the store's handle names none.
     pub(crate) fn org(&self) -> Result<Param, StoreError> {
+        self.named_org().ok_or(StoreError::NoOrganization)
+    }
+
+    /// The organization as a query parameter where the handle names one, and `None` for a
+    /// handle that reaches every organization: for statements both kinds of handle run,
+    /// which narrow to the organization only when there is one.
+    pub(crate) fn named_org(&self) -> Option<Param> {
         if let Tenant::Org(org_id) = self.tenant {
-            Ok(Param::Id(Some(org_id)))
+            Some(Param::Id(Some(org_id)))
         } else {
-            Err(StoreError::NoOrganization)
+            None
         }
     }
 

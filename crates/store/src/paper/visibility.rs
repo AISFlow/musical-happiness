@@ -30,7 +30,7 @@ use crate::dav::nodes::find_child_in_tx;
 use crate::dav::tree;
 use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-use crate::library_items::item_lock_key;
+use crate::library_items::{LIBRARY_ITEM_COLUMNS, item_lock_key};
 use crate::storage_quota;
 
 const SHARED_LIBRARY_DIR: &str = "Shared Library";
@@ -156,11 +156,11 @@ async fn owner_items_in_tx(
     sorted_keys: &[(ZoteroLibraryId, ZoteroItemKey)],
     lock: Option<RowLock>,
 ) -> Result<HashMap<(ZoteroLibraryId, ZoteroItemKey), LibraryItem>, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
-         title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
-         updated_at FROM library_items WHERE owner_id = ",
-    );
+    let mut sql = scope.sql([
+        "SELECT ",
+        LIBRARY_ITEM_COLUMNS,
+        " FROM library_items WHERE owner_id = ",
+    ]);
     sql.bind(Id(caller_id))
         .push(" AND (library_id, item_key) IN (");
     for (idx, (lib, key)) in sorted_keys.iter().enumerate() {

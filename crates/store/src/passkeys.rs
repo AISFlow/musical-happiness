@@ -475,10 +475,7 @@ async fn passkeys_of(scope: &mut Scope<'_>, user_id: &str) -> Result<Vec<Passkey
 }
 
 fn transports(row: &Row, index: usize) -> Result<Vec<String>, StoreError> {
-    serde_json::from_value(row.json(index, "transports")?).map_err(|error| StoreError::Corrupt {
-        column: "transports",
-        reason: error.to_string(),
-    })
+    row.json_as(index, "transports")
 }
 
 fn passkey(row: &Row) -> Result<Passkey, StoreError> {
