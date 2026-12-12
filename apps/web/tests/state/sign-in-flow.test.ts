@@ -31,9 +31,13 @@ describe('signing in again after a session ended', () => {
   it('leaves nothing when the account signed in cannot be read, and says so', async () => {
     const unread = new Error('the account could not be read');
     const { ctx, leaveAccount, restart } = signedOut(() => Promise.reject(unread));
-    await expect(completePasswordSignIn(ctx, 'a@example.com', 'pw')).rejects.toBe(unread);
+    const answer = await completePasswordSignIn(ctx, 'a@example.com', 'pw').then(
+      () => 'signed in',
+      (error: unknown) => error,
+    );
     expect(leaveAccount).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
+    expect(answer).toBe(unread);
   });
 
   it('leaves what was the account before once another account is read', async () => {
