@@ -5,7 +5,6 @@
 import type { Backend, Category, WorkspaceInfo } from './backend.ts';
 import type { SidebarCategory } from './order.ts';
 import type { SidebarWrites } from './sidebar-writes.ts';
-import { markUnconfirmedCategories } from './workspace-caches.ts';
 import type { UndoManager } from '../logic/undo.ts';
 
 export interface CategoryHost {
@@ -92,7 +91,7 @@ export class WorkspaceCategories {
     const workspace = this.#host.info;
     const gone = this.#host.categories.find((category) => category.id === categoryId);
     if (!workspace || !gone) return;
-    const optimistic = markUnconfirmedCategories(
+    await this.#write(
       this.#host.categories
         .filter((category) => category.id !== categoryId)
         .map((category) =>
@@ -105,14 +104,8 @@ export class WorkspaceCategories {
               }
             : category,
         ),
+      () => this.#host.backend.deleteCategory(workspace.id, categoryId),
     );
-    await this.#write(optimistic, () =>
-      this.#host.backend.deleteCategory(workspace.id, categoryId),
-    );
-    if (this.#host.info === workspace && this.#host.categories === optimistic) {
-      // Server confirmed the deletion (no refusal rolled it back); publish confirmed copy.
-      this.#host.categories = [...optimistic];
-    }
   }
 
   /** Sets the order of the categories; `categoryIds` names every one of them. */

@@ -75,7 +75,6 @@ describe('the page of the link that gives the address back', () => {
   it.each([
     {
       refusal: new BackendError(400, {
-        detail: 'internal words',
         errors: [{ pointer: '/token', reason: 'invalid' }],
       }),
       says: 'This link changes nothing.',

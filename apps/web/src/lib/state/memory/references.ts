@@ -35,39 +35,35 @@ type RelationReason =
   | 'relation_not_a_card'
   | 'relation_card_not_found';
 
-/** RFC 6901 JSON Pointer reference-token escaping (`~` -> `~0`, `/` -> `~1`). */
-function escapePointer(segment: string): string {
-  return segment.replaceAll('~', '~0').replaceAll('/', '~1');
-}
-
-/** The server's title and fixed non-interpolated detail for each refusal. */
+/** The server's title and words for each refusal; `{p}` is the property, quoted. */
 const REFUSALS: Record<RelationReason, [string, string]> = {
   relation_not_a_list: [
     'Card relation that is no list',
-    'the value of a card relation must be a list of relation links or null',
+    'the value of card relation {p} must be a list of relation links or null',
   ],
   relation_to_itself: [
     'Card relation to the card itself',
-    'a card relation cannot name the card itself',
+    'card relation {p} names the card itself',
   ],
-  relation_repeated: ['Card named twice in a relation', 'a card relation names a card twice'],
+  relation_repeated: ['Card named twice in a relation', 'card relation {p} names a card twice'],
   relation_too_many: [
     'Card relation names too many cards',
-    `a card relation names more than ${String(RELATION_LIMIT)} cards`,
+    `card relation {p} names more than ${String(RELATION_LIMIT)} cards`,
   ],
   relation_not_a_card: [
     'Card relation names no card',
-    'a card relation names a block of the board that is no card',
+    'card relation {p} names a block of the board that is no card',
   ],
   relation_card_not_found: [
     'Card relation names a card not on the board',
-    'a card relation names a card that is not on the board',
+    'card relation {p} names a card that is not on the board',
   ],
 };
 
 /** Refuses as the server does: the reason, and the member of the request the values are in. */
-function refuse(_property: string, reason: RelationReason, member: string): never {
-  const [title, detail] = REFUSALS[reason];
+function refuse(property: string, reason: RelationReason, member: string): never {
+  const [title, words] = REFUSALS[reason];
+  const detail = words.replace('{p}', JSON.stringify(property));
   throw new BackendError(400, {
     type: `/problems/${reason.replaceAll('_', '-')}`,
     title,
@@ -81,24 +77,25 @@ function refuse(_property: string, reason: RelationReason, member: string): neve
 
 /** Refuses a relation link list written under a non-relation property. */
 function refuseWrongProperty(property: string, member: string): never {
+  const detail = `card property ${JSON.stringify(property)} is not a relation property, so its value cannot be a list of relation links`;
   throw new BackendError(400, {
     type: '/problems/bad-request',
     title: 'Bad request',
     status: 400,
-    detail:
-      'the card property is not a relation property, so its value cannot be a list of relation links',
-    errors: [{ pointer: `/${member}/${escapePointer(property)}`, reason: 'invalid' }],
+    detail,
+    errors: [{ pointer: `/${member}`, reason: 'invalid' }],
   });
 }
 
 /** Refuses a malformed relation link object inside a list, matching Rust `InvalidRelationLink`. */
 function refuseInvalidLink(property: string, member: string): never {
+  const detail = `the relation link of card property ${JSON.stringify(property)} is refused`;
   throw new BackendError(400, {
     type: '/problems/bad-request',
     title: 'Bad request',
     status: 400,
-    detail: 'the relation link value is refused',
-    errors: [{ pointer: `/${member}/${escapePointer(property)}`, reason: 'invalid' }],
+    detail,
+    errors: [{ pointer: `/${member}/${property}`, reason: 'invalid' }],
   });
 }
 

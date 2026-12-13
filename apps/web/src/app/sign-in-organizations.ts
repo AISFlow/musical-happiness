@@ -98,9 +98,8 @@ export async function signInChoices(
   }
   const timeoutMs = options?.timeoutMs ?? SIGN_IN_LOOKUP_TIMEOUT_MS;
   const signal = options?.signal;
-  const entries = [...titles];
   const read = await Promise.allSettled(
-    entries.map(async ([orgId, known]) => {
+    [...titles].map(async ([orgId, known]) => {
       if (signal?.aborted) throw new Error('sign-in lookup aborted');
       const result = await withDeadline(
         (lookupSignal) => loginOptions(orgId, lookupSignal),
@@ -113,16 +112,13 @@ export async function signInChoices(
     }),
   );
   const organizations: SignInOrganization[] = [];
-  const unreadOrgIds: string[] = [];
-  for (let index = 0; index < read.length; index += 1) {
-    const one = read[index];
-    const entry = entries[index];
-    if (!one || !entry) continue;
+  let unread = 0;
+  for (const one of read) {
     // Counted, not shown: the reader is told that some could not be read.
-    if (one.status === 'rejected') unreadOrgIds.push(entry[0]);
+    if (one.status === 'rejected') unread += 1;
     else if (one.value) organizations.push(one.value);
   }
-  return { organizations, unread: unreadOrgIds.length, unreadOrgIds };
+  return { organizations, unread };
 }
 
 /**

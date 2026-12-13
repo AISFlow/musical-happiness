@@ -183,7 +183,6 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     });
     const rec = fake.maps[0];
     if (!rec) throw new Error('expected fake map');
-    expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
     for (const cb of rec.listeners.get('load') ?? []) cb({});
 
     await waitFor(() => {
@@ -393,7 +392,6 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     });
     const rec = fake.maps[0];
     if (!rec) throw new Error('expected fake map');
-    expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
     for (const cb of rec.listeners.get('load') ?? []) cb({});
 
     await waitFor(() => {

@@ -3448,7 +3448,7 @@
   "board_import_warning_titleCut": "The title was cut to {limit} characters",
   "board_import_warning_valueCut": "The value of “{name}” was cut so that the card's values fit",
   "board_import_warning_valueDropped": "The value of “{name}” was left out so that the card's values fit",
-  "board_import_warning_valueMismatch": "The value doesn’t fit this property type ({type}), and was left out",
+  "board_import_warning_valueMismatch": "The value doesn’t fit a {type} property, and was left out",
   "board_import_warning_optionLimit": "The property has as many options as an import adds, and the value was left out",
   "board_import_warning_choicesDropped_one": "1 choice past the first {limit} was left out",
   "board_import_warning_choicesDropped": "{count} choices past the first {limit} were left out",

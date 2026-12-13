@@ -339,7 +339,7 @@ test.describe('boards in the sidebar', () => {
     // Opening Share shows the initial member was persisted atomically with the chosen role.
     await hideSidebar(page);
     await pressInBar(page, 'share');
-    const shareDialog = page.getByRole('dialog');
+    const shareDialog = page.getByTestId('share-dialog');
     await expect(shareDialog).toBeVisible();
     const membersList = shareDialog.getByTestId('share-members');
     await expect(membersList.locator('li')).toHaveCount(2);

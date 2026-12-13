@@ -33,7 +33,10 @@ interface TripsApi {
   putSettings(workspaceId: string, tripId: string, update: object): Promise<unknown>;
   add(workspaceId: string, tripId: string, list: string, draft: object): Promise<{ id: string }>;
   patchNote(workspaceId: string, tripId: string, noteId: string, patch: object): Promise<unknown>;
-  snapshot(workspaceId: string, tripId: string): Promise<{ notes: Note[] }>;
+  snapshot(
+    workspaceId: string,
+    tripId: string,
+  ): Promise<{ notes: Note[]; permissions?: Record<string, boolean> }>;
 }
 interface Dev {
   backend: {
@@ -135,13 +138,24 @@ export async function openSeededTrip(
     };
   }, workspaceId);
   if (readOnly) {
-    await page.evaluate((tripId) => {
+    await page.evaluate(async (tripId) => {
       const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
       const asked = backend.myPermissions.bind(backend);
       backend.myPermissions = async (id: string) => {
         if (id !== tripId) return asked(id);
         (window as unknown as { readOnlyAsked?: boolean }).readOnlyAsked = true;
         return { ...(await asked(id)), canEdit: false, canShare: false };
+      };
+      const trips = await backend.trips();
+      const readSnap = trips.snapshot.bind(trips);
+      trips.snapshot = async (ws: string, id: string) => {
+        const snap = await readSnap(ws, id);
+        if (id !== tripId) return snap;
+        (window as unknown as { readOnlyAsked?: boolean }).readOnlyAsked = true;
+        return {
+          ...snap,
+          permissions: { ...snap.permissions, canEdit: false, canShare: false },
+        };
       };
     }, seeded.tripId);
   }

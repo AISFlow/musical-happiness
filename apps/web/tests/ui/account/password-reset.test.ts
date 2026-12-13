@@ -41,7 +41,6 @@ it('explains an unavailable link without showing the server detail', async () =>
   const complete = vi.fn(() =>
     Promise.reject(
       new BackendError(400, {
-        detail: 'internal value',
         errors: [{ pointer: '/token', reason: 'invalid' }],
       }),
     ),

@@ -14,7 +14,7 @@
  * (app/last-workspace.ts `VIEW_KEYS`). A reader without an account (a public
  * link) keeps nothing: their way of looking lasts for the visit.
  */
-import { forgetStored, readStored, writeStored } from '$lib/device-storage.ts';
+import { readStored, writeStored } from '$lib/device-storage.ts';
 
 const LOOKS = 'fvoci:view:';
 /** Who this device is signed in as, for the ways of looking it keeps. */
@@ -22,23 +22,6 @@ export const VIEW_READER = `${LOOKS}reader`;
 
 /** The account this page last noted: noted once, not again as it is read again. */
 let noted: string | undefined;
-
-const SWEEP_SLOT = Symbol.for('fvoci:view:storage-sweep');
-
-function onViewStorage(event: StorageEvent): void {
-  if (event.key === null || (event.key === VIEW_READER && event.newValue === null)) {
-    if (event.key === VIEW_READER && event.oldValue) noted = event.oldValue;
-    forgetStored((key) => key.startsWith(LOOKS));
-  }
-}
-
-if (typeof window !== 'undefined') {
-  const host = window as unknown as Record<symbol, ((event: StorageEvent) => void) | undefined>;
-  const previous = host[SWEEP_SLOT];
-  if (previous) window.removeEventListener('storage', previous);
-  host[SWEEP_SLOT] = onViewStorage;
-  window.addEventListener('storage', onViewStorage);
-}
 
 /**
  * Notes `me`, the account the server says this page is signed in as, as

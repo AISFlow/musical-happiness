@@ -178,7 +178,6 @@
     if (billingMode === 'per_seat') {
       applyServerQuote(nextTier, 'per_seat', licensedSeatsText);
     } else {
-      quoteSeq += 1;
       snappedNotice = '';
     }
   }
@@ -189,7 +188,9 @@
       const preferred =
         plan.tiers.find((row) => row.tier === 'team' && row.allowsAlphaEarlyAdopter)?.tier ??
         plan.tiers.find((row) => row.allowsAlphaEarlyAdopter)?.tier;
-      if (preferred) onTierChange(preferred);
+      if (preferred) tier = preferred;
+      snappedNotice = '';
+      quoteProblem = '';
     }
   }
 

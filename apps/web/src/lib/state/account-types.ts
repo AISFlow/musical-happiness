@@ -135,8 +135,6 @@ export interface SignInOrganization {
 export interface SignInChoices {
   organizations: SignInOrganization[];
   unread: number;
-  /** Identifiers of organizations whose sign-in options lookup failed on this attempt. */
-  unreadOrgIds?: readonly string[];
 }
 
 /** An organization the deletion of the account is about, as the reader is told it. */

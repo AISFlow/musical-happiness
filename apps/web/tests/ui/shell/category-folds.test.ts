@@ -7,20 +7,12 @@
  * sign-out/erasure clears all keys without stale-tab writeback, and storage failures
  * stay in visit memory.
  */
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CategoryFolds, categoryFoldKey } from '$lib/features/shell/category-folds.svelte.ts';
-import SidebarList from '$lib/features/shell/SidebarList.svelte';
 import type * as ViewLooks from '$lib/state/view-looks.ts';
-import { MemoryBackend } from '$lib/state/memory/backend.ts';
-import { seedWorld } from '$lib/state/memory/seed.ts';
-import { markUnconfirmedCategories } from '$lib/state/workspace-caches.ts';
-import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { forgetUnscoped, forgetUser } from '../../../src/app/last-workspace.ts';
-
-afterEach(cleanup);
 
 async function freshViewLooks(): Promise<typeof ViewLooks> {
   vi.resetModules();
@@ -159,80 +151,5 @@ describe('per-device sidebar category folds', () => {
     } finally {
       spy.mockRestore();
     }
-  });
-
-  it('prunes folds in SidebarList only from confirmed server categories and never from cached snapshots or pending deletes', async () => {
-    const { signedInHere } = await freshViewLooks();
-    const { world, readerId } = seedWorld([]);
-    const backend = new MemoryBackend(world, readerId);
-    const workspace = new Workspace({ backend, locale: () => 'en' });
-    await workspace.load(world.workspace.id);
-    const wsId = workspace.info?.id;
-    if (!wsId) throw new Error('expected workspace info');
-    signedInHere({ id: readerId });
-
-    // Create a custom category `c2` and fold it.
-    await workspace.createCategory('Extra');
-    const extra = workspace.categories.find((c) => c.name === 'Extra');
-    if (!extra) throw new Error('expected Extra category');
-    const extraKey = categoryFoldKey(readerId, wsId, extra.id);
-    const orphanKey = categoryFoldKey(readerId, wsId, 'cat-deleted-elsewhere');
-    const folds = new CategoryFolds();
-    folds.setCollapsed(readerId, wsId, extra.id, true);
-    folds.setCollapsed(readerId, wsId, 'cat-deleted-elsewhere', true);
-    expect(localStorage.getItem(extraKey)).toBe('1');
-    expect(localStorage.getItem(orphanKey)).toBe('1');
-
-    // Simulate entering a stale cached workspace where the snapshot is unconfirmed:
-    // even if `orphanKey` or `extra` is missing from the stale snapshot, SidebarList must NOT prune yet.
-    const confirmedCategories = workspace.categories;
-    workspace.categories = markUnconfirmedCategories(
-      confirmedCategories.filter((c) => c.id !== extra.id),
-    );
-    render(SidebarList, {
-      props: {
-        workspace,
-        containerId: undefined,
-        containerHref: () => '/',
-        canDeleteOpenContainer: false,
-        onOpenContainer: vi.fn(),
-        onNewCategory: vi.fn(),
-        onRenameCategory: vi.fn(),
-        onDeleteCategory: vi.fn(),
-        onDeleteContainer: vi.fn(),
-        onTemplateFromBoard: vi.fn(),
-        onDuplicateContainer: vi.fn(),
-      },
-    });
-    await Promise.resolve();
-    expect(localStorage.getItem(extraKey)).toBe('1');
-    expect(localStorage.getItem(orphanKey)).toBe('1');
-
-    // Once server confirms categories, truly deleted `orphanKey` is pruned while live `extraKey` stays.
-    workspace.categories = confirmedCategories;
-    await waitFor(() => {
-      expect(localStorage.getItem(orphanKey)).toBeNull();
-    });
-    expect(localStorage.getItem(extraKey)).toBe('1');
-
-    // Trigger an optimistic delete that fails on the server: fold key MUST survive the in-flight optimistic removal and rollback.
-    let rejectDelete!: (err: Error) => void;
-    vi.spyOn(backend, 'deleteCategory').mockImplementationOnce(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          rejectDelete = reject;
-        }),
-    );
-    const deleting = workspace.deleteCategory(extra.id);
-    await Promise.resolve();
-    expect(workspace.categories.some((c) => c.id === extra.id)).toBe(false);
-    expect(localStorage.getItem(extraKey)).toBe('1');
-
-    rejectDelete(new Error('refused'));
-    await deleting;
-    await waitFor(() => {
-      expect(workspace.categories.some((c) => c.id === extra.id)).toBe(true);
-    });
-    expect(localStorage.getItem(extraKey)).toBe('1');
   });
 });

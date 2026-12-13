@@ -9,6 +9,7 @@ import {
   isBackendError,
   isCardBlock,
   isViewBlock,
+  READ_ONLY_PERMISSIONS,
   type CardPatch,
   type CardSummary,
   type Change,
@@ -76,6 +77,7 @@ export function applyBoardChange(internals: BoardSyncInternals, change: Change):
         !change.members.some((member) => member.userId === store.workspace.me?.id)
       ) {
         store.workspace.evictContainer(store.boardId);
+        if (store.board?.visibility !== 'open') store.permissions = { ...READ_ONLY_PERMISSIONS };
       }
       void store.workspace.learnUsers(change.members.map(memberId), { members: true });
       void internals.refreshPermissions();

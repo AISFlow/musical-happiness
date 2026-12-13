@@ -386,6 +386,9 @@ export abstract class TreeContainer<
         if (removedMe && (options.evictOpenOnRemoval || this.container?.visibility !== 'open')) {
           this.workspace.evictContainer(this.containerId);
         }
+        if (removedMe && this.container?.visibility !== 'open') {
+          this.permissions = { ...READ_ONLY_PERMISSIONS };
+        }
         options.onMembersChanged?.(previous, next);
         void this.workspace.learnUsers(next.map(memberId), { members: true });
         void this.refreshPermissions();

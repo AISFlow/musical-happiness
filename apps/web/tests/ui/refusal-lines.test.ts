@@ -29,7 +29,7 @@ const broken = () => new BackendError(500, { title: 'Internal Server Error', det
 /** The server's refusal of a front matter, at this JSON Pointer, for this reason. */
 const refusedAt = (pointer: string, reason = 'invalid') =>
   new BackendError(400, {
-    detail: BROKEN,
+    detail: 'a name front matter does not keep for itself',
     errors: [{ pointer, reason }],
   });
 

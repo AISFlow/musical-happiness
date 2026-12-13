@@ -160,9 +160,9 @@ describe('a changed comment', () => {
     );
     expect(changed.editedAt).toBe(changed.updatedAt);
     expect(changed.modifiedBy).toBe(other.userId);
-    expect((await backend.comments(boardId, cardId)).find((one) => one.id === posted.id)).toEqual(
-      changed,
-    );
+    expect(
+      (await backend.comments(boardId, cardId)).find((one) => one.id === posted.id),
+    ).toMatchObject({ ...changed, canEdit: true, canDelete: true });
   });
 
   it('keeps what it said before, posted text first, the newest up to the limit', async () => {

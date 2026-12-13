@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { csvFileName } from '$lib/features/view-header/view-csv.ts';
 import type { FilterGroup } from '$lib/logic/wire.ts';
-import { BackendError } from '$lib/state/backend.ts';
+import { BackendError, READ_ONLY_PERMISSIONS } from '$lib/state/backend.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -345,8 +345,9 @@ describe('a reader who may only look', () => {
     const { board, workspace } = await mount('List');
     const me = workspace.me?.id;
     board.members = board.members.map((member) =>
-      member.userId === me ? { ...member, role: 'commenter' } : member,
+      member.userId === me ? { ...member, role: 'commenter', effectiveRole: 'commenter' } : member,
     );
+    board.permissions = { ...READ_ONLY_PERMISSIONS, canComment: true };
     expect(board.role).toBe('commenter');
     await openMenu(toolButton('views'));
     expect(lineTexts()).toEqual(['Board', 'List']);

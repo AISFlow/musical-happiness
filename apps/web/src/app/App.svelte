@@ -36,7 +36,6 @@
   } from '$lib/state/backend.ts';
   import { providePeople } from '$lib/state/people.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
-  import { signedInHere } from '$lib/state/view-looks.ts';
   import { Workspace } from '$lib/state/workspace.svelte.ts';
   import type { Organizations } from '$lib/state/organization.ts';
   import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
@@ -176,14 +175,10 @@
     }
   });
 
-  // Signed in, lock the active view-look reader immediately at session acceptance (before lazy
-  // `WorkspaceShellHost` mounts) and clear studio drafts left by any prior account.
+  // Signed in, the studio's drafts of anyone else (left by a session that ended here) go.
   $effect(() => {
-    const me = workspace?.status === 'ready' ? workspace.me : undefined;
-    if (me) {
-      signedInHere(me);
-      forgetStudioDrafts(me.id);
-    }
+    const me = workspace?.me?.id;
+    if (me) forgetStudioDrafts(me);
   });
 
   // Leaving a board screen for any non-board route parks the open board immediately (§1.4.1).
