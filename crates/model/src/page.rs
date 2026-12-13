@@ -636,33 +636,19 @@ mod tests {
         block.fields.insert(PAGE_ORDER_FIELD.to_owned(), json!("V"));
         let node = PageNode::from(block.clone());
         let page = Page::from(block);
-        assert_eq!(
-            (
-                page.wiki_id.as_str(),
-                page.parent_id.as_str(),
-                page.icon.as_str(),
-                page.order.as_str()
-            ),
-            ("w", "above", "👋", "V")
-        );
-        assert_eq!(
-            (
-                node.id,
-                node.parent_id,
-                node.title,
-                node.icon,
-                node.order,
-                node.updated_at
-            ),
-            (
-                page.id,
-                page.parent_id,
-                page.title,
-                page.icon,
-                page.order,
-                2
-            )
-        );
+        let fields = [
+            page.wiki_id.as_str(),
+            page.parent_id.as_str(),
+            page.icon.as_str(),
+            page.order.as_str(),
+        ];
+        assert_eq!(fields, ["w", "above", "👋", "V"]);
+        assert_eq!(node.id, page.id);
+        assert_eq!(node.parent_id, page.parent_id);
+        assert_eq!(node.title, page.title);
+        assert_eq!(node.icon, page.icon);
+        assert_eq!(node.order, page.order);
+        assert_eq!(node.updated_at, 2);
 
         let patch = PagePatch {
             title: Some("Start".to_owned()),
@@ -679,20 +665,27 @@ mod tests {
         assert!(of_block.parent_id.is_none());
 
         let long = "t".repeat(BLOCK_TITLE_MAX_CHARS + 1);
-        assert!(TITLE_TOO_LONG.contains(&BLOCK_TITLE_MAX_CHARS.to_string()));
-        let patch_err = PagePatch {
+        assert!(
+            TITLE_TOO_LONG.contains(&BLOCK_TITLE_MAX_CHARS.to_string()),
+            "the refusal says the limit there is"
+        );
+        let refused = PagePatch {
             title: Some(long.clone()),
             icon: Some("ab".to_owned()),
             body: BodyChange::Clear,
             ..PagePatch::default()
-        };
-        assert_eq!(patch_err.check_request().expect_err("refused").len(), 3);
-        let new_err = NewPage {
+        }
+        .check_request()
+        .expect_err("refused");
+        assert_eq!(refused.len(), 3, "{refused}");
+        let refused = NewPage {
             title: long,
             icon: "ab".to_owned(),
             ..NewPage::default()
-        };
-        assert_eq!(new_err.check_request().expect_err("refused").len(), 2);
+        }
+        .check_request()
+        .expect_err("refused");
+        assert_eq!(refused.len(), 2, "{refused}");
         let moved: Result<PagePatch, _> = serde_json::from_value(json!({"parentId": "p"}));
         assert!(moved.is_err(), "a patch has no place to move the page to");
     }

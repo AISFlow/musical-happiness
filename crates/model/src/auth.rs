@@ -166,9 +166,10 @@ pub struct RegisterRequest {
     #[schema(max_length = 64)]
     pub display_name: String,
     /// The name of the organization the account starts, and of that organization's
-    /// first workspace, read as [`organization_name`] reads it (at most 64 UTF-16 code
-    /// units). Left out or blank for none: the account starts with its own space alone,
-    /// and may start an organization later (`createOrganization`).
+    /// first workspace (at most 64 UTF-16 code units). Left out or blank for none: the
+    /// account starts with its own space alone, and may start an organization later
+    /// (`createOrganization`).
+    // Validated by `organization_name`.
     #[serde(rename = "organizationName")]
     #[schema(max_length = 64)]
     pub organization_name: String,

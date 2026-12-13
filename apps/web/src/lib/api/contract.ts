@@ -24363,9 +24363,9 @@ export interface components {
             language?: string;
             /**
              * @description The name of the organization the account starts, and of that organization's
-             *     first workspace, read as `organization_name` reads it (at most 64 UTF-16 code
-             *     units). Left out or blank for none: the account starts with its own space alone,
-             *     and may start an organization later (`createOrganization`).
+             *     first workspace (at most 64 UTF-16 code units). Left out or blank for none: the
+             *     account starts with its own space alone, and may start an organization later
+             *     (`createOrganization`).
              */
             organizationName?: string;
             /**
@@ -24399,11 +24399,8 @@ export interface components {
          */
         RelationKind: "fs" | "ss" | "ff" | "sf";
         /**
-         * @description One entry in a card relation property value.
-         *
-         *     Requests may omit `kind` (defaults to `RelationKind::Fs`) or `lagDays` (defaults
-         *     to `0`). Stored values are always normalized with all three fields present. Construct
-         *     validated instances from JSON via `parse_relation_link`.
+         * @description One entry in a card relation property value. Requests may omit `kind` (defaults to
+         *     `fs`) or `lagDays` (defaults to `0`); stored values always carry all three fields.
          */
         RelationLink: {
             /** @description Identifier of the related card on the same board. */

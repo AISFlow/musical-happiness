@@ -622,32 +622,34 @@ mod tests {
         block.fields.insert(PAGE_ORDER_FIELD.to_owned(), json!("V"));
         let node = UnitNode::from(block.clone());
         let unit = Unit::from(block);
-        assert_eq!(
-            (
-                unit.course_id.as_str(),
-                unit.parent_id.as_str(),
-                unit.kind,
-                unit.order.as_str()
-            ),
-            ("c", "ch", UnitKind::Unit, "V")
+        let fields = (
+            unit.course_id.as_str(),
+            unit.parent_id.as_str(),
+            unit.kind,
+            unit.order.as_str(),
         );
+        assert_eq!(fields, ("c", "ch", UnitKind::Unit, "V"));
         assert_eq!(
             (node.id, node.kind, node.order),
             (unit.id, unit.kind, unit.order)
         );
 
         let long = "t".repeat(BLOCK_TITLE_MAX_CHARS + 1);
-        let patch = UnitPatch {
+        let refused = UnitPatch {
             title: Some(long.clone()),
             body: BodyChange::Clear,
             ..UnitPatch::default()
-        };
-        assert_eq!(patch.check_request().expect_err("refused").len(), 2);
-        let new = NewUnit {
+        }
+        .check_request()
+        .expect_err("refused");
+        assert_eq!(refused.len(), 2, "{refused}");
+        let refused = NewUnit {
             title: long,
             ..NewUnit::default()
-        };
-        assert_eq!(new.check_request().expect_err("refused").len(), 1);
+        }
+        .check_request()
+        .expect_err("refused");
+        assert_eq!(refused.len(), 1, "{refused}");
 
         let node = |id: &str, order: &str| UnitNode {
             id: id.to_owned(),

@@ -23290,7 +23290,7 @@
             "type": "string"
           },
           "organizationName": {
-            "description": "The name of the organization the account starts, and of that organization's\nfirst workspace, read as `organization_name` reads it (at most 64 UTF-16 code\nunits). Left out or blank for none: the account starts with its own space alone,\nand may start an organization later (`createOrganization`).",
+            "description": "The name of the organization the account starts, and of that organization's\nfirst workspace (at most 64 UTF-16 code units). Left out or blank for none: the\naccount starts with its own space alone, and may start an organization later\n(`createOrganization`).",
             "maxLength": 64,
             "type": "string"
           },
@@ -23350,7 +23350,7 @@
         "type": "string"
       },
       "RelationLink": {
-        "description": "One entry in a card relation property value.\n\nRequests may omit `kind` (defaults to `RelationKind::Fs`) or `lagDays` (defaults\nto `0`). Stored values are always normalized with all three fields present. Construct\nvalidated instances from JSON via `parse_relation_link`.",
+        "description": "One entry in a card relation property value. Requests may omit `kind` (defaults to\n`fs`) or `lagDays` (defaults to `0`); stored values always carry all three fields.",
         "properties": {
           "card": {
             "description": "Identifier of the related card on the same board.",

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-pub(crate) use fvoci_model::archive::ARCHIVE_MAX_ENTRIES as MAX_ENTRIES;
+pub(crate) use fvoci_model::ARCHIVE_MAX_ENTRIES as MAX_ENTRIES;
 use fvoci_model::{
     CardPropertyDefinition, ContainerKind, ContainerMember, ContainersAndBlocks, PageLimits,
     WorkspaceRole,

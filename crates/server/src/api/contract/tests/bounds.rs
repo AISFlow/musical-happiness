@@ -159,11 +159,13 @@ impl Pins {
 #[test]
 fn client_limits_x_values_match_rust_constants() {
     use fvoci_model::{
-        AUTOMATIONS_PER_BOARD, CARD_ORDER_MAX_CHARS, ClientLimits, FALLBACK_HANDLE,
-        FORM_ANSWER_MAX_CHARS, FORMS_PER_BOARD, GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES,
-        HANDLE_BASE_MAX_LENGTH, MAX_CARD_DEPTH, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
-        PROPERTY_NAME_MAX_CHARS, ai, allowlist, archive, auth, board_template as bt, catalog,
-        container, product_stats as ps,
+        ARCHIVE_MAX_ENTRIES, AUTOMATIONS_PER_BOARD, CARD_ORDER_MAX_CHARS, CATEGORY_NAME_MAX_CHARS,
+        CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, ClientLimits,
+        EMAIL_LOCAL_PART_MIN_CHARS, FALLBACK_HANDLE, FORM_ANSWER_MAX_CHARS, FORMS_PER_BOARD,
+        GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES, HANDLE_BASE_MAX_LENGTH, LATEX_MAX_CHARS,
+        MAX_CARD_DEPTH, MAX_CONSECUTIVE_IDENTICAL_CHARS, MAXIMUM_EMAIL_BYTES,
+        MAXIMUM_PASSWORD_BYTES, PROPERTY_NAME_MAX_CHARS, TWO_CLASS_MINIMUM_PASSWORD_LENGTH, ai,
+        board_template as bt, catalog, product_stats as ps,
     };
 
     let doc = parsed_document();
@@ -179,17 +181,17 @@ fn client_limits_x_values_match_rust_constants() {
         ),
         (
             "passwordTwoClassMinLength",
-            json!(auth::TWO_CLASS_MINIMUM_PASSWORD_LENGTH),
+            json!(TWO_CLASS_MINIMUM_PASSWORD_LENGTH),
         ),
         ("passwordMaxBytes", json!(MAXIMUM_PASSWORD_BYTES)),
         ("emailMaxBytes", json!(MAXIMUM_EMAIL_BYTES)),
         (
             "passwordEmailLocalPartMinChars",
-            json!(auth::EMAIL_LOCAL_PART_MIN_CHARS),
+            json!(EMAIL_LOCAL_PART_MIN_CHARS),
         ),
         (
             "passwordMaxConsecutiveIdenticalChars",
-            json!(auth::MAX_CONSECUTIVE_IDENTICAL_CHARS),
+            json!(MAX_CONSECUTIVE_IDENTICAL_CHARS),
         ),
         ("handleBaseMaxLength", json!(HANDLE_BASE_MAX_LENGTH)),
         ("fallbackHandle", json!(FALLBACK_HANDLE)),
@@ -203,7 +205,7 @@ fn client_limits_x_values_match_rust_constants() {
         ("cardOrderMaxChars", json!(CARD_ORDER_MAX_CHARS)),
         ("graphDefaultLimit", json!(GRAPH_DEFAULT_LIMIT)),
         ("graphLocalMaxNodes", json!(GRAPH_LOCAL_MAX_NODES)),
-        ("latexMaxChars", json!(allowlist::LATEX_MAX_CHARS)),
+        ("latexMaxChars", json!(LATEX_MAX_CHARS)),
         (
             "productStatsSuppressionThreshold",
             json!(ps::PRODUCT_STATS_SUPPRESSION_THRESHOLD),
@@ -213,20 +215,14 @@ fn client_limits_x_values_match_rust_constants() {
             "cardTemplateBodyMarkdownMaxBytes",
             json!(bt::CARD_TEMPLATE_BODY_MARKDOWN_MAX_BYTES),
         ),
-        (
-            "containerTitleMaxChars",
-            json!(container::CONTAINER_TITLE_MAX_CHARS),
-        ),
+        ("containerTitleMaxChars", json!(CONTAINER_TITLE_MAX_CHARS)),
         (
             "containerDescriptionMaxChars",
-            json!(container::CONTAINER_DESCRIPTION_MAX_CHARS),
+            json!(CONTAINER_DESCRIPTION_MAX_CHARS),
         ),
-        (
-            "categoryNameMaxChars",
-            json!(container::CATEGORY_NAME_MAX_CHARS),
-        ),
+        ("categoryNameMaxChars", json!(CATEGORY_NAME_MAX_CHARS)),
         ("propertyNameMaxChars", json!(PROPERTY_NAME_MAX_CHARS)),
-        ("maxImportEntries", json!(archive::ARCHIVE_MAX_ENTRIES)),
+        ("maxImportEntries", json!(ARCHIVE_MAX_ENTRIES)),
     ];
     assert_eq!(x.as_object().expect("x-values").len(), checks.len());
     for (k, want) in checks {

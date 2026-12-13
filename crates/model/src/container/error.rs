@@ -23,8 +23,8 @@ pub enum ContainerError {
         /// The member, as the API names it.
         member: &'static str,
     },
-    /// A text member of the board exceeds its character limit.
-    #[error("the {member} of the board is at most {limit} characters")]
+    /// A text member of the container exceeds its character limit.
+    #[error("the {member} is at most {limit} characters")]
     TooLong {
         /// The member, as the API names it.
         member: &'static str,

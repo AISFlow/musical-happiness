@@ -5,11 +5,11 @@ mod account_deletion;
 pub mod accounting_data;
 pub mod action_button;
 pub mod ai;
-pub mod allowlist;
+mod allowlist;
 mod api_token;
 pub mod appearance;
-pub mod archive;
-pub mod auth;
+mod archive;
+mod auth;
 mod automation;
 mod block;
 mod block_ids;
@@ -35,7 +35,7 @@ mod collection_source;
 mod comment_version;
 mod compliance;
 pub mod computed;
-pub mod container;
+mod container;
 mod container_copy;
 mod container_teams;
 mod containers_and_blocks;
@@ -139,16 +139,18 @@ pub use allowlist::{
     NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,
 };
 pub use api_token::{
-    API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_NAME_MAX_CHARS,
-    API_TOKEN_PREFIX, API_TOKEN_SHOWN_CHARS, ApiToken, ApiTokenScope, ApiTokenWorkspace,
-    IssuedApiToken, MemberApiToken, NewApiToken, ParseApiTokenScopeError,
+    API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_MAX_WORKSPACES,
+    API_TOKEN_NAME_MAX_CHARS, API_TOKEN_PREFIX, API_TOKEN_SHOWN_CHARS, ApiToken, ApiTokenScope,
+    ApiTokenWorkspace, IssuedApiToken, MemberApiToken, NewApiToken, ParseApiTokenScopeError,
 };
 pub use auth::{
     AuthParamError, ChangePasswordRequest, CheckedAccount, ConfirmPasswordRequest,
-    DISPLAY_NAME_MAX_LENGTH, LoginRequest, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
+    DISPLAY_NAME_MAX_LENGTH, EMAIL_LOCAL_PART_MIN_CHARS, LoginRequest,
+    MAX_CONSECUTIVE_IDENTICAL_CHARS, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
     MINIMUM_PASSWORD_LENGTH, NewAccount, NewOrganization, ORGANIZATION_NAME_MAX_LENGTH,
-    RegisterRequest, Registration, SetPasswordRequest, USERNAME_MAX_LENGTH, check_new_password,
-    check_new_password_for, display_name, is_email_valid, organization_name,
+    RegisterRequest, Registration, SetPasswordRequest, TWO_CLASS_MINIMUM_PASSWORD_LENGTH,
+    USERNAME_MAX_LENGTH, check_new_password, check_new_password_for, display_name, is_email_valid,
+    organization_name,
 };
 pub use automation::{
     AUTOMATION_ACTIONS_MAX, AUTOMATION_ACTIONS_PER_CARD, AUTOMATION_CONDITIONS_MAX,
@@ -238,9 +240,10 @@ pub use compliance::{
     operator_reason, operator_search_query, policy_version,
 };
 pub use container::{
-    Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
-    ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
-    MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
+    CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, Container,
+    ContainerError, ContainerKind, ContainerKinds, ContainerMember, ContainerMemberPatch,
+    ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility, MemberRef,
+    MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
     ParseContainerVisibilityError, due_date_property_of,
 };
 pub use container_copy::{
@@ -288,9 +291,7 @@ pub use diary::{
     ENTRY_WEATHER_FIELD, MonthDay, Mood, MoodChange, NewDiaryEntry, ParseDiaryDateError,
     ParseMonthDayError, ParseMoodError, entry_body_updated_at, entry_date, entry_mood,
 };
-pub use edu::{
-    AcademicDomain, AcademicEmail, CompleteEduVerification, EduDomainRules, ParseDomainError,
-};
+pub use edu::{AcademicDomain, AcademicEmail, CompleteEduVerification, EduDomainRules};
 pub use entitlements::{
     BillingMode, BillingSelection, Capability, Ceilings, EntitlementGrant, EntitlementGrantRequest,
     EntitlementMode, EntitlementOverrides, Entitlements, EntitlementsView, GRANT_REASON_LONGEST,
@@ -362,9 +363,7 @@ pub use page::{
     DeletedPage, NewPage, OrderError, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, Page, PageDuplicate,
     PageMove, PageNode, PagePatch, is_order, order_between, sort_pages,
 };
-pub use page_tree::{
-    DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place, spread_orders,
-};
+pub use page_tree::{DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place};
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
 };
@@ -411,9 +410,7 @@ pub use spreadsheet_import::{
     parse_day, parse_number, plan_cards, split_choices,
 };
 pub use subscription::{Subscriber, Subscription, SubscriptionError};
-pub use table_grid::{
-    CellFit, Reach, RowFit, TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid, TableTooLarge,
-};
+pub use table_grid::{CellFit, Reach, RowFit, TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
 pub use team::{Team, TeamMember, TeamName, team_name, team_name_key};
 pub use text_cut::{MAX_ATTACHMENT_NAME_BYTES, attachment_name, ellipsized, first_chars};
 pub use time_entry::{
@@ -436,9 +433,7 @@ pub use trip::{
     TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields, is_web_url,
     note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
 };
-pub use trip_geo::{
-    decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm, parse_location_text,
-};
+pub use trip_geo::{decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm};
 pub use trip_places::{
     NotePlace, TRIP_MAX_PLACES_PER_NOTE, TRIP_NOTE_LINE_TYPES, TRIP_PLACE_LABEL_MAX_CHARS,
     TripDaySummary, TripLeg, TripNotePlace, TripPlan, extract_note_places,
@@ -467,9 +462,7 @@ pub use unit_review::{
 };
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
-pub use view_canvas::{
-    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CanvasPoint,
-};
+pub use view_canvas::{CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX};
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,
     GanttZoom, NewBoardView, ParseViewTypeError, SHARED_VIEW_MEMBERS, VIEW_ORDER_MAX_CHARS,
@@ -487,13 +480,18 @@ pub use webhook::{
     WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
-pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
-pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind::UnknownOrgKind};
-pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
-pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
-pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
-pub use {client_config::ClientConfig, client_config::ClientLimits, edu::RequestEduVerification};
-pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
-pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
-pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};
-pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
+pub use {allowlist::LATEX_MAX_CHARS, allowlist::node_rule, archive::ARCHIVE_MAX_ENTRIES};
+pub use {archive::ArchiveHeader, archive::ArchiveLine, block_ids::rewrite_block_ids};
+pub use {
+    body::BodySummary, body::TaskCount, card_event::card_changes, client_config::ClientConfig,
+};
+pub use {client_config::ClientLimits, comment_version::CommentVersion, deleted_item::DeletedItem};
+pub use {diary::is_empty_entry, digest::lower_hex, digest::sha256_hex, edu::ParseDomainError};
+pub use {edu::RequestEduVerification, filename::split_extension, geo::is_geo_api_key};
+pub use {handle::random_handle, hidden::is_invisible_or_control, id::is_id, id::new_id};
+pub use {linked::LinkedBlock, linked::LinkedKind, name::Named, name::required_name};
+pub use {notification::classify_due_reminder, org_admin::WorkspaceName, org_kind::OrgKind};
+pub use {org_kind::UnknownOrgKind, organization::WorkspaceRoleChange, page_tree::spread_orders};
+pub use {person_name::Title, person_name::UnknownCode, public_containers::PublicContainers};
+pub use {serde_util::JsonMap, table_grid::TableTooLarge, time_entry::TimeTargetKind};
+pub use {trip_geo::parse_location_text, view_canvas::CanvasPoint};

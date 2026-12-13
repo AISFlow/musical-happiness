@@ -1,10 +1,10 @@
 //! A check of a request's own shape tells of everything it refuses at once: every
 //! entry of `errors` with where it is, what is wrong and why.
 
-use fvoci_model::container::{
+use fvoci_model::{
     CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS,
+    CategoryType, Container, ContainerVisibility, PROPERTY_NAME_MAX_CHARS, new_id,
 };
-use fvoci_model::{ContainerVisibility, PROPERTY_NAME_MAX_CHARS};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -566,16 +566,155 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
         pairs(&[("/description", "too_long")])
     );
 
-    th.client
+    let bad_patch_prop = th
+        .client
         .patch(
             &patch_path,
             &json!({
                 "updatedCardProperties": [{ "id": "p2", "name": over_prop, "type": "text" }],
             }),
         )
-        .await
-        .check_bad_request();
+        .await;
+    bad_patch_prop.check_bad_request();
+    assert_eq!(
+        refused(&bad_patch_prop),
+        pairs(&[("/updatedCardProperties", "too_long")])
+    );
+    assert_eq!(
+        bad_patch_prop.value()["limit"],
+        json!(PROPERTY_NAME_MAX_CHARS)
+    );
 
     check_category_name_bounds(&th.client, &me.id).await;
+    check_system_category_patch_ignores_overlong_name(&th, &me.id).await;
+    check_duplicate_and_two_way_relation_at_title_limit(&th.client, board_id).await;
     th.teardown().await;
+}
+
+async fn check_system_category_patch_ignores_overlong_name(
+    th: &crate::common::TestServer,
+    user_id: &str,
+) {
+    let over_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS + 1);
+    let system = th
+        .app
+        .user_category_containers(user_id, TEST_WORKSPACE_ID)
+        .await
+        .expect("list categories")
+        .into_iter()
+        .map(|entry| entry.category)
+        .find(|category| category.category_type == CategoryType::System)
+        .expect("default system category");
+    let patched: Value = th
+        .client
+        .patch(
+            &format!("{TEST_WS}/categories/{}", system.id),
+            &json!({ "collapsed": true, "name": over_cat }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(patched["collapsed"], json!(true), "{patched}");
+    assert_eq!(patched["name"], json!(system.name), "{patched}");
+}
+
+async fn check_duplicate_and_two_way_relation_at_title_limit(client: &Client, max_board_id: &str) {
+    let duplicated: Value = client
+        .post(
+            &format!("{TEST_WS}/containers/{max_board_id}/duplicate"),
+            &json!({}),
+        )
+        .await
+        .created_json();
+    let copy_title = duplicated["containers"][0]["title"]
+        .as_str()
+        .expect("duplicated board title");
+    assert!(
+        copy_title.chars().count() <= CONTAINER_TITLE_MAX_CHARS,
+        "{copy_title}"
+    );
+    assert!(copy_title.ends_with(" copy"), "{copy_title}");
+
+    let long_source_title = "보".repeat(230);
+    let source: Value = client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({ "visibility": "open", "title": long_source_title }),
+        )
+        .await
+        .created_json();
+    let source_id = source["id"].as_str().expect("source id");
+    let target: Value = client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({ "visibility": "open", "title": "Target" }),
+        )
+        .await
+        .created_json();
+    let target_id = target["id"].as_str().expect("target id");
+
+    let prop_ab = new_id();
+    let prop_ba = new_id();
+    client
+        .patch(
+            &format!("{TEST_WS}/containers/{source_id}"),
+            &json!({
+                "updatedCardProperties": [{
+                    "id": prop_ab,
+                    "name": "Links",
+                    "type": "relation",
+                    "pairedBoardId": target_id,
+                    "pairedPropertyId": prop_ba,
+                }],
+            }),
+        )
+        .await
+        .check_ok();
+    let reloaded_target: Container = client
+        .get(&format!("{TEST_WS}/containers/{target_id}"))
+        .await
+        .ok_json();
+    let reciprocal = reloaded_target
+        .card_properties
+        .iter()
+        .find(|prop| prop.id == prop_ba)
+        .expect("reciprocal property");
+    assert_eq!(
+        reciprocal.name.chars().count(),
+        PROPERTY_NAME_MAX_CHARS,
+        "default reciprocal name clamped to PROPERTY_NAME_MAX_CHARS: {}",
+        reciprocal.name
+    );
+    assert_eq!(
+        reciprocal.name,
+        "보".repeat(PROPERTY_NAME_MAX_CHARS),
+        "default reciprocal name keeps the leading 200 chars of the source board title"
+    );
+
+    let over_paired = "속".repeat(PROPERTY_NAME_MAX_CHARS + 1);
+    let bad_paired = client
+        .patch(
+            &format!("{TEST_WS}/containers/{source_id}"),
+            &json!({
+                "updatedCardProperties": [{
+                    "id": prop_ab,
+                    "name": "Links",
+                    "type": "relation",
+                    "pairedBoardId": target_id,
+                    "pairedPropertyId": prop_ba,
+                }],
+                "pairedPropertyNames": { &prop_ab: over_paired },
+            }),
+        )
+        .await;
+    bad_paired.check_bad_request();
+    assert_eq!(
+        refused(&bad_paired),
+        pairs(&[("/updatedCardProperties", "too_long")]),
+        "explicit overlong pairedPropertyNames names /updatedCardProperties with too_long"
+    );
+    assert_eq!(
+        bad_paired.value()["limit"],
+        json!(PROPERTY_NAME_MAX_CHARS),
+        "explicit overlong pairedPropertyNames reports property name limit"
+    );
 }

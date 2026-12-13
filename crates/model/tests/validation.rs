@@ -1,14 +1,13 @@
 //! Validation rules for blocks, boards, card properties, and authentication requests.
 
-use fvoci_model::container::{
-    CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS,
-};
 use fvoci_model::{
     BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body,
-    CARD_FIELDS_MAX_CHARS, CardPropertyDefinition, CardPropertyError, Category,
-    ChangePasswordRequest, Container, ContainerError, ContainerPatch, ContainerSearchField,
-    NewAccount, PROPERTY_NAME_MAX_CHARS, PropertyType, RefusalReason, RegisterRequest,
-    is_email_valid, is_invisible_or_control, validate_card_property_shapes,
+    CARD_FIELDS_MAX_CHARS, CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS,
+    CONTAINER_TITLE_MAX_CHARS, CardPropertyDefinition, CardPropertyError, Category,
+    ChangePasswordRequest, Container, ContainerCopy, ContainerError, ContainerPatch,
+    ContainerSearchField, CopyTitle, DuplicateAs, NewAccount, PROPERTY_NAME_MAX_CHARS,
+    PropertyType, RefusalReason, RegisterRequest, is_email_valid, is_invisible_or_control,
+    validate_card_property_shapes,
 };
 use serde_json::json;
 
@@ -920,4 +919,37 @@ fn category_and_property_name_bounds_reject_over_limit_chars() {
             limit: PROPERTY_NAME_MAX_CHARS,
         })
     );
+}
+
+#[test]
+fn make_copy_clamps_max_length_titles_and_preserves_copy_affix() {
+    type CopyOf = fn(&str) -> String;
+    let cases: [(&str, CopyOf, &str); 2] = [
+        ("a", |title| format!("{title} copy"), " copy"),
+        ("가", |title| format!("{title} 사본"), " 사본"),
+    ];
+    for (unit, copy_of, suffix) in cases {
+        let mut board = Container {
+            workspace_id: "ws1".to_owned(),
+            title: unit.repeat(CONTAINER_TITLE_MAX_CHARS),
+            ..Container::default()
+        };
+        assert_eq!(board.check_storable(), Ok(()));
+        board.make_copy(&ContainerCopy {
+            by: "u1",
+            made_as: DuplicateAs::Copy,
+            without_properties: &[],
+            title: CopyTitle::Ruled {
+                copy_of,
+                new_template: "Template",
+            },
+        });
+        assert_eq!(board.check_storable(), Ok(()), "suffix={suffix:?}");
+        assert_eq!(
+            board.title.chars().count(),
+            CONTAINER_TITLE_MAX_CHARS,
+            "suffix={suffix:?}"
+        );
+        assert!(board.title.ends_with(suffix), "{}", board.title);
+    }
 }

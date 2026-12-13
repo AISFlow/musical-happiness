@@ -11,6 +11,12 @@ use fvoci_store::StoreError;
 
 use super::{AppError, MAX_ENTRIES, Place, Reason, Refused, Subject};
 
+impl From<ContainerError> for AppError {
+    fn from(refused: ContainerError) -> Self {
+        Self::from_container_error(refused)
+    }
+}
+
 impl AppError {
     /// Maps a [`ContainerError`] refused by the store into an HTTP error.
     pub(super) fn from_container_error(refused: ContainerError) -> Self {
@@ -271,6 +277,21 @@ impl AppError {
     /// A board's card properties the model refuses (400), with the reason of a refused
     /// formula, rollup or circle of computed properties.
     pub(super) fn refused_card_properties(refused: ContainerError) -> Self {
+        if let ContainerError::InvalidCardProperty(CardPropertyError::NameTooLong {
+            limit, ..
+        }) = &refused
+        {
+            let limit = u64::try_from(*limit).unwrap_or(u64::MAX);
+            let mut refused_list = Refusals::new();
+            refused_list.refuse(
+                "cardProperties",
+                RefusalReason::TooLong,
+                refused.to_string(),
+            );
+            let mut error = Self::from(refused_list).with_limit(limit);
+            error.subject = Some(Subject::Board);
+            return error;
+        }
         if let ContainerError::InvalidCardProperty(CardPropertyError::TooManyComputedProperties {
             limit,
         }) = &refused

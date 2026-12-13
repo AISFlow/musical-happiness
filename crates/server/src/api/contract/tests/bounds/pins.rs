@@ -99,18 +99,16 @@ fn pin_boards_and_containers(p: &mut Pins) {
     use fvoci_model::card_key::{
         CARD_ID_PREFIX_MAX_LEN as PFX_MAX, CARD_ID_PREFIX_MIN_LEN as PFX_MIN,
     };
-    use fvoci_model::container::{
-        CATEGORY_NAME_MAX_CHARS as CAT_NAME, CONTAINER_DESCRIPTION_MAX_CHARS as C_DESC,
-        CONTAINER_TITLE_MAX_CHARS as C_TITLE,
-    };
     use fvoci_model::{
         ASSIGNMENT_OPTIONS_MAX as ASSIGN_OPT, BLOCK_TITLE_MAX_CHARS as BLK_TITLE,
         CANVAS_COORDINATE_MAX as C_COORD, CANVAS_POSITIONS_MAX as C_POS,
-        CARD_ORDER_STORED_MAX_CHARS as ORD_MAX, FORM_FIELDS_MAX as F_FIELDS,
-        FORM_HELP_MAX_CHARS as F_HELP, FORM_LABEL_MAX_CHARS as F_LABEL,
-        FORM_NOTE_MAX_CHARS as F_NOTE, FORM_TEXT_MAX_CHARS as F_TEXT, MOST_PERIODS,
-        PROPERTY_NAME_MAX_CHARS as PROP_NAME, RELATION_LAG_MAX as LAG_MAX,
-        RELATION_LAG_MIN as LAG_MIN, RELATION_LIMIT, appearance::MAX_COVER_POSITION as COVER_MAX,
+        CARD_ORDER_STORED_MAX_CHARS as ORD_MAX, CATEGORY_NAME_MAX_CHARS as CAT_NAME,
+        CONTAINER_DESCRIPTION_MAX_CHARS as C_DESC, CONTAINER_TITLE_MAX_CHARS as C_TITLE,
+        FORM_FIELDS_MAX as F_FIELDS, FORM_HELP_MAX_CHARS as F_HELP,
+        FORM_LABEL_MAX_CHARS as F_LABEL, FORM_NOTE_MAX_CHARS as F_NOTE,
+        FORM_TEXT_MAX_CHARS as F_TEXT, MOST_PERIODS, PROPERTY_NAME_MAX_CHARS as PROP_NAME,
+        RELATION_LAG_MAX as LAG_MAX, RELATION_LAG_MIN as LAG_MIN, RELATION_LIMIT,
+        appearance::MAX_COVER_POSITION as COVER_MAX,
     };
 
     let titled = "Block Card CardPatch FormSubmission NewCard NewPage NewUnit PageDuplicate \
@@ -298,7 +296,7 @@ fn pin_fsrs_and_trips(p: &mut Pins) {
         FSRS_CARD_TEXT_MAX_CHARS as F_TXT, FSRS_MAX_TAGS as F_TAGS,
         FSRS_SECTION_ANCHOR_MAX_CHARS as F_SEC, FSRS_SOURCE_MAX_PAGE as F_PAGE,
         FSRS_SOURCE_QUOTE_MAX_CHARS as F_QUOTE, FSRS_SOURCE_TARGET_MAX_CHARS as F_TGT,
-        FSRS_TAG_MAX_CHARS as F_TAG,
+        FSRS_TAG_MAX_CHARS as F_TAG, MAX_CLOZE_INDEX, MIN_CLOZE_INDEX,
     };
     use fvoci_model::{
         GEO_MAX_LANGUAGE_CHARS as GEO_LANG, GEO_MAX_QUERY_CHARS as GEO_Q,
@@ -347,7 +345,7 @@ fn pin_fsrs_and_trips(p: &mut Pins) {
         "pattern",
         &json!("^[A-Za-z]{1,8}$"),
     );
-    p.range("FsrsCard", "clozeIndex", 1, 50);
+    p.range("FsrsCard", "clozeIndex", MIN_CLOZE_INDEX, MAX_CLOZE_INDEX);
     p.range("FsrsSourceAnchor", "pageNumber", 1, F_PAGE);
     p.range(ex, "amountMinor", 0, T_AMT);
     p.range("TripExpenseSplitInput", "shareMinor", 0, T_AMT);
@@ -411,9 +409,9 @@ fn pin_papers_and_ops(p: &mut Pins) {
         VISIBILITY_BATCH_MAX_ITEMS as P_BATCH,
     };
     use fvoci_model::{
-        API_TOKEN_MAX_DAYS as PAT_DAYS, API_TOKEN_NAME_MAX_CHARS as PAT_NAME,
-        OPERATOR_REASON_MAX_CHARS as OP_REASON, ai, dav, feedback as fb, knowledge,
-        signup_valve as sv, wiki_seal as ws,
+        API_TOKEN_MAX_DAYS as PAT_DAYS, API_TOKEN_MAX_WORKSPACES as PAT_WS,
+        API_TOKEN_NAME_MAX_CHARS as PAT_NAME, OPERATOR_REASON_MAX_CHARS as OP_REASON, ai, dav,
+        feedback as fb, knowledge, signup_valve as sv, wiki_seal as ws,
     };
 
     let op_ref = ai::OPENCODE_APPROVAL_REFERENCE_MAX_CHARS;
@@ -452,7 +450,7 @@ fn pin_papers_and_ops(p: &mut Pins) {
         ("OperatorOpencodeApprovalRequest", "reference", op_ref),
         ("RelayEvent", "id", 200),
     ]);
-    p.max_items(&[("NewApiToken", "workspaceIds", 50)]);
+    p.max_items(&[("NewApiToken", "workspaceIds", PAT_WS)]);
     p.items1(&[
         ("BatchVisibilityRequest", "items", P_BATCH),
         ("RelayEvent", "recipients", 100),

@@ -28,6 +28,9 @@ pub const API_TOKEN_MAX_DAYS: u32 = 365;
 /// past their end): one agent's token each, for as many agents as a person runs.
 pub const API_TOKEN_MAX_LIVE: usize = 25;
 
+/// The most workspaces one personal API token names.
+pub const API_TOKEN_MAX_WORKSPACES: usize = 50;
+
 /// What a token may do with the content it reaches.
 #[derive(
     Debug,

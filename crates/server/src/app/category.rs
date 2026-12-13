@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use fvoci_model::container::CATEGORY_NAME_MAX_CHARS;
 use fvoci_model::{
     Category, CategoryPatch, CategoryType, MAX_TIME_MILLIS, RefusalReason, Refusals,
 };
@@ -64,17 +63,6 @@ impl App {
         category_id: &str,
         patch: &CategoryPatch,
     ) -> Result<Category, AppError> {
-        if let Some(name) = &patch.name
-            && name.trim().chars().count() > CATEGORY_NAME_MAX_CHARS
-        {
-            let mut refused = Refusals::new();
-            refused.refuse(
-                "name",
-                RefusalReason::TooLong,
-                format!("category name is at most {CATEGORY_NAME_MAX_CHARS} characters"),
-            );
-            return Err(refused.into());
-        }
         let updated = self
             .store()
             .patch_category(workspace_id, category_id, user_id, patch)
