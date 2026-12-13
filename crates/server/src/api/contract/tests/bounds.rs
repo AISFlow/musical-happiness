@@ -282,7 +282,7 @@ fn pin_param(
 }
 
 fn pin_query_string_and_page_bounds(expected: &mut BTreeMap<String, Value>) {
-    use fvoci_model::{goal, journal as jrn, paper, reader};
+    use fvoci_model::{goal, journal as jrn, org_members, paper, reader};
 
     let paged = "getCardActivity getCards getDeletedCards getDeletedContainers \
                  getDeletedDavNodes getDeletedDiaryEntries getDeletedJournalEntries \
@@ -297,7 +297,7 @@ fn pin_query_string_and_page_bounds(expected: &mut BTreeMap<String, Value>) {
         "maximum",
         &json!(crate::app::MAX_PER_PAGE.get()),
     );
-    let q_max: [(&str, &str, usize); 7] = [
+    let q_max: [(&str, &str, usize); 8] = [
         ("searchPublicSite", "q", crate::app::SITE_SEARCH_MAX_CHARS),
         (
             "searchReferences",
@@ -310,6 +310,11 @@ fn pin_query_string_and_page_bounds(expected: &mut BTreeMap<String, Value>) {
             crate::search::MAX_TEXT_CHARS,
         ),
         ("listGoals", "q", goal::GOAL_SEARCH_MAX_CHARS),
+        (
+            "getOrgMembers",
+            "q",
+            org_members::ORG_MEMBER_SEARCH_MAX_CHARS,
+        ),
         (
             "getSharedJournalEntries listJournalEntries",
             "tag",

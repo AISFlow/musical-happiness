@@ -106,9 +106,9 @@ fn pin_boards_and_containers(p: &mut Pins) {
         CONTAINER_DESCRIPTION_MAX_CHARS as C_DESC, CONTAINER_TITLE_MAX_CHARS as C_TITLE,
         FORM_FIELDS_MAX as F_FIELDS, FORM_HELP_MAX_CHARS as F_HELP,
         FORM_LABEL_MAX_CHARS as F_LABEL, FORM_NOTE_MAX_CHARS as F_NOTE,
-        FORM_TEXT_MAX_CHARS as F_TEXT, MOST_PERIODS, PROPERTY_NAME_MAX_CHARS as PROP_NAME,
-        RELATION_LAG_MAX as LAG_MAX, RELATION_LAG_MIN as LAG_MIN, RELATION_LIMIT,
-        appearance::MAX_COVER_POSITION as COVER_MAX,
+        FORM_TEXT_MAX_CHARS as F_TEXT, INITIAL_MEMBERS_MAX as INIT_MEM, MOST_PERIODS,
+        PROPERTY_NAME_MAX_CHARS as PROP_NAME, RELATION_LAG_MAX as LAG_MAX,
+        RELATION_LAG_MIN as LAG_MIN, RELATION_LIMIT, appearance::MAX_COVER_POSITION as COVER_MAX,
     };
 
     let titled = "Block Card CardPatch FormSubmission NewCard NewPage NewUnit PageDuplicate \
@@ -135,6 +135,7 @@ fn pin_boards_and_containers(p: &mut Pins) {
     p.str1s(&[(tmpls, "name", T_NAME)]);
     p.max_items(&[
         (forms, "fields", F_FIELDS),
+        ("InitialContainerMembers", "teams users", INIT_MEM),
         ("RandomAssignment", "optionIds", ASSIGN_OPT),
     ]);
     p.prop("Container", "cardIdPrefix", "minLength", &json!(PFX_MIN));
