@@ -50,6 +50,7 @@ pub struct WikiRevisionDiff {
 pub struct CreateRevisionSealRequest {
     /// Optional bounded seal note (at most 500 characters).
     #[serde(default)]
+    #[schema(max_length = 500)]
     pub note: String,
 }
 
@@ -59,6 +60,7 @@ pub struct CreateRevisionSealRequest {
 pub struct CounterSignSealRequest {
     /// Optional bounded inspection note (at most 500 characters).
     #[serde(default)]
+    #[schema(max_length = 500)]
     pub note: String,
 }
 

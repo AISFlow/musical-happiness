@@ -301,14 +301,12 @@ pub struct DeletedUnit {
 pub struct NewUnit {
     /// Whether to make a `unit` or a `chapter`. Left out, `unit`.
     pub kind: UnitKind,
-    /// The title. Left out, empty.
+    /// The title (at most 16,383 characters). Left out, empty.
+    #[schema(max_length = 16_383)]
     pub title: String,
-    /// The identifier of the chapter the unit goes below: a chapter of the same course.
-    /// Left out or empty, it goes at the top of the course. A chapter must leave this
-    /// empty (400 at `/parentId` otherwise).
+    /// Parent chapter ID in the same course; empty for top-level (chapters must omit).
     pub parent_id: String,
-    /// The identifier of the sibling it goes right after: a sibling of the same parent.
-    /// Empty for the first place; left out or `null`, the last place.
+    /// Sibling ID to place right after; empty for first, omitted or `null` for last.
     pub after: Option<String>,
     /// Optional study amount (`1..=100_000`) for a unit; refused on a chapter (400 at
     /// `/amount`).
@@ -410,8 +408,9 @@ const READ_AT_MISSING: &str =
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnitPatch {
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// The new body of a unit; `null` takes the body away. Sent only with `readAt`. A
     /// chapter has no body (400 at `/body`).

@@ -86,19 +86,16 @@ impl FromStr for RelationKind {
     }
 }
 
-/// One entry in a card relation property value.
-///
-/// Requests may omit `kind` (defaults to [`RelationKind::Fs`]) or `lagDays` (defaults
-/// to `0`). Stored values are always normalized with all three fields present. Construct
-/// validated instances from JSON via [`parse_relation_link`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+/// One entry in a card relation property value (`kind` defaults to `fs`, `lagDays` to `0`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RelationLink {
     /// Identifier of the related card on the same board.
     pub card: String,
     /// Dependency kind (`fs`, `ss`, `ff`, `sf`).
     pub kind: RelationKind,
-    /// Lag in whole calendar days (`RELATION_LAG_MIN..=RELATION_LAG_MAX`).
+    /// Lag in whole calendar days (`-3650..=3650`).
+    #[schema(minimum = -3650, maximum = 3650)]
     pub lag_days: i32,
 }
 

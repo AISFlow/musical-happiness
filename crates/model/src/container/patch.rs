@@ -25,9 +25,11 @@ pub struct ContainerPatch {
     pub minimum_role: Option<MinimumRole>,
     /// The new title.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 255)]
     pub title: Option<String>,
     /// The new description.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 2000)]
     pub description: Option<String>,
     /// The new icon.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,7 +68,7 @@ pub struct ContainerPatch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::serde_util::nullable_patch"
     )]
-    #[schema(value_type = Option<String>)]
+    #[schema(value_type = Option<String>, max_length = 8)]
     pub card_id_prefix: Option<Option<String>>,
     /// Optional display names for newly created reciprocal two-way relation properties on
     /// target boards, keyed by the source property `id`.

@@ -25,7 +25,7 @@ use crate::egress::{Addresses, check_target};
 use crate::error::AppError;
 
 /// The most characters of an organization's own endpoint.
-pub(crate) const MAX_ENDPOINT_CHARS: usize = 512;
+pub(crate) use fvoci_model::search::embedding::MAX_ENDPOINT_CHARS;
 
 /// Where an organization's text goes.
 #[derive(Debug, Clone, PartialEq, Eq)]

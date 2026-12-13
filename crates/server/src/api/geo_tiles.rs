@@ -178,13 +178,15 @@ async fn serve_asset(
     match (range_header, spec.require_range) {
         (None, RequireRange::Required) => range_refused(
             meta.size,
-            "pmtiles requires a bounded Range: bytes=start-end request (at most 4 MiB)",
+            "pmtiles requires a bounded Range: bytes=start-end request",
+            Some(MAX_RANGE_BYTES),
         ),
         (None, RequireRange::Optional) => {
             if meta.size > MAX_ASSET_BYTES {
                 return range_refused(
                     meta.size,
-                    "basemap asset exceeds the 4 MiB single-request limit; send a bounded Range",
+                    "basemap asset exceeds the single-request size limit; send a bounded Range",
+                    Some(MAX_ASSET_BYTES),
                 );
             }
             let opened = open_verified(store, spec.key, None, &meta).await?;
@@ -193,7 +195,7 @@ async fn serve_asset(
         }
         (Some(raw), _) => {
             let Ok(text) = raw.to_str() else {
-                return range_refused(meta.size, "the Range header is not valid ASCII");
+                return range_refused(meta.size, "the Range header is not valid ASCII", None);
             };
             match parse_bounded_range(text, meta.size, MAX_RANGE_BYTES) {
                 BoundedRange::Satisfiable { start, end } => {
@@ -208,15 +210,18 @@ async fn serve_asset(
                 }
                 BoundedRange::Oversized => range_refused(
                     meta.size,
-                    "requested byte range exceeds the 4 MiB (4194304 bytes) maximum slice size",
+                    "requested byte range exceeds the maximum slice size",
+                    Some(MAX_RANGE_BYTES),
                 ),
                 BoundedRange::OutOfBounds => range_refused(
                     meta.size,
                     "requested byte range is outside the basemap asset",
+                    None,
                 ),
                 BoundedRange::Invalid => range_refused(
                     meta.size,
                     "Range header must specify a single bounded bytes=start-end slice",
+                    None,
                 ),
             }
         }
@@ -293,10 +298,12 @@ fn common_headers(meta: &BasemapMeta, scope: CacheScope) -> Result<HeaderMap, Ap
     Ok(headers)
 }
 
-fn range_refused(size: u64, detail: &str) -> ApiResult {
-    let mut response = AppError::range_not_satisfiable(detail)
-        .with_header("Range")
-        .into_response();
+fn range_refused(size: u64, detail: &str, limit: Option<u64>) -> ApiResult {
+    let mut error = AppError::range_not_satisfiable(detail).with_header("Range");
+    if let Some(limit) = limit {
+        error = error.with_limit(limit);
+    }
+    let mut response = error.into_response();
     let headers = response.headers_mut();
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(CONTENT_RANGE, header_value(&format!("bytes */{size}"))?);

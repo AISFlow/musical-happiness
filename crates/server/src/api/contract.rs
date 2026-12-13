@@ -1,20 +1,11 @@
-//! The contract of the API: the OpenAPI document of what the server takes and answers.
+//! The contract of the API: the OpenAPI document generated from `#[utoipa::path]` routes.
+//! [`document`] finishes the head, error responses, and required members; committed as
+//! `contracts/openapi.json` and checked by `cargo xtask openapi`.
 //!
-//! The document is made from the routes themselves. Every handler carries a
-//! `#[utoipa::path]` that names its path, its parameters, its bodies and its answers,
-//! and the same attribute puts the handler on the router, so that a route cannot be
-//! served without being in the document. [`document`] collects them and finishes what
-//! the attributes cannot say: the head of the document, the answer every operation
-//! gives when it refuses, and which members of an answer are always there.
-//!
-//! The document is committed as `contracts/openapi.json`; `cargo xtask openapi` fails
-//! when the file is not what [`document`] makes.
-//!
-//! The doc comment of a type or a member the contract shows is its description there,
-//! read by whoever calls the API. What only the code's readers need of such a type goes
-//! in a plain `//` comment, which the contract leaves out.
+//! Public doc comments on contract types become API descriptions; internal notes use `//`.
 
 pub(crate) mod bodies;
+mod bounds;
 mod finish;
 pub(crate) mod params;
 mod schemas;
@@ -357,7 +348,7 @@ fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
         schemas.insert(name.to_owned(), schema);
     }
     schemas["Problem"]["x-problem-types"] = problem_types();
-
+    bounds::attach_bound_schemas(schemas)?;
     let listed: BTreeSet<&str> = listed_schemas().map(|(name, _)| *name).collect();
     if let Some(unlisted) = schemas.keys().find(|name| !listed.contains(name.as_str())) {
         return Err(ContractError(format!(

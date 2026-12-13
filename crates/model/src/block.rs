@@ -72,16 +72,14 @@ pub struct Block {
     /// The identifier of the user who last modified the block.
     #[serde(default)]
     pub modified_by: String,
-    /// The block type: `card`, `view`, `comment` or `attachment` on a board, `page`
-    /// and `comment` (on a page) on a wiki, `entry` on a diary, and `chapter`, `unit`
-    /// and `comment` (on a unit) on a course. No request of blocks makes a block of
-    /// another type or patches one into it (400 naming `type`), nor a page, an entry,
-    /// a unit or a chapter: `createPage` makes pages, `createPageComment` the comments
-    /// of a wiki, `createDiaryEntry` entries, and `createUnit` chapters and units.
+    /// Block type (`card`, `view`, `comment`, `attachment`, `page`, `entry`, `chapter`,
+    /// `unit`). Requests cannot change a block's type; dedicated endpoints create pages,
+    /// entries, chapters, units, and their comments.
     #[serde(rename = "type")]
     pub block_type: BlockType,
-    /// The display title. A title with U+0000 is refused (400 naming `title`).
+    /// The display title (at most 16,383 characters; U+0000 is refused).
     #[serde(default)]
+    #[schema(max_length = 16_383)]
     pub title: String,
     /// Type-specific data, free-form: serialized, at most 64,000 characters for a card, a
     /// comment, an attachment, a page, an entry, a unit or a chapter and 800,000 for a
@@ -418,8 +416,9 @@ pub struct BlockPatch {
     /// The new parent identifier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// Fields to set, replacing any existing value under the same key.
     #[schema(value_type = Object)]

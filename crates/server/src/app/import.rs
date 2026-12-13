@@ -38,7 +38,7 @@ const MAX_UNPACKED_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_JSONL_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The most entries an archive has.
-pub(crate) const MAX_ENTRIES: u64 = 10_000;
+pub(crate) use fvoci_model::ARCHIVE_MAX_ENTRIES as MAX_ENTRIES;
 
 /// The largest `version.json` that is read: it is one small object.
 const MAX_VERSION_BYTES: u64 = 64 * 1024;

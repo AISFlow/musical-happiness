@@ -52,8 +52,9 @@ const fn default_true() -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OrganizationPatch {
-    /// The new name, at most [`MAX_NAME_CHARS`] characters; may be empty.
+    /// The new name, at most 64 characters; may be empty.
     #[serde(default)]
+    #[schema(max_length = 64)]
     pub name: Option<String>,
     /// Whether boards may be read by a public link.
     #[serde(default)]
@@ -134,8 +135,8 @@ pub struct OrgWorkspace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceName {
-    /// The name, 1 to [`MAX_NAME_CHARS`] characters, not only spaces. Spaces around it
-    /// are dropped. One workspace in use of the organization has it.
+    /// The name, 1 to 64 characters, not only spaces. Spaces around it are dropped.
+    #[schema(min_length = 1, max_length = 64)]
     pub name: String,
 }
 

@@ -147,41 +147,33 @@ impl fmt::Debug for LoginRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct RegisterRequest {
-    /// The handle the account is @mentioned by, read as `patchMe` reads it; left out or
-    /// blank, the server makes one of the email address: the part before the `@`
-    /// without a `+tag`, in lower case, numbered (`young-2`) where somebody has it.
+    /// Handle @mentioned by (`patchMe` rules); blank derives one from `email`.
+    #[schema(max_length = 64)]
     pub username: String,
     /// The email address.
+    #[schema(max_length = 254)]
     pub email: String,
-    /// The password the account is to have: at least 8 characters and at most 1024
-    /// UTF-8 bytes without control characters, combining at least 3 character types with
-    /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
-    /// consecutive characters and distinct from the account's handle and email.
+    /// New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
+    #[schema(min_length = 8, max_length = 1024)]
     pub password: String,
-    /// The name to be shown by; may be left out or empty for none, not `null`. Checked
-    /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
+    /// Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`.
     #[serde(rename = "displayName")]
+    #[schema(max_length = 64)]
     pub display_name: String,
-    /// The name of the organization the account starts, and of that organization's
-    /// first workspace, read as [`organization_name`] reads it. Left out or blank for
-    /// none: the account starts with its own space alone, and may start an
-    /// organization later (`createOrganization`).
+    /// Organization (and first workspace) name; blank starts with personal space alone.
     #[serde(rename = "organizationName")]
+    #[schema(max_length = 64)]
     pub organization_name: String,
-    /// The language tag of the screen the request comes from (`ko`, `en-GB`): the
-    /// language of the mail that confirms the address, where the server asks for that
-    /// (English, Korean); English for any other.
+    /// Screen language tag (`ko`, `en-GB`) for confirmation mail; English for others.
+    #[schema(max_length = 64)]
     pub language: String,
-    /// Whether the registrant agreed to the terms of service (required when `termsUrl`
-    /// or `termsVersion` is configured).
+    /// Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured).
     #[serde(rename = "acceptedTerms")]
     pub accepted_terms: bool,
-    /// Whether the registrant agreed to the privacy policy (required when `privacyUrl`
-    /// or `privacyVersion` is configured).
+    /// Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured).
     #[serde(rename = "acceptedPrivacy")]
     pub accepted_privacy: bool,
-    /// Whether the registrant confirmed being at least 14 years old (required when policy
-    /// consent is configured).
+    /// Confirmed being at least 14 years old (required when policy consent is configured).
     #[serde(rename = "confirmedAge")]
     pub confirmed_age: bool,
 }
@@ -357,30 +349,26 @@ impl Registration {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct NewAccount {
-    /// The handle the account is @mentioned by; left out or blank for one made of the
-    /// email address ([`crate::derive_handle_base`]), as `register` makes it.
+    /// Handle @mentioned by; blank derives one from `email` ([`crate::derive_handle_base`]).
+    #[schema(max_length = 64)]
     pub username: String,
     /// The email address.
+    #[schema(max_length = 254)]
     pub email: String,
-    /// The password the account is to have: at least 8 characters and at most 1024
-    /// UTF-8 bytes without control characters, combining at least 3 character types with
-    /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
-    /// consecutive characters and distinct from the account's handle and email.
+    /// New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
+    #[schema(min_length = 8, max_length = 1024)]
     pub password: String,
-    /// The name to be shown by; may be left out or empty for none, not `null`. Checked
-    /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
+    /// Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`.
     #[serde(rename = "displayName")]
+    #[schema(max_length = 64)]
     pub display_name: String,
-    /// Whether the registrant agreed to the terms of service (required when `termsUrl`
-    /// or `termsVersion` is configured).
+    /// Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured).
     #[serde(rename = "acceptedTerms")]
     pub accepted_terms: bool,
-    /// Whether the registrant agreed to the privacy policy (required when `privacyUrl`
-    /// or `privacyVersion` is configured).
+    /// Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured).
     #[serde(rename = "acceptedPrivacy")]
     pub accepted_privacy: bool,
-    /// Whether the registrant confirmed being at least 14 years old (required when policy
-    /// consent is configured).
+    /// Confirmed being at least 14 years old (required when policy consent is configured).
     #[serde(rename = "confirmedAge")]
     pub confirmed_age: bool,
 }
@@ -576,10 +564,8 @@ impl fmt::Debug for RegisterRequest {
 pub struct ChangePasswordRequest {
     /// The current password.
     pub old_password: String,
-    /// The password to change to: checked against the Korean PIPA password creation
-    /// rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
-    /// most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
-    /// characters, and distinct from the account's handle and email).
+    /// New password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
+    #[schema(min_length = 8, max_length = 1024)]
     pub new_password: String,
 }
 
@@ -626,10 +612,8 @@ impl fmt::Debug for ChangePasswordRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SetPasswordRequest {
-    /// The password to sign in with from now on: checked against the Korean PIPA password
-    /// creation rules (8+ characters with 3+ character types or 10+ characters with 2+
-    /// types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
-    /// consecutive characters, and distinct from the account's handle and email).
+    /// First password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
+    #[schema(min_length = 8, max_length = 1024)]
     pub password: String,
 }
 
@@ -678,8 +662,8 @@ impl fmt::Debug for ConfirmPasswordRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewOrganization {
-    /// The name of the organization, and of its first workspace: read as
-    /// `organizationName` of `register` is.
+    /// Organization and first workspace name (`register` rules, 1..=64 characters).
+    #[schema(min_length = 1, max_length = 64)]
     pub name: String,
 }
 
@@ -695,16 +679,14 @@ impl NewOrganization {
     }
 }
 
-/// Minimum length of a password combining two character classes under the Korean PIPA
-/// technical and managerial safeguards notice (Article 5).
-const TWO_CLASS_MINIMUM_PASSWORD_LENGTH: usize = 10;
+/// Minimum length of a password combining two character classes under PIPA Article 5.
+pub const TWO_CLASS_MINIMUM_PASSWORD_LENGTH: usize = 10;
 
 /// Minimum length of an email local-part before `@` checked against a new password.
-const EMAIL_LOCAL_PART_MIN_CHARS: usize = 3;
+pub const EMAIL_LOCAL_PART_MIN_CHARS: usize = 3;
 
-/// Maximum allowed consecutive run of the same character (`eq_ignore_ascii_case`) before
-/// a password is refused (`4` or more identical characters in a row are refused).
-const MAX_CONSECUTIVE_IDENTICAL_CHARS: usize = 3;
+/// Maximum consecutive run of identical characters (`eq_ignore_ascii_case`) allowed.
+pub const MAX_CONSECUTIVE_IDENTICAL_CHARS: usize = 3;
 
 /// Checks a password that is about to be set without account identity context.
 ///

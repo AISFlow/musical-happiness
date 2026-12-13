@@ -10,9 +10,10 @@ use std::fmt::{self, Write as _};
 
 use fvoci_model::ai::{
     AI_AUTOFILL_BODY_MAX_CHARS, AI_AUTOFILL_COMMENT_MAX_CHARS, AI_AUTOFILL_COMMENTS_MAX,
-    AI_AUTOFILL_MAX_TAGS, AI_AUTOFILL_TEXT_VALUE_MAX_CHARS, BoardAiAutofillPreset,
+    AI_AUTOFILL_MAX_TAGS, AI_AUTOFILL_OFFERED_OPTIONS_MAX as OFFERED_OPTIONS_MAX,
+    AI_AUTOFILL_TEXT_VALUE_MAX_CHARS, BoardAiAutofillPreset,
 };
-use fvoci_model::{PropertyOption, first_chars};
+use fvoci_model::{PROPERTY_NAME_MAX_CHARS, PropertyOption, first_chars};
 
 use super::prompt::{Fence, Prompt};
 
@@ -24,15 +25,8 @@ const TEXT_MAX_TOKENS: u32 = 2_048;
 /// line, [`AI_AUTOFILL_MAX_TAGS`] of them.
 const TAGS_MAX_TOKENS: u32 = 256;
 
-/// The most options of a choice a prompt offers: a board may define more, and every
-/// card's request carries each one.
-const OFFERED_OPTIONS_MAX: usize = 200;
-
 /// The most characters of an option's label a prompt carries.
 const OFFERED_LABEL_MAX_CHARS: usize = 100;
-
-/// The most characters of the property's name a prompt carries.
-const PROPERTY_NAME_MAX_CHARS: usize = 200;
 
 /// The options of a choice as its prompt offers them: the first
 /// [`OFFERED_OPTIONS_MAX`], each label cut to [`OFFERED_LABEL_MAX_CHARS`]. An answer is

@@ -185,6 +185,17 @@ async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
         "{}",
         too_large.text()
     );
+    let too_large_problem = too_large.value();
+    assert_eq!(
+        too_large_problem["limit"],
+        json!(5 * 1024 * 1024),
+        "{too_large_problem}"
+    );
+    let too_large_detail = too_large_problem["detail"].as_str().expect("detail");
+    assert!(
+        !too_large_detail.contains("5 MiB") && !too_large_detail.contains("5242880"),
+        "too_large detail must not hardcode byte prose: {too_large_detail}"
+    );
 
     // The second member is on no board of the first's.
     let theirs = th.client2.post(&import, &twice).await;

@@ -1,10 +1,6 @@
-//! Card property definitions and card property values.
-//!
-//! A board defines the properties of its cards (`cardProperties` as
-//! [`CardPropertyDefinition`]s), and every card holds a value per property
-//! (`fields.properties` of its block): a value is text, a list of texts, a date value, a
-//! list of relation links, or `null`. Anything else is refused before it is stored, so that
-//! one member cannot break the board for the others.
+//! Card property definitions (`cardProperties`) and per-card property values
+//! (`fields.properties`: text, list of texts, date, relation links, or `null`).
+//! Anything else is refused before it is stored so one member cannot break a board.
 
 mod pairing;
 mod property_type;
@@ -33,6 +29,8 @@ use crate::scheduling::deadline::DeadlineTzMode;
 
 /// The `type` of a property definition whose values are date values.
 pub const DATE_PROPERTY_TYPE: &str = "date";
+/// Maximum characters of a board card property or imported column name.
+pub const PROPERTY_NAME_MAX_CHARS: usize = 200;
 
 /// Chip color shown for a [`PropertyOption`].
 #[derive(
@@ -161,34 +159,33 @@ pub struct CardPropertyDefinition {
     /// The property's identifier on its board; non-empty and unique on the board.
     #[serde(default)]
     pub id: String,
-    /// The property's display name. Left out in a request, empty.
+    /// Property display name (at most 200 characters); empty when omitted.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub name: String,
-    /// The kind of values cards hold for this property. Left out in a request, `text`.
+    /// Kind of values cards hold (`text` when omitted).
     #[serde(default, rename = "type")]
     pub property_type: PropertyType,
-    /// Selectable options when `type` is `select` or `multiSelect`. Left out, empty.
+    /// Selectable options for `select` / `multiSelect` (empty when omitted).
     #[serde(default)]
     pub options: Vec<PropertyOption>,
-    /// Target board identifier for a cross-board or two-way `relation` property.
+    /// Target board ID for a cross-board or two-way `relation` property.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub paired_board_id: Option<String>,
-    /// Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active.
+    /// Reciprocal `relation` property ID on `pairedBoardId` when two-way sync is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub paired_property_id: Option<String>,
-    /// The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
-    /// the server computes for every card; only on a `formula` property.
+    /// Computed expression (`prop("Budget") - prop("Spent")`); only on `formula` properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub formula: Option<String>,
-    /// What a `rollup` property gathers; only on a `rollup` property.
+    /// Rollup configuration; only on `rollup` properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub rollup: Option<RollupSettings>,
-    /// Where the whole days of a `date` property end as deadlines: `local` (the reader's,
-    /// left out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property.
+    /// Deadline time zone mode (`local`, `utc`, `aoe`); only on `date` properties.
     #[serde(default, skip_serializing_if = "DeadlineTzMode::is_local")]
     pub deadline_tz_mode: DeadlineTzMode,
 }

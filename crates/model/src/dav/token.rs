@@ -202,6 +202,7 @@ pub struct DavToken {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewDavToken {
     /// User-chosen label (1–80 chars after trimming).
+    #[schema(min_length = 1, max_length = 80)]
     pub name: String,
     /// Target organization identifier (optional when `workspace_id` is given or when
     /// issuing for the caller's personal space).
@@ -218,6 +219,7 @@ pub struct NewDavToken {
     pub access: DavTokenAccess,
     /// Optional lifetime in days (1–365); omit for a non-expiring device token.
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 365)]
     pub expires_in_days: Option<u32>,
 }
 

@@ -296,15 +296,14 @@ pub struct DeletedPage {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewPage {
-    /// The page's title. Left out, empty.
+    /// The page's title (at most 16,383 characters). Left out, empty.
+    #[schema(max_length = 16_383)]
     pub title: String,
     /// The page's icon, at most one grapheme. Left out, none.
     pub icon: String,
-    /// The identifier of the page it goes below: a page of the same wiki. Left out or
-    /// empty, the page is at the top of the wiki.
+    /// Parent page ID in the same wiki; empty places the page at the top level.
     pub parent_id: String,
-    /// The identifier of the page it goes right after: a page of the same parent. Empty
-    /// for the first place; left out or `null`, the last place.
+    /// Sibling page ID it goes right after; empty for first, omitted or `null` for last.
     pub after: Option<String>,
 }
 
@@ -341,8 +340,8 @@ pub struct PageMove {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageDuplicate {
-    /// The copy's title; left out or `null`, the page's own. A client names the copy
-    /// in its reader's language (" (copy)"): the server does not.
+    /// Copy title (at most 16,383 characters); omitted or `null` keeps the page's own.
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
 }
 
@@ -376,8 +375,9 @@ const READ_AT_MISSING: &str =
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PagePatch {
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// The new icon, at most one grapheme; empty for none.
     #[serde(skip_serializing_if = "Option::is_none")]

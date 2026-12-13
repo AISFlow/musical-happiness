@@ -129,8 +129,8 @@ pub fn body_node_types() -> impl Iterator<Item = &'static str> {
         .copied()
 }
 
-/// The longest source of a formula.
-const LATEX_MAX: usize = 4000;
+/// The longest source of a formula, in characters.
+pub const LATEX_MAX_CHARS: usize = 4000;
 
 /// The longest heading a transclusion shows the part of its page below.
 const TRANSCLUSION_HEADING_MAX: usize = 300;
@@ -197,7 +197,7 @@ const _: () = assert!(
 );
 const MENTION: &[Attribute] = &[required("userId", Rule::Id)];
 const REFERENCE: &[Attribute] = &[required("id", Rule::Id)];
-const MATH: &[Attribute] = &[required("latex", Rule::NonEmptyText(LATEX_MAX))];
+const MATH: &[Attribute] = &[required("latex", Rule::NonEmptyText(LATEX_MAX_CHARS))];
 const LINK: &[Attribute] = &[required("href", Rule::Href)];
 const INLINE_COMMENT: &[Attribute] = &[required("threadId", Rule::Id)];
 const SUGGESTION: &[Attribute] = &[required("meta", Rule::SuggestionMeta)];

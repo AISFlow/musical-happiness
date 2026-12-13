@@ -35,6 +35,14 @@ function place(file: string): Place | undefined {
   return { layer, feature: layer === 'features' ? second : undefined };
 }
 
+/** Pure generated contract bound constants reachable from any layer without touching the network. */
+function isContractBounds(file: string): boolean {
+  const at = file.lastIndexOf(LIB);
+  if (at === -1) return false;
+  const inside = file.slice(at + LIB.length).replace(/\.(ts|js)$/, '');
+  return inside === `api${path.sep}contract-bounds`;
+}
+
 /** The file path an import specifier points at, for `$lib/...` and relative specifiers. */
 function resolve(specifier: string, importer: string): string | undefined {
   if (specifier.startsWith('$lib/')) {
@@ -71,6 +79,7 @@ const featureBoundaries: Rule.RuleModule = {
           : undefined;
       if (typeof specifier !== 'string') return;
       const target = resolve(specifier, context.filename);
+      if (target !== undefined && isContractBounds(target)) return;
       const to = target === undefined ? undefined : place(target);
       if (to?.feature === undefined) return;
 
@@ -302,6 +311,7 @@ const layerOrder: Rule.RuleModule = {
           : undefined;
       if (typeof specifier !== 'string') return;
       const target = resolve(specifier, context.filename);
+      if (target !== undefined && isContractBounds(target)) return;
       const to = target === undefined ? undefined : place(target);
       if (!to || !from || to.layer === from.layer) return;
       const toLevel = LAYERS[to.layer];
@@ -362,7 +372,7 @@ const noDirectServer: Rule.RuleModule = {
           : undefined;
       if (typeof specifier !== 'string') return;
       const target = resolve(specifier, context.filename);
-      if (target === undefined) return;
+      if (target === undefined || isContractBounds(target)) return;
       const at = target.lastIndexOf(LIB);
       if (at === -1) return;
       const inside = target.slice(at + LIB.length);

@@ -18,6 +18,7 @@ export const GENERATED = [
   'src/lib/i18n/paraglide/',
   'src/styles/fonts/',
   'src/lib/api/contract.ts',
+  'src/lib/api/contract-bounds.ts',
 ] as const;
 
 const STATIC_VH = /(?<![A-Za-z0-9.])100(?:\.0+)?(l?vh)(?![A-Za-z0-9])/gi;

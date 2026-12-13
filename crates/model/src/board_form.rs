@@ -96,9 +96,11 @@ pub struct FormField {
     pub property_id: String,
     /// What the field is called on the form; empty, the property's name.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub label: String,
     /// What is shown under the field.
     #[serde(default)]
+    #[schema(max_length = 1000)]
     pub help_text: String,
     /// Whether the form is not sent without it, while it is shown.
     #[serde(default)]
@@ -128,6 +130,7 @@ pub struct RandomAssignment {
     /// The `select` property the drawn option is set on.
     pub property_id: String,
     /// The options drawn from, each once.
+    #[schema(max_items = 50)]
     pub option_ids: Vec<String>,
     /// How they are drawn. Left out, `uniform`.
     #[serde(default)]
@@ -140,24 +143,30 @@ pub struct RandomAssignment {
 pub struct BoardFormSettings {
     /// The form's title, shown at its head; not empty.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 200)]
     pub title: String,
     /// What is shown under the title.
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub description: String,
     /// Whether the form takes cards. Left out when it is made, true.
     #[serde(default = "taking_cards")]
     pub enabled: bool,
     /// The label of the button that sends the form; empty, the client's own.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub submit_label: String,
     /// What is shown once the form was sent; empty, the client's own.
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub thank_you_message: String,
     /// The label of the field that is the card's title; empty, the client's own.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub title_field_label: String,
     /// The properties asked for, in the order the form shows them.
     #[serde(default)]
+    #[schema(max_items = 50)]
     pub fields: Vec<FormField>,
     /// What every card the form makes gets unasked: values of properties of the kinds a
     /// form asks for, none of which the form asks. Never shown to whoever fills it in.
@@ -169,6 +178,7 @@ pub struct BoardFormSettings {
     pub consent_required: bool,
     /// What is agreed to; not empty while `consentRequired`.
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub consent_text: String,
     /// The option drawn for every card; left out or `null`, none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,24 +214,30 @@ impl Default for BoardFormSettings {
 pub struct BoardFormPatch {
     /// The new title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(min_length = 1, max_length = 200)]
     pub title: Option<String>,
     /// The new description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 4000)]
     pub description: Option<String>,
     /// Whether the form takes cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// The new label of the button.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 200)]
     pub submit_label: Option<String>,
     /// The new message shown once it was sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 4000)]
     pub thank_you_message: Option<String>,
     /// The new label of the title field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 200)]
     pub title_field_label: Option<String>,
     /// The new fields, all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_items = 50)]
     pub fields: Option<Vec<FormField>>,
     /// The new values set unasked, all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -232,6 +248,7 @@ pub struct BoardFormPatch {
     pub consent_required: Option<bool>,
     /// The new text agreed to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 4000)]
     pub consent_text: Option<String>,
     /// The new assignment; `null` for none.
     #[serde(

@@ -8,9 +8,11 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { PERSON_NAME } from '$lib/api/contract-bounds.ts';
 import {
   CREDENTIALS,
   emptyName,
+  MAX_CREDENTIALS,
   nameContains,
   NAME_SHOWN,
   searchedNames,
@@ -63,9 +65,10 @@ describe('the name a person is shown by', () => {
 });
 
 describe('the lists of codes', () => {
-  it('are the contract’s, in its order', () => {
+  it('are the contract’s, in its order, with generated credential bounds', () => {
     expect(NAME_SHOWN).toEqual(schemas.NameShown?.enum);
     expect(TITLES).toEqual(schemas.Title?.enum);
     expect(CREDENTIALS).toEqual(schemas.Credential?.enum);
+    expect(MAX_CREDENTIALS).toBe(PERSON_NAME.maxCredentials);
   });
 });

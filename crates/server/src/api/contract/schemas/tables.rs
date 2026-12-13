@@ -30,6 +30,7 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(synced_blocks::SYNCED_BLOCKS)
         .chain(SIGNED_UPLOADS)
         .chain(SEARCH_TRIP_DAY)
+        .chain(CONTRACT_BOUNDS)
 }
 
 /// The day of a trip that a search hit of a trip's day note carries (`SearchHit.tripDay`).
@@ -50,4 +51,13 @@ const SIGNED_UPLOADS: &[(&str, Members)] = &[
     ),
     ("SignParts", Members::Only(&[])),
     ("CommitSignedUpload", Members::Only(&[])),
+];
+
+/// Bound-carrying schemas and static client limits exposed in `/components/schemas`.
+const CONTRACT_BOUNDS: &[(&str, Members)] = &[
+    ("ClientLimits", Members::All),
+    ("CanvasPoint", Members::All),
+    ("CanvasPositions", Members::AsWritten),
+    ("RelationLink", Members::AllBut(&["lagDays"])),
+    ("RelationLinks", Members::AsWritten),
 ];

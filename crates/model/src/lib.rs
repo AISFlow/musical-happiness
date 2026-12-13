@@ -136,7 +136,8 @@ pub use ai::{
     ai_key_hint, is_ai_api_key, is_ai_model_name, is_model_name_for, is_openai_model_name,
 };
 pub use allowlist::{
-    NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,
+    LATEX_MAX_CHARS, NodeRule, body_node_types, check_node_attributes, check_text_node,
+    is_allowed_href, is_file_id,
 };
 pub use api_token::{
     API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_NAME_MAX_CHARS,
@@ -145,10 +146,12 @@ pub use api_token::{
 };
 pub use auth::{
     AuthParamError, ChangePasswordRequest, CheckedAccount, ConfirmPasswordRequest,
-    DISPLAY_NAME_MAX_LENGTH, LoginRequest, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
+    DISPLAY_NAME_MAX_LENGTH, EMAIL_LOCAL_PART_MIN_CHARS, LoginRequest,
+    MAX_CONSECUTIVE_IDENTICAL_CHARS, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
     MINIMUM_PASSWORD_LENGTH, NewAccount, NewOrganization, ORGANIZATION_NAME_MAX_LENGTH,
-    RegisterRequest, Registration, SetPasswordRequest, USERNAME_MAX_LENGTH, check_new_password,
-    check_new_password_for, display_name, is_email_valid, organization_name,
+    RegisterRequest, Registration, SetPasswordRequest, TWO_CLASS_MINIMUM_PASSWORD_LENGTH,
+    USERNAME_MAX_LENGTH, check_new_password, check_new_password_for, display_name, is_email_valid,
+    organization_name,
 };
 pub use automation::{
     AUTOMATION_ACTIONS_MAX, AUTOMATION_ACTIONS_PER_CARD, AUTOMATION_CONDITIONS_MAX,
@@ -168,9 +171,7 @@ pub use block::{
     TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
-pub use block_ids::{
-    UnmatchedRelation, collect_block_references, generate_block_ids, renew_block_ids,
-};
+pub use block_ids::{UnmatchedRelation, collect_block_references, generate_block_ids};
 pub use board_form::{
     ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
     BoardFormSettings, CONSENT_DIGEST_CHARS, ConsentChanged, ConsentGiven, FORM_ANSWER_MAX_CHARS,
@@ -186,12 +187,10 @@ pub use board_ops::{
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
     extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
-pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
     BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES,
     BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BODY_VERSION, Body, BodyChange, BodyError,
 };
-pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
     BodyVersion, BodyVersionCause, BodyVersionContent, KeptBodyVersion, KeptOutcome,
     ParseBodyVersionCauseError,
@@ -209,10 +208,10 @@ pub use card_order::{
     is_card_order, place_cards_at, sort_placed,
 };
 pub use card_property::{
-    CardPropertyDefinition, CardPropertyError, DATE_PROPERTY_TYPE, ParsePropertyColorError,
-    ParsePropertyTypeError, PersonProperties, PropertyColor, PropertyOption, PropertyType,
-    assigned_users, clear_values_of_another_kind, validate_block_properties,
-    validate_card_property_definitions, validate_card_property_kinds,
+    CardPropertyDefinition, CardPropertyError, DATE_PROPERTY_TYPE, PROPERTY_NAME_MAX_CHARS,
+    ParsePropertyColorError, ParsePropertyTypeError, PersonProperties, PropertyColor,
+    PropertyOption, PropertyType, assigned_users, clear_values_of_another_kind,
+    validate_block_properties, validate_card_property_definitions, validate_card_property_kinds,
     validate_card_property_shapes, validate_card_property_values,
 };
 pub use card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNext};
@@ -238,15 +237,15 @@ pub use compliance::{
     operator_reason, operator_search_query, policy_version,
 };
 pub use container::{
-    Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
-    ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
-    MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
+    CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, Container,
+    ContainerError, ContainerKind, ContainerKinds, ContainerMember, ContainerMemberPatch,
+    ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility, MemberRef,
+    MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
     ParseContainerVisibilityError, due_date_property_of,
 };
 pub use container_copy::{
     ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,
 };
-pub use container_teams::{ContainerTeam, ContainerTeamRole};
 pub use containers_and_blocks::{
     ContainersAndBlocks, ContainersAndBlocksError, DeleteContainersAndBlocks, Renewed,
     generate_containers_and_blocks_ids, renew_containers_and_blocks_ids,
@@ -467,9 +466,7 @@ pub use unit_review::{
 };
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
-pub use view_canvas::{
-    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CanvasPoint,
-};
+pub use view_canvas::{CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX};
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,
     GanttZoom, NewBoardView, ParseViewTypeError, SHARED_VIEW_MEMBERS, VIEW_ORDER_MAX_CHARS,
@@ -488,12 +485,15 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
 pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
-pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind::UnknownOrgKind};
-pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
+pub use {archive::ARCHIVE_MAX_ENTRIES, archive::ArchiveHeader, archive::ArchiveLine, id::is_id};
+pub use {block_ids::renew_block_ids, body::BodySummary, body::TaskCount, id::new_id, name::Named};
 pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
-pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
-pub use {client_config::ClientConfig, edu::RequestEduVerification};
+pub use {board_snapshot::BoardSnapshot, board_snapshot::SNAPSHOT_USERS_MAX, serde_util::JsonMap};
+pub use {body_markdown::ComplexBlock, body_markdown::ComplexBlockReason, name::required_name};
+pub use {client_config::ClientConfig, client_config::ClientLimits, edu::RequestEduVerification};
 pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
+pub use {container_teams::ContainerTeam, container_teams::ContainerTeamRole, linked::LinkedBlock};
 pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
-pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};
+pub use {digest::sha256_hex, linked::LinkedKind, org_admin::WorkspaceName, org_kind::OrgKind};
+pub use {notification::classify_due_reminder, org_kind::UnknownOrgKind, view_canvas::CanvasPoint};
 pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};

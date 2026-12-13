@@ -6,6 +6,7 @@ use super::{
     require_members, sorted, strip_defaults,
 };
 
+mod bounds;
 mod orders;
 
 #[test]

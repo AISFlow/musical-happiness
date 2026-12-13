@@ -338,7 +338,7 @@ async fn handle_import_canvas(
     if body.len() > CANVAS_IMPORT_MAX_BYTES {
         let limit = u64::try_from(CANVAS_IMPORT_MAX_BYTES).unwrap_or(u64::MAX);
         return Err(AppError::too_large(
-            "a canvas imported is at most 5 MiB",
+            "imported canvas exceeds the maximum allowed size",
             limit,
         ));
     }

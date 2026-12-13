@@ -223,6 +223,23 @@ describe('the order of the layers', () => {
     );
     expect(order('src/app/App.ts', "import { a } from '$lib/features/board/b.ts';")).toEqual([]);
   });
+
+  it('allows any layer to import generated contract-bounds constants', () => {
+    for (const file of [
+      'src/lib/logic/password-policy.ts',
+      'src/lib/state/assistant.ts',
+      'src/lib/components/board-rules/BoardDueRules.ts',
+      'src/lib/features/automations/rule-draft.ts',
+    ]) {
+      expect(
+        order(file, "import { AUTOMATIONS } from '$lib/api/contract-bounds.ts';"),
+        file,
+      ).toEqual([]);
+    }
+    expect(
+      order('src/lib/logic/password-policy.ts', "import { a } from '$lib/api/client.ts';"),
+    ).toHaveLength(1);
+  });
 });
 
 describe('screens do not reach a server themselves', () => {
@@ -251,13 +268,15 @@ describe('screens do not reach a server themselves', () => {
     );
   });
 
-  it('lets a screen use the interface', () => {
+  it('lets a screen use the interface and generated contract-bounds constants', () => {
     expect(
       server(
         inFeature,
         [
           "import { a } from '$lib/state/index.ts';",
           "import { b } from '$lib/state/board.svelte.ts';",
+          "import { AUTOMATIONS } from '$lib/api/contract-bounds.ts';",
+          "import { CARDS } from '../../api/contract-bounds.ts';",
         ].join('\n'),
       ),
     ).toEqual([]);

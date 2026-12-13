@@ -85,18 +85,16 @@ pub struct Card {
     pub created_by: String,
     /// The identifier of the user who last modified the card.
     pub modified_by: String,
-    /// The display title.
+    /// The display title (at most 16,383 characters).
+    #[schema(max_length = 16_383)]
     pub title: String,
     /// The card's icon; at most one grapheme.
     pub icon: String,
     /// Whether the card is a template.
     pub is_template: bool,
-    /// The card's place in its board's manual order: a view without sort options lists
-    /// the cards by it as strings compare (by code unit, not by a locale), and by `id`
-    /// where two have the same; the cards without one (`""`) come after them, oldest
-    /// first. The server gives it: a new card that comes without one goes last, a copy
-    /// right after the card it copies, and `moveViewCards` moves cards. Empty for a
-    /// template.
+    /// Card manual order string (compared by code unit, then `id`; empty for templates
+    /// or unordered cards, at most 255 characters stored).
+    #[schema(max_length = 255)]
     pub order: String,
     /// Property values keyed by property identifier: a string, a list of strings, or
     /// `null`; for a property of the type `date` a date value (`{"from":
@@ -458,8 +456,9 @@ pub struct CardPatch {
         deserialize_with = "deserialize_parent_id_patch"
     )]
     pub parent_id: Option<String>,
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// The new icon; at most one grapheme.
     #[serde(skip_serializing_if = "Option::is_none")]

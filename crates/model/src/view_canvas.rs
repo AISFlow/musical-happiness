@@ -29,8 +29,10 @@ pub const CANVAS_COORDINATE_MAX: f64 = 1_000_000.0;
 #[serde(deny_unknown_fields)]
 pub struct CanvasPoint {
     /// Rightwards from the origin, from `-1000000` to `1000000`.
+    #[schema(minimum = -1_000_000.0, maximum = 1_000_000.0)]
     pub x: f64,
     /// Downwards from the origin, from `-1000000` to `1000000`.
+    #[schema(minimum = -1_000_000.0, maximum = 1_000_000.0)]
     pub y: f64,
 }
 
