@@ -97,7 +97,10 @@ impl WorkspaceSocket {
             }
             skipped.push(message);
         }
-        panic!("no {action} message with {path} = {expected} arrived; skipped: {skipped:?}");
+        panic!(
+            "no {action} message matching {path} arrived ({} skipped)",
+            skipped.len()
+        );
     }
 }
 
