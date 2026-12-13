@@ -166,9 +166,9 @@ describe('readGrid', () => {
   it('names headers that are missing or repeated', async () => {
     const grid = await readGrid('h.csv', bytes('Name,,name\na,b,c\n'), undefined);
     expect(grid.headers).toEqual(['Name', 'B', 'name (2)']);
-    expect(grid.warnings.map((warning) => warning.code)).toEqual([
-      'headerRenamed',
-      'headerRenamed',
+    expect(grid.warnings).toEqual([
+      { code: 'headerMissing', row: 1, column: 1, name: 'B' },
+      { code: 'headerRepeated', row: 1, column: 2, name: 'name (2)' },
     ]);
   });
 
@@ -308,7 +308,7 @@ describe('planCards', () => {
       ],
     });
     expect(plan.cards[1]?.properties.id1).toBeUndefined();
-    expect(plan.warnings.map((warning) => warning.code)).toEqual(['valueDropped']);
+    expect(plan.warnings.map((warning) => warning.code)).toEqual(['valueMismatch']);
     expect(plan.skippedEmptyRows).toBe(0);
     expect(() =>
       layoutOf(
@@ -348,11 +348,11 @@ describe('planCards', () => {
     expect(plan.cards[1]?.properties[kind?.id ?? '']).toBe(
       plan.cards[2]?.properties[kind?.id ?? ''],
     );
-    expect(plan.warnings.map((warning) => [warning.row, warning.code])).toEqual([
-      [2, 'valueDropped'],
-      [2, 'valueCut'],
-      [3, 'valueCut'],
-      [4, 'valueCut'],
+    expect(plan.warnings.map((warning) => [warning.row, warning.code, warning.count])).toEqual([
+      [2, 'choicesDropped', 2],
+      [2, 'choiceCut', undefined],
+      [3, 'choiceCut', undefined],
+      [4, 'choiceCut', undefined],
     ]);
   });
 });

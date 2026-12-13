@@ -91,10 +91,21 @@ fn new_properties_take_their_options_from_every_row() {
         .warnings
         .into_list()
         .into_iter()
-        .filter(|w| w.code == SpreadsheetWarningCode::ValueDropped)
+        .filter(|w| w.code == SpreadsheetWarningCode::ValueMismatch)
         .collect();
     assert_eq!(dropped.len(), 2, "the number and the day of row 3");
     assert_eq!(dropped[0].row, Some(3));
+    assert_eq!(
+        dropped
+            .iter()
+            .map(|w| (w.column, w.property_type))
+            .collect::<Vec<_>>(),
+        [
+            (Some(2), Some(PropertyType::Number)),
+            (Some(3), Some(PropertyType::Date))
+        ],
+        "each where it is, with the type it does not fit"
+    );
     assert_eq!(plan.cards[0].title, "One");
     assert_eq!(plan.cards[0].container_id, "board");
 }
@@ -218,6 +229,26 @@ fn a_typed_value_too_long_goes_whole_and_is_never_cut() {
 }
 
 #[test]
+fn a_value_left_out_to_fit_names_its_property() {
+    let address = format!("{}@example.com", "a".repeat(65_000));
+    let cards = SpreadsheetCards {
+        columns: vec![new_column(1, "Mail", PropertyType::Email)],
+        rows: vec![row(2, "t", &[&address])],
+    };
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the row makes a card");
+    let told = plan.warnings.into_list();
+    assert_eq!(
+        told,
+        [
+            SpreadsheetWarning::new(SpreadsheetWarningCode::ValueDropped)
+                .at_row(2)
+                .named("Mail")
+        ],
+        "the row and the property, and no prose"
+    );
+}
+
+#[test]
 fn choices_past_a_cell_s_limit_and_labels_past_an_option_s_are_told() {
     let many: Vec<String> = (1..=22).map(|at| format!("c{at}")).collect();
     let long_a = format!("{} B", "A".repeat(199));
@@ -255,15 +286,19 @@ fn choices_past_a_cell_s_limit_and_labels_past_an_option_s_are_told() {
         .warnings
         .into_list()
         .into_iter()
-        .map(|w| (w.row, w.code))
+        .map(|w| (w.row, w.code, w.count, w.limit))
         .collect();
+    let (dropped, cut) = (
+        SpreadsheetWarningCode::ChoicesDropped,
+        SpreadsheetWarningCode::ChoiceCut,
+    );
     assert_eq!(
         told,
         [
-            (Some(2), SpreadsheetWarningCode::ValueDropped),
-            (Some(2), SpreadsheetWarningCode::ValueCut),
-            (Some(3), SpreadsheetWarningCode::ValueCut),
-            (Some(4), SpreadsheetWarningCode::ValueCut),
+            (Some(2), dropped, Some(2), Some(20)),
+            (Some(2), cut, None, Some(200)),
+            (Some(3), cut, None, Some(200)),
+            (Some(4), cut, None, Some(200)),
         ]
     );
 }
@@ -300,13 +335,13 @@ fn wide_cells_of_choices_are_planned_in_linear_time() {
 fn warnings_past_the_limit_are_counted() {
     let mut warnings = SpreadsheetWarnings::new();
     for _ in 0..SPREADSHEET_MAX_WARNINGS + 3 {
-        warnings.push(SpreadsheetWarningCode::Other, None, None, "w");
+        warnings.push(SpreadsheetWarning::new(SpreadsheetWarningCode::TitleCut));
     }
     let listed = warnings.into_list();
     assert_eq!(listed.len(), SPREADSHEET_MAX_WARNINGS + 1);
     let last = listed.last().expect("the count");
     assert_eq!(last.code, SpreadsheetWarningCode::More);
-    assert_eq!(last.message, "3 more warnings");
+    assert_eq!(last.count, Some(3), "how many more");
 }
 
 #[test]
@@ -377,4 +412,28 @@ fn rows_whose_cards_hold_too_much_together_are_refused_at_the_row_past_the_bound
         },
         "the row refused is the first whose card goes past the bound"
     );
+}
+
+#[test]
+fn a_warning_code_is_written_as_the_wire_writes_it() {
+    use SpreadsheetWarningCode as Code;
+    for code in [
+        Code::ControlCharacters,
+        Code::HeaderMissing,
+        Code::HeaderRepeated,
+        Code::TitleCut,
+        Code::ValueCut,
+        Code::ValueDropped,
+        Code::ValueMismatch,
+        Code::OptionLimit,
+        Code::ChoicesDropped,
+        Code::ChoiceCut,
+        Code::FormulaValue,
+        Code::SheetPassedOver,
+        Code::BodyFilesDropped,
+        Code::BodyDropped,
+        Code::More,
+    ] {
+        assert_eq!(json!(code), json!(code.as_str()), "{code:?}");
+    }
 }

@@ -93,11 +93,7 @@ pub(super) fn parse(tokens: &[Spanned], length: usize) -> Result<Parsed, Formula
     };
     let root = reader.or(0)?;
     if let Some(extra) = reader.peek() {
-        return Err(FormulaError::at(
-            FormulaErrorKind::Syntax,
-            extra.at,
-            "the formula goes on after its end",
-        ));
+        return Err(FormulaError::at(FormulaErrorKind::Syntax, extra.at));
     }
     Ok(Parsed {
         root,
@@ -132,39 +128,27 @@ impl Reader<'_> {
         Some((picked, at))
     }
 
-    fn expect(&mut self, wanted: &Token, what: &str) -> Result<(), FormulaError> {
+    fn expect(&mut self, wanted: &Token) -> Result<(), FormulaError> {
         match self.peek() {
             Some(spanned) if spanned.token == *wanted => {
                 self.next += 1;
                 Ok(())
             }
-            _ => Err(FormulaError::at(
-                FormulaErrorKind::Syntax,
-                self.here(),
-                format!("{what} is expected here"),
-            )),
+            _ => Err(FormulaError::at(FormulaErrorKind::Syntax, self.here())),
         }
     }
 
     fn node(&mut self, kind: NodeKind, at: usize) -> Result<Node, FormulaError> {
         self.nodes += 1;
         if self.nodes > FORMULA_MAX_NODES {
-            return Err(FormulaError::at(
-                FormulaErrorKind::TooManyNodes,
-                at,
-                format!("a formula has at most {FORMULA_MAX_NODES} parts"),
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::TooManyNodes, at));
         }
         Ok(Node { kind, at })
     }
 
     fn deeper(&self, depth: usize) -> Result<usize, FormulaError> {
         if depth >= FORMULA_MAX_DEPTH {
-            return Err(FormulaError::at(
-                FormulaErrorKind::TooDeep,
-                self.here(),
-                format!("a formula nests at most {FORMULA_MAX_DEPTH} levels"),
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::TooDeep, self.here()));
         }
         Ok(depth + 1)
     }
@@ -218,11 +202,7 @@ impl Reader<'_> {
         };
         let right = self.sum(depth)?;
         if let Some(again) = self.peek().filter(|next| comparison(&next.token).is_some()) {
-            return Err(FormulaError::at(
-                FormulaErrorKind::Syntax,
-                again.at,
-                "comparisons are not chained: join them with and",
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::Syntax, again.at));
         }
         self.node(
             NodeKind::Compare(operator, Box::new(left), Box::new(right)),
@@ -277,11 +257,7 @@ impl Reader<'_> {
     fn primary(&mut self, depth: usize) -> Result<Node, FormulaError> {
         let at = self.here();
         let Some(spanned) = self.peek().cloned() else {
-            return Err(FormulaError::at(
-                FormulaErrorKind::Syntax,
-                at,
-                "the formula ends where a value is expected",
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::Syntax, at));
         };
         self.next += 1;
         match spanned.token {
@@ -289,15 +265,11 @@ impl Reader<'_> {
             Token::Text(text) => self.node(NodeKind::Text(text), at),
             Token::Open => {
                 let inner = self.or(depth)?;
-                self.expect(&Token::Close, "a closing parenthesis")?;
+                self.expect(&Token::Close)?;
                 Ok(inner)
             }
             Token::Name(name) => self.named(&name, at, depth),
-            _ => Err(FormulaError::at(
-                FormulaErrorKind::Syntax,
-                at,
-                "a value is expected here",
-            )),
+            _ => Err(FormulaError::at(FormulaErrorKind::Syntax, at)),
         }
     }
 
@@ -308,18 +280,14 @@ impl Reader<'_> {
             _ => {}
         }
         if name == "prop" {
-            self.expect(&Token::Open, "an opening parenthesis")?;
+            self.expect(&Token::Open)?;
             let Some((referred, _)) = self.take(|token| match token {
                 Token::Text(text) => Some(text.clone()),
                 _ => None,
             }) else {
-                return Err(FormulaError::at(
-                    FormulaErrorKind::Syntax,
-                    self.here(),
-                    "prop takes the name of a property in double quotes",
-                ));
+                return Err(FormulaError::at(FormulaErrorKind::Syntax, self.here()));
             };
-            self.expect(&Token::Close, "a closing parenthesis")?;
+            self.expect(&Token::Close)?;
             let index =
                 if let Some(index) = self.references.iter().position(|seen| *seen == referred) {
                     index
@@ -330,13 +298,9 @@ impl Reader<'_> {
             return self.node(NodeKind::Property(index), at);
         }
         let Some(function) = Function::named(name) else {
-            return Err(FormulaError::at(
-                FormulaErrorKind::UnknownFunction,
-                at,
-                format!("there is no function {name}"),
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::UnknownFunction, at));
         };
-        self.expect(&Token::Open, "an opening parenthesis")?;
+        self.expect(&Token::Open)?;
         let mut arguments = Vec::new();
         if self
             .take(|token| (*token == Token::Close).then_some(()))
@@ -350,16 +314,12 @@ impl Reader<'_> {
                 {
                     continue;
                 }
-                self.expect(&Token::Close, "a comma or a closing parenthesis")?;
+                self.expect(&Token::Close)?;
                 break;
             }
         }
         if !function.takes(arguments.len()) {
-            return Err(FormulaError::at(
-                FormulaErrorKind::Arity,
-                at,
-                format!("{name} takes {}", function.arity_words()),
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::Arity, at));
         }
         self.node(NodeKind::Call(function, arguments), at)
     }

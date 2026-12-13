@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use super::cells::{choices_of, is_email_address, parse_checkbox, parse_day, parse_number};
 use super::{
     SPREADSHEET_MAX_CARD_BYTES, SPREADSHEET_MAX_CHOICES_PER_CELL, SPREADSHEET_MAX_NEW_OPTIONS,
-    SpreadsheetWarningCode, SpreadsheetWarnings, is_importable_type,
+    SpreadsheetWarning, SpreadsheetWarningCode, SpreadsheetWarnings, is_importable_type,
 };
 use crate::JsonMap;
 use crate::block::{
@@ -226,15 +226,16 @@ pub fn plan_cards(
                     );
                     values.insert(definition.id.clone(), value);
                 }
-                Err(code) => warnings.push(
-                    code,
-                    Some(row.row),
-                    Some(column.column()),
-                    format!(
-                        "the value does not fit the {} property",
-                        definition.property_type
-                    ),
-                ),
+                Err(code) => {
+                    let warning = SpreadsheetWarning::new(code)
+                        .at_row(row.row)
+                        .at_column(column.column());
+                    warnings.push(if code == SpreadsheetWarningCode::ValueMismatch {
+                        warning.of_type(definition.property_type)
+                    } else {
+                        warning
+                    });
+                }
             }
         }
         let card = card_of(board_id, row, values, &definitions, &mut warnings)?;
@@ -338,26 +339,17 @@ fn choice_warnings(
     if let Some(past) = total.checked_sub(SPREADSHEET_MAX_CHOICES_PER_CELL)
         && past > 0
     {
-        warnings.push(
-            SpreadsheetWarningCode::ValueDropped,
-            Some(row),
-            column,
-            format!(
-                "{past} choices past the first {SPREADSHEET_MAX_CHOICES_PER_CELL} were left out"
-            ),
-        );
+        let dropped = SpreadsheetWarning::new(SpreadsheetWarningCode::ChoicesDropped);
+        let dropped = dropped.at_row(row).at_column(column).counting(past);
+        warnings.push(dropped.limited(SPREADSHEET_MAX_CHOICES_PER_CELL));
     }
     let long = choices
         .iter()
         .take(SPREADSHEET_MAX_CHOICES_PER_CELL)
         .any(|choice| choice.nfc().count() > MAX_OPTION_LABEL_CHARS);
     if long {
-        warnings.push(
-            SpreadsheetWarningCode::ValueCut,
-            Some(row),
-            column,
-            format!("a choice was cut to {MAX_OPTION_LABEL_CHARS} characters"),
-        );
+        let cut = SpreadsheetWarning::new(SpreadsheetWarningCode::ChoiceCut).at_row(row);
+        warnings.push(cut.at_column(column).limited(MAX_OPTION_LABEL_CHARS));
     }
 }
 
@@ -426,7 +418,7 @@ fn value_of(
     cell: &str,
     options: Option<&HashMap<String, String>>,
 ) -> Result<Value, SpreadsheetWarningCode> {
-    let dropped = SpreadsheetWarningCode::ValueDropped;
+    let dropped = SpreadsheetWarningCode::ValueMismatch;
     let option_id = |label: &str| options.and_then(|keys| keys.get(&option_key(label)).cloned());
     match definition.property_type {
         PropertyType::Number => parse_number(cell).map(Value::String).ok_or(dropped),
@@ -484,12 +476,8 @@ fn card_of(
     let mut title = title;
     if title.chars().count() > BLOCK_TITLE_MAX_CHARS {
         title = title.chars().take(BLOCK_TITLE_MAX_CHARS).collect();
-        warnings.push(
-            SpreadsheetWarningCode::TitleCut,
-            Some(row),
-            None,
-            format!("the title was cut to {BLOCK_TITLE_MAX_CHARS} characters"),
-        );
+        let cut = SpreadsheetWarning::new(SpreadsheetWarningCode::TitleCut).at_row(row);
+        warnings.push(cut.limited(BLOCK_TITLE_MAX_CHARS));
     }
     // Only text is cut: a number, a day, an address cut is no longer one, and goes whole.
     let is_text = |property_id: &str| {
@@ -499,20 +487,15 @@ fn card_of(
     };
     let limit = CARD_FIELDS_MAX_CHARS - FIELDS_ROOM;
     for (property_id, fitted) in fit_values(&mut values, limit, is_text) {
-        let (code, verb) = match fitted {
-            Fitted::Cut => (SpreadsheetWarningCode::ValueCut, "cut"),
-            Fitted::Dropped => (SpreadsheetWarningCode::ValueDropped, "left out"),
+        let code = match fitted {
+            Fitted::Cut => SpreadsheetWarningCode::ValueCut,
+            Fitted::Dropped => SpreadsheetWarningCode::ValueDropped,
         };
         let name = definitions
             .iter()
             .find(|def| def.id == property_id)
             .map_or("", |def| def.name.as_str());
-        warnings.push(
-            code,
-            Some(row),
-            None,
-            format!("the value of {name:?} was {verb} so that the card's values fit"),
-        );
+        warnings.push(SpreadsheetWarning::new(code).at_row(row).named(name));
     }
     validate_card_property_kinds(&values, definitions)
         .map_err(|source| SpreadsheetPlanError::InvalidValue { row, source })?;

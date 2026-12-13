@@ -399,7 +399,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("SpreadsheetBoardImported", Members::All),
     ("SpreadsheetCardsImported", Members::All),
     ("SpreadsheetPreview", Members::All),
-    ("SpreadsheetWarning", Members::AllBut(&["row", "column"])),
+    ("SpreadsheetWarning", Members::Only(&["code"])),
     ("WorkspaceGraph", Members::All),
     ("GraphNode", Members::All),
     ("GraphEdge", Members::AllBut(&["relationKind"])),

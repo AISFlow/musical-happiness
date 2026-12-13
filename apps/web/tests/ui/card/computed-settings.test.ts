@@ -8,11 +8,16 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ComputedSettings from '$lib/features/card/ComputedSettings.svelte';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { BackendError } from '$lib/state/backend.ts';
+import type { Computed, FormulaError, FormulaErrorKind } from '$lib/state/computed-types.ts';
 
 import { openFirstBoard } from '../../state/support.ts';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  void setLocale('en', { reload: false });
+});
 
 async function setupBoard() {
   const made = await openFirstBoard();
@@ -86,4 +91,81 @@ describe('ComputedSettings', () => {
     });
     expect(onDone).not.toHaveBeenCalled();
   });
+
+  it('words every formula error kind in both languages, with no server prose fallback', async () => {
+    const { board, backend, template } = await setupBoard();
+    let error: FormulaError = { kind: 'typeMismatch', at: 18, expected: 'number', found: 'text' };
+    const computed: Computed = {
+      values: () => Promise.resolve({}),
+      preview: () => Promise.resolve({ values: {}, error }),
+    };
+    Object.assign(backend, { computed: () => Promise.resolve(computed) });
+    const exact: [FormulaError, 'en' | 'ko', string][] = [
+      [error, 'en', 'Here a number is expected, not a text (at character 19)'],
+      [error, 'ko', '이 자리에는 숫자 값이 와야 합니다(지금은 텍스트) (19번째 글자)'],
+      [
+        { kind: 'typeMismatch', at: 3, found: 'bool' },
+        'en',
+        'Here true or false does not fit (at character 4)',
+      ],
+      [
+        { kind: 'typeMismatch', at: 3, found: 'bool' },
+        'ko',
+        '이 자리에는 참 또는 거짓 값을 쓸 수 없습니다 (4번째 글자)',
+      ],
+      [
+        { kind: 'cycle', at: 0 },
+        'en',
+        'Formulas would read each other in a circle (at character 1)',
+      ],
+      [{ kind: 'cycle', at: 0 }, 'ko', '수식들이 서로를 돌아가며 읽게 됩니다 (1번째 글자)'],
+    ];
+    for (const [told, locale, words] of exact) {
+      error = told;
+      await setLocale(locale, { reload: false });
+      render(ComputedSettings, { board, template: template('calc'), onDone: vi.fn() });
+      await waitFor(() => {
+        expect(screen.getByTestId('formula-preview').textContent.trim()).toBe(words);
+      });
+      cleanup();
+    }
+
+    const everyKind: FormulaErrorKind[] = [
+      'tooLong',
+      'syntax',
+      'tooDeep',
+      'tooManyNodes',
+      'unknownFunction',
+      'arity',
+      'unknownProperty',
+      'ambiguousProperty',
+      'unsupportedProperty',
+      'typeMismatch',
+      'cycle',
+    ];
+    const hangul = /[가-힣]/;
+    for (const kind of everyKind) {
+      error = { kind, at: 2 };
+      await setLocale('en', { reload: false });
+      render(ComputedSettings, { board, template: template('calc'), onDone: vi.fn() });
+      let english = '';
+      await waitFor(() => {
+        english = screen.getByTestId('formula-preview').textContent.trim();
+        expect(english).toContain('3');
+      });
+      cleanup();
+
+      await setLocale('ko', { reload: false });
+      render(ComputedSettings, { board, template: template('calc'), onDone: vi.fn() });
+      let korean = '';
+      await waitFor(() => {
+        korean = screen.getByTestId('formula-preview').textContent.trim();
+        expect(korean).toContain('3');
+      });
+      cleanup();
+
+      expect(english, kind).not.toMatch(hangul);
+      expect(korean, kind).toMatch(hangul);
+    }
+  }, 30_000);
 });

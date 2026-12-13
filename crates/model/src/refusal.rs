@@ -46,6 +46,12 @@ refusal_reasons! {
     /// a `multiSelect` that its property no longer has, as when the option was taken
     /// away or replaced after the question was read.
     UnknownOption => "unknown_option";
+    /// The value is one another member of the request already has: a name or an
+    /// identifier given twice where each is one of its own.
+    Duplicate => "duplicate";
+    /// The value is a name the server keeps for itself: a property of front matter
+    /// named `tags`.
+    Reserved => "reserved";
     /// The value is one the member cannot have, for a cause no finer than that.
     Invalid => "invalid";
 }

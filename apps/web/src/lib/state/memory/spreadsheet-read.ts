@@ -4,11 +4,11 @@
  * UTF-8 or UTF-16 by its mark, else UTF-8, else CP949; its delimiter sniffed
  * from its first line; a workbook's sheet; and the same bounds and refusals.
  */
-import type {
-  SpreadsheetEncoding,
-  SpreadsheetFormat,
-  SpreadsheetWarning,
-  SpreadsheetWarningCode,
+import {
+  columnLetters,
+  type SpreadsheetEncoding,
+  type SpreadsheetFormat,
+  type SpreadsheetWarning,
 } from '../spreadsheet-import-types.ts';
 
 import { fail } from './refuse.ts';
@@ -43,25 +43,14 @@ export interface Grid {
   readonly warnings: SpreadsheetWarning[];
 }
 
-/** Says something of the sheet, the first `MAX_WARNINGS` times; then once that there is more. */
-export function warn(
-  warnings: SpreadsheetWarning[],
-  code: SpreadsheetWarningCode,
-  message: string,
-  row?: number,
-  column?: number,
-): void {
-  if (warnings.length > MAX_WARNINGS) return;
-  if (warnings.length === MAX_WARNINGS) {
-    warnings.push({ code: 'more', message: 'more was read otherwise than it is written' });
+/** Says something of the sheet, the first `MAX_WARNINGS` times; then how many more there were. */
+export function warn(warnings: SpreadsheetWarning[], warning: SpreadsheetWarning): void {
+  if (warnings.length < MAX_WARNINGS) {
+    warnings.push(warning);
     return;
   }
-  warnings.push({
-    code,
-    message,
-    ...(row === undefined ? {} : { row }),
-    ...(column === undefined ? {} : { column }),
-  });
+  const more = warnings.at(MAX_WARNINGS);
+  warnings[MAX_WARNINGS] = { code: 'more', count: (more?.count ?? 0) + 1 };
 }
 
 const refuse = (reason: string, detail: string): never => fail(422, detail, { reason });
@@ -75,15 +64,6 @@ export function fileStem(fileName: string): string {
     return code >= 0x20 && (code < 0x7f || code > 0x9f);
   });
   return trimWhite(kept.join(''));
-}
-
-export function columnLetters(index: number): string {
-  let [letters, rest] = ['', index + 1];
-  while (rest > 0) {
-    letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters;
-    rest = Math.floor((rest - 1) / 26);
-  }
-  return letters;
 }
 
 function decodeText(bytes: Uint8Array): { text: string; encoding: SpreadsheetEncoding } {
@@ -254,13 +234,7 @@ function headersOf(header: GridRow, width: number, warnings: SpreadsheetWarning[
     let base = text;
     if (text === '') {
       base = columnLetters(index);
-      warn(
-        warnings,
-        'headerRenamed',
-        `column ${base} has no header: it is named ${base}`,
-        header.number,
-        index,
-      );
+      warn(warnings, { code: 'headerMissing', row: header.number, column: index, name: base });
     }
     let [name, count] = [base, 1];
     while (headers.some((seen) => seen.toLowerCase() === name.toLowerCase())) {
@@ -268,13 +242,7 @@ function headersOf(header: GridRow, width: number, warnings: SpreadsheetWarning[
       name = `${base} (${count})`;
     }
     if (count > 1) {
-      warn(
-        warnings,
-        'headerRenamed',
-        `the header "${base}" is repeated: this one is named "${name}"`,
-        header.number,
-        index,
-      );
+      warn(warnings, { code: 'headerRepeated', row: header.number, column: index, name });
     }
     headers.push(name);
   }
@@ -322,15 +290,8 @@ async function readSource(
         refuse('spreadsheet_unsupported', 'the file is no .xlsx workbook');
       return refuse('spreadsheet_unreadable', 'the workbook is corrupt');
     }
-    for (const name of workbook.passedOver)
-      warn(warnings, 'other', `the sheet "${name}" was passed over: it is past a bound`);
-    if (workbook.formulas > 0) {
-      warn(
-        warnings,
-        'formulaValue',
-        `${workbook.formulas} cells hold formulas: the values they had when the workbook was last saved are read`,
-      );
-    }
+    if (workbook.formulas > 0) warn(warnings, { code: 'formulaValue', count: workbook.formulas });
+    for (const name of workbook.passedOver) warn(warnings, { code: 'sheetPassedOver', name });
     return { ...workbook, format: 'xlsx', encoding: 'utf8' };
   }
   if (['xlsx', 'xlsm'].includes(extension)) {
@@ -389,7 +350,11 @@ export async function readGrid(
     if (cells.length > 0) rows.push({ number: row.number, cells });
   }
   if (removed > 0)
-    warn(warnings, 'controlCharacters', `${removed} control characters were removed`, firstRow);
+    warn(warnings, {
+      code: 'controlCharacters',
+      count: removed,
+      ...(firstRow === undefined ? {} : { row: firstRow }),
+    });
   const header = rows.shift();
   if (!header)
     return refuse('spreadsheet_empty', `the sheet "${source.selected}" has nothing in it`);

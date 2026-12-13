@@ -29,24 +29,47 @@ export function isImportableType(type: PropertyType): type is ImportableType {
   return (IMPORTABLE_TYPES as readonly PropertyType[]).includes(type);
 }
 
+/** A column of a sheet as the sheet names it: `A` for the first, `Z`, then `AA` for the 27th. */
+export function columnLetters(index: number): string {
+  let [letters, rest] = ['', index + 1];
+  while (rest > 0) {
+    letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters;
+    rest = Math.floor((rest - 1) / 26);
+  }
+  return letters;
+}
+
 export type SpreadsheetWarningCode =
   | 'controlCharacters'
-  | 'headerRenamed'
+  | 'headerMissing'
+  | 'headerRepeated'
   | 'titleCut'
   | 'valueCut'
   | 'valueDropped'
+  | 'valueMismatch'
   | 'optionLimit'
+  | 'choicesDropped'
+  | 'choiceCut'
   | 'formulaValue'
+  | 'sheetPassedOver'
+  | 'bodyFilesDropped'
   | 'bodyDropped'
-  | 'more'
-  | 'other';
+  | 'more';
 
-/** Something of the sheet that was read otherwise than it is written; `row` as the sheet numbers it. */
+/**
+ * Something of the sheet that was read otherwise than it is written, with the
+ * values its code names (the server's `SpreadsheetWarningCode`): `row` as the
+ * sheet numbers it, `column` from 0, how many (`count`), the bound met
+ * (`limit`), the header, property or sheet (`name`), and the property's type.
+ */
 export interface SpreadsheetWarning {
   readonly code: SpreadsheetWarningCode;
   readonly row?: number;
   readonly column?: number;
-  readonly message: string;
+  readonly count?: number;
+  readonly limit?: number;
+  readonly name?: string;
+  readonly propertyType?: PropertyType;
 }
 
 /** What a column is read as when nobody says otherwise. */

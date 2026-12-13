@@ -8,6 +8,7 @@ import { m } from '$lib/i18n/paraglide/messages.js';
 import type { PropertyTemplate } from '$lib/logic/wire.ts';
 import { isBackendError } from '$lib/state/backend.ts';
 import {
+  columnLetters,
   IMPORTABLE_TYPES,
   isImportableType,
   type ColumnMapping,
@@ -162,11 +163,57 @@ export function shownRows(preview: SpreadsheetPreview): string[][] {
     .map((row) => preview.headers.map((_, index) => row[index] ?? ''));
 }
 
-/** A warning as the dialog lists it: where it is, then what. */
+/** What a warning says, in the reader's words, of the values its code names. */
+function warningWords(warning: SpreadsheetWarning): string {
+  const count = warning.count ?? 0;
+  const limit = warning.limit ?? 0;
+  const name = warning.name ?? '';
+  switch (warning.code) {
+    case 'controlCharacters':
+      return m.board_import_warning_controlCharacters({ count });
+    case 'headerMissing':
+      return m.board_import_warning_headerMissing({ name });
+    case 'headerRepeated':
+      return m.board_import_warning_headerRepeated({ name });
+    case 'titleCut':
+      return m.board_import_warning_titleCut({ limit });
+    case 'valueCut':
+      return m.board_import_warning_valueCut({ name });
+    case 'valueDropped':
+      return m.board_import_warning_valueDropped({ name });
+    case 'valueMismatch':
+      return m.board_import_warning_valueMismatch({
+        type:
+          warning.propertyType && isImportableType(warning.propertyType)
+            ? importableTypeName(warning.propertyType)
+            : m['PropertyType.Unknown'](),
+      });
+    case 'optionLimit':
+      return m.board_import_warning_optionLimit();
+    case 'choicesDropped':
+      return m.board_import_warning_choicesDropped({ count, limit });
+    case 'choiceCut':
+      return m.board_import_warning_choiceCut({ limit });
+    case 'formulaValue':
+      return m.board_import_warning_formulaValue({ count });
+    case 'sheetPassedOver':
+      return m.board_import_warning_sheetPassedOver({ name });
+    case 'bodyFilesDropped':
+      return m.board_import_warning_bodyFilesDropped();
+    case 'bodyDropped':
+      return m.board_import_warning_bodyDropped();
+    case 'more':
+      return m.board_import_warning_more({ count });
+  }
+}
+
+/** A warning as the dialog lists it: where it is (its row, and its column by its letters), then what. */
 export function warningLine(warning: SpreadsheetWarning): string {
-  if (warning.row !== undefined)
-    return m.board_import_warning_row({ row: warning.row, message: warning.message });
-  return warning.message;
+  const message = warningWords(warning);
+  const { row, column } = warning;
+  if (row === undefined) return message;
+  if (column === undefined) return m.board_import_warning_row({ row, message });
+  return m.board_import_warning_cell({ row, column: columnLetters(column), message });
 }
 
 /** What a refusal of the server means to the reader. */

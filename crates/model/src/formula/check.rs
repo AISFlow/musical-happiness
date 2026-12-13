@@ -19,54 +19,43 @@ pub(super) fn type_of(
         NodeKind::Number(_) => Ok(FormulaType::Number),
         NodeKind::Text(_) => Ok(FormulaType::Text),
         NodeKind::Bool(_) => Ok(FormulaType::Bool),
-        NodeKind::Property(index) => references.get(*index).copied().ok_or_else(|| {
-            FormulaError::at(
-                FormulaErrorKind::UnknownProperty,
-                node.at,
-                "unknown property",
-            )
-        }),
+        NodeKind::Property(index) => references
+            .get(*index)
+            .copied()
+            .ok_or_else(|| FormulaError::at(FormulaErrorKind::UnknownProperty, node.at)),
         NodeKind::Negate(operand) => {
-            want(operand, of(operand)?, FormulaType::Number, "a minus sign")?;
+            want(operand, of(operand)?, FormulaType::Number)?;
             Ok(FormulaType::Number)
         }
         NodeKind::Not(operand) => {
-            want(operand, of(operand)?, FormulaType::Bool, "not")?;
+            want(operand, of(operand)?, FormulaType::Bool)?;
             Ok(FormulaType::Bool)
         }
         NodeKind::Sum(first, rest) => {
-            want(first, of(first)?, FormulaType::Number, "+ and -")?;
+            want(first, of(first)?, FormulaType::Number)?;
             for (_, operand) in rest {
-                want(operand, of(operand)?, FormulaType::Number, "+ and -")?;
+                want(operand, of(operand)?, FormulaType::Number)?;
             }
             Ok(FormulaType::Number)
         }
         NodeKind::Product(first, rest) => {
-            want(first, of(first)?, FormulaType::Number, "*, / and %")?;
+            want(first, of(first)?, FormulaType::Number)?;
             for (_, operand) in rest {
-                want(operand, of(operand)?, FormulaType::Number, "*, / and %")?;
+                want(operand, of(operand)?, FormulaType::Number)?;
             }
             Ok(FormulaType::Number)
         }
         NodeKind::Compare(operator, left, right) => {
             let left_type = of(left)?;
-            want(
-                right,
-                of(right)?,
-                left_type,
-                "the two sides of a comparison",
-            )?;
+            want(right, of(right)?, left_type)?;
             if operator.orders() && left_type == FormulaType::Bool {
-                return Err(mismatch(
-                    node,
-                    "true and false have no order: compare with == or !=",
-                ));
+                return Err(FormulaError::mismatch(node.at, FormulaType::Bool, None));
             }
             Ok(FormulaType::Bool)
         }
         NodeKind::And(operands) | NodeKind::Or(operands) => {
             for operand in operands {
-                want(operand, of(operand)?, FormulaType::Bool, "and and or")?;
+                want(operand, of(operand)?, FormulaType::Bool)?;
             }
             Ok(FormulaType::Bool)
         }
@@ -84,35 +73,35 @@ fn call(
         let argument = arguments.get(index).unwrap_or(node);
         Ok((type_of(argument, references)?, argument))
     };
-    let argument = |index: usize, wanted: FormulaType, name: &str| -> Result<(), FormulaError> {
+    let argument = |index: usize, wanted: FormulaType| -> Result<(), FormulaError> {
         let (found, at) = of(index)?;
-        want(at, found, wanted, name)
+        want(at, found, wanted)
     };
     match function {
         Function::If => {
-            argument(0, FormulaType::Bool, "the condition of if")?;
+            argument(0, FormulaType::Bool)?;
             let (then_type, _) = of(1)?;
-            argument(2, then_type, "the two branches of if")?;
+            argument(2, then_type)?;
             Ok(then_type)
         }
         Function::Round => {
-            argument(0, FormulaType::Number, "round")?;
+            argument(0, FormulaType::Number)?;
             if arguments.len() > 1 {
-                argument(1, FormulaType::Number, "the decimals of round")?;
+                argument(1, FormulaType::Number)?;
             }
             Ok(FormulaType::Number)
         }
         Function::Abs => {
-            argument(0, FormulaType::Number, "abs")?;
+            argument(0, FormulaType::Number)?;
             Ok(FormulaType::Number)
         }
         Function::Min | Function::Max => {
             let (first, at) = of(0)?;
             if !matches!(first, FormulaType::Number | FormulaType::Date) {
-                return Err(mismatch(at, "min and max take numbers or dates"));
+                return Err(FormulaError::mismatch(at.at, first, None));
             }
             for index in 1..arguments.len() {
-                argument(index, first, "min and max")?;
+                argument(index, first)?;
             }
             Ok(first)
         }
@@ -123,25 +112,25 @@ fn call(
             Ok(FormulaType::Text)
         }
         Function::Len => {
-            argument(0, FormulaType::Text, "len")?;
+            argument(0, FormulaType::Text)?;
             Ok(FormulaType::Number)
         }
         Function::Contains => {
-            argument(0, FormulaType::Text, "contains")?;
-            argument(1, FormulaType::Text, "contains")?;
+            argument(0, FormulaType::Text)?;
+            argument(1, FormulaType::Text)?;
             Ok(FormulaType::Bool)
         }
         Function::DaysBetween => {
-            argument(0, FormulaType::Date, "daysBetween")?;
-            argument(1, FormulaType::Date, "daysBetween")?;
+            argument(0, FormulaType::Date)?;
+            argument(1, FormulaType::Date)?;
             Ok(FormulaType::Number)
         }
         Function::DaysUntil => {
-            argument(0, FormulaType::Date, "daysUntil")?;
+            argument(0, FormulaType::Date)?;
             Ok(FormulaType::Number)
         }
         Function::IsOverdue => {
-            argument(0, FormulaType::Date, "isOverdue")?;
+            argument(0, FormulaType::Date)?;
             Ok(FormulaType::Bool)
         }
         Function::Empty => {
@@ -151,25 +140,10 @@ fn call(
     }
 }
 
-fn want(
-    node: &Node,
-    found: FormulaType,
-    wanted: FormulaType,
-    what: &str,
-) -> Result<(), FormulaError> {
+/// Whether `node`, of the type `found`, is of the type `wanted` its place takes.
+fn want(node: &Node, found: FormulaType, wanted: FormulaType) -> Result<(), FormulaError> {
     if found == wanted {
         return Ok(());
     }
-    Err(mismatch(
-        node,
-        &format!(
-            "{what}: a {} is expected here, not a {}",
-            wanted.as_str(),
-            found.as_str()
-        ),
-    ))
-}
-
-fn mismatch(node: &Node, detail: &str) -> FormulaError {
-    FormulaError::at(FormulaErrorKind::TypeMismatch, node.at, detail)
+    Err(FormulaError::mismatch(node.at, found, Some(wanted)))
 }

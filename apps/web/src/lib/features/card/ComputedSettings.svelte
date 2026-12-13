@@ -21,7 +21,12 @@
   import type { DeadlineTzMode, PropertyTemplate, RollupSettings } from '$lib/logic/wire.ts';
   import { regional } from '$lib/regional.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
-  import type { FormulaPreview, FormulaType } from '$lib/state/computed-types.ts';
+  import type {
+    FormulaError,
+    FormulaErrorKind,
+    FormulaPreview,
+    FormulaType,
+  } from '$lib/state/computed-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
@@ -46,7 +51,7 @@
     bool: m.formula_type_bool,
     date: m.formula_type_date,
   };
-  const ERRORS: Record<string, () => string> = {
+  const ERRORS: Record<FormulaErrorKind, () => string> = {
     tooLong: m.formula_error_tooLong,
     syntax: m.formula_error_syntax,
     tooDeep: m.formula_error_tooDeep,
@@ -141,13 +146,22 @@
     asked += 1;
   });
 
+  /** What is wrong, with the types a mismatch met where the server names them. */
+  function reasonOf(error: FormulaError): string {
+    const { expected, found } = error;
+    if (error.kind !== 'typeMismatch' || found === undefined) return ERRORS[error.kind]();
+    const met = TYPES[found]();
+    return expected === undefined
+      ? m.formula_error_typeMismatch_found({ found: met })
+      : m.formula_error_typeMismatch_types({ expected: TYPES[expected](), found: met });
+  }
+
   const said = $derived.by(() => {
     if (checking) return m.formula_checking();
     if (failed) return m.formula_preview_failed();
     if (!preview) return '';
     if (preview.error) {
-      const reason = (ERRORS[preview.error.kind] ?? (() => preview?.error?.detail ?? ''))();
-      return m.formula_error({ reason, at: preview.error.at + 1 });
+      return m.formula_error({ reason: reasonOf(preview.error), at: preview.error.at + 1 });
     }
     const type = preview.valueType ? TYPES[preview.valueType]() : '';
     const sample = Object.values(preview.values)[0];

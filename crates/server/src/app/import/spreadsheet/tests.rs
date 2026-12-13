@@ -144,19 +144,25 @@ fn headers_are_named_and_control_characters_go() {
     let grid = read_grid("h.csv", text.as_bytes(), None).expect("read");
     assert_eq!(grid.headers, ["Name", "B", "name (2)", "Name (3)"]);
     assert_eq!(grid.rows[0].cells, ["ab", "c", "", "d"]);
-    let codes: Vec<SpreadsheetWarningCode> = grid
-        .warnings
-        .into_list()
-        .into_iter()
-        .map(|warning| warning.code)
-        .collect();
+    let warnings = grid.warnings.into_list();
     assert_eq!(
-        codes,
+        warnings,
         [
-            SpreadsheetWarningCode::ControlCharacters,
-            SpreadsheetWarningCode::HeaderRenamed,
-            SpreadsheetWarningCode::HeaderRenamed,
-            SpreadsheetWarningCode::HeaderRenamed,
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::ControlCharacters)
+                .at_row(2)
+                .counting(3_u32),
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderMissing)
+                .at_row(1)
+                .at_column(1)
+                .named("B"),
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderRepeated)
+                .at_row(1)
+                .at_column(2)
+                .named("name (2)"),
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderRepeated)
+                .at_row(1)
+                .at_column(3)
+                .named("Name (3)"),
         ]
     );
     let decomposed = "제목\n\u{1100}\u{1161}\n";
@@ -312,7 +318,7 @@ fn files_a_body_names_are_left_out_with_a_warning() {
         .warnings
         .into_list()
         .iter()
-        .filter(|warning| warning.code == SpreadsheetWarningCode::BodyDropped)
+        .filter(|warning| warning.code == SpreadsheetWarningCode::BodyFilesDropped)
         .map(|warning| warning.row)
         .collect();
     assert_eq!(dropped, [Some(2), Some(3)]);

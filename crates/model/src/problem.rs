@@ -97,8 +97,9 @@ pub struct InvalidInput {
     /// what the check found: `required` (missing or blank), `too_short`, `too_long`,
     /// `invalid_format` (not the form the member has), `invalid_characters`, `unknown`
     /// (the request has no such member), `unknown_option` (a choice the question no
-    /// longer offers: taken away or replaced since it was read), or `invalid` where no
-    /// finer cause is told.
+    /// longer offers: taken away or replaced since it was read), `duplicate` (a name or
+    /// identifier given twice where each is one of its own), `reserved` (a name the
+    /// server keeps for itself), or `invalid` where no finer cause is told.
     pub reason: String,
 }
 

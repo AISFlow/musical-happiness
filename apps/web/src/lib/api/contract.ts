@@ -18444,14 +18444,17 @@ export interface components {
             thankYouMessage: string;
         };
         /**
-         * @description Why a formula is refused: what, where (the character it starts at, counted from 0),
-         *     and in English words.
+         * @description Why a formula is refused: what and where (the character it starts at, counted from
+         *     0), and for a type mismatch the types met. A client words it by `kind`; nothing of it
+         *     is prose.
          */
         FormulaError: {
             /** @description The character it is at, counted from 0. */
             at: number;
-            /** @description What is wrong, in English. */
-            detail: string;
+            /** @description For `typeMismatch`: the type the place takes, where it takes one type. */
+            expected?: components["schemas"]["FormulaType"];
+            /** @description For `typeMismatch`: the type the operand there comes to. */
+            found?: components["schemas"]["FormulaType"];
             /** @description What is wrong. */
             kind: components["schemas"]["FormulaErrorKind"];
         };
@@ -19362,8 +19365,9 @@ export interface components {
              *     what the check found: `required` (missing or blank), `too_short`, `too_long`,
              *     `invalid_format` (not the form the member has), `invalid_characters`, `unknown`
              *     (the request has no such member), `unknown_option` (a choice the question no
-             *     longer offers: taken away or replaced since it was read), or `invalid` where no
-             *     finer cause is told.
+             *     longer offers: taken away or replaced since it was read), `duplicate` (a name or
+             *     identifier given twice where each is one of its own), `reserved` (a name the
+             *     server keeps for itself), or `invalid` where no finer cause is told.
              */
             reason: string;
         };
@@ -25122,7 +25126,10 @@ export interface components {
              */
             sheet?: string;
         };
-        /** @description Something an import says of the rows it read. */
+        /**
+         * @description Something an import says of the rows it read: what, and the values a client words it
+         *     with. Which members a warning has is said by its code.
+         */
         SpreadsheetWarning: {
             /** @description What it is about. */
             code: components["schemas"]["SpreadsheetWarningCode"];
@@ -25131,8 +25138,23 @@ export interface components {
              * @description The column it is about, counted from 0.
              */
             column?: number;
-            /** @description What happened, in English. */
-            message: string;
+            /**
+             * Format: int32
+             * @description How many there were: characters, choices, cells or warnings.
+             */
+            count?: number;
+            /**
+             * Format: int32
+             * @description The bound it met: the characters or the choices kept.
+             */
+            limit?: number;
+            /**
+             * @description The name it is about, as the sheet or the board has it: a header, a property or
+             *     a sheet.
+             */
+            name?: string;
+            /** @description The type of the property whose value it is about. */
+            propertyType?: components["schemas"]["PropertyType"];
             /**
              * Format: int32
              * @description The row of the sheet it is about, counted from 1 with the header as row 1.
@@ -25140,10 +25162,11 @@ export interface components {
             row?: number;
         };
         /**
-         * @description Why an import says something of the rows it read besides what it made.
+         * @description Why an import says something of the rows it read besides what it made. Each names
+         *     the members of the `SpreadsheetWarning` it is told with; a client words it by them.
          * @enum {string}
          */
-        SpreadsheetWarningCode: "controlCharacters" | "headerRenamed" | "titleCut" | "valueCut" | "valueDropped" | "optionLimit" | "formulaValue" | "bodyDropped" | "more" | "other";
+        SpreadsheetWarningCode: "controlCharacters" | "headerMissing" | "headerRepeated" | "titleCut" | "valueCut" | "valueDropped" | "valueMismatch" | "optionLimit" | "choicesDropped" | "choiceCut" | "formulaValue" | "sheetPassedOver" | "bodyFilesDropped" | "bodyDropped" | "more";
         /** @description Request body for starting a live timer (`POST /users/me/time/start`). */
         StartTimeEntryRequest: {
             /** @description Optional card (non-template) or unit identifier to track time against. */
@@ -26219,7 +26242,7 @@ export interface components {
              * @description The checklist items of the body.
              */
             tasksTotal: number;
-            /** @description The note's title (`Day 1`, `개요 · 예약 · 준비`, …). */
+            /** @description The note's title: empty for an untitled day, which the reader's language names. */
             title: string;
             /** @description The trip the note is of. */
             tripId: string;

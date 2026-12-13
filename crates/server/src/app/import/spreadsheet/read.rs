@@ -7,8 +7,8 @@
 use encoding_rs::{EUC_KR, Encoding};
 use fvoci_model::{
     SPREADSHEET_MAX_BYTES, SPREADSHEET_MAX_CELL_BYTES, SPREADSHEET_MAX_COLUMNS,
-    SPREADSHEET_MAX_ROWS, SpreadsheetEncoding, SpreadsheetFormat, SpreadsheetWarningCode,
-    SpreadsheetWarnings,
+    SPREADSHEET_MAX_ROWS, SpreadsheetEncoding, SpreadsheetFormat, SpreadsheetWarning,
+    SpreadsheetWarningCode, SpreadsheetWarnings,
 };
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -145,24 +145,12 @@ pub(super) fn read_grid(
             let workbook = read_workbook(bytes, sheet).map_err(workbook_refusal)?;
             let mut warnings = SpreadsheetWarnings::new();
             if workbook.formula_cells > 0 {
-                warnings.push(
-                    SpreadsheetWarningCode::FormulaValue,
-                    None,
-                    None,
-                    format!(
-                        "{} cells hold formulas: the values they had when the workbook was last \
-                         saved are read",
-                        workbook.formula_cells
-                    ),
-                );
+                let formulas = SpreadsheetWarning::new(SpreadsheetWarningCode::FormulaValue);
+                warnings.push(formulas.counting(workbook.formula_cells));
             }
-            for (name, why) in &workbook.passed_over {
-                warnings.push(
-                    SpreadsheetWarningCode::Other,
-                    None,
-                    None,
-                    format!("the sheet {name:?} was passed over: {why}"),
-                );
+            for (name, _) in &workbook.passed_over {
+                let passed = SpreadsheetWarning::new(SpreadsheetWarningCode::SheetPassedOver);
+                warnings.push(passed.named(name.as_str()));
             }
             let rows = workbook
                 .rows
@@ -498,12 +486,10 @@ fn clean_rows(
         }
     }
     if removed > 0 {
-        warnings.push(
-            SpreadsheetWarningCode::ControlCharacters,
-            first_row,
-            None,
-            format!("{removed} control characters were removed"),
-        );
+        let removed = SpreadsheetWarning::new(SpreadsheetWarningCode::ControlCharacters)
+            .at_row(first_row)
+            .counting(removed);
+        warnings.push(removed);
     }
     Ok(cleaned)
 }
@@ -598,11 +584,12 @@ fn headers_of(header: &GridRow, width: usize, warnings: &mut SpreadsheetWarnings
         let column = u32::try_from(index).ok();
         let base = if text.is_empty() {
             let letters = column_letters(index);
+            let missing = SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderMissing);
             warnings.push(
-                SpreadsheetWarningCode::HeaderRenamed,
-                Some(header.number),
-                column,
-                format!("column {letters} has no header: it is named {letters}"),
+                missing
+                    .at_row(header.number)
+                    .at_column(column)
+                    .named(&letters),
             );
             letters
         } else {
@@ -618,11 +605,12 @@ fn headers_of(header: &GridRow, width: usize, warnings: &mut SpreadsheetWarnings
             name = format!("{base} ({count})");
         }
         if count > 1 {
+            let repeated = SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderRepeated);
             warnings.push(
-                SpreadsheetWarningCode::HeaderRenamed,
-                Some(header.number),
-                column,
-                format!("the header {base:?} is repeated: this one is named {name:?}"),
+                repeated
+                    .at_row(header.number)
+                    .at_column(column)
+                    .named(&name),
             );
         }
         headers.push(name);

@@ -102,29 +102,17 @@ fn number(chars: &[char], at: usize) -> Result<(Token, usize), FormulaError> {
     if chars.get(at + len) == Some(&'.') {
         let fraction = digits(at + len + 1);
         if fraction == 0 {
-            return Err(FormulaError::at(
-                FormulaErrorKind::Syntax,
-                at,
-                "a number has digits after its point",
-            ));
+            return Err(FormulaError::at(FormulaErrorKind::Syntax, at));
         }
         len += 1 + fraction;
     }
     if whole == 0 && len == 0 {
-        return Err(FormulaError::at(
-            FormulaErrorKind::Syntax,
-            at,
-            "a number starts with a digit",
-        ));
+        return Err(FormulaError::at(FormulaErrorKind::Syntax, at));
     }
     let written: String = chars[at..at + len].iter().collect();
     match written.parse::<f64>() {
         Ok(number) if number.is_finite() => Ok((Token::Number(number), len)),
-        _ => Err(FormulaError::at(
-            FormulaErrorKind::Syntax,
-            at,
-            "the number is too large",
-        )),
+        _ => Err(FormulaError::at(FormulaErrorKind::Syntax, at)),
     }
 }
 
@@ -136,11 +124,7 @@ fn quoted(chars: &[char], at: usize) -> Result<(Token, usize), FormulaError> {
     loop {
         match chars.get(index) {
             None => {
-                return Err(FormulaError::at(
-                    FormulaErrorKind::Syntax,
-                    at,
-                    "a text is closed by a double quote",
-                ));
+                return Err(FormulaError::at(FormulaErrorKind::Syntax, at));
             }
             Some('"') => return Ok((Token::Text(text), index + 1 - at)),
             Some('\\') => match chars.get(index + 1) {
@@ -149,11 +133,7 @@ fn quoted(chars: &[char], at: usize) -> Result<(Token, usize), FormulaError> {
                     index += 2;
                 }
                 _ => {
-                    return Err(FormulaError::at(
-                        FormulaErrorKind::Syntax,
-                        index,
-                        "a backslash in a text is followed by \" or \\",
-                    ));
+                    return Err(FormulaError::at(FormulaErrorKind::Syntax, index));
                 }
             },
             Some(other) => {
@@ -187,10 +167,6 @@ fn mark(chars: &[char], at: usize) -> Result<(Token, usize), FormulaError> {
         ('*', _) => one(Token::Star),
         ('/', _) => one(Token::Slash),
         ('%', _) => one(Token::Percent),
-        (other, _) => Err(FormulaError::at(
-            FormulaErrorKind::Syntax,
-            at,
-            format!("a formula has no {other:?}"),
-        )),
+        _ => Err(FormulaError::at(FormulaErrorKind::Syntax, at)),
     }
 }

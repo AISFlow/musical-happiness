@@ -168,7 +168,7 @@ async function importedWithNotes(
   const real = imports.importSpreadsheetBoard.bind(imports);
   vi.spyOn(imports, 'importSpreadsheetBoard').mockImplementation(async (...args) => ({
     ...(await real(...args)),
-    warnings: [{ code: 'titleCut', row: 2, message: 'a title was cut' }],
+    warnings: [{ code: 'titleCut', row: 2, limit: 255 }],
   }));
   const onOpenBoard = vi.fn<(boardId: string, viewId: string) => void>();
   const view = render(ImportSpreadsheetDialog, { props: { open: true, board, onOpenBoard } });

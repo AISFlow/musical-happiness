@@ -8,9 +8,9 @@ use fvoci_model::{
     Container, ContainerKind, ContainerVisibility, ContainersAndBlocks, ImportColumn, ImportRow,
     InferredColumn, JsonMap, NewOptions, PAGE_ORDER_FIELD, PropertyType,
     SPREADSHEET_INFERENCE_ROWS, SPREADSHEET_MAX_CARD_BYTES, SPREADSHEET_PREVIEW_ROWS,
-    SpreadsheetCards, SpreadsheetPreview, SpreadsheetWarningCode, SpreadsheetWarnings,
-    choose_title_column, infer_column, is_importable_type, json_bytes, new_id, plan_cards,
-    spread_view_orders,
+    SpreadsheetCards, SpreadsheetPreview, SpreadsheetWarning, SpreadsheetWarningCode,
+    SpreadsheetWarnings, choose_title_column, infer_column, is_importable_type, json_bytes, new_id,
+    plan_cards, spread_view_orders,
 };
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
@@ -339,23 +339,16 @@ fn body_of_row(
     let column = column.and_then(|at| u32::try_from(at).ok());
     match body_of_markdown(None, markdown) {
         Ok(BodyChange::Set(body)) if !body.file_ids().is_empty() => {
-            warnings.push(
-                SpreadsheetWarningCode::BodyDropped,
-                Some(row),
-                column,
-                "the images and files the Markdown names were left out: an import brings no files",
-            );
+            let files = SpreadsheetWarning::new(SpreadsheetWarningCode::BodyFilesDropped);
+            warnings.push(files.at_row(row).at_column(column));
             body.with_files_renamed(|_| None)
         }
         Ok(BodyChange::Set(body)) => Some(body),
         Ok(BodyChange::Clear | BodyChange::Keep) => None,
         Err(error) => {
-            warnings.push(
-                SpreadsheetWarningCode::BodyDropped,
-                Some(row),
-                column,
-                format!("the Markdown makes no body: {error}"),
-            );
+            tracing::debug!(row, %error, "an imported body is no Markdown the server reads");
+            let dropped = SpreadsheetWarning::new(SpreadsheetWarningCode::BodyDropped);
+            warnings.push(dropped.at_row(row).at_column(column));
             None
         }
     }
