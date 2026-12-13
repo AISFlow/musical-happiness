@@ -1,3 +1,4 @@
+<!-- fvoci: shrink-0 preserves sticky/pinned header rhythm inside scrollable flex dialogs. -->
 <script lang="ts">
 	import { cn, type WithElementRef } from "$lib/utils.js";
 	import type { HTMLAttributes } from "svelte/elements";
@@ -13,7 +14,7 @@
 <div
 	bind:this={ref}
 	data-slot="dialog-header"
-	class={cn("gap-2 flex flex-col", className)}
+	class={cn("gap-2 flex shrink-0 flex-col", className)}
 	{...restProps}
 >
 	{@render children?.()}

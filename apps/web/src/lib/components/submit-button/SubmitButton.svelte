@@ -20,6 +20,8 @@
     testId?: string | undefined;
     /** The id of the form it sends, where it stands outside it. */
     form?: string | undefined;
+    /** Optional screen-reader status announced while working. */
+    workingLabel?: string | undefined;
     children: Snippet;
   }
 
@@ -30,8 +32,15 @@
     class: className,
     testId,
     form,
+    workingLabel,
     children,
   }: Props = $props();
+
+  function guardDoubleSubmit(event: MouseEvent): void {
+    if (!working && !disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
 </script>
 
 <Button
@@ -39,12 +48,17 @@
   {variant}
   {form}
   disabled={working || disabled}
+  aria-disabled={working || disabled ? 'true' : undefined}
   aria-busy={working ? 'true' : undefined}
   data-testid={testId}
   class={['roomy:min-h-touch', className]}
+  onclick={guardDoubleSubmit}
 >
   {#if working}
     <LoaderCircleIcon class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
   {/if}
   {@render children()}
 </Button>
+{#if workingLabel !== undefined}
+  <span class="sr-only empty:hidden" role="status">{working ? workingLabel : ''}</span>
+{/if}

@@ -127,7 +127,22 @@
     if (onIconChange) onIconChange(next);
     else void banner.applySave({ icon: next || null });
   }
+
+  function closeOpenMenuOnEscape(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return;
+    if (banner.pickerOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      banner.pickerOpen = false;
+    } else if (banner.iconMenuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      banner.iconMenuOpen = false;
+    }
+  }
 </script>
+
+<svelte:window onkeydown={closeOpenMenuOnEscape} />
 
 <div class="contents" {@attach () => banner.start()}>
   {#if banner.loadFailed}
@@ -256,7 +271,11 @@
             {/each}
           </div>
           <div class="banner-upload-row">
-            <label class="banner-upload-btn" data-testid="banner-upload-button">
+            <label
+              class="banner-upload-btn"
+              aria-busy={banner.uploading ? 'true' : undefined}
+              data-testid="banner-upload-button"
+            >
               <UploadIcon class="size-3.5" aria-hidden="true" />
               <span>{banner.uploading ? m.banner_uploading() : m.banner_upload_cover()}</span>
               <input

@@ -377,7 +377,7 @@
     openSearch(event.currentTarget);
   }}
 >
-  <SearchIcon />
+  <SearchIcon aria-hidden="true" />
 </IconButton>
 
 {#if session}

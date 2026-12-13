@@ -25,12 +25,12 @@
 </script>
 
 <div class="grid h-full place-items-center p-6 text-center" data-testid="not-found">
-  <div>
-    <h1 class="text-lg font-medium">{m.app_not_found_title()}</h1>
-    <p class="mt-1 text-muted-foreground" role="alert">{m.app_page_not_found()}</p>
-    <p class="mt-1 text-sm text-muted-foreground">{m.app_board_not_found_hint()}</p>
+  <div class="flex max-w-md flex-col items-center gap-2">
+    <h1 class="text-lg font-semibold tracking-tight text-foreground">{m.app_not_found_title()}</h1>
+    <p class="text-sm text-muted-foreground" role="alert">{m.app_page_not_found()}</p>
+    <p class="text-sm text-muted-foreground">{m.app_board_not_found_hint()}</p>
     <a
-      class="mt-4 inline-block underline underline-offset-4 roomy:py-3"
+      class="mt-2 inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted roomy:min-h-touch"
       href={router.href({})}
       onclick={goHome}
     >

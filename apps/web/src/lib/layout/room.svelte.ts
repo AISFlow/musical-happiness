@@ -26,13 +26,11 @@ import { MediaQuery } from 'svelte/reactivity';
 export type Stage = 'compact' | 'medium' | 'expanded';
 
 /** A length the style sheet gives in rem, in pixels at the reader's text size. */
-function boundary(name: string): number {
-  const root = document.documentElement;
-  const style = getComputedStyle(root);
+function boundary(name: string, fallbackRem = 0): number {
+  const style = getComputedStyle(document.documentElement);
   const value = style.getPropertyValue(name).trim();
-  // A page without the style sheet (a unit test) has no boundaries: everything is wide.
-  if (!value.endsWith('rem')) return 0;
-  return parseFloat(value) * parseFloat(style.fontSize);
+  const rem = value.endsWith('rem') ? parseFloat(value) : fallbackRem;
+  return rem > 0 ? rem * (parseFloat(style.fontSize) || 16) : 0;
 }
 
 /** The size of the content of one element, kept up to date. */
@@ -42,7 +40,9 @@ export class Room {
   height = $state(0);
 
   /** False while nothing was measured: nobody should act on a width of 0. */
-  readonly measured = $derived(this.width > 0);
+  get measured(): boolean {
+    return this.width > 0;
+  }
 
   /** Follows an element from now on. For `{@attach}`. */
   readonly attach = (element: HTMLElement): (() => void) => {
@@ -76,16 +76,32 @@ export class PageRoom extends Room {
     if (this.width >= boundary('--container-expanded')) return 'expanded';
     return this.width >= boundary('--container-medium') ? 'medium' : 'compact';
   });
+
+  /**
+   * Wide desktop surface (`>= --container-wide`, 90rem / 1440px) for 1920x1080
+   * and 2560x1440 monitors; false before mount or outside `expanded` stage.
+   */
+  get wide(): boolean {
+    return (
+      this.measured && this.stage === 'expanded' && this.width >= boundary('--container-wide', 90)
+    );
+  }
 }
 
 /** What the board has, once the sidebar has taken its part. */
 export class PaneRoom extends Room {
   /** Two columns of a kanban fit side by side. */
-  readonly columns = $derived(this.width >= boundary('--container-columns'));
+  get columns(): boolean {
+    return this.width >= boundary('--container-columns');
+  }
   /** A wide pane: wider columns of a kanban and a table. */
-  readonly header = $derived(this.width >= boundary('--container-header'));
+  get header(): boolean {
+    return this.width >= boundary('--container-header');
+  }
   /** The header of a view fits in one row, with every tool. */
-  readonly row = $derived(this.width >= boundary('--container-view-row'));
+  get row(): boolean {
+    return this.width >= boundary('--container-view-row');
+  }
 }
 
 /** The room the device keeps at each edge, in pixels: for parts that are placed by script. */

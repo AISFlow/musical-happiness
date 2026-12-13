@@ -117,7 +117,7 @@
   class={[
     'relative rounded-md border bg-card text-card-foreground',
     large ? 'p-4' : 'p-3',
-    lifted ? 'shadow-lg ring-2 ring-ring' : 'shadow-xs',
+    lifted && 'shadow-lg ring-2 ring-ring',
     selected && 'border-primary ring-2 ring-primary',
     className,
   ]}

@@ -19,7 +19,6 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { provideDialogFocus } from '$lib/layout/dialog-focus.svelte.ts';
   import * as Sheet from '$lib/ui/sheet/index.js';
 
   interface Props {
@@ -49,10 +48,6 @@
   }: Props = $props();
 
   let content = $state<HTMLElement | null>(null);
-  const sheetFocus = provideDialogFocus(() => open);
-  $effect(() => {
-    sheetFocus.bindSurface(content);
-  });
 
   closeOnBack(
     () => open,
@@ -81,19 +76,20 @@
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body && !content?.contains(active)) {
         event.preventDefault();
-      } else {
-        const back = returnFocus?.();
-        if (back?.isConnected) {
-          event.preventDefault();
-          back.focus({ preventScroll: true });
-        } else {
-          sheetFocus.restore(event, content);
-        }
+        return;
       }
-      onClosed?.();
+      const back = returnFocus?.();
+      if (back?.isConnected) {
+        event.preventDefault();
+        back.focus({ preventScroll: true });
+      }
     }}
+    onFocusRestored={onClosed}
   >
-    <Sheet.Header class="shrink-0 flex-row items-center gap-2 py-2 pr-2 pl-4">
+    <div aria-hidden="true" class="mx-auto mt-2 h-1 w-8 shrink-0 rounded-full bg-border"></div>
+    <Sheet.Header
+      class="shrink-0 flex-row items-center gap-2 border-b border-border py-2 pr-2 pl-4"
+    >
       <div class="min-w-0 flex-1">
         <Sheet.Title class="truncate pr-0">{title}</Sheet.Title>
         {#if subtitle}
@@ -103,7 +99,7 @@
         {/if}
       </div>
       <Sheet.Close
-        class="h-8 shrink-0 rounded-lg px-3 text-sm font-medium text-foreground hover:bg-muted roomy:h-touch"
+        class="h-8 shrink-0 rounded-lg px-3 text-sm font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 roomy:h-touch"
       >
         {m.ui_done()}
       </Sheet.Close>

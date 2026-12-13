@@ -198,7 +198,29 @@
   }
 
   const SHEET_LINE =
-    'flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-left hover:bg-muted active:bg-muted disabled:opacity-50 roomy:min-h-12 roomy:text-base';
+    'flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-left outline-none hover:bg-muted active:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 roomy:min-h-12 roomy:text-base';
+
+  /** Arrow/Home/End roving focus across sheet menu rows (ignoring modified tool shortcuts). */
+  function moveSheetFocus(event: KeyboardEvent & { currentTarget: HTMLUListElement }): void {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not([data-line-tool]):not(:disabled)',
+      ),
+    ];
+    if (items.length === 0) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : ((current === -1 ? 0 : current) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) %
+            items.length;
+    items[next]?.focus();
+  }
 </script>
 
 {#snippet sheetLine(action: MenuAction)}
@@ -308,7 +330,7 @@
       closed(triggerTarget);
     }}
   >
-    <ul class="px-2 pb-2" role="menu" aria-label={title} data-menu={uid}>
+    <ul class="px-2 pb-2" role="menu" aria-label={title} data-menu={uid} onkeydown={moveSheetFocus}>
       {#each actions as action (action.id)}
         <li
           role="none"
@@ -331,7 +353,7 @@
               aria-keyshortcuts={lineKeys(action)}
               data-action={action.id}
               disabled={action.disabled}
-              class={[SHEET_LINE, action.destructive && 'text-destructive']}
+              class={[SHEET_LINE, action.destructive && 'text-destructive hover:bg-destructive/10']}
               onclick={() => {
                 choose(action);
               }}

@@ -32,6 +32,11 @@
   import OwnSpaceLocked from '$lib/features/account/OwnSpaceLocked.svelte';
   import SignInNotice from '$lib/features/account/SignInNotice.svelte';
   import SsoRequired from '$lib/features/account/SsoRequired.svelte';
+  import {
+    EmptyState,
+    PageLoadingSkeleton,
+    ProblemAlert,
+  } from '$lib/components/page-chrome/index.ts';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { invitesPeople, peopleOpener } from '$lib/features/shell/people-opener.svelte.ts';
   import WorkspaceStart from '$lib/features/shell/WorkspaceStart.svelte';
@@ -181,17 +186,14 @@
 {:else if router.route.kind === 'operatorAdmin'}
   <NotFound {router} />
 {:else if processingSuspended}
-  <div
-    class="grid h-full place-items-center p-6 text-center"
-    data-testid="workspace-suspended-notice"
-  >
-    <div class="grid max-w-md justify-items-center gap-3">
-      <p class="text-base font-medium text-destructive" role="alert">
-        {m.account_privacy_suspended_title()}
-      </p>
-      <p class="text-sm text-muted-foreground">
-        {m.account_privacy_suspended_workspace_hint()}
-      </p>
+  <div class="grid h-full place-items-center p-6" data-testid="workspace-suspended-notice">
+    <div class="grid w-full max-w-md justify-items-center gap-3">
+      <ProblemAlert
+        tone="error"
+        title={m.account_privacy_suspended_title()}
+        detail={m.account_privacy_suspended_workspace_hint()}
+        class="w-full"
+      />
       {#if onOpenSettings}
         <Button
           class="roomy:min-h-touch"
@@ -236,27 +238,21 @@
     onConfirm={(password: string) => confirmPassword(workspace, password)}
   />
 {:else if !routeWorkspaceId && workspace.workspaces.length === 0}
-  <div class="grid h-full place-items-center p-6 text-center">
-    <p class="text-muted-foreground">{m.app_no_boards()}</p>
-  </div>
+  <EmptyState title={m.app_no_boards()} />
 {:else if here && workspace.entered === 'failed'}
-  <div class="grid h-full place-items-center p-6 text-center" data-testid="enter-failed">
-    <div>
-      <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-      <Button
-        class="mt-4 roomy:min-h-touch"
-        onclick={() => {
-          if (routeWorkspaceId) void workspace.enter(routeWorkspaceId);
-        }}
-      >
-        {m.app_retry()}
-      </Button>
-    </div>
+  <div class="grid h-full place-items-center p-6" data-testid="enter-failed">
+    <ProblemAlert
+      tone="error"
+      detail={m.app_problem_load()}
+      retryLabel={m.app_retry()}
+      onRetry={() => {
+        if (routeWorkspaceId) void workspace.enter(routeWorkspaceId);
+      }}
+      class="w-full max-w-md"
+    />
   </div>
 {:else if !shown}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-  </div>
+  <PageLoadingSkeleton label={m.app_loading()} />
 {:else if router.route.kind === 'studio'}
   <LazyView chunk={studioPageChunk}>
     {#snippet children(DocumentStudioPage)}

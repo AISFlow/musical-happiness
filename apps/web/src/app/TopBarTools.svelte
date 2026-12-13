@@ -84,6 +84,6 @@
     onfocusin={warmShortcuts}
     onclick={() => onOpenShortcuts?.()}
   >
-    <KeyboardIcon />
+    <KeyboardIcon aria-hidden="true" />
   </IconButton>
 {/if}

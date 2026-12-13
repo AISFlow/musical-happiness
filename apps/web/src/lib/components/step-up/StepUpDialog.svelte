@@ -8,9 +8,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { provideDialogFocus } from '$lib/layout/dialog-focus.svelte.ts';
   import { passkeysSupported } from '$lib/logic/webauthn.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -32,7 +32,6 @@
   let { prompt, ways, onPassword, onPasskey, describe }: Props = $props();
 
   const uid = $props.id();
-  let content = $state<HTMLElement | null>(null);
   let field = $state<HTMLInputElement | null>(null);
   let password = $state('');
   let problem = $state('');
@@ -83,10 +82,6 @@
   }
 
   closeOnBack(() => prompt.open, close);
-  const dialogFocus = provideDialogFocus(() => prompt.open);
-  $effect(() => {
-    dialogFocus.bindSurface(content);
-  });
 
   async function attempt(step: () => Promise<void>): Promise<void> {
     if (working || !prompt.open) return;
@@ -120,12 +115,8 @@
   }
 >
   <Dialog.Content
-    bind:ref={content}
     data-testid="step-up-dialog"
     class="w-[min(26rem,calc(100%-2rem))] max-w-none sm:max-w-none"
-    onCloseAutoFocus={(event: Event) => {
-      dialogFocus.restore(event, content);
-    }}
   >
     <Dialog.Header>
       <Dialog.Title id="{uid}-title">{m.step_up_title()}</Dialog.Title>
@@ -141,6 +132,7 @@
             variant={shown.password ? 'outline' : 'default'}
             class="roomy:min-h-touch"
             disabled={working}
+            aria-busy={working ? 'true' : undefined}
             onclick={() => void attempt(onPasskey)}
             data-testid="step-up-passkey"
           >
@@ -172,14 +164,9 @@
                 class="roomy:h-touch roomy:text-base"
               />
             </div>
-            <Button
-              type="submit"
-              class="roomy:min-h-touch"
-              disabled={working}
-              data-testid="step-up-submit"
-            >
+            <SubmitButton {working} testId="step-up-submit">
               {working ? m.step_up_working() : m.step_up_submit()}
-            </Button>
+            </SubmitButton>
           </form>
         {:else if !shown.passkey}
           <p class="text-sm text-muted-foreground" data-testid="step-up-none">

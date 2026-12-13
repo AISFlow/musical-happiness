@@ -268,3 +268,30 @@ button.banner-icon-chip:focus-visible {
   background-color: var(--muted);
   color: var(--foreground);
 }
+
+/* Comfortable density and coarse pointers get 44px touch targets without altering desktop chrome. */
+:root[data-density='comfortable'] .banner-pill,
+:root[data-density='comfortable'] .banner-upload-btn,
+:root[data-density='comfortable'] .banner-quiet-btn,
+:root[data-density='comfortable'] .banner-swatch {
+  min-height: var(--spacing-touch);
+}
+
+:root[data-density='comfortable'] .banner-icon-chip {
+  width: var(--spacing-touch);
+  height: var(--spacing-touch);
+}
+
+@media (pointer: coarse) {
+  :root:not([data-density]) .banner-pill,
+  :root:not([data-density]) .banner-upload-btn,
+  :root:not([data-density]) .banner-quiet-btn,
+  :root:not([data-density]) .banner-swatch {
+    min-height: var(--spacing-touch);
+  }
+
+  :root:not([data-density]) .banner-icon-chip {
+    width: var(--spacing-touch);
+    height: var(--spacing-touch);
+  }
+}
