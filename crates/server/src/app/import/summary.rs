@@ -93,8 +93,14 @@ pub struct ImportWarning {
     pub code: ImportWarningCode,
     /// Bounded source path or item label.
     pub item: String,
-    /// Short explanation of what happened.
+    /// Short explanation of what happened; empty when [`Self::spreadsheet_warning`] carries
+    /// the structured notice.
     pub reason: String,
+    /// Structured spreadsheet warning for [`ImportWarningCode::CsvRowWarning`], worded by
+    /// the client in the reader's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub spreadsheet_warning: Option<fvoci_model::SpreadsheetWarning>,
 }
 
 /// Result summary returned after a completed import.
@@ -149,6 +155,7 @@ impl ImportSummary {
                 code,
                 item: truncate_chars(item.as_ref(), MAX_WARNING_ITEM_CHARS),
                 reason: truncate_chars(&reason, MAX_WARNING_REASON_CHARS),
+                spreadsheet_warning: None,
             });
         } else {
             self.warnings_omitted = self.warnings_omitted.saturating_add(1);
@@ -168,6 +175,26 @@ impl ImportSummary {
                 code,
                 item: truncate_chars(item.as_ref(), MAX_WARNING_ITEM_CHARS),
                 reason: truncate_chars(&reason, MAX_WARNING_REASON_CHARS),
+                spreadsheet_warning: None,
+            });
+        } else {
+            self.warnings_omitted = self.warnings_omitted.saturating_add(1);
+        }
+    }
+
+    /// Records a structured spreadsheet import warning, bounded by
+    /// [`MAX_REPORTED_WARNINGS`].
+    pub fn push_spreadsheet_warning(
+        &mut self,
+        item: impl AsRef<str>,
+        warning: fvoci_model::SpreadsheetWarning,
+    ) {
+        if self.warnings.len() < MAX_REPORTED_WARNINGS {
+            self.warnings.push(ImportWarning {
+                code: ImportWarningCode::CsvRowWarning,
+                item: truncate_chars(item.as_ref(), MAX_WARNING_ITEM_CHARS),
+                reason: String::new(),
+                spreadsheet_warning: Some(warning),
             });
         } else {
             self.warnings_omitted = self.warnings_omitted.saturating_add(1);

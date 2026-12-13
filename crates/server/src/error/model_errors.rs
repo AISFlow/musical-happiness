@@ -3,7 +3,8 @@
 
 use fvoci_model::{
     AuthParamError, BlockError, CardError, CardPropertyError, CategoryError, ContainerError,
-    RELATION_LIMIT, Refusal, Refusals, RelationError, RelationProblem, SubscriptionError,
+    RELATION_LIMIT, Refusal, RefusalReason, Refusals, RelationError, RelationProblem,
+    SubscriptionError,
 };
 
 use fvoci_store::StoreError;
@@ -55,9 +56,12 @@ impl AppError {
 impl From<BlockError> for AppError {
     fn from(error: BlockError) -> Self {
         match error {
-            BlockError::TitleSizeLimitExceeded
-            | BlockError::FieldsSizeLimitExceeded
-            | BlockError::InvalidCardProperties(_) => Self::bad_request(error),
+            BlockError::TitleSizeLimitExceeded | BlockError::FieldsSizeLimitExceeded => {
+                Self::bad_request(error)
+            }
+            BlockError::InvalidCardProperties(property_error) => {
+                Self::from_card_property_value_error(&property_error)
+            }
             BlockError::BodyNotAllowed
             | BlockError::BodyFileNotOfContainer
             | BlockError::FileBlockInComment
@@ -236,8 +240,8 @@ impl From<SubscriptionError> for AppError {
 }
 
 impl From<Refusals> for AppError {
-    /// A bad request that lists every member the check refused, each with its own
-    /// words and cause.
+    /// A bad request that lists every member the check refused, each with its place and
+    /// cause.
     fn from(refusals: Refusals) -> Self {
         let mut error = if refusals.len() > MAX_ENTRIES {
             Self::bad_request(format_args!(
@@ -251,7 +255,6 @@ impl From<Refusals> for AppError {
             .take(MAX_ENTRIES)
             .map(|refusal| Refused {
                 place: Place::Body(refusal.pointer),
-                detail: Some(refusal.detail),
                 reason: Some(refusal.reason.as_str()),
             })
             .collect();
@@ -260,6 +263,28 @@ impl From<Refusals> for AppError {
 }
 
 impl AppError {
+    /// A card's property values refused by the model or store (400), pointing at
+    /// `/fields/<id>` (moved to `/properties/<id>` or `/updatedProperties/<id>` by card
+    /// routes) with a typed `reason` and no echoed property ID in prose.
+    fn from_card_property_value_error(error: &CardPropertyError) -> Self {
+        let mut refused = Refusals::new();
+        let detail = error.to_string();
+        match error {
+            CardPropertyError::InvalidValue { id }
+            | CardPropertyError::InvalidDateValue { id, .. }
+            | CardPropertyError::InvalidRelationLink { id, .. }
+            | CardPropertyError::NotADateValue { id }
+            | CardPropertyError::DateValueOfOtherProperty { id }
+            | CardPropertyError::RelationValueOfOtherProperty { id }
+            | CardPropertyError::ComputedValue { id }
+            | CardPropertyError::InvalidTypedValue { id, .. } => {
+                refused.refuse_within("fields", id, RefusalReason::Invalid, detail);
+            }
+            _ => refused.refuse("fields", RefusalReason::Invalid, detail),
+        }
+        Self::from(refused)
+    }
+
     /// A board's card properties the model refuses (400), with the reason of a refused
     /// formula, rollup or circle of computed properties.
     pub(super) fn refused_card_properties(refused: ContainerError) -> Self {

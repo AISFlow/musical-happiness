@@ -12,7 +12,7 @@ export function fail(
   extra: { field?: string; within?: string; reason?: string; limit?: number } = {},
 ): never {
   const { field, within, reason, limit } = extra;
-  const entry = field === undefined ? undefined : refusedMember(field, detail, reason);
+  const entry = field === undefined ? undefined : refusedMember(field, reason);
   // A member of a map the request carries is under the map's own member.
   if (entry && within !== undefined) entry.pointer = `/${within}${entry.pointer ?? ''}`;
   throw new BackendError(status, {

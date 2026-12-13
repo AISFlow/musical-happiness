@@ -1037,18 +1037,12 @@ async fn get_cards_permissions_and_malformed_paging() {
         response.refused_places(),
         ["parameter page", "parameter perPage"]
     );
-    let details: Vec<String> = response.value()["errors"]
-        .as_array()
-        .expect("errors")
-        .iter()
-        .map(|entry| entry["detail"].as_str().unwrap_or_default().to_owned())
-        .collect();
     assert_eq!(
-        details,
-        [
-            invalid("page", "not a whole number"),
-            invalid("perPage", "not a whole number")
-        ]
+        response.value()["errors"],
+        json!([
+            {"parameter": "page", "reason": "invalid"},
+            {"parameter": "perPage", "reason": "invalid"},
+        ])
     );
     // Whether the board can be seen comes first.
     let response = outsider.get(&format!("{path}?page=x")).await;

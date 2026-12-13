@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::NoteRefusal;
+use crate::refusal::RefusalReason;
 
 /// The most bytes a canvas that is imported holds: 5 MiB.
 pub const CANVAS_IMPORT_MAX_BYTES: usize = 5 * 1024 * 1024;
@@ -152,25 +153,28 @@ impl JsonCanvas {
     /// Returns the [`NoteRefusal`] of the first member refused.
     pub fn checked(self) -> Result<Self, NoteRefusal> {
         if self.nodes.len() > CANVAS_NODES_MAX {
-            return Err(NoteRefusal {
-                pointer: "/nodes".into(),
-                message: "a canvas imported has at most 500 nodes",
-            });
+            let message = "a canvas imported has at most 500 nodes";
+            return Err(NoteRefusal::new("/nodes", RefusalReason::TooLong, message));
         }
         if self.edges.len() > CANVAS_EDGES_MAX {
-            return Err(NoteRefusal {
-                pointer: "/edges".into(),
-                message: "a canvas imported has at most 2000 edges",
-            });
+            let message = "a canvas imported has at most 2000 edges";
+            return Err(NoteRefusal::new("/edges", RefusalReason::TooLong, message));
         }
         let mut seen = HashSet::new();
         for (index, node) in self.nodes.iter().enumerate() {
-            if node.id.is_empty() || !seen.insert(node.id.as_str()) {
-                return Err(NoteRefusal {
-                    pointer: format!("/nodes/{index}/id"),
-                    message: "each node has an identifier of its own",
-                });
-            }
+            let reason = if node.id.is_empty() {
+                RefusalReason::Required
+            } else if !seen.insert(node.id.as_str()) {
+                RefusalReason::Duplicate
+            } else {
+                continue;
+            };
+            let message = "each node has an identifier of its own";
+            return Err(NoteRefusal::new(
+                format!("/nodes/{index}/id"),
+                reason,
+                message,
+            ));
         }
         Ok(self)
     }

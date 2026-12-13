@@ -236,7 +236,7 @@ describe("a board's intake forms", () => {
     const update = vi.fn<BoardForms['update']>(() =>
       Promise.reject(
         new BackendError(400, {
-          errors: [{ pointer: '/defaultProperties/mail', detail: 'no address', reason: 'invalid' }],
+          errors: [{ pointer: '/defaultProperties/mail', reason: 'invalid' }],
         }),
       ),
     );
@@ -280,7 +280,7 @@ describe("a board's intake forms", () => {
     const update = vi.fn<BoardForms['update']>(() =>
       Promise.reject(
         new BackendError(400, {
-          errors: [{ pointer: '/fields/0/propertyId', detail: 'gone', reason: 'invalid' }],
+          errors: [{ pointer: '/fields/0/propertyId', reason: 'invalid' }],
         }),
       ),
     );

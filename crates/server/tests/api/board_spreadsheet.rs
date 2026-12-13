@@ -230,7 +230,9 @@ fn workbook() -> Vec<u8> {
 #[tokio::test]
 async fn a_workbook_sheet_makes_a_board_with_its_days_and_strings() {
     let ts = Setup::native().start().await.init_basic().await;
-    let previewed: SpreadsheetPreview = preview(&ts.client, "plan.xlsx", workbook()).await.json();
+    let preview_response = preview(&ts.client, "plan.xlsx", workbook()).await;
+    let raw_warnings = preview_response.value()["warnings"].clone();
+    let previewed: SpreadsheetPreview = preview_response.json();
     assert_eq!(previewed.sheets, ["Notes", "Tasks"]);
     assert_eq!(
         previewed.selected_sheet, "Tasks",
@@ -251,12 +253,14 @@ async fn a_workbook_sheet_makes_a_board_with_its_days_and_strings() {
             "Doing"
         ]
     );
-    let codes: Vec<Value> = previewed
-        .warnings
-        .iter()
-        .map(|warning| serde_json::to_value(warning.code).expect("json"))
-        .collect();
-    assert!(codes.contains(&json!("formulaValue")) && codes.contains(&json!("headerRenamed")));
+    assert_eq!(
+        raw_warnings,
+        json!([
+            {"code": "formulaValue", "count": 1},
+            {"code": "headerMissing", "row": 1, "column": 4, "name": "E"},
+        ]),
+        "structured warning codes and values, with no prose message"
+    );
 
     let empty = send_form(
         &ts.client,

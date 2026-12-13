@@ -55,7 +55,7 @@ impl Store {
         self.with_conn(async |scope| {
             let sql = note_query_sql(scope, workspace_id, wiki_ids, query)?;
             let rows = scope.fetch_all(sql).await?;
-            let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+            let limit = usize::try_from(query.limit).unwrap_or(0);
             let truncated = rows.len() > limit;
             let mut found = Vec::with_capacity(rows.len().min(limit));
             for row in rows.iter().take(limit) {
@@ -279,8 +279,10 @@ pub(crate) fn note_query_sql(
             .push(dir)
             .push(" NULLS LAST"),
     };
-    sql.push(", b.id")
-        .push_bind(" LIMIT ", i64::from(query.limit) + 1);
+    let limit = query
+        .limit
+        .clamp(1, i64::from(fvoci_model::knowledge::NOTE_QUERY_LIMIT_MAX));
+    sql.push(", b.id").push_bind(" LIMIT ", limit + 1);
     Ok(sql)
 }
 

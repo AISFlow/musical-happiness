@@ -384,7 +384,7 @@ pub use recurrence::{
     Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit, RecurrenceWeekday,
     not_done_value, with_tasks_unchecked,
 };
-pub use refusal::{NAME_SHOWN_CHARS, Refusal, RefusalReason, Refusals, shown_name};
+pub use refusal::{Refusal, RefusalReason, Refusals};
 pub use relation::{
     ParseRelationKindError, RELATION_LAG_MAX, RELATION_LAG_MIN, RELATION_LIMIT, RelationError,
     RelationKind, RelationLink, RelationLinkError, RelationProblem, RelationProperties,

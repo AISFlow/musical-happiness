@@ -10,6 +10,7 @@
     MigrationWorkspaceMember,
     PreparedMigrationUpload,
   } from '$lib/state/migration-types.ts';
+  import { warningLine } from '$lib/state/spreadsheet-warning-words.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { moduleLabelOf } from './concept-bridge.ts';
@@ -167,7 +168,11 @@
       <ul class="mt-1.5 grid max-h-40 gap-1 overflow-y-auto text-muted-foreground">
         {#each inspection.warnings as entry, idx (`${idx}:${entry.code}:${entry.item}`)}
           <li class="break-words">
-            <span class="font-medium text-foreground">{entry.item}</span>: {entry.reason}
+            {#if entry.spreadsheetWarning}
+              {warningLine(entry.spreadsheetWarning)}
+            {:else}
+              <span class="font-medium text-foreground">{entry.item}</span>: {entry.reason}
+            {/if}
           </li>
         {/each}
       </ul>

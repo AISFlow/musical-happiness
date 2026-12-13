@@ -9847,16 +9847,20 @@
         "type": "object"
       },
       "FormulaError": {
-        "description": "Why a formula is refused: what, where (the character it starts at, counted from 0),\nand in English words.",
+        "description": "Why a formula is refused: what and where (the character it starts at, counted from\n0), and for a type mismatch the types met. A client words it by `kind`; nothing of it\nis prose.",
         "properties": {
           "at": {
             "description": "The character it is at, counted from 0.",
             "minimum": 0,
             "type": "integer"
           },
-          "detail": {
-            "description": "What is wrong, in English.",
-            "type": "string"
+          "expected": {
+            "$ref": "#/components/schemas/FormulaType",
+            "description": "For `typeMismatch`: the type the place takes, where it takes one type."
+          },
+          "found": {
+            "$ref": "#/components/schemas/FormulaType",
+            "description": "For `typeMismatch`: the type the operand there comes to."
           },
           "kind": {
             "$ref": "#/components/schemas/FormulaErrorKind",
@@ -9865,7 +9869,6 @@
         },
         "required": [
           "at",
-          "detail",
           "kind"
         ],
         "type": "object"
@@ -11332,8 +11335,12 @@
             "type": "string"
           },
           "reason": {
-            "description": "Short explanation of what happened.",
+            "description": "Short explanation of what happened; empty when `Self::spreadsheet_warning` carries\nthe structured notice.",
             "type": "string"
+          },
+          "spreadsheetWarning": {
+            "$ref": "#/components/schemas/SpreadsheetWarning",
+            "description": "Structured spreadsheet warning for `ImportWarningCode::CsvRowWarning`, worded by\nthe client in the reader's language."
           }
         },
         "required": [
@@ -11748,10 +11755,6 @@
       "InvalidInput": {
         "description": "One thing of a request that was refused, and where in the request it is: exactly\none of `pointer`, `parameter` and `header` says.",
         "properties": {
-          "detail": {
-            "description": "What is wrong with it, in English. Not for showing to users.",
-            "type": "string"
-          },
           "header": {
             "description": "The name of the request header.",
             "type": "string"
@@ -11765,12 +11768,11 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it was refused, stable: the `reason` of the problem where it has one, else\nwhat the check found: `required` (missing or blank), `too_short`, `too_long`,\n`invalid_format` (not the form the member has), `invalid_characters`, `unknown`\n(the request has no such member), `unknown_option` (a choice the question no\nlonger offers: taken away or replaced since it was read), or `invalid` where no\nfiner cause is told.",
+            "description": "Why it was refused, stable: the `reason` of the problem where it has one, else\nwhat the check found: `required` (missing or blank), `too_short`, `too_long`,\n`invalid_format` (not the form the member has), `invalid_characters`, `unknown`\n(the request has no such member), `unknown_option` (a choice the question no\nlonger offers: taken away or replaced since it was read), `duplicate` (a name or\nidentifier given twice where each is one of its own), `reserved` (a name the\nserver keeps for itself), `out_of_range` (a number or bitmask outside its\nbounds), or `invalid` where no finer cause is told.",
             "type": "string"
           }
         },
         "required": [
-          "detail",
           "reason"
         ],
         "type": "object"
@@ -24569,7 +24571,7 @@
         "type": "object"
       },
       "SpreadsheetWarning": {
-        "description": "Something an import says of the rows it read.",
+        "description": "Something an import says of the rows it read: what, and the values a client words it\nwith. Which members a warning has is said by its code.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/SpreadsheetWarningCode",
@@ -24581,9 +24583,25 @@
             "minimum": 0,
             "type": "integer"
           },
-          "message": {
-            "description": "What happened, in English.",
+          "count": {
+            "description": "How many there were: characters, choices, cells or warnings.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "description": "The bound it met: the characters or the choices kept.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name it is about, as the sheet or the board has it: a header, a property or\na sheet.",
             "type": "string"
+          },
+          "propertyType": {
+            "$ref": "#/components/schemas/PropertyType",
+            "description": "The type of the property whose value it is about."
           },
           "row": {
             "description": "The row of the sheet it is about, counted from 1 with the header as row 1.",
@@ -24593,24 +24611,28 @@
           }
         },
         "required": [
-          "code",
-          "message"
+          "code"
         ],
         "type": "object"
       },
       "SpreadsheetWarningCode": {
-        "description": "Why an import says something of the rows it read besides what it made.",
+        "description": "Why an import says something of the rows it read besides what it made. Each names\nthe members of the `SpreadsheetWarning` it is told with; a client words it by them.",
         "enum": [
           "controlCharacters",
-          "headerRenamed",
+          "headerMissing",
+          "headerRepeated",
           "titleCut",
           "valueCut",
           "valueDropped",
+          "valueMismatch",
           "optionLimit",
+          "choicesDropped",
+          "choiceCut",
           "formulaValue",
+          "sheetPassedOver",
+          "bodyFilesDropped",
           "bodyDropped",
-          "more",
-          "other"
+          "more"
         ],
         "type": "string"
       },
@@ -26957,7 +26979,7 @@
             "type": "integer"
           },
           "title": {
-            "description": "The note's title (`Day 1`, `개요 · 예약 · 준비`, …).",
+            "description": "The note's title: empty for an untitled day, which the reader's language names.",
             "type": "string"
           },
           "tripId": {
@@ -41921,7 +41943,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
       "post": {
-        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyDropped`): an import brings no files.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
+        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyFilesDropped`): an import brings no files; a body whose Markdown cannot be read\nis left out with `bodyDropped`.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
         "operationId": "importSpreadsheetBoard",
         "parameters": [
           {

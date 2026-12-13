@@ -41,19 +41,19 @@ export function checkTextField(
   if (required && trimmed === '') {
     throw new BackendError(400, {
       detail: `${field} is required`,
-      errors: [refusedMember(field, `${field} is required`, 'required')],
+      errors: [refusedMember(field, 'required')],
     });
   }
   if (Array.from(trimmed).length > maxChars) {
     throw new BackendError(400, {
       detail: `${field} is too long`,
-      errors: [refusedMember(field, `${field} must be at most ${maxChars} characters`, 'too_long')],
+      errors: [refusedMember(field, 'too_long')],
     });
   }
   if (hasControlChar(trimmed)) {
     throw new BackendError(400, {
       detail: `${field} has control characters`,
-      errors: [refusedMember(field, `${field} contains control characters`, 'invalid_characters')],
+      errors: [refusedMember(field, 'invalid_characters')],
     });
   }
   return trimmed;
@@ -158,7 +158,7 @@ export function pageByPlace<T extends { id: string }>(
       const detail = 'before must be a nextBefore of the list';
       throw new BackendError(400, {
         detail,
-        errors: [{ parameter: 'before', detail, reason: 'invalid' }],
+        errors: [{ parameter: 'before', reason: 'invalid' }],
       });
     }
     rest = rest.filter((entry) => timeOf(entry) < at || (timeOf(entry) === at && entry.id < id));

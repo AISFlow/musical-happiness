@@ -71,7 +71,7 @@ export function checkedUnitScheduleFields(
     if (!isValidUnitAmount(draft.amount)) {
       fail(400, `amount must be an integer from ${UNIT_AMOUNT_MIN} to ${UNIT_AMOUNT_MAX}`, {
         field: 'amount',
-        reason: 'invalid',
+        reason: 'out_of_range',
       });
     }
     fields.amount = draft.amount;
@@ -111,7 +111,7 @@ export function patchedUnitScheduleFields(
       if (!isValidUnitAmount(patch.amount)) {
         fail(400, `amount must be an integer from ${UNIT_AMOUNT_MIN} to ${UNIT_AMOUNT_MAX}`, {
           field: 'amount',
-          reason: 'invalid',
+          reason: 'out_of_range',
         });
       }
       next.amount = patch.amount;

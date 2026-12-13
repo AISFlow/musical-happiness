@@ -8,11 +8,29 @@ import type { ComputedCards, ComputedValue } from '../logic/computed.svelte.ts';
 /** The type a formula comes to. */
 export type FormulaType = 'number' | 'text' | 'bool' | 'date';
 
-/** What is wrong with a formula, and the character it is at, counted from 0. */
+/** What is wrong with a formula, as the server tells it apart. */
+export type FormulaErrorKind =
+  | 'tooLong'
+  | 'syntax'
+  | 'tooDeep'
+  | 'tooManyNodes'
+  | 'unknownFunction'
+  | 'arity'
+  | 'unknownProperty'
+  | 'ambiguousProperty'
+  | 'unsupportedProperty'
+  | 'typeMismatch'
+  | 'cycle';
+
+/**
+ * What is wrong with a formula, and the character it is at, counted from 0; for
+ * a type mismatch, the type the place takes (where it takes one) and the type found.
+ */
 export interface FormulaError {
-  kind: string;
-  detail: string;
+  kind: FormulaErrorKind;
   at: number;
+  expected?: FormulaType | undefined;
+  found?: FormulaType | undefined;
 }
 
 /** What a formula would come to on a board: its type and values, or what is wrong. */

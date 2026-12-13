@@ -128,37 +128,80 @@ pub struct InferredColumn {
     pub options: Vec<String>,
 }
 
-/// Why an import says something of the rows it read besides what it made.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,
-)]
+/// Why an import says something of the rows it read besides what it made. Each names
+/// the members of the [`SpreadsheetWarning`] it is told with; a client words it by them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SpreadsheetWarningCode {
-    /// A cell's control characters were taken out.
+    /// `count` control characters were taken out of the cells, from `row` on.
     ControlCharacters,
-    /// A header was empty, or the same as another, and was named anew.
-    HeaderRenamed,
-    /// A title was longer than a card's may be, and was cut.
+    /// The column `column` of the header `row` has no header, and is named `name` (its
+    /// letters, `A` for the first).
+    HeaderMissing,
+    /// The header of the column `column` is another column's too, and is named `name`.
+    HeaderRepeated,
+    /// The title of the card of `row` was longer than a card's may be, and was cut to
+    /// `limit` characters.
     TitleCut,
-    /// A value was cut so that the card's values fit.
+    /// The value of the property `name` of the card of `row` was cut so that the card's
+    /// values fit.
     ValueCut,
-    /// A value did not fit its property's type, and the card keeps none there.
+    /// The value of the property `name` of the card of `row` was left out so that the
+    /// card's values fit.
     ValueDropped,
-    /// A property had as many options as an import adds, and the card keeps no value
-    /// there.
+    /// The cell at `row` and `column` is no value of its property's type
+    /// `propertyType`, and the card keeps none there.
+    ValueMismatch,
+    /// The cell at `row` and `column` names an option its property, which has as many
+    /// as an import adds, does not have: the card keeps no value there.
     OptionLimit,
-    /// A cell of a workbook holds a formula: its value as last saved was taken.
+    /// The cell at `row` and `column` has `count` choices past the first `limit`, which
+    /// were left out.
+    ChoicesDropped,
+    /// A choice of the cell at `row` and `column` was longer than an option's label, and
+    /// was cut to `limit` characters.
+    ChoiceCut,
+    /// `count` cells of a workbook hold formulas: their values as last saved were read.
     FormulaValue,
-    /// A body was not Markdown the server reads, and the card has none.
+    /// The sheet `name` of a workbook was passed over: it is past a bound of one sheet
+    /// (its columns, its rows, a cell or its text).
+    SheetPassedOver,
+    /// The images and files the Markdown body of the card of `row` (the column
+    /// `column`) names were left out: an import brings no files.
+    BodyFilesDropped,
+    /// The body of the card of `row` (the column `column`) is no Markdown the server
+    /// reads, and the card has none.
     BodyDropped,
-    /// More warnings than an answer lists: `message` says how many more.
+    /// `count` more warnings than an answer lists.
     More,
-    /// Anything else.
-    #[default]
-    Other,
 }
 
-/// Something an import says of the rows it read.
+impl SpreadsheetWarningCode {
+    /// The code as the wire writes it: `valueMismatch`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ControlCharacters => "controlCharacters",
+            Self::HeaderMissing => "headerMissing",
+            Self::HeaderRepeated => "headerRepeated",
+            Self::TitleCut => "titleCut",
+            Self::ValueCut => "valueCut",
+            Self::ValueDropped => "valueDropped",
+            Self::ValueMismatch => "valueMismatch",
+            Self::OptionLimit => "optionLimit",
+            Self::ChoicesDropped => "choicesDropped",
+            Self::ChoiceCut => "choiceCut",
+            Self::FormulaValue => "formulaValue",
+            Self::SheetPassedOver => "sheetPassedOver",
+            Self::BodyFilesDropped => "bodyFilesDropped",
+            Self::BodyDropped => "bodyDropped",
+            Self::More => "more",
+        }
+    }
+}
+
+/// Something an import says of the rows it read: what, and the values a client words it
+/// with. Which members a warning has is said by its code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SpreadsheetWarning {
@@ -172,8 +215,93 @@ pub struct SpreadsheetWarning {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub column: Option<u32>,
-    /// What happened, in English.
-    pub message: String,
+    /// How many there were: characters, choices, cells or warnings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub count: Option<u32>,
+    /// The bound it met: the characters or the choices kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub limit: Option<u32>,
+    /// The name it is about, as the sheet or the board has it: a header, a property or
+    /// a sheet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name: Option<String>,
+    /// The type of the property whose value it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub property_type: Option<PropertyType>,
+}
+
+impl SpreadsheetWarning {
+    /// A warning of `code` with none of its values yet.
+    #[must_use]
+    pub const fn new(code: SpreadsheetWarningCode) -> Self {
+        Self {
+            code,
+            row: None,
+            column: None,
+            count: None,
+            limit: None,
+            name: None,
+            property_type: None,
+        }
+    }
+
+    /// The warning about the row `row`.
+    #[must_use]
+    pub fn at_row(self, row: impl Into<Option<u32>>) -> Self {
+        Self {
+            row: row.into(),
+            ..self
+        }
+    }
+
+    /// The warning about the column `column`.
+    #[must_use]
+    pub fn at_column(self, column: impl Into<Option<u32>>) -> Self {
+        Self {
+            column: column.into(),
+            ..self
+        }
+    }
+
+    /// The warning of `count` of something, past `u32::MAX` that many.
+    #[must_use]
+    pub fn counting(self, count: impl TryInto<u32>) -> Self {
+        Self {
+            count: Some(count.try_into().unwrap_or(u32::MAX)),
+            ..self
+        }
+    }
+
+    /// The warning of the bound `limit`, past `u32::MAX` that many.
+    #[must_use]
+    pub fn limited(self, limit: impl TryInto<u32>) -> Self {
+        Self {
+            limit: Some(limit.try_into().unwrap_or(u32::MAX)),
+            ..self
+        }
+    }
+
+    /// The warning about the header, property or sheet named `name`.
+    #[must_use]
+    pub fn named(self, name: impl Into<String>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+
+    /// The warning about a value of a property of `property_type`.
+    #[must_use]
+    pub fn of_type(self, property_type: PropertyType) -> Self {
+        Self {
+            property_type: Some(property_type),
+            ..self
+        }
+    }
 }
 
 /// What a spreadsheet's preview says: nothing is written to make it.
@@ -303,20 +431,9 @@ impl SpreadsheetWarnings {
     }
 
     /// Adds a warning, or counts it once as many are listed as an answer takes.
-    pub fn push(
-        &mut self,
-        code: SpreadsheetWarningCode,
-        row: Option<u32>,
-        column: Option<u32>,
-        message: impl Into<String>,
-    ) {
+    pub fn push(&mut self, warning: SpreadsheetWarning) {
         if self.listed.len() < SPREADSHEET_MAX_WARNINGS {
-            self.listed.push(SpreadsheetWarning {
-                code,
-                row,
-                column,
-                message: message.into(),
-            });
+            self.listed.push(warning);
         } else {
             self.more = self.more.saturating_add(1);
         }
@@ -325,7 +442,7 @@ impl SpreadsheetWarnings {
     /// Adds every warning of `other` after these.
     pub fn extend(&mut self, other: Self) {
         for warning in other.listed {
-            self.push(warning.code, warning.row, warning.column, warning.message);
+            self.push(warning);
         }
         self.more = self.more.saturating_add(other.more);
     }
@@ -341,12 +458,7 @@ impl SpreadsheetWarnings {
     pub fn into_list(self) -> Vec<SpreadsheetWarning> {
         let mut listed = self.listed;
         if self.more > 0 {
-            listed.push(SpreadsheetWarning {
-                code: SpreadsheetWarningCode::More,
-                row: None,
-                column: None,
-                message: format!("{} more warnings", self.more),
-            });
+            listed.push(SpreadsheetWarning::new(SpreadsheetWarningCode::More).counting(self.more));
         }
         listed
     }

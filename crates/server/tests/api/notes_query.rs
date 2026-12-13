@@ -85,28 +85,47 @@ async fn a_question_finds_the_notes_of_a_tag_by_their_properties_in_order() {
     theirs.check_ok();
     assert_eq!(titles(&theirs.value()), (vec![], false));
 
-    for (question, pointer) in [
-        (json!({"limit": 201}), "/limit"),
+    assert_refused_queries(client).await;
+    th.teardown().await;
+}
+
+async fn assert_refused_queries(client: &crate::common::Client) {
+    for (question, pointer, reason) in [
+        (json!({"limit": -1}), "/limit", Some("out_of_range")),
+        (json!({"limit": 0}), "/limit", Some("out_of_range")),
+        (json!({"limit": 201}), "/limit", Some("out_of_range")),
         (
             json!({"propertyFilters": vec![json!({"key": "a", "op": "exists"}); 9]}),
             "/propertyFilters",
+            Some("too_long"),
         ),
         (
             json!({"propertyFilters": [{"key": "a", "op": "gte", "value": true}]}),
             "/propertyFilters/0/value",
+            Some("invalid"),
         ),
-        (json!({"sortBy": "colour"}), ""),
-        (json!({"tagPrefix": "work\u{0000}"}), "/tagPrefix"),
-        (json!({"sortBy": "property:a\u{0000}b"}), "/sortBy"),
+        (json!({"sortBy": "colour"}), "", None),
+        (
+            json!({"tagPrefix": "work\u{0000}"}),
+            "/tagPrefix",
+            Some("invalid_characters"),
+        ),
+        (
+            json!({"sortBy": "property:a\u{0000}b"}),
+            "/sortBy",
+            Some("invalid_characters"),
+        ),
         (
             json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "a\u{0000}b"}]}),
             "/propertyFilters/0/value",
+            Some("invalid_characters"),
         ),
         (
             json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "x".repeat(501)}]}),
             "/propertyFilters/0/value",
+            Some("too_long"),
         ),
-        (json!(["not-an-object"]), ""),
+        (json!(["not-an-object"]), "", None),
     ] {
         let refused = client
             .post(&format!("{TEST_WS}/notes/query"), &question)
@@ -117,13 +136,15 @@ async fn a_question_finds_the_notes_of_a_tag_by_their_properties_in_order() {
             "{question}: {}",
             refused.text()
         );
-        assert!(
-            refused.text().contains(pointer),
-            "{pointer}: {}",
-            refused.text()
-        );
+        if let Some(reason) = reason {
+            assert_eq!(
+                refused.value()["errors"],
+                json!([{"pointer": pointer, "reason": reason}]),
+                "{question}: {}",
+                refused.text()
+            );
+        }
     }
-    th.teardown().await;
 }
 
 #[tokio::test]
@@ -174,40 +195,68 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
         assert_eq!(nothing.value(), json!([]), "{q}");
     }
 
-    for (sent, pointer) in [
-        (json!({"tags": ["a b"]}), "/tags/0"),
-        (
-            json!({"aliases": (0..21).map(|n| format!("name {n}")).collect::<Vec<_>>()}),
-            "/aliases",
-        ),
-        (
-            json!({"properties": [{"key": "n", "type": "number", "value": "three"}]}),
-            "/properties/0/value",
-        ),
-        (
-            json!({"properties": [{"key": "Aliases", "type": "text", "value": "a"}]}),
-            "/properties/0/key",
-        ),
-        (json!({"tags": ["İ".repeat(60)]}), "/tags/0"),
-        (json!(["not-an-object"]), ""),
-    ] {
-        let refused = client.put(&properties, &sent).await;
-        assert_eq!(
-            refused.status,
-            StatusCode::BAD_REQUEST,
-            "{sent}: {}",
-            refused.text()
-        );
-        assert!(
-            refused.text().contains(pointer),
-            "{pointer}: {}",
-            refused.text()
-        );
-    }
+    assert_refused_frontmatter(client, &properties).await;
     let unread = th
         .client2
         .put(&properties, &json!({"tags": ["mine"]}))
         .await;
     assert!(!unread.status.is_success(), "{}", unread.text());
     th.teardown().await;
+}
+
+async fn assert_refused_frontmatter(client: &crate::common::Client, properties: &str) {
+    for (sent, pointer, reason) in [
+        (json!({"tags": ["a b"]}), "/tags/0", Some("invalid_format")),
+        (
+            json!({"aliases": (0..21).map(|n| format!("name {n}")).collect::<Vec<_>>()}),
+            "/aliases",
+            Some("too_long"),
+        ),
+        (
+            json!({"properties": [{"key": "n", "type": "number", "value": "three"}]}),
+            "/properties/0/value",
+            Some("invalid_format"),
+        ),
+        (
+            json!({"properties": [{"key": "Aliases", "type": "text", "value": "a"}]}),
+            "/properties/0/key",
+            Some("reserved"),
+        ),
+        (
+            json!({"properties": [
+                {"key": "Owner", "type": "text", "value": "a"},
+                {"key": "owner", "type": "text", "value": "b"},
+                {"key": "Created", "type": "text", "value": "c"},
+            ]}),
+            "/properties/2/key",
+            Some("reserved"),
+        ),
+        (
+            json!({"properties": [{"key": "a:b", "type": "text", "value": "a"}]}),
+            "/properties/0/key",
+            Some("invalid_characters"),
+        ),
+        (
+            json!({"tags": ["İ".repeat(60)]}),
+            "/tags/0",
+            Some("too_long"),
+        ),
+        (json!(["not-an-object"]), "", None),
+    ] {
+        let refused = client.put(properties, &sent).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{sent}: {}",
+            refused.text()
+        );
+        if let Some(reason) = reason {
+            assert_eq!(
+                refused.value()["errors"],
+                json!([{"pointer": pointer, "reason": reason}]),
+                "{sent}: {}",
+                refused.text()
+            );
+        }
+    }
 }

@@ -49,7 +49,7 @@ function refused(): never {
     ...problemOf(400, NEEDS_RULES),
     reason: 'recurrence_needs_board_rules',
     type: '/problems/recurrence-needs-board-rules',
-    errors: [refusedMember('recurrence', NEEDS_RULES)],
+    errors: [refusedMember('recurrence')],
   });
 }
 

@@ -60,19 +60,6 @@ pub enum FormulaType {
     Date,
 }
 
-impl FormulaType {
-    /// The word for it in the words of an error.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Number => "number",
-            Self::Text => "text",
-            Self::Bool => "boolean",
-            Self::Date => "date",
-        }
-    }
-}
-
 /// What is wrong with a formula, as its editor shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -102,26 +89,75 @@ pub enum FormulaErrorKind {
     Cycle,
 }
 
-/// Why a formula is refused: what, where (the character it starts at, counted from 0),
-/// and in English words.
+impl FormulaErrorKind {
+    /// The wire code of this error kind, in camelCase.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TooLong => "tooLong",
+            Self::Syntax => "syntax",
+            Self::TooDeep => "tooDeep",
+            Self::TooManyNodes => "tooManyNodes",
+            Self::UnknownFunction => "unknownFunction",
+            Self::Arity => "arity",
+            Self::UnknownProperty => "unknownProperty",
+            Self::AmbiguousProperty => "ambiguousProperty",
+            Self::UnsupportedProperty => "unsupportedProperty",
+            Self::TypeMismatch => "typeMismatch",
+            Self::Cycle => "cycle",
+        }
+    }
+}
+
+impl std::fmt::Display for FormulaErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Why a formula is refused: what and where (the character it starts at, counted from
+/// 0), and for a type mismatch the types met. A client words it by `kind`; nothing of it
+/// is prose.
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[error("{detail} (at character {at})")]
+#[error("{kind} at character {at}")]
 pub struct FormulaError {
     /// What is wrong.
     pub kind: FormulaErrorKind,
     /// The character it is at, counted from 0.
     pub at: usize,
-    /// What is wrong, in English.
-    pub detail: String,
+    /// For `typeMismatch`: the type the place takes, where it takes one type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub expected: Option<FormulaType>,
+    /// For `typeMismatch`: the type the operand there comes to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub found: Option<FormulaType>,
 }
 
 impl FormulaError {
-    pub(crate) fn at(kind: FormulaErrorKind, at: usize, detail: impl Into<String>) -> Self {
+    pub(crate) const fn at(kind: FormulaErrorKind, at: usize) -> Self {
         Self {
             kind,
             at,
-            detail: detail.into(),
+            expected: None,
+            found: None,
+        }
+    }
+
+    /// A [`FormulaErrorKind::TypeMismatch`] at `at`: an operand of the type `found`
+    /// where the type `expected` is taken, if one type is.
+    pub(crate) const fn mismatch(
+        at: usize,
+        found: FormulaType,
+        expected: Option<FormulaType>,
+    ) -> Self {
+        Self {
+            kind: FormulaErrorKind::TypeMismatch,
+            at,
+            expected,
+            found: Some(found),
         }
     }
 }
@@ -188,18 +224,6 @@ impl Function {
             Self::Min | Self::Max | Self::Concat => count >= 1,
         }
     }
-
-    const fn arity_words(self) -> &'static str {
-        match self {
-            Self::If => "three arguments",
-            Self::Round => "one or two arguments",
-            Self::Abs | Self::Len | Self::DaysUntil | Self::IsOverdue | Self::Empty => {
-                "one argument"
-            }
-            Self::Contains | Self::DaysBetween => "two arguments",
-            Self::Min | Self::Max | Self::Concat => "one argument or more",
-        }
-    }
 }
 
 /// A formula read and checked: its tree, the property each `prop` names, and the type
@@ -249,9 +273,8 @@ impl ParsedFormula {
         let mut properties = Vec::with_capacity(self.parsed.references.len());
         let mut types = Vec::with_capacity(self.parsed.references.len());
         for (index, name) in self.parsed.references.iter().enumerate() {
-            let (id, value_type) = resolve(name).map_err(|kind| {
-                FormulaError::at(kind, self.reference_at(index), reference_words(kind, name))
-            })?;
+            let (id, value_type) =
+                resolve(name).map_err(|kind| FormulaError::at(kind, self.reference_at(index)))?;
             properties.push(id);
             types.push(value_type);
         }
@@ -276,7 +299,6 @@ pub fn parse_references(text: &str) -> Result<ParsedFormula, FormulaError> {
         return Err(FormulaError::at(
             FormulaErrorKind::TooLong,
             FORMULA_MAX_CHARS,
-            format!("a formula has at most {FORMULA_MAX_CHARS} characters"),
         ));
     }
     let tokens = lex::tokens(text)?;
@@ -361,18 +383,6 @@ pub fn quote(name: &str) -> String {
     }
     quoted.push('"');
     quoted
-}
-
-fn reference_words(kind: FormulaErrorKind, name: &str) -> String {
-    let shown = crate::refusal::shown_name(name);
-    match kind {
-        FormulaErrorKind::UnknownProperty => format!("the board has no property {shown:?}"),
-        FormulaErrorKind::AmbiguousProperty => {
-            format!("two properties of the board are named {shown:?}: rename one")
-        }
-        FormulaErrorKind::Cycle => format!("{shown:?} reads this formula's own value"),
-        _ => format!("a formula does not read the property {shown:?}"),
-    }
 }
 
 /// The character the first node of the reference `index` starts at.

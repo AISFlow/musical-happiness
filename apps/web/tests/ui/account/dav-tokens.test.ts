@@ -74,7 +74,7 @@ describe('dav-tokens helpers', () => {
   it('maps backend refusals to field-targeted localized errors', () => {
     const nameErr = new BackendError(400, {
       detail: 'bad name',
-      errors: [refusedMember('name', 'bad', 'too_long')],
+      errors: [refusedMember('name', 'too_long')],
     });
     expect(davTokenProblemOf(nameErr).field).toBe('name');
     const disallowed = new BackendError(403, { detail: 'off', reason: 'api_tokens_disallowed' });

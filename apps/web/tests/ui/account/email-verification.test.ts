@@ -155,7 +155,7 @@ describe('the page of the confirmation link', () => {
     const complete = vi.fn(() =>
       Promise.reject(
         new BackendError(400, {
-          errors: [{ pointer: '/token', reason: 'invalid', detail: 'internal value' }],
+          errors: [{ pointer: '/token', reason: 'invalid' }],
         }),
       ),
     );
@@ -243,7 +243,7 @@ describe('the page of the confirmation link', () => {
     // The link ended meanwhile: the password has nothing left to confirm.
     await rerender({
       confirming: Promise.reject(
-        new BackendError(400, { errors: [{ pointer: '/token', reason: 'invalid', detail: 'x' }] }),
+        new BackendError(400, { errors: [{ pointer: '/token', reason: 'invalid' }] }),
       ),
     });
     expect(await screen.findByTestId('verify-request-form')).toBeInTheDocument();

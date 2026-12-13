@@ -476,17 +476,23 @@ fn a_workbook_with_two_sheets_of_one_kind_is_not_written_over_a_trip() {
         ])
     };
     let money = || inline_sheet(&[&["여행 설정", "값"]]);
-    for sheets in [
-        vec![
-            ("1_일정_노트", notes()),
-            ("Notes", notes()),
-            ("2_경비_정산", money()),
-        ],
-        vec![
-            ("1_일정_노트", notes()),
-            ("2_경비_정산", money()),
-            ("Expenses", money()),
-        ],
+    for (expected, sheets) in [
+        (
+            "the workbook has more than one sheet of Notes",
+            vec![
+                ("1_일정_노트", notes()),
+                ("Itinerary_Copy", notes()),
+                ("2_경비_정산", money()),
+            ],
+        ),
+        (
+            "the workbook has more than one sheet of Money",
+            vec![
+                ("1_일정_노트", notes()),
+                ("2_경비_정산", money()),
+                ("Expenses_Copy", money()),
+            ],
+        ),
     ] {
         let bytes = workbook(&sheets, "<sst/>");
         let refused = over(&bytes, TripSettings::default()).err();
@@ -496,10 +502,10 @@ fn a_workbook_with_two_sheets_of_one_kind_is_not_written_over_a_trip() {
             "{refused:?}"
         );
         let message = refused.map_or_else(String::new, |err| err.to_string());
-        assert!(
-            message.contains(sheets[1].0) || message.contains(sheets[2].0),
-            "{message}"
-        );
+        assert_eq!(message, expected);
+        for (name, _) in &sheets {
+            assert!(!message.contains(name), "sheet name {name:?} in {message}");
+        }
         // A new trip is made of the first, as it was.
         assert!(parse(&bytes).is_ok());
     }

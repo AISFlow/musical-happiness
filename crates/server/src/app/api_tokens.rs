@@ -331,7 +331,7 @@ fn checked_days(asked: Option<u32>) -> Result<u32, AppError> {
         Some(days @ 1..=API_TOKEN_MAX_DAYS) => Ok(days),
         Some(_) => Err(refused(
             "expiresInDays",
-            RefusalReason::Invalid,
+            RefusalReason::OutOfRange,
             format_args!("a token lasts 1 to {API_TOKEN_MAX_DAYS} days"),
         )),
     }

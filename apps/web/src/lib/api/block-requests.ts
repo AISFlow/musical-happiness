@@ -348,7 +348,7 @@ export class ServerBlocks {
       return Promise.reject(
         new BackendError(400, {
           detail: 'a comment needs a text',
-          errors: [refusedMember('body', 'a comment needs a text', 'required')],
+          errors: [refusedMember('body', 'required')],
         }),
       );
     }

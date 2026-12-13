@@ -254,14 +254,14 @@ pub enum CardPropertyError {
     /// A property value is neither a string, nor a list of strings, nor a date value,
     /// nor a list of relation links, nor `null`.
     #[error(
-        "the value of card property {id:?} must be a string, a list of strings, a date value or a list of relation links"
+        "a card property value must be a string, a list of strings, a date value or a list of relation links"
     )]
     InvalidValue {
         /// The identifier of the property.
         id: String,
     },
     /// A property value is an object that is no date value.
-    #[error("the date value of card property {id:?} is refused: {reason}")]
+    #[error("a card property date value is refused: {reason}")]
     InvalidDateValue {
         /// The identifier of the property.
         id: String,
@@ -269,7 +269,7 @@ pub enum CardPropertyError {
         reason: DateValueError,
     },
     /// A property value is a list containing an invalid relation link object.
-    #[error("the relation link of card property {id:?} is refused: {reason}")]
+    #[error("a card property relation link is refused: {reason}")]
     InvalidRelationLink {
         /// The identifier of the property.
         id: String,
@@ -277,21 +277,19 @@ pub enum CardPropertyError {
         reason: RelationLinkError,
     },
     /// The value of a date property is not a date value.
-    #[error("card property {id:?} is a date: its value is a date value or null")]
+    #[error("a date property value must be a date value or null")]
     NotADateValue {
         /// The identifier of the property.
         id: String,
     },
     /// A date value is the value of a property that is no date.
-    #[error("card property {id:?} is not a date property, so its value cannot be a date value")]
+    #[error("a non-date property cannot hold a date value")]
     DateValueOfOtherProperty {
         /// The identifier of the property.
         id: String,
     },
     /// A list of relation links is the value of a property that is no card relation.
-    #[error(
-        "card property {id:?} is not a relation property, so its value cannot be a list of relation links"
-    )]
+    #[error("a non-relation property cannot hold a list of relation links")]
     RelationValueOfOtherProperty {
         /// The identifier of the property.
         id: String,
@@ -366,14 +364,14 @@ pub enum CardPropertyError {
         limit: usize,
     },
     /// A card is given a value of a property the server computes.
-    #[error("card property {id:?} is computed by the server: its value is not written")]
+    #[error("a computed card property is written by the server")]
     ComputedValue {
         /// The identifier of the property.
         id: String,
     },
     /// The value of a typed property (`number`, `email`, `url`, `checkbox`, `select`,
     /// `multiSelect`, `person`, `multiPerson`) does not match that property's rules.
-    #[error("the value of card property {id:?} must be {expected}")]
+    #[error("a card property value must be {expected}")]
     InvalidTypedValue {
         /// The identifier of the property.
         id: String,

@@ -398,7 +398,7 @@ fn checked_dav_days(asked: Option<u32>) -> Result<Option<u32>, AppError> {
         Some(days @ 1..=DAV_TOKEN_MAX_DAYS) => Ok(Some(days)),
         Some(_) => Err(refused(
             "expiresInDays",
-            RefusalReason::Invalid,
+            RefusalReason::OutOfRange,
             format_args!("a WebDAV token expires in 1 to {DAV_TOKEN_MAX_DAYS} days when set"),
         )),
     }

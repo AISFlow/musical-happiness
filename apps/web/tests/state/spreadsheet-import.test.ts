@@ -209,7 +209,7 @@ describe('the memory backend, as the server', () => {
       },
     );
     expect(made.importedCount).toBe(2);
-    const dropped = made.warnings.filter((warning) => warning.code === 'bodyDropped');
+    const dropped = made.warnings.filter((warning) => warning.code === 'bodyFilesDropped');
     expect(dropped.map((warning) => warning.row)).toEqual([2, 3]);
     const cards = made.createdCardIds.map((id) => world.blocks.get(id));
     expect(JSON.stringify(cards[0]?.body)).toContain('see');

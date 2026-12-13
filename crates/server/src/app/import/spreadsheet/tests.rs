@@ -144,19 +144,25 @@ fn headers_are_named_and_control_characters_go() {
     let grid = read_grid("h.csv", text.as_bytes(), None).expect("read");
     assert_eq!(grid.headers, ["Name", "B", "name (2)", "Name (3)"]);
     assert_eq!(grid.rows[0].cells, ["ab", "c", "", "d"]);
-    let codes: Vec<SpreadsheetWarningCode> = grid
-        .warnings
-        .into_list()
-        .into_iter()
-        .map(|warning| warning.code)
-        .collect();
+    let warnings = grid.warnings.into_list();
     assert_eq!(
-        codes,
+        warnings,
         [
-            SpreadsheetWarningCode::ControlCharacters,
-            SpreadsheetWarningCode::HeaderRenamed,
-            SpreadsheetWarningCode::HeaderRenamed,
-            SpreadsheetWarningCode::HeaderRenamed,
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::ControlCharacters)
+                .at_row(2)
+                .counting(3_u32),
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderMissing)
+                .at_row(1)
+                .at_column(1)
+                .named("B"),
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderRepeated)
+                .at_row(1)
+                .at_column(2)
+                .named("name (2)"),
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderRepeated)
+                .at_row(1)
+                .at_column(3)
+                .named("Name (3)"),
         ]
     );
     let decomposed = "제목\n\u{1100}\u{1161}\n";
@@ -312,10 +318,77 @@ fn files_a_body_names_are_left_out_with_a_warning() {
         .warnings
         .into_list()
         .iter()
-        .filter(|warning| warning.code == SpreadsheetWarningCode::BodyDropped)
+        .filter(|warning| warning.code == SpreadsheetWarningCode::BodyFilesDropped)
         .map(|warning| warning.row)
         .collect();
     assert_eq!(dropped, [Some(2), Some(3)]);
+}
+
+#[test]
+fn blank_header_collision_emits_only_header_missing_with_final_name() {
+    let grid = read_grid("t.csv", b"B,\nTask,Notes\n", None).expect("read");
+    assert_eq!(grid.headers, ["B", "B (2)"]);
+    let warnings = grid.warnings.into_list();
+    assert_eq!(
+        warnings,
+        [
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderMissing)
+                .at_row(1)
+                .at_column(Some(1))
+                .named("B (2)")
+        ],
+        "blank column emits a single headerMissing with its final unique name"
+    );
+}
+
+#[test]
+fn sheet_passed_over_and_body_dropped_emit_typed_warnings() {
+    use crate::file_text::xlsx_fixtures::{XlsxParts, XlsxSheet, build_xlsx};
+
+    let wide = r#"<row r="1"><c r="BM1" t="inlineStr"><is><t>x</t></is></c></row>"#;
+    let ok = r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Title</t></is></c></row>"#;
+    let book = build_xlsx(
+        &[XlsxSheet::new("Raw", wide), XlsxSheet::new("Summary", ok)],
+        XlsxParts::default(),
+    );
+    let grid = read_grid("wide.xlsx", &book, None).expect("second sheet read");
+    assert_eq!(grid.selected_sheet, "Summary");
+    assert_eq!(
+        grid.warnings.into_list(),
+        [
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::SheetPassedOver)
+                .named("Raw")
+        ]
+    );
+
+    let deep = format!("Task,Note\nA,\"{}deep\"\n", "> ".repeat(40));
+    let grid = read_grid("deep.csv", deep.as_bytes(), None).expect("read");
+    let columns = [
+        ColumnMapping {
+            column: 0,
+            target: ColumnTarget::Title,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+        ColumnMapping {
+            column: 1,
+            target: ColumnTarget::Body,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+    ];
+    let mapped = map_rows(grid, &columns, Destination::NewBoard).expect("mapped");
+    assert!(mapped.cards.rows[0].body.is_none());
+    assert_eq!(
+        mapped.warnings.into_list(),
+        [
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::BodyDropped)
+                .at_row(2)
+                .at_column(Some(1))
+        ]
+    );
 }
 
 #[test]

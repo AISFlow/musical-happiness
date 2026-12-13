@@ -344,13 +344,7 @@ export class MemoryMigrations implements MigrationHubApi {
       if (targetId && !memberIds.has(targetId)) {
         throw new BackendError(400, {
           detail: 'mapped author is not an active member of this workspace',
-          errors: [
-            {
-              pointer: '/authorMap',
-              reason: 'invalid',
-              detail: 'mapped author is not an active member of this workspace',
-            },
-          ],
+          errors: [{ pointer: '/authorMap', reason: 'invalid' }],
         });
       }
     }

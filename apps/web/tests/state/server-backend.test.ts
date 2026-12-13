@@ -629,8 +629,8 @@ describe('the problems of the server', () => {
         instance: 'urn:uuid:r1',
         reason: 'username_taken',
         errors: [
-          { pointer: '/username', detail: 'the user name is taken', reason: 'username_taken' },
-          { parameter: 'page', detail: 'no number', reason: 'invalid' },
+          { pointer: '/username', reason: 'username_taken' },
+          { parameter: 'page', detail: 'ignored prose', reason: 'invalid' },
           { pointer: '/x' },
           'nothing',
         ],
@@ -653,10 +653,10 @@ describe('the problems of the server', () => {
       retryAfter: 3,
       requestId: 'r1',
     });
-    // An entry that does not say why is no entry.
+    // An entry that does not say why is no entry; prose detail is never carried on errors[].
     expect(refused.errors).toEqual([
-      { pointer: '/username', detail: 'the user name is taken', reason: 'username_taken' },
-      { parameter: 'page', detail: 'no number', reason: 'invalid' },
+      { pointer: '/username', reason: 'username_taken' },
+      { parameter: 'page', reason: 'invalid' },
     ]);
     expect(refused.refusalAt('/username')?.reason).toBe('username_taken');
     expect(refused.refusalAt('/email')).toBeUndefined();
@@ -1208,7 +1208,7 @@ describe('the password on the server', () => {
           status: 400,
           detail: 'wrong',
           reason: 'invalid_credentials',
-          errors: [{ pointer: '/oldPassword', detail: 'wrong', reason: 'invalid_credentials' }],
+          errors: [{ pointer: '/oldPassword', reason: 'invalid_credentials' }],
         },
         400,
       ],

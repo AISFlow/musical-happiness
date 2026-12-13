@@ -13,8 +13,8 @@ import {
   type ColumnMapping,
   type ImportableType,
   type SpreadsheetPreview,
-  type SpreadsheetWarning,
 } from '$lib/state/spreadsheet-import-types.ts';
+export { importableTypeName, warningLine } from '$lib/state/spreadsheet-warning-words.ts';
 
 /** What the file input takes: the extensions and the media types of CSV, TSV and XLSX. */
 export const SPREADSHEET_ACCEPT =
@@ -39,23 +39,6 @@ export interface ColumnRow {
 }
 
 export const NEW_PROPERTY_TYPES: readonly ImportableType[] = IMPORTABLE_TYPES;
-
-/** The names of the kinds a column can become, as the card's property menu names them. */
-const TYPE_NAMES: Record<ImportableType, () => string> = {
-  text: m['PropertyType.Text'],
-  number: m['PropertyType.Number'],
-  select: m['PropertyType.Select'],
-  multiSelect: m['PropertyType.MultiSelect'],
-  date: m['PropertyType.Date'],
-  checkbox: m['PropertyType.Checkbox'],
-  url: m['PropertyType.Url'],
-  email: m['PropertyType.Email'],
-  phone: m['PropertyType.Phone'],
-};
-
-export function importableTypeName(type: ImportableType): string {
-  return TYPE_NAMES[type]();
-}
 
 /** The board's properties a column can fill. */
 export function fillableProperties(properties: readonly PropertyTemplate[]): PropertyTemplate[] {
@@ -160,13 +143,6 @@ export function shownRows(preview: SpreadsheetPreview): string[][] {
   return preview.sampleRows
     .slice(0, PREVIEW_SHOWN_ROWS)
     .map((row) => preview.headers.map((_, index) => row[index] ?? ''));
-}
-
-/** A warning as the dialog lists it: where it is, then what. */
-export function warningLine(warning: SpreadsheetWarning): string {
-  if (warning.row !== undefined)
-    return m.board_import_warning_row({ row: warning.row, message: warning.message });
-  return warning.message;
 }
 
 /** What a refusal of the server means to the reader. */

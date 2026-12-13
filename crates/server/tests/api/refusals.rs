@@ -51,20 +51,12 @@ async fn a_registration_is_told_of_every_member_that_is_wrong_at_once() {
     assert_eq!(
         response.value()["errors"],
         json!([
-            {
-                "pointer": "/username",
-                "detail": "username must not contain '@' or control characters",
-                "reason": "invalid_characters",
-            },
-            {"pointer": "/email", "detail": "invalid email format", "reason": "invalid_format"},
-            {
-                "pointer": "/password",
-                "detail": "password must be at least 8 characters",
-                "reason": "too_short",
-            },
-            {"pointer": "/organizationName", "detail": "organization name is required", "reason": "required"},
+            {"pointer": "/username", "reason": "invalid_characters"},
+            {"pointer": "/email", "reason": "invalid_format"},
+            {"pointer": "/password", "reason": "too_short"},
+            {"pointer": "/organizationName", "reason": "required"},
         ]),
-        "each member with its own words and cause, in the order of the members"
+        "each member with its place and cause, and no prose, in the order of the members"
     );
 
     // A blank handle is none chosen, and no refusal.
@@ -105,9 +97,10 @@ async fn a_registration_is_told_of_every_member_that_is_wrong_at_once() {
             ("/organizationName", "invalid_characters")
         ])
     );
-    assert_eq!(
-        response.value()["errors"][0]["detail"],
-        json!("email must be at most 254 bytes")
+    assert!(
+        response.value()["errors"][0].get("detail").is_none(),
+        "no prose detail on an entry: {}",
+        response.value()
     );
 
     // One member wrong: the answer's detail is that member's.
@@ -178,17 +171,14 @@ async fn the_requests_of_a_user_list_everything_they_refuse() {
         "in the order of the names"
     );
 
-    // A name of the client's own is not sent back whole in the words: it may be long.
+    // A name of the client's own is never echoed into the message; the pointer names it.
     let long = "n".repeat(300);
     let response = th.client.patch("/users/me", &json!({&long: 1})).await;
-    response.check_error(
-        StatusCode::BAD_REQUEST,
-        &format!("there is no member {:?}", format!("{}…", "n".repeat(64))),
-    );
+    response.check_error(StatusCode::BAD_REQUEST, "unknown member");
     assert_eq!(
-        response.refused_at(),
-        format!("/{long}"),
-        "the place is exact"
+        response.value()["errors"],
+        json!([{"pointer": format!("/{long}"), "reason": "unknown"}]),
+        "the code and exact place, with no prose and no echoed request text"
     );
 
     let before = th.client.get("/users/me/settings").await.value();
@@ -257,16 +247,8 @@ async fn the_requests_of_cards_list_everything_they_refuse() {
     assert_eq!(
         response.value()["errors"],
         json!([
-            {
-                "parameter": "page",
-                "detail": "invalid `page` parameter: not a whole number",
-                "reason": "invalid",
-            },
-            {
-                "parameter": "perPage",
-                "detail": "invalid `perPage` parameter: not a whole number",
-                "reason": "invalid",
-            },
+            {"parameter": "page", "reason": "invalid"},
+            {"parameter": "perPage", "reason": "invalid"},
         ])
     );
 
@@ -442,5 +424,160 @@ async fn the_first_user_is_told_the_organizations_name_is_another_workspaces() {
         "nobody is made"
     );
     register("Design studio").await.check_created();
+    th.teardown().await;
+}
+
+/// A course schedule refusal sends typed reason codes (`out_of_range`, `too_long`,
+/// `invalid`) with pointers and no prose `detail` on `errors` entries.
+#[tokio::test]
+async fn a_course_schedule_sends_typed_reason_codes_without_entry_prose() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let made = th
+        .client
+        .post(
+            &format!("{TEST_WS}/courses"),
+            &json!({"visibility": "open", "title": "Plan"}),
+        )
+        .await;
+    made.check_created();
+    let course = made.value()["id"].as_str().expect("course id").to_owned();
+    let schedule = format!("{TEST_WS}/courses/{course}/schedule");
+
+    for (sent, expected) in [
+        (
+            json!({"startDate": "2026-12-01", "targetDate": "2026-12-10", "studyDays": 0}),
+            json!([{"pointer": "/studyDays", "reason": "out_of_range"}]),
+        ),
+        (
+            json!({"startDate": "2020-01-01", "targetDate": "2035-01-01", "studyDays": 31}),
+            json!([{"pointer": "/targetDate", "reason": "too_long"}]),
+        ),
+        (
+            json!({"startDate": "2026-12-05", "targetDate": "2026-12-06", "studyDays": 31}),
+            json!([{"pointer": "/studyDays", "reason": "invalid"}]),
+        ),
+    ] {
+        let response = th.client.put(&schedule, &sent).await;
+        response.check_bad_request();
+        assert_eq!(response.value()["errors"], expected, "{sent}");
+    }
+    let bad_unit = th
+        .client
+        .post(
+            &format!("{TEST_WS}/courses/{course}/units"),
+            &json!({"title": "U", "amount": 0}),
+        )
+        .await;
+    bad_unit.check_bad_request();
+    assert_eq!(
+        bad_unit.value()["errors"],
+        json!([{"pointer": "/amount", "reason": "out_of_range"}])
+    );
+
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let long_key = "p".repeat(300);
+    let bad_prop = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "Card", "properties": {&long_key: 7}}),
+        )
+        .await;
+    bad_prop.check_bad_request();
+    assert_eq!(
+        bad_prop.value()["errors"],
+        json!([{"pointer": format!("/properties/{long_key}"), "reason": "invalid"}])
+    );
+    assert!(
+        !bad_prop.value()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&long_key),
+        "property key must not be echoed into detail: {}",
+        bad_prop.value()
+    );
+    th.teardown().await;
+}
+
+/// Card template default property mismatches (`InvalidTypedValue`, `ComputedValue`) land
+/// on `/defaultProperties/<id>`, and relation links with unknown fields do not echo the
+/// submitted field key in prose.
+#[tokio::test]
+async fn card_template_and_relation_link_refusals_use_pointers_without_echoing_keys() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let made = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "open",
+                "title": "Templates",
+                "cardProperties": [
+                    {"id": "score", "name": "Score", "type": "number"},
+                    {"id": "calc", "name": "Calc", "type": "formula", "formula": "1 + 1"},
+                    {"id": "rel", "name": "Rel", "type": "relation"}
+                ]
+            }),
+        )
+        .await;
+    made.check_created();
+    let board_id = made.value()["id"].as_str().expect("board id").to_owned();
+    let templates_url = format!("{TEST_WS}/boards/{board_id}/card-templates");
+
+    for (prop_id, prop_val) in [("score", json!("not-a-number")), ("calc", json!("2"))] {
+        let response = th
+            .client
+            .post(
+                &templates_url,
+                &json!({
+                    "name": "Daily",
+                    "defaultProperties": { prop_id: prop_val }
+                }),
+            )
+            .await;
+        response.check_bad_request();
+        assert_eq!(
+            response.value()["errors"],
+            json!([{"pointer": format!("/defaultProperties/{prop_id}"), "reason": "invalid"}]),
+            "{prop_id}: {}",
+            response.value()
+        );
+        assert!(
+            !response.value()["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(prop_id),
+            "template property ID must not be echoed into detail: {}",
+            response.value()
+        );
+    }
+
+    let secret_field = "clientUnknownRelationKey";
+    let bad_rel = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Linked",
+                "properties": {"rel": [{"card": "c1", secret_field: 1}]}
+            }),
+        )
+        .await;
+    bad_rel.check_bad_request();
+    assert_eq!(
+        bad_rel.value()["errors"],
+        json!([{"pointer": "/properties/rel", "reason": "invalid"}])
+    );
+    assert!(
+        !bad_rel.value()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(secret_field),
+        "unknown relation link field must not be echoed into detail: {}",
+        bad_rel.value()
+    );
     th.teardown().await;
 }

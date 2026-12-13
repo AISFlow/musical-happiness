@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::JsonMap;
 use crate::auth::{AuthParamError, DISPLAY_NAME_MAX_LENGTH, display_name};
-use crate::refusal::{RefusalReason, Refusals, shown_name};
+use crate::refusal::{RefusalReason, Refusals};
 
 /// The longest part of a name, in UTF-16 code units: as long as a display name.
 pub const NAME_PART_MAX_LENGTH: usize = DISPLAY_NAME_MAX_LENGTH;
@@ -452,11 +452,7 @@ impl PersonNameChange {
                 "title" if value.is_null() => change.title = Some(None),
                 "title" => change.title = read_code(&mut refused, name, value).map(Some),
                 "credentials" => change.credentials = read_credentials(&mut refused, value),
-                other => refused.refuse(
-                    other,
-                    RefusalReason::Unknown,
-                    format!("there is no member {:?}", shown_name(other)),
-                ),
+                other => refused.refuse(other, RefusalReason::Unknown, "unknown member"),
             }
         }
         refused.into_result().map(|()| change)

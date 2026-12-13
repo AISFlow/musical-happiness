@@ -14,6 +14,9 @@ use super::frontmatter::{
 use crate::id::is_id;
 use crate::linked::LinkedKind;
 use crate::page::Page;
+use crate::refusal::RefusalReason::{
+    Invalid, InvalidCharacters, InvalidFormat, OutOfRange, Required, TooLong,
+};
 
 /// The most rules of properties one question has.
 pub const NOTE_QUERY_FILTERS_MAX: usize = 8;
@@ -54,12 +57,12 @@ pub struct NoteQuery {
     pub sort_dir: NoteSortDir,
     /// How many pages at most, from 1 to 200; 50 where it is left out.
     #[serde(default = "default_limit")]
-    #[schema(minimum = 1, maximum = 200)]
-    pub limit: u32,
+    #[schema(value_type = u32, minimum = 1, maximum = 200)]
+    pub limit: i64,
 }
 
-fn default_limit() -> u32 {
-    NOTE_QUERY_LIMIT_DEFAULT
+fn default_limit() -> i64 {
+    i64::from(NOTE_QUERY_LIMIT_DEFAULT)
 }
 
 impl Default for NoteQuery {
@@ -70,7 +73,7 @@ impl Default for NoteQuery {
             property_filters: Vec::new(),
             sort_by: NoteSort::default(),
             sort_dir: NoteSortDir::default(),
-            limit: NOTE_QUERY_LIMIT_DEFAULT,
+            limit: default_limit(),
         }
     }
 }
@@ -176,75 +179,86 @@ impl NoteQuery {
     /// rule of no name or one too long, without a value it needs or with a value of no
     /// kind it compares, a sort by a name too long, or a limit out of 1 to 200.
     pub fn checked(mut self) -> Result<Self, NoteRefusal> {
-        let refuse = |pointer: &str, message| NoteRefusal {
-            pointer: pointer.to_owned(),
-            message,
-        };
+        let refuse = |pointer: &str, reason, message| NoteRefusal::new(pointer, reason, message);
         self.tag_prefix = self
             .tag_prefix
             .trim()
             .trim_start_matches('#')
             .trim_end_matches('/')
             .to_owned();
-        if self.tag_prefix.contains('\0') || self.tag_prefix.chars().count() > TAG_MAX_CHARS {
-            return Err(refuse("/tagPrefix", "a tag of at most 100 characters"));
-        }
-        if self.container_ids.len() > NOTE_QUERY_CONTAINERS_MAX {
-            return Err(refuse("/containerIds", "at most 100 wikis"));
-        }
-        if let Some(index) = self.container_ids.iter().position(|id| !is_id(id)) {
+        if self.tag_prefix.chars().count() > TAG_MAX_CHARS {
             return Err(refuse(
-                &format!("/containerIds/{index}"),
-                "an identifier of a wiki",
+                "/tagPrefix",
+                TooLong,
+                "a tag of at most 100 characters",
             ));
         }
+        if self.tag_prefix.contains('\0') {
+            return Err(refuse("/tagPrefix", InvalidCharacters, "a tag without NUL"));
+        }
+        if self.container_ids.len() > NOTE_QUERY_CONTAINERS_MAX {
+            return Err(refuse("/containerIds", TooLong, "at most 100 wikis"));
+        }
+        if let Some(index) = self.container_ids.iter().position(|id| !is_id(id)) {
+            let at = format!("/containerIds/{index}");
+            return Err(refuse(&at, InvalidFormat, "an identifier of a wiki"));
+        }
         if self.property_filters.len() > NOTE_QUERY_FILTERS_MAX {
-            return Err(refuse("/propertyFilters", "at most 8 rules"));
+            return Err(refuse("/propertyFilters", TooLong, "at most 8 rules"));
         }
         for (index, filter) in self.property_filters.iter_mut().enumerate() {
             filter.key = filter.key.trim().to_owned();
-            if filter.key.is_empty()
-                || filter.key.contains('\0')
-                || filter.key.chars().count() > PROPERTY_KEY_MAX_CHARS
-            {
-                return Err(refuse(
-                    &format!("/propertyFilters/{index}/key"),
-                    "a name of 1 to 60 characters",
-                ));
-            }
-            let value_ok = match &filter.value {
-                None | Some(PropertyScalar::Bool(_)) => true,
-                Some(PropertyScalar::Number(number)) => number.is_finite(),
-                Some(PropertyScalar::Text(text)) => {
-                    !text.contains('\0') && text.chars().count() <= PROPERTY_TEXT_MAX_CHARS
-                }
+            let key_refused = if filter.key.is_empty() {
+                Some(Required)
+            } else if filter.key.chars().count() > PROPERTY_KEY_MAX_CHARS {
+                Some(TooLong)
+            } else {
+                filter.key.contains('\0').then_some(InvalidCharacters)
             };
-            let fits = value_ok
-                && match (filter.op, &filter.value) {
-                    (FilterOp::Exists, _) | (FilterOp::Eq | FilterOp::Neq, Some(_)) => true,
-                    (FilterOp::Contains, Some(PropertyScalar::Text(text))) => !text.is_empty(),
-                    (FilterOp::Gte | FilterOp::Lte, Some(value)) => {
-                        !matches!(value, PropertyScalar::Bool(_))
-                    }
-                    _ => false,
-                };
-            if !fits {
-                return Err(refuse(
-                    &format!("/propertyFilters/{index}/value"),
-                    "a value the rule compares with",
-                ));
+            if let Some(reason) = key_refused {
+                let at = format!("/propertyFilters/{index}/key");
+                return Err(refuse(&at, reason, "a name of 1 to 60 characters"));
+            }
+            let value_refused = match (filter.op, &filter.value) {
+                (_, Some(PropertyScalar::Text(text))) if text.contains('\0') => {
+                    Some(InvalidCharacters)
+                }
+                (_, Some(PropertyScalar::Text(text)))
+                    if text.chars().count() > PROPERTY_TEXT_MAX_CHARS =>
+                {
+                    Some(TooLong)
+                }
+                (_, Some(PropertyScalar::Number(number))) if !number.is_finite() => Some(Invalid),
+                (FilterOp::Contains, Some(PropertyScalar::Text(text))) if text.is_empty() => {
+                    Some(Required)
+                }
+                (FilterOp::Exists, _)
+                | (FilterOp::Eq | FilterOp::Neq, Some(_))
+                | (FilterOp::Contains, Some(PropertyScalar::Text(_)))
+                | (
+                    FilterOp::Gte | FilterOp::Lte,
+                    Some(PropertyScalar::Number(_) | PropertyScalar::Text(_)),
+                ) => None,
+                _ => Some(Invalid),
+            };
+            if let Some(reason) = value_refused {
+                let at = format!("/propertyFilters/{index}/value");
+                return Err(refuse(&at, reason, "a value the rule compares with"));
             }
         }
         if let NoteSort::Property(key) = &self.sort_by
             && (key.contains('\0') || key.chars().count() > PROPERTY_KEY_MAX_CHARS)
         {
-            return Err(refuse(
-                "/sortBy",
-                "a property name of at most 60 characters",
-            ));
+            let reason = if key.contains('\0') {
+                InvalidCharacters
+            } else {
+                TooLong
+            };
+            let message = "a property name of at most 60 characters";
+            return Err(refuse("/sortBy", reason, message));
         }
-        if !(1..=NOTE_QUERY_LIMIT_MAX).contains(&self.limit) {
-            return Err(refuse("/limit", "from 1 to 200"));
+        if !(1..=i64::from(NOTE_QUERY_LIMIT_MAX)).contains(&self.limit) {
+            return Err(refuse("/limit", OutOfRange, "from 1 to 200"));
         }
         Ok(self)
     }

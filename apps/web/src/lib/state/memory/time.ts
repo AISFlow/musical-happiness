@@ -60,7 +60,7 @@ function checkKind(kind: unknown): TimeEntryKind {
   }
   throw new BackendError(400, {
     detail: 'invalid time entry kind',
-    errors: [refusedMember('kind', 'must be lecture, study, work, or other', 'invalid')],
+    errors: [refusedMember('kind', 'invalid')],
   });
 }
 
@@ -68,19 +68,19 @@ function checkNote(note: unknown): string {
   if (typeof note !== 'string') {
     throw new BackendError(400, {
       detail: 'invalid note',
-      errors: [refusedMember('note', 'must be a string', 'invalid')],
+      errors: [refusedMember('note', 'invalid')],
     });
   }
   if (note.includes('\0')) {
     throw new BackendError(400, {
       detail: 'note contains NUL',
-      errors: [refusedMember('note', 'must not contain NUL characters', 'invalid')],
+      errors: [refusedMember('note', 'invalid')],
     });
   }
   if (Array.from(note).length > TIME_NOTE_MAX_CHARS) {
     throw new BackendError(400, {
       detail: 'note too long',
-      errors: [refusedMember('note', `at most ${TIME_NOTE_MAX_CHARS} characters`, 'too_long')],
+      errors: [refusedMember('note', 'too_long')],
     });
   }
   return note;
@@ -107,7 +107,7 @@ function checkTimestamp(value: unknown, member: 'startedAt' | 'endedAt'): number
   ) {
     throw new BackendError(400, {
       detail: `invalid ${member}`,
-      errors: [refusedMember(member, 'must be a valid epoch millisecond timestamp', 'invalid')],
+      errors: [refusedMember(member, 'invalid')],
     });
   }
   return value;
@@ -338,7 +338,7 @@ export class MemoryTime implements TimeTracking {
     if (endedAt < startedAt) {
       throw new BackendError(400, {
         detail: 'endedAt must be greater than or equal to startedAt',
-        errors: [refusedMember('endedAt', 'must not be before startedAt', 'invalid')],
+        errors: [refusedMember('endedAt', 'invalid')],
       });
     }
     const target = resolveTarget(world, userId, request);
@@ -370,7 +370,7 @@ export class MemoryTime implements TimeTracking {
       if (raw[field] === null) {
         throw new BackendError(400, {
           detail: `${field} cannot be null`,
-          errors: [refusedMember(field, 'must not be null', 'invalid')],
+          errors: [refusedMember(field, 'invalid')],
         });
       }
     }
@@ -389,7 +389,7 @@ export class MemoryTime implements TimeTracking {
         patch.endedAt === undefined && patch.startedAt !== undefined ? 'startedAt' : 'endedAt';
       throw new BackendError(400, {
         detail: 'endedAt must be greater than or equal to startedAt',
-        errors: [refusedMember(pointer, 'invalid time range', 'invalid')],
+        errors: [refusedMember(pointer, 'invalid')],
       });
     }
 

@@ -70,7 +70,7 @@ function refuse(property: string, reason: RelationReason, member: string): never
     status: 400,
     detail,
     reason,
-    errors: [{ pointer: `/${member}`, detail, reason }],
+    errors: [{ pointer: `/${member}`, reason }],
     ...(reason === 'relation_too_many' ? { limit: RELATION_LIMIT } : {}),
   });
 }
@@ -83,7 +83,7 @@ function refuseWrongProperty(property: string, member: string): never {
     title: 'Bad request',
     status: 400,
     detail,
-    errors: [{ pointer: `/${member}`, detail, reason: 'invalid' }],
+    errors: [{ pointer: `/${member}`, reason: 'invalid' }],
   });
 }
 
@@ -95,7 +95,7 @@ function refuseInvalidLink(property: string, member: string): never {
     title: 'Bad request',
     status: 400,
     detail,
-    errors: [{ pointer: `/${member}/${property}`, detail, reason: 'invalid' }],
+    errors: [{ pointer: `/${member}/${property}`, reason: 'invalid' }],
   });
 }
 
