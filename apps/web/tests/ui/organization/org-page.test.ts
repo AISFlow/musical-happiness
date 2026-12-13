@@ -12,13 +12,67 @@ import OrgPage from '$lib/features/organization/OrgPage.svelte';
 import { BackendError } from '$lib/state/backend.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { OidcProvider } from '$lib/state/oidc.ts';
-import type { Organization, Organizations, OrgMember } from '$lib/state/organization.ts';
-import type { OrgUsage } from '$lib/state/plan-types.ts';
+import { computeMemoryMeters, quoteMemoryPlan } from '$lib/state/memory/plan-catalog.ts';
+import type {
+  Organization,
+  Organizations,
+  OrgMember,
+  OrgMembersQuery,
+} from '$lib/state/organization.ts';
+import type { OrgUsage, PlanQuoteRequest } from '$lib/state/plan-types.ts';
 
 afterEach(cleanup);
 
 const ADA: OrgMember = { userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' };
 const BEA: OrgMember = { userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' };
+
+function sampleUsage(memberCount: number): OrgUsage {
+  const entitlements = {
+    maxMembers: 5,
+    maxStorageBytes: 1024,
+    maxFileBytes: 256,
+    formSubmissionsPerMonth: 20,
+    workspaceMailPerMonth: 100,
+    canRequireSso: false,
+    maxApiTokensPerMember: 1,
+    maxOrgWebhooks: 0,
+    canHideFormBadge: false,
+    canExportAuditLog: false,
+    trashRetentionDays: 7,
+    canUseByokEmbeddings: true,
+    canUseHostedEmbeddings: false,
+    canEnforcePrivateEmbeddings: false,
+    canUseHwpRag: true,
+    canEditHwpStudio: false,
+    canIngestDoiArxiv: true,
+    canUseFsrs: true,
+    canSealRevisions: false,
+    canUseBoardAutomations: false,
+    canUseOrgWebhooks: false,
+    canManageEnterprisePolicies: false,
+  };
+  const usage = {
+    members: memberCount,
+    storageBytes: 0,
+    formSubmissions: 0,
+    workspaceMail: 0,
+  };
+  return {
+    enforced: true,
+    tier: 'free',
+    billingMode: 'flat',
+    licensedSeats: null,
+    entitlements,
+    usage,
+    meters: computeMemoryMeters(entitlements, usage),
+    period: '2026-12',
+    resetsAt: Date.UTC(2027, 0, 1),
+    tiers: [],
+    canRequestEdu: true,
+    eduVerifiedAt: null,
+    eduStatus: 'requestable',
+  };
+}
 
 function apiWith(
   members: OrgMember[],
@@ -29,54 +83,12 @@ function apiWith(
     organization: () =>
       Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
     workspaces: () => Promise.resolve([]),
-    members: () => Promise.resolve([...members]),
+    members: () => Promise.resolve({ members: [...members], nextCursor: null }),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(undefined),
     oidcDomains: () => Promise.resolve([]),
-    usage:
-      usage ??
-      (() =>
-        Promise.resolve<OrgUsage>({
-          enforced: true,
-          tier: 'free',
-          billingMode: 'flat',
-          licensedSeats: null,
-          entitlements: {
-            maxMembers: 5,
-            maxStorageBytes: 1024,
-            maxFileBytes: 256,
-            formSubmissionsPerMonth: 20,
-            workspaceMailPerMonth: 100,
-            canRequireSso: false,
-            maxApiTokensPerMember: 1,
-            maxOrgWebhooks: 0,
-            canHideFormBadge: false,
-            canExportAuditLog: false,
-            trashRetentionDays: 7,
-            canUseByokEmbeddings: true,
-            canUseHostedEmbeddings: false,
-            canEnforcePrivateEmbeddings: false,
-            canUseHwpRag: true,
-            canEditHwpStudio: false,
-            canIngestDoiArxiv: true,
-            canUseFsrs: true,
-            canSealRevisions: false,
-            canUseBoardAutomations: false,
-            canUseOrgWebhooks: false,
-            canManageEnterprisePolicies: false,
-          },
-          usage: {
-            members: members.length,
-            storageBytes: 0,
-            formSubmissions: 0,
-            workspaceMail: 0,
-          },
-          period: '2026-12',
-          resetsAt: Date.UTC(2027, 0, 1),
-          tiers: [],
-          canRequestEdu: true,
-          eduVerifiedAt: null,
-        })),
+    usage: usage ?? (() => Promise.resolve(sampleUsage(members.length))),
+    quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
     removeMember,
   } as unknown as Organizations;
   return { api, removeMember };
@@ -183,49 +195,7 @@ describe('removing a member from the organization screen', () => {
       members.splice(1, 1);
       return Promise.resolve();
     });
-    const usage = vi.fn<Organizations['usage']>(() =>
-      Promise.resolve<OrgUsage>({
-        enforced: true,
-        tier: 'free',
-        billingMode: 'flat',
-        licensedSeats: null,
-        entitlements: {
-          maxMembers: 5,
-          maxStorageBytes: 1024,
-          maxFileBytes: 256,
-          formSubmissionsPerMonth: 20,
-          workspaceMailPerMonth: 100,
-          canRequireSso: false,
-          maxApiTokensPerMember: 1,
-          maxOrgWebhooks: 0,
-          canHideFormBadge: false,
-          canExportAuditLog: false,
-          trashRetentionDays: 7,
-          canUseByokEmbeddings: true,
-          canUseHostedEmbeddings: false,
-          canEnforcePrivateEmbeddings: false,
-          canUseHwpRag: true,
-          canEditHwpStudio: false,
-          canIngestDoiArxiv: true,
-          canUseFsrs: true,
-          canSealRevisions: false,
-          canUseBoardAutomations: false,
-          canUseOrgWebhooks: false,
-          canManageEnterprisePolicies: false,
-        },
-        usage: {
-          members: members.length,
-          storageBytes: 0,
-          formSubmissions: 0,
-          workspaceMail: 0,
-        },
-        period: '2026-12',
-        resetsAt: Date.UTC(2027, 0, 1),
-        tiers: [],
-        canRequestEdu: true,
-        eduVerifiedAt: null,
-      }),
-    );
+    const usage = vi.fn<Organizations['usage']>(() => Promise.resolve(sampleUsage(members.length)));
     await mount(members, removeMember, usage);
 
     await waitFor(() => {
@@ -245,6 +215,83 @@ describe('removing a member from the organization screen', () => {
       expect(screen.getByTestId('org-usage')).toHaveTextContent('1 of 5');
     });
     expect(usage).toHaveBeenCalledTimes(2);
+  });
+
+  it('pages members with cursor and filters server-side without remounting OrgUsage', async () => {
+    const CARA: OrgMember = { userId: 'u3', username: 'cara', displayName: 'Cara', role: 'member' };
+    const membersSpy = vi.fn<Organizations['members']>((_orgId, query?: OrgMembersQuery) => {
+      if (query?.q === 'cara') {
+        return Promise.resolve({ members: [CARA], nextCursor: null });
+      }
+      if (query?.q === 'nobody') {
+        return Promise.resolve({ members: [], nextCursor: null });
+      }
+      if (query?.cursor === 'c1') {
+        return Promise.resolve({ members: [BEA, CARA], nextCursor: null });
+      }
+      return Promise.resolve({ members: [ADA], nextCursor: 'c1' });
+    });
+    const usageSpy = vi.fn<Organizations['usage']>(() => Promise.resolve(sampleUsage(3)));
+    const api = {
+      organization: () =>
+        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
+      workspaces: () => Promise.resolve([]),
+      members: membersSpy,
+      records: () => Promise.resolve([]),
+      oidcProvider: () => Promise.resolve(undefined),
+      oidcDomains: () => Promise.resolve([]),
+      usage: usageSpy,
+      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
+    } as unknown as Organizations;
+    const admin = new OrgAdmin(api, 'o1');
+    await admin.load();
+    render(OrgPage, {
+      props: {
+        admin,
+        locale: 'en-US',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: () => Promise.resolve(),
+      },
+    });
+
+    await screen.findByTestId('org-usage');
+    expect(screen.getByTestId('org-members')).toHaveTextContent('@ada');
+    expect(screen.getByTestId('org-members')).not.toHaveTextContent('@bea');
+
+    // Load next cursor page.
+    await fireEvent.click(screen.getByTestId('org-members-load-more'));
+    await waitFor(() => {
+      expect(screen.getByTestId('org-members')).toHaveTextContent('@bea');
+      expect(screen.getByTestId('org-members')).toHaveTextContent('@cara');
+    });
+    expect(screen.queryByTestId('org-members-load-more')).toBeNull();
+
+    // Server-side search via submit.
+    const searchInput = screen.getByTestId('org-members-search');
+    const searchForm = searchInput.closest('form');
+    if (!searchForm) throw new Error('expected search form');
+    await fireEvent.input(searchInput, { target: { value: 'cara' } });
+    await fireEvent.submit(searchForm);
+    await waitFor(() => {
+      expect(screen.getByTestId('org-members')).toHaveTextContent('@cara');
+      expect(screen.getByTestId('org-members')).not.toHaveTextContent('@ada');
+    });
+
+    // Empty search result.
+    await fireEvent.input(searchInput, { target: { value: 'nobody' } });
+    await fireEvent.submit(searchForm);
+    expect(await screen.findByTestId('org-members-empty')).toBeInTheDocument();
+
+    // Clear search restores page 1.
+    await fireEvent.click(screen.getByTestId('org-members-search-clear'));
+    await waitFor(() => {
+      expect(screen.getByTestId('org-members')).toHaveTextContent('@ada');
+    });
+
+    // Usage was read only once — never remounted during search or load-more.
+    expect(usageSpy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -273,7 +320,7 @@ function policyApi(provider: OidcProvider | undefined): {
   const api = {
     organization: () => Promise.resolve({ ...organization }),
     workspaces: () => Promise.resolve([]),
-    members: () => Promise.resolve([ADA]),
+    members: () => Promise.resolve({ members: [ADA], nextCursor: null }),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(provider),
     oidcDomains: () => Promise.resolve([]),

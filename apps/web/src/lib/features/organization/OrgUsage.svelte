@@ -1,9 +1,10 @@
 <!--
   The organization's plan and what it used, on the organization screen: the tier,
-  orthogonal billing mode, visual meters for metered capabilities beside the limits,
-  retention and included capabilities, an interactive API-driven seat/flat calculator
-  with Auto-Snap, the 6-tier comparison table (strictly from the API tier rows), EDU
-  self-service verification for eligible FREE organizations, and monthly reset time.
+  orthogonal billing mode, server-computed usage meters (`OrgUsage.meters` with
+  `form_grace` applied server-side), retention and included capabilities, the
+  server-quoted plan/seat calculator, the 6-tier comparison table (strictly from API
+  tier rows), server-owned EDU verification status (`OrgUsage.eduStatus`), and monthly
+  reset time.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -12,7 +13,15 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/file-size.ts';
   import { isBackendError } from '$lib/state/backend.ts';
-  import type { EntitlementsView, OrgUsage, TierEntitlements } from '$lib/state/plan-types.ts';
+  import type {
+    Capability,
+    EntitlementsView,
+    MeterState,
+    OrgUsage,
+    PlanQuote,
+    PlanQuoteRequest,
+    TierEntitlements,
+  } from '$lib/state/plan-types.ts';
   import {
     billingSummary,
     CAPABILITY_NAMES,
@@ -29,10 +38,11 @@
 
   interface Props {
     read: () => Promise<OrgUsage>;
+    quote?: (request: PlanQuoteRequest) => Promise<PlanQuote>;
     requestEdu?: (email: string) => Promise<void>;
   }
 
-  let { read, requestEdu }: Props = $props();
+  let { read, quote, requestEdu }: Props = $props();
 
   const uid = $props.id();
   let usage = $state.raw<OrgUsage | undefined>(undefined);
@@ -74,61 +84,56 @@
       : m.org_usage_of({ used: format(used), most: format(most) });
   }
 
-  function percentOf(used: number, most: number | null): number | undefined {
-    if (most === null) return undefined;
-    if (most <= 0) return used > 0 ? 100 : 0;
-    return Math.min(100, Math.round((used / most) * 100));
-  }
-
   const count = (value: number): string => counts.format(value);
   const boolText = (allowed: boolean): string =>
     allowed ? m.org_usage_allowed() : m.org_usage_not_allowed();
 
   function perSeatText(row: TierEntitlements): string {
-    if (row.perSeatBreakEvenSeats === null) return m.plan_billing_flat_only();
+    if (!row.supportsPerSeat || row.perSeatBreakEvenSeats === null)
+      return m.plan_billing_flat_only();
     return m.plan_billing_break_even({
       max: count(row.perSeatBreakEvenSeats - 1),
       breakEven: count(row.perSeatBreakEvenSeats),
     });
   }
 
+  function meterMeta(capability: Capability): {
+    key: string;
+    name: string;
+    format: (value: number) => string;
+  } {
+    switch (capability) {
+      case 'max_members':
+        return { key: 'members', name: CAPABILITY_NAMES.maxMembers(), format: count };
+      case 'max_storage_bytes':
+        return { key: 'storage', name: CAPABILITY_NAMES.maxStorageBytes(), format: humanFileSize };
+      case 'form_submissions_per_month':
+        return { key: 'forms', name: CAPABILITY_NAMES.formSubmissionsPerMonth(), format: count };
+      case 'workspace_mail_per_month':
+        return { key: 'mail', name: CAPABILITY_NAMES.workspaceMailPerMonth(), format: count };
+      default:
+        return { key: capability, name: capability, format: count };
+    }
+  }
+
+  function meterBarClass(state: MeterState): string {
+    if (state === 'over' || state === 'blocked') return 'bg-destructive';
+    if (state === 'near') return 'bg-ring';
+    return 'bg-primary';
+  }
+
   const meters = $derived.by(() => {
     if (!usage) return [];
-    const { entitlements: most, usage: used } = usage;
-    const names = CAPABILITY_NAMES;
-    return [
-      {
-        key: 'members',
-        name: names.maxMembers(),
-        text: ofMost(used.members, most.maxMembers, count),
-        percent: percentOf(used.members, most.maxMembers),
-        over: most.maxMembers !== null && used.members >= most.maxMembers,
-      },
-      {
-        key: 'storage',
-        name: names.maxStorageBytes(),
-        text: ofMost(used.storageBytes, most.maxStorageBytes, humanFileSize),
-        percent: percentOf(used.storageBytes, most.maxStorageBytes),
-        over: most.maxStorageBytes !== null && used.storageBytes >= most.maxStorageBytes,
-      },
-      {
-        key: 'forms',
-        name: names.formSubmissionsPerMonth(),
-        text: ofMost(used.formSubmissions, most.formSubmissionsPerMonth, count),
-        percent: percentOf(used.formSubmissions, most.formSubmissionsPerMonth),
-        over:
-          most.formSubmissionsPerMonth !== null &&
-          used.formSubmissions >= most.formSubmissionsPerMonth,
-      },
-      {
-        key: 'mail',
-        name: names.workspaceMailPerMonth(),
-        text: ofMost(used.workspaceMail, most.workspaceMailPerMonth, count),
-        percent: percentOf(used.workspaceMail, most.workspaceMailPerMonth),
-        over:
-          most.workspaceMailPerMonth !== null && used.workspaceMail >= most.workspaceMailPerMonth,
-      },
-    ];
+    return usage.meters.map((meter) => {
+      const meta = meterMeta(meter.capability);
+      return {
+        key: meta.key,
+        name: meta.name,
+        text: ofMost(meter.used, meter.limit, meta.format),
+        percent: meter.percent,
+        state: meter.state,
+      };
+    });
   });
 
   const staticCapabilities = $derived.by(() => {
@@ -268,12 +273,16 @@
 
     <div class="grid gap-3 rounded-md border p-3">
       {#each meters as meter (meter.key)}
-        <div class="flex flex-col gap-1" data-testid="org-usage-meter-{meter.key}">
+        <div
+          class="flex flex-col gap-1"
+          data-testid="org-usage-meter-{meter.key}"
+          data-state={meter.state}
+        >
           <div class="flex items-baseline justify-between gap-2 text-sm">
             <span class="text-muted-foreground">{meter.name}</span>
             <span class="tabular-nums">{meter.text}</span>
           </div>
-          {#if meter.percent !== undefined}
+          {#if meter.percent !== null}
             <div
               role="progressbar"
               aria-label={meter.name}
@@ -286,9 +295,11 @@
               <div
                 class={[
                   'h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none',
-                  meter.over ? 'bg-destructive' : 'bg-primary',
+                  meterBarClass(meter.state),
                 ]}
                 style:width="{meter.percent}%"
+                data-testid="org-usage-meter-{meter.key}-bar"
+                data-state={meter.state}
               ></div>
             </div>
           {/if}
@@ -307,11 +318,13 @@
       {m.org_usage_resets({ at: times.format(usage.resetsAt) })}
     </p>
 
-    {#if usage.tier === 'edu' && usage.eduVerifiedAt}
+    {#if usage.eduStatus === 'verified'}
       <p class="text-xs text-muted-foreground" data-testid="org-edu-verified">
-        {m.org_edu_verified_at({ at: times.format(usage.eduVerifiedAt) })}
+        {usage.eduVerifiedAt
+          ? m.org_edu_verified_at({ at: times.format(usage.eduVerifiedAt) })
+          : m.org_edu_verified()}
       </p>
-    {:else if usage.canRequestEdu && requestEdu}
+    {:else if (usage.eduStatus === 'requestable' || usage.eduStatus === 'pending') && requestEdu}
       <form
         class="grid gap-2 rounded-md border p-3"
         onsubmit={submitEdu}
@@ -319,6 +332,11 @@
       >
         <h3 class="text-sm font-medium">{m.org_edu_title()}</h3>
         <p class="text-xs text-muted-foreground">{m.org_edu_lead()}</p>
+        {#if usage.eduStatus === 'pending' && !eduSent}
+          <p class="text-xs text-foreground" role="status" data-testid="org-edu-pending">
+            {m.org_edu_pending()}
+          </p>
+        {/if}
         <div class="flex flex-wrap items-end gap-2">
           <div class="grid min-w-0 flex-1 gap-1">
             <Label for="{uid}-edu-email">{m.org_edu_email_label()}</Label>
@@ -354,13 +372,16 @@
     {/if}
 
     {#if usage.tiers.length > 0}
-      <OrgPlanCalculator
-        tiers={usage.tiers}
-        initialTier={usage.tier}
-        initialBillingMode={usage.billingMode}
-        initialSeats={usage.licensedSeats}
-        {locale}
-      />
+      {#if quote}
+        <OrgPlanCalculator
+          tiers={usage.tiers}
+          initialTier={usage.tier}
+          initialBillingMode={usage.billingMode}
+          initialSeats={usage.licensedSeats}
+          {locale}
+          {quote}
+        />
+      {/if}
 
       <div class="grid gap-2" data-testid="org-usage-tiers">
         <h3 class="text-sm font-medium">{m.org_usage_tiers_title()}</h3>

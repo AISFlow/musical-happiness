@@ -114,6 +114,7 @@ mod order;
 mod org_admin;
 mod org_ai;
 mod org_leaving;
+mod org_members_cursor;
 mod own_space;
 mod page_copies;
 mod page_moves;

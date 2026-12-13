@@ -250,7 +250,7 @@ pub use operator_compliance::{
     SuspensionApplied, SuspensionOutcome, VerifyEmailOutcome, canonical_destruction_reason,
     subject_ref_hash,
 };
-pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
+pub use org_admin::{Joining, OrgMembersFilter, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{ApiKeyChange, OpencodeApprovalOutcome, OrgAiChange, OrgAiSave, OrgAiSettings};
 pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};

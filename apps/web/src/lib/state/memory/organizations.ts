@@ -8,13 +8,15 @@ import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OrgEmbeddings } from '../org-embeddings.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '../oidc.ts';
-import type { OrgUsage } from '../plan-types.ts';
+import type { OrgUsage, PlanQuote, PlanQuoteRequest } from '../plan-types.ts';
 import type {
   AuditRecord,
   Organization,
   OrganizationPatch,
   Organizations,
   OrgMember,
+  OrgMembersPage,
+  OrgMembersQuery,
   OrgRole,
   OrgWorkspace,
 } from '../organization.ts';
@@ -22,8 +24,9 @@ import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
 import { MemoryOrgEmbeddings } from './org-embeddings.ts';
+import { pageMemoryOrgMembers } from './org-members.ts';
 import { MemoryOrgWebhooks } from './org-webhooks.ts';
-import { usageOf } from './plans.ts';
+import { quoteMemoryPlan, usageOf } from './plans.ts';
 import type { World } from './world.ts';
 
 const DEFAULT_ORG_ID = '00000000-0000-7000-8000-000000000001';
@@ -283,17 +286,14 @@ export class MemoryOrganizations implements Organizations {
     this.#requireOrg(orgId);
     return Promise.resolve();
   }
-
   endOidcFormer(orgId: string, _createdAt: number): Promise<void> {
     this.#requireOrg(orgId);
     return Promise.resolve();
   }
-
   startOidcTrial(orgId: string): Promise<string> {
     this.#requireOrg(orgId);
     return Promise.resolve(`${location.origin}/org/${orgId}`);
   }
-
   oidcDomains(orgId: string): Promise<OrgVerifiedDomain[]> {
     this.#requireOrg(orgId);
     return Promise.resolve([...this.#domains]);
@@ -354,23 +354,23 @@ export class MemoryOrganizations implements Organizations {
     this.#requireOrg(orgId);
     return Promise.resolve(usageOf(this.#world, orgId, this.#members.length));
   }
-
+  quotePlan(orgId: string, request: PlanQuoteRequest): Promise<PlanQuote> {
+    this.#requireOrg(orgId);
+    return Promise.resolve(quoteMemoryPlan(request));
+  }
   organization(orgId: string): Promise<Organization> {
     this.#requireOrg(orgId);
     return Promise.resolve({ ...this.#org });
   }
-
   changeOrganization(orgId: string, patch: OrganizationPatch): Promise<Organization> {
     this.#requireOrg(orgId);
     this.#org = { ...this.#org, ...patch };
     return Promise.resolve({ ...this.#org });
   }
-
-  members(orgId: string): Promise<OrgMember[]> {
+  members(orgId: string, query?: OrgMembersQuery): Promise<OrgMembersPage> {
     this.#requireOrg(orgId);
-    return Promise.resolve(this.#members.map((member) => ({ ...member })));
+    return Promise.resolve(pageMemoryOrgMembers(this.#members, query));
   }
-
   setRole(orgId: string, userId: string, role: OrgRole): Promise<void> {
     this.#requireOrg(orgId);
     this.#members = this.#members.map((member) =>
@@ -378,7 +378,6 @@ export class MemoryOrganizations implements Organizations {
     );
     return Promise.resolve();
   }
-
   removeMember(orgId: string, userId: string): Promise<void> {
     this.#requireOrg(orgId);
     this.#members = this.#members.filter((member) => member.userId !== userId);

@@ -10,21 +10,25 @@ use axum::http::HeaderValue;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse as _;
 use futures_util::stream;
+use fvoci_model::org_members::{ORG_MEMBER_SEARCH_MAX_CHARS, OrgMemberCursor, OrgMembersPage};
 use fvoci_model::product_stats::UtcDay;
 use fvoci_model::{
-    AuditRecord, CleanFilename, OrgMember, OrgRoleChange, OrgWorkspace, Organization,
-    OrganizationPatch, WorkspaceName,
+    AuditRecord, CleanFilename, OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch,
+    WorkspaceName,
 };
+use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::contract::params::{OrgId, OrgWorkspaceId, Page, PerPage, UserId};
+use super::contract::params::{
+    OrgId, OrgMemberCursorParam, OrgMemberSearchParam, OrgWorkspaceId, Page, PerPage, UserId,
+};
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::org::OrgAdmin;
-use super::query::{PagingQuery, QueryParams};
+use super::query::{PagingQuery, QueryParams, count_param};
 use super::{ApiResult, created, decode_object, json_response, no_content};
-use crate::app::{App, AuditExportCursor};
+use crate::app::{App, AuditExportCursor, DEFAULT_PER_PAGE, MAX_PER_PAGE};
 use crate::error::AppError;
 
 /// Bounded number of audit rows read into memory per cursor page during NDJSON export.
@@ -93,23 +97,61 @@ async fn handle_patch_organization(org: OrgAdmin, body: Bytes) -> ApiResult {
     Ok(json_response(&organization))
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct OrgMembersQuery {
+    cursor: String,
+    q: String,
+    per_page: String,
+}
+
 /// The members of an organization
 ///
-/// One page of them with their roles, the oldest member first.
+/// One cursor-paged slice of them with their roles, the oldest member first (`createdAt`,
+/// then `userId`), optionally narrowed by case-insensitive substring search `q` against
+/// username, display name, or structured person name (email addresses are never matched).
 #[utoipa::path(
     get,
     path = "/org/{orgId}/members",
     operation_id = "getOrgMembers",
     tag = tag::ORGANIZATION,
-    params(OrgId, Page, PerPage),
-    responses((status = 200, description = "The members of the page.", body = Vec<OrgMember>)),
+    params(OrgId, OrgMemberCursorParam, OrgMemberSearchParam, PerPage),
+    responses((status = 200, description = "One page of organization members and an optional nextCursor.", body = OrgMembersPage)),
 )]
 async fn handle_get_org_members(
     org: OrgAdmin,
-    QueryParams(query): QueryParams<PagingQuery>,
+    QueryParams(query): QueryParams<OrgMembersQuery>,
 ) -> ApiResult {
-    let paging = query.into_list_page()?;
-    Ok(json_response(&org.app.org_members(paging).await?))
+    let per_page: u32 = count_param(
+        &query.per_page,
+        "perPage",
+        DEFAULT_PER_PAGE.get(),
+        1..=MAX_PER_PAGE.get(),
+    )?;
+    let cursor = if query.cursor.trim().is_empty() {
+        None
+    } else {
+        Some(
+            query
+                .cursor
+                .trim()
+                .parse::<OrgMemberCursor>()
+                .map_err(|_| {
+                    AppError::bad_request("invalid `cursor` parameter").with_parameter("cursor")
+                })?,
+        )
+    };
+    let trimmed_q = query.q.trim();
+    if trimmed_q.contains('\0') || trimmed_q.chars().count() > ORG_MEMBER_SEARCH_MAX_CHARS {
+        return Err(AppError::bad_request(format!(
+            "`q` must be at most {ORG_MEMBER_SEARCH_MAX_CHARS} characters without NUL bytes"
+        ))
+        .with_parameter("q"));
+    }
+    let q = (!trimmed_q.is_empty()).then_some(trimmed_q);
+    Ok(json_response(
+        &org.app.org_members(cursor.as_ref(), q, per_page).await?,
+    ))
 }
 
 /// Change a member's role in an organization

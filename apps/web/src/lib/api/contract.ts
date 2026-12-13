@@ -1332,6 +1332,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/organizations/pending-deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organizations waiting to be deleted
+         * @description Returns one cursor-paged slice of shared organizations whose administrators scheduled
+         *     deletion, ordered soonest to be purged first (`purgeDueAt` ascending, then `orgId`).
+         *     Personal spaces and the server's system organization are never listed. Behind the
+         *     operator's step-up (`403` otherwise).
+         */
+        get: operations["operatorListPendingOrgDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/organizations/{orgId}/purge": {
         parameters: {
             query?: never;
@@ -1498,6 +1521,28 @@ export interface paths {
         get: operations["operatorOverview"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/plan-quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quote a plan for the operator console
+         * @description Resolves a requested tier, billing mode (`flat` or `per_seat`), and optional seat
+         *     count on the server using the Auto-Snap Pricing Invariant and this server's file and
+         *     storage ceilings. Behind the operator's step-up.
+         */
+        post: operations["operatorQuotePlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2243,7 +2288,9 @@ export interface paths {
         };
         /**
          * The members of an organization
-         * @description One page of them with their roles, the oldest member first.
+         * @description One cursor-paged slice of them with their roles, the oldest member first (`createdAt`,
+         *     then `userId`), optionally narrowed by case-insensitive substring search `q` against
+         *     username, display name, or structured person name (email addresses are never matched).
          */
         get: operations["getOrgMembers"];
         put?: never;
@@ -2589,6 +2636,28 @@ export interface paths {
          */
         put: operations["putOrgPasskeyPolicy"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/plan-quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quote a plan for an organization
+         * @description Resolves a requested tier, billing mode (`flat` or `per_seat`), and optional seat
+         *     count on the server using the Auto-Snap Pricing Invariant and this server's file and
+         *     storage ceilings. For the organization's administrators.
+         */
+        post: operations["quoteOrgPlan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17792,6 +17861,11 @@ export interface components {
          * @enum {string}
          */
         DryRunVerdict: "fires" | "disabled" | "paused" | "notTriggered" | "conditionsUnmet" | "actionCap" | "completesRepeating" | "cardRefused";
+        /**
+         * @description Where an organization stands in EDU self-service verification.
+         * @enum {string}
+         */
+        EduStatus: "none" | "requestable" | "pending" | "verified";
         /** @description Where a confirmed registration's account was let in. */
         EmailVerified: {
             /** @description For a guest's link: the board or the wiki it was let onto. */
@@ -20402,6 +20476,11 @@ export interface components {
             userId: string;
         };
         /**
+         * @description Threshold standing of one metered capability.
+         * @enum {string}
+         */
+        MeterState: "ok" | "near" | "over" | "blocked";
+        /**
          * @description Registered migration formats supported by the soft-landing migration hub.
          * @enum {string}
          */
@@ -22141,6 +22220,13 @@ export interface components {
             /** @description The user's handle. */
             username: string;
         };
+        /** @description One page of an organization's members, ordered oldest first (`created_at`, then `user_id`). */
+        OrgMembersPage: {
+            /** @description The members of this page, the oldest member first. */
+            members: components["schemas"]["OrgMember"][];
+            /** @description Opaque keyset cursor to pass as `cursor` for the next page; `null` after the last. */
+            nextCursor: string | null;
+        };
         /**
          * @description Whether an organization's administrators show a passkey for what changes its
          *     security: its deletion, the keys of its single sign-on, AI and maps, and this.
@@ -22180,6 +22266,11 @@ export interface components {
             /** @description Whether this organization is eligible to start EDU self-service verification. */
             canRequestEdu: boolean;
             /**
+             * @description Server-computed EDU self-service verification standing (`none`, `requestable`,
+             *     `pending`, or `verified`).
+             */
+            eduStatus: components["schemas"]["EduStatus"];
+            /**
              * Format: int64
              * @description When this organization completed EDU verification, in milliseconds since the Unix
              *     epoch; `null` if it has not.
@@ -22197,6 +22288,11 @@ export interface components {
              * @description Licensed seat count when `billing_mode` is `per_seat`; `null` when `flat`.
              */
             licensedSeats: number | null;
+            /**
+             * @description Server-computed threshold meters for metered capabilities (accounting for
+             *     `form_grace` on `form_submissions_per_month`).
+             */
+            meters: components["schemas"]["UsageMeter"][];
             /** @description The month (UTC) the monthly meters count, `YYYY-MM`. */
             period: string;
             /**
@@ -23170,6 +23266,39 @@ export interface components {
             /** @description Replacement note category; omit to keep unchanged. */
             kind?: components["schemas"]["UnitNoteKind"];
         };
+        /**
+         * @description A shared organization waiting out its scheduled deletion grace window, as listed for
+         *     the server's operator (`GET /api/v1/operator/organizations/pending-deletions`).
+         */
+        PendingOrgDeletion: {
+            /** @description Its name. */
+            name: string;
+            /** @description The organization's identifier. */
+            orgId: string;
+            /**
+             * Format: int64
+             * @description When its grace period ends and housekeeping may remove it for good, in
+             *     milliseconds since the Unix epoch.
+             */
+            purgeDueAt: number;
+            /**
+             * Format: int64
+             * @description When its administrator asked to delete it, in milliseconds since the Unix epoch.
+             */
+            requestedAt: number;
+            /** @description Who asked; absent if their account has since been erased. */
+            requestedBy?: string | null;
+        };
+        /**
+         * @description One page of shared organizations waiting to be deleted, ordered soonest to be purged
+         *     first (`purgeDueAt` ascending, then `orgId` ascending).
+         */
+        PendingOrgDeletionPage: {
+            /** @description Pending organization deletions in ascending `(purgeDueAt, orgId)` order. */
+            entries: components["schemas"]["PendingOrgDeletion"][];
+            /** @description Cursor to pass as `cursor` for the next page, if more entries remain. */
+            nextCursor?: string | null;
+        };
         /** @description A person's name, every part of which may be empty. */
         PersonName: {
             /**
@@ -23398,6 +23527,47 @@ export interface components {
          * @enum {string}
          */
         PieceKind: "page" | "passage";
+        /** @description Server-computed billing normalization and resolved entitlements for a requested plan. */
+        PlanQuote: {
+            /**
+             * @description Effective billing mode after applying the Auto-Snap Pricing Invariant (`flat` or
+             *     `per_seat`).
+             */
+            billingMode: components["schemas"]["BillingMode"];
+            /**
+             * Format: int32
+             * @description Break-even seat count of the quoted tier, if it supports `per_seat` billing.
+             */
+            breakEvenSeats: number | null;
+            /** @description Resolved capabilities for the quoted tier and billing mode within server ceilings. */
+            entitlements: components["schemas"]["EntitlementsView"];
+            /**
+             * Format: int32
+             * @description Effective licensed seat count (`null` when `billingMode` is `flat`).
+             */
+            licensedSeats: number | null;
+            /**
+             * @description True when a `per_seat` request at or above the tier's break-even threshold snapped
+             *     automatically to `flat`.
+             */
+            snappedToFlat: boolean;
+        };
+        /**
+         * @description Request body for quoting a plan's normalized billing mode and resolved pools
+         *     (`POST /api/v1/org/{orgId}/plan-quote` and `POST /api/v1/operator/plan-quote`).
+         */
+        PlanQuoteRequest: {
+            /** @description Requested orthogonal billing mode (`flat` or `per_seat`). */
+            billingMode: components["schemas"]["BillingMode"];
+            /**
+             * Format: int32
+             * @description Requested licensed seat count when `billingMode` is `per_seat`; omitted or `null`
+             *     when `billingMode` is `flat`.
+             */
+            seats?: number | null;
+            /** @description Capability tier to quote. */
+            tier: components["schemas"]["Tier"];
+        };
         /** @description What posting a check-in made: the check-in and the goal after it. */
         PostedGoalCheckin: {
             /** @description The check-in. */
@@ -25523,6 +25693,8 @@ export interface components {
          *     data-driven per-seat scaling thresholds.
          */
         TierEntitlements: {
+            /** @description Whether an operator may mark an organization on this tier as an alpha early adopter. */
+            allowsAlphaEarlyAdopter: boolean;
             /** @description What this tier grants in flat mode, within the server's ceilings. */
             entitlements: components["schemas"]["EntitlementsView"];
             /**
@@ -25546,6 +25718,8 @@ export interface components {
              * @description Storage added per licensed seat in bytes (`null` for flat-only tiers).
              */
             perSeatStorageBytes: number | null;
+            /** @description Whether this tier supports orthogonal `per_seat` billing. */
+            supportsPerSeat: boolean;
             /** @description The tier. */
             tier: components["schemas"]["Tier"];
         };
@@ -26995,6 +27169,34 @@ export interface components {
              *     extension). An attachment of it is shown and saved under it.
              */
             name: string;
+        };
+        /**
+         * @description One metered capability of an organization, with server-computed percentage and state
+         *     (accounting for `form_grace` on `Capability::FormSubmissionsPerMonth`).
+         */
+        UsageMeter: {
+            /**
+             * @description Metered capability (`max_members`, `max_storage_bytes`,
+             *     `form_submissions_per_month`, or `workspace_mail_per_month`).
+             */
+            capability: components["schemas"]["Capability"];
+            /**
+             * Format: int64
+             * @description Nominal cap within server ceilings; `null` when unlimited.
+             */
+            limit: number | null;
+            /**
+             * Format: int32
+             * @description Percentage of `limit` used (`0..=100`); `null` when `limit` is `null`.
+             */
+            percent: number | null;
+            /** @description Server-computed threshold state (`ok`, `near`, `over`, or `blocked`). */
+            state: components["schemas"]["MeterState"];
+            /**
+             * Format: int64
+             * @description Current usage count (bytes for `max_storage_bytes`).
+             */
+            used: number;
         };
         /** @description What an organization used of its entitlements. */
         UsageMeters: {
@@ -29505,6 +29707,40 @@ export interface operations {
             };
         };
     };
+    operatorListPendingOrgDeletions: {
+        parameters: {
+            query?: {
+                /** @description Maximum pending organization deletions per page (1-200, default 50). */
+                limit?: number;
+                /** @description Opaque keyset cursor from `nextCursor` of the previous page (ordered by `purgeDueAt` ascending, then `orgId`). Anything else is 400. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of organizations scheduled for deletion. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingOrgDeletionPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     operatorPurgeOrganization: {
         parameters: {
             query?: never;
@@ -29829,6 +30065,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorOverview"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorQuotePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanQuoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The normalized billing mode and resolved plan capabilities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanQuote"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -31007,8 +31276,10 @@ export interface operations {
     getOrgMembers: {
         parameters: {
             query?: {
-                /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
-                page?: number;
+                /** @description Opaque keyset cursor from `nextCursor` of the previous page (ordered by membership `createdAt` ascending, then `userId`). Anything else is 400. */
+                cursor?: string;
+                /** @description Case-insensitive substring search against member username, display name, or structured person name (at most 200 characters). Email addresses are never matched. */
+                q?: string;
                 /** @description How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page. */
                 perPage?: number;
             };
@@ -31021,13 +31292,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The members of the page. */
+            /** @description One page of organization members and an optional nextCursor. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgMember"][];
+                    "application/json": components["schemas"]["OrgMembersPage"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -31527,6 +31798,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgPasskeyPolicy"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    quoteOrgPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanQuoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The normalized billing mode and resolved plan capabilities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanQuote"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

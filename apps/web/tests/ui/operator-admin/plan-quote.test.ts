@@ -1,0 +1,162 @@
+/**
+ * Operator plan quote & tier-flag UI tests (kept separate from `plans-tab.test.ts`).
+ * Proves `PlanForm` / `PlansTab` consumes server-owned `quotePlan` and tier flags
+ * (`supportsPerSeat`, `allowsAlphaEarlyAdopter`) with zero client-side shadow rules.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { Http } from '$lib/api/http.ts';
+import { quoteOperatorPlan } from '$lib/api/operator-plan-quote.ts';
+import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
+import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
+import type { OperatorAdminApi } from '$lib/state/compliance-types.ts';
+import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
+import { sharedOrgsOf } from '$lib/state/memory/privacy.ts';
+import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
+import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
+import type { PlanQuoteRequest } from '$lib/state/plan-types.ts';
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
+
+afterEach(async () => {
+  cleanup();
+  await settle();
+  releaseOverlayEntries();
+  vi.unstubAllGlobals();
+  void setLocale('en', { reload: false });
+});
+
+async function openPlansTab(wrap: (api: OperatorAdminApi) => OperatorAdminApi) {
+  const { world, readerId } = seedWorld(await loadTemplates());
+  world.passwords.set(readerId, 'operator-pass-1234');
+  world.passwordConfirmedAt.set(readerId, world.now());
+  ensureSeedComplianceLogs(world, readerId);
+  const store = new OperatorAdminStore(wrap(new MemoryOperatorAdmin(world, readerId)));
+  await store.load();
+  const [org] = sharedOrgsOf(world, readerId);
+  if (!org) throw new Error('the seed has a shared organization');
+  render(OperatorAdminPage, {
+    props: {
+      store,
+      username: 'hana',
+      hasPassword: true,
+      locale: 'en',
+      timeZone: 'UTC',
+      homeHref: '/',
+      onGoHome: () => undefined,
+      onConfirmPassword: () => Promise.resolve(),
+    },
+  });
+  await fireEvent.click(screen.getByTestId('operator-tab-plans'));
+  await fireEvent.input(screen.getByTestId('operator-plans-org'), { target: { value: org.id } });
+  await fireEvent.click(screen.getByTestId('operator-plans-read'));
+  await waitFor(() => {
+    expect(screen.getByTestId('operator-plan-form')).toBeInTheDocument();
+  });
+  return { orgId: org.id };
+}
+
+describe('Operator PlanForm server-owned quote and tier flags', () => {
+  it('follows server quote auto-snap decisions rather than local break-even math', async () => {
+    const quoteSpy = vi.fn<(request: PlanQuoteRequest) => void>();
+    await openPlansTab((api) => {
+      const origQuote = api.quotePlan?.bind(api);
+      if (!origQuote) throw new Error('quotePlan missing on MemoryOperatorAdmin');
+      api.quotePlan = (req) => {
+        quoteSpy(req);
+        if (req.tier === 'team' && req.billingMode === 'per_seat' && req.seats === 3) {
+          // Return a server-decided snap at 3 seats (proving browser uses server result, not hardcoded 5).
+          return origQuote(req).then((base) => ({
+            ...base,
+            billingMode: 'flat',
+            licensedSeats: null,
+            snappedToFlat: true,
+            breakEvenSeats: 3,
+          }));
+        }
+        return origQuote(req);
+      };
+      return api;
+    });
+
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('operator-plan-billing-mode'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '3' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('flat');
+    });
+    expect(screen.getByTestId('operator-plan-auto-snap')).toHaveTextContent('3');
+    expect(quoteSpy).toHaveBeenCalledWith({ tier: 'team', billingMode: 'per_seat', seats: 3 });
+  });
+
+  it('honors server-owned supportsPerSeat and allowsAlphaEarlyAdopter flags on tier rows', async () => {
+    await openPlansTab((api) => {
+      const origEntitlements = api.orgEntitlements.bind(api);
+      api.orgEntitlements = async (orgId) => {
+        const view = await origEntitlements(orgId);
+        // Flip server flags on `team` to prove PlanForm trusts server flags directly.
+        return {
+          ...view,
+          tiers: view.tiers.map((row) =>
+            row.tier === 'team'
+              ? { ...row, supportsPerSeat: false, allowsAlphaEarlyAdopter: false }
+              : row,
+          ),
+        };
+      };
+      return api;
+    });
+
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    expect(screen.getByTestId('operator-plan-billing-mode')).toBeDisabled();
+
+    // Toggling alpha selects an eligible tier (edu_pro since team was flagged ineligible).
+    await fireEvent.click(screen.getByTestId('operator-plan-alpha'));
+    expect(screen.getByTestId('operator-plan-tier')).toHaveValue('edu_pro');
+  });
+
+  it('posts POST /api/v1/operator/plan-quote through quoteOperatorPlan adapter', async () => {
+    const sent: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      sent.push({
+        url,
+        method: init.method ?? 'GET',
+        body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            billingMode: 'flat',
+            licensedSeats: null,
+            snappedToFlat: true,
+            breakEvenSeats: 5,
+            entitlements: {},
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    const quoted = await quoteOperatorPlan(new Http(''), {
+      tier: 'team',
+      billingMode: 'per_seat',
+      seats: 5,
+    });
+    expect(quoted.snappedToFlat).toBe(true);
+    expect(quoted.billingMode).toBe('flat');
+    expect(sent).toEqual([
+      {
+        url: '/api/v1/operator/plan-quote',
+        method: 'POST',
+        body: { tier: 'team', billingMode: 'per_seat', seats: 5 },
+      },
+    ]);
+  });
+});

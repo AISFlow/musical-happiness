@@ -8,19 +8,20 @@
 //! in the same transaction.
 
 mod joinings;
+mod members;
 
 use fvoci_model::{
-    AuditAction, OrgMember, OrgRole, OrgWorkspace, Organization, OrganizationPatch, Workspace,
-    WorkspaceRole,
+    AuditAction, OrgRole, OrgWorkspace, Organization, OrganizationPatch, Workspace, WorkspaceRole,
 };
 
 use self::joinings::end_joining;
 pub(crate) use self::joinings::{leave_joinings, membership, revoke_joinings};
+pub use self::members::OrgMembersFilter;
 use crate::audit::{self, AuditActor, AuditEntry};
 use crate::db::{Id, LockRank, OptId, OrganizationHeld, Row, RowLock, Scope, Time};
 use crate::error::{StoreError, Taken};
 use crate::trash::{self, Purged, Trashed};
-use crate::{Paging, Store, directory, joinings as role_joinings, person_names, users, workspaces};
+use crate::{Store, directory, joinings as role_joinings, users, workspaces};
 
 /// What became of a change of a member's role in the organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,44 +157,6 @@ impl Store {
                 return Err(StoreError::CopyOutDisabled);
             }
             audit::record_entry(scope, &entry).await
-        })
-        .await
-    }
-
-    /// One page of the members of the handle's organization, the oldest member first:
-    /// those whose account is in use, and those whose account waits to be deleted, who
-    /// are members until it is erased.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn org_members(&self, paging: Paging) -> Result<Vec<OrgMember>, StoreError> {
-        self.with_conn(async |scope| {
-            // The name's columns are the user's alone: no other table has them.
-            let mut sql = scope.sql(concat!(
-                "SELECT om.user_id, u.username, u.display_name, om.role, ",
-                person_names::name_columns!(),
-                " FROM organization_members AS om JOIN users AS u ON u.id = om.user_id \
-                 WHERE (u.deleted_at IS NULL OR (u.delete_after IS NOT NULL AND u.erase_started_at IS NULL)) \
-                 AND om.org_id = ",
-            ));
-            sql.bind(scope.org()?)
-                .push(" ORDER BY om.created_at, om.user_id");
-            sql.push_page(paging);
-            scope
-                .fetch_all(sql)
-                .await?
-                .iter()
-                .map(|row| {
-                    Ok(OrgMember {
-                        user_id: row.id(0)?,
-                        username: row.text(1)?,
-                        display_name: row.text(2)?,
-                        name: person_names::name_from_row(row, 4)?,
-                        role: role(row, 3)?,
-                    })
-                })
-                .collect()
         })
         .await
     }

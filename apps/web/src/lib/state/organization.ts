@@ -46,6 +46,19 @@ export interface OrgMember {
   role: OrgRole;
 }
 
+/** Query parameters for cursor-paged, searchable organization member listing. */
+export interface OrgMembersQuery {
+  cursor?: string | undefined;
+  q?: string | undefined;
+  perPage?: number | undefined;
+}
+
+/** One page of organization members with an opaque cursor for the next page. */
+export interface OrgMembersPage {
+  members: OrgMember[];
+  nextCursor: string | null;
+}
+
 /** A workspace as the organization's administrators list it: nothing of what is in it. */
 export interface OrgWorkspace {
   id: string;
@@ -69,7 +82,7 @@ export {
 import type { AuditRecord } from '../logic/audit.ts';
 import type { OrgApiTokens } from './api-tokens.ts';
 import type { OrgAi } from './assistant.ts';
-import type { OrgUsage } from './plan-types.ts';
+import type { OrgUsage, PlanQuote, PlanQuoteRequest } from './plan-types.ts';
 import type { OrgGeo } from './trip-types.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from './oidc.ts';
 import type { WorkspaceInfo } from './workspace-types.ts';
@@ -119,8 +132,8 @@ export interface Organizations {
   createOrganization(name: string): Promise<WorkspaceInfo>;
   organization(orgId: string): Promise<Organization>;
   changeOrganization(orgId: string, patch: OrganizationPatch): Promise<Organization>;
-  /** Its members, the oldest first. */
-  members(orgId: string): Promise<OrgMember[]>;
+  /** One cursor-paged slice of its members, oldest first, optionally filtered by `q`. */
+  members(orgId: string, query?: OrgMembersQuery): Promise<OrgMembersPage>;
   setRole(orgId: string, userId: string, role: OrgRole): Promise<void>;
   /** Removes a member from the organization. */
   removeMember(orgId: string, userId: string): Promise<void>;
@@ -142,6 +155,8 @@ export interface Organizations {
   workspaceRecords(workspaceId: string): Promise<AuditRecord[]>;
   /** Its plan, what the plan lets it use, and what it used of that. */
   usage(orgId: string): Promise<OrgUsage>;
+  /** Server-owned plan quote normalizing billing mode and resolved pools. */
+  quotePlan(orgId: string, request: PlanQuoteRequest): Promise<PlanQuote>;
   /** The personal API tokens of its members that reach its workspaces. */
   readonly apiTokens: OrgApiTokens;
   /** Its AI assistant: whether it is on, and whose key it uses. */

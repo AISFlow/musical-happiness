@@ -1,16 +1,16 @@
 /**
  * The organization's administration on the server (`/org/{orgId}/…`) and the
- * audit log of a workspace (`/w/{workspaceId}/audit`). The members are read
- * whole, page after page; a record list is its newest {@link RECENT_RECORDS}.
+ * audit log of a workspace (`/w/{workspaceId}/audit`). Members are read one
+ * cursor page at a time; a record list is its newest {@link RECENT_RECORDS}.
  */
 import { isBackendError } from '../state/backend.ts';
-import { allPages } from '../state/page-reads.ts';
 import type {
   AuditRecord,
   Organization,
   OrganizationPatch,
   Organizations,
-  OrgMember,
+  OrgMembersPage,
+  OrgMembersQuery,
   OrgRole,
   OrgWorkspace,
 } from '../state/organization.ts';
@@ -18,7 +18,7 @@ import type {
 import type { OrgApiTokens } from '../state/api-tokens.ts';
 
 import type { OrgAi } from '../state/assistant.ts';
-import type { OrgUsage } from '../state/plan-types.ts';
+import type { OrgUsage, PlanQuote, PlanQuoteRequest } from '../state/plan-types.ts';
 import type { OrgGeo } from '../state/trip-types.ts';
 import type { OrgEmbeddings } from '../state/org-embeddings.ts';
 import type { OrgWebhooks } from '../state/org-webhooks.ts';
@@ -94,6 +94,19 @@ export class ServerOrganizations implements Organizations {
 
   usage(orgId: string): Promise<OrgUsage> {
     return this.#http.request<Schemas['OrgUsage']>('/api/v1/org/{orgId}/usage', { orgId });
+  }
+
+  quotePlan(orgId: string, request: PlanQuoteRequest): Promise<PlanQuote> {
+    const json: Schemas['PlanQuoteRequest'] = {
+      tier: request.tier,
+      billingMode: request.billingMode,
+      ...(request.seats !== undefined ? { seats: request.seats } : {}),
+    };
+    return this.#http.request<Schemas['PlanQuote']>(
+      '/api/v1/org/{orgId}/plan-quote',
+      { orgId },
+      { method: 'POST', json },
+    );
   }
 
   organization(orgId: string): Promise<Organization> {
@@ -188,22 +201,28 @@ export class ServerOrganizations implements Organizations {
     );
   }
 
-  /** Every member, a page after another until one is not full. */
-  async members(orgId: string): Promise<OrgMember[]> {
-    const members = await allPages((paging) =>
-      this.#http.request<Schemas['OrgMember'][]>(
-        '/api/v1/org/{orgId}/members',
-        { orgId },
-        { query: { ...paging } },
-      ),
+  /** One cursor-paged slice of members, optionally narrowed by server-side search `q`. */
+  async members(orgId: string, query: OrgMembersQuery = {}): Promise<OrgMembersPage> {
+    const trimmedQ = query.q?.trim();
+    const params: Record<string, string | number> = {};
+    if (query.cursor) params.cursor = query.cursor;
+    if (trimmedQ) params.q = trimmedQ;
+    if (query.perPage !== undefined) params.perPage = query.perPage;
+    const page = await this.#http.request<Schemas['OrgMembersPage']>(
+      '/api/v1/org/{orgId}/members',
+      { orgId },
+      Object.keys(params).length > 0 ? { query: params } : {},
     );
-    return members.map((member) => ({
-      userId: member.userId,
-      username: member.username,
-      displayName: member.displayName,
-      name: personNameOf(member),
-      role: member.role,
-    }));
+    return {
+      members: page.members.map((member) => ({
+        userId: member.userId,
+        username: member.username,
+        displayName: member.displayName,
+        name: personNameOf(member),
+        role: member.role,
+      })),
+      nextCursor: page.nextCursor,
+    };
   }
 
   async setRole(orgId: string, userId: string, role: OrgRole): Promise<void> {

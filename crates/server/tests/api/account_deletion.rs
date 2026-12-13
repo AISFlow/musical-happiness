@@ -249,12 +249,16 @@ async fn the_link_of_an_account_that_waits_lets_nobody_in_meanwhile() {
         .await
         .check_not_found();
     // The member who waits is a member still, and shown as one.
-    let members: Vec<Value> = th
+    let members: Value = th
         .client2
         .get(&format!("/org/{org_id}/members"))
         .await
         .ok_json();
-    assert_eq!(members.len(), 2, "{members:?}");
+    assert_eq!(
+        members["members"].as_array().expect("members").len(),
+        2,
+        "{members:?}"
+    );
 
     let back = th.login("user1", PASSWORD).await;
     back.delete(DELETION).await.check_no_content();

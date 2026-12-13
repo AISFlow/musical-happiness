@@ -40,6 +40,8 @@ import type {
   OperatorProductStats,
   OperatorSecretModules,
   OperatorSecretModulesRequest,
+  PlanQuote,
+  PlanQuoteRequest,
 } from '../plan-types.ts';
 import {
   opencodeApprovalOf,
@@ -67,7 +69,14 @@ import {
 } from './operator-shared.ts';
 import { secretModulesOf, switchSecretModules } from './secret-modules.ts';
 import { buildPersonalDataPackage } from './privacy.ts';
-import { grantPlan, grantRequestOf, operatorPlan, productStatsOf, sharedOrgOf } from './plans.ts';
+import {
+  grantPlan,
+  grantRequestOf,
+  operatorPlan,
+  productStatsOf,
+  quoteMemoryPlan,
+  sharedOrgOf,
+} from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import { eraseUser as eraseMemoryUser } from './users.ts';
@@ -288,6 +297,15 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     const detail = { tier: set.tier, alphaEarlyAdopter: set.alphaEarlyAdopter };
     this.#recordAudit('grant_entitlements', reason, { targetOrgId: org.id, detail });
     return Promise.resolve(set);
+  }
+
+  quotePlan(request: PlanQuoteRequest): Promise<PlanQuote> {
+    try {
+      this.#requireStepUp();
+      return Promise.resolve(quoteMemoryPlan(request));
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   async orgOpencodeApproval(orgId: string): Promise<OperatorOpencodeApproval> {

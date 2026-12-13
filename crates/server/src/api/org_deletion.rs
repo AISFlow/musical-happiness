@@ -6,18 +6,25 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use fvoci_model::OperatorReasonRequest;
 use fvoci_model::org_deletion::{
-    OrgDeletion, OrgPasskeyPolicy, OrgPasskeyPolicyChange, ScheduleOrgDeletionRequest,
+    OrgDeletion, OrgPasskeyPolicy, OrgPasskeyPolicyChange, PendingOrgDeletionCursor,
+    PendingOrgDeletionPage, ScheduleOrgDeletionRequest,
 };
+use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::contract::params::{DeletedOrgId, MemberOrgId, OrgId, PurgedOrgId};
+use super::contract::params::{
+    DeletedOrgId, MemberOrgId, OrgId, PendingOrgDeletionCursorParam, PendingOrgDeletionLimit,
+    PurgedOrgId,
+};
 use super::contract::tag;
-use super::operator::Operator;
+use super::operator::{Operator, parse_limit};
 use super::org::OrgAdmin;
+use super::query::QueryParams;
 use super::session::RequiredSession;
 use super::{ApiResult, decode_object, json_response, no_content};
 use crate::app::App;
+use crate::error::AppError;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -31,6 +38,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
             handle_get_org_passkey_policy,
             handle_put_org_passkey_policy
         ))
+        .routes(routes!(handle_operator_list_pending_org_deletions))
         .routes(routes!(handle_operator_purge_organization))
 }
 
@@ -169,6 +177,52 @@ async fn handle_put_org_passkey_policy(org: OrgAdmin, body: Bytes) -> ApiResult 
         .put_org_passkey_policy(&org.session, &change)
         .await?;
     Ok(json_response(&policy))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct PendingOrgDeletionsQuery {
+    limit: String,
+    cursor: String,
+}
+
+/// List organizations waiting to be deleted
+///
+/// Returns one cursor-paged slice of shared organizations whose administrators scheduled
+/// deletion, ordered soonest to be purged first (`purgeDueAt` ascending, then `orgId`).
+/// Personal spaces and the server's system organization are never listed. Behind the
+/// operator's step-up (`403` otherwise).
+#[utoipa::path(
+    get,
+    path = "/operator/organizations/pending-deletions",
+    operation_id = "operatorListPendingOrgDeletions",
+    tag = tag::OPERATOR,
+    params(PendingOrgDeletionLimit, PendingOrgDeletionCursorParam),
+    responses((status = 200, description = "One page of organizations scheduled for deletion.", body = PendingOrgDeletionPage)),
+)]
+async fn handle_operator_list_pending_org_deletions(
+    State(app): State<App>,
+    _: Operator,
+    QueryParams(query): QueryParams<PendingOrgDeletionsQuery>,
+) -> ApiResult {
+    let limit = parse_limit(&query.limit)?;
+    let cursor = if query.cursor.trim().is_empty() {
+        None
+    } else {
+        Some(
+            query
+                .cursor
+                .trim()
+                .parse::<PendingOrgDeletionCursor>()
+                .map_err(|_| {
+                    AppError::bad_request("invalid `cursor` parameter").with_parameter("cursor")
+                })?,
+        )
+    };
+    Ok(json_response(
+        &app.operator_list_pending_org_deletions(cursor.as_ref(), limit)
+            .await?,
+    ))
 }
 
 /// Remove an organization that waits to be deleted

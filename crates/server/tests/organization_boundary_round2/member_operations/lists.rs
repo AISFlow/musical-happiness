@@ -42,6 +42,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "putOrgPasskeyPolicy",
     "getOrgMembers",
     "getOrgUsage",
+    "quoteOrgPlan",
     "requestEduVerification",
     "getOrgWorkspaces",
     "getOrganization",

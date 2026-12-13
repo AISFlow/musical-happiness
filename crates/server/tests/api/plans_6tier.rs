@@ -355,8 +355,12 @@ async fn downgrade_evicts_zero_members_and_gates_invites_mail_and_joins() {
             .await
             .check_created();
     }
-    let members_after: Vec<Value> = op.get(&format!("/org/{org_id}/members")).await.ok_json();
-    assert_eq!(members_after.len(), 8, "zero members evicted on downgrade");
+    let members_after: Value = op.get(&format!("/org/{org_id}/members")).await.ok_json();
+    assert_eq!(
+        members_after["members"].as_array().expect("members").len(),
+        8,
+        "zero members evicted on downgrade"
+    );
 
     assert_full_org_blocks_all_member_paths(&ts, &op, &fake, &org_id, &pre_link).await;
 

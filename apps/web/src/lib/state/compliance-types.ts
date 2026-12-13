@@ -13,6 +13,8 @@ import type {
   OperatorProductStats,
   OperatorSecretModules,
   OperatorSecretModulesRequest,
+  PlanQuote,
+  PlanQuoteRequest,
 } from './plan-types.ts';
 import type { User } from './backend-model.ts';
 import type { WorkspaceRole } from './people-types.ts';
@@ -425,6 +427,8 @@ export interface OperatorAdminApi {
     orgId: string,
     request: EntitlementGrantRequest,
   ): Promise<OperatorOrgEntitlements>;
+  /** Server-owned plan quote normalizing billing mode and resolved pools. */
+  quotePlan?(request: PlanQuoteRequest): Promise<PlanQuote>;
   /** OpenCode written approval state of a shared organization; 404 for personal/system. */
   orgOpencodeApproval?(orgId: string): Promise<OperatorOpencodeApproval>;
   /** Records or updates an organization's written OpenCode approval with an audited reason. */

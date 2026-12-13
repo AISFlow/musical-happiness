@@ -14,6 +14,7 @@
   import type {
     EntitlementGrantRequest,
     OperatorSecretModulesRequest,
+    PlanQuoteRequest,
   } from '$lib/state/plan-types.ts';
   import {
     billingSummary,
@@ -113,6 +114,7 @@
   }
 
   const grant = (request: EntitlementGrantRequest) => plans.grant(request);
+  const quote = (request: PlanQuoteRequest) => plans.quotePlan(request);
   const saveOpencode = (request: OperatorOpencodeApprovalRequest) =>
     plans.setOpencodeApproval(request);
   const withdrawOpencode = (reason: string) => plans.withdrawOpencodeApproval(reason);
@@ -201,7 +203,7 @@
       </div>
 
       {#key plan.orgId}
-        <PlanForm {plan} {grant} />
+        <PlanForm {plan} {grant} {quote} />
       {/key}
     </section>
   {/if}

@@ -105,6 +105,22 @@ impl Store {
         .await
     }
 
+    /// Whether the handle's organization has an unexpired EDU verification request waiting
+    /// for confirmation at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
+    pub async fn has_pending_edu_request(&self, now: i64) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT 1 FROM edu_verification_requests WHERE org_id = ");
+            sql.bind(scope.org()?)
+                .push_bind(" AND expires_at > ", Time(now));
+            scope.exists(sql).await
+        })
+        .await
+    }
+
     /// Starts an EDU self-service verification request and queues its verification mail.
     ///
     /// # Errors

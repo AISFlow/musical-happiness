@@ -5,12 +5,6 @@
  * Pricing Invariant, per-seat pool math, and grant validation.
  */
 import {
-  allowsAlphaEarlyAdopter,
-  normalizeBilling,
-  resolveTierPool,
-  supportsPerSeat,
-} from '../../logic/plan-billing.ts';
-import {
   BILLING_MODES,
   NO_OVERRIDES,
   TIERS,
@@ -22,190 +16,22 @@ import {
   type OperatorProductStats,
   type OrgUsage,
   type Tier,
-  type TierEntitlements,
 } from '../plan-types.ts';
 
+import {
+  cloneCatalog,
+  computeMemoryMeters,
+  MEMORY_TIER_CATALOG,
+  normalizeMemoryBilling,
+  quoteMemoryPlan,
+  tierRowOf,
+} from './plan-catalog.ts';
 import { sharedOrgsOf } from './privacy.ts';
 import { fail } from './refuse.ts';
 import { LIMITS } from './shapes.ts';
 import type { World } from './world.ts';
 
-const MIB = 1024 ** 2;
-const GIB = 1024 ** 3;
-const TIB = 1024 ** 4;
-
-const BASE_FLAGS: EntitlementsView = {
-  maxMembers: null,
-  maxStorageBytes: null,
-  maxFileBytes: 5 * GIB,
-  formSubmissionsPerMonth: null,
-  workspaceMailPerMonth: null,
-  canRequireSso: false,
-  maxApiTokensPerMember: null,
-  maxOrgWebhooks: 0,
-  canHideFormBadge: false,
-  canExportAuditLog: false,
-  trashRetentionDays: null,
-  canUseByokEmbeddings: false,
-  canUseHostedEmbeddings: false,
-  canEnforcePrivateEmbeddings: false,
-  canUseHwpRag: false,
-  canEditHwpStudio: false,
-  canIngestDoiArxiv: false,
-  canUseFsrs: false,
-  canSealRevisions: false,
-  canUseBoardAutomations: false,
-  canUseOrgWebhooks: false,
-  canManageEnterprisePolicies: false,
-};
-
-const FLAT_ONLY = {
-  perSeatBreakEvenSeats: null,
-  perSeatStorageBytes: null,
-  perSeatMailPerMonth: null,
-  perSeatFormsPerMonth: null,
-} as const;
-
-function ent(patch: Partial<EntitlementsView>): EntitlementsView {
-  return { ...BASE_FLAGS, ...patch };
-}
-
-/** Seeded 6-tier catalog mirroring `entitlement_tiers` in `0001_baseline.sql`. */
-export const MEMORY_TIER_CATALOG: readonly TierEntitlements[] = [
-  {
-    tier: 'free',
-    ...FLAT_ONLY,
-    entitlements: ent({
-      maxMembers: 3,
-      maxStorageBytes: 2 * GIB,
-      maxFileBytes: 50 * MIB,
-      formSubmissionsPerMonth: 200,
-      workspaceMailPerMonth: 300,
-      maxApiTokensPerMember: 1,
-      trashRetentionDays: 7,
-    }),
-  },
-  {
-    tier: 'edu',
-    ...FLAT_ONLY,
-    entitlements: ent({
-      maxMembers: 5,
-      maxStorageBytes: 10 * GIB,
-      maxFileBytes: 250 * MIB,
-      formSubmissionsPerMonth: 1_000,
-      workspaceMailPerMonth: 1_000,
-      maxApiTokensPerMember: 2,
-      trashRetentionDays: 14,
-      canUseByokEmbeddings: true,
-      canUseHwpRag: true,
-      canIngestDoiArxiv: true,
-      canUseFsrs: true,
-    }),
-  },
-  {
-    tier: 'edu_pro',
-    perSeatBreakEvenSeats: 7,
-    perSeatStorageBytes: 40 * GIB,
-    perSeatMailPerMonth: 1_500,
-    perSeatFormsPerMonth: 1_500,
-    entitlements: ent({
-      maxStorageBytes: 300 * GIB,
-      formSubmissionsPerMonth: 10_000,
-      workspaceMailPerMonth: 10_000,
-      canHideFormBadge: true,
-      canExportAuditLog: true,
-      trashRetentionDays: 180,
-      canUseByokEmbeddings: true,
-      canUseHostedEmbeddings: true,
-      canUseHwpRag: true,
-      canEditHwpStudio: true,
-      canIngestDoiArxiv: true,
-      canUseFsrs: true,
-      canSealRevisions: true,
-    }),
-  },
-  {
-    tier: 'team',
-    perSeatBreakEvenSeats: 5,
-    perSeatStorageBytes: 50 * GIB,
-    perSeatMailPerMonth: 2_500,
-    perSeatFormsPerMonth: 2_500,
-    entitlements: ent({
-      maxStorageBytes: 500 * GIB,
-      formSubmissionsPerMonth: 20_000,
-      workspaceMailPerMonth: 20_000,
-      maxOrgWebhooks: null,
-      canHideFormBadge: true,
-      trashRetentionDays: 90,
-      canUseByokEmbeddings: true,
-      canUseHostedEmbeddings: true,
-      canUseHwpRag: true,
-      canEditHwpStudio: true,
-      canIngestDoiArxiv: true,
-      canUseFsrs: true,
-      canUseBoardAutomations: true,
-      canUseOrgWebhooks: true,
-    }),
-  },
-  {
-    tier: 'team_pro',
-    perSeatBreakEvenSeats: 6,
-    perSeatStorageBytes: 120 * GIB,
-    perSeatMailPerMonth: 6_000,
-    perSeatFormsPerMonth: 6_000,
-    entitlements: ent({
-      maxStorageBytes: TIB,
-      formSubmissionsPerMonth: 50_000,
-      workspaceMailPerMonth: 50_000,
-      canRequireSso: true,
-      maxOrgWebhooks: null,
-      canHideFormBadge: true,
-      canExportAuditLog: true,
-      trashRetentionDays: 365,
-      canUseByokEmbeddings: true,
-      canUseHostedEmbeddings: true,
-      canUseHwpRag: true,
-      canEditHwpStudio: true,
-      canIngestDoiArxiv: true,
-      canUseFsrs: true,
-      canSealRevisions: true,
-      canUseBoardAutomations: true,
-      canUseOrgWebhooks: true,
-    }),
-  },
-  {
-    tier: 'enterprise',
-    ...FLAT_ONLY,
-    entitlements: ent({
-      maxStorageBytes: 3 * TIB,
-      canRequireSso: true,
-      maxOrgWebhooks: null,
-      canHideFormBadge: true,
-      canExportAuditLog: true,
-      canUseByokEmbeddings: true,
-      canUseHostedEmbeddings: true,
-      canEnforcePrivateEmbeddings: true,
-      canUseHwpRag: true,
-      canEditHwpStudio: true,
-      canIngestDoiArxiv: true,
-      canUseFsrs: true,
-      canSealRevisions: true,
-      canUseBoardAutomations: true,
-      canUseOrgWebhooks: true,
-      canManageEnterprisePolicies: true,
-    }),
-  },
-];
-
-function tierRowOf(tier: Tier): TierEntitlements {
-  const row = MEMORY_TIER_CATALOG.find((each) => each.tier === tier);
-  if (!row) throw new Error(`missing memory tier row: ${tier}`);
-  return row;
-}
-
-function cloneCatalog(): TierEntitlements[] {
-  return MEMORY_TIER_CATALOG.map((row) => ({ ...row, entitlements: { ...row.entitlements } }));
-}
+export { MEMORY_TIER_CATALOG, quoteMemoryPlan };
 
 interface MemoryPlan {
   tier: Tier;
@@ -245,11 +71,11 @@ function planOf(world: World, orgId: string): MemoryPlan {
 
 /** What `plan` lets its organization use: per-seat scaling then overrides. */
 function resolved(plan: MemoryPlan): EntitlementsView {
-  const scaled = resolveTierPool(
-    tierRowOf(plan.tier),
-    plan.billingMode,
-    plan.licensedSeats,
-  ).entitlements;
+  const scaled = quoteMemoryPlan({
+    tier: plan.tier,
+    billingMode: plan.billingMode,
+    ...(plan.billingMode === 'per_seat' ? { seats: plan.licensedSeats } : {}),
+  }).entitlements;
   const ov = plan.overrides;
   return {
     maxMembers: ov.maxMembers ?? scaled.maxMembers,
@@ -380,7 +206,7 @@ export function grantPlan(
   if (
     request.alphaEarlyAdopter &&
     request.tier &&
-    !allowsAlphaEarlyAdopter(tierRowOf(request.tier))
+    !tierRowOf(request.tier).allowsAlphaEarlyAdopter
   ) {
     fail(400, 'alpha early adopter must be on EDU_PRO, TEAM, or TEAM_PRO', {
       field: 'alphaEarlyAdopter',
@@ -401,7 +227,7 @@ export function grantPlan(
   }
   const plan = planOf(world, org.id);
   const nextTier: Tier = request.alphaEarlyAdopter
-    ? (request.tier ?? (allowsAlphaEarlyAdopter(tierRowOf(plan.tier)) ? plan.tier : 'team'))
+    ? (request.tier ?? (tierRowOf(plan.tier).allowsAlphaEarlyAdopter ? plan.tier : 'team'))
     : (request.tier ?? plan.tier);
   const nextRow = tierRowOf(nextTier);
 
@@ -409,7 +235,7 @@ export function grantPlan(
   let nextSeats: number | null = null;
   if (request.billingMode !== null) {
     if (request.billingMode === 'per_seat') {
-      if (!supportsPerSeat(nextRow)) {
+      if (!nextRow.supportsPerSeat) {
         fail(400, `per-seat billing is not available on ${nextTier}`, { field: 'billingMode' });
       }
       if (
@@ -419,12 +245,12 @@ export function grantPlan(
       ) {
         fail(400, 'licensedSeats must be a positive integer', { field: 'licensedSeats' });
       }
-      const snapped = normalizeBilling(nextRow, 'per_seat', request.licensedSeats);
+      const snapped = normalizeMemoryBilling(nextRow, 'per_seat', request.licensedSeats);
       nextBillingMode = snapped.billingMode;
       nextSeats = snapped.licensedSeats;
     }
   } else if (nextTier === plan.tier && plan.billingMode === 'per_seat') {
-    const snapped = normalizeBilling(nextRow, 'per_seat', plan.licensedSeats);
+    const snapped = normalizeMemoryBilling(nextRow, 'per_seat', plan.licensedSeats);
     nextBillingMode = snapped.billingMode;
     nextSeats = snapped.licensedSeats;
   }
@@ -446,18 +272,23 @@ export function usageOf(world: World, orgId: string, members: number): OrgUsage 
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   const plan = planOf(world, orgId);
+  const entitlements = { ...UNBOUNDED };
+  const usage = { members, storageBytes: 0, formSubmissions: 0, workspaceMail: 0 };
+  const canRequestEdu = plan.tier === 'free';
   return {
     enforced: false,
     tier: plan.tier,
     billingMode: plan.billingMode,
     licensedSeats: plan.licensedSeats,
-    entitlements: { ...UNBOUNDED },
-    usage: { members, storageBytes: 0, formSubmissions: 0, workspaceMail: 0 },
+    entitlements,
+    usage,
+    meters: computeMemoryMeters(entitlements, usage),
     period: `${String(year)}-${String(month + 1).padStart(2, '0')}`,
     resetsAt: Date.UTC(year, month + 1, 1),
     tiers: cloneCatalog(),
-    canRequestEdu: plan.tier === 'free',
+    canRequestEdu,
     eduVerifiedAt: null,
+    eduStatus: canRequestEdu ? 'requestable' : 'none',
   };
 }
 

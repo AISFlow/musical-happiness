@@ -46,9 +46,9 @@
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
   import { safeOidcAuthorizationUrl, type OidcSettings } from '$lib/state/oidc.ts';
   import type { OrgMember } from '$lib/state/organization.ts';
+  import type { PlanQuoteRequest } from '$lib/state/plan-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
-  import PersonProfile from '$lib/components/person/PersonProfile.svelte';
   import StepUpDialog from '$lib/components/step-up/StepUpDialog.svelte';
   import { StepUpPrompt } from '$lib/components/step-up/step-up-prompt.svelte.ts';
   import type { Security } from '$lib/state/security.ts';
@@ -58,6 +58,7 @@
   import OrgEmbeddings from './OrgEmbeddings.svelte';
   import OrgGeoSettings from './OrgGeoSettings.svelte';
   import OrgApiTokens from './OrgApiTokens.svelte';
+  import OrgMembers from './OrgMembers.svelte';
   import OrgPolicy from './OrgPolicy.svelte';
   import OrgWorkspaces from './OrgWorkspaces.svelte';
   import OrgSso from './OrgSso.svelte';
@@ -165,8 +166,7 @@
     return 'ok';
   }
 
-  // Each API token names its owner: looked up, not searched, among the organization's members.
-  const membersById = $derived(new Map(admin.members.map((one) => [one.userId, one])));
+  // Each API token names its owner: looked up among every member seen so far.
   const named = (member: OrgMember): string =>
     member.displayName ? `${member.displayName} (@${member.username})` : `@${member.username}`;
 </script>
@@ -239,86 +239,31 @@
       />
     {/key}
 
-    <section class="flex flex-col gap-3" aria-labelledby="org-members">
-      <h2
-        id="org-members"
-        tabindex="-1"
-        class="text-base font-semibold outline-none"
-        {@attach (node: HTMLElement) => {
+    {#key admin.orgId}
+      <OrgMembers
+        {admin}
+        {locale}
+        {meId}
+        onHeading={(node: HTMLElement | null) => {
           membersHeading = node;
-          return () => {
-            membersHeading = null;
-          };
         }}
-      >
-        {m.org_members()}
-      </h2>
-      <ul class="flex flex-col gap-2" data-testid="org-members">
-        {#each admin.members as member (member.userId)}
-          <li
-            class="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2"
-            data-username={member.username}
-          >
-            <span class="flex min-w-0 flex-1">
-              <PersonProfile
-                userId={member.userId}
-                username={member.username}
-                displayName={member.displayName}
-                name={member.name}
-                {locale}
-              />
-            </span>
-            <span class="text-xs text-muted-foreground">
-              {member.role === 'admin' ? m.org_role_admin() : m.org_role_member()}
-            </span>
-            <Button
-              size="sm"
-              class="roomy:min-h-touch"
-              variant="outline"
-              disabled={admin.busy}
-              aria-label={member.role === 'admin'
-                ? member.userId === meId
-                  ? m.org_step_down()
-                  : m.org_make_member_named({ name: named(member) })
-                : m.org_make_admin_named({ name: named(member) })}
-              onclick={() => {
-                if (member.userId === meId) stepDownOpen = true;
-                else
-                  void admin.setRole(member.userId, member.role === 'admin' ? 'member' : 'admin');
-              }}
-            >
-              {member.role === 'admin'
-                ? member.userId === meId
-                  ? m.org_step_down()
-                  : m.org_make_member()
-                : m.org_make_admin()}
-            </Button>
-            {#if meId !== undefined && member.userId !== meId}
-              <Button
-                size="sm"
-                class="roomy:min-h-touch"
-                variant="outline"
-                disabled={admin.busy}
-                aria-label={m.org_remove_member_named({ name: named(member) })}
-                onclick={() => {
-                  removing = member;
-                  removeOpen = true;
-                }}
-              >
-                {m.org_remove_member()}
-              </Button>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    </section>
+        onStepDown={() => {
+          stepDownOpen = true;
+        }}
+        onRemove={(member: OrgMember) => {
+          removing = member;
+          removeOpen = true;
+        }}
+      />
+    {/key}
 
     <OrgPolicy {admin} />
 
-    <!-- Read again as a member comes or goes: the plan counts them. -->
-    {#key `${admin.orgId}:${String(admin.members.length)}`}
+    <!-- Read again when a member is removed: the plan counts them (do not remount on search/paging). -->
+    {#key `${admin.orgId}:${String(admin.membersRevision)}`}
       <OrgUsage
         read={() => admin.usage()}
+        quote={(request: PlanQuoteRequest) => admin.quotePlan(request)}
         requestEdu={(email: string) => admin.requestEduVerification(email, getLocale())}
       />
     {/key}
@@ -352,7 +297,7 @@
         read={() => admin.apiTokens()}
         revoke={(tokenId: string) => admin.revokeApiToken(tokenId)}
         nameOf={(userId: string) => {
-          const member = membersById.get(userId);
+          const member = admin.knownMembers.get(userId);
           return member ? named(member) : m['centerPanel.unknown-user']();
         }}
       />

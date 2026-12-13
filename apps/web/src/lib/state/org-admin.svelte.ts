@@ -4,8 +4,10 @@
  * which the server answers for. A refusal is kept to be told (`refusal`); the
  * lists stay as they were.
  */
+import { SvelteMap } from 'svelte/reactivity';
+
 import type { OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from './assistant.ts';
-import type { OrgUsage } from './plan-types.ts';
+import type { OrgUsage, PlanQuote, PlanQuoteRequest } from './plan-types.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
 import type { MemberApiToken } from './api-tokens.ts';
 import type {
@@ -87,6 +89,14 @@ export class OrgAdmin {
   organization = $state.raw<Organization | undefined>(undefined);
   workspaces = $state.raw<OrgWorkspace[]>([]);
   members = $state.raw<OrgMember[]>([]);
+  membersNextCursor = $state<string | null>(null);
+  membersQuery = $state('');
+  membersLoading = $state(false);
+  membersError = $state(false);
+  /** Incremented only when membership mutates (removal) so usage refreshes without remounting on search/paging. */
+  membersRevision = $state(0);
+  /** Every member seen across loaded pages so API tokens keep owner display names during filtered searches. */
+  readonly knownMembers = new SvelteMap<string, OrgMember>();
   records = $state.raw<AuditRecord[]>([]);
   /** What the last change came to when it was refused; undefined after one that was not. */
   refusal = $state<OrgRefusal | undefined>(undefined);
@@ -106,6 +116,7 @@ export class OrgAdmin {
 
   readonly #shell: Shell | undefined;
   #loadSeq = 0;
+  #membersSeq = 0;
   #recordsSeq = 0;
   #usageSeq = 0;
 
@@ -127,22 +138,34 @@ export class OrgAdmin {
     this.workspaces.filter((workspace) => workspace.deletedAt !== undefined),
   );
 
+  #rememberMembers(items: readonly OrgMember[]): void {
+    for (const member of items) this.knownMembers.set(member.userId, member);
+  }
+
   async load(): Promise<void> {
     const loadSeq = ++this.#loadSeq;
+    const membersSeq = ++this.#membersSeq;
     const recordsSeq = ++this.#recordsSeq;
+    const q = this.membersQuery.trim();
     try {
-      const [organization, workspaces, members, records] = await Promise.all([
+      const [organization, workspaces, memberPage, records] = await Promise.all([
         this.#api.organization(this.orgId),
         this.#api.workspaces(this.orgId),
-        this.#api.members(this.orgId),
+        this.#api.members(this.orgId, q ? { q } : undefined),
         this.#api.records(this.orgId),
       ]);
       if (loadSeq === this.#loadSeq) {
         this.organization = organization;
         noteCopyOut(organization.id, organization.allowCopyOut);
         this.workspaces = workspaces;
-        this.members = members;
         this.status = 'ready';
+      }
+      if (membersSeq === this.#membersSeq) {
+        this.members = memberPage.members;
+        this.membersNextCursor = memberPage.nextCursor;
+        this.membersError = false;
+        this.membersLoading = false;
+        this.#rememberMembers(memberPage.members);
       }
       if (recordsSeq === this.#recordsSeq) [this.records, this.recordsStale] = [records, false];
     } catch (error) {
@@ -158,6 +181,46 @@ export class OrgAdmin {
       this.status = isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
       if (this.status === 'failed' && isSignedOut(error)) this.#shell?.report('load', error);
     }
+  }
+
+  async #readMembers(append: boolean, query?: { cursor?: string; q?: string }): Promise<void> {
+    const seq = ++this.#membersSeq;
+    this.membersLoading = true;
+    this.membersError = false;
+    try {
+      const page = await this.#api.members(this.orgId, query);
+      if (seq !== this.#membersSeq) return;
+      if (append) {
+        const seen: Record<string, true> = Object.create(null) as Record<string, true>;
+        for (const existing of this.members) seen[existing.userId] = true;
+        this.members = [...this.members, ...page.members.filter((m) => !seen[m.userId])];
+      } else {
+        this.members = page.members;
+      }
+      this.membersNextCursor = page.nextCursor;
+      this.#rememberMembers(page.members);
+    } catch (error) {
+      if (seq !== this.#membersSeq) return;
+      this.membersError = true;
+      if (isSignedOut(error)) this.#shell?.report('load', error);
+    } finally {
+      if (seq === this.#membersSeq) this.membersLoading = false;
+    }
+  }
+
+  /** Searches members on the server, resetting to the first cursor page. */
+  searchMembers(query: string): Promise<void> {
+    this.membersQuery = query;
+    const q = query.trim();
+    return this.#readMembers(false, q ? { q } : undefined);
+  }
+
+  /** Loads the next cursor page of members and appends unique rows. */
+  loadMoreMembers(): Promise<void> {
+    const cursor = this.membersNextCursor;
+    if (!cursor || this.membersLoading) return Promise.resolve();
+    const q = this.membersQuery.trim();
+    return this.#readMembers(true, { cursor, ...(q ? { q } : {}) });
   }
 
   /** Does `step`, then reads everything again however it ended: the records name what changed. */
@@ -295,6 +358,7 @@ export class OrgAdmin {
   removeMember(userId: string): Promise<boolean> {
     return this.#change(async () => {
       await this.#api.removeMember(this.orgId, userId);
+      this.membersRevision += 1;
       this.#shell?.evictOrg?.(this.orgId);
     });
   }
@@ -363,6 +427,11 @@ export class OrgAdmin {
       this.canExportAuditLog = data.entitlements.canExportAuditLog;
     }
     return data;
+  }
+
+  /** Server-owned plan quote for the organization plan calculator. */
+  quotePlan(request: PlanQuoteRequest): Promise<PlanQuote> {
+    return this.#api.quotePlan(this.orgId, request);
   }
 
   /** The personal API tokens of its members that reach its workspaces. */

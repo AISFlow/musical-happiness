@@ -515,3 +515,276 @@ fn a_period_is_read_from_yyyy_mm_alone() {
     }
     assert!(PeriodYm::of_millis(i64::MAX).is_err());
 }
+
+#[test]
+fn tier_entitlements_expose_server_owned_per_seat_and_alpha_flags() {
+    for tier in Tier::ALL {
+        let per_seat = match tier {
+            Tier::EduPro => Some(edu_pro_flat().1),
+            Tier::Team => Some(team_flat().1),
+            Tier::TeamPro => Some(team_pro_flat().1),
+            Tier::Free | Tier::Edu | Tier::Enterprise => None,
+        };
+        let row = TierEntitlements::from_parts(tier, tier_of(10), per_seat);
+        let expected = matches!(tier, Tier::EduPro | Tier::Team | Tier::TeamPro);
+        assert_eq!(
+            row.supports_per_seat, expected,
+            "{tier:?} supports_per_seat"
+        );
+        assert_eq!(
+            row.allows_alpha_early_adopter, expected,
+            "{tier:?} allows_alpha_early_adopter"
+        );
+    }
+}
+
+#[test]
+fn plan_quote_resolves_per_seat_auto_snap_ceilings_and_errors() {
+    let (flat, scaling) = team_flat();
+    let ceilings = Ceilings {
+        max_file_bytes: 2 * GIB,
+        max_storage_bytes: 400 * GIB,
+    };
+
+    // Below break-even (5): stays per_seat, scales pools, applies ceilings.
+    let quoted = PlanQuote::resolve(
+        PlanQuoteRequest {
+            tier: Tier::Team,
+            billing_mode: BillingMode::PerSeat,
+            seats: Some(3),
+        },
+        flat,
+        Some(scaling),
+        ceilings,
+    )
+    .expect("valid 3-seat Team quote");
+    assert_eq!(quoted.billing_mode, BillingMode::PerSeat);
+    assert_eq!(quoted.licensed_seats, Some(3));
+    assert!(!quoted.snapped_to_flat);
+    assert_eq!(quoted.break_even_seats, Some(5));
+    assert_eq!(quoted.entitlements.max_members, Some(3));
+    assert_eq!(quoted.entitlements.max_storage_bytes, Some(150 * GIB));
+    assert_eq!(quoted.entitlements.max_file_bytes, Some(2 * GIB));
+    assert_eq!(quoted.entitlements.form_submissions_per_month, Some(7_500));
+    assert_eq!(quoted.entitlements.workspace_mail_per_month, Some(7_500));
+
+    // At break-even (5): snaps to flat and caps storage to server ceiling (400 GiB < 500 GiB).
+    let snapped = PlanQuote::resolve(
+        PlanQuoteRequest {
+            tier: Tier::Team,
+            billing_mode: BillingMode::PerSeat,
+            seats: Some(5),
+        },
+        flat,
+        Some(scaling),
+        ceilings,
+    )
+    .expect("auto-snapped 5-seat Team quote");
+    assert_eq!(snapped.billing_mode, BillingMode::Flat);
+    assert_eq!(snapped.licensed_seats, None);
+    assert!(snapped.snapped_to_flat);
+    assert_eq!(snapped.break_even_seats, Some(5));
+    assert_eq!(snapped.entitlements.max_members, None);
+    assert_eq!(snapped.entitlements.max_storage_bytes, Some(400 * GIB));
+
+    // Explicit flat request does not mark snapped_to_flat.
+    let explicit_flat = PlanQuote::resolve(
+        PlanQuoteRequest {
+            tier: Tier::Team,
+            billing_mode: BillingMode::Flat,
+            seats: None,
+        },
+        flat,
+        Some(scaling),
+        ceilings,
+    )
+    .expect("flat Team quote");
+    assert!(!explicit_flat.snapped_to_flat);
+    assert_eq!(explicit_flat.billing_mode, BillingMode::Flat);
+
+    // Invalid selections are refused cleanly.
+    assert_eq!(
+        PlanQuote::resolve(
+            PlanQuoteRequest {
+                tier: Tier::Free,
+                billing_mode: BillingMode::PerSeat,
+                seats: Some(2),
+            },
+            tier_of(10),
+            None,
+            ceilings,
+        ),
+        Err(InvalidBillingSelection::UnsupportedTier(Tier::Free))
+    );
+    assert_eq!(
+        PlanQuote::resolve(
+            PlanQuoteRequest {
+                tier: Tier::Team,
+                billing_mode: BillingMode::PerSeat,
+                seats: Some(0),
+            },
+            flat,
+            Some(scaling),
+            ceilings,
+        ),
+        Err(InvalidBillingSelection::SeatsOutOfRange)
+    );
+    assert_eq!(
+        PlanQuote::resolve(
+            PlanQuoteRequest {
+                tier: Tier::Team,
+                billing_mode: BillingMode::Flat,
+                seats: Some(2),
+            },
+            flat,
+            Some(scaling),
+            ceilings,
+        ),
+        Err(InvalidBillingSelection::SeatsWithoutPerSeat)
+    );
+}
+
+#[test]
+fn usage_meters_respect_form_grace_and_all_four_states() {
+    let ents = Entitlements {
+        max_members: Limit::AtMost(10),
+        max_storage_bytes: Limit::Unlimited,
+        form_submissions_per_month: Limit::AtMost(200), // form_grace(200) == 20 -> hard_cap 220
+        workspace_mail_per_month: Limit::AtMost(0),
+        ..tier_of(10)
+    };
+    let meters = UsageMeter::for_usage(
+        &ents,
+        &UsageMeters {
+            members: 8,
+            storage_bytes: 5 * GIB,
+            // Inside form_grace (200 <= 210 < 220): must be Near, NOT Over!
+            form_submissions: 210,
+            workspace_mail: 0,
+        },
+    );
+    assert_eq!(meters.len(), 4);
+    assert_eq!(
+        meters[0],
+        UsageMeter {
+            capability: Capability::MaxMembers,
+            used: 8,
+            limit: Some(10),
+            percent: Some(80),
+            state: MeterState::Near,
+        }
+    );
+    assert_eq!(
+        meters[1],
+        UsageMeter {
+            capability: Capability::MaxStorageBytes,
+            used: 5 * GIB,
+            limit: None,
+            percent: None,
+            state: MeterState::Ok,
+        }
+    );
+    assert_eq!(
+        meters[2],
+        UsageMeter {
+            capability: Capability::FormSubmissionsPerMonth,
+            used: 210,
+            limit: Some(200),
+            percent: Some(100),
+            state: MeterState::Near,
+        },
+        "forms inside form_grace must report Near, not Over"
+    );
+    assert_eq!(
+        meters[3],
+        UsageMeter {
+            capability: Capability::WorkspaceMailPerMonth,
+            used: 0,
+            limit: Some(0),
+            percent: Some(0),
+            state: MeterState::Blocked,
+        }
+    );
+
+    // At nominal cap (200) forms are still inside grace (Near); at 220 they are Over; at 221 Blocked.
+    assert_eq!(
+        UsageMeter::compute(
+            Capability::FormSubmissionsPerMonth,
+            200,
+            Limit::AtMost(200),
+            form_grace(200),
+        )
+        .state,
+        MeterState::Near
+    );
+    assert_eq!(
+        UsageMeter::compute(
+            Capability::FormSubmissionsPerMonth,
+            220,
+            Limit::AtMost(200),
+            form_grace(200),
+        )
+        .state,
+        MeterState::Over
+    );
+    assert_eq!(
+        UsageMeter::compute(
+            Capability::FormSubmissionsPerMonth,
+            221,
+            Limit::AtMost(200),
+            form_grace(200),
+        )
+        .state,
+        MeterState::Blocked
+    );
+
+    // Non-form capability has 0 grace: at cap -> Over, past cap -> Blocked.
+    assert_eq!(
+        UsageMeter::compute(Capability::MaxMembers, 7, Limit::AtMost(10), 0).state,
+        MeterState::Ok
+    );
+    assert_eq!(
+        UsageMeter::compute(Capability::MaxMembers, 10, Limit::AtMost(10), 0).state,
+        MeterState::Over
+    );
+    assert_eq!(
+        UsageMeter::compute(Capability::MaxMembers, 11, Limit::AtMost(10), 0).state,
+        MeterState::Blocked
+    );
+}
+
+#[test]
+fn edu_status_resolves_all_four_states() {
+    assert_eq!(
+        EduStatus::resolve(
+            Tier::Edu,
+            EduRequestState::Ineligible,
+            Some(1_700_000_000_000)
+        ),
+        EduStatus::Verified
+    );
+    assert_eq!(
+        EduStatus::resolve(Tier::Free, EduRequestState::Pending, None),
+        EduStatus::Pending
+    );
+    assert_eq!(
+        EduStatus::resolve(Tier::Free, EduRequestState::Requestable, None),
+        EduStatus::Requestable
+    );
+    assert_eq!(
+        EduStatus::resolve(Tier::Free, EduRequestState::Ineligible, None),
+        EduStatus::None
+    );
+    assert_eq!(
+        EduStatus::resolve(
+            Tier::Team,
+            EduRequestState::Ineligible,
+            Some(1_700_000_000_000)
+        ),
+        EduStatus::None
+    );
+    assert_eq!(
+        EduStatus::resolve(Tier::Edu, EduRequestState::Ineligible, None),
+        EduStatus::None
+    );
+}

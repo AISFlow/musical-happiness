@@ -167,7 +167,7 @@ describe('the organization screen', () => {
     serve({
       'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
       'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': { body: members },
+      'GET /api/v1/org/o/members': { body: { members, nextCursor: null } },
       'GET /api/v1/org/o/audit': empty,
       'DELETE /api/v1/org/o/members/u2': { status: 204 },
       'DELETE /api/v1/org/o/members/u1': {
@@ -196,7 +196,7 @@ describe('the organization screen', () => {
     serve({
       'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
       'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': empty,
+      'GET /api/v1/org/o/members': { body: { members: [], nextCursor: null } },
       'GET /api/v1/org/o/audit': empty,
       'POST /api/v1/org/o/workspaces': {
         status: 409,
@@ -229,7 +229,7 @@ describe('the organization screen', () => {
     serve({
       'GET /api/v1/org/o': { body: { id: 'o', name: 'Acme', publicLinks: true } },
       'GET /api/v1/org/o/workspaces': empty,
-      'GET /api/v1/org/o/members': empty,
+      'GET /api/v1/org/o/members': { body: { members: [], nextCursor: null } },
       'GET /api/v1/org/o/audit': empty,
     });
     const open = new OrgAdmin(organizations(), 'o');
@@ -305,6 +305,9 @@ describe('the organization screen', () => {
       if (url.endsWith('/org/o')) {
         return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
       }
+      if (url.includes('/org/o/members')) {
+        return Promise.resolve(jsonResp({ members: [], nextCursor: null }));
+      }
       return Promise.resolve(jsonResp([]));
     });
 
@@ -340,5 +343,112 @@ describe('the organization screen', () => {
     resolveUsage1(jsonResp(usagePayload(false)));
     await slowUsage;
     expect(admin.canExportAuditLog).toBe(true);
+  });
+
+  it('sends cursor/search queries on members() and quotes plans on POST /plan-quote', async () => {
+    const sent = serve({
+      'GET /api/v1/org/o/members': {
+        body: {
+          members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
+          nextCursor: '1765584000123456_u1',
+        },
+      },
+      'POST /api/v1/org/o/plan-quote': {
+        body: {
+          billingMode: 'per_seat',
+          licensedSeats: 3,
+          snappedToFlat: false,
+          breakEvenSeats: 5,
+          entitlements: { maxMembers: 3 },
+        },
+      },
+    });
+    const api = organizations();
+    const page = await api.members('o', { cursor: '100_u0', q: 'ada', perPage: 25 });
+    expect(page.nextCursor).toBe('1765584000123456_u1');
+    expect(page.members.map((m) => m.username)).toEqual(['ada']);
+
+    const quote = await api.quotePlan('o', { tier: 'team', billingMode: 'per_seat', seats: 3 });
+    expect(quote.billingMode).toBe('per_seat');
+    expect(quote.licensedSeats).toBe(3);
+
+    expect(sent.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['GET', '/api/v1/org/o/members?cursor=100_u0&q=ada&perPage=25', undefined],
+      ['POST', '/api/v1/org/o/plan-quote', { tier: 'team', billingMode: 'per_seat', seats: 3 }],
+    ]);
+  });
+
+  it('pages members with cursor and drops stale out-of-order search responses', async () => {
+    let resolveSlowSearch!: (value: Response) => void;
+    let resolveFastSearch!: (value: Response) => void;
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', (url: string) => {
+      if (url.endsWith('/org/o')) {
+        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+      }
+      if (url.includes('/org/o/members')) {
+        if (url.includes('q=slow')) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowSearch = resolve;
+          });
+        }
+        if (url.includes('q=fast')) {
+          return new Promise<Response>((resolve) => {
+            resolveFastSearch = resolve;
+          });
+        }
+        if (url.includes('cursor=c1')) {
+          return Promise.resolve(
+            jsonResp({
+              members: [{ userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' }],
+              nextCursor: null,
+            }),
+          );
+        }
+        return Promise.resolve(
+          jsonResp({
+            members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
+            nextCursor: 'c1',
+          }),
+        );
+      }
+      return Promise.resolve(jsonResp([]));
+    });
+
+    const admin = new OrgAdmin(organizations(), 'o');
+    await admin.load();
+    expect(admin.members.map((m) => m.userId)).toEqual(['u1']);
+    expect(admin.membersNextCursor).toBe('c1');
+
+    await admin.loadMoreMembers();
+    expect(admin.members.map((m) => m.userId)).toEqual(['u1', 'u2']);
+    expect(admin.membersNextCursor).toBeNull();
+
+    const slow = admin.searchMembers('slow');
+    const fast = admin.searchMembers('fast');
+    resolveFastSearch(
+      jsonResp({
+        members: [{ userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' }],
+        nextCursor: null,
+      }),
+    );
+    await fast;
+    expect(admin.members.map((m) => m.userId)).toEqual(['u2']);
+
+    resolveSlowSearch(
+      jsonResp({
+        members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
+        nextCursor: 'c-stale',
+      }),
+    );
+    await slow;
+    expect(admin.members.map((m) => m.userId)).toEqual(['u2']);
+    expect(admin.membersNextCursor).toBeNull();
+    // knownMembers still retains u1 from earlier load for API token display names.
+    expect(admin.knownMembers.get('u1')?.username).toBe('ada');
   });
 });

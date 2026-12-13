@@ -15,7 +15,10 @@
 mod policy;
 pub use policy::OrgPasskeyRequirement;
 
-use fvoci_model::org_deletion::{OrgDeletion, OrgDeletionRefusal, ScheduledOrgDeletion};
+use fvoci_model::org_deletion::{
+    OrgDeletion, OrgDeletionRefusal, PendingOrgDeletion, PendingOrgDeletionCursor,
+    PendingOrgDeletionPage, ScheduledOrgDeletion,
+};
 use fvoci_model::{
     AuditAction, OperatorAuditChannel, OperatorAuditOutcome, OrgRole, PrivacyDestructionChannel,
     PrivacyDestructionKind,
@@ -24,7 +27,7 @@ use serde_json::json;
 
 use crate::account_erasure::RemovedOrganization;
 use crate::audit::{self, AuditEntry};
-use crate::db::{Id, LockRank, Row, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, Row, RowLock, Scope, Time, TimeMicros};
 use crate::error::StoreError;
 use crate::operator_compliance::{
     NewOperatorAudit, NewPrivacyDestruction, record_operator_audit_in_tx,
@@ -226,6 +229,68 @@ impl Store {
                     .push(" ORDER BY purge_after, id LIMIT ")
                     .bind(limit);
                 scope.all(sql).await
+            })
+            .await
+    }
+
+    /// Cursor-paged list of shared organizations scheduled for deletion, ordered soonest
+    /// to be purged first (`purge_after ASC, id ASC`), for the operator console.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "operator lists pending org deletions"
+    )]
+    pub async fn pending_org_deletions(
+        &self,
+        cursor: Option<&PendingOrgDeletionCursor>,
+        limit: u32,
+    ) -> Result<PendingOrgDeletionPage, StoreError> {
+        self.system()
+            .with_conn(async |scope| {
+                let mut sql = scope.sql(
+                    "SELECT id, name, deleted_at, purge_after, deletion_requested_by \
+                     FROM organizations \
+                     WHERE purge_after IS NOT NULL AND deleted_at IS NOT NULL \
+                     AND kind = 'shared' AND NOT is_system",
+                );
+                if let Some(cursor) = cursor {
+                    sql.push(" AND (purge_after, id) > (")
+                        .bind(TimeMicros(cursor.purge_after_micros))
+                        .push_bind(", ", Id(&cursor.org_id))
+                        .push(")");
+                }
+                sql.push(" ORDER BY purge_after ASC, id ASC LIMIT ")
+                    .bind(i64::from(limit).saturating_add(1));
+                let rows = scope.fetch_all(sql).await?;
+                let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
+                let has_more = rows.len() > page_len;
+                let page_rows = &rows[..rows.len().min(page_len)];
+                let mut entries = Vec::with_capacity(page_rows.len());
+                let mut next_cursor = None;
+                for (index, row) in page_rows.iter().enumerate() {
+                    let org_id = row.id(0)?;
+                    let purge_after_micros = row.time_micros(3)?;
+                    if has_more && index + 1 == page_rows.len() {
+                        next_cursor = Some(
+                            PendingOrgDeletionCursor::new(purge_after_micros, org_id.clone())
+                                .to_string(),
+                        );
+                    }
+                    entries.push(PendingOrgDeletion {
+                        org_id,
+                        name: row.text(1)?,
+                        requested_at: row.time(2)?,
+                        purge_due_at: row.time(3)?,
+                        requested_by: row.opt_id(4)?,
+                    });
+                }
+                Ok(PendingOrgDeletionPage {
+                    entries,
+                    next_cursor,
+                })
             })
             .await
     }

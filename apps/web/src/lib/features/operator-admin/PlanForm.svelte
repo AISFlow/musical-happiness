@@ -1,18 +1,14 @@
 <!--
   The form that sets an organization's plan in the plans tab of `/admin`: all 6 tiers,
-  orthogonal billing mode (`flat` | `per_seat`) with live Auto-Snap Pricing Invariant at
-  break-even, alpha early adopter toggle (`edu_pro` / `team` / `team_pro`), capability
-  overrides, and required audit reason. Hard-codes no tier numbers; reads `plan.tiers`.
+  orthogonal billing mode (`flat` | `per_seat`) with server-quoted Auto-Snap normalization,
+  server-owned tier eligibility flags (`supportsPerSeat`, `allowsAlphaEarlyAdopter`),
+  capability overrides, and required audit reason.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import {
-    allowsAlphaEarlyAdopter,
-    normalizeBilling,
-    supportsPerSeat,
-  } from '$lib/logic/plan-billing.ts';
+  import { parsePositiveSeats } from '$lib/logic/plan-billing.ts';
   import { isBackendError } from '$lib/state/backend.ts';
   import {
     BILLING_MODES,
@@ -22,6 +18,8 @@
     type EntitlementGrantRequest,
     type EntitlementOverrides,
     type OperatorOrgEntitlements,
+    type PlanQuote,
+    type PlanQuoteRequest,
     type Tier,
   } from '$lib/state/plan-types.ts';
   import { billingModeName, CAPABILITY_NAMES, tierName } from '$lib/state/plan-words.ts';
@@ -35,9 +33,10 @@
   interface Props {
     plan: OperatorOrgEntitlements;
     grant: (request: EntitlementGrantRequest) => Promise<OperatorOrgEntitlements | undefined>;
+    quote?: (request: PlanQuoteRequest) => Promise<PlanQuote | undefined>;
   }
 
-  let { plan, grant }: Props = $props();
+  let { plan, grant, quote }: Props = $props();
 
   const uid = $props.id();
 
@@ -107,48 +106,69 @@
   let working = $state(false);
   let problem = $state('');
   let saved = $state(false);
+  let quoteSeq = 0;
+
+  $effect(() => () => {
+    quoteSeq += 1;
+  });
 
   const tierRow = $derived(plan.tiers.find((row) => row.tier === tier));
-  const perSeatAllowed = $derived(supportsPerSeat(tierRow));
+  const perSeatAllowed = $derived(tierRow?.supportsPerSeat ?? false);
 
-  function parsePositiveInt(raw: string): number | null {
-    const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    const value = Number(trimmed);
-    return Number.isSafeInteger(value) && value >= 1 ? value : null;
-  }
-
-  function applyAutoSnap(targetTier: Tier, mode: BillingMode, seatsRaw: string): void {
+  function applyServerQuote(targetTier: Tier, mode: BillingMode, seatsRaw: string): void {
     const row = plan.tiers.find((each) => each.tier === targetTier);
-    const parsed = parsePositiveInt(seatsRaw);
-    const normalized = normalizeBilling(row, mode, parsed);
-    if (normalized.snappedToFlat && normalized.breakEvenSeats !== null) {
+    if (!row?.supportsPerSeat || mode === 'flat') {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
-      snappedNotice = m.plan_auto_snap_notice({
-        tier: tierName(targetTier),
-        breakEven: String(normalized.breakEvenSeats),
-      });
-    } else {
-      billingMode = normalized.billingMode;
       snappedNotice = '';
+      return;
     }
+    const parsed = parsePositiveSeats(seatsRaw);
+    if (parsed === null || !quote) {
+      quoteSeq += 1;
+      billingMode = 'per_seat';
+      snappedNotice = '';
+      return;
+    }
+    const seq = ++quoteSeq;
+    void quote({ tier: targetTier, billingMode: 'per_seat', seats: parsed }).then(
+      (quoted) => {
+        if (seq !== quoteSeq || !quoted) return;
+        if (quoted.snappedToFlat && quoted.breakEvenSeats !== null) {
+          billingMode = 'flat';
+          licensedSeatsText = '';
+          snappedNotice = m.plan_auto_snap_notice({
+            tier: tierName(targetTier),
+            breakEven: String(quoted.breakEvenSeats),
+          });
+        } else {
+          billingMode = quoted.billingMode;
+          snappedNotice = '';
+        }
+      },
+      (error: unknown) => {
+        if (seq !== quoteSeq) return;
+        problem = problemOf(error);
+      },
+    );
   }
 
   function onTierChange(nextTier: Tier): void {
     tier = nextTier;
     const row = plan.tiers.find((each) => each.tier === nextTier);
-    if (alpha && !allowsAlphaEarlyAdopter(row)) {
+    if (alpha && !row?.allowsAlphaEarlyAdopter) {
       alpha = false;
     }
-    if (!supportsPerSeat(row)) {
+    if (!row?.supportsPerSeat) {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
       snappedNotice = '';
       return;
     }
     if (billingMode === 'per_seat') {
-      applyAutoSnap(nextTier, 'per_seat', licensedSeatsText);
+      applyServerQuote(nextTier, 'per_seat', licensedSeatsText);
     } else {
       snappedNotice = '';
     }
@@ -156,14 +176,18 @@
 
   function onAlphaChange(checked: boolean): void {
     alpha = checked;
-    if (checked && !allowsAlphaEarlyAdopter(tierRow)) {
-      tier = 'team';
+    if (checked && !tierRow?.allowsAlphaEarlyAdopter) {
+      const preferred =
+        plan.tiers.find((row) => row.tier === 'team' && row.allowsAlphaEarlyAdopter)?.tier ??
+        plan.tiers.find((row) => row.allowsAlphaEarlyAdopter)?.tier;
+      if (preferred) tier = preferred;
       snappedNotice = '';
     }
   }
 
   function onBillingModeChange(nextMode: BillingMode): void {
     if (!perSeatAllowed) {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
       snappedNotice = '';
@@ -171,8 +195,10 @@
     }
     if (nextMode === 'per_seat') {
       if (licensedSeatsText.trim() === '') licensedSeatsText = '1';
-      applyAutoSnap(tier, 'per_seat', licensedSeatsText);
+      billingMode = 'per_seat';
+      applyServerQuote(tier, 'per_seat', licensedSeatsText);
     } else {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
       snappedNotice = '';
@@ -182,7 +208,7 @@
   function onSeatsInput(value: string): void {
     licensedSeatsText = value;
     if (billingMode === 'per_seat') {
-      applyAutoSnap(tier, 'per_seat', value);
+      applyServerQuote(tier, 'per_seat', value);
     }
   }
 
@@ -207,7 +233,9 @@
   function problemOf(error: unknown): string {
     if (isBackendError(error) && error.status === 400) {
       if (error.refusalAt('/alphaEarlyAdopter')) return m.operator_plans_alpha_team();
-      if (error.refusalAt('/licensedSeats')) return m.operator_plans_seats_invalid();
+      if (error.refusalAt('/licensedSeats') || error.refusalAt('/seats')) {
+        return m.operator_plans_seats_invalid();
+      }
       if (error.refusalAt('/billingMode')) return m.operator_plans_invalid();
       const refusal = error.refusalAt('/reason');
       if (refusal) {
@@ -229,16 +257,16 @@
       problem = m.operator_plans_invalid();
       return;
     }
+    const requestedMode: BillingMode = perSeatAllowed ? billingMode : 'flat';
     let seats: number | null = null;
-    if (billingMode === 'per_seat') {
-      seats = parsePositiveInt(licensedSeatsText);
+    if (requestedMode === 'per_seat') {
+      seats = parsePositiveSeats(licensedSeatsText);
       if (seats === null) {
         problem = m.operator_plans_seats_invalid();
         document.getElementById(`${uid}-seats`)?.focus();
         return;
       }
     }
-    const normalized = normalizeBilling(tierRow, billingMode, seats);
     if (reason.trim() === '') {
       problem = m.operator_reason_required();
       document.getElementById(`${uid}-reason`)?.focus();
@@ -249,22 +277,28 @@
     try {
       const request: EntitlementGrantRequest = {
         tier,
-        billingMode: normalized.billingMode,
-        licensedSeats: normalized.licensedSeats,
+        billingMode: requestedMode,
+        licensedSeats: requestedMode === 'per_seat' ? seats : null,
         alphaEarlyAdopter: alpha,
         overrides,
         reason: reason.trim(),
       };
       const set = await grant(request);
       if (set) {
+        const snapped = requestedMode === 'per_seat' && set.billingMode === 'flat';
         tier = set.tier;
         billingMode = set.billingMode;
         licensedSeatsText = set.licensedSeats?.toString() ?? '';
         alpha = set.alphaEarlyAdopter;
-        if (normalized.snappedToFlat && normalized.breakEvenSeats !== null) {
+        const nextRow = set.tiers.find((row) => row.tier === set.tier);
+        if (
+          snapped &&
+          nextRow?.perSeatBreakEvenSeats !== null &&
+          nextRow?.perSeatBreakEvenSeats !== undefined
+        ) {
           snappedNotice = m.plan_auto_snap_notice({
             tier: tierName(set.tier),
-            breakEven: String(normalized.breakEvenSeats),
+            breakEven: String(nextRow.perSeatBreakEvenSeats),
           });
         }
         saved = true;
@@ -294,7 +328,7 @@
       >
         {#each TIERS as each (each)}
           {@const row = plan.tiers.find((item) => item.tier === each)}
-          <option value={each} disabled={alpha && !allowsAlphaEarlyAdopter(row)}>
+          <option value={each} disabled={alpha && !(row?.allowsAlphaEarlyAdopter ?? false)}>
             {tierName(each)}
           </option>
         {/each}
