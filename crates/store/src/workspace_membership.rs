@@ -104,6 +104,35 @@ impl Store {
         .await
     }
 
+    /// Whether another member besides `user_id` administers a workspace in use of the
+    /// handle's organization.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::get_workspace_members`].
+    pub async fn has_other_workspace_admin(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+    ) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(
+                "SELECT 1 FROM workspace_members AS wm \
+                 JOIN workspaces AS w ON w.id = wm.workspace_id \
+                 WHERE wm.workspace_id = ",
+            );
+            sql.bind(Id(workspace_id))
+                .push_bind(" AND w.org_id = ", scope.org()?)
+                .push(" AND w.deleted_at IS NULL")
+                .push(&scope.same_organization(&[("wm", "w")]))
+                .push_bind(" AND wm.user_id <> ", Id(user_id))
+                .push_bind(" AND wm.role = ", WorkspaceRole::Admin.as_str())
+                .push(" LIMIT 1");
+            scope.exists(sql).await
+        })
+        .await
+    }
+
     /// Makes a member of a workspace who is `from` there what `to` says, on behalf of
     /// `by`, unless that would leave the workspace without an administrator.
     ///
@@ -181,7 +210,7 @@ async fn change_role(
     }
     // The boards before the membership, as every write of a board's members has them;
     // those in the trash too, as a restore has them.
-    let containers = if from != to && to == WorkspaceRole::Guest {
+    let containers = if to == WorkspaceRole::Guest {
         let containers = hold_containers_of(scope, workspace_id, user_id).await?;
         let _ = trash::hold_deleted_containers(scope, workspace_id).await?;
         containers
@@ -194,14 +223,6 @@ async fn change_role(
             return Ok(Some(MembershipChange::RoleIs(current)));
         }
         Some(_) => {}
-    }
-    if from == to {
-        let another_admin = to == WorkspaceRole::Admin
-            && !is_only_administrator(scope, workspace_id, user_id).await?;
-        return Ok(Some(MembershipChange::Done {
-            taken_over: Vec::new(),
-            another_admin,
-        }));
     }
     if to == WorkspaceRole::Guest
         && !holds_every_container_of(scope, workspace_id, user_id, &containers).await?

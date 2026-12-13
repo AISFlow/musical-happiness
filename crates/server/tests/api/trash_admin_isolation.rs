@@ -3,6 +3,7 @@
 //! list, restore, or purge another member's personal WebDAV drive (neither in the shared
 //! organization nor in the member's personal space) or personal-space containers.
 
+use std::io;
 use std::path::Path;
 
 use fvoci_model::{Container, OrgKind, UserWorkspace};
@@ -15,13 +16,25 @@ use crate::own_space::own_workspace;
 
 fn stored_blob_count(ts: &TestServer) -> usize {
     let dir = Path::new(&ts.config.file_storage_path).join("blobs");
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return 0,
+        Err(err) => panic!("failed to read blob directory {}: {err}", dir.display()),
     };
-    entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .count()
+    let mut count = 0;
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|err| {
+            panic!("failed to read entry in {}: {err}", dir.display());
+        });
+        let path = entry.path();
+        let file_type = entry.file_type().unwrap_or_else(|err| {
+            panic!("failed to inspect file type of {}: {err}", path.display());
+        });
+        if file_type.is_file() {
+            count += 1;
+        }
+    }
+    count
 }
 
 async fn put_and_trash_dav(ts: &TestServer, base: &str, name: &str, token: &str, body: &[u8]) {

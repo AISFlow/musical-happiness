@@ -24,9 +24,9 @@ fn no_such_member() -> AppError {
     AppError::not_found("member")
 }
 
-/// Outcome of [`App::change_workspace_role`]: the updated member together with whether
-/// another workspace administrator exists (computed inside the workspace-locked write
-/// transaction so callers need no post-commit roster query).
+/// Outcome of [`App::change_workspace_role`]: the resulting member together with whether
+/// another workspace administrator exists (computed inside the write transaction for role
+/// changes, or via a read-only query when unchanged, so callers need no roster query).
 #[derive(Debug, Clone)]
 pub(crate) struct WorkspaceRoleOutcome {
     /// The member with their resulting workspace role.
@@ -84,17 +84,13 @@ impl App {
         by: &str,
     ) -> Result<WorkspaceRoleOutcome, AppError> {
         let mut member = self.workspace_member(workspace_id, user_id).await?;
+        if member.role == role {
+            return self.unchanged_workspace_role(workspace_id, member).await;
+        }
         // What the change makes of the member is decided of what they are when it is
         // stored: somebody else may have changed it since it was read.
         for _ in 0..ATTEMPTS {
-            let unchanged = member.role == role;
-            if unchanged && role != WorkspaceRole::Admin {
-                return Ok(WorkspaceRoleOutcome {
-                    member,
-                    another_admin: false,
-                });
-            }
-            if !unchanged && !permissions::may_become(member.role, role) {
+            if !permissions::may_become(member.role, role) {
                 let how = match member.role {
                     WorkspaceRole::Guest => "a guest becomes a member by an invitation for members",
                     WorkspaceRole::Admin | WorkspaceRole::Member => {
@@ -119,23 +115,24 @@ impl App {
                 .await?;
             if let MembershipChange::RoleIs(current) = change {
                 member.role = current;
+                if current == role {
+                    return self.unchanged_workspace_role(workspace_id, member).await;
+                }
                 continue;
             }
             let (taken_over, another_admin) = self.settle(workspace_id, by, change)?;
-            if !unchanged {
-                self.ws()
-                    .workspace_role_changed_to(workspace_id, user_id, role);
-                self.recheck_member(workspace_id, user_id, by, &taken_over)
-                    .await;
-                tracing::info!(
-                    workspace_id,
-                    user_id,
-                    by,
-                    role = role.as_str(),
-                    "what a member is in a workspace was changed"
-                );
-                member.role = role;
-            }
+            self.ws()
+                .workspace_role_changed_to(workspace_id, user_id, role);
+            self.recheck_member(workspace_id, user_id, by, &taken_over)
+                .await;
+            tracing::info!(
+                workspace_id,
+                user_id,
+                by,
+                role = role.as_str(),
+                "what a member is in a workspace was changed"
+            );
+            member.role = role;
             return Ok(WorkspaceRoleOutcome {
                 member,
                 another_admin,
@@ -143,6 +140,26 @@ impl App {
         }
         // Changed by somebody else every time it was tried.
         Err(AppError::conflict(CHANGED_MEANWHILE))
+    }
+
+    /// Outcome when the member already has the requested role, checking for another
+    /// workspace administrator read-only when the role is `Admin`.
+    async fn unchanged_workspace_role(
+        &self,
+        workspace_id: &str,
+        member: WorkspaceMember,
+    ) -> Result<WorkspaceRoleOutcome, AppError> {
+        let another_admin = if member.role == WorkspaceRole::Admin {
+            self.store()
+                .has_other_workspace_admin(workspace_id, &member.user_id)
+                .await?
+        } else {
+            false
+        };
+        Ok(WorkspaceRoleOutcome {
+            member,
+            another_admin,
+        })
     }
 
     /// Takes a member out of the workspace, on behalf of `by`: its workspace is not

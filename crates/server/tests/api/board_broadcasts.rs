@@ -484,6 +484,46 @@ async fn assert_synthetic_guest_redaction_race(
         json!("editor"),
         "{admin_syn_ev}"
     );
+
+    // Also cover `synthetic: true` with `inherited_role: None` (matching open-template
+    // synthetic viewer broadcasts) so `!member.synthetic` in delivery.rs is exercised.
+    let synthetic_viewer = ContainerMember {
+        container_id: board_id.to_owned(),
+        user_id: team_only_id.to_owned(),
+        role: ContainerRole::Viewer,
+        inherited_role: None,
+        synthetic: true,
+    };
+    th.app
+        .ws()
+        .broadcast_member_change(ROOT_WORKSPACE_ID, board_id, &synthetic_viewer)
+        .await;
+    let viewer_guest_ev = demoted_ws
+        .expect("containerMemberChanged", "/member/userId", team_only_id)
+        .await;
+    assert_redacted_guest_member_event(&viewer_guest_ev, "viewer");
+    let viewer_admin_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", team_only_id)
+        .await;
+    assert_eq!(
+        viewer_admin_ev["member"]["role"],
+        json!("viewer"),
+        "worker receives synthetic viewer role"
+    );
+    assert_eq!(
+        viewer_admin_ev["member"]["effectiveRole"],
+        json!("viewer"),
+        "worker receives synthetic viewer effectiveRole"
+    );
+    assert_eq!(
+        viewer_admin_ev["member"]["synthetic"],
+        json!(true),
+        "worker receives synthetic flag"
+    );
+    assert!(
+        viewer_admin_ev["member"].get("inheritedRole").is_none(),
+        "synthetic viewer event has no inheritedRole"
+    );
 }
 
 /// Regression test for the guest WS redaction race: a direct board reader demoted to

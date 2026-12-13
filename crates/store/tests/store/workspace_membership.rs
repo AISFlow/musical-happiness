@@ -220,22 +220,13 @@ async fn a_change_of_role_from_what_a_member_is_no_longer_changes_nothing() {
         ]
     );
 
-    // Unchanged-role admin check reports whether another workspace admin exists.
-    let sole_unchanged = test
-        .change_workspace_role(
-            &test.workspace_id,
-            &admin,
-            (WorkspaceRole::Admin, WorkspaceRole::Admin),
-            &admin,
-        )
-        .await
-        .expect("sole admin unchanged");
-    assert_eq!(
-        sole_unchanged,
-        MembershipChange::Done {
-            taken_over: Vec::new(),
-            another_admin: false,
-        }
+    // Read-only admin check reports whether another workspace admin exists.
+    assert!(
+        !test
+            .has_other_workspace_admin(&test.workspace_id, &admin)
+            .await
+            .expect("sole admin check"),
+        "sole admin has no other workspace admin"
     );
     let second_admin = common::user(&test, "second_admin").await;
     let promoted = test
@@ -254,21 +245,24 @@ async fn a_change_of_role_from_what_a_member_is_no_longer_changes_nothing() {
             another_admin: true,
         }
     );
-    let two_unchanged = test
-        .change_workspace_role(
-            &test.workspace_id,
-            &admin,
-            (WorkspaceRole::Admin, WorkspaceRole::Admin),
-            &admin,
-        )
-        .await
-        .expect("two admins unchanged");
-    assert_eq!(
-        two_unchanged,
-        MembershipChange::Done {
-            taken_over: Vec::new(),
-            another_admin: true,
-        }
+    assert!(
+        test.has_other_workspace_admin(&test.workspace_id, &admin)
+            .await
+            .expect("two admins check for first admin"),
+        "another workspace admin exists once a second is promoted"
+    );
+    assert!(
+        test.has_other_workspace_admin(&test.workspace_id, &second_admin)
+            .await
+            .expect("two admins check for second admin"),
+        "second admin also sees another workspace admin"
+    );
+    assert!(
+        !test
+            .has_other_workspace_admin(&fvoci_model::new_id(), &admin)
+            .await
+            .expect("unknown workspace check"),
+        "unknown workspace has no other workspace admin"
     );
 
     test.teardown().await;
