@@ -5919,5 +5919,19 @@
   "catalog_location_parse": "Read place",
   "catalog_location_parsing": "Reading…",
   "catalog_location_parsed": "Coordinates: {coords}",
-  "catalog_location_parse_failed": "Could not read that location right now. Try again."
+  "catalog_location_parse_failed": "Could not read that location right now. Try again.",
+  "wiki_citations_open": "Page citations",
+  "library_page_citations_title": "Page citations",
+  "library_page_citations_description": "Papers attached to this wiki page.",
+  "library_page_citations_empty": "No citations attached to this page yet.",
+  "library_annotations_title": "PDF annotations ({count})",
+  "library_annotations_empty": "No synced PDF annotations for this item.",
+  "library_annotations_failed": "Could not load PDF annotations.",
+  "library_annotations_more": "Load more annotations",
+  "library_annotation_page": "p. {page}",
+  "library_annotation_type_highlight": "Highlight",
+  "library_annotation_type_note": "Note",
+  "library_annotation_type_underline": "Underline",
+  "library_annotation_type_image": "Image",
+  "library_annotation_type_ink": "Ink"
 }

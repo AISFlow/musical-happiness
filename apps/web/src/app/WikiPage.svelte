@@ -57,6 +57,7 @@
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
+  import WikiCitationsButton from './WikiCitationsButton.svelte';
   import WikiWorkbench from './WikiWorkbench.svelte';
   import {
     deleteWiki,
@@ -211,11 +212,11 @@
   let settingsOpen = $state(false);
   let sharing = $state(false);
   let deleteWikiOpen = $state(false);
-  /** The versions of a page, read anew each time their dialog opens; resets when wiki or page changes. */
+  /** The versions of a page, read anew each time their dialog opens; resets on navigation. */
   type PageVersionsState = {
-    wikiId: string | undefined;
-    pageId: string | undefined;
-    reading: VersionsReading | undefined;
+    wikiId?: string;
+    pageId?: string;
+    reading?: VersionsReading;
     open: boolean;
   };
   let versions = $derived<PageVersionsState>({ wikiId, pageId, reading: undefined, open: false });
@@ -388,6 +389,7 @@
                 />
               {/key}
             {/if}
+            <WikiCitationsButton {workspace} {wiki} pageId={page.pageId} />
             <WatchToggle {workspace} blockId={page.pageId} kind="page" />
             {#if !wiki.container?.isTemplate}
               <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={page.pageId} />

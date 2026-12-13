@@ -5919,5 +5919,19 @@
   "catalog_location_parse": "위치 읽기",
   "catalog_location_parsing": "읽는 중…",
   "catalog_location_parsed": "좌표: {coords}",
-  "catalog_location_parse_failed": "지금은 위치를 읽지 못했습니다. 다시 시도해 주세요."
+  "catalog_location_parse_failed": "지금은 위치를 읽지 못했습니다. 다시 시도해 주세요.",
+  "wiki_citations_open": "페이지 인용",
+  "library_page_citations_title": "페이지 인용",
+  "library_page_citations_description": "이 위키 페이지에 연결된 논문 인용입니다.",
+  "library_page_citations_empty": "아직 이 페이지에 연결된 인용이 없습니다.",
+  "library_annotations_title": "PDF 주석 ({count})",
+  "library_annotations_empty": "이 항목에 동기화된 PDF 주석이 없습니다.",
+  "library_annotations_failed": "PDF 주석을 불러오지 못했습니다.",
+  "library_annotations_more": "주석 더 불러오기",
+  "library_annotation_page": "{page}쪽",
+  "library_annotation_type_highlight": "하이라이트",
+  "library_annotation_type_note": "메모",
+  "library_annotation_type_underline": "밑줄",
+  "library_annotation_type_image": "이미지",
+  "library_annotation_type_ink": "필기"
 }
