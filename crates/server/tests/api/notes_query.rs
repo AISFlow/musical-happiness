@@ -91,6 +91,8 @@ async fn a_question_finds_the_notes_of_a_tag_by_their_properties_in_order() {
 
 async fn assert_refused_queries(client: &crate::common::Client) {
     for (question, pointer, reason) in [
+        (json!({"limit": -1}), "/limit", Some("out_of_range")),
+        (json!({"limit": 0}), "/limit", Some("out_of_range")),
         (json!({"limit": 201}), "/limit", Some("out_of_range")),
         (
             json!({"propertyFilters": vec![json!({"key": "a", "op": "exists"}); 9]}),

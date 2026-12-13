@@ -250,7 +250,7 @@ pub(crate) fn refuse_unit_amount(refused: &mut Refusals, amount: Option<i64>) {
         let min = i64::from(UNIT_AMOUNT_MIN);
         let max = i64::from(UNIT_AMOUNT_MAX);
         if !(min..=max).contains(&value) {
-            refused.refuse("amount", RefusalReason::Invalid, AMOUNT_OUT_OF_RANGE);
+            refused.refuse("amount", RefusalReason::OutOfRange, AMOUNT_OUT_OF_RANGE);
         }
     }
 }

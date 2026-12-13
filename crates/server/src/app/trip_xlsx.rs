@@ -384,13 +384,9 @@ fn parse_workbook(
             )));
         }
         for kind in [SheetKind::Notes, SheetKind::Money] {
-            let names: Vec<String> = sheets_of(kind)
-                .map(|sheet| shown_sheet(&sheet.name))
-                .collect();
-            if names.len() > 1 {
+            if sheets_of(kind).count() > 1 {
                 return Err(AppError::unprocessable_entity(format_args!(
-                    "the workbook has more than one sheet of {kind:?}: {}",
-                    names.join(", ")
+                    "the workbook has more than one sheet of {kind:?}"
                 )));
             }
         }

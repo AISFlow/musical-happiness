@@ -461,5 +461,42 @@ async fn a_course_schedule_sends_typed_reason_codes_without_entry_prose() {
         response.check_bad_request();
         assert_eq!(response.value()["errors"], expected, "{sent}");
     }
+    let bad_unit = th
+        .client
+        .post(
+            &format!("{TEST_WS}/courses/{course}/units"),
+            &json!({"title": "U", "amount": 0}),
+        )
+        .await;
+    bad_unit.check_bad_request();
+    assert_eq!(
+        bad_unit.value()["errors"],
+        json!([{"pointer": "/amount", "reason": "out_of_range"}])
+    );
+
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let long_key = "p".repeat(300);
+    let bad_prop = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "Card", "properties": {&long_key: 7}}),
+        )
+        .await;
+    bad_prop.check_bad_request();
+    assert_eq!(
+        bad_prop.value()["errors"],
+        json!([{"pointer": format!("/properties/{long_key}"), "reason": "invalid"}])
+    );
+    assert!(
+        !bad_prop.value()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&long_key),
+        "property key must not be echoed into detail: {}",
+        bad_prop.value()
+    );
     th.teardown().await;
 }

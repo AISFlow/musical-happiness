@@ -66,8 +66,8 @@ pub struct Refusal {
     pub pointer: String,
     /// Why it was refused.
     pub reason: RefusalReason,
-    /// What is wrong with it, in English, for logs and tests; never sent in `errors` and
-    /// never echoing request text.
+    /// What is wrong with it, in English, for logs, tests, and a single-refusal problem's
+    /// top-level `detail`; never sent in `errors` entries and never echoing request text.
     pub detail: String,
 }
 

@@ -51,6 +51,7 @@ it('explains invalid addresses without showing server details', async () => {
   const send = vi.fn(() =>
     Promise.reject(
       new BackendError(400, {
+        detail: 'private detail',
         errors: [{ pointer: '/recipients', reason: 'invalid' }],
       }),
     ),
@@ -73,6 +74,7 @@ it('explains invalid addresses without showing server details', async () => {
 it.each([
   [
     new BackendError(400, {
+      detail: 'private detail',
       reason: 'too_many_recipients',
       errors: [{ pointer: '/recipients', reason: 'too_many_recipients' }],
     }),
@@ -80,6 +82,7 @@ it.each([
   ],
   [
     new BackendError(400, {
+      detail: 'private detail',
       reason: 'too_many_recipients',
       limit: 20,
       errors: [{ pointer: '/recipients', reason: 'too_many_recipients' }],
@@ -87,7 +90,11 @@ it.each([
     'Send to at most 20 addresses at a time',
   ],
   [
-    new BackendError(429, { reason: 'invitation_mail_limit', retryAfter: 3540 }),
+    new BackendError(429, {
+      detail: 'private detail',
+      reason: 'invitation_mail_limit',
+      retryAfter: 3540,
+    }),
     'try again in 59 min',
   ],
 ])('says why a whole request was refused: %s', async (refusal, said) => {

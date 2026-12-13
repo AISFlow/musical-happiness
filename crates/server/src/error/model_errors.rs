@@ -236,8 +236,8 @@ impl From<SubscriptionError> for AppError {
 }
 
 impl From<Refusals> for AppError {
-    /// A bad request that lists every member the check refused, each with its own
-    /// words and cause.
+    /// A bad request that lists every member the check refused, each with its place and
+    /// cause.
     fn from(refusals: Refusals) -> Self {
         let mut error = if refusals.len() > MAX_ENTRIES {
             Self::bad_request(format_args!(

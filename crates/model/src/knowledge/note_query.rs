@@ -57,12 +57,12 @@ pub struct NoteQuery {
     pub sort_dir: NoteSortDir,
     /// How many pages at most, from 1 to 200; 50 where it is left out.
     #[serde(default = "default_limit")]
-    #[schema(minimum = 1, maximum = 200)]
-    pub limit: u32,
+    #[schema(value_type = u32, minimum = 1, maximum = 200)]
+    pub limit: i64,
 }
 
-fn default_limit() -> u32 {
-    NOTE_QUERY_LIMIT_DEFAULT
+fn default_limit() -> i64 {
+    i64::from(NOTE_QUERY_LIMIT_DEFAULT)
 }
 
 impl Default for NoteQuery {
@@ -73,7 +73,7 @@ impl Default for NoteQuery {
             property_filters: Vec::new(),
             sort_by: NoteSort::default(),
             sort_dir: NoteSortDir::default(),
-            limit: NOTE_QUERY_LIMIT_DEFAULT,
+            limit: default_limit(),
         }
     }
 }
@@ -257,7 +257,7 @@ impl NoteQuery {
             let message = "a property name of at most 60 characters";
             return Err(refuse("/sortBy", reason, message));
         }
-        if !(1..=NOTE_QUERY_LIMIT_MAX).contains(&self.limit) {
+        if !(1..=i64::from(NOTE_QUERY_LIMIT_MAX)).contains(&self.limit) {
             return Err(refuse("/limit", OutOfRange, "from 1 to 200"));
         }
         Ok(self)

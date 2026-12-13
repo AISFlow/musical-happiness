@@ -249,18 +249,23 @@ impl InstantiateCardTemplateRequest {
 ///
 /// # Errors
 ///
-/// Returns [`Refusals`] pointing at `/defaultProperties` if any value mismatches its property kind.
+/// Returns [`Refusals`] pointing at `/defaultProperties/<id>` if any value mismatches its
+/// property kind.
 pub fn check_template_properties_against_board(
     values: &JsonMap,
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), Refusals> {
     if let Err(error) = validate_card_property_kinds(values, definitions) {
         let mut refused = Refusals::new();
-        refused.refuse(
-            "defaultProperties",
-            RefusalReason::Invalid,
-            error.to_string(),
-        );
+        let detail = error.to_string();
+        match &error {
+            crate::CardPropertyError::NotADateValue { id }
+            | crate::CardPropertyError::DateValueOfOtherProperty { id }
+            | crate::CardPropertyError::RelationValueOfOtherProperty { id } => {
+                refused.refuse_within("defaultProperties", id, RefusalReason::Invalid, detail);
+            }
+            _ => refused.refuse("defaultProperties", RefusalReason::Invalid, detail),
+        }
         return Err(refused);
     }
     Ok(())

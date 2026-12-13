@@ -98,20 +98,31 @@ async fn a_token_is_told_once_and_listed_by_its_prefix_alone() {
 #[tokio::test]
 async fn a_token_is_given_only_what_its_maker_works_in() {
     let ts = Setup::native().start().await.init_basic().await;
-    for (body, field) in [
-        (json!({"name": "agent", "scope": "read"}), "/workspaceIds"),
+    for (body, field, expected_reason) in [
+        (
+            json!({"name": "agent", "scope": "read"}),
+            "/workspaceIds",
+            "required",
+        ),
         (
             json!({"name": " ", "scope": "read", "workspaceIds": [TEST_WORKSPACE_ID]}),
             "/name",
+            "required",
         ),
         (
             json!({"name": "a", "scope": "read", "workspaceIds": [TEST_WORKSPACE_ID], "expiresInDays": 366}),
             "/expiresInDays",
+            "out_of_range",
         ),
     ] {
         let refused = ts.client.post("/users/me/api-tokens", &body).await;
         refused.check_status(StatusCode::BAD_REQUEST);
-        assert_eq!(refused.refused_at(), field, "{}", refused.text());
+        assert_eq!(
+            refused.value()["errors"],
+            json!([{"pointer": field, "reason": expected_reason}]),
+            "{}",
+            refused.text()
+        );
     }
     ts.client
         .post(

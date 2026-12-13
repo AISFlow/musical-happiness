@@ -7,6 +7,9 @@ use fvoci_model::{
     Refusals, TripList, TripNoteSeed, TripSectionKind, TripSettings, TripSettingsUpdate, ellipsized,
 };
 
+use super::ooxml::{ParsedSheet, XlsxCell};
+use super::writer;
+
 /// How many characters of a workbook sheet's name an import warning shows.
 const SHEET_NAME_CHARS: usize = 64;
 
@@ -14,9 +17,6 @@ const SHEET_NAME_CHARS: usize = 64;
 pub(super) fn shown_sheet(name: &str) -> String {
     ellipsized(name, SHEET_NAME_CHARS)
 }
-
-use super::ooxml::{ParsedSheet, XlsxCell};
-use super::writer;
 
 /// The most warnings an import answers with; past them it says how many more there were.
 pub(super) const MAX_WARNINGS: usize = 50;
