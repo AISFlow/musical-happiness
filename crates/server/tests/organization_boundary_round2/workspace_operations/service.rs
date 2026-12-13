@@ -349,7 +349,7 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
     let org = case.org.clone();
     let reason = json!({"reason": "parity compliance check"});
 
-    let cases: [OperatorCase<'_>; 14] = [
+    let cases: [OperatorCase<'_>; 16] = [
         ("operatorOverview", vec![], json!({})),
         (
             "operatorUpdatePolicies",
@@ -391,6 +391,12 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
             vec![("orgId", org.as_str())],
             json!({"tier": "free", "alphaEarlyAdopter": false, "reason": "parity plan"}),
         ),
+        (
+            "operatorQuotePlan",
+            vec![],
+            json!({"tier": "team", "billingMode": "per_seat", "seats": 3}),
+        ),
+        ("operatorListPendingOrgDeletions", vec![], json!({})),
         ("operatorProductStats", vec![], json!({})),
         (
             "operatorReleaseOrgSso",
@@ -674,6 +680,12 @@ async fn organization(case: &mut Case) {
     case.present("getOrgAudit", &[], &workspace).await;
     case.present("exportOrgAudit", &[], &workspace).await;
     case.present("getOrgUsage", &[], "\"tier\":\"free\"").await;
+    case.run(
+        "quoteOrgPlan",
+        &[],
+        json!({"tier": "team", "billingMode": "per_seat", "seats": 3}),
+    )
+    .await;
 }
 
 async fn invitation(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
@@ -737,7 +749,7 @@ async fn invitation(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
         .get(&format!("/org/{}/members", case.org))
         .await
         .value();
-    let invited_id = members
+    let invited_id = members["members"]
         .as_array()
         .expect("org members")
         .iter()

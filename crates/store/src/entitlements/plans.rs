@@ -8,8 +8,8 @@ use fvoci_model::{
 use serde_json::{Value, json};
 
 use super::rows::{
-    PLAN_FROM, PLAN_SELECT_PARTS, TIERS_SELECT_PARTS, TierRow, plan_from_row, tier_row_from_row,
-    write_grant,
+    PLAN_COLUMN_COUNT, PLAN_FROM, PLAN_SELECT_PARTS, TIERS_SELECT_PARTS, TierRow, plan_from_row,
+    tier_row_from_row, write_grant,
 };
 use crate::Store;
 use crate::db::{Bound, Id, LockRank, RowLock, Scope, Time};
@@ -68,6 +68,18 @@ impl OrgPlan {
             &self.overrides,
         )
     }
+}
+
+/// An organization's stored plan together with its EDU verification facts, read in a single
+/// SQL statement so tier, `edu_verified_at`, and `has_pending_edu_request` share one snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrgPlanEduSnapshot {
+    /// The organization's stored plan.
+    pub plan: OrgPlan,
+    /// When the organization completed EDU self-service verification, if ever.
+    pub edu_verified_at: Option<i64>,
+    /// Whether the organization has an actionable pending EDU verification request at `now`.
+    pub has_pending_edu_request: bool,
 }
 
 /// What an operator sets of an organization's plan, and the record of it.
@@ -131,6 +143,37 @@ impl Store {
         self.with_conn(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             read_plan(scope, &org_id, PlanRead::Read).await
+        })
+        .await
+    }
+
+    /// The plan of the handle's organization together with `edu_verified_at` and whether
+    /// an actionable EDU verification request is pending at `now`, read in one SQL snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names none,
+    /// [`StoreError::NotFound`] if the organization has no plan, and
+    /// [`StoreError::Database`] if the query fails.
+    pub async fn org_plan_with_edu(&self, now: i64) -> Result<OrgPlanEduSnapshot, StoreError> {
+        self.with_conn(async |scope| {
+            let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            let mut sql = scope.sql(PLAN_SELECT_PARTS);
+            sql.push(
+                ", (SELECT ev.verified_at FROM edu_verifications AS ev WHERE ev.org_id = e.org_id), \
+                 EXISTS (SELECT 1 FROM edu_verification_requests AS r WHERE r.org_id = e.org_id",
+            );
+            crate::edu::push_pending_edu_conditions(&mut sql, now);
+            sql.push(")").push(PLAN_FROM).bind(Id(&org_id));
+            let row = scope
+                .fetch_optional(sql)
+                .await?
+                .ok_or_else(|| StoreError::not_found("organization plan"))?;
+            Ok(OrgPlanEduSnapshot {
+                plan: plan_from_row(&row)?,
+                edu_verified_at: row.opt_time(PLAN_COLUMN_COUNT)?,
+                has_pending_edu_request: row.bool(PLAN_COLUMN_COUNT + 1)?,
+            })
         })
         .await
     }

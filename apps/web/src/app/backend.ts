@@ -142,8 +142,13 @@ async function startServer(): Promise<StartedBackend> {
     people: backend.people,
     organizations: new ServerOrganizations(http),
     loadOperatorAdmin: async () => {
-      const { ServerOperatorAdmin } = await import('$lib/api/operator.ts');
-      return new ServerOperatorAdmin(http);
+      const [{ ServerOperatorAdmin }, { quoteOperatorPlan }] = await Promise.all([
+        import('$lib/api/operator.ts'),
+        import('$lib/api/operator-plan-quote.ts'),
+      ]);
+      const api: OperatorAdminApi = new ServerOperatorAdmin(http);
+      api.quotePlan = (request) => quoteOperatorPlan(http, request);
+      return api;
     },
     onPoliciesUpdated: () => {
       backend.invalidateConfig();

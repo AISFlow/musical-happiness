@@ -8,7 +8,7 @@
 
 use fvoci_model::org_deletion::{
     ORG_DELETION_GRACE_DAYS, OrgDeletion, OrgPasskeyPolicy, OrgPasskeyPolicyChange,
-    ScheduleOrgDeletionRequest,
+    PendingOrgDeletionCursor, PendingOrgDeletionPage, ScheduleOrgDeletionRequest,
 };
 use fvoci_model::passkey::{PASSKEY_PASSWORD_COOLDOWN_MILLIS, PasskeyMadeBy};
 use fvoci_model::{Capability, Session};
@@ -377,6 +377,20 @@ impl App {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Cursor-paged list of shared organizations waiting to be deleted, soonest to be
+    /// purged first, for an operator of the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the list cannot be read.
+    pub async fn operator_list_pending_org_deletions(
+        &self,
+        cursor: Option<&PendingOrgDeletionCursor>,
+        limit: u32,
+    ) -> Result<PendingOrgDeletionPage, AppError> {
+        Ok(self.store().pending_org_deletions(cursor, limit).await?)
     }
 
     /// Removes for good the organization `org_id`, asked to be deleted, at once, for an

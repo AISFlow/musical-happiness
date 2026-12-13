@@ -6,8 +6,9 @@
 //! is recorded too. No payment is asked or told: an operator sets a plan by hand.
 
 use fvoci_model::OperatorAuditOutcome::Succeeded;
+use fvoci_model::entitlements::{PlanQuote, PlanQuoteRequest};
 use fvoci_model::{
-    EntitlementGrantRequest, EntitlementMode, InvalidBillingSelection, InvalidGrant,
+    Ceilings, EntitlementGrantRequest, EntitlementMode, InvalidBillingSelection, InvalidGrant,
     OperatorOrgEntitlements,
 };
 use fvoci_store::{OrgPlan, PlanGrant, PlanGrantOutcome};
@@ -22,6 +23,29 @@ use crate::error::AppError;
 const GRANT: &str = "grant_entitlements";
 
 impl App {
+    /// Quotes a plan's normalized billing mode (including the Auto-Snap Pricing Invariant)
+    /// and resolved capability pools within this server's file and storage ceilings.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 naming `billingMode` or `seats` for an invalid billing selection, and
+    /// the store's error if the tier catalog cannot be read.
+    pub async fn quote_plan(&self, request: PlanQuoteRequest) -> Result<PlanQuote, AppError> {
+        let row = self
+            .store()
+            .entitlement_tiers()
+            .await?
+            .into_iter()
+            .find(|row| row.tier == request.tier)
+            .ok_or_else(|| AppError::internal("quoted tier missing from entitlement_tiers"))?;
+        let ceilings = Ceilings {
+            max_file_bytes: self.settings().largest_file().get(),
+            max_storage_bytes: self.config().max_org_storage_bytes,
+        };
+        PlanQuote::resolve(request, row.values, row.per_seat, ceilings)
+            .map_err(refused_quote_billing)
+    }
+
     /// The plan of the shared organization `org_id` as its operator sees it.
     ///
     /// # Errors
@@ -156,6 +180,28 @@ fn refused_grant(invalid: InvalidGrant) -> AppError {
         InvalidGrant::Override(_) => "overrides",
     };
     AppError::bad_request(invalid.to_string()).with_field(member)
+}
+
+/// The 400 of a plan quote billing selection that is refused, naming the member at fault.
+fn refused_quote_billing(invalid: InvalidBillingSelection) -> AppError {
+    let (member, detail) = match invalid {
+        InvalidBillingSelection::UnsupportedTier(tier) => (
+            "billingMode",
+            format!("per-seat billing is not available on the {tier} tier"),
+        ),
+        InvalidBillingSelection::SeatsRequired => (
+            "seats",
+            "seats is required when billingMode is per_seat".to_owned(),
+        ),
+        InvalidBillingSelection::SeatsWithoutPerSeat => (
+            "seats",
+            "seats requires billingMode to be per_seat".to_owned(),
+        ),
+        InvalidBillingSelection::SeatsOutOfRange => {
+            ("seats", "seats must be a positive integer".to_owned())
+        }
+    };
+    AppError::bad_request(detail).with_field(member)
 }
 
 fn not_found() -> AppError {

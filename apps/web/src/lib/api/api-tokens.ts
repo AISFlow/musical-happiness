@@ -34,6 +34,8 @@ function memberTokenOf(token: Schemas['MemberApiToken']): MemberApiToken {
   return {
     id: token.id,
     userId: token.userId,
+    ownerUsername: token.ownerUsername,
+    ownerDisplayName: token.ownerDisplayName,
     name: token.name,
     tokenPrefix: token.tokenPrefix,
     scope: token.scope,

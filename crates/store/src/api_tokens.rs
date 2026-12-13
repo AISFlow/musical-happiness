@@ -14,9 +14,9 @@
 //! leaves, is made a guest of, or that goes to the trash ([`forget_workspace_of_user`],
 //! [`forget_workspace`]). The digest of the token is stored, never the token.
 
-use fvoci_model::{
-    API_TOKEN_MAX_LIVE, ApiToken, ApiTokenScope, ApiTokenWorkspace, AuditAction, MemberApiToken,
-};
+mod org;
+
+use fvoci_model::{API_TOKEN_MAX_LIVE, ApiToken, ApiTokenScope, ApiTokenWorkspace, AuditAction};
 use sqlx::types::Uuid;
 
 use crate::Store;
@@ -419,45 +419,6 @@ impl Store {
                 .push_bind(" AND user_id = ", Id(user_id))
                 .push(" AND revoked_at IS NULL");
             Ok(scope.execute(sql).await? > 0)
-        })
-        .await
-    }
-
-    /// The tokens that reach a workspace of the handle's organization and open anything
-    /// at `now`, the newest first, each with those of its workspaces that are of this
-    /// organization: what its administrators see of their members' tokens, which is
-    /// none of what the token opens elsewhere or where it was used from.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NoOrganization`] for a handle of none, and
-    /// [`StoreError::Database`] if a query fails.
-    pub async fn api_tokens_of_organization(
-        &self,
-        now: i64,
-    ) -> Result<Vec<MemberApiToken>, StoreError> {
-        self.with_conn(async |scope| {
-            let org = scope.org()?;
-            let mut sql = scope.sql(["SELECT ", LISTED_COLUMNS, " FROM api_tokens AS t WHERE "]);
-            sql.push("EXISTS (SELECT 1 FROM api_token_workspaces AS tw WHERE tw.token_id = t.id")
-                .push_bind(" AND tw.org_id = ", org.clone())
-                .push(") AND t.revoked_at IS NULL")
-                .push_bind(" AND t.expires_at > ", Time(now))
-                .push(" ORDER BY t.created_at DESC, t.id");
-            let rows = scope.fetch_all(sql).await?;
-            let mut tokens: Vec<ApiToken> = rows
-                .iter()
-                .map(ApiToken::from_row)
-                .collect::<Result<_, _>>()?;
-            let mut sql = scope.sql(
-                "SELECT tw.token_id, tw.workspace_id, tw.org_id, w.name \
-                 FROM api_token_workspaces AS tw JOIN workspaces AS w ON w.id = tw.workspace_id",
-            );
-            sql.push(&scope.same_organization(&[("tw", "w")]))
-                .push_bind(" WHERE tw.org_id = ", org)
-                .push(" AND w.deleted_at IS NULL ORDER BY w.name, w.id");
-            attach_workspaces(&mut tokens, &scope.fetch_all(sql).await?)?;
-            Ok(tokens.into_iter().map(MemberApiToken::from).collect())
         })
         .await
     }

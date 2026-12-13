@@ -42,7 +42,7 @@ describe('the records after the audit log is saved', () => {
       organization: () =>
         Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
       workspaces: () => Promise.resolve([]),
-      members: () => Promise.resolve([]),
+      members: () => Promise.resolve({ members: [], nextCursor: null }),
       records,
       oidcProvider: () => Promise.resolve(undefined),
       usage: () => new Promise(() => undefined),

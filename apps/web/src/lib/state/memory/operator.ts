@@ -40,6 +40,8 @@ import type {
   OperatorProductStats,
   OperatorSecretModules,
   OperatorSecretModulesRequest,
+  PlanQuote,
+  PlanQuoteRequest,
 } from '../plan-types.ts';
 import {
   opencodeApprovalOf,
@@ -69,7 +71,14 @@ import {
 } from './operator-shared.ts';
 import { secretModulesOf, switchSecretModules } from './secret-modules.ts';
 import { buildPersonalDataPackage } from './privacy.ts';
-import { grantPlan, grantRequestOf, operatorPlan, productStatsOf, sharedOrgOf } from './plans.ts';
+import {
+  grantPlan,
+  grantRequestOf,
+  operatorPlan,
+  productStatsOf,
+  quoteMemoryPlan,
+  sharedOrgOf,
+} from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import { eraseUser as eraseMemoryUser } from './users.ts';
@@ -94,6 +103,17 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     return requireOperatorStepUp(this.#world, this.#userId);
   }
 
+  #stepUpReason(reason: string): string {
+    this.#requireStepUp();
+    return checkTextField('reason', reason, REASON_MAX_CHARS, true);
+  }
+
+  #liveUser(userId: string): User {
+    const target = this.#world.users.get(userId);
+    if (!target || isGone(target)) fail(404, 'no such user');
+    return target;
+  }
+
   #recordAudit(
     action: string,
     reason: string,
@@ -108,8 +128,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async updatePolicies(request: OperatorPoliciesRequest): Promise<OperatorPolicies> {
-    this.#requireStepUp();
-    const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
+    const reason = this.#stepUpReason(request.reason);
     const terms = checkTextField('termsVersion', request.termsVersion, POLICY_MAX_CHARS, false);
     const privacy = checkTextField(
       'privacyVersion',
@@ -126,8 +145,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async searchUsers(query: string, reason: string): Promise<OperatorUserSearchResponse> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     const needle = checkTextField('query', query, QUERY_MAX_CHARS, true).toLowerCase();
     const matches = [...this.#world.users.values()]
       .filter(
@@ -145,8 +163,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async personalDataPackage(userId: string, reason: string): Promise<PersonalDataPackage> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     const pkg = buildPersonalDataPackage(this.#world, userId);
     this.#recordAudit('export_personal_data_package', validReason, { subjectUserId: userId });
     return Promise.resolve(copy(pkg));
@@ -164,8 +181,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   #checkErasable(userId: string): User {
-    const target = this.#world.users.get(userId);
-    if (!target || isGone(target)) fail(404, 'no such user');
+    const target = this.#liveUser(userId);
     if (target.isAdmin === true && this.#otherActiveAdminCount(userId) === 0) {
       throw new BackendError(409, {
         reason: 'last_admin',
@@ -180,10 +196,8 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     suspended: boolean,
     reason: string,
   ): Promise<OperatorSuspensionResult> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
-    const target = this.#world.users.get(userId);
-    if (!target || isGone(target)) fail(404, 'no such user');
+    const validReason = this.#stepUpReason(reason);
+    const target = this.#liveUser(userId);
     if (suspended && target.isAdmin === true && this.#otherActiveAdminCount(userId) === 0) {
       throw new BackendError(409, {
         reason: 'last_admin',
@@ -213,18 +227,15 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async verifyEmail(userId: string, reason: string): Promise<void> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
-    const target = this.#world.users.get(userId);
-    if (!target || isGone(target)) fail(404, 'no such user');
+    const validReason = this.#stepUpReason(reason);
+    this.#liveUser(userId);
     this.#world.userEmailVerifiedAt.set(userId, this.#world.now());
     this.#recordAudit('verify_user_email', validReason, { subjectUserId: userId });
     return Promise.resolve();
   }
 
   async eraseUser(userId: string, reason: string): Promise<void> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     this.#checkErasable(userId);
     const subjectRef = await digestRef(userId);
     const target = this.#checkErasable(userId);
@@ -263,8 +274,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async releaseOrgSso(orgId: string, reason: string): Promise<void> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     const org = sharedOrgOf(this.#world, orgId);
     this.#world.orgSsoRequired.set(org.id, false);
     this.#recordAudit('release_org_sso', validReason, { targetOrgId: org.id });
@@ -281,8 +291,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     orgId: string,
     request: EntitlementGrantRequest,
   ): Promise<OperatorOrgEntitlements> {
-    this.#requireStepUp();
-    const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
+    const reason = this.#stepUpReason(request.reason);
     // The body is read before the organization is looked for, as the server reads it.
     const read = grantRequestOf({ ...request, reason });
     const org = sharedOrgOf(this.#world, orgId);
@@ -290,6 +299,11 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     const detail = { tier: set.tier, alphaEarlyAdopter: set.alphaEarlyAdopter };
     this.#recordAudit('grant_entitlements', reason, { targetOrgId: org.id, detail });
     return Promise.resolve(set);
+  }
+
+  async quotePlan(request: PlanQuoteRequest): Promise<PlanQuote> {
+    this.#requireStepUp();
+    return Promise.resolve(quoteMemoryPlan(request));
   }
 
   async orgOpencodeApproval(orgId: string): Promise<OperatorOpencodeApproval> {
@@ -339,8 +353,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     orgId: string,
     request: OperatorSecretModulesRequest,
   ): Promise<OperatorSecretModules> {
-    this.#requireStepUp();
-    const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
+    const reason = this.#stepUpReason(request.reason);
     const org = sharedOrgOf(this.#world, orgId);
     const detail = switchSecretModules(this.#world, org.id, request.secretAccountingEnabled);
     this.#recordAudit('set_secret_modules', reason, { targetOrgId: org.id, detail });
@@ -413,8 +426,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async lookupMailSuppression(address: string, reason: string): Promise<MailSuppressionLookup> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     const found = await lookUpSuppression(this.#world, address);
     const suppressionId = found.suppression?.id ?? null;
     this.#recordAudit('lookup_mail_suppression', validReason, {
@@ -424,8 +436,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async suppressMailAddress(address: string, reason: string): Promise<MailSuppression> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     const { suppression, added } = await suppressByHand(this.#world, address);
     this.#recordAudit('suppress_mail_address', validReason, {
       detail: { addressRef: suppression.addressRef, suppressionId: suppression.id, added },
@@ -434,8 +445,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async liftMailSuppression(suppressionId: string, reason: string): Promise<MailSuppression> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     const lifted = liftSuppression(this.#world, suppressionId);
     const detail = {
       addressRef: lifted.addressRef,
@@ -447,8 +457,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async updateSignupValve(valve: SignupValve, reason: string): Promise<SignupValveState> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     this.#world.signupValve = { valve, updatedAt: this.#world.now() };
     this.#recordAudit('update_signup_valve', validReason, { detail: { valve } });
     return Promise.resolve({ ...this.#world.signupValve });
@@ -461,8 +470,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     if (!(await eraseMemoryWaitlistEntry(this.#world, this.#userId, entryId)))
       fail(404, 'no such waitlist entry');
     this.#recordAudit('erase_waitlist_entry', validReason, { detail: { entryId } });
@@ -474,16 +482,14 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   }
 
   async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     if (!deleteMemoryFeedback(this.#world, feedbackId)) fail(404, 'no such feedback');
     this.#recordAudit('delete_feedback', validReason, { detail: { feedbackId } });
     return Promise.resolve();
   }
 
   async purgeOrganization(orgId: string, reason: string): Promise<void> {
-    this.#requireStepUp();
-    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    const validReason = this.#stepUpReason(reason);
     await purgeMemoryOrganization(this.#world, this.#userId, orgId, validReason);
   }
 

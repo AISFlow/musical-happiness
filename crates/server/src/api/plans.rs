@@ -6,6 +6,7 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
+use fvoci_model::entitlements::{PlanQuote, PlanQuoteRequest};
 use fvoci_model::product_stats::{OperatorProductStats, PRODUCT_STATS_DEFAULT_DAYS};
 use fvoci_model::{EntitlementGrantRequest, OperatorOrgEntitlements, OrgUsage};
 use serde::Deserialize;
@@ -23,6 +24,8 @@ use crate::app::App;
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_org_usage))
+        .routes(routes!(handle_quote_org_plan))
+        .routes(routes!(handle_operator_quote_plan))
         .routes(routes!(
             handle_get_operator_org_entitlements,
             handle_put_operator_org_entitlements
@@ -51,6 +54,43 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 )]
 async fn handle_get_org_usage(org: OrgAdmin) -> ApiResult {
     Ok(json_response(&org.app.org_usage().await?))
+}
+
+/// Quote a plan for an organization
+///
+/// Resolves a requested tier, billing mode (`flat` or `per_seat`), and optional seat
+/// count on the server using the Auto-Snap Pricing Invariant and this server's file and
+/// storage ceilings. For the organization's administrators.
+#[utoipa::path(
+    post,
+    path = "/org/{orgId}/plan-quote",
+    operation_id = "quoteOrgPlan",
+    tag = tag::ORGANIZATION,
+    params(OrgId),
+    request_body = PlanQuoteRequest,
+    responses((status = 200, description = "The normalized billing mode and resolved plan capabilities.", body = PlanQuote)),
+)]
+async fn handle_quote_org_plan(org: OrgAdmin, body: Bytes) -> ApiResult {
+    let request: PlanQuoteRequest = decode_object(&body)?;
+    Ok(json_response(&org.app.quote_plan(request).await?))
+}
+
+/// Quote a plan for the operator console
+///
+/// Resolves a requested tier, billing mode (`flat` or `per_seat`), and optional seat
+/// count on the server using the Auto-Snap Pricing Invariant and this server's file and
+/// storage ceilings. Behind the operator's step-up.
+#[utoipa::path(
+    post,
+    path = "/operator/plan-quote",
+    operation_id = "operatorQuotePlan",
+    tag = tag::OPERATOR,
+    request_body = PlanQuoteRequest,
+    responses((status = 200, description = "The normalized billing mode and resolved plan capabilities.", body = PlanQuote)),
+)]
+async fn handle_operator_quote_plan(State(app): State<App>, _: Operator, body: Bytes) -> ApiResult {
+    let request: PlanQuoteRequest = decode_object(&body)?;
+    Ok(json_response(&app.quote_plan(request).await?))
 }
 
 /// An organization's plan

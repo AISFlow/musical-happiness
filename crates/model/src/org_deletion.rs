@@ -2,6 +2,9 @@
 //! and what keeps an organization from being asked; and the policy that its
 //! administrators show a passkey for what changes its security.
 
+use std::fmt;
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 
 /// How many days an organization waits, out of use, before it is removed for good: the
@@ -81,4 +84,104 @@ pub struct OrgPasskeyPolicy {
 pub struct OrgPasskeyPolicyChange {
     /// Whether to require it.
     pub required: bool,
+}
+
+/// A shared organization waiting out its scheduled deletion grace window, as listed for
+/// the server's operator (`GET /api/v1/operator/organizations/pending-deletions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingOrgDeletion {
+    /// The organization's identifier.
+    pub org_id: String,
+    /// Its name.
+    pub name: String,
+    /// When its administrator asked to delete it, in milliseconds since the Unix epoch.
+    pub requested_at: i64,
+    /// When its grace period ends and housekeeping may remove it for good, in
+    /// milliseconds since the Unix epoch.
+    pub purge_due_at: i64,
+    /// Who asked; absent if their account has since been erased.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<String>,
+}
+
+/// One page of shared organizations waiting to be deleted, ordered soonest to be purged
+/// first (`purgeDueAt` ascending, then `orgId` ascending).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingOrgDeletionPage {
+    /// Pending organization deletions in ascending `(purgeDueAt, orgId)` order.
+    pub entries: Vec<PendingOrgDeletion>,
+    /// Cursor to pass as `cursor` for the next page; `null` after the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// Exact keyset cursor for [`PendingOrgDeletionPage`]: scheduled `purge_after` timestamp
+/// in microseconds since the Unix epoch paired with `org_id` (`<micros>_<orgId>`),
+/// preserving sub-millisecond ordering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingOrgDeletionCursor {
+    /// Scheduled `purge_after` timestamp in microseconds since the Unix epoch.
+    pub purge_after_micros: i64,
+    /// Organization UUID.
+    pub org_id: String,
+}
+
+impl PendingOrgDeletionCursor {
+    /// Creates a cursor positioned at `(purge_after_micros, org_id)`.
+    #[must_use]
+    pub const fn new(purge_after_micros: i64, org_id: String) -> Self {
+        Self {
+            purge_after_micros,
+            org_id,
+        }
+    }
+}
+
+impl fmt::Display for PendingOrgDeletionCursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}_{}", self.purge_after_micros, self.org_id)
+    }
+}
+
+/// A cursor value that no page of `operatorListPendingOrgDeletions` produced.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is no cursor of pending organization deletions")]
+pub struct ParsePendingOrgDeletionCursorError(String);
+
+impl FromStr for PendingOrgDeletionCursor {
+    type Err = ParsePendingOrgDeletionCursorError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (purge_after_micros, org_id) = crate::org_members::parse_micros_id_cursor(text)
+            .ok_or_else(|| ParsePendingOrgDeletionCursorError(text.to_owned()))?;
+        Ok(Self {
+            purge_after_micros,
+            org_id,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_org_deletion_cursor_round_trips_and_rejects_malformed() {
+        let id = crate::new_id();
+        let cursor = PendingOrgDeletionCursor::new(1_765_584_000_654_321, id.clone());
+        let encoded = cursor.to_string();
+        assert_eq!(encoded.parse::<PendingOrgDeletionCursor>(), Ok(cursor));
+        for bad in [
+            String::new(),
+            "123".to_owned(),
+            "abc_00000000-0000-7000-8000-000000000001".to_owned(),
+            "123_bad".to_owned(),
+            format!("{}_{id}", i64::MAX),
+            format!("{}_{id}", i64::MIN),
+            format!("{}_{id}", crate::org_members::EARLIEST_CURSOR_MICROS - 1),
+        ] {
+            assert!(bad.parse::<PendingOrgDeletionCursor>().is_err(), "{bad:?}");
+        }
+    }
 }

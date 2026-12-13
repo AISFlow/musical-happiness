@@ -645,7 +645,7 @@ describe('strict security, isolation and cache invalidation', () => {
     const orgApi = {
       organization: () => Promise.resolve({ id: 'org-b', name: 'B', publicLinks: false }),
       workspaces: () => Promise.resolve([]),
-      members: () => Promise.resolve([]),
+      members: () => Promise.resolve({ members: [], nextCursor: null }),
       records: () => Promise.resolve([]),
       leaveWorkspace: () => Promise.resolve({} as never),
       setRole: () => Promise.resolve({} as never),
@@ -711,7 +711,7 @@ describe('strict security, isolation and cache invalidation', () => {
     const orgApi = {
       organization: () => Promise.resolve({ id: 'org-a', name: 'A', publicLinks: false }),
       workspaces: () => Promise.resolve([]),
-      members: () => Promise.resolve([]),
+      members: () => Promise.resolve({ members: [], nextCursor: null }),
       records: () => Promise.resolve([]),
       setRole: () => Promise.resolve({} as never),
     } as unknown as Organizations;

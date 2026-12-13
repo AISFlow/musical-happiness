@@ -8,7 +8,7 @@ use sqlx::postgres::{PgRow, Postgres};
 use sqlx::types::{Json, Uuid};
 use sqlx::{Column as _, Row as _};
 
-use super::time::{PgDate, PgExactTime, PgTime};
+use super::time::{PgDate, PgExactTime, PgTime, PgTimeMicros};
 use crate::error::StoreError;
 
 /// A result row, read by column position.
@@ -144,6 +144,17 @@ impl Row {
         Ok(value.map(|PgExactTime(raw)| raw))
     }
 
+    /// Reads a `timestamptz` column in exact microseconds since the Unix epoch (for
+    /// lossless keyset pagination cursors).
+    pub(crate) fn time_micros(&self, index: usize) -> Result<i64, StoreError> {
+        let value: Option<PgTimeMicros> = self.0.try_get(index)?;
+        value
+            .map(|PgTimeMicros(micros)| micros)
+            .ok_or_else(|| StoreError::Corrupt {
+                column: "(a time)",
+                reason: format!("column {index} is NULL"),
+            })
+    }
     /// Reads a 64-bit integer column. Narrower integer columns must be cast to `BIGINT`
     /// in the query.
     pub(crate) fn int(&self, index: usize) -> Result<i64, StoreError> {

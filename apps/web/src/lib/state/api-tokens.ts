@@ -43,7 +43,12 @@ export interface ApiToken {
 export type MemberApiToken = Omit<
   ApiToken,
   'allowPersonalSpace' | 'notifySelf' | 'lastUsedAddress'
->;
+> & {
+  /** The owner's username, or `null` if their account has been erased. */
+  ownerUsername: string | null;
+  /** The owner's display name (empty string if unset), or `null` if erased. */
+  ownerDisplayName: string | null;
+};
 
 /** What a new token is asked to be. */
 export interface NewApiToken {

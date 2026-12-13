@@ -49,7 +49,7 @@ mod deleted_item;
 mod diary;
 mod digest;
 mod edu;
-mod entitlements;
+pub mod entitlements;
 mod favorite;
 pub mod feedback;
 mod file_lease;
@@ -78,6 +78,7 @@ mod oidc_domains;
 mod org_admin;
 pub mod org_deletion;
 mod org_kind;
+pub mod org_members;
 mod organization;
 mod overview;
 mod page;
@@ -280,7 +281,7 @@ pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,
 };
-pub use deleted_item::{DeletedDavItem, EmptyTrashResult};
+pub use deleted_item::{DeletedDavItem, DeletedItem, EmptyTrashResult};
 pub use diary::{
     DAYS_PER_LIST, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate, DiaryDay, DiaryEntry,
     DiaryEntryPatch, DiaryMaking, DiaryRun, ENTRIES_PER_DIARY, ENTRY_BODY_UPDATED_AT_FIELD,
@@ -353,7 +354,7 @@ pub use oidc_domains::{
 pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, AuditSettingChange, MAX_NAME_CHARS,
     OrgMember, OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
-    UnknownAuditSettingChange,
+    UnknownAuditSettingChange, WorkspaceName,
 };
 pub use organization::{
     OrgRole, UnknownRole, UserOrganization, UserWorkspace, WorkspaceMember, WorkspaceRole,
@@ -489,12 +490,11 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
 pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
-pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind::UnknownOrgKind};
+pub use {archive::ArchiveHeader, id::is_id, id::new_id, name::Named, org_kind::UnknownOrgKind};
 pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
 pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
-pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
-pub use {client_config::ClientConfig, edu::RequestEduVerification};
+pub use {body::BodySummary, body::TaskCount, client_config::ClientConfig, person_name::Title};
 pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
-pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
-pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};
-pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
+pub use {digest::sha256_hex, edu::RequestEduVerification, filename::split_extension};
+pub use {linked::LinkedKind, notification::classify_due_reminder, time_entry::TimeTargetKind};
+pub use {org_kind::OrgKind, organization::WorkspaceRoleChange, person_name::UnknownCode};

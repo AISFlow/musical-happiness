@@ -1,87 +1,54 @@
 <!--
   The form that sets an organization's plan in the plans tab of `/admin`: all 6 tiers,
-  orthogonal billing mode (`flat` | `per_seat`) with live Auto-Snap Pricing Invariant at
-  break-even, alpha early adopter toggle (`edu_pro` / `team` / `team_pro`), capability
-  overrides, and required audit reason. Hard-codes no tier numbers; reads `plan.tiers`.
+  orthogonal billing mode (`flat` | `per_seat`) with server-quoted Auto-Snap normalization,
+  server-owned tier eligibility flags (`supportsPerSeat`, `allowsAlphaEarlyAdopter`),
+  capability overrides, and required audit reason.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import {
-    allowsAlphaEarlyAdopter,
-    normalizeBilling,
-    supportsPerSeat,
-  } from '$lib/logic/plan-billing.ts';
-  import { isBackendError } from '$lib/state/backend.ts';
+  import { parsePositiveSeats } from '$lib/logic/plan-billing.ts';
   import {
     BILLING_MODES,
-    NO_OVERRIDES,
     TIERS,
     type BillingMode,
     type EntitlementGrantRequest,
-    type EntitlementOverrides,
     type OperatorOrgEntitlements,
+    type PlanQuote,
+    type PlanQuoteRequest,
     type Tier,
   } from '$lib/state/plan-types.ts';
-  import { billingModeName, CAPABILITY_NAMES, tierName } from '$lib/state/plan-words.ts';
+  import { billingModeName, tierName } from '$lib/state/plan-words.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
-  import { operatorErrorMessage } from './operator-export.ts';
+  import {
+    parsePlanOverrides,
+    PLAN_FLAG_OVERRIDES as FLAGS,
+    PLAN_NUMBER_OVERRIDES as NUMBERS,
+    planFormProblemOf as problemOf,
+    type PlanFlagChoice as FlagChoice,
+    type PlanFlagKey as FlagKey,
+    type PlanNumberKey as NumberKey,
+  } from './plan-form-fields.ts';
 
   interface Props {
     plan: OperatorOrgEntitlements;
     grant: (request: EntitlementGrantRequest) => Promise<OperatorOrgEntitlements | undefined>;
+    quote?: (request: PlanQuoteRequest) => Promise<PlanQuote | undefined>;
+    stepUpRevision?: number;
   }
 
-  let { plan, grant }: Props = $props();
+  let { plan, grant, quote, stepUpRevision = 0 }: Props = $props();
 
   const uid = $props.id();
 
   /** The most characters of a reason, as the server takes them. */
   const REASON_MAX = 500;
-
-  const NUMBERS = [
-    ['maxMembers', CAPABILITY_NAMES.maxMembers],
-    ['maxStorageBytes', m.operator_plans_cap_storage],
-    ['maxFileBytes', m.operator_plans_cap_file],
-    ['formSubmissionsPerMonth', m.operator_plans_cap_forms],
-    ['workspaceMailPerMonth', m.operator_plans_cap_mail],
-    ['trashRetentionDays', m.operator_plans_cap_trash_retention],
-    ['maxApiTokensPerMember', CAPABILITY_NAMES.maxApiTokensPerMember],
-    ['maxOrgWebhooks', CAPABILITY_NAMES.maxOrgWebhooks],
-  ] as const;
-  type NumberKey = (typeof NUMBERS)[number][0];
-  type FlagChoice = 'tier' | 'yes' | 'no';
-
-  const FLAGS = [
-    ['canRequireSso', 'sso', CAPABILITY_NAMES.canRequireSso],
-    ['canHideFormBadge', 'hideFormBadge', CAPABILITY_NAMES.canHideFormBadge],
-    ['canExportAuditLog', 'exportAuditLog', CAPABILITY_NAMES.canExportAuditLog],
-    ['canUseBoardAutomations', 'boardAutomations', CAPABILITY_NAMES.canUseBoardAutomations],
-    ['canUseOrgWebhooks', 'orgWebhooksFlag', CAPABILITY_NAMES.canUseOrgWebhooks],
-    [
-      'canManageEnterprisePolicies',
-      'enterprisePolicies',
-      CAPABILITY_NAMES.canManageEnterprisePolicies,
-    ],
-    ['canUseByokEmbeddings', 'byokEmbeddings', CAPABILITY_NAMES.canUseByokEmbeddings],
-    ['canUseHostedEmbeddings', 'hostedEmbeddings', CAPABILITY_NAMES.canUseHostedEmbeddings],
-    [
-      'canEnforcePrivateEmbeddings',
-      'privateEmbeddings',
-      CAPABILITY_NAMES.canEnforcePrivateEmbeddings,
-    ],
-    ['canUseHwpRag', 'hwpRag', CAPABILITY_NAMES.canUseHwpRag],
-    ['canEditHwpStudio', 'hwpStudio', CAPABILITY_NAMES.canEditHwpStudio],
-    ['canIngestDoiArxiv', 'doiArxiv', CAPABILITY_NAMES.canIngestDoiArxiv],
-    ['canUseFsrs', 'fsrs', CAPABILITY_NAMES.canUseFsrs],
-    ['canSealRevisions', 'sealRevisions', CAPABILITY_NAMES.canSealRevisions],
-  ] as const;
-  type FlagKey = (typeof FLAGS)[number][0];
+  const SEATS_DEBOUNCE_MS = 200;
 
   const choiceOf = (value: boolean | null): FlagChoice =>
     value === null ? 'tier' : value ? 'yes' : 'no';
@@ -106,49 +73,110 @@
   let reason = $state('');
   let working = $state(false);
   let problem = $state('');
+  let quoteProblem = $state('');
   let saved = $state(false);
+  let quoteSeq = 0;
+  let quotePendingStepUp = false;
+  let seatsTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  let lastSeatQuoteAt = 0;
 
-  const tierRow = $derived(plan.tiers.find((row) => row.tier === tier));
-  const perSeatAllowed = $derived(supportsPerSeat(tierRow));
-
-  function parsePositiveInt(raw: string): number | null {
-    const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    const value = Number(trimmed);
-    return Number.isSafeInteger(value) && value >= 1 ? value : null;
+  function clearSeatsTimer(): void {
+    if (seatsTimer !== undefined) {
+      clearTimeout(seatsTimer);
+      seatsTimer = undefined;
+    }
   }
 
-  function applyAutoSnap(targetTier: Tier, mode: BillingMode, seatsRaw: string): void {
+  onDestroy(() => {
+    clearSeatsTimer();
+    quoteSeq += 1;
+    quotePendingStepUp = false;
+  });
+
+  const tierRow = $derived(plan.tiers.find((row) => row.tier === tier));
+  const perSeatAllowed = $derived(tierRow?.supportsPerSeat ?? false);
+
+  let lastStepUpRevision = untrack(() => stepUpRevision);
+  $effect(() => {
+    const rev = stepUpRevision;
+    if (rev === lastStepUpRevision) return;
+    lastStepUpRevision = rev;
+    untrack(() => {
+      if (quotePendingStepUp && perSeatAllowed && billingMode === 'per_seat' && !working) {
+        quotePendingStepUp = false;
+        applyServerQuote(tier, 'per_seat', licensedSeatsText);
+      }
+    });
+  });
+
+  function applyServerQuote(targetTier: Tier, mode: BillingMode, seatsRaw: string): void {
+    clearSeatsTimer();
+    quotePendingStepUp = false;
+    quoteProblem = '';
     const row = plan.tiers.find((each) => each.tier === targetTier);
-    const parsed = parsePositiveInt(seatsRaw);
-    const normalized = normalizeBilling(row, mode, parsed);
-    if (normalized.snappedToFlat && normalized.breakEvenSeats !== null) {
+    if (!row?.supportsPerSeat || mode === 'flat') {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
-      snappedNotice = m.plan_auto_snap_notice({
-        tier: tierName(targetTier),
-        breakEven: String(normalized.breakEvenSeats),
-      });
-    } else {
-      billingMode = normalized.billingMode;
       snappedNotice = '';
+      return;
     }
+    const parsed = parsePositiveSeats(seatsRaw);
+    if (parsed === null || !quote) {
+      quoteSeq += 1;
+      billingMode = 'per_seat';
+      snappedNotice = '';
+      return;
+    }
+    const seq = ++quoteSeq;
+    void quote({ tier: targetTier, billingMode: 'per_seat', seats: parsed }).then(
+      (quoted) => {
+        if (seq !== quoteSeq) return;
+        if (!quoted) {
+          quotePendingStepUp = true;
+          return;
+        }
+        quotePendingStepUp = false;
+        quoteProblem = '';
+        if (quoted.snappedToFlat && quoted.breakEvenSeats !== null) {
+          billingMode = 'flat';
+          licensedSeatsText = '';
+          snappedNotice = m.plan_auto_snap_notice({
+            tier: tierName(targetTier),
+            breakEven: String(quoted.breakEvenSeats),
+          });
+        } else {
+          billingMode = quoted.billingMode;
+          snappedNotice = '';
+        }
+      },
+      (error: unknown) => {
+        if (seq !== quoteSeq) return;
+        quotePendingStepUp = false;
+        quoteProblem = problemOf(error);
+      },
+    );
   }
 
   function onTierChange(nextTier: Tier): void {
     tier = nextTier;
+    clearSeatsTimer();
+    lastSeatQuoteAt = 0;
+    quotePendingStepUp = false;
+    quoteProblem = '';
     const row = plan.tiers.find((each) => each.tier === nextTier);
-    if (alpha && !allowsAlphaEarlyAdopter(row)) {
+    if (alpha && !row?.allowsAlphaEarlyAdopter) {
       alpha = false;
     }
-    if (!supportsPerSeat(row)) {
+    if (!row?.supportsPerSeat) {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
       snappedNotice = '';
       return;
     }
     if (billingMode === 'per_seat') {
-      applyAutoSnap(nextTier, 'per_seat', licensedSeatsText);
+      applyServerQuote(nextTier, 'per_seat', licensedSeatsText);
     } else {
       snappedNotice = '';
     }
@@ -156,14 +184,23 @@
 
   function onAlphaChange(checked: boolean): void {
     alpha = checked;
-    if (checked && !allowsAlphaEarlyAdopter(tierRow)) {
-      tier = 'team';
+    if (checked && !tierRow?.allowsAlphaEarlyAdopter) {
+      const preferred =
+        plan.tiers.find((row) => row.tier === 'team' && row.allowsAlphaEarlyAdopter)?.tier ??
+        plan.tiers.find((row) => row.allowsAlphaEarlyAdopter)?.tier;
+      if (preferred) tier = preferred;
       snappedNotice = '';
+      quoteProblem = '';
     }
   }
 
   function onBillingModeChange(nextMode: BillingMode): void {
+    clearSeatsTimer();
+    lastSeatQuoteAt = 0;
+    quotePendingStepUp = false;
+    quoteProblem = '';
     if (!perSeatAllowed) {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
       snappedNotice = '';
@@ -171,8 +208,10 @@
     }
     if (nextMode === 'per_seat') {
       if (licensedSeatsText.trim() === '') licensedSeatsText = '1';
-      applyAutoSnap(tier, 'per_seat', licensedSeatsText);
+      billingMode = 'per_seat';
+      applyServerQuote(tier, 'per_seat', licensedSeatsText);
     } else {
+      quoteSeq += 1;
       billingMode = 'flat';
       licensedSeatsText = '';
       snappedNotice = '';
@@ -181,90 +220,82 @@
 
   function onSeatsInput(value: string): void {
     licensedSeatsText = value;
-    if (billingMode === 'per_seat') {
-      applyAutoSnap(tier, 'per_seat', value);
+    clearSeatsTimer();
+    quotePendingStepUp = false;
+    quoteProblem = '';
+    snappedNotice = '';
+    quoteSeq += 1;
+    if (billingMode !== 'per_seat') return;
+    if (parsePositiveSeats(value) === null) return;
+    const now = Date.now();
+    if (now - lastSeatQuoteAt >= SEATS_DEBOUNCE_MS) {
+      lastSeatQuoteAt = now;
+      applyServerQuote(tier, 'per_seat', value);
+      return;
     }
-  }
-
-  /** The overrides the form holds; undefined if one is no whole number it may be. */
-  function overridesOf(): EntitlementOverrides | undefined {
-    const overrides: EntitlementOverrides = { ...NO_OVERRIDES };
-    for (const [key] of NUMBERS) {
-      const text = numbers[key].trim();
-      if (text === '') continue;
-      const value = Number(text);
-      if (!/^\d+$/.test(text) || !Number.isSafeInteger(value)) return undefined;
-      if ((key === 'maxMembers' || key === 'trashRetentionDays') && value < 1) return undefined;
-      overrides[key] = value;
-    }
-    for (const [key] of FLAGS) {
-      const choice = flags[key];
-      overrides[key] = choice === 'tier' ? null : choice === 'yes';
-    }
-    return overrides;
-  }
-
-  function problemOf(error: unknown): string {
-    if (isBackendError(error) && error.status === 400) {
-      if (error.refusalAt('/alphaEarlyAdopter')) return m.operator_plans_alpha_team();
-      if (error.refusalAt('/licensedSeats')) return m.operator_plans_seats_invalid();
-      if (error.refusalAt('/billingMode')) return m.operator_plans_invalid();
-      const refusal = error.refusalAt('/reason');
-      if (refusal) {
-        return refusal.reason === 'required'
-          ? m.operator_reason_required()
-          : m.operator_err_validation();
-      }
-      return m.operator_plans_invalid();
-    }
-    return operatorErrorMessage(error);
+    seatsTimer = setTimeout(() => {
+      seatsTimer = undefined;
+      lastSeatQuoteAt = Date.now();
+      applyServerQuote(tier, 'per_seat', value);
+    }, SEATS_DEBOUNCE_MS);
   }
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (working) return;
     saved = false;
-    const overrides = overridesOf();
+    const overrides = parsePlanOverrides(numbers, flags);
     if (!overrides) {
       problem = m.operator_plans_invalid();
       return;
     }
+    const requestedMode: BillingMode = perSeatAllowed ? billingMode : 'flat';
     let seats: number | null = null;
-    if (billingMode === 'per_seat') {
-      seats = parsePositiveInt(licensedSeatsText);
+    if (requestedMode === 'per_seat') {
+      seats = parsePositiveSeats(licensedSeatsText);
       if (seats === null) {
         problem = m.operator_plans_seats_invalid();
         document.getElementById(`${uid}-seats`)?.focus();
         return;
       }
     }
-    const normalized = normalizeBilling(tierRow, billingMode, seats);
     if (reason.trim() === '') {
       problem = m.operator_reason_required();
       document.getElementById(`${uid}-reason`)?.focus();
       return;
     }
+    clearSeatsTimer();
+    quoteSeq += 1;
+    lastSeatQuoteAt = 0;
     working = true;
     problem = '';
+    quoteProblem = '';
     try {
       const request: EntitlementGrantRequest = {
         tier,
-        billingMode: normalized.billingMode,
-        licensedSeats: normalized.licensedSeats,
+        billingMode: requestedMode,
+        licensedSeats: requestedMode === 'per_seat' ? seats : null,
         alphaEarlyAdopter: alpha,
         overrides,
         reason: reason.trim(),
       };
       const set = await grant(request);
       if (set) {
+        quotePendingStepUp = false;
+        const snapped = requestedMode === 'per_seat' && set.billingMode === 'flat';
         tier = set.tier;
         billingMode = set.billingMode;
         licensedSeatsText = set.licensedSeats?.toString() ?? '';
         alpha = set.alphaEarlyAdopter;
-        if (normalized.snappedToFlat && normalized.breakEvenSeats !== null) {
+        const nextRow = set.tiers.find((row) => row.tier === set.tier);
+        if (
+          snapped &&
+          nextRow?.perSeatBreakEvenSeats !== null &&
+          nextRow?.perSeatBreakEvenSeats !== undefined
+        ) {
           snappedNotice = m.plan_auto_snap_notice({
             tier: tierName(set.tier),
-            breakEven: String(normalized.breakEvenSeats),
+            breakEven: String(nextRow.perSeatBreakEvenSeats),
           });
         }
         saved = true;
@@ -294,7 +325,7 @@
       >
         {#each TIERS as each (each)}
           {@const row = plan.tiers.find((item) => item.tier === each)}
-          <option value={each} disabled={alpha && !allowsAlphaEarlyAdopter(row)}>
+          <option value={each} disabled={alpha && !(row?.allowsAlphaEarlyAdopter ?? false)}>
             {tierName(each)}
           </option>
         {/each}
@@ -356,6 +387,12 @@
       <p class="text-xs text-muted-foreground">{m.plan_billing_flat_only()}</p>
     {/if}
   </div>
+
+  {#if quoteProblem}
+    <p class="text-xs text-destructive" role="alert" data-testid="operator-plan-quote-problem">
+      {quoteProblem}
+    </p>
+  {/if}
 
   {#if snappedNotice}
     <p

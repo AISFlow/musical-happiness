@@ -354,6 +354,7 @@ mod users;
 mod view_writes;
 mod visibility;
 mod wave24c;
+mod wave31_plans;
 mod webhook_presets;
 mod webhook_sink;
 mod websocket;

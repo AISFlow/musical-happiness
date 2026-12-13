@@ -4,6 +4,7 @@
 //! `params(...)`, which ones it reads.
 
 use fvoci_model::goal::GoalStatus;
+use fvoci_model::org_members::ORG_MEMBER_SEARCH_MAX_CHARS;
 use fvoci_model::{NotificationKind, TimeEntryKind};
 use utoipa::openapi::path::{Parameter, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
@@ -45,6 +46,19 @@ impl PartialSchema for PerPageCount {
             .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int32)))
             .minimum(Some(1))
             .maximum(Some(MAX_PER_PAGE.get()))
+            .into()
+    }
+}
+
+/// The schema of `q` on `getOrgMembers`: a search substring capped at
+/// [`ORG_MEMBER_SEARCH_MAX_CHARS`].
+struct OrgMemberSearchTerm;
+
+impl PartialSchema for OrgMemberSearchTerm {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .max_length(Some(ORG_MEMBER_SEARCH_MAX_CHARS))
             .into()
     }
 }
@@ -212,6 +226,10 @@ parameter!(ArchivedOnly: Query "archived", bool, False, "`true` lists the notifi
 parameter!(ReadThrough: Query "through", i64, False, "The time, in milliseconds, up to which the notifications are read: those whose latest happened later (`updatedAt`) stay unread. Left out, now.");
 parameter!(Page: Query "page", u32, False, "The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400.");
 parameter!(PerPage: Query "perPage", PerPageCount, False, "How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page.");
+parameter!(OrgMemberCursorParam: Query "cursor", String, False, "Opaque keyset cursor from `nextCursor` of the previous page (ordered by membership `createdAt` ascending, then `userId`). Anything else is 400.");
+parameter!(OrgMemberSearchParam: Query "q", OrgMemberSearchTerm, False, "Case-insensitive substring search against member username, display name, or structured person name (at most 200 characters). Email addresses are never matched.");
+parameter!(PendingOrgDeletionLimit: Query "limit", u32, False, "Maximum pending organization deletions per page (1-200, default 50).");
+parameter!(PendingOrgDeletionCursorParam: Query "cursor", String, False, "Opaque keyset cursor from `nextCursor` of the previous page (ordered by `purgeDueAt` ascending, then `orgId`). Anything else is 400.");
 parameter!(SearchTerm: Query "q", String, False, "What to look for. Without it nothing is found.");
 parameter!(TitleTerm: Query "q", String, False, "The words to look for in titles, at most 200 characters. Without it, what was changed last is found.");
 parameter!(SearchField: Query "field", String, False, "What the term is matched against: `title` (also when left out), or `property_name`, for the boards whose own `properties` object has a member named exactly as the term. Anything else is 400.");

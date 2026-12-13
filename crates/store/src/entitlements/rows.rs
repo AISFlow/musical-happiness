@@ -80,6 +80,8 @@ pub(super) const TIERS_SELECT_PARTS: [&str; 5] = [
 const PER_SEAT_AT: usize = 11;
 const TIER_VALUES_AT: usize = PER_SEAT_AT + 4;
 const OVERRIDES_AT: usize = TIER_VALUES_AT + 22;
+/// Total columns selected by [`PLAN_SELECT_PARTS`].
+pub(super) const PLAN_COLUMN_COUNT: usize = OVERRIDES_AT + 22;
 
 /// Decodes a row of [`TIERS_SELECT_PARTS`].
 pub(super) fn tier_row_from_row(row: &Row) -> Result<TierRow, StoreError> {

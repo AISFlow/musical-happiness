@@ -168,7 +168,6 @@ async fn every_list_takes_1_to_1000_to_a_page() {
     let board = create_board_in_store(&th, ContainerVisibility::Open).await;
     let card = insert_one(&th.client, &new_block(&board.id, BlockType::Card, "card")).await;
     for path in [
-        format!("/org/{org}/members"),
         format!("/org/{org}/audit"),
         format!("{TEST_WS}/audit"),
         format!("{TEST_WS}/wikis/{wiki}/trash/pages"),

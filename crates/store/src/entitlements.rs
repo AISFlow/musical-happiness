@@ -30,7 +30,7 @@ pub(crate) use gates::{
 };
 pub use ledger::CountedUsage;
 pub(crate) use ledger::{FormCount, count_form, over_mail_quota};
-pub use plans::{OrgPlan, PlanGrant, PlanGrantOutcome};
+pub use plans::{OrgPlan, OrgPlanEduSnapshot, PlanGrant, PlanGrantOutcome};
 pub(crate) use plans::{
     can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
     start_plan, upgrade_free_to_edu,

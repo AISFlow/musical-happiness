@@ -6,7 +6,7 @@ use std::time::Instant;
 use futures_util::TryStreamExt as _;
 use sqlx::AssertSqlSafe;
 
-use super::time::{PgDate, PgExactTime, PgTime};
+use super::time::{PgDate, PgExactTime, PgTime, PgTimeMicros};
 use super::{LockRank, Param, Row, RowLock, Scope, Sql, is_plain_select, locks};
 use crate::error::StoreError;
 
@@ -34,6 +34,7 @@ macro_rules! bind_params {
                 Param::Bytes(value) => query.bind(value),
                 Param::Date(value) => query.bind(PgDate(value)),
                 Param::Time(value) => query.bind(PgTime(value)),
+                Param::TimeMicros(value) => query.bind(PgTimeMicros(value)),
                 Param::OptTime(value) => query.bind(value.map(PgTime)),
                 Param::ExactTime(value) => query.bind(PgExactTime(value)),
                 Param::Ids(value) => query.bind(value),
