@@ -49,6 +49,38 @@ describe('the line of a failure a screen has no words of its own for', () => {
   it('leaves what the screen says of its own to the screen', () => {
     expect(problemLine(refusal(400), () => 'not done')).toBe('not done');
     expect(problemLine(new Error('a step of the screen'), () => 'not done')).toBe('not done');
+    expect(problemLine(refusal(400, 'toString'), () => 'not done')).toBe('not done');
+  });
+
+  it('maps every actionable problem reason to a calm, localized reader line', () => {
+    const cases: [ErrorStatus, string, () => string][] = [
+      [409, 'account_deletion_not_pending', m.problem_account_deletion_not_pending],
+      [400, 'archive_unsupported_kind', m.problem_archive_unsupported_kind],
+      [403, 'copy_out_disabled', m.problem_copy_out_disabled],
+      [413, 'file_too_large', m.problem_file_too_large],
+      [403, 'guest_invitations_disabled', m.problem_guest_invitations_disabled],
+      [403, 'guest_role_limit', m.problem_guest_role_limit],
+      [403, 'join_required', m.problem_join_required],
+      [409, 'last_admin', m.problem_last_admin],
+      [403, 'personal_space_not_publishable', m.problem_personal_space_not_publishable],
+      [403, 'personal_space_only', m.problem_personal_space_only],
+      [403, 'plan_limit', m.problem_plan],
+      [403, 'public_links_off', m.problem_public_links_off],
+      [403, 'sharing_disabled', m.problem_sharing_disabled],
+      [507, 'storage_full', m.problem_storage_full],
+      [403, 'template_not_joinable', m.problem_template_not_joinable],
+      [400, 'too_many_computed_properties', m.problem_too_many_computed_properties],
+      [400, 'unsupported_image_format', m.problem_unsupported_image_format],
+      [422, 'unsupported_image_format', m.problem_unsupported_image_format],
+      [409, 'version_conflict', m.problem_version_conflict],
+    ];
+    for (const [status, reason, expected] of cases) {
+      const line = problemLine(refusal(status, reason), () => 'not done');
+      expect(line, `${status} ${reason}`).toBe(expected());
+      expect(line, `${status} ${reason}`).not.toContain(TITLE);
+      expect(line, `${status} ${reason}`).not.toContain(DETAIL);
+      expect(line, `${status} ${reason}`).not.toContain(reason);
+    }
   });
 });
 

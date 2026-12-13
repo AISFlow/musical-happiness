@@ -25,7 +25,7 @@ use super::{
 };
 use super::{Delegated, Read};
 use crate::app::{App, ContainerAccess, CourseEnrollment};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::{ContainerPermission, Grant};
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -262,7 +262,8 @@ async fn handle_redistribute_my_course_schedule(
     if !access.has_membership() {
         return Err(AppError::forbidden(
             "join the course before redistributing your personal schedule",
-        ));
+        )
+        .with_reason(Reason::JoinRequired));
     }
     let request: RedistributeScheduleRequest = decode_object(&body)?;
     let view = ws
@@ -278,7 +279,7 @@ async fn handle_redistribute_my_course_schedule(
 /// or clears it (`null`) to revert to the unit's shared `scheduledDate`. Preserves
 /// `completedAt` and `lastPosition`. Available to any enrolled course member (including
 /// viewers and invited guests) and personal-space owners; unjoined readers of an open
-/// course are refused with 403. Never visible to other members, workspace/org admins, or
+/// course are refused with 403 (`join_required`). Never visible to other members, workspace/org admins, or
 /// public link readers, and emits no websocket broadcasts, webhooks, search updates, or
 /// audit logs. Chapters, trashed units, units of another course, and non-course
 /// containers answer 404.
@@ -305,9 +306,10 @@ async fn handle_put_unit_schedule(
     )
     .await?;
     if !access.has_membership() {
-        return Err(AppError::forbidden(
-            "join the course before setting a personal planned date",
-        ));
+        return Err(
+            AppError::forbidden("join the course before setting a personal planned date")
+                .with_reason(Reason::JoinRequired),
+        );
     }
     let update: UnitScheduleUpdate = decode_object(&body)?;
     let planned_date = update.check_request()?;

@@ -443,6 +443,22 @@ reasons! {
     SyncedBlockLimit => "synced_block_limit", "Synced block limit reached";
     /// Synced block body attempted to embed another synced block recursively.
     NestedSyncedBlock => "nested_synced_block", "Nested synced block refused";
+    /// An uploaded cover image was not a supported raster format (PNG, JPEG, WebP, GIF, or AVIF).
+    UnsupportedImageFormat => "unsupported_image_format", "Unsupported image format";
+    /// Recording personal course progress, schedules, reviews, or exam scores requires joining the course first.
+    JoinRequired => "join_required", "Join required";
+    /// Guest invitations are turned off for this workspace.
+    GuestInvitationsDisabled => "guest_invitations_disabled", "Guest invitations turned off";
+    /// Templates are copied rather than joined directly.
+    TemplateNotJoinable => "template_not_joinable", "Templates cannot be joined";
+    /// Containers in a personal space cannot be published as public sites.
+    PersonalSpaceNotPublishable => "personal_space_not_publishable", "Personal space cannot be published";
+    /// The requested import or operation is permitted only inside the caller's personal space.
+    PersonalSpaceOnly => "personal_space_only", "Personal space required";
+    /// This container kind does not support native or Markdown archive export.
+    ArchiveUnsupportedKind => "archive_unsupported_kind", "Archive export not supported for this kind";
+    /// The account is not scheduled for deletion or erasure has already begun.
+    AccountDeletionNotPending => "account_deletion_not_pending", "Account is not scheduled for deletion";
 }
 
 impl Reason {

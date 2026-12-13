@@ -52,6 +52,20 @@ fn describe_booking(reason: Reason) -> Option<&'static str> {
              starts at `slotStart` (it is past, outside the page's windows, beyond the days \
              it books ahead, or not on a step of its slots). Nothing was booked."
         }
+        Reason::JoinRequired => {
+            "Status 403, recording personal course state (`putMyExamScore`, `deleteMyExamScore`, \
+             `redistributeMyCourseSchedule`, `putUnitSchedule`, `scheduleUnitReview`, unit \
+             progress): unjoined readers of an open course must join the course first \
+             (`joinContainer`)."
+        }
+        Reason::TemplateNotJoinable => {
+            "Status 403 (`joinContainer`): templates are shared for copying rather than joining \
+             directly. Copy the template into a container instead."
+        }
+        Reason::GuestInvitationsDisabled => {
+            "Status 403 (`createInvitation` with role `guest`): guest invitations are turned off \
+             for this workspace. A workspace administrator can enable them (`setGuestInvitations`)."
+        }
         _ => return None,
     })
 }

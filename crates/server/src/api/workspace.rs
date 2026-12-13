@@ -504,14 +504,12 @@ async fn handle_get_workspace_users(
 
 /// Users of a workspace by their identifiers
 ///
-/// The users with the identifiers of the body that the user sees in the workspace, each
-/// once; the body names at least one and at most 200: an empty list, or a longer one,
-/// is 400. An identifier of
-/// somebody the user does not see finds nothing, as one of nobody: the answer does not
-/// tell them apart. The user sees whom `getWorkspaceUsers` finds, and who created or
-/// last changed a card, block or comment of a board of the workspace they read, also
-/// after leaving the workspace. Oldest account first, not in the order of the request:
-/// by `createdAt`, then by identifier.
+/// The users with the identifiers of the body that the user sees in the workspace, each once;
+/// the body names at least one and at most 200 (empty or longer is 400). An identifier of
+/// somebody the user does not see finds nothing, as one of nobody: the answer does not tell them
+/// apart. The user sees whom `getWorkspaceUsers` finds, and who created or last changed a card,
+/// block or comment of a board of the workspace they read, also after leaving the workspace.
+/// Oldest account first, not in the order of the request: by `createdAt`, then by identifier.
 ///
 /// An account that was deleted is answered to whoever asks by its identifier, seen
 /// before or not, as what is left of it: the identifier, an empty `username`, `email`
@@ -537,12 +535,14 @@ async fn handle_get_workspace_users_by_id(
 ) -> ApiResult {
     let user_ids: Vec<String> = decode_json(&body)?;
     if user_ids.is_empty() {
-        return Err(AppError::bad_request("User IDs are empty"));
+        return Err(AppError::bad_request("User IDs are empty").with_pointer(""));
     }
     if user_ids.len() > MAX_USER_IDS {
         return Err(AppError::bad_request(format_args!(
             "at most {MAX_USER_IDS} user IDs are asked for at once"
-        )));
+        ))
+        .with_pointer("")
+        .with_limit(u64::try_from(MAX_USER_IDS).unwrap_or(u64::MAX)));
     }
     let users = ws
         .app

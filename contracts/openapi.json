@@ -22197,6 +22197,46 @@
             "reason": "nested_synced_block",
             "title": "Nested synced block refused",
             "type": "/problems/nested-synced-block"
+          },
+          {
+            "reason": "unsupported_image_format",
+            "title": "Unsupported image format",
+            "type": "/problems/unsupported-image-format"
+          },
+          {
+            "reason": "join_required",
+            "title": "Join required",
+            "type": "/problems/join-required"
+          },
+          {
+            "reason": "guest_invitations_disabled",
+            "title": "Guest invitations turned off",
+            "type": "/problems/guest-invitations-disabled"
+          },
+          {
+            "reason": "template_not_joinable",
+            "title": "Templates cannot be joined",
+            "type": "/problems/template-not-joinable"
+          },
+          {
+            "reason": "personal_space_not_publishable",
+            "title": "Personal space cannot be published",
+            "type": "/problems/personal-space-not-publishable"
+          },
+          {
+            "reason": "personal_space_only",
+            "title": "Personal space required",
+            "type": "/problems/personal-space-only"
+          },
+          {
+            "reason": "archive_unsupported_kind",
+            "title": "Archive export not supported for this kind",
+            "type": "/problems/archive-unsupported-kind"
+          },
+          {
+            "reason": "account_deletion_not_pending",
+            "title": "Account is not scheduled for deletion",
+            "type": "/problems/account-deletion-not-pending"
           }
         ]
       },
@@ -39760,7 +39800,7 @@
     },
     "/api/v1/users/me/deletion": {
       "delete": {
-        "description": "Puts the account of the session in use again, as it was: for the session of an\naccount that waits to be deleted, which opens everything again from the next\nrequest. A session of an account that does not wait is 409, and so is one whose\naccount is being erased already.",
+        "description": "Puts the account of the session in use again, as it was: for the session of an\naccount that waits to be deleted, which opens everything again from the next\nrequest. A session of an account that does not wait is 409 (`account_deletion_not_pending`),\nand so is one whose account is being erased already.",
         "operationId": "cancelAccountDeletion",
         "responses": {
           "204": {
@@ -42195,7 +42235,7 @@
                 }
               }
             },
-            "description": "Missing file part or unsupported/non-raster image format."
+            "description": "Missing file part or unsupported/non-raster image format (`unsupported_image_format`)."
           },
           "403": {
             "content": {
@@ -42225,7 +42265,7 @@
                 }
               }
             },
-            "description": "Cover image exceeds 5 MiB."
+            "description": "Cover image exceeds 5 MiB (`file_too_large`)."
           },
           "507": {
             "content": {
@@ -42317,7 +42357,7 @@
     },
     "/api/v1/w/{workspaceId}/archive/import": {
       "post": {
-        "description": "Makes the boards and wikis of an archive in the workspace, with the user as their\nadmin. The members the archive names for a board become members of it with the roles\nthey had, where they are in the workspace. The archive is sent before via TUS v1.0.0:\nopen an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,\nthen name the upload here. Missing bytes return 400 and the upload stays open for\nthem; a 429 (`import_running`, or `server_imports_busy` with `Retry-After`) refuses\nbefore the upload is taken, and it stays to be named again; otherwise the upload ends\nwith the import, whether it succeeds or not. Another\nuser's upload, one that has ended, and one for another workspace are 404; an upload of\na file is 400. A workspace the user is not in is 404 before the body is read. For\nusers of the workspace who are not guests, at the import as when the upload was\nopened: a user who may not import any more is refused, and the upload is thrown away.\n\nThe archive is of version 1, as the export routes write it. Any other version in\n`version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and\nnothing of them is stored. An archive of more than 10,000 entries, whose entries\nunpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB\n(or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with\nthe `limit` passed, and nothing of it is stored; for the entry or line that is too\nlarge the reason is `archive_entry_too_large`. Two entries whose names are one once\ncomposed (NFC), as `café.png` written composed and decomposed, are 400 with the reason\n`archive_entries_collide`, which names both, in any format, and nothing is stored. The\nblocks that show files are pointed at the board's new copies of them, the images and\nfile blocks of bodies included. A file the container's line lists under\n`missingFiles` is not stored, even when the archive has an entry of its name, and\nwhat shows it ends up showing no file. A card value that does not fit its property's\nkind is cleared, as a copy does. A wiki of the archive (`kind` `wiki`) is made as a\nwiki, its pages and the comments on them with it. What a write would refuse of an\narchive's boards, wikis and blocks is 400 before any of them is stored, with the\nmessage the write has: a block of a type of the other kind (a page on a board, a card\non a wiki), a page below anything but a page of its wiki or below a page the archive\ndoes not have, pages that are each other's parents, a comment on anything but a card\nor page, a wiki that is a template, and a wiki deeper or with more pages than the\norganization's limits allow (400 with the reason `page_too_deep` or\n`too_many_pages`), and a container of the kind `trip`, which has no archive (a trip\ncomes in by `importTripXlsx`).\n\nThe containers, blocks, memberships and files of the archive are committed all or\nnone: if any container or file fails, all staged files are removed and nothing is\nstored. The members of a board who are not in the workspace are left out of it, a\nguest of the workspace keeps no role above editor; the answer says how many users\nwere left out, not who.\n\nA user runs one import at a time, and the server as many as its setting\n`max_concurrent_imports` (2 unless set). Over either it is 429 with the reason\n`import_running` or `server_imports_busy`; the upload stays open, to be named again.\n\nOptional `format` selects `\"fvoci\"` (default, `.fvoci`/`.zip`), `\"trello\"`\n(`.json`), `\"notion\"`, `\"obsidian\"` or `\"confluence\"` (`.zip`), `\"ics\"` (`.ics`), `\"todoist\"`,\n`\"ticktick\"` and `\"mstodo\"` (`.csv`/`.json`), `\"jira\"`, `\"linear\"` or `\"asana\"`\n(`.csv`/`.json`), `\"github\"` (`.json`), or one of notes (`\"evernote\"`, `\"keep\"`,\n`\"bear\"`, `\"applenotes\"`, `\"logseq\"`, `\"roam\"`), whose notes become the pages of one\nwiki, grouped as `grouping` says; `\"dayone\"` is 403 here: a Day One export\ngoes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault\nis one wiki: a `.md` file is a page, its folder the page of the folder's name, and the\nwiki is called as the folder that holds the whole vault, if one does; a note's front\nmatter gives its page a `title`, an `icon`, `aliases`, `tags` and properties, and what\nis no such value is left out with a warning; a link by title (`[[name]]`) to a note of\nthe vault is a reference to its page, and an embed (`![[picture.png]]`) the file it\nnames; what is under a folder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are\nleft out. External formats\ncommit all boards, wikis, blocks, and bundled local files atomically: any validation,\nlimit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with\ncounts, newly created container identifiers, native `membersLeftOut`, and bounded\n`skipped` / `warnings`.\n\nOptional `boardId` adds the cards of an `ics`, `todoist`, `ticktick` or `mstodo` file\nto that board of the workspace instead of making a new one: 400 with any other\n`format`, refused as a write of cards is for a user who may not manage the board's\ncards, and 404 for a container that is no board of the workspace. The board gains the\nproperties and options its new cards need only from a user who may manage its\nproperties; for another, the values that have none are left out and said in\n`warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.",
+        "description": "Makes the boards and wikis of an archive in the workspace, with the user as their\nadmin. The members the archive names for a board become members of it with the roles\nthey had, where they are in the workspace. The archive is sent before via TUS v1.0.0:\nopen an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,\nthen name the upload here. Missing bytes return 400 and the upload stays open for\nthem; a 429 (`import_running`, or `server_imports_busy` with `Retry-After`) refuses\nbefore the upload is taken, and it stays to be named again; otherwise the upload ends\nwith the import, whether it succeeds or not. Another\nuser's upload, one that has ended, and one for another workspace are 404; an upload of\na file is 400. A workspace the user is not in is 404 before the body is read. For\nusers of the workspace who are not guests, at the import as when the upload was\nopened: a user who may not import any more is refused, and the upload is thrown away.\n\nThe archive is of version 1, as the export routes write it. Any other version in\n`version.json`, a non-ZIP payload, and a ZIP without `version.json` are 400, and\nnothing of them is stored. An archive of more than 10,000 entries, whose entries\nunpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB\n(or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with\nthe `limit` passed, and nothing of it is stored; for the entry or line that is too\nlarge the reason is `archive_entry_too_large`. Two entries whose names are one once\ncomposed (NFC), as `café.png` written composed and decomposed, are 400 with the reason\n`archive_entries_collide`, which names both, in any format, and nothing is stored. The\nblocks that show files are pointed at the board's new copies of them, the images and\nfile blocks of bodies included. A file the container's line lists under\n`missingFiles` is not stored, even when the archive has an entry of its name, and\nwhat shows it ends up showing no file. A card value that does not fit its property's\nkind is cleared, as a copy does. A wiki of the archive (`kind` `wiki`) is made as a\nwiki, its pages and the comments on them with it. What a write would refuse of an\narchive's boards, wikis and blocks is 400 before any of them is stored, with the\nmessage the write has: a block of a type of the other kind (a page on a board, a card\non a wiki), a page below anything but a page of its wiki or below a page the archive\ndoes not have, pages that are each other's parents, a comment on anything but a card\nor page, a wiki that is a template, and a wiki deeper or with more pages than the\norganization's limits allow (400 with the reason `page_too_deep` or\n`too_many_pages`), and a container of the kind `trip`, which has no archive (a trip\ncomes in by `importTripXlsx`).\n\nThe containers, blocks, memberships and files of the archive are committed all or\nnone: if any container or file fails, all staged files are removed and nothing is\nstored. The members of a board who are not in the workspace are left out of it, a\nguest of the workspace keeps no role above editor; the answer says how many users\nwere left out, not who.\n\nA user runs one import at a time, and the server as many as its setting\n`max_concurrent_imports` (2 unless set). Over either it is 429 with the reason\n`import_running` or `server_imports_busy`; the upload stays open, to be named again.\n\nOptional `format` selects `\"fvoci\"` (default, `.fvoci`/`.zip`), `\"trello\"`\n(`.json`), `\"notion\"`, `\"obsidian\"` or `\"confluence\"` (`.zip`), `\"ics\"` (`.ics`), `\"todoist\"`,\n`\"ticktick\"` and `\"mstodo\"` (`.csv`/`.json`), `\"jira\"`, `\"linear\"` or `\"asana\"`\n(`.csv`/`.json`), `\"github\"` (`.json`), or one of notes (`\"evernote\"`, `\"keep\"`,\n`\"bear\"`, `\"applenotes\"`, `\"logseq\"`, `\"roam\"`), whose notes become the pages of one\nwiki, grouped as `grouping` says; `\"dayone\"` is 403 here: a Day One export\ngoes into a diary of the user's own space by `importDiaryDayOne`. An Obsidian vault\nis one wiki: a `.md` file is a page, its folder the page of the folder's name, and the\nwiki is called as the folder that holds the whole vault, if one does; a note's front\nmatter gives its page a `title`, an `icon`, `aliases`, `tags` and properties, and what\nis no such value is left out with a warning; a link by title (`[[name]]`) to a note of\nthe vault is a reference to its page, and an embed (`![[picture.png]]`) the file it\nnames; what is under a folder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are\nleft out. External formats\ncommit all boards, wikis, blocks, and bundled local files atomically: any validation,\nlimit, or storage failure leaves nothing stored. Returns a structured `ImportSummary` with\ncounts, newly created container identifiers, native `membersLeftOut`, and bounded\n`skipped` / `warnings`.\n\nOptional `boardId` adds the cards of an `ics`, `todoist`, `ticktick` or `mstodo` file\nto that board of the workspace instead of making a new one: 400 with any other\n`format`, refused as a write of cards is for a user who may not manage the board's\ncards, and 404 for a container that is no board of the workspace. The board gains the\nproperties and options its new cards need only from a user who may manage its\nproperties; for another, the values that have none are left out and said in\n`warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.\nDay One imports are refused here with 403 (`personal_space_only`).",
         "operationId": "importArchive",
         "parameters": [
           {
@@ -46261,7 +46301,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/import-canvas": {
       "post": {
-        "description": "The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 past it; at most 500 nodes\nand 2000 edges, 400 past them), for whoever may add cards to the board, made in one\nwrite: a node of `text` a card, its first line the title (a `#` heading's text) and\nthe rest its body in Markdown; a node of a file, a link or a group makes nothing\n(`skippedNodes`). An edge between two nodes of text is a relation of the board's first\nproperty of relations, from the card it ends at to the card it starts at, as the\ncanvas view draws the arrow (`relations`); another, or one on a board without such a\nproperty, makes none (`skippedEdges`). With `viewId`, a view of the board, the cards\nare placed on it where their nodes are (`placed`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 `file_too_large` past it; at most 500 nodes\nand 2000 edges, 400 past them), for whoever may add cards to the board, made in one\nwrite: a node of `text` a card, its first line the title (a `#` heading's text) and\nthe rest its body in Markdown; a node of a file, a link or a group makes nothing\n(`skippedNodes`). An edge between two nodes of text is a relation of the board's first\nproperty of relations, from the card it ends at to the card it starts at, as the\ncanvas view draws the arrow (`relations`); another, or one on a board without such a\nproperty, makes none (`skippedEdges`). With `viewId`, a view of the board, the cards\nare placed on it where their nodes are (`placed`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "importCanvas",
         "parameters": [
           {
@@ -49240,7 +49280,7 @@
         ]
       },
       "put": {
-        "description": "The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413\npast it), known by its leading bytes whatever `Content-Type` says; anything else,\nSVG included, is refused (422). Its bytes count against the organization's storage\n(507 `storage_full`). The cover the entry had is replaced and given back. Any member\nwho works in the workspace may.",
+        "description": "The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413\n`file_too_large` past it), known by its leading bytes whatever `Content-Type` says;\nanything else, SVG included, is refused (422 `unsupported_image_format`). Its bytes count\nagainst the organization's storage (507 `storage_full`). The cover the entry had is\nreplaced and given back. Any member who works in the workspace may.",
         "operationId": "putCatalogEntryCover",
         "parameters": [
           {
@@ -51593,7 +51633,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/join": {
       "post": {
-        "description": "Makes the user a member of an open board, with the board's minimum role. A member\nbelow that role is raised to it; a member with that role or a higher one stays as\nthey are. A template cannot be joined, and a private board is not there for who is\nno member of it.",
+        "description": "Makes the user a member of an open board, with the board's minimum role. A member\nbelow that role is raised to it; a member with that role or a higher one stays as\nthey are. A template cannot be joined (403 `template_not_joinable`), and a private board is not there for who is\nno member of it.",
         "operationId": "joinContainer",
         "parameters": [
           {
@@ -51690,7 +51730,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/markdown/export": {
       "get": {
-        "description": "A ZIP of Markdown files of the container, for another tool to read, offered as a\ndownload with its length, for those `exportContainerArchive` gives the archive to\n(a diary to its owner alone, as every route of one), and under its limits (one\nexport at a time, `max_concurrent_exports`, `export_stall_seconds`). A session\nalone: a personal API token is refused.\n\nThe ZIP holds a folder of the container's name, and in it a `.md` file for each\npage of a wiki (in folders as its tree has them: a page with pages below it has a\nfolder of its name beside its file), each card of a board but its templates\n(`cards/<number>-<title>.md`, and all of them in `board.csv`), each unit of a course\n(a chapter is a folder of its units), and each entry of a diary\n(`entries/<YYYY-MM-DD>.md`); and the files their bodies show and the attachments of\nthe cards in `files/`, named as they were uploaded. A name is one any system takes,\nand one of its own in its folder (` (2)` after a second). A file starts with its\nfront matter in YAML (`title`, `created`, `updated` in UTC, and a card's `number`\nand `attachments`, a page's `icon`, a unit's `amount`, `amountUnit` and\n`scheduledDate`, an entry's `date`, `mood`, `weather` and `place`), then its title\nas a heading and its body in Markdown as `getCard` writes one with `format=markdown`,\nbut that a file, a page, a card or a unit the ZIP holds is linked where it is (a\nrelative link), a person is named in plain text (`@name`), and what else a reference\nnames is its title where the user reads it, `[[id]]` where not. Comments, the trash\nand the versions of bodies are not in it. It is 400 for a trip, as\n`exportContainerArchive` is.",
+        "description": "A ZIP of Markdown files of the container, for another tool to read, offered as a\ndownload with its length, for those `exportContainerArchive` gives the archive to\n(a diary to its owner alone, as every route of one), and under its limits (one\nexport at a time, `max_concurrent_exports`, `export_stall_seconds`). A session\nalone: a personal API token is refused.\n\nThe ZIP holds a folder of the container's name, and in it a `.md` file for each\npage of a wiki (in folders as its tree has them: a page with pages below it has a\nfolder of its name beside its file), each card of a board but its templates\n(`cards/<number>-<title>.md`, and all of them in `board.csv`), each unit of a course\n(a chapter is a folder of its units), and each entry of a diary\n(`entries/<YYYY-MM-DD>.md`); and the files their bodies show and the attachments of\nthe cards in `files/`, named as they were uploaded. A name is one any system takes,\nand one of its own in its folder (` (2)` after a second). A file starts with its\nfront matter in YAML (`title`, `created`, `updated` in UTC, and a card's `number`\nand `attachments`, a page's `icon`, a unit's `amount`, `amountUnit` and\n`scheduledDate`, an entry's `date`, `mood`, `weather` and `place`), then its title\nas a heading and its body in Markdown as `getCard` writes one with `format=markdown`,\nbut that a file, a page, a card or a unit the ZIP holds is linked where it is (a\nrelative link), a person is named in plain text (`@name`), and what else a reference\nnames is its title where the user reads it, `[[id]]` where not. Comments, the trash\nand the versions of bodies are not in it. It is 400 (`archive_unsupported_kind`) for a trip, as\n`exportContainerArchive` is.",
         "operationId": "exportContainerMarkdown",
         "parameters": [
           {
@@ -52256,7 +52296,7 @@
         ]
       },
       "put": {
-        "description": "Keeps the settings of the container's site, whole: `slug` is its address, 4 to 64\nsmall ASCII letters, digits and hyphens, not at its ends, one over the server, and not\none the server keeps for itself (`api`, `shared`, `static` and such); `siteTitle` (at\nmost 120 characters; empty for the container's title) and `siteDescription` (at most\n300) are what the site and link previews show. `enabled` publishes it at\n`/s/{slug}`; `allowSearch` lets readers search it (on unless sent `false`);\n`allowTemplateClone` lets a signed-in reader copy it into a workspace of their own\n(`clonePublicSite`); `allowIndexing` lets search engines index it, which it is not\n(`noindex`) otherwise. 409 with the reason `slug_taken` for an address another site\nhas. Where the server is configured without public links every request is 403\n(`sharing_disabled`); while the organization has its public links off, enabling a\nsite is 403 (`public_links_off`). A board or a wiki of the user's own space is not\npublished (403). For the container's admins; a diary, a course or a trip is 404.",
+        "description": "Keeps the settings of the container's site, whole: `slug` is its address, 4 to 64\nsmall ASCII letters, digits and hyphens, not at its ends, one over the server, and not\none the server keeps for itself (`api`, `shared`, `static` and such); `siteTitle` (at\nmost 120 characters; empty for the container's title) and `siteDescription` (at most\n300) are what the site and link previews show. `enabled` publishes it at\n`/s/{slug}`; `allowSearch` lets readers search it (on unless sent `false`);\n`allowTemplateClone` lets a signed-in reader copy it into a workspace of their own\n(`clonePublicSite`); `allowIndexing` lets search engines index it, which it is not\n(`noindex`) otherwise. 409 with the reason `slug_taken` for an address another site\nhas. Where the server is configured without public links every request is 403\n(`sharing_disabled`); while the organization has its public links off, enabling a\nsite is 403 (`public_links_off`). A board or a wiki of the user's own space is not\npublished (403 `personal_space_not_publishable`). For the container's admins; a diary, a course or a trip is 404.",
         "operationId": "setPublicSiteSettings",
         "parameters": [
           {
@@ -52878,7 +52918,7 @@
     },
     "/api/v1/w/{workspaceId}/courses/{courseId}/exams/{examId}/my-score": {
       "delete": {
-        "description": "Deletes the caller's own personal score on the exam (idempotent if none exists).\nEnrolled course members and personal-space owners may delete their own score; unjoined\nopen-course readers are refused with 403.",
+        "description": "Deletes the caller's own personal score on the exam (idempotent if none exists).\nEnrolled course members and personal-space owners may delete their own score; unjoined\nopen-course readers are refused with 403 (`join_required`).",
         "operationId": "deleteMyExamScore",
         "parameters": [
           {
@@ -55697,7 +55737,7 @@
     },
     "/api/v1/w/{workspaceId}/courses/{courseId}/units/{unitId}/schedule": {
       "put": {
-        "description": "Sets the caller's personal `plannedDate` (`YYYY-MM-DD`) on a live unit of the course,\nor clears it (`null`) to revert to the unit's shared `scheduledDate`. Preserves\n`completedAt` and `lastPosition`. Available to any enrolled course member (including\nviewers and invited guests) and personal-space owners; unjoined readers of an open\ncourse are refused with 403. Never visible to other members, workspace/org admins, or\npublic link readers, and emits no websocket broadcasts, webhooks, search updates, or\naudit logs. Chapters, trashed units, units of another course, and non-course\ncontainers answer 404.",
+        "description": "Sets the caller's personal `plannedDate` (`YYYY-MM-DD`) on a live unit of the course,\nor clears it (`null`) to revert to the unit's shared `scheduledDate`. Preserves\n`completedAt` and `lastPosition`. Available to any enrolled course member (including\nviewers and invited guests) and personal-space owners; unjoined readers of an open\ncourse are refused with 403 (`join_required`). Never visible to other members, workspace/org admins, or\npublic link readers, and emits no websocket broadcasts, webhooks, search updates, or\naudit logs. Chapters, trashed units, units of another course, and non-course\ncontainers answer 404.",
         "operationId": "putUnitSchedule",
         "parameters": [
           {
@@ -55875,7 +55915,7 @@
     },
     "/api/v1/w/{workspaceId}/diaries/import": {
       "post": {
-        "description": "Imports entries and `photos/*` from a Day One `.zip` archive uploaded via TUS v1.0.0\n(`purpose=import`) into `diaryId` in the authenticated user's own personal space.\nRefused outside the caller's personal space (`404`) and without a password-confirmed\nsession (`401` `password_sign_in_required`). Multiple entries on the same local date\nor entries landing on a date that already has diary text append cleanly beneath an\n`HH:MM` divider without overwriting existing diary text.",
+        "description": "Imports entries and `photos/*` from a Day One `.zip` archive uploaded via TUS v1.0.0\n(`purpose=import`) into `diaryId` in the authenticated user's own personal space.\nRefused outside the caller's personal space (`403` `personal_space_only` / `404`) and without a password-confirmed\nsession (`401` `password_sign_in_required`). Multiple entries on the same local date\nor entries landing on a date that already has diary text append cleanly beneath an\n`HH:MM` divider without overwriting existing diary text.",
         "operationId": "importDiaryDayOne",
         "parameters": [
           {
@@ -57871,7 +57911,7 @@
         ]
       },
       "post": {
-        "description": "Makes a link that lets whoever accepts it into the workspace, and answers it with\nits `token`: the one time the token is told, as the server keeps its digest only. A\nlink ends seven days after it was made, or when it is revoked, and lets nobody in\nfrom the moment who made it could no longer make it.\n\nWith the `role` `member` the link makes members of the workspace, as often as it is\nused, and names no board. Only the workspace's administrators make one: anybody\nelse who works there is refused (403). Whoever accepts it becomes a member of the\nworkspace's organization too.\n\nWith the `role` `guest` the link lets one person, once, onto the board or the wiki\n`containerId` of the workspace, in the role `containerRole` (`viewer`, `commenter` or\n`editor`; an editor if left out): a guest of the workspace, who sees that board or\nwiki and nothing else of it.\nWho adds members to the board makes one (its admins, and the workspace's\nadministrators), while the workspace lets guests be invited\n(`setGuestInvitations`); anybody else who sees the board is refused (403), and a\nboard the user does not see, or of another workspace, is not there (404). A\ntemplate takes no guests (400).\n\nA guest of the workspace is told that it is not there (404).",
+        "description": "Makes a link that lets whoever accepts it into the workspace, and answers it with\nits `token`: the one time the token is told, as the server keeps its digest only. A\nlink ends seven days after it was made, or when it is revoked, and lets nobody in\nfrom the moment who made it could no longer make it.\n\nWith the `role` `member` the link makes members of the workspace, as often as it is\nused, and names no board. Only the workspace's administrators make one: anybody\nelse who works there is refused (403). Whoever accepts it becomes a member of the\nworkspace's organization too.\n\nWith the `role` `guest` the link lets one person, once, onto the board or the wiki\n`containerId` of the workspace, in the role `containerRole` (`viewer`, `commenter` or\n`editor`; an editor if left out): a guest of the workspace, who sees that board or\nwiki and nothing else of it.\nWho adds members to the board makes one (its admins, and the workspace's\nadministrators), while the workspace lets guests be invited (`setGuestInvitations`,\nelse 403 `guest_invitations_disabled`); anybody else who sees the board is refused (403), and a\nboard the user does not see, or of another workspace, is not there (404). A\ntemplate takes no guests (400).\n\nA guest of the workspace is told that it is not there (404).",
         "operationId": "createInvitation",
         "parameters": [
           {
@@ -67407,7 +67447,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "The users with the identifiers of the body that the user sees in the workspace, each\nonce; the body names at least one and at most 200: an empty list, or a longer one,\nis 400. An identifier of\nsomebody the user does not see finds nothing, as one of nobody: the answer does not\ntell them apart. The user sees whom `getWorkspaceUsers` finds, and who created or\nlast changed a card, block or comment of a board of the workspace they read, also\nafter leaving the workspace. Oldest account first, not in the order of the request:\nby `createdAt`, then by identifier.\n\nAn account that was deleted is answered to whoever asks by its identifier, seen\nbefore or not, as what is left of it: the identifier, an empty `username`, `email`\nand `displayName`, every part of the name empty, no title nor credentials,\n`nameShown` `name`, `createdAt` and `updatedAt` both zero, and `deletedAt` absent: no\ntime of the account is answered, neither when it went nor when it was asked to (the\nidentifier is kept as it was made). The empty `username` is what tells it, not a\ntime: a page shows a deleted user where it wrote or is mentioned.\n`deletedAt` is present for a writer whose account waits to be deleted, who is\nanswered as they are, with their name.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The users with the identifiers of the body that the user sees in the workspace, each once;\nthe body names at least one and at most 200 (empty or longer is 400). An identifier of\nsomebody the user does not see finds nothing, as one of nobody: the answer does not tell them\napart. The user sees whom `getWorkspaceUsers` finds, and who created or last changed a card,\nblock or comment of a board of the workspace they read, also after leaving the workspace.\nOldest account first, not in the order of the request: by `createdAt`, then by identifier.\n\nAn account that was deleted is answered to whoever asks by its identifier, seen\nbefore or not, as what is left of it: the identifier, an empty `username`, `email`\nand `displayName`, every part of the name empty, no title nor credentials,\n`nameShown` `name`, `createdAt` and `updatedAt` both zero, and `deletedAt` absent: no\ntime of the account is answered, neither when it went nor when it was asked to (the\nidentifier is kept as it was made). The empty `username` is what tells it, not a\ntime: a page shows a deleted user where it wrote or is mentioned.\n`deletedAt` is present for a writer whose account waits to be deleted, who is\nanswered as they are, with their name.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceUsersById",
         "parameters": [
           {

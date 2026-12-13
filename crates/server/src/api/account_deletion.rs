@@ -23,7 +23,7 @@ use super::{ApiResult, decode_object, json_response, no_content};
 use crate::app::{App, download, utc_day};
 use crate::client_address::ClientAddress;
 use crate::connection::Connection;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::http_credentials;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -149,8 +149,8 @@ async fn handle_request_account_deletion(
 ///
 /// Puts the account of the session in use again, as it was: for the session of an
 /// account that waits to be deleted, which opens everything again from the next
-/// request. A session of an account that does not wait is 409, and so is one whose
-/// account is being erased already.
+/// request. A session of an account that does not wait is 409 (`account_deletion_not_pending`),
+/// and so is one whose account is being erased already.
 #[utoipa::path(
     delete,
     path = "/users/me/deletion",
@@ -163,9 +163,10 @@ async fn handle_cancel_account_deletion(
     account: AccountSession,
 ) -> ApiResult {
     if account.leaving.is_none() {
-        return Err(AppError::conflict(
-            "the account does not wait to be deleted",
-        ));
+        return Err(
+            AppError::conflict("the account does not wait to be deleted")
+                .with_reason(Reason::AccountDeletionNotPending),
+        );
     }
     app.cancel_account_deletion(&account.session.user_id)
         .await?;

@@ -3940,8 +3940,8 @@ export interface paths {
          * Take back the asking to delete the account
          * @description Puts the account of the session in use again, as it was: for the session of an
          *     account that waits to be deleted, which opens everything again from the next
-         *     request. A session of an account that does not wait is 409, and so is one whose
-         *     account is being erased already.
+         *     request. A session of an account that does not wait is 409 (`account_deletion_not_pending`),
+         *     and so is one whose account is being erased already.
          */
         delete: operations["cancelAccountDeletion"];
         options?: never;
@@ -5116,6 +5116,7 @@ export interface paths {
          *     properties and options its new cards need only from a user who may manage its
          *     properties; for another, the values that have none are left out and said in
          *     `warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.
+         *     Day One imports are refused here with 403 (`personal_space_only`).
          */
         post: operations["importArchive"];
         delete?: never;
@@ -6431,7 +6432,7 @@ export interface paths {
         put?: never;
         /**
          * Import a canvas onto a board
-         * @description The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 past it; at most 500 nodes
+         * @description The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 `file_too_large` past it; at most 500 nodes
          *     and 2000 edges, 400 past them), for whoever may add cards to the board, made in one
          *     write: a node of `text` a card, its first line the title (a `#` heading's text) and
          *     the rest its body in Markdown; a node of a file, a link or a group makes nothing
@@ -7382,10 +7383,10 @@ export interface paths {
         /**
          * Put a cover photo on an entry
          * @description The body is the photo: a JPEG, PNG, WebP, GIF or AVIF image of at most 10 MiB (413
-         *     past it), known by its leading bytes whatever `Content-Type` says; anything else,
-         *     SVG included, is refused (422). Its bytes count against the organization's storage
-         *     (507 `storage_full`). The cover the entry had is replaced and given back. Any member
-         *     who works in the workspace may.
+         *     `file_too_large` past it), known by its leading bytes whatever `Content-Type` says;
+         *     anything else, SVG included, is refused (422 `unsupported_image_format`). Its bytes count
+         *     against the organization's storage (507 `storage_full`). The cover the entry had is
+         *     replaced and given back. Any member who works in the workspace may.
          */
         put: operations["putCatalogEntryCover"];
         post?: never;
@@ -8129,7 +8130,7 @@ export interface paths {
          * Join an open board
          * @description Makes the user a member of an open board, with the board's minimum role. A member
          *     below that role is raised to it; a member with that role or a higher one stays as
-         *     they are. A template cannot be joined, and a private board is not there for who is
+         *     they are. A template cannot be joined (403 `template_not_joinable`), and a private board is not there for who is
          *     no member of it.
          */
         post: operations["joinContainer"];
@@ -8190,7 +8191,7 @@ export interface paths {
          *     but that a file, a page, a card or a unit the ZIP holds is linked where it is (a
          *     relative link), a person is named in plain text (`@name`), and what else a reference
          *     names is its title where the user reads it, `[[id]]` where not. Comments, the trash
-         *     and the versions of bodies are not in it. It is 400 for a trip, as
+         *     and the versions of bodies are not in it. It is 400 (`archive_unsupported_kind`) for a trip, as
          *     `exportContainerArchive` is.
          */
         get: operations["exportContainerMarkdown"];
@@ -8351,7 +8352,7 @@ export interface paths {
          *     has. Where the server is configured without public links every request is 403
          *     (`sharing_disabled`); while the organization has its public links off, enabling a
          *     site is 403 (`public_links_off`). A board or a wiki of the user's own space is not
-         *     published (403). For the container's admins; a diary, a course or a trip is 404.
+         *     published (403 `personal_space_not_publishable`). For the container's admins; a diary, a course or a trip is 404.
          */
         put: operations["setPublicSiteSettings"];
         post?: never;
@@ -8568,7 +8569,7 @@ export interface paths {
          * Delete my score on a course exam
          * @description Deletes the caller's own personal score on the exam (idempotent if none exists).
          *     Enrolled course members and personal-space owners may delete their own score; unjoined
-         *     open-course readers are refused with 403.
+         *     open-course readers are refused with 403 (`join_required`).
          */
         delete: operations["deleteMyExamScore"];
         options?: never;
@@ -9426,7 +9427,7 @@ export interface paths {
          *     or clears it (`null`) to revert to the unit's shared `scheduledDate`. Preserves
          *     `completedAt` and `lastPosition`. Available to any enrolled course member (including
          *     viewers and invited guests) and personal-space owners; unjoined readers of an open
-         *     course are refused with 403. Never visible to other members, workspace/org admins, or
+         *     course are refused with 403 (`join_required`). Never visible to other members, workspace/org admins, or
          *     public link readers, and emits no websocket broadcasts, webhooks, search updates, or
          *     audit logs. Chapters, trashed units, units of another course, and non-course
          *     containers answer 404.
@@ -9482,7 +9483,7 @@ export interface paths {
          * Import a Day One `.zip` export into a personal diary
          * @description Imports entries and `photos/*` from a Day One `.zip` archive uploaded via TUS v1.0.0
          *     (`purpose=import`) into `diaryId` in the authenticated user's own personal space.
-         *     Refused outside the caller's personal space (`404`) and without a password-confirmed
+         *     Refused outside the caller's personal space (`403` `personal_space_only` / `404`) and without a password-confirmed
          *     session (`401` `password_sign_in_required`). Multiple entries on the same local date
          *     or entries landing on a date that already has diary text append cleanly beneath an
          *     `HH:MM` divider without overwriting existing diary text.
@@ -10141,8 +10142,8 @@ export interface paths {
          *     `editor`; an editor if left out): a guest of the workspace, who sees that board or
          *     wiki and nothing else of it.
          *     Who adds members to the board makes one (its admins, and the workspace's
-         *     administrators), while the workspace lets guests be invited
-         *     (`setGuestInvitations`); anybody else who sees the board is refused (403), and a
+         *     administrators), while the workspace lets guests be invited (`setGuestInvitations`,
+         *     else 403 `guest_invitations_disabled`); anybody else who sees the board is refused (403), and a
          *     board the user does not see, or of another workspace, is not there (404). A
          *     template takes no guests (400).
          *
@@ -13155,14 +13156,12 @@ export interface paths {
         put?: never;
         /**
          * Users of a workspace by their identifiers
-         * @description The users with the identifiers of the body that the user sees in the workspace, each
-         *     once; the body names at least one and at most 200: an empty list, or a longer one,
-         *     is 400. An identifier of
-         *     somebody the user does not see finds nothing, as one of nobody: the answer does not
-         *     tell them apart. The user sees whom `getWorkspaceUsers` finds, and who created or
-         *     last changed a card, block or comment of a board of the workspace they read, also
-         *     after leaving the workspace. Oldest account first, not in the order of the request:
-         *     by `createdAt`, then by identifier.
+         * @description The users with the identifiers of the body that the user sees in the workspace, each once;
+         *     the body names at least one and at most 200 (empty or longer is 400). An identifier of
+         *     somebody the user does not see finds nothing, as one of nobody: the answer does not tell them
+         *     apart. The user sees whom `getWorkspaceUsers` finds, and who created or last changed a card,
+         *     block or comment of a board of the workspace they read, also after leaving the workspace.
+         *     Oldest account first, not in the order of the request: by `createdAt`, then by identifier.
          *
          *     An account that was deleted is answered to whoever asks by its identifier, seen
          *     before or not, as what is left of it: the identifier, an empty `username`, `email`
@@ -35854,7 +35853,7 @@ export interface operations {
                     "application/json": components["schemas"]["PageAppearance"];
                 };
             };
-            /** @description Missing file part or unsupported/non-raster image format. */
+            /** @description Missing file part or unsupported/non-raster image format (`unsupported_image_format`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -35881,7 +35880,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Cover image exceeds 5 MiB. */
+            /** @description Cover image exceeds 5 MiB (`file_too_large`). */
             413: {
                 headers: {
                     [name: string]: unknown;

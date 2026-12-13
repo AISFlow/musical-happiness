@@ -14,7 +14,7 @@ use crate::api::contract::tag;
 use crate::api::workspace::{InContainer, InWorkspace};
 use crate::api::{ApiResult, decode_object, device, json_response};
 use crate::app::{App, ImportFormat, ImportSummary, NoteGrouping, NoteImport};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 
 /// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
@@ -125,6 +125,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// properties and options its new cards need only from a user who may manage its
 /// properties; for another, the values that have none are left out and said in
 /// `warnings`. An `.ics` event whose `UID` a card of the board already has is skipped.
+/// Day One imports are refused here with 403 (`personal_space_only`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/archive/import",
@@ -159,7 +160,8 @@ async fn handle_import(InContainer(ws): InContainer, headers: HeaderMap, body: B
     if format == ImportFormat::Dayone {
         return Err(AppError::forbidden(
             "Day One imports are permitted only in a personal-space diary",
-        ));
+        )
+        .with_reason(Reason::PersonalSpaceOnly));
     }
     let target_board = board_id
         .as_deref()

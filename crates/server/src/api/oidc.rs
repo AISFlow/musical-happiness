@@ -184,7 +184,9 @@ async fn handle_start(
 ) -> ApiResult {
     let org_id = query.org;
     if org_id.is_empty() {
-        return Err(AppError::bad_request("the query parameter org is required"));
+        return Err(
+            AppError::bad_request("the query parameter org is required").with_parameter("org")
+        );
     }
     let address = address_of(client);
     let started = match link_password(&body)? {

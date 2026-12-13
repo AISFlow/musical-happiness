@@ -23,7 +23,7 @@ use super::files::NOT_MULTIPART;
 use super::workspace::InContainer;
 use super::{ApiResult, decode_object, json_response, limits, no_content};
 use crate::app::{App, BlobCapture, CoverPlace, FILE, StreamingBlobSink};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 use crate::storage::StorageError;
 
@@ -59,7 +59,7 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 /// A failure to read the form, as the client is told it: a body past its limit is `413`.
 fn multipart_failure(error: &MultipartError) -> AppError {
     if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        AppError::payload_too_large(COVER_MAX_BYTES)
+        AppError::payload_too_large(COVER_MAX_BYTES).with_reason(Reason::FileTooLarge)
     } else {
         AppError::bad_request(error.body_text())
     }
@@ -189,10 +189,10 @@ async fn handle_delete_appearance(
     request_body(content = inline(FileForm), content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Cover uploaded and attached.", body = PageAppearance),
-        (status = 400, description = "Missing file part or unsupported/non-raster image format.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "Missing file part or unsupported/non-raster image format (`unsupported_image_format`).", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Caller lacks edit permission on the owning container.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Target does not exist or caller cannot view it.", body = Problem, content_type = "application/problem+json"),
-        (status = 413, description = "Cover image exceeds 5 MiB.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "Cover image exceeds 5 MiB (`file_too_large`).", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "Organization storage quota is full.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -222,7 +222,7 @@ async fn handle_upload_appearance_cover(
         if !limits::waits_to_send(&headers) {
             limits::discard(&mut multipart, 0).await;
         }
-        return Err(AppError::payload_too_large(COVER_MAX_BYTES));
+        return Err(AppError::payload_too_large(COVER_MAX_BYTES).with_reason(Reason::FileTooLarge));
     }
     let result = stream_cover_multipart(
         &ws.app,
@@ -282,7 +282,9 @@ async fn ingest_cover_field(
         total = total.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
         if total > COVER_MAX_BYTES {
             sink.abort().await;
-            return Err(AppError::payload_too_large(COVER_MAX_BYTES));
+            return Err(
+                AppError::payload_too_large(COVER_MAX_BYTES).with_reason(Reason::FileTooLarge)
+            );
         }
         if sniffed.is_none() {
             let need = MAGIC_SNIFF_BYTES.saturating_sub(prefix.len());
@@ -292,7 +294,8 @@ async fn ingest_cover_field(
                     sink.abort().await;
                     return Err(AppError::bad_request(
                         "cover image must be PNG, JPEG, WebP, GIF, or AVIF",
-                    ));
+                    )
+                    .with_reason(Reason::UnsupportedImageFormat));
                 };
                 sniffed = Some(mime);
             }
@@ -301,9 +304,10 @@ async fn ingest_cover_field(
     }
     let Some(mime) = sniffed.or_else(|| CoverMime::sniff(&prefix)) else {
         sink.abort().await;
-        return Err(AppError::bad_request(
-            "cover image must be PNG, JPEG, WebP, GIF, or AVIF",
-        ));
+        return Err(
+            AppError::bad_request("cover image must be PNG, JPEG, WebP, GIF, or AVIF")
+                .with_reason(Reason::UnsupportedImageFormat),
+        );
     };
     let place = CoverPlace {
         workspace_id,

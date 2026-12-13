@@ -10,7 +10,7 @@ use fvoci_model::{
 };
 
 use super::{App, ContainerAccess, Reached};
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 use crate::metrics::UnitCompletionAction;
 use crate::permissions::ContainerPermission;
 
@@ -29,9 +29,10 @@ pub const PROGRESS_DENIED: &str = "access denied to update unit progress";
 pub fn require_progress_recorder(on: &Reached) -> Result<&Container, AppError> {
     let course = on.require(ContainerPermission::View, PROGRESS_DENIED)?;
     if !on.access().is_some_and(ContainerAccess::has_membership) {
-        return Err(AppError::forbidden(
-            "join the course before recording progress",
-        ));
+        return Err(
+            AppError::forbidden("join the course before recording progress")
+                .with_reason(Reason::JoinRequired),
+        );
     }
     Ok(course)
 }

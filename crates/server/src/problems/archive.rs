@@ -24,6 +24,20 @@ pub(super) fn describe_archive(reason: Reason) -> Option<&'static str> {
              ASCII as its code point. Rename one and zip the archive again. Nothing of the \
              archive is stored."
         }
+        Reason::UnsupportedImageFormat => {
+            "Status 400 (`uploadAppearanceCover`) or 422 (`putCatalogEntryCover`): the uploaded \
+             cover is not a supported raster image (PNG, JPEG, WebP, GIF, or AVIF) by its leading \
+             bytes. Convert or choose a supported raster image and try again."
+        }
+        Reason::ArchiveUnsupportedKind => {
+            "Status 400 (`exportContainerArchive`, `exportContainerMarkdown`): this container \
+             kind (such as a trip) has no archive export. Use the kind's own export endpoints \
+             (for example `exportTripIcs`, `exportTripGpx`, or the trip workbook)."
+        }
+        Reason::PersonalSpaceOnly => {
+            "Status 403 (`importArchive`, `importDiaryDayOne`): Day One diary imports are \
+             permitted only into a diary inside the caller's own personal space."
+        }
         _ => return None,
     })
 }
