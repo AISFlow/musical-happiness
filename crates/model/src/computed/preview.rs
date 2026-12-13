@@ -49,11 +49,22 @@ pub struct FormulaPreview {
 impl BoardSource {
     /// What `request`'s formula would come to on the board, for a reader whose clock is
     /// `clock`.
-    #[must_use]
-    pub fn preview(&self, request: &FormulaPreviewRequest, clock: Clock<'_>) -> FormulaPreview {
-        let refused = |error: FormulaError| FormulaPreview {
-            error: Some(error),
-            ..FormulaPreview::default()
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CardPropertyError::TooManyComputedProperties`] when previewing a new
+    /// formula property (`property_id` omitted) on a board already at its computed-property
+    /// cap.
+    pub fn preview(
+        &self,
+        request: &FormulaPreviewRequest,
+        clock: Clock<'_>,
+    ) -> Result<FormulaPreview, CardPropertyError> {
+        let refused = |error: FormulaError| {
+            Ok(FormulaPreview {
+                error: Some(error),
+                ..FormulaPreview::default()
+            })
         };
         let mut definitions = self.definitions.clone();
         let id = if let Some(id) = request.property_id.as_deref() {
@@ -81,6 +92,9 @@ impl BoardSource {
             Err(CardPropertyError::ComputedCycle { .. }) => {
                 return refused(FormulaError::at(FormulaErrorKind::Cycle, 0));
             }
+            Err(error @ CardPropertyError::TooManyComputedProperties { .. }) => {
+                return Err(error);
+            }
             Err(_) => {
                 return refused(FormulaError::at(FormulaErrorKind::UnsupportedProperty, 0));
             }
@@ -97,10 +111,53 @@ impl BoardSource {
                 }
             }
         }
-        FormulaPreview {
+        Ok(FormulaPreview {
             value_type: plan.type_of(&id),
             error: None,
             values,
-        }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::computed::MAX_COMPUTED_PROPERTIES;
+
+    #[test]
+    fn preview_returns_typed_error_when_exceeding_max_computed_properties() {
+        let definitions = (0..MAX_COMPUTED_PROPERTIES)
+            .map(|idx| CardPropertyDefinition {
+                formula: Some("1".to_owned()),
+                ..CardPropertyDefinition::new(
+                    format!("f{idx}"),
+                    format!("F{idx}"),
+                    PropertyType::Formula,
+                )
+            })
+            .collect();
+        let source = BoardSource {
+            definitions,
+            ..BoardSource::default()
+        };
+        let request = FormulaPreviewRequest {
+            formula: "1 + 1".to_owned(),
+            property_id: None,
+        };
+        let err = source
+            .preview(
+                &request,
+                Clock {
+                    now: 0,
+                    zone: &jiff::tz::TimeZone::UTC,
+                },
+            )
+            .expect_err("must reject exceeding MAX_COMPUTED_PROPERTIES");
+        assert_eq!(
+            err,
+            CardPropertyError::TooManyComputedProperties {
+                limit: MAX_COMPUTED_PROPERTIES,
+            }
+        );
     }
 }

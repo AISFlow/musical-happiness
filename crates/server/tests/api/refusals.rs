@@ -645,8 +645,7 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
             &json!({ "visibility": "open", "title": over_title }),
         )
         .await;
-    bad_title.check_bad_request();
-    assert_eq!(refused(&bad_title), pairs(&[("/title", "too_long")]));
+    assert_too_long(&bad_title, "/title", CONTAINER_TITLE_MAX_CHARS);
 
     let bad_desc = th
         .client
@@ -655,8 +654,7 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
             &json!({ "visibility": "open", "title": "ok", "description": over_desc }),
         )
         .await;
-    bad_desc.check_bad_request();
-    assert_eq!(refused(&bad_desc), pairs(&[("/description", "too_long")]));
+    assert_too_long(&bad_desc, "/description", CONTAINER_DESCRIPTION_MAX_CHARS);
 
     let bad_prop = th
         .client
@@ -669,12 +667,7 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
             }),
         )
         .await;
-    bad_prop.check_bad_request();
-    assert_eq!(
-        refused(&bad_prop),
-        pairs(&[("/cardProperties", "too_long")])
-    );
-    assert_eq!(bad_prop.value()["limit"], json!(PROPERTY_NAME_MAX_CHARS));
+    assert_too_long(&bad_prop, "/cardProperties/0/name", PROPERTY_NAME_MAX_CHARS);
 
     let created: Value = th
         .client
@@ -696,17 +689,16 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
         .client
         .patch(&patch_path, &json!({ "title": over_title }))
         .await;
-    bad_patch_title.check_bad_request();
-    assert_eq!(refused(&bad_patch_title), pairs(&[("/title", "too_long")]));
+    assert_too_long(&bad_patch_title, "/title", CONTAINER_TITLE_MAX_CHARS);
 
     let bad_patch_desc = th
         .client
         .patch(&patch_path, &json!({ "description": over_desc }))
         .await;
-    bad_patch_desc.check_bad_request();
-    assert_eq!(
-        refused(&bad_patch_desc),
-        pairs(&[("/description", "too_long")])
+    assert_too_long(
+        &bad_patch_desc,
+        "/description",
+        CONTAINER_DESCRIPTION_MAX_CHARS,
     );
 
     let bad_patch_prop = th
@@ -718,20 +710,23 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
             }),
         )
         .await;
-    bad_patch_prop.check_bad_request();
-    assert_eq!(
-        refused(&bad_patch_prop),
-        pairs(&[("/updatedCardProperties", "too_long")])
-    );
-    assert_eq!(
-        bad_patch_prop.value()["limit"],
-        json!(PROPERTY_NAME_MAX_CHARS)
+    assert_too_long(
+        &bad_patch_prop,
+        "/updatedCardProperties/0/name",
+        PROPERTY_NAME_MAX_CHARS,
     );
 
     check_category_name_bounds(&th.client, &me.id).await;
     check_system_category_patch_ignores_overlong_name(&th, &me.id).await;
     check_duplicate_and_two_way_relation_at_title_limit(&th.client, board_id).await;
     th.teardown().await;
+}
+
+#[track_caller]
+fn assert_too_long(res: &ApiResponse, pointer: &str, limit: usize) {
+    res.check_bad_request();
+    assert_eq!(refused(res), pairs(&[(pointer, "too_long")]), "{pointer}");
+    assert_eq!(res.value()["limit"], json!(limit), "{pointer} limit");
 }
 
 async fn check_system_category_patch_ignores_overlong_name(
@@ -832,6 +827,16 @@ async fn check_duplicate_and_two_way_relation_at_title_limit(client: &Client, ma
         "default reciprocal name keeps the leading 200 chars of the source board title"
     );
 
+    check_paired_property_name_bounds(client, source_id, target_id, &prop_ab, &prop_ba).await;
+}
+
+async fn check_paired_property_name_bounds(
+    client: &Client,
+    source_id: &str,
+    target_id: &str,
+    prop_ab: &str,
+    prop_ba: &str,
+) {
     let over_paired = "속".repeat(PROPERTY_NAME_MAX_CHARS + 1);
     let bad_paired = client
         .patch(
@@ -844,19 +849,107 @@ async fn check_duplicate_and_two_way_relation_at_title_limit(client: &Client, ma
                     "pairedBoardId": target_id,
                     "pairedPropertyId": prop_ba,
                 }],
-                "pairedPropertyNames": { &prop_ab: over_paired },
+                "pairedPropertyNames": { prop_ab: over_paired },
             }),
         )
         .await;
-    bad_paired.check_bad_request();
+    assert_too_long(
+        &bad_paired,
+        &format!("/pairedPropertyNames/{prop_ab}"),
+        PROPERTY_NAME_MAX_CHARS,
+    );
+
+    let escaped_paired = client
+        .patch(
+            &format!("{TEST_WS}/containers/{source_id}"),
+            &json!({ "pairedPropertyNames": { "a/b~c": over_paired } }),
+        )
+        .await;
+    assert_too_long(
+        &escaped_paired,
+        "/pairedPropertyNames/a~1b~0c",
+        PROPERTY_NAME_MAX_CHARS,
+    );
+}
+
+/// Deliverable 6 (`#394`/`#395`): invalid `groupValue` on `moveViewCards` points at
+/// `/groupValue`, and `formula-preview` exceeding `MAX_COMPUTED_PROPERTIES` returns 400
+/// with `reason = "too_many_computed_properties"` and `limit`.
+#[tokio::test]
+async fn card_moves_points_at_group_value_and_formula_preview_reports_computed_limit() {
+    let th = Setup::native().start().await.init_basic().await;
+    let mut props: Vec<Value> = (0..fvoci_model::computed::MAX_COMPUTED_PROPERTIES)
+        .map(|i| {
+            json!({
+                "id": format!("f{i}"),
+                "name": format!("F{i}"),
+                "type": "formula",
+                "formula": "1",
+            })
+        })
+        .collect();
+    props.push(json!({
+        "id": "status",
+        "name": "Status",
+        "type": "select",
+        "options": [{"id": "open", "label": "Open", "color": "default"}],
+    }));
+    let board: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "visibility": "open",
+                "title": "Moves & Formulas",
+                "cardProperties": props,
+            }),
+        )
+        .await
+        .created_json();
+    let board_id = board["id"].as_str().expect("board id");
+    let view_id = crate::card_moves::view_of(&th.client, board_id).await;
+    let card: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards"),
+            &json!({"title": "Card 1"}),
+        )
+        .await
+        .created_json();
+    let card_id = card["id"].as_str().expect("card id");
+
+    let bad_move = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/views/{view_id}/card-moves"),
+            &json!({
+                "cardIds": [card_id],
+                "groupPropertyId": "status",
+                "groupValue": {"not": "a select string"},
+            }),
+        )
+        .await;
+    bad_move.check_bad_request();
+    assert_eq!(refused(&bad_move), pairs(&[("/groupValue", "invalid")]));
+
+    let bad_preview = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/formula-preview"),
+            &json!({"formula": "1 + 1"}),
+        )
+        .await;
+    bad_preview.check_bad_request();
+    let preview_body = bad_preview.value();
     assert_eq!(
-        refused(&bad_paired),
-        pairs(&[("/updatedCardProperties", "too_long")]),
-        "explicit overlong pairedPropertyNames names /updatedCardProperties with too_long"
+        preview_body["reason"],
+        json!("too_many_computed_properties"),
+        "{preview_body}"
     );
     assert_eq!(
-        bad_paired.value()["limit"],
-        json!(PROPERTY_NAME_MAX_CHARS),
-        "explicit overlong pairedPropertyNames reports property name limit"
+        preview_body["limit"],
+        json!(fvoci_model::computed::MAX_COMPUTED_PROPERTIES),
+        "{preview_body}"
     );
+    th.teardown().await;
 }

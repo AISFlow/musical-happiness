@@ -132,7 +132,7 @@ impl Store {
                     title: row.text(2)?,
                     created_by: row.opt_id(3)?,
                     made: MadeAt {
-                        instant: row.exact_time(4)?,
+                        instant: row.time_micros(4)?,
                         id: id.clone(),
                     },
                     id,

@@ -61,7 +61,7 @@ mod edu;
 mod email_change;
 mod email_revert;
 pub mod embeddings;
-pub mod entitlements;
+mod entitlements;
 mod error;
 mod favorites;
 mod feedback;
@@ -211,9 +211,6 @@ pub use email_change::{
 };
 pub use email_revert::{EMAIL_REVERT_LIFETIME_MILLIS, EmailRevert, EmailReverted};
 pub use entitlements::{CountedUsage, OrgPlan, OverPlan, PlanGrant, PlanGrantOutcome, TierRow};
-pub use error::{StoreError, Taken};
-pub use favorites::{FavoriteAdded, StoredFavorite};
-pub use file_refs::NewBodyFiles;
 pub use file_versions::{
     DEFAULT_FILE_VERSIONS_KEPT, FileVersionPair, FileVersionText, KeptFileVersion,
     MAX_VERSION_SEARCH_TEXT_BYTES, RestoredCopy, UnusableUpload, VersionAdded, VersionRestored,
@@ -286,7 +283,6 @@ pub use trash::{DeletedBlock, DeletedContainer, EmptyWorkspaceTrash, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
-pub use users::AdminChange;
 pub use visibility::{VisibilityScope, VisibilityVersion};
 pub use webhook_deliveries::{
     Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, NotedTest, PREVIOUS_SECRET_SIGNS_MILLIS,
@@ -297,6 +293,8 @@ pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
 pub use {audit_export::AuditExportCutoff, clock::Clock, connect::PoolStatus};
+pub use {entitlements::OrgPlanEduSnapshot, file_refs::NewBodyFiles, users::AdminChange};
+pub use {error::StoreError, error::Taken, favorites::FavoriteAdded, favorites::StoredFavorite};
 
 use db::Scope;
 use observe::Watch;

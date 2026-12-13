@@ -70,7 +70,9 @@ async fn handle_get_board_computed(
 /// `propertyId` (a formula property of the board) or of a new one, and answers the type
 /// it comes to and its values on the board's 20 oldest cards (those where it comes to
 /// something), computed as `getBoardComputed` computes them; or, for a formula that would
-/// be refused, what is wrong and the character it is at (`error`). Nothing is stored.
+/// be refused, what is wrong and the character it is at (`error`). Adding a preview
+/// formula past the board's computed-property cap is refused with 400 and the reason
+/// `too_many_computed_properties` (naming `limit`). Nothing is stored.
 ///
 /// For whoever may read the board, as `getBoardComputed` decides it.
 #[utoipa::path(

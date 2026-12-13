@@ -119,6 +119,7 @@ fn pin_boards_and_containers(p: &mut Pins) {
     p.max_lens(&[
         (titled, "title", BLK_TITLE),
         (ctrs, "title", C_TITLE),
+        ("CopyContainerToWorkspaceRequest", "title", C_TITLE),
         (ctrs, "description", C_DESC),
         ("Container ContainerPatch", "cardIdPrefix", PFX_MAX),
         ("Card", "order", ORD_MAX),
@@ -308,10 +309,12 @@ fn pin_fsrs_and_trips(p: &mut Pins) {
         TRIP_MAX_TITLE_CHARS as T_TITLE,
     };
 
+    let fsrs_cards = "CreateFsrsCard FsrsCard PatchFsrsCard";
     let ex = "NewTripExpense TripExpensePatch";
     let tr = "NewTripTraveler TripTravelerPatch";
     p.max_lens(&[
-        ("FsrsCard CreateHighlightCard", "front back", F_TXT),
+        (fsrs_cards, "front back", F_TXT),
+        ("CreateHighlightCard", "front back", F_TXT),
         ("FsrsSourceAnchor", "quote", F_QUOTE),
         ("FsrsSourceAnchor", "sectionAnchor", F_SEC),
         ("FsrsSourceAnchor", "targetId", F_TGT),
@@ -333,11 +336,11 @@ fn pin_fsrs_and_trips(p: &mut Pins) {
         (tr, "name", T_TITLE),
     ]);
     p.max_items(&[
-        ("FsrsCard", "tags", F_TAGS),
+        (fsrs_cards, "tags", F_TAGS),
         (ex, "fileIds", T_FILES),
         (ex, "splits", T_SPLITS),
     ]);
-    p.item_max("FsrsCard", "tags", F_TAG);
+    p.item_max(fsrs_cards, "tags", F_TAG);
     p.prop(ex, "currency", "pattern", &json!("^[A-Za-z]{1,8}$"));
     let cur = "defaultTripCurrency homeCurrency";
     p.prop(
@@ -346,7 +349,7 @@ fn pin_fsrs_and_trips(p: &mut Pins) {
         "pattern",
         &json!("^[A-Za-z]{1,8}$"),
     );
-    p.range("FsrsCard", "clozeIndex", MIN_CLOZE_INDEX, MAX_CLOZE_INDEX);
+    p.range(fsrs_cards, "clozeIndex", MIN_CLOZE_INDEX, MAX_CLOZE_INDEX);
     p.range("FsrsSourceAnchor", "pageNumber", 1, F_PAGE);
     p.range(ex, "amountMinor", 0, T_AMT);
     p.range("TripExpenseSplitInput", "shareMinor", 0, T_AMT);

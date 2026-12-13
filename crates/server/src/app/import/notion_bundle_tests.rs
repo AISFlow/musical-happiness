@@ -476,3 +476,15 @@ fn importers_cap_300_char_container_titles_and_emit_truncation_warning() {
         draft.summary.warnings
     );
 }
+
+#[test]
+fn notion_csv_whitespace_header_falls_back_to_column_number() {
+    let parsed = crate::app::import::notion_csv::parse_notion_csv(
+        "Name,   ,Status\nItem 1,alpha,Open\n",
+        &BundleLimits::default(),
+    )
+    .expect("parsed csv");
+    assert_eq!(parsed.card_properties.len(), 2);
+    assert_eq!(parsed.card_properties[0].name, "Column 1");
+    assert_eq!(parsed.card_properties[1].name, "Status");
+}

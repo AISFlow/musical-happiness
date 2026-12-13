@@ -105,10 +105,16 @@ impl App {
             return Err(AppError::forbidden("a system category cannot be deleted"));
         }
 
-        self.move_containers_to_default_category(user_id, workspace_id, category_id)
+        let default_category_id = self
+            .move_containers_to_default_category(user_id, workspace_id, category_id)
             .await?;
         self.store()
-            .delete_category(category_id, user_id, workspace_id)
+            .delete_category_moving_to_default(
+                category_id,
+                &default_category_id,
+                user_id,
+                workspace_id,
+            )
             .await?;
 
         // The category is gone from the store. What is sent to the user's connections is
@@ -155,7 +161,7 @@ impl App {
         user_id: &str,
         workspace_id: &str,
         source_category_id: &str,
-    ) -> Result<(), AppError> {
+    ) -> Result<String, AppError> {
         let category_containers = self.user_category_containers(user_id, workspace_id).await?;
         let Some(source) = category_containers
             .iter()
@@ -213,7 +219,7 @@ impl App {
                 .map_err(|error| error.context("moveBoardsToDefaultCategory"))?;
             }
         }
-        Ok(())
+        Ok(default.category.id.clone())
     }
 
     /// Puts a user's categories in a workspace into the given order and tells the user's

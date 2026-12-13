@@ -118,7 +118,7 @@ pub(crate) async fn convert_cartridge(
             &entries,
             plan,
             &texts,
-            title,
+            &title,
             bounds,
             deadline,
             &mut summary,

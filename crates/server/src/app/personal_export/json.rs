@@ -6,7 +6,6 @@ use std::io::SeekFrom;
 use std::path::PathBuf;
 
 use serde::Serialize;
-use tokio::fs::OpenOptions;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _, BufWriter};
 use unicode_normalization::{IsNormalized, UnicodeNormalization as _, is_nfc_quick};
 
@@ -180,18 +179,25 @@ impl SpillArray {
         // Reserve 2 bytes for the closing `]\n` so the archive budget is honored up front.
         writer.check_budget(projected.saturating_add(2))?;
         if self.spool.is_none() {
-            tokio::fs::create_dir_all(&self.dir)
-                .await
-                .map_err(|error| spool_io("prepare", &error))?;
-            let file_path = self.dir.join(format!("{}.spool", new_secret()));
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(&file_path)
-                .await
-                .map_err(|error| spool_io("create", &error))?;
-            self.spool = Some((Doomed::file(file_path), BufWriter::new(file)));
+            // Create the spool file and attach its `Doomed` cleanup guard inside the
+            // blocking task so dropping the future mid-await still cleans up the file.
+            let dir = self.dir.clone();
+            let file_path = dir.join(format!("{}.spool", new_secret()));
+            let (doomed, file) = tokio::task::spawn_blocking(move || {
+                std::fs::create_dir_all(&dir).map_err(|error| spool_io("prepare", &error))?;
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&file_path)
+                    .map_err(|error| spool_io("create", &error))?;
+                Ok::<_, AppError>((Doomed::file(file_path), tokio::fs::File::from_std(file)))
+            })
+            .await
+            .map_err(|error| {
+                AppError::internal(format_args!("export spool task failed: {error}"))
+            })??;
+            self.spool = Some((doomed, BufWriter::new(file)));
         }
         let Some((_, buf)) = &mut self.spool else {
             return Err(AppError::internal("export spool missing after creation"));

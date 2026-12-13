@@ -30,6 +30,11 @@ fn describe_computed(reason: Reason) -> Option<&'static str> {
              each other in a circle, which no value comes out of. Nothing was stored; the \
              detail names the properties of the circle."
         }
+        Reason::TooManyComputedProperties => {
+            "Status 400, storing or previewing a board's computed properties: the board would \
+             hold more formula and rollup properties together than `limit` allows. Remove an \
+             existing computed property before adding another."
+        }
         _ => return None,
     })
 }

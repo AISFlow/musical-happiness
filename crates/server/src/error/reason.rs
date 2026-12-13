@@ -398,6 +398,8 @@ reasons! {
     InvalidRollup => "invalid_rollup", "Rollup refused";
     /// Formulas and rollups of a board would read each other in a circle.
     ComputedCycle => "computed_cycle", "Computed properties read each other in a circle";
+    /// A board would hold more computed properties (formulas and rollups) than allowed.
+    TooManyComputedProperties => "too_many_computed_properties", "Too many computed properties";
     /// The slot of a booking page was booked first by someone else.
     SlotTaken => "slot_taken", "Slot taken";
     /// The booking page offers no slot at the time asked for.

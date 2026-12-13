@@ -47,9 +47,6 @@ pub(crate) enum Param {
     TimeMicros(i64),
     /// A time that may be `NULL`, as [`Self::Time`]. Made by [`OptTime`].
     OptTime(Option<i64>),
-    /// A raw PostgreSQL `timestamptz` binary value (microseconds since 2000-01-01 UTC),
-    /// for exact keyset cursors. Made by [`ExactTime`].
-    ExactTime(i64),
     /// Identifiers bound to one `uuid[]`, for `= ANY(...)`. Made by [`Ids`].
     Ids(Vec<Uuid>),
     /// Integers bound to one `bigint[]`, beside an [`Self::Ids`] of the same length in
@@ -99,18 +96,6 @@ pub(crate) struct Time(pub(crate) i64);
 /// as [`Time`] binds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OptTime(pub(crate) Option<i64>);
-
-/// A full-precision `timestamptz` as PostgreSQL encodes it in binary (microseconds since
-/// 2000-01-01 UTC), read from [`super::Row::exact_time`] and bound back without loss for
-/// exact keyset pagination.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ExactTime(pub(crate) i64);
-
-impl From<ExactTime> for Param {
-    fn from(ExactTime(raw): ExactTime) -> Self {
-        Self::ExactTime(raw)
-    }
-}
 
 /// A time as a query parameter in exact microseconds since the Unix epoch, bound to a
 /// `timestamptz` column without sub-millisecond truncation (used for keyset cursors).

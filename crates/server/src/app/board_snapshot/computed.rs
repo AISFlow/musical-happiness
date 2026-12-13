@@ -2,11 +2,11 @@
 //! ([`App::board_computed`]; [`App::computed_of_cards`] of cards read already), and what
 //! a formula would come to before it is stored ([`App::formula_preview`]).
 
-use fvoci_model::Container;
 use fvoci_model::computed::{
     BoardComputed, BoardSource, CardSource, FormulaPreview, FormulaPreviewRequest, zone_of,
 };
 use fvoci_model::formula::Clock;
+use fvoci_model::{Container, ContainerError};
 
 use super::super::{App, Device};
 use crate::auth::now_millis;
@@ -90,7 +90,8 @@ impl App {
         let now = now_millis();
         tokio::task::spawn_blocking(move || source.preview(&request, Clock { now, zone: &zone }))
             .await
-            .map_err(AppError::internal)
+            .map_err(AppError::internal)?
+            .map_err(|error| AppError::from(ContainerError::InvalidCardProperty(error)))
     }
 }
 

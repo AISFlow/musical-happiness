@@ -2,22 +2,23 @@
 //! the paths of a cgroup that are refused.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
+static NEXT_TREE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// A cgroup file system of the test's own, removed when dropped.
 struct Tree(PathBuf);
 
 impl Tree {
     fn new() -> Self {
+        let counter = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "fvoci-confine-cgroup-{}-{:?}",
+            "fvoci-confine-cgroup-{}-{counter}",
             std::process::id(),
-            Instant::now()
         ));
         std::fs::create_dir_all(&path).expect("a directory");
         Self(path)

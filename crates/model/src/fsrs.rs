@@ -34,7 +34,7 @@ use crate::is_id;
 use crate::refusal::{RefusalReason, Refusals};
 use crate::serde_util::BoundedString;
 
-type FsrsTagSchema = BoundedString<FSRS_TAG_MAX_CHARS>;
+pub(super) type FsrsTagSchema = BoundedString<FSRS_TAG_MAX_CHARS>;
 
 /// Maximum length in Unicode scalar values of a card's front or back text.
 pub const FSRS_CARD_TEXT_MAX_CHARS: usize = 10_000;

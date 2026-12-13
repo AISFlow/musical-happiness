@@ -21,7 +21,9 @@ pub use self::made::MadeAt;
 pub use self::own::{ExportedContainer, ExportedInlineComment, OWN_CONTAINER_PAGE_MAX};
 #[cfg(any(test, feature = "test-util"))]
 pub(crate) use self::trash::trashed_page_sql;
-pub use self::trash::{ExportedTrashedContainer, TrashedAt, TrashedBlock, TrashedBlockPage};
+pub use self::trash::{
+    ExportedTrashedContainer, TrashedAt, TrashedBlock, TrashedBlockPage, TrashedTripSnapshot,
+};
 pub use self::trash_watermark::{OwnTrashWatermark, WatermarkScope};
 pub use crate::trips::{TripRawData, TripRecords};
 
@@ -31,6 +33,16 @@ use crate::blocks;
 use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::trips::notes::days::DAY_PLACE;
+
+/// Rejects any non-UUID identifier before a read query runs (so malformed cursors or
+/// keys cannot degrade into `Uuid::nil()` predicates).
+pub(super) fn require_id(id: &str) -> Result<(), StoreError> {
+    if fvoci_model::is_id(id) {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidId(id.to_owned()))
+    }
+}
 
 /// The column of a row of [`Store::blocks_for_container_page`] past the block's own
 /// ([`blocks::BLOCK_COLUMNS`], counted): how many blocks its page looked at before it
@@ -304,7 +316,7 @@ impl Store {
                 page.made_at.insert(
                     block.id.clone(),
                     MadeAt {
-                        instant: row.exact_time(PAGE_MADE)?,
+                        instant: row.time_micros(PAGE_MADE)?,
                         id: block.id.clone(),
                     },
                 );

@@ -6872,11 +6872,12 @@
         "description": "Request body for copying a container to another workspace (`copy-to-workspace`).",
         "properties": {
           "targetWorkspaceId": {
-            "description": "Destination workspace identifier (in the same or another organization, including\nthe caller's personal space).",
+            "description": "Destination workspace ID (same or another organization, including personal space).",
             "type": "string"
           },
           "title": {
             "description": "Optional custom title for the copied container; defaults to a localized copy title.",
+            "maxLength": 255,
             "type": [
               "string",
               "null"
@@ -7554,6 +7555,7 @@
         "properties": {
           "back": {
             "description": "Back answer (required for `qa`, optional extra notes for `cloze`).",
+            "maxLength": 10000,
             "type": "string"
           },
           "cardKind": {
@@ -7563,6 +7565,8 @@
           "clozeIndex": {
             "description": "Active cloze deletion index (`1..=50`, default `1`).",
             "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -7577,6 +7581,7 @@
           },
           "front": {
             "description": "Front prompt or cloze text (1..=10,000 characters).",
+            "maxLength": 10000,
             "type": "string"
           },
           "source": {
@@ -7593,8 +7598,10 @@
           "tags": {
             "description": "Optional personal tags (at most 20 tags, each <= 64 characters).",
             "items": {
+              "maxLength": 64,
               "type": "string"
             },
+            "maxItems": 20,
             "type": "array"
           }
         },
@@ -20024,6 +20031,7 @@
         "properties": {
           "back": {
             "description": "Replacement back text.",
+            "maxLength": 10000,
             "type": [
               "string",
               "null"
@@ -20032,6 +20040,8 @@
           "clozeIndex": {
             "description": "Replacement active cloze index (`1..=50`).",
             "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -20039,6 +20049,7 @@
           },
           "front": {
             "description": "Replacement front text.",
+            "maxLength": 10000,
             "type": [
               "string",
               "null"
@@ -20047,8 +20058,10 @@
           "tags": {
             "description": "Replacement tag list.",
             "items": {
+              "maxLength": 64,
               "type": "string"
             },
+            "maxItems": 20,
             "type": [
               "array",
               "null"
@@ -22074,6 +22087,11 @@
             "reason": "computed_cycle",
             "title": "Computed properties read each other in a circle",
             "type": "/problems/computed-cycle"
+          },
+          {
+            "reason": "too_many_computed_properties",
+            "title": "Too many computed properties",
+            "type": "/problems/too-many-computed-properties"
           },
           {
             "reason": "slot_taken",
@@ -43069,7 +43087,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "The user becomes the board's admin, and the board is filed under the user's default\ncategory, unless it is a template. A board is made here and no wiki: a `kind` other\nthan `board` is 400 at `/kind` (`createWiki` makes a wiki). Its first view\n(`firstView`) is made with it, all or none, as `createBoardView` makes a view; a view\nit refuses is 400 under `/firstView`, and so is one with `scaffold`, which brings its\nown. `getBoardViews` reads it.",
+        "description": "The user becomes the board's admin, and the board is filed under the user's default\ncategory, unless it is a template. A board is made here and no wiki: a `kind` other\nthan `board` is 400 at `/kind` (`createWiki` makes a wiki). Its first view\n(`firstView`) is made with it, all or none, as `createBoardView` makes a view; a view\nit refuses is 400 under `/firstView`, and so is one with `scaffold`, which brings its\nown. `getBoardViews` reads it. Optional `members` (`users` and `teams`, up to 200\nentries each) grants initial direct user and workspace team roles atomically in the\nsame transaction; assigning `admin` to a workspace guest is 403 (`guest_role_limit`).",
         "operationId": "createBoard",
         "parameters": [
           {
@@ -43131,7 +43149,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
       "post": {
-        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyFilesDropped`): an import brings no files; a body whose Markdown cannot be read\nis left out with `bodyDropped`.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
+        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). External\n`https://` image links in body Markdown are converted to plain links or text without a\nwarning; internal `fvoci-file://` image or file references are stripped with a\n`bodyFilesDropped` warning (an import brings no files); a body whose Markdown cannot be\nread is left out with `bodyDropped`.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
         "operationId": "importSpreadsheetBoard",
         "parameters": [
           {
@@ -45228,7 +45246,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "For the board's members from the commenter's role up (whoever reads an open board\nwithout joining it is refused with 403). The server chooses the identifier, the\nauthor and the times. Every image of the text shows a file of the board (400\notherwise), and the text has no file block (400). Written with a personal API token,\nthe comment names the token in `fields.agentTokenName`; the server alone sets that\nmember, on every route, as the comment's text is written.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "For the board's members from the commenter's role up (whoever reads an open board\nwithout joining it is refused with 403). The server chooses the identifier, the\nauthor and the times. Every image of the text shows a file of the board (400\notherwise), and the text has no file block (400). Written with a personal API token,\nthe comment names the token in `fields.agentTokenName`; the server alone sets that\nmember, on every route, as the comment's text is written. Returns the raw `Block`;\ncaller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getCardComments`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "createCardComment",
         "parameters": [
           {
@@ -45380,7 +45398,7 @@
         "x-fvoci-api-token": "write"
       },
       "patch": {
-        "description": "Writes a new text over the comment: by its author from the commenter's role up, and\nthe comment of somebody else by the board's admins only (403).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "Writes a new text over the comment: by its author from the commenter's role up, and\nthe comment of somebody else by the board's admins only (403). Returns the raw `Block`;\ncaller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getCardComments`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "patchCardComment",
         "parameters": [
           {
@@ -45470,7 +45488,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards/{cardId}/comments/{commentId}/restore": {
       "post": {
-        "description": "Restores a comment deleted on its own onto its card: for its author from the\ncommenter's role up if they deleted it themselves, and for the board's admins whoever\nwrote or deleted it.",
+        "description": "Restores a comment deleted on its own onto its card: for its author from the\ncommenter's role up if they deleted it themselves, and for the board's admins whoever\nwrote or deleted it. Returns the raw `Block`; caller-scoped `canEdit`/`canDelete`\nflags are stamped on list reads (`getCardComments`).",
         "operationId": "restoreCardComment",
         "parameters": [
           {
@@ -46171,7 +46189,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/formula-preview": {
       "post": {
-        "description": "Checks `formula` as the board would store it, as the formula of the property\n`propertyId` (a formula property of the board) or of a new one, and answers the type\nit comes to and its values on the board's 20 oldest cards (those where it comes to\nsomething), computed as `getBoardComputed` computes them; or, for a formula that would\nbe refused, what is wrong and the character it is at (`error`). Nothing is stored.\n\nFor whoever may read the board, as `getBoardComputed` decides it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Checks `formula` as the board would store it, as the formula of the property\n`propertyId` (a formula property of the board) or of a new one, and answers the type\nit comes to and its values on the board's 20 oldest cards (those where it comes to\nsomething), computed as `getBoardComputed` computes them; or, for a formula that would\nbe refused, what is wrong and the character it is at (`error`). Adding a preview\nformula past the board's computed-property cap is refused with 400 and the reason\n`too_many_computed_properties` (naming `limit`). Nothing is stored.\n\nFor whoever may read the board, as `getBoardComputed` decides it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "previewBoardFormula",
         "parameters": [
           {
@@ -49770,7 +49788,7 @@
         ]
       },
       "get": {
-        "description": "For a user who may see the board, wiki, course, journal, trip, or diary: a member of\nit, or for an open container anyone in its workspace. Includes caller-scoped account\n`permissions` plus `joinPermissions` and `joinRole` when the container is open and the\ncaller is not yet a member.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "For a user who may see the board, wiki, course, journal, trip, or diary: a member of\nit, or for an open container anyone in its workspace. Includes caller-scoped account\n`permissions` plus `joinPermissions` and `joinRole` when the container is open and\njoining would enroll the caller or raise their effective role.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getContainer",
         "parameters": [
           {
@@ -54894,7 +54912,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "For the course's members from the commenter's role up (whoever reads an open course\nwithout joining it is refused with 403).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "For the course's members from the commenter's role up (whoever reads an open course\nwithout joining it is refused with 403). Returns the raw `Block`; caller-scoped\n`canEdit`/`canDelete` flags are stamped on list reads (`getUnitComments`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "createUnitComment",
         "parameters": [
           {
@@ -55028,7 +55046,7 @@
         "x-fvoci-api-token": "write"
       },
       "patch": {
-        "description": "Writes a new text over the comment: by its author from the commenter's role up, and\nthe comment of somebody else by the course's admins only (403).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "Writes a new text over the comment: by its author from the commenter's role up, and\nthe comment of somebody else by the course's admins only (403). Returns the raw\n`Block`; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads\n(`getUnitComments`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "patchUnitComment",
         "parameters": [
           {
@@ -55109,7 +55127,7 @@
     },
     "/api/v1/w/{workspaceId}/courses/{courseId}/units/{unitId}/comments/{commentId}/restore": {
       "post": {
-        "description": "Restores a comment deleted on its own onto its unit: for its author from the\ncommenter's role up if they deleted it themselves, and for the course's admins\nwhoever wrote or deleted it.",
+        "description": "Restores a comment deleted on its own onto its unit: for its author from the\ncommenter's role up if they deleted it themselves, and for the course's admins\nwhoever wrote or deleted it. Returns the raw `Block`; caller-scoped\n`canEdit`/`canDelete` flags are stamped on list reads (`getUnitComments`).",
         "operationId": "restoreUnitComment",
         "parameters": [
           {
@@ -60530,7 +60548,7 @@
             }
           },
           {
-            "description": "Maximum items or hits returned.",
+            "description": "Maximum items returned.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -60786,13 +60804,14 @@
             }
           },
           {
-            "description": "Maximum items or hits returned.",
+            "description": "Maximum paper hits returned (1..=50; default 20).",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "format": "int32",
-              "minimum": 0,
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -67543,7 +67562,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "The user becomes the wiki's admin, and the wiki is filed under the user's default\ncategory, as a board is. Whoever works in the workspace makes wikis in it; a guest\nis refused (403). A member the request does not know is 400.",
+        "description": "The user becomes the wiki's admin, filed under their default category. Workers make\nwikis (guests: 403); unknown fields are 400. Optional `members` (`users` and `teams`,\nup to 200 each) applies initial grants atomically (`admin` for a guest: 403 `guest_role_limit`).",
         "operationId": "createWiki",
         "parameters": [
           {
@@ -68889,7 +68908,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "For the wiki's members from the commenter's role up. The server chooses the\nidentifier, the author and the times. Every image of the text shows a file of the\nwiki (400 otherwise), and the text has no file block (400). Who reads the wiki is\ntold with `blockChanged`, as of a comment on a card.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "For the wiki's members from the commenter's role up. The server chooses the\nidentifier, the author and the times. Every image of the text shows a file of the\nwiki (400 otherwise), and the text has no file block (400). Who reads the wiki is\ntold with `blockChanged`, as of a comment on a card. Returns the raw `Block`;\ncaller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getPageComments`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "createPageComment",
         "parameters": [
           {
@@ -69023,7 +69042,7 @@
         "x-fvoci-api-token": "write"
       },
       "patch": {
-        "description": "Writes a new text over the comment, as the card's comments are changed: by its\nauthor from the commenter's role up, and the comment of somebody else by the wiki's\nadmins only (403, `access denied to change other users' comments`); an editor may\nnot change it. The text it had is kept (`getPageCommentVersions`), and the comment's\n`editedAt` says when it last changed. The text has no file block (400).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "Writes a new text over the comment, as the card's comments are changed: by its\nauthor from the commenter's role up, and the comment of somebody else by the wiki's\nadmins only (403, `access denied to change other users' comments`); an editor may\nnot change it. The text it had is kept (`getPageCommentVersions`), and the comment's\n`editedAt` says when it last changed. The text has no file block (400). Returns the\nraw `Block`; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads\n(`getPageComments`).\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "patchPageComment",
         "parameters": [
           {
@@ -69104,7 +69123,7 @@
     },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/comments/{commentId}/restore": {
       "post": {
-        "description": "A comment deleted on its own comes back onto its page, as `restoreCardComment` brings a\ncard's comment back: for its author from the commenter's role up if they deleted it\nthemselves, and for the wiki's admins whoever wrote or deleted it.",
+        "description": "A comment deleted on its own comes back onto its page, as `restoreCardComment` brings a\ncard's comment back: for its author from the commenter's role up if they deleted it\nthemselves, and for the wiki's admins whoever wrote or deleted it. Returns the raw\n`Block`; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads\n(`getPageComments`).",
         "operationId": "restorePageComment",
         "parameters": [
           {

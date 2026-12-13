@@ -10,6 +10,7 @@
 
 use serde::Serialize;
 
+use super::require_id;
 use crate::Store;
 use crate::db::{Id, Row, Scope, Sql};
 use crate::error::StoreError;
@@ -46,12 +47,20 @@ fn course_sql(
 
 /// Binds the user `user_id` (the statement ends at its column), the rows past `after`
 /// by the identifier `key` and at most `limit` of them (`1..=500`), in that order.
-fn page(sql: &mut Sql, user_id: &str, (key, after): (&'static str, Option<&str>), limit: i64) {
+fn page(
+    sql: &mut Sql,
+    user_id: &str,
+    (key, after): (&'static str, Option<&str>),
+    limit: i64,
+) -> Result<(), StoreError> {
+    require_id(user_id)?;
     sql.bind(Id(user_id));
     if let Some(after) = after {
+        require_id(after)?;
         sql.push_bind([" AND ", key, " > "], Id(after));
     }
     sql.push_bind([" ORDER BY ", key, " ASC LIMIT "], limit.clamp(1, 500));
+    Ok(())
 }
 
 /// Portable JSON row for one user-owned course unit progress entry.
@@ -214,7 +223,7 @@ impl Store {
                 ["unit_progress AS up", "up.org_id", "up.container_id"],
             );
             sql.push("up.user_id = ");
-            page(&mut sql, user_id, ("up.unit_id", after_unit_id), limit);
+            page(&mut sql, user_id, ("up.unit_id", after_unit_id), limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
@@ -255,7 +264,7 @@ impl Store {
                 ["unit_reviews AS ur", "ur.org_id", "ur.container_id"],
             );
             sql.push("ur.user_id = ");
-            page(&mut sql, user_id, ("ur.id", after_id), limit);
+            page(&mut sql, user_id, ("ur.id", after_id), limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
@@ -303,7 +312,7 @@ impl Store {
                 ],
             );
             sql.push("ma.user_id = ");
-            page(&mut sql, user_id, ("ma.meeting_id", after_meeting), limit);
+            page(&mut sql, user_id, ("ma.meeting_id", after_meeting), limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
@@ -350,7 +359,7 @@ impl Store {
                 ],
             );
             sql.push("es.user_id = ");
-            page(&mut sql, user_id, ("es.exam_id", after_exam), limit);
+            page(&mut sql, user_id, ("es.exam_id", after_exam), limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
@@ -402,7 +411,7 @@ impl Store {
                 ["unit_notes AS un", "un.org_id", "un.container_id"],
             );
             sql.push("un.user_id = ");
-            page(&mut sql, user_id, ("un.id", after_id), limit);
+            page(&mut sql, user_id, ("un.id", after_id), limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {

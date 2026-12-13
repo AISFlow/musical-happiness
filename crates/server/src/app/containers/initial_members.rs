@@ -2,7 +2,7 @@
 //! initial direct user and team grants.
 
 use fvoci_model::{Block, CheckedInitialMembers, Container, ContainersAndBlocks, new_id};
-use fvoci_store::{AddedToContainerNotice, InitialMembersError};
+use fvoci_store::InitialMembersError;
 
 use super::App;
 use crate::error::{AppError, Reason};
@@ -58,45 +58,78 @@ impl App {
         self.announce_created(&created, &members).await;
 
         if !container.is_template {
-            for member in &members {
-                if member.user_id != user_id
-                    && let Err(error) = self
-                        .store()
-                        .note_added_to_container(AddedToContainerNotice {
-                            container_id: &container.id,
-                            recipient_id: &member.user_id,
-                            actor_id: user_id,
-                        })
-                        .await
-                {
-                    tracing::warn!(
-                        container_id = %container.id,
-                        recipient_id = %member.user_id,
-                        %error,
-                        "failed to note added_to_container notification"
-                    );
-                }
-                // The container and memberships are already committed: log any sidebar
-                // filing failure and continue so the caller never receives a 5xx that
-                // would trigger duplicate creation retries.
-                if let Err(error) = self
-                    .add_containers_to_default_category(
-                        &member.user_id,
-                        &container.workspace_id,
-                        std::slice::from_ref(&container.id),
-                    )
+            let other_members: Vec<String> = members
+                .into_iter()
+                .filter(|member| member.user_id != user_id)
+                .map(|member| member.user_id)
+                .collect();
+            self.file_initial_members_post_commit(
+                &container.id,
+                &container.workspace_id,
+                user_id,
+                other_members,
+            )
+            .await;
+        }
+        Ok(container)
+    }
+
+    /// Files the creator's sidebar synchronously (matching `create_container_with_admin`),
+    /// and runs other initial members' batched notifications plus sidebar filing in the
+    /// background so creating with up to 200 members stays O(1) DB round trips on `201`.
+    async fn file_initial_members_post_commit(
+        &self,
+        container_id: &str,
+        workspace_id: &str,
+        user_id: &str,
+        other_members: Vec<String>,
+    ) {
+        if let Err(error) = self
+            .add_containers_to_default_category(user_id, workspace_id, &[container_id.to_owned()])
+            .await
+        {
+            tracing::warn!(
+                container_id,
+                user_id,
+                %error,
+                "failed to file newly created container into creator default category"
+            );
+        }
+        if other_members.is_empty() {
+            return;
+        }
+        let app = self.clone();
+        let container_id = container_id.to_owned();
+        let workspace_id = workspace_id.to_owned();
+        let actor_id = user_id.to_owned();
+        self.spawn_background(async move {
+            if let Err(error) = app
+                .store()
+                .note_added_to_container_batch(&container_id, &other_members, &actor_id)
+                .await
+            {
+                tracing::warn!(
+                    %container_id,
+                    recipients = other_members.len(),
+                    %error,
+                    "failed to note added_to_container notifications"
+                );
+            }
+            let ids = std::slice::from_ref(&container_id);
+            for member_id in &other_members {
+                if let Err(error) = app
+                    .add_containers_to_default_category(member_id, &workspace_id, ids)
                     .await
                 {
                     tracing::warn!(
-                        container_id = %container.id,
-                        user_id = %member.user_id,
+                        %container_id,
+                        user_id = %member_id,
                         %error,
                         "failed to file newly created container into member default category"
                     );
                 }
             }
-        }
-        Ok(container)
+        });
     }
 }
 

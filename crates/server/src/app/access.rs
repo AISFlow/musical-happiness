@@ -15,7 +15,7 @@ use fvoci_store::DeletedContainer;
 use super::App;
 use super::request_wall::Decision;
 use crate::error::AppError;
-use crate::permissions::{self, Actor, ContainerFacts, ContainerScope, Grant};
+use crate::permissions::{self, Actor, ContainerFacts, ContainerScope, Grant, PublicLinksPolicy};
 
 /// A board, and what one user is and may do there.
 #[derive(Debug, Clone)]
@@ -42,10 +42,13 @@ impl ContainerAccess {
         self.actor.workspace.is_some() && (direct || inherited)
     }
 
-    /// What joining this open container would grant the caller, or `None` when already a
-    /// member or when joining is unavailable.
+    /// What joining this open container would grant the caller, or `None` when already at
+    /// or above `minimum_role` or when joining is unavailable.
     #[must_use]
-    pub fn join_offer(&self) -> Option<(ContainerRole, ContainerPermissions)> {
+    pub fn join_offer(
+        &self,
+        public_links: PublicLinksPolicy,
+    ) -> Option<(ContainerRole, ContainerPermissions)> {
         permissions::join_offer_for_grant(
             self.grant,
             self.actor,
@@ -54,16 +57,22 @@ impl ContainerAccess {
                 role: self.member.as_ref().map(|member| member.role),
                 team_role: self.team_role,
             },
+            self.container.kind,
             self.container.minimum_role,
+            public_links,
         )
     }
 
     /// Caller-scoped effective permissions and optional open-container join offer.
     #[must_use]
-    pub fn my_permissions(&self) -> MyContainerPermissions {
-        let offer = self.join_offer();
+    pub fn my_permissions(&self, public_links: PublicLinksPolicy) -> MyContainerPermissions {
+        let offer = self.join_offer(public_links);
         MyContainerPermissions {
-            permissions: permissions::container_permissions(self.grant, self.container.kind),
+            permissions: permissions::container_permissions(
+                self.grant,
+                self.container.kind,
+                public_links,
+            ),
             join_permissions: offer.map(|(_, permissions)| permissions),
             join_role: offer.map(|(role, _)| role),
         }
@@ -72,8 +81,8 @@ impl ContainerAccess {
     /// Turns this access decision into a [`ContainerRead`], redacting content fields when
     /// the caller only manages the container ([`Grant::manages_only`]).
     #[must_use]
-    pub fn into_read(self) -> ContainerRead {
-        let my = self.my_permissions();
+    pub fn into_read(self, public_links: PublicLinksPolicy) -> ContainerRead {
+        let my = self.my_permissions(public_links);
         let container = if self.grant.manages_only() {
             as_managed(self.container)
         } else {

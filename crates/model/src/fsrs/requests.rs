@@ -6,7 +6,7 @@ use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices};
 use super::engine::{FsrsRating, FsrsSnapshot};
 use super::{
     FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind, FsrsCardView,
-    FsrsReviewLog, FsrsSourceAnchor, FsrsSourceKind, has_disallowed_control,
+    FsrsReviewLog, FsrsSourceAnchor, FsrsSourceKind, FsrsTagSchema, has_disallowed_control,
 };
 use crate::is_id;
 use crate::refusal::{RefusalReason, Refusals};
@@ -61,15 +61,19 @@ pub struct CreateFsrsCard {
     /// Card format (`qa` or `cloze`).
     pub card_kind: FsrsCardKind,
     /// Front prompt or cloze text (1..=10,000 characters).
+    #[schema(max_length = 10_000)]
     pub front: String,
     /// Back answer (required for `qa`, optional extra notes for `cloze`).
     #[serde(default)]
+    #[schema(max_length = 10_000)]
     pub back: String,
     /// Active cloze deletion index (`1..=50`, default `1`).
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 50)]
     pub cloze_index: Option<i32>,
     /// Optional personal tags (at most 20 tags, each <= 64 characters).
     #[serde(default)]
+    #[schema(value_type = Vec<FsrsTagSchema>, max_items = 20, inline)]
     pub tags: Vec<String>,
     /// Optional source anchor (`wiki`, `card`, `unit`, `file`, or `paper`).
     #[serde(default)]
@@ -174,12 +178,16 @@ impl CreateFsrsCard {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchFsrsCard {
     /// Replacement front text.
+    #[schema(max_length = 10_000)]
     pub front: Option<String>,
     /// Replacement back text.
+    #[schema(max_length = 10_000)]
     pub back: Option<String>,
     /// Replacement active cloze index (`1..=50`).
+    #[schema(minimum = 1, maximum = 50)]
     pub cloze_index: Option<i32>,
     /// Replacement tag list.
+    #[schema(value_type = Option<Vec<FsrsTagSchema>>, max_items = 20, inline)]
     pub tags: Option<Vec<String>>,
 }
 

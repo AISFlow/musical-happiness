@@ -22,13 +22,15 @@ mod target;
 use fvoci_model::{BlockType, ContainerKind, OrgKind};
 use fvoci_store::personal_export::{
     ExportedContainer, ExportedTrashedContainer, OWN_CONTAINER_PAGE_MAX, OwnBlocks, TrashedAt,
-    TrashedBlock,
+    TrashedBlock, TrashedTripSnapshot,
 };
 
 pub(super) use self::counts::TrashCounts;
 use self::format::{Line, begin_trashed, write_personal_trashed_trip_json};
 pub(super) use self::target::TrashContext;
-use self::target::{EntryStart, Maker, Place, ResolveOutcome, Target, written_types};
+use self::target::{
+    EntryStart, Maker, Place, ResolveOutcome, Target, TrashedWalk, next_after, written_types,
+};
 use super::Space;
 use super::frame::{Folders, Frame};
 use super::json::{ArrayEntry, write_item};
@@ -217,17 +219,20 @@ impl App {
         ),
         counts: &mut ExportCounts,
     ) -> Result<Written<u64>, AppError> {
-        let mut written = self
+        let mut walk = self
             .write_trashed(writer, space, (place, target, start, context), counts)
             .await?;
-        if written.whole {
+        if !walk.stopped {
             let inline = self
                 .write_trashed_inline_comments(writer, space, (place, target), counts)
                 .await?;
-            written.count += inline.count;
-            written.whole = inline.whole;
+            walk.count += inline.count;
+            walk.whole = walk.whole && inline.whole;
         }
-        Ok(written)
+        Ok(Written {
+            count: walk.count,
+            whole: walk.whole,
+        })
     }
 
     /// Writes `{folder}/trip.json` for a trashed trip in the member's personal space.
@@ -255,7 +260,7 @@ impl App {
                 whole: false,
             });
         }
-        let Some(snapshot) = self
+        let snapshot = match self
             .store()
             .personal_trashed_trip_snapshot((
                 space.run.user_id(),
@@ -263,11 +268,20 @@ impl App {
                 target.container_id,
             ))
             .await?
-        else {
-            return Ok(Written {
-                count: 0,
-                whole: true,
-            });
+        {
+            TrashedTripSnapshot::Present(snapshot) => snapshot,
+            TrashedTripSnapshot::Empty => {
+                return Ok(Written {
+                    count: 0,
+                    whole: true,
+                });
+            }
+            TrashedTripSnapshot::Missing => {
+                return Ok(Written {
+                    count: 0,
+                    whole: false,
+                });
+            }
         };
         let (travelers, expenses) = write_personal_trashed_trip_json(
             writer,
@@ -296,7 +310,7 @@ impl App {
             TrashContext<'_>,
         ),
         counts: &mut ExportCounts,
-    ) -> Result<Written<u64>, AppError> {
+    ) -> Result<TrashedWalk, AppError> {
         let run: &Run<'_> = space.run;
         let mut begun = false;
         if start == EntryStart::Always {
@@ -307,6 +321,7 @@ impl App {
         }
         let mut items = 0_u64;
         let mut whole = true;
+        let mut stopped = false;
         'types: for &block_type in written_types(target.kind) {
             let mut after: Option<TrashedAt> = None;
             let mut look = FIRST_LOOK;
@@ -317,6 +332,7 @@ impl App {
                     .await;
                 let Some(mut frame) = place.held(self, space, target.container_id).await? else {
                     whole = false;
+                    stopped = true;
                     break 'types;
                 };
                 let blocks = OwnBlocks {
@@ -344,6 +360,7 @@ impl App {
                     .await?
                 {
                     whole = false;
+                    stopped = true;
                     break 'types;
                 }
                 if crossed {
@@ -358,9 +375,10 @@ impl App {
         if begun {
             writer.write(b"]}\n").await?;
         }
-        Ok(Written {
+        Ok(TrashedWalk {
             count: u64::from(begun),
             whole,
+            stopped,
         })
     }
 
@@ -476,10 +494,4 @@ impl App {
             whole,
         })
     }
-}
-
-/// Where the page of containers after `page` starts: after its last, if it was full.
-fn next_after<T>(page: &[T], id: impl Fn(&T) -> &String) -> Option<String> {
-    let full = i64::try_from(page.len()).is_ok_and(|n| n == OWN_CONTAINER_PAGE_MAX);
-    page.last().filter(|_| full).map(|last| id(last).clone())
 }

@@ -222,10 +222,11 @@ async fn handle_preview_spreadsheet(
 /// The user becomes the board's admin, as `createBoard` makes one; a guest is 403. A
 /// mapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what
 /// `previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more
-/// than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image
-/// or a file a body's Markdown names (`fvoci-file://`) is left out with a warning
-/// (`bodyFilesDropped`): an import brings no files; a body whose Markdown cannot be read
-/// is left out with `bodyDropped`.
+/// than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). External
+/// `https://` image links in body Markdown are converted to plain links or text without a
+/// warning; internal `fvoci-file://` image or file references are stripped with a
+/// `bodyFilesDropped` warning (an import brings no files); a body whose Markdown cannot be
+/// read is left out with `bodyDropped`.
 ///
 /// It is an import as `importArchive` is: a user runs one import at a time, and the
 /// server as many as its setting `max_concurrent_imports` (2 unless set). Over either it

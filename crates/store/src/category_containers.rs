@@ -14,7 +14,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::categories::get_user_categories;
-use crate::db::{Id, Scope, SqlFragment, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, SqlFragment, Time};
 use crate::error::StoreError;
 
 impl Store {
@@ -82,8 +82,17 @@ impl Store {
                 return Err(StoreError::DuplicateReorderId(container_id.clone()));
             }
         }
-        self.with_write_conn(async |scope| {
+        self.transaction(async |scope| {
             if new_order.is_empty() {
+                return Ok(());
+            }
+            let mut lock_sql = scope.sql("SELECT id FROM categories WHERE id = ");
+            lock_sql.bind(Id(category_id));
+            if scope
+                .first_held::<String>(LockRank::Category, lock_sql, RowLock::NoKeyUpdate)
+                .await?
+                .is_none()
+            {
                 return Ok(());
             }
             let mut sql =
@@ -121,12 +130,16 @@ impl Store {
         update: &CategoryContainerUpdate,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            let mut cat_sql = scope.sql("SELECT 1 FROM categories WHERE id = ");
+            let mut cat_sql = scope.sql("SELECT id FROM categories WHERE id = ");
             cat_sql
                 .bind(Id(category_id))
                 .push_bind(" AND user_id = ", Id(user_id))
                 .push_bind(" AND workspace_id = ", Id(workspace_id));
-            if !scope.exists(cat_sql).await? {
+            if scope
+                .first_held::<String>(LockRank::Category, cat_sql, RowLock::NoKeyUpdate)
+                .await?
+                .is_none()
+            {
                 return Err(StoreError::not_found(format_args!(
                     "category ID={category_id}"
                 )));
@@ -172,6 +185,61 @@ impl Store {
         })
         .await
     }
+}
+
+/// Cleans up post-removal member state for `(user_id, container_id)`:
+/// removes guest favorites when uninvited, and deletes `category_containers` filings
+/// unless the user still holds team-inherited access on `container_id`.
+/// Called from [`Store::remove_member`] under `LockRank::Container`
+/// (`Container < WorkspaceMembers < Category`).
+pub(crate) async fn forget_removed_member(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    let workspace_id = crate::containers::get_container(scope, container_id)
+        .await?
+        .workspace_id;
+    crate::favorites::forget_guest_uninvited(scope, &workspace_id, user_id).await?;
+    if crate::container_team_access::role_for(scope, container_id, user_id)
+        .await?
+        .is_none()
+    {
+        forget_member_of_container(scope, container_id, user_id).await?;
+    }
+    Ok(())
+}
+
+/// Removes every `category_containers` filing of `(user_id, container_id)` after
+/// locking the referenced category rows in ascending `id` order ([`LockRank::Category`]).
+async fn forget_member_of_container(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    let mut cats_sql =
+        scope.sql("SELECT DISTINCT category_id FROM category_containers WHERE user_id = ");
+    cats_sql
+        .bind(Id(user_id))
+        .push_bind(" AND container_id = ", Id(container_id))
+        .push(" ORDER BY category_id");
+    let category_ids: Vec<String> = scope.all(cats_sql).await?;
+    if category_ids.is_empty() {
+        return Ok(());
+    }
+    let mut lock_sql = scope.sql("SELECT id FROM categories WHERE id IN (");
+    lock_sql
+        .bind_list(category_ids.iter().map(|id| Id(id)))
+        .push(") ORDER BY id");
+    let _: Vec<String> = scope
+        .all_held(LockRank::Category, lock_sql, RowLock::NoKeyUpdate)
+        .await?;
+    let mut sql = scope.sql("DELETE FROM category_containers WHERE user_id = ");
+    sql.changing_no_access()
+        .bind(Id(user_id))
+        .push_bind(" AND container_id = ", Id(container_id));
+    scope.execute(sql).await?;
+    Ok(())
 }
 
 /// The key by which a user files a board once: in each organization where rows carry

@@ -5371,7 +5371,9 @@ export interface paths {
          *     than `board` is 400 at `/kind` (`createWiki` makes a wiki). Its first view
          *     (`firstView`) is made with it, all or none, as `createBoardView` makes a view; a view
          *     it refuses is 400 under `/firstView`, and so is one with `scaffold`, which brings its
-         *     own. `getBoardViews` reads it.
+         *     own. `getBoardViews` reads it. Optional `members` (`users` and `teams`, up to 200
+         *     entries each) grants initial direct user and workspace team roles atomically in the
+         *     same transaction; assigning `admin` to a workspace guest is 403 (`guest_role_limit`).
          */
         post: operations["createBoard"];
         delete?: never;
@@ -5404,10 +5406,11 @@ export interface paths {
          *     The user becomes the board's admin, as `createBoard` makes one; a guest is 403. A
          *     mapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what
          *     `previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more
-         *     than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image
-         *     or a file a body's Markdown names (`fvoci-file://`) is left out with a warning
-         *     (`bodyFilesDropped`): an import brings no files; a body whose Markdown cannot be read
-         *     is left out with `bodyDropped`.
+         *     than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). External
+         *     `https://` image links in body Markdown are converted to plain links or text without a
+         *     warning; internal `fvoci-file://` image or file references are stripped with a
+         *     `bodyFilesDropped` warning (an import brings no files); a body whose Markdown cannot be
+         *     read is left out with `bodyDropped`.
          *
          *     It is an import as `importArchive` is: a user runs one import at a time, and the
          *     server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
@@ -6096,7 +6099,8 @@ export interface paths {
          *     author and the times. Every image of the text shows a file of the board (400
          *     otherwise), and the text has no file block (400). Written with a personal API token,
          *     the comment names the token in `fields.agentTokenName`; the server alone sets that
-         *     member, on every route, as the comment's text is written.
+         *     member, on every route, as the comment's text is written. Returns the raw `Block`;
+         *     caller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getCardComments`).
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -6130,7 +6134,8 @@ export interface paths {
         /**
          * Change a comment on a card
          * @description Writes a new text over the comment: by its author from the commenter's role up, and
-         *     the comment of somebody else by the board's admins only (403).
+         *     the comment of somebody else by the board's admins only (403). Returns the raw `Block`;
+         *     caller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getCardComments`).
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -6150,7 +6155,8 @@ export interface paths {
          * Restore a deleted comment on a card
          * @description Restores a comment deleted on its own onto its card: for its author from the
          *     commenter's role up if they deleted it themselves, and for the board's admins whoever
-         *     wrote or deleted it.
+         *     wrote or deleted it. Returns the raw `Block`; caller-scoped `canEdit`/`canDelete`
+         *     flags are stamped on list reads (`getCardComments`).
          */
         post: operations["restoreCardComment"];
         delete?: never;
@@ -6399,7 +6405,9 @@ export interface paths {
          *     `propertyId` (a formula property of the board) or of a new one, and answers the type
          *     it comes to and its values on the board's 20 oldest cards (those where it comes to
          *     something), computed as `getBoardComputed` computes them; or, for a formula that would
-         *     be refused, what is wrong and the character it is at (`error`). Nothing is stored.
+         *     be refused, what is wrong and the character it is at (`error`). Adding a preview
+         *     formula past the board's computed-property cap is refused with 400 and the reason
+         *     `too_many_computed_properties` (naming `limit`). Nothing is stored.
          *
          *     For whoever may read the board, as `getBoardComputed` decides it.
          *
@@ -7545,8 +7553,8 @@ export interface paths {
          * A container
          * @description For a user who may see the board, wiki, course, journal, trip, or diary: a member of
          *     it, or for an open container anyone in its workspace. Includes caller-scoped account
-         *     `permissions` plus `joinPermissions` and `joinRole` when the container is open and the
-         *     caller is not yet a member.
+         *     `permissions` plus `joinPermissions` and `joinRole` when the container is open and
+         *     joining would enroll the caller or raise their effective role.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -9167,7 +9175,8 @@ export interface paths {
         /**
          * Write a comment on a unit
          * @description For the course's members from the commenter's role up (whoever reads an open course
-         *     without joining it is refused with 403).
+         *     without joining it is refused with 403). Returns the raw `Block`; caller-scoped
+         *     `canEdit`/`canDelete` flags are stamped on list reads (`getUnitComments`).
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -9201,7 +9210,9 @@ export interface paths {
         /**
          * Change a comment on a unit
          * @description Writes a new text over the comment: by its author from the commenter's role up, and
-         *     the comment of somebody else by the course's admins only (403).
+         *     the comment of somebody else by the course's admins only (403). Returns the raw
+         *     `Block`; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+         *     (`getUnitComments`).
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -9221,7 +9232,8 @@ export interface paths {
          * Bring a deleted comment on a unit back
          * @description Restores a comment deleted on its own onto its unit: for its author from the
          *     commenter's role up if they deleted it themselves, and for the course's admins
-         *     whoever wrote or deleted it.
+         *     whoever wrote or deleted it. Returns the raw `Block`; caller-scoped
+         *     `canEdit`/`canDelete` flags are stamped on list reads (`getUnitComments`).
          */
         post: operations["restoreUnitComment"];
         delete?: never;
@@ -13215,9 +13227,9 @@ export interface paths {
         put?: never;
         /**
          * Make a wiki
-         * @description The user becomes the wiki's admin, and the wiki is filed under the user's default
-         *     category, as a board is. Whoever works in the workspace makes wikis in it; a guest
-         *     is refused (403). A member the request does not know is 400.
+         * @description The user becomes the wiki's admin, filed under their default category. Workers make
+         *     wikis (guests: 403); unknown fields are 400. Optional `members` (`users` and `teams`,
+         *     up to 200 each) applies initial grants atomically (`admin` for a guest: 403 `guest_role_limit`).
          */
         post: operations["createWiki"];
         delete?: never;
@@ -13629,7 +13641,8 @@ export interface paths {
          * @description For the wiki's members from the commenter's role up. The server chooses the
          *     identifier, the author and the times. Every image of the text shows a file of the
          *     wiki (400 otherwise), and the text has no file block (400). Who reads the wiki is
-         *     told with `blockChanged`, as of a comment on a card.
+         *     told with `blockChanged`, as of a comment on a card. Returns the raw `Block`;
+         *     caller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getPageComments`).
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -13668,7 +13681,9 @@ export interface paths {
          *     author from the commenter's role up, and the comment of somebody else by the wiki's
          *     admins only (403, `access denied to change other users' comments`); an editor may
          *     not change it. The text it had is kept (`getPageCommentVersions`), and the comment's
-         *     `editedAt` says when it last changed. The text has no file block (400).
+         *     `editedAt` says when it last changed. The text has no file block (400). Returns the
+         *     raw `Block`; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+         *     (`getPageComments`).
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -13688,7 +13703,9 @@ export interface paths {
          * Bring a deleted comment on a page back
          * @description A comment deleted on its own comes back onto its page, as `restoreCardComment` brings a
          *     card's comment back: for its author from the commenter's role up if they deleted it
-         *     themselves, and for the wiki's admins whoever wrote or deleted it.
+         *     themselves, and for the wiki's admins whoever wrote or deleted it. Returns the raw
+         *     `Block`; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+         *     (`getPageComments`).
          */
         post: operations["restorePageComment"];
         delete?: never;
@@ -17097,10 +17114,7 @@ export interface components {
         };
         /** @description Request body for copying a container to another workspace (`copy-to-workspace`). */
         CopyContainerToWorkspaceRequest: {
-            /**
-             * @description Destination workspace identifier (in the same or another organization, including
-             *     the caller's personal space).
-             */
+            /** @description Destination workspace ID (same or another organization, including personal space). */
             targetWorkspaceId: string;
             /** @description Optional custom title for the copied container; defaults to a localized copy title. */
             title?: string | null;
@@ -46728,7 +46742,7 @@ export interface operations {
             query?: {
                 /** @description Visibility filter: `all` (default), `mine`, or `shared`. */
                 scope?: string;
-                /** @description Maximum items or hits returned. */
+                /** @description Maximum items returned. */
                 limit?: number;
                 /** @description Zero-based pagination offset. */
                 offset?: number;
@@ -46853,7 +46867,7 @@ export interface operations {
                 q: string;
                 /** @description Visibility filter: `all` (default), `mine`, or `shared`. */
                 scope?: string;
-                /** @description Maximum items or hits returned. */
+                /** @description Maximum paper hits returned (1..=50; default 20). */
                 limit?: number;
             };
             header?: never;

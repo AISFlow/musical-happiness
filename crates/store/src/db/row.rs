@@ -8,7 +8,7 @@ use sqlx::postgres::{PgRow, Postgres};
 use sqlx::types::{Json, Uuid};
 use sqlx::{Column as _, Row as _};
 
-use super::time::{PgDate, PgExactTime, PgTime, PgTimeMicros};
+use super::time::{PgDate, PgTime, PgTimeMicros};
 use crate::error::StoreError;
 
 /// A result row, read by column position.
@@ -124,36 +124,25 @@ impl Row {
         Ok(value.map(|PgTime(millis)| millis))
     }
 
-    /// Reads a `timestamptz` column at PostgreSQL's full microsecond resolution (raw
-    /// microseconds since 2000-01-01 UTC), for exact keyset cursors.
+    /// Reads a `timestamptz` column in exact microseconds since the Unix epoch (for
+    /// lossless keyset pagination cursors).
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Corrupt`] if the column is `NULL`.
-    pub(crate) fn exact_time(&self, index: usize) -> Result<i64, StoreError> {
-        self.opt_exact_time(index)?
-            .ok_or_else(|| StoreError::Corrupt {
-                column: "(an exact time)",
-                reason: format!("column {index} is NULL"),
-            })
-    }
-
-    /// Reads a nullable `timestamptz` column at PostgreSQL's full microsecond resolution.
-    pub(crate) fn opt_exact_time(&self, index: usize) -> Result<Option<i64>, StoreError> {
-        let value: Option<PgExactTime> = self.0.try_get(index)?;
-        Ok(value.map(|PgExactTime(raw)| raw))
-    }
-
-    /// Reads a `timestamptz` column in exact microseconds since the Unix epoch (for
-    /// lossless keyset pagination cursors).
     pub(crate) fn time_micros(&self, index: usize) -> Result<i64, StoreError> {
-        let value: Option<PgTimeMicros> = self.0.try_get(index)?;
-        value
-            .map(|PgTimeMicros(micros)| micros)
+        self.opt_time_micros(index)?
             .ok_or_else(|| StoreError::Corrupt {
                 column: "(a time)",
                 reason: format!("column {index} is NULL"),
             })
+    }
+
+    /// Reads a nullable `timestamptz` column in exact microseconds since the Unix epoch
+    /// (for lossless keyset pagination cursors and watermarks).
+    pub(crate) fn opt_time_micros(&self, index: usize) -> Result<Option<i64>, StoreError> {
+        let value: Option<PgTimeMicros> = self.0.try_get(index)?;
+        Ok(value.map(|PgTimeMicros(micros)| micros))
     }
     /// Reads a 64-bit integer column. Narrower integer columns must be cast to `BIGINT`
     /// in the query.

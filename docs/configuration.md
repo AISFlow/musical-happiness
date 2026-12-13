@@ -199,6 +199,7 @@ wrangler r2 bucket lifecycle list <bucket>
 **서명한 직접 업로드 (`public_url`)**: `file_storage`가 `s3`이고 `public_url`을 설정하면 웹 앱이 브라우저에서 버킷으로 직접 업로드합니다(WebDAV, Zotero 플러그인, 아카이브 가져오기는 항상 서버 경유).
 서버는 권한·파일 크기·조직 저장 용량·열린 업로드 한도를 검사한 뒤 5분간 유효한 서명 URL(`host`, `content-length`, `content-type`, `if-none-match: *`)을 발급합니다.
 10 MiB를 넘는 파일은 멀티파트 부분마다 URL을 발급하고 최종 완료는 서버가 수행합니다.
+
 업로드 완료 후 서버가 객체 길이와 내용을 한 번 읽어 SHA-256 다이제스트와 검색 텍스트를 기록하며, 커밋 동시 한도(읽기 4개, 대기 포함 16개)를 넘으면 429 `uploads_busy`와 `Retry-After`로 답합니다.
 취소되거나 1시간 안에 완료되지 않은 업로드는 서버가 객체와 멀티파트 세션을 정리하며, 24시간을 넘긴 미등록 멀티파트 업로드도 목록 조회 후 중단합니다.
 앱 페이지의 `connect-src`에는 `public_url` 출처 하나만 추가됩니다.
@@ -492,13 +493,6 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 | `google_static_maps_api_url` | `FVOCI_GOOGLE_STATIC_MAPS_API_URL` | 문자열 | `"https://maps.googleapis.com"` | Google Maps Static API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
 | `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없습니다 |
 | `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없습니다 |
-
-## 키: 운영자 전용 연동
-
-| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
-|---|---|---|---|---|
-| `accounting_data_url` | `FVOCI_ACCOUNTING_DATA_URL` | 문자열 | `""` | 운영자 전용 선택 연동의 엔드포인트 주소입니다. |
-| `accounting_data_token` | `FVOCI_ACCOUNTING_DATA_TOKEN` | 문자열 | `""` | 운영자 전용 선택 연동에 사용하는 Bearer 토큰 설정입니다. |
 
 ## 키: 조직의 요금제
 

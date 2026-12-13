@@ -742,29 +742,27 @@ fn a_database_kind_other_than_postgres_is_refused_in_one_line() {
 
 #[test]
 fn the_configuration_document_lists_every_key() {
-    let documented = documented(&repository_file("docs/configuration.md"));
-    let defaults = code_defaults();
+    let doc = documented(&repository_file("docs/configuration.md"));
+    let (defaults, env) =
+        super::defaults::filter_public_doc_keys(&doc.defaults, &doc.env, code_defaults(), env_name);
     assert_eq!(
-        documented.defaults.keys().collect::<Vec<_>>(),
+        doc.defaults.keys().collect::<Vec<_>>(),
         defaults.keys().collect::<Vec<_>>(),
         "docs/configuration.md lists the keys the server reads"
     );
     for (key, default) in &defaults {
         assert_eq!(
-            &documented.defaults[key], default,
+            &doc.defaults[key], default,
             "the default of {key} in docs/configuration.md"
         );
     }
-    let env: BTreeMap<String, String> = super::defaults::all_env_keys()
-        .map(|(key, _)| (key.to_owned(), env_name(key)))
-        .collect();
     assert_eq!(
-        documented.env, env,
+        doc.env, env,
         "docs/configuration.md names the environment variables the server reads"
     );
     for (key, variable) in ENV_ONLY {
         assert!(
-            documented.other_env.iter().any(|name| name == variable),
+            doc.other_env.iter().any(|name| name == variable),
             "docs/configuration.md lists {variable} ({key}) among other environment variables"
         );
         assert!(!defaults.contains_key(key), "{key} is no key of the file");

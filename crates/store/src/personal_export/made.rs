@@ -4,14 +4,14 @@
 //! millisecond it falls in: a row written finer (by SQL, by a default of the database)
 //! would sit past the cursor its own milliseconds make, and be read again.
 
-use crate::db::{ExactTime, Id, Sql};
+use crate::db::{Id, Sql, TimeMicros};
 
 /// A row's place in the order its rows were made: where a page in that order starts,
 /// after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MadeAt {
-    /// Raw PostgreSQL `timestamptz` binary value (microseconds since 2000-01-01 UTC),
-    /// keeping every microsecond the database stores without rounding or float loss.
+    /// Exact `timestamptz` instant (microseconds since the Unix epoch), keeping every
+    /// microsecond the database stores without rounding or float loss.
     pub(crate) instant: i64,
     /// The row's identifier, which orders rows made at the same microsecond.
     pub(crate) id: String,
@@ -23,7 +23,7 @@ pub struct MadeAt {
 pub(crate) fn push_made_after(sql: &mut Sql, columns: &'static str, after: &MadeAt) {
     sql.push(" AND ")
         .push(columns)
-        .bind(ExactTime(after.instant))
+        .bind(TimeMicros(after.instant))
         .push_bind(", ", Id(&after.id))
         .push(")");
 }

@@ -94,6 +94,7 @@ pub(super) async fn note_inline_mentions(
         .push_bind(" AND bo.workspace_id = ", Id(place.workspace_id))
         .push_bind(" AND bo.is_template = ", false)
         .push_bind(" AND bo.kind <> ", ContainerKind::Diary.as_str())
+        .push_bind(" AND bo.kind <> ", ContainerKind::Trip.as_str())
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
         .push(NOTED_AGAIN);
     scope.execute(sql).await?;

@@ -31,8 +31,8 @@ use self::auth::{optional_uuid, parse_scope, reader_of};
 use super::contract::params::{
     LibraryDavNodeIdPath, LibraryDavNodeIdQuery, LibraryFormatParam, LibraryFromPage,
     LibraryItemKeyPath, LibraryItemKeyQuery, LibraryLimitParam, LibraryOffsetParam,
-    LibraryOwnerIdParam, LibraryQueryParam, LibraryScopeParam, LibraryToPage,
-    LibraryVisibilityParam, MemberWorkspaceId, ZoteroLibraryIdParam,
+    LibraryOwnerIdParam, LibraryQueryParam, LibraryScopeParam, LibrarySearchLimitParam,
+    LibraryToPage, LibraryVisibilityParam, MemberWorkspaceId, ZoteroLibraryIdParam,
 };
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
@@ -241,7 +241,7 @@ async fn handle_batch_update_library_visibility(
     path = "/w/{workspaceId}/library/search",
     operation_id = "searchLibraryPapers",
     tag = tag::LIBRARY,
-    params(MemberWorkspaceId, LibraryQueryParam, LibraryScopeParam, LibraryLimitParam),
+    params(MemberWorkspaceId, LibraryQueryParam, LibraryScopeParam, LibrarySearchLimitParam),
     responses((status = 200, description = "Ranked paper hits.", body = PaperSearchResponse)),
 )]
 async fn handle_search_library_papers(
