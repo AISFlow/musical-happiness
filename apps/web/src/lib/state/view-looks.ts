@@ -22,12 +22,30 @@ export const VIEW_READER = `${LOOKS}reader`;
 
 /** The account this page last noted: noted once, not again as it is read again. */
 let noted: string | undefined;
+/** Readers whose session another tab ended while this device was signed out. */
+const ended = new Set<string>();
 
 const SWEEP_SLOT = Symbol.for('fvoci:view:storage-sweep');
 
+function isLocalStorage(area: Storage | null): boolean {
+  try {
+    return area === window.localStorage;
+  } catch {
+    return false;
+  }
+}
+
 function onViewStorage(event: StorageEvent): void {
+  if (!isLocalStorage(event.storageArea)) return;
+  if (event.key === VIEW_READER && event.newValue !== null) {
+    ended.delete(event.newValue);
+    return;
+  }
   if (event.key === null || (event.key === VIEW_READER && event.newValue === null)) {
-    if (event.key === VIEW_READER && event.oldValue) noted = event.oldValue;
+    // A newer session already wrote VIEW_READER; ignore this delayed sign-out event.
+    if (readStored(VIEW_READER) !== null) return;
+    if (event.key === VIEW_READER && event.oldValue) ended.add(event.oldValue);
+    if (noted) ended.add(noted);
     forgetStored((key) => key.startsWith(LOOKS));
   }
 }
@@ -48,7 +66,7 @@ if (typeof window !== 'undefined') {
  * again loads the page anew (app/sign-in-flow.ts).
  */
 export function signedInHere(me: { readonly id: string } | undefined): void {
-  if (!me || me.id === noted) return;
+  if (!me || me.id === noted || ended.has(me.id)) return;
   noted = me.id;
   // Storage off or full: nothing is noted, and no way of looking is kept on this visit.
   writeStored(VIEW_READER, me.id);

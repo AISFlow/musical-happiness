@@ -41,11 +41,52 @@ export function supportsWebGL(): boolean {
   }
 }
 
+const DEFAULT_IDEOGRAPH_FONT_FAMILY = "'Noto Sans KR', sans-serif";
+const FONT_WARMUP_TIMEOUT_MS = 500;
+
+/** Reads the locale-ordered `--font-sans-stack` so CJK map labels match the document script. */
+export function localIdeographFontFamily(): string {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
+    return DEFAULT_IDEOGRAPH_FONT_FAMILY;
+  }
+  const stack = getComputedStyle(document.documentElement)
+    .getPropertyValue('--font-sans-stack')
+    .trim();
+  return stack || DEFAULT_IDEOGRAPH_FONT_FAMILY;
+}
+
+/** Best-effort bounded web-font warm-up so MapLibre does not cache missing CJK fallback glyphs. */
+export async function warmIdeographFont(family: string): Promise<void> {
+  if (typeof document === 'undefined') return;
+  const fonts = document.fonts as FontFaceSet | undefined;
+  if (!fonts || typeof fonts.load !== 'function') return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const attempt = (weight: 400 | 600): Promise<unknown> => {
+    try {
+      // dropped: best-effort font warm-up falls back cleanly to system glyphs if font load fails
+      return Promise.resolve(fonts.load(`${weight} 16px ${family}`, '한글漢字かな')).catch(
+        () => undefined,
+      );
+    } catch {
+      return Promise.resolve(undefined);
+    }
+  };
+  try {
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, FONT_WARMUP_TIMEOUT_MS);
+    });
+    await Promise.race([Promise.all([attempt(400), attempt(600)]), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /**
  * Dynamically loads MapLibre GL, its CSS, its same-origin worker script, and PMTiles
  * on demand, registering the `pmtiles://` protocol once globally.
  */
 export async function loadMapEngine(): Promise<LoadedMapEngine> {
+  const fontReady = warmIdeographFont(localIdeographFontFamily());
   if (!enginePromise) {
     enginePromise = (async () => {
       const [mlMod, workerMod, pmMod] = await Promise.all([
@@ -68,7 +109,8 @@ export async function loadMapEngine(): Promise<LoadedMapEngine> {
       enginePromise = undefined;
     });
   }
-  return enginePromise;
+  const [engine] = await Promise.all([enginePromise, fontReady]);
+  return engine;
 }
 
 /** Ensures a `FetchSource` with `credentials: 'same-origin'` is registered for `archiveHttpUrl`. */
@@ -201,7 +243,7 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     pitch: options.pitch3d ? 45 : 0,
     attributionControl: false,
     validateStyle: true,
-    localIdeographFontFamily: "'Noto Sans KR', sans-serif",
+    localIdeographFontFamily: localIdeographFontFamily(),
     transformRequest: createSameOriginTransformRequest(
       options.origin,
       options.basemap.basePath,

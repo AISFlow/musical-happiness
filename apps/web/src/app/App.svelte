@@ -179,7 +179,7 @@
   // Signed in, lock the active view-look reader immediately at session acceptance (before lazy
   // `WorkspaceShellHost` mounts) and clear studio drafts left by any prior account.
   $effect(() => {
-    const me = workspace?.status === 'ready' ? workspace.me : undefined;
+    const me = workspace?.me;
     if (me) {
       signedInHere(me);
       forgetStudioDrafts(me.id);

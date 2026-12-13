@@ -8,6 +8,7 @@
  * stay in visit memory.
  */
 import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CategoryFolds, categoryFoldKey } from '$lib/features/shell/category-folds.svelte.ts';
@@ -15,7 +16,6 @@ import SidebarList from '$lib/features/shell/SidebarList.svelte';
 import type * as ViewLooks from '$lib/state/view-looks.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
-import { markUnconfirmedCategories } from '$lib/state/workspace-caches.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { forgetUnscoped, forgetUser } from '../../../src/app/last-workspace.ts';
@@ -171,10 +171,12 @@ describe('per-device sidebar category folds', () => {
     if (!wsId) throw new Error('expected workspace info');
     signedInHere({ id: readerId });
 
-    // Create a custom category `c2` and fold it.
+    // Create two custom categories `Extra` and `Second` and fold `Extra`.
     await workspace.createCategory('Extra');
+    await workspace.createCategory('Second');
     const extra = workspace.categories.find((c) => c.name === 'Extra');
-    if (!extra) throw new Error('expected Extra category');
+    const second = workspace.categories.find((c) => c.name === 'Second');
+    if (!extra || !second) throw new Error('expected Extra and Second categories');
     const extraKey = categoryFoldKey(readerId, wsId, extra.id);
     const orphanKey = categoryFoldKey(readerId, wsId, 'cat-deleted-elsewhere');
     const folds = new CategoryFolds();
@@ -183,12 +185,12 @@ describe('per-device sidebar category folds', () => {
     expect(localStorage.getItem(extraKey)).toBe('1');
     expect(localStorage.getItem(orphanKey)).toBe('1');
 
-    // Simulate entering a stale cached workspace where the snapshot is unconfirmed:
-    // even if `orphanKey` or `extra` is missing from the stale snapshot, SidebarList must NOT prune yet.
+    // Simulate entering a stale cached workspace where `categoriesServerConfirmed` is false:
+    // even if `orphanKey` or `extra` is missing from the stale snapshot (and even after an
+    // overlapping rename), SidebarList must NOT prune until the server confirms categories.
     const confirmedCategories = workspace.categories;
-    workspace.categories = markUnconfirmedCategories(
-      confirmedCategories.filter((c) => c.id !== extra.id),
-    );
+    workspace.categories = confirmedCategories.filter((c) => c.id !== extra.id);
+    workspace.categoriesServerConfirmed = false;
     render(SidebarList, {
       props: {
         workspace,
@@ -204,18 +206,29 @@ describe('per-device sidebar category folds', () => {
         onDuplicateContainer: vi.fn(),
       },
     });
-    await Promise.resolve();
+    flushSync();
+    await tick();
+    expect(localStorage.getItem(extraKey)).toBe('1');
+    expect(localStorage.getItem(orphanKey)).toBe('1');
+
+    // Overlapping rename on an unconfirmed cached snapshot must NOT mark categories confirmed.
+    await workspace.renameCategory(second.id, 'Second Renamed Early');
+    flushSync();
+    await tick();
+    expect(workspace.categoriesConfirmed).toBe(false);
     expect(localStorage.getItem(extraKey)).toBe('1');
     expect(localStorage.getItem(orphanKey)).toBe('1');
 
     // Once server confirms categories, truly deleted `orphanKey` is pruned while live `extraKey` stays.
     workspace.categories = confirmedCategories;
+    workspace.categoriesServerConfirmed = true;
     await waitFor(() => {
       expect(localStorage.getItem(orphanKey)).toBeNull();
     });
     expect(localStorage.getItem(extraKey)).toBe('1');
 
-    // Trigger an optimistic delete that fails on the server: fold key MUST survive the in-flight optimistic removal and rollback.
+    // Overlapping rename of category B while deleting category A is in flight (then refusing the delete):
+    // `pendingCategoryDeletes` keeps `categoriesConfirmed` false so A's fold survives both the rename and rollback.
     let rejectDelete!: (err: Error) => void;
     vi.spyOn(backend, 'deleteCategory').mockImplementationOnce(
       () =>
@@ -224,8 +237,16 @@ describe('per-device sidebar category folds', () => {
         }),
     );
     const deleting = workspace.deleteCategory(extra.id);
-    await Promise.resolve();
+    flushSync();
+    await tick();
     expect(workspace.categories.some((c) => c.id === extra.id)).toBe(false);
+    expect(workspace.categoriesConfirmed).toBe(false);
+    expect(localStorage.getItem(extraKey)).toBe('1');
+
+    await workspace.renameCategory(second.id, 'Second Renamed Mid-Delete');
+    flushSync();
+    await tick();
+    expect(workspace.categoriesConfirmed).toBe(false);
     expect(localStorage.getItem(extraKey)).toBe('1');
 
     rejectDelete(new Error('refused'));
@@ -233,6 +254,8 @@ describe('per-device sidebar category folds', () => {
     await waitFor(() => {
       expect(workspace.categories.some((c) => c.id === extra.id)).toBe(true);
     });
+    flushSync();
+    await tick();
     expect(localStorage.getItem(extraKey)).toBe('1');
   });
 });

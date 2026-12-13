@@ -5,7 +5,6 @@
 import type { Backend, Category, WorkspaceInfo } from './backend.ts';
 import type { SidebarCategory } from './order.ts';
 import type { SidebarWrites } from './sidebar-writes.ts';
-import { markUnconfirmedCategories } from './workspace-caches.ts';
 import type { UndoManager } from '../logic/undo.ts';
 
 export interface CategoryHost {
@@ -14,6 +13,8 @@ export interface CategoryHost {
   readonly sidebar: readonly SidebarCategory[];
   readonly undo: UndoManager;
   categories: Category[];
+  categoriesServerConfirmed: boolean;
+  pendingCategoryDeletes: number;
   report(action: 'save', error: unknown): void;
 }
 
@@ -50,6 +51,7 @@ export class WorkspaceCategories {
   #refused(before: Category[], workspace: WorkspaceInfo | undefined): void {
     if (this.#host.info !== workspace) return;
     this.#host.categories = before;
+    this.#host.categoriesServerConfirmed = false;
     this.#refresh();
   }
 
@@ -92,26 +94,27 @@ export class WorkspaceCategories {
     const workspace = this.#host.info;
     const gone = this.#host.categories.find((category) => category.id === categoryId);
     if (!workspace || !gone) return;
-    const optimistic = markUnconfirmedCategories(
-      this.#host.categories
-        .filter((category) => category.id !== categoryId)
-        .map((category) =>
-          // Its boards go to the default category, those it hid still hidden.
-          category.type === 'system'
-            ? {
-                ...category,
-                containerIds: [...category.containerIds, ...gone.containerIds],
-                hiddenContainerIds: [...category.hiddenContainerIds, ...gone.hiddenContainerIds],
-              }
-            : category,
-        ),
-    );
-    await this.#write(optimistic, () =>
-      this.#host.backend.deleteCategory(workspace.id, categoryId),
-    );
-    if (this.#host.info === workspace && this.#host.categories === optimistic) {
-      // Server confirmed the deletion (no refusal rolled it back); publish confirmed copy.
-      this.#host.categories = [...optimistic];
+    const optimistic = this.#host.categories
+      .filter((category) => category.id !== categoryId)
+      .map((category) =>
+        // Its boards go to the default category, those it hid still hidden.
+        category.type === 'system'
+          ? {
+              ...category,
+              containerIds: [...category.containerIds, ...gone.containerIds],
+              hiddenContainerIds: [...category.hiddenContainerIds, ...gone.hiddenContainerIds],
+            }
+          : category,
+      );
+    this.#host.pendingCategoryDeletes += 1;
+    try {
+      await this.#write(optimistic, () =>
+        this.#host.backend.deleteCategory(workspace.id, categoryId),
+      );
+    } finally {
+      if (this.#host.info === workspace && this.#host.pendingCategoryDeletes > 0) {
+        this.#host.pendingCategoryDeletes -= 1;
+      }
     }
   }
 

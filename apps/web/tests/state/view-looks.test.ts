@@ -162,4 +162,65 @@ describe('who this device is signed in as', () => {
     );
     expect(localStorage.getItem(k2)).toBeNull();
   });
+
+  it('ignores non-localStorage events and delayed sign-out events after a newer session wrote VIEW_READER', async () => {
+    const page = await freshPage();
+    page.signedInHere({ id: 'u2' });
+    const u2Key = page.lookKey('u2', 'sidebar-folds', 'w1:c1');
+    expect(page.keepLook('u2', 'sidebar-folds', 'w1:c1', '1')).toBe(true);
+
+    // sessionStorage clear/removal must never touch localStorage view keys.
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: null,
+        oldValue: null,
+        newValue: null,
+        storageArea: sessionStorage,
+      }),
+    );
+    expect(note()).toBe('u2');
+    expect(localStorage.getItem(u2Key)).toBe('1');
+
+    // Delayed sign-out StorageEvent for an earlier session (`u1`) arrives while `u2` is live:
+    // must NOT wipe `u2`'s reader marker or view keys.
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'fvoci:view:reader',
+        oldValue: 'u1',
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+    expect(note()).toBe('u2');
+    expect(localStorage.getItem(u2Key)).toBe('1');
+
+    // Delayed clear event while `u2` is live must also leave `u2` intact.
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: null,
+        oldValue: null,
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+    expect(note()).toBe('u2');
+    expect(localStorage.getItem(u2Key)).toBe('1');
+
+    // Consecutive sessions: if `u2` signs out after `u1` was noted, neither `u1` nor `u2` may revive `VIEW_READER`.
+    const multi = await freshPage();
+    multi.signedInHere({ id: 'u1' });
+    localStorage.setItem('fvoci:view:reader', 'u2');
+    localStorage.removeItem('fvoci:view:reader');
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'fvoci:view:reader',
+        oldValue: 'u2',
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+    multi.signedInHere({ id: 'u1' });
+    multi.signedInHere({ id: 'u2' });
+    expect(note()).toBeNull();
+  });
 });

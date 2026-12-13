@@ -32,6 +32,7 @@ export interface WorkspaceChangeTarget<B extends CacheableBoard> {
   readonly board: B | undefined;
   containers: Container[];
   categories: Category[];
+  categoriesServerConfirmed: boolean;
   readonly caches: WorkspaceCaches<B>;
   readonly sidebarWrites: SidebarWrites;
   readonly userNames: UserNames;
@@ -63,6 +64,7 @@ export function applyWorkspaceChange<B extends CacheableBoard>(
     case 'categories':
       if (target.sidebarWrites.accepts(change.categories, target.info?.id)) {
         target.categories = change.categories;
+        target.categoriesServerConfirmed = true;
       }
       break;
     case 'settings':
@@ -194,6 +196,7 @@ export function buildChangeTarget<B extends CacheableBoard>(
     readonly board: B | undefined;
     containers: Container[];
     categories: Category[];
+    categoriesServerConfirmed: boolean;
     reloadWorkspaces(): Promise<void>;
   },
   caches: WorkspaceCaches<B>,
@@ -224,6 +227,12 @@ export function buildChangeTarget<B extends CacheableBoard>(
     },
     set categories(next) {
       store.categories = next;
+    },
+    get categoriesServerConfirmed() {
+      return store.categoriesServerConfirmed;
+    },
+    set categoriesServerConfirmed(next) {
+      store.categoriesServerConfirmed = next;
     },
     caches,
     sidebarWrites,

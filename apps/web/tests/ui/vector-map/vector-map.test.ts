@@ -2,7 +2,11 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import VectorMap from '$lib/components/vector-map/VectorMap.svelte';
-import type { LoadedMapEngine } from '$lib/components/vector-map/map-engine.ts';
+import {
+  localIdeographFontFamily,
+  warmIdeographFont,
+  type LoadedMapEngine,
+} from '$lib/components/vector-map/map-engine.ts';
 import type { VectorMapPin, VectorMapRoute } from '$lib/components/vector-map/types.ts';
 
 type SpyFn = ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
@@ -417,5 +421,47 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     await fireEvent.click(firstPin);
     expect(secondHandler).toHaveBeenCalledWith('s1');
     expect(firstHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('derives localIdeographFontFamily from the document --font-sans-stack for locale-ordered CJK glyphs', async () => {
+    const jpStack = "'Noto Sans JP', 'Noto Sans', 'Noto Sans KR', sans-serif";
+    document.documentElement.style.setProperty('--font-sans-stack', jpStack);
+    try {
+      expect(localIdeographFontFamily()).toBe(jpStack);
+      const fake = createFakeEngine();
+      render(VectorMap, {
+        props: {
+          basemap: { basePath: '/api/geo', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Japanese route map',
+          loadEngine: async () => fake.engine,
+          checkWebGL: () => true,
+        },
+      });
+      await waitFor(() => {
+        expect(fake.maps).toHaveLength(1);
+      });
+      expect(fake.maps[0]?.options.localIdeographFontFamily).toBe(jpStack);
+    } finally {
+      document.documentElement.style.removeProperty('--font-sans-stack');
+    }
+  });
+
+  it('warms active ideograph font weights without throwing when document.fonts.load rejects or hangs', async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce([]);
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'fonts');
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { load },
+    });
+    try {
+      await expect(warmIdeographFont("'Noto Sans KR', sans-serif")).resolves.toBeUndefined();
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans KR', sans-serif", '한글漢字かな');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans KR', sans-serif", '한글漢字かな');
+    } finally {
+      if (origDesc) Object.defineProperty(document, 'fonts', origDesc);
+      else delete (document as unknown as Record<string, unknown>).fonts;
+    }
   });
 });

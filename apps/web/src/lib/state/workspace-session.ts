@@ -315,6 +315,7 @@ export class WorkspaceSession {
     store.undo.clear();
     [store.asked, store.info, store.closed, store.entered] = [asked, undefined, undefined, 'none'];
     [store.users, store.workspaceUsers, store.containers, store.categories] = [[], [], [], []];
+    [store.categoriesServerConfirmed, store.pendingCategoryDeletes] = [false, 0];
   }
 
   #dropActiveContainers(): void {
