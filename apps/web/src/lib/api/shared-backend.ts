@@ -461,10 +461,13 @@ export class SharedBackend implements Backend {
   publicSite: Backend['publicSite'] = refused;
   setPublicSite: Backend['setPublicSite'] = refused;
   joinContainer: Backend['joinContainer'] = refused;
+  leaveContainer: Backend['leaveContainer'] = refused;
+  deletePublicSite: Backend['deletePublicSite'] = refused;
   createCategory: Backend['createCategory'] = refused;
   patchCategory: Backend['patchCategory'] = refused;
   deleteCategory: Backend['deleteCategory'] = refused;
   reorderCategories: Backend['reorderCategories'] = refused;
+  reorderCategoryContainers: Backend['reorderCategoryContainers'] = refused;
   moveContainerToCategory: Backend['moveContainerToCategory'] = refused;
   setContainerHidden: Backend['setContainerHidden'] = refused;
   createView: Backend['createView'] = refused;

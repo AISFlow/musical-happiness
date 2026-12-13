@@ -4,7 +4,8 @@
  *
  * A wiki's menu is a board's without what is only a board's: making a
  * template of it. A diary's has neither that nor a copy: a diary is one of a
- * kind in its own space.
+ * kind in its own space. A board or wiki of a shared workspace that somebody
+ * else made can be left; its last admin is told by the server that they cannot.
  */
 import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
@@ -13,6 +14,7 @@ import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 import FolderInputIcon from '@lucide/svelte/icons/folder-input';
 import FolderPlusIcon from '@lucide/svelte/icons/folder-plus';
 import LayoutTemplateIcon from '@lucide/svelte/icons/layout-template';
+import LogOutIcon from '@lucide/svelte/icons/log-out';
 import PencilIcon from '@lucide/svelte/icons/pencil';
 import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
@@ -21,8 +23,9 @@ import type { ReaderStars } from '$lib/components/favorite-toggle/reader-stars.t
 import type { MenuAction } from '$lib/components/menu/actions.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
-import type { Category } from '$lib/state/backend.ts';
+import { isOwnSpace, type Category } from '$lib/state/backend.ts';
 import { copyPlaces } from '$lib/state/copy-out.svelte.ts';
+import { isInheritedOnlyMember } from '$lib/state/memberships.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { exportActions } from './container-export.ts';
@@ -58,6 +61,8 @@ export interface SidebarMenus {
   onTemplateFromBoard: (boardId: string) => void;
   onDuplicateContainer: (containerId: string) => void;
   onCopyToWorkspace?: ((container: Container) => void) | undefined;
+  /** Asks whether to leave a board or wiki the reader is a member of; none, nothing is offered. */
+  onLeaveContainer?: ((container: Container) => void) | undefined;
   /** The reader's stars: a board, a wiki or a course is starred from its menu too. */
   stars?: ReaderStars | undefined;
 }
@@ -164,6 +169,33 @@ const DELETE_LABEL: Record<Container['kind'], () => string> = {
   trip: m.shell_delete_trip,
 };
 
+/** "Leave": of a board or wiki of a shared workspace, joined, that the reader did not make. */
+function leaveActions(menus: SidebarMenus, container: Container, unjoined: boolean): MenuAction[] {
+  const { workspace, onLeaveContainer } = menus;
+  const leavable = container.kind === 'board' || container.kind === 'wiki';
+  const mine = container.createdBy !== '' && container.createdBy === workspace.me?.id;
+  if (
+    !onLeaveContainer ||
+    !leavable ||
+    unjoined ||
+    mine ||
+    isOwnSpace(workspace.info) ||
+    isInheritedOnlyMember(workspace, container.id)
+  ) {
+    return [];
+  }
+  return [
+    {
+      id: 'leave',
+      label: container.kind === 'wiki' ? m.shell_leave_wiki() : m.shell_leave_board(),
+      icon: LogOutIcon,
+      run: () => {
+        onLeaveContainer(container);
+      },
+    },
+  ];
+}
+
 export function containerActions(
   menus: SidebarMenus,
   container: Container,
@@ -181,7 +213,7 @@ export function containerActions(
   const moved = firstMove && star ? [{ ...firstMove, separated: true }, ...otherMoves] : moves;
   const before = starred.length + moves.length > 0;
   const saving = unjoined ? [] : exportActions(workspace, container, before);
-  if (menus.guest) return [...starred, ...saving];
+  if (menus.guest) return [...starred, ...saving, ...leaveActions(menus, container, unjoined)];
   const hasOtherWorkspace = copyPlaces(workspace.workspaces, container.workspaceId).length > 0;
   return [
     ...starred,
@@ -233,6 +265,7 @@ export function containerActions(
           },
         ]
       : []),
+    ...leaveActions(menus, container, unjoined),
     {
       id: 'hide',
       label: HIDE_LABEL[kind](),

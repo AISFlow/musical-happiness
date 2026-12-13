@@ -59,9 +59,11 @@ import {
   eraseMemoryWaitlistEntry,
   overviewOf,
   paginateByCursor,
+  purgeMemoryOrganization,
   REASON_MAX_CHARS,
   recordMemoryAudit,
   requireOperatorStepUp,
+  setMemoryUserAdmin,
   userSummaryOf,
   type MemoryAuditOptions,
 } from './operator-shared.ts';
@@ -477,5 +479,15 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     if (!deleteMemoryFeedback(this.#world, feedbackId)) fail(404, 'no such feedback');
     this.#recordAudit('delete_feedback', validReason, { detail: { feedbackId } });
     return Promise.resolve();
+  }
+
+  async purgeOrganization(orgId: string, reason: string): Promise<void> {
+    this.#requireStepUp();
+    const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
+    await purgeMemoryOrganization(this.#world, this.#userId, orgId, validReason);
+  }
+
+  async setUserAdmin(userId: string, isAdmin: boolean): Promise<User> {
+    return Promise.resolve(setMemoryUserAdmin(this.#world, this.#userId, userId, isAdmin));
   }
 }

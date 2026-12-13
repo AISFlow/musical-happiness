@@ -452,4 +452,8 @@ export interface OperatorAdminApi {
   listFeedback?(query?: OperatorRegisterQuery): Promise<FeedbackPage>;
   /** Deletes a stored feedback submission behind step-up + audit reason. */
   deleteFeedbackEntry?(feedbackId: string, reason: string): Promise<void>;
+  /** Permanently purges a shared organization that is waiting to be deleted. */
+  purgeOrganization?(orgId: string, reason: string): Promise<void>;
+  /** Grants or revokes instance administrator privileges for a user account. */
+  setUserAdmin?(userId: string, isAdmin: boolean): Promise<User>;
 }

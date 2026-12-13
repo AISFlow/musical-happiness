@@ -21,8 +21,23 @@ import type { Workspace } from './workspace.svelte.ts';
  * that run, and the sidebar that made it would miss the first change.
  */
 const known = new SvelteMap<Workspace, ReadonlySet<string>>();
+const inheritedOnly = new SvelteMap<Workspace, ReadonlySet<string>>();
 const tracked = new WeakSet<Workspace>();
 const NONE: ReadonlySet<string> = new Set();
+
+function updateSet(
+  store: SvelteMap<Workspace, ReadonlySet<string>>,
+  workspace: Workspace,
+  containerId: string,
+  present: boolean,
+): void {
+  const before = store.get(workspace) ?? NONE;
+  if (present === before.has(containerId)) return;
+  store.set(
+    workspace,
+    new Set(present ? [...before, containerId] : [...before].filter((one) => one !== containerId)),
+  );
+}
 
 /** Notes, from the members of `containerId` as read, whether the reader is one of them. */
 export function noteMembership(
@@ -35,18 +50,21 @@ export function noteMembership(
     if ('onClose' in workspace && typeof workspace.onClose === 'function') {
       workspace.onClose(() => {
         known.delete(workspace);
+        inheritedOnly.delete(workspace);
       });
     }
   }
   const meId = workspace.me?.id;
-  const member = members.some((one) => one.userId === meId && roleOf(one) !== '');
-  const before = known.get(workspace) ?? NONE;
-  if (member === before.has(containerId)) return;
-  known.set(
-    workspace,
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a snapshot never changed: a change is a new one in `known`
-    new Set(member ? [...before, containerId] : [...before].filter((one) => one !== containerId)),
-  );
+  const mine = members.find((one) => one.userId === meId);
+  const member = mine !== undefined && roleOf(mine) !== '';
+  const onlyInherited = mine?.synthetic === true;
+  updateSet(known, workspace, containerId, member);
+  updateSet(inheritedOnly, workspace, containerId, onlyInherited);
+}
+
+/** Whether the reader's known membership of `containerId` comes solely from a group (`inheritedRole`). */
+export function isInheritedOnlyMember(workspace: Workspace, containerId: string): boolean {
+  return (inheritedOnly.get(workspace) ?? NONE).has(containerId);
 }
 
 /** The reader of `workspace`'s sidebar: who they are, whether a guest, and what they are known to be a member of. */

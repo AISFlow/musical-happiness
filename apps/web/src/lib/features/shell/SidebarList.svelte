@@ -74,6 +74,8 @@
     /** Copies the board or wiki whole, to be opened. */
     onDuplicateContainer: (containerId: string) => void;
     onCopyToWorkspace?: ((container: Container) => void) | undefined;
+    /** Asks whether to leave a board or wiki (`sidebar-actions.ts`). */
+    onLeaveContainer?: ((container: Container) => void) | undefined;
     /** What ends the list, under the button that makes a category. */
     footer?: Snippet | undefined;
   }
@@ -93,6 +95,7 @@
     onTemplateFromBoard,
     onDuplicateContainer,
     onCopyToWorkspace,
+    onLeaveContainer,
     footer,
   }: Props = $props();
 
@@ -150,6 +153,7 @@
     onTemplateFromBoard,
     onDuplicateContainer,
     onCopyToWorkspace,
+    onLeaveContainer,
     stars: workspaceFavorites(workspace),
   });
 

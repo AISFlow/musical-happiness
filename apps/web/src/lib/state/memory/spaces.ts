@@ -42,8 +42,15 @@ export function ownSpaceOf(world: World, userId: string): WorkspaceInfo {
   return own;
 }
 
+/** Whether the seeded shared workspace's organization has been purged. */
+function sharedOrgPurged(world: World): boolean {
+  const orgId = world.workspace.orgId ?? MEMORY_SHARED_ORG_ID;
+  return world.workspace.id === '' || world.purgedOrgIds.has(orgId);
+}
+
 /** The user's workspaces, as the server lists them, with what they are in each: their own space last. */
 export function workspacesOf(world: World, userId: string): WorkspaceInfo[] {
+  if (sharedOrgPurged(world)) return [copy(ownSpaceOf(world, userId))];
   const shared = copy(world.workspace);
   if (world.workspaceGuests.has(userId)) shared.role = 'guest';
   // The secret accounting data module is told to the members alone, as the server does.
@@ -57,6 +64,7 @@ export function workspacesOf(world: World, userId: string): WorkspaceInfo[] {
 export function organizationsOf(world: World, userId: string): UserOrganization[] {
   const explicit = world.organizations.get(userId);
   if (explicit !== undefined) return explicit.map(copy);
+  if (sharedOrgPurged(world)) return [];
   const { orgId, kind, title, role } = world.workspace;
   const member = world.workspaceMembers.has(userId) && !world.workspaceGuests.has(userId);
   if (orgId && kind !== 'personal' && role !== 'guest' && member) {
@@ -76,7 +84,9 @@ export function readsOpenOnes(world: World, workspaceId: string, userId: string)
 
 /** Who works in the workspace: its owner alone in an own space; nobody in one that is not there. */
 export function workersOf(world: World, workspaceId: string): ReadonlySet<string> {
-  if (workspaceId === world.workspace.id) return world.workspaceMembers;
+  if (workspaceId === world.workspace.id) {
+    return sharedOrgPurged(world) ? new Set() : world.workspaceMembers;
+  }
   for (const [owner, own] of world.ownSpaces) if (own.id === workspaceId) return new Set([owner]);
   return new Set();
 }
@@ -120,7 +130,8 @@ export function confirmPassword(world: World, userId: string, password: string):
  */
 export function checkWorkspace(world: World, userId: string, workspaceId: string): void {
   const own = ownSpaceOf(world, userId);
-  if (workspaceId !== world.workspace.id && workspaceId !== own.id) {
+  const isShared = workspaceId === world.workspace.id && !sharedOrgPurged(world);
+  if (!isShared && workspaceId !== own.id) {
     fail(404, 'no such workspace');
   }
   if (workspaceId === own.id && own.passwordRequired === true) {

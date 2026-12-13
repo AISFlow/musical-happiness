@@ -29,7 +29,7 @@ import { applyContainerPatch } from '../patches.ts';
 import { settingsOf } from './account.ts';
 import { archiveOf, exportableContainers, readImportFile, summarizeImport } from './archive.ts';
 import { checkArchiveCards } from './card-hierarchy.ts';
-import { fileAsNew } from './categories.ts';
+import { fileAsNew, withoutContainer } from './categories.ts';
 import { memberRole, reads } from './container-access.ts';
 import { copiedBlocks, copyTitle, insertCopy } from './copies.ts';
 import { purgeMemberExamScores } from './course-exams.ts';
@@ -445,14 +445,24 @@ export function memoryPublicLink(ctx: MemoryContainerContext, id: string): Publi
 }
 
 export function removeMemoryMember(ctx: MemoryContainerContext, id: string, userId: string): void {
-  containerInWorld(ctx.world, id, 'shared');
+  const container = containerInWorld(ctx.world, id, 'shared');
   const members = ctx.world.members.get(id) ?? [];
-  const next = members.filter((member) => member.userId !== userId);
-  if (next.length === members.length) return;
+  const existing = members.find((member) => member.userId === userId);
+  if (!existing) return;
+  const next = existing.inheritedRole
+    ? members.map((member) =>
+        member.userId === userId
+          ? { ...member, role: existing.inheritedRole ?? member.role, synthetic: true }
+          : member,
+      )
+    : members.filter((member) => member.userId !== userId);
   keepAnAdmin(next);
-  purgeMemberExamScores(ctx.world, id, userId);
+  if (!existing.inheritedRole) {
+    purgeMemberExamScores(ctx.world, id, userId);
+    withoutContainer(ctx.world, userId, container);
+  }
   setMembers(ctx.world, id, next);
-  ctx.world.tellGone(userId, id);
+  if (!existing.inheritedRole) ctx.world.tellGone(userId, id);
 }
 
 export function setMemoryPublicLink(

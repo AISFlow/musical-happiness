@@ -3,21 +3,41 @@
   note, a way to it in the text, its quote copied as Markdown
   (`> 인용문 — [제목](url)`) and, for the one who marked it, "FSRS 카드 만들기",
   which makes a card of it in one press (a second press finds the same card),
-  and a way to take it away.
+  a way to change its note and colour, and a way to take it away.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
+  import PencilIcon from '@lucide/svelte/icons/pencil';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import { tick } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ReaderHighlight, ReaderItemDetail } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { quoteMarkdown } from './reader-markdown.ts';
+  import ReaderHighlightEdit from './ReaderHighlightEdit.svelte';
   import type { ReaderStore } from './reader-store.svelte.ts';
 
   let { store, detail }: { store: ReaderStore; detail: ReaderItemDetail } = $props();
+
+  /** The highlight whose note and colour are being changed. */
+  let editing = $state<string | undefined>(undefined);
+  let list = $state<HTMLUListElement | null>(null);
+  let editTurn = 0;
+
+  async function finishEdit(highlightId: string): Promise<void> {
+    const turn = ++editTurn;
+    editing = undefined;
+    await tick();
+    if (turn !== editTurn) return;
+    const trigger = Array.from(
+      list?.querySelectorAll<HTMLElement>('[data-highlight-edit]') ?? [],
+    ).find((button) => button.dataset.highlightEdit === highlightId);
+    focusRevealed(trigger);
+  }
 
   const highlights = $derived([...detail.highlights].sort((a, b) => a.startOffset - b.startOffset));
 
@@ -45,7 +65,7 @@
   {#if highlights.length === 0}
     <p class="empty">{m.reader_highlights_empty()}</p>
   {:else}
-    <ul class="list">
+    <ul class="list" bind:this={list}>
       {#each highlights as highlight (highlight.id)}
         <li class="one" data-color={highlight.color} data-testid="reader-highlight">
           <button
@@ -58,7 +78,9 @@
           >
             {highlight.quoteText}
           </button>
-          {#if highlight.note}
+          {#if editing === highlight.id}
+            <ReaderHighlightEdit {store} {highlight} onDone={() => void finishEdit(highlight.id)} />
+          {:else if highlight.note}
             <p class="note">{highlight.note}</p>
           {/if}
           <div class="actions">
@@ -82,6 +104,18 @@
               <CopyIcon />
             </IconButton>
             {#if highlight.mine}
+              <IconButton
+                label={m.reader_highlight_edit()}
+                disabled={store.busy || editing === highlight.id}
+                data-highlight-edit={highlight.id}
+                data-testid="reader-highlight-edit-open"
+                onclick={() => {
+                  editTurn += 1;
+                  editing = highlight.id;
+                }}
+              >
+                <PencilIcon />
+              </IconButton>
               <IconButton
                 label={m.reader_highlight_delete()}
                 disabled={store.busy}

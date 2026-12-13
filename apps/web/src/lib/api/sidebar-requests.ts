@@ -1,7 +1,8 @@
 /**
  * Sidebar category HTTP operations for `ServerBackend` (`api/backend.ts`),
- * using single-transaction `PATCH /categories/{categoryId}` and
- * `PUT /categories/{categoryId}/containers/{containerId}` endpoints, serialized
+ * using single-transaction `PATCH /categories/{categoryId}`,
+ * `PUT /categories/{categoryId}/containers/{containerId}` and
+ * `PUT /categories/{categoryId}/container-order` endpoints, serialized
  * per workspace via `BlockTurns`.
  */
 import type { Category, CategoryDraft, CategoryPatch } from '../state/backend.ts';
@@ -71,6 +72,20 @@ export class ServerSidebar {
         { method: 'PUT', json: categoryIds },
       );
     });
+  }
+
+  reorderCategoryContainers(
+    workspaceId: string,
+    categoryId: string,
+    containerIds: string[],
+  ): Promise<string[]> {
+    return this.#turn(workspaceId, () =>
+      this.#http.request<string[]>(
+        underWorkspace('/categories/{categoryId}/container-order'),
+        { workspaceId, categoryId },
+        { method: 'PUT', json: containerIds },
+      ),
+    );
   }
 
   moveContainerToCategory(

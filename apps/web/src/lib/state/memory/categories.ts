@@ -41,6 +41,26 @@ export function fileAsNew(world: World, userId: string, container: Container): v
   tellCategories(world, userId, container.workspaceId);
 }
 
+/** Removes `container` from `userId`'s categories in its workspace and notifies that user. */
+export function withoutContainer(world: World, userId: string, container: Container): void {
+  let changed = false;
+  for (const category of categoriesIn(world, userId, container.workspaceId)) {
+    const idsBefore = category.containerIds.length;
+    const hiddenBefore = category.hiddenContainerIds.length;
+    category.containerIds = category.containerIds.filter((other) => other !== container.id);
+    category.hiddenContainerIds = category.hiddenContainerIds.filter(
+      (other) => other !== container.id,
+    );
+    if (
+      category.containerIds.length !== idsBefore ||
+      category.hiddenContainerIds.length !== hiddenBefore
+    ) {
+      changed = true;
+    }
+  }
+  if (changed) tellCategories(world, userId, container.workspaceId);
+}
+
 /** The calls of categories, each of which enters the workspace it names first. */
 export type CategoryMethod =
   | 'categories'
@@ -48,6 +68,7 @@ export type CategoryMethod =
   | 'patchCategory'
   | 'deleteCategory'
   | 'reorderCategories'
+  | 'reorderCategoryContainers'
   | 'moveContainerToCategory'
   | 'setContainerHidden';
 
@@ -152,6 +173,23 @@ export class MemoryCategories {
     }
     for (const category of mine) category.sortOrder = categoryIds.indexOf(category.id) * 10;
     this.#tell(workspaceId);
+  }
+
+  async reorderCategoryContainers(
+    workspaceId: string,
+    categoryId: string,
+    containerIds: string[],
+  ): Promise<string[]> {
+    await this.#enter('reorderCategoryContainers', workspaceId);
+    const category = this.#category(workspaceId, categoryId);
+    const filed = new Set(category.containerIds);
+    const once = new Set(containerIds).size === containerIds.length;
+    if (!once || containerIds.length !== filed.size || !containerIds.every((id) => filed.has(id))) {
+      fail(400, 'the order must name every board of the category once');
+    }
+    category.containerIds = [...containerIds];
+    this.#tell(workspaceId);
+    return [...containerIds];
   }
 
   async moveContainerToCategory(
