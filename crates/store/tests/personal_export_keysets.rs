@@ -14,7 +14,10 @@
 #[path = "store/common.rs"]
 mod common;
 
-use fvoci_model::{Block, BlockType, Container, ContainerKind, ContainerKinds, new_id};
+use fvoci_model::{
+    Block, BlockType, Body, Container, ContainerKind, ContainerKinds, NewUnitNote, UnitNoteKind,
+    new_id,
+};
 use fvoci_store::personal_export::{MadeAt, OwnBlocks};
 
 /// When each of the six rows of a test is made: four in 2026 (two within one
@@ -149,5 +152,176 @@ async fn a_block_made_finer_than_a_millisecond_comes_once_in_its_place() {
         .await;
         assert_eq!(ids, made, "each once, in the order made, {limit} a page");
     }
+    test.teardown().await;
+}
+
+/// Trashing or restoring a course between pages of a single-pass course-record walk never
+/// duplicates or omits any row: each row appears once, flagged according to its state
+/// when its page was read.
+#[tokio::test]
+async fn single_pass_course_records_never_duplicate_or_omit_across_trash_transitions() {
+    let test = common::setup().await;
+    let user = common::user(&test, "course.walker").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let mut course = Container {
+        id: new_id(),
+        workspace_id: workspace.clone(),
+        kind: ContainerKind::Course,
+        title: "Algorithms".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut course, &user)
+        .await
+        .expect("course created");
+    let mut unit = Block {
+        id: new_id(),
+        container_id: course.id.clone(),
+        block_type: BlockType::Unit,
+        title: "Graphs".to_owned(),
+        ..Block::default()
+    };
+    test.insert_block(&mut unit, &user)
+        .await
+        .expect("unit created");
+    let mut note_ids = Vec::new();
+    for i in 0..4 {
+        let note = test
+            .create_unit_note(
+                &course.id,
+                &unit.id,
+                &user,
+                &NewUnitNote {
+                    kind: UnitNoteKind::Question,
+                    content: format!("Note {i}"),
+                },
+            )
+            .await
+            .expect("unit note created");
+        note_ids.push(note.id);
+    }
+    note_ids.sort();
+
+    // Live -> Trash mid-walk.
+    let page1 = test
+        .export_user_unit_notes_page(&user, None, 2)
+        .await
+        .expect("page 1 live");
+    assert_eq!(page1.len(), 2);
+    assert!(page1.iter().all(|row| !row.in_trash), "{page1:?}");
+    let cursor = page1.last().expect("cursor").id.clone();
+
+    test.delete_container(&course.id, &user)
+        .await
+        .expect("trashed mid-walk");
+    let page2 = test
+        .export_user_unit_notes_page(&user, Some(&cursor), 2)
+        .await
+        .expect("page 2 trashed");
+    assert_eq!(page2.len(), 2);
+    assert!(page2.iter().all(|row| row.in_trash), "{page2:?}");
+    let seen: Vec<String> = page1.into_iter().chain(page2).map(|row| row.id).collect();
+    assert_eq!(seen, note_ids, "live -> trash must emit each row once");
+
+    // Trash -> Live mid-walk.
+    let page1 = test
+        .export_user_unit_notes_page(&user, None, 2)
+        .await
+        .expect("page 1 trashed");
+    assert_eq!(page1.len(), 2);
+    assert!(page1.iter().all(|row| row.in_trash), "{page1:?}");
+    let cursor = page1.last().expect("cursor").id.clone();
+
+    test.undelete_container(&course.id, &user)
+        .await
+        .expect("restored mid-walk");
+    let page2 = test
+        .export_user_unit_notes_page(&user, Some(&cursor), 2)
+        .await
+        .expect("page 2 live");
+    assert_eq!(page2.len(), 2);
+    assert!(page2.iter().all(|row| !row.in_trash), "{page2:?}");
+    let seen: Vec<String> = page1.into_iter().chain(page2).map(|row| row.id).collect();
+    assert_eq!(seen, note_ids, "trash -> live must emit each row once");
+
+    test.teardown().await;
+}
+
+/// `own_trashed_blocks_page` sets `cut: true` when the byte budget trims the lookahead
+/// window and `cut: false` when the window fits, paging cleanly through all trashed blocks.
+#[tokio::test]
+async fn own_trashed_blocks_page_reports_byte_cuts_for_adaptive_lookahead() {
+    let test = common::setup().await;
+    let user = common::user(&test, "trash.pager").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let mut wiki = Container {
+        id: new_id(),
+        workspace_id: workspace.clone(),
+        kind: ContainerKind::Wiki,
+        title: "Paged Wiki".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut wiki, &user)
+        .await
+        .expect("wiki created");
+    let payload = "x".repeat(900);
+    let mut expected = Vec::new();
+    for i in 0..4 {
+        let mut page = Block {
+            id: new_id(),
+            container_id: wiki.id.clone(),
+            block_type: BlockType::Page,
+            title: format!("Large trashed page {i}"),
+            body: Some(Body::from_stored(serde_json::json!({"text": payload}))),
+            ..Block::default()
+        };
+        test.insert_block(&mut page, &user)
+            .await
+            .expect("page inserted");
+        test.delete_block(&page.id, &user)
+            .await
+            .expect("page trashed");
+        expected.push(page.id);
+    }
+    expected.sort();
+
+    let own = OwnBlocks {
+        container_id: &wiki.id,
+        block_type: BlockType::Page,
+        written_by: &user,
+    };
+
+    // Tight budget forces a byte cut on a 4-row lookahead window.
+    let mut collected = Vec::new();
+    let mut after: Option<String> = None;
+    let mut saw_cut = false;
+    for _ in 0..10 {
+        let page = test
+            .own_trashed_blocks_page(own, after.as_deref(), 4, 1_500)
+            .await
+            .expect("trashed page read");
+        if page.cut {
+            saw_cut = true;
+            assert!(page.more, "a cut page must report more");
+            assert!(page.blocks.len() < 4, "cut page must hold fewer than limit");
+        }
+        let last = page.blocks.last().map(|b| b.block.id.clone());
+        collected.extend(page.blocks.into_iter().map(|b| b.block.id));
+        if !page.more {
+            break;
+        }
+        after = last;
+    }
+    assert!(saw_cut, "expected at least one byte-cut page");
+    assert_eq!(collected, expected, "every trashed block emitted once");
+
+    // Unbounded budget fits all 4 rows without cutting.
+    let whole = test
+        .own_trashed_blocks_page(own, None, 10, i64::MAX)
+        .await
+        .expect("whole trashed page read");
+    assert!(!whole.cut, "fitting page must not report cut");
+    assert!(!whole.more, "fitting page below limit must not report more");
+    assert_eq!(whole.blocks.len(), 4);
+
     test.teardown().await;
 }

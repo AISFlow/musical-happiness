@@ -89,7 +89,7 @@ async fn delete_and_undelete_container_take_the_blocks_along() {
         .get_container(&board_id)
         .await
         .expect("the board is back");
-    assert_eq!(restored.modified_by, restorer_id, "who restored the board");
+    assert_eq!(restored.modified_by, user_id, "the last editor stays");
     assert_eq!(restored.created_by, user_id, "the creator stays");
     assert_eq!(
         restored.created_at, board.created_at,
@@ -265,11 +265,10 @@ async fn undelete_container_brings_back_the_board_its_blocks_files_and_members()
     assert_eq!(
         restored,
         Container {
-            modified_by: restorer_id.clone(),
             updated_at: restored.updated_at,
             ..full.board.clone()
         },
-        "the board as it was, modified by whoever restored it"
+        "the board as it was, keeping its last editor"
     );
 
     // Each block is back where it was: on its board, on its parent.
@@ -277,7 +276,6 @@ async fn undelete_container_brings_back_the_board_its_blocks_files_and_members()
         .blocks
         .iter()
         .map(|block| Block {
-            modified_by: restorer_id.clone(),
             updated_at: restored.updated_at,
             ..block.clone()
         })
@@ -285,7 +283,7 @@ async fn undelete_container_brings_back_the_board_its_blocks_files_and_members()
     assert_eq!(
         blocks_of(&test, board_id).await,
         expected,
-        "the blocks as they were, modified by whoever restored them"
+        "the blocks as they were, keeping their last editor"
     );
 
     let file = test
@@ -483,7 +481,7 @@ async fn undelete_container_restores_a_board_whose_creator_is_gone_as_made_by_no
         restored,
         Container {
             created_by: String::new(),
-            modified_by: editor_id.clone(),
+            modified_by: String::new(),
             updated_at: restored.updated_at,
             ..board.clone()
         },
@@ -561,7 +559,7 @@ async fn undelete_block_restores_a_block_whose_creator_is_gone_as_made_by_nobody
         restored,
         Block {
             created_by: String::new(),
-            modified_by: owner_id.clone(),
+            modified_by: String::new(),
             updated_at: restored.updated_at,
             ..card.clone()
         },

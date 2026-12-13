@@ -17,9 +17,64 @@ import {
 } from '$lib/state/backend.ts';
 import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
 
+/** Default per-organization deadline before a stalled lookup is counted as unread. */
+export const SIGN_IN_LOOKUP_TIMEOUT_MS = 10_000;
+
+export interface SignInLookupOptions {
+  /** Maximum milliseconds to wait for each organization's login options before treating it as unread. */
+  timeoutMs?: number;
+  /** Cancels waiting on in-flight lookups (for example on retry or unmount). */
+  signal?: AbortSignal;
+}
+
+function withDeadline<T>(lookup: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    // dropped: the lookup was aborted before awaiting and is already counted as unread.
+    void lookup.then(
+      () => undefined,
+      () => undefined,
+    );
+    return Promise.reject(new Error('sign-in lookup aborted'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      settle();
+    };
+    const onAbort = () => {
+      finish(() => {
+        reject(new Error('sign-in lookup aborted'));
+      });
+    };
+    const timer = setTimeout(() => {
+      finish(() => {
+        reject(new Error('sign-in lookup timed out'));
+      });
+    }, timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    lookup.then(
+      (value) => {
+        finish(() => {
+          resolve(value);
+        });
+      },
+      (error: unknown) => {
+        finish(() => {
+          reject(error instanceof Error ? error : new Error('sign-in lookup failed'));
+        });
+      },
+    );
+  });
+}
+
 export async function signInChoices(
   workspaces: readonly WorkspaceInfo[],
   loginOptions: (orgId: string) => Promise<LoginOptions>,
+  options?: SignInLookupOptions,
 ): Promise<SignInChoices> {
   // An organization once, by the workspaces of it the reader is in: those are the
   // names they know it by. Its own name stands in where none of them has one.
@@ -30,9 +85,17 @@ export async function signInChoices(
     const known = titles.get(workspace.orgId) ?? [];
     titles.set(workspace.orgId, workspace.title ? [...known, workspace.title] : known);
   }
+  const timeoutMs = options?.timeoutMs ?? SIGN_IN_LOOKUP_TIMEOUT_MS;
+  const signal = options?.signal;
   const read = await Promise.allSettled(
     [...titles].map(async ([orgId, known]) => {
-      const organization = (await loginOptions(orgId)).organization;
+      if (signal?.aborted) throw new Error('sign-in lookup aborted');
+      const result = await withDeadline(
+        Promise.resolve().then(() => loginOptions(orgId)),
+        timeoutMs,
+        signal,
+      );
+      const organization = result.organization;
       if (!organization?.oidc) return undefined;
       return { orgId, name: known.join(', ') || organization.name || orgId };
     }),

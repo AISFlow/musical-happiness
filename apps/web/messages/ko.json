@@ -5480,6 +5480,7 @@
   "account_privacy_archive_part_too_large": "{space} 하나만으로도 한 번에 내려받기에는 너무 큽니다.",
   "account_privacy_archive_sign_in_again": "통합 로그인으로 다시 로그인한 뒤 5분 안에 내려받으세요.",
   "account_privacy_archive_sign_in_through": "{organization} 통합 로그인으로 다시 로그인",
+  "account_privacy_archive_providers_loading": "조직의 통합 로그인 정보를 읽고 있습니다…",
   "account_privacy_archive_providers_unread": "조직의 통합 로그인 정보를 읽지 못했습니다.",
   "account_privacy_archive_providers_some_unread": "일부 조직의 통합 로그인 정보를 읽지 못해 목록에 없습니다.",
   "account_privacy_archive_providers_retry": "다시 읽기",

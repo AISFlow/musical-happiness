@@ -169,10 +169,14 @@
    * offered and the reader chooses; those that could not be read are counted, for
    * the section to say so and read them again.
    */
-  function providerOrganizations(): Promise<SignInChoices> {
+  function providerOrganizations(signal?: AbortSignal): Promise<SignInChoices> {
     const current = account;
     if (!current) return Promise.resolve({ organizations: [], unread: 0 });
-    return signInChoices(workspace.workspaces, (orgId: string) => current.loginOptions(orgId));
+    return signInChoices(
+      workspace.workspaces,
+      (orgId: string) => current.loginOptions(orgId),
+      signal ? { signal } : undefined,
+    );
   }
 </script>
 

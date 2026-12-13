@@ -15,6 +15,7 @@
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
   import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+  import { onDestroy } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { dateOfInstant } from '$lib/logic/dates.ts';
@@ -55,7 +56,7 @@
      * provider of one of them only: the reader chooses. Those whose sign-in could
      * not be read are counted apart.
      */
-    signInOrganizations?: (() => Promise<SignInChoices>) | undefined;
+    signInOrganizations?: ((signal?: AbortSignal) => Promise<SignInChoices>) | undefined;
     /** Sends the browser to the provider of the organization `orgId` to sign in again. */
     onSignInAgain?: ((orgId: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
@@ -93,11 +94,32 @@
   /**
    * The account signed in through its provider too long ago for the archive: the
    * organizations it may sign in again through, read when that was answered and
-   * again when the reader asks.
+   * again when the reader asks without clearing organizations already found.
    */
-  let signInChoices = $state.raw<Promise<SignInChoices>>();
+  let signInPrompted = $state(false);
+  let signInLoading = $state(false);
+  let signInReadFailed = $state(false);
+  let signInResult = $state.raw<SignInChoices>();
+  let signInReadToken = 0;
+  let signInAbort: AbortController | undefined;
   let stepUpPassword = $state('');
   let problem = $state('');
+
+  function cancelSignInLookup(clearState: boolean): void {
+    signInReadToken += 1;
+    signInAbort?.abort();
+    signInAbort = undefined;
+    signInLoading = false;
+    if (clearState) {
+      signInPrompted = false;
+      signInReadFailed = false;
+      signInResult = undefined;
+    }
+  }
+
+  onDestroy(() => {
+    cancelSignInLookup(false);
+  });
 
   const whenFormatter = $derived(
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
@@ -114,7 +136,7 @@
     archiveWorking = true;
     archiveDone = '';
     problem = '';
-    signInChoices = undefined;
+    cancelSignInLookup(true);
     askedSpace = space;
     try {
       const blob = await exportPersonalArchive(space?.id);
@@ -150,11 +172,33 @@
 
   /** Reads the organizations to sign in again through, the archive not asked for again. */
   function readSignInChoices(): void {
-    signInChoices = signInOrganizations?.();
+    if (!signInOrganizations) return;
+    signInAbort?.abort();
+    const controller = new AbortController();
+    signInAbort = controller;
+    const token = ++signInReadToken;
+    signInPrompted = true;
+    signInLoading = true;
+    signInReadFailed = false;
+    void signInOrganizations(controller.signal).then(
+      (choices) => {
+        if (token !== signInReadToken) return;
+        signInAbort = undefined;
+        signInLoading = false;
+        signInResult = choices;
+      },
+      () => {
+        if (token !== signInReadToken) return;
+        signInAbort = undefined;
+        signInLoading = false;
+        signInReadFailed = true;
+      },
+    );
   }
 
   async function signInAgain(orgId: string): Promise<void> {
     if (archiveWorking || !onSignInAgain) return;
+    cancelSignInLookup(false);
     archiveWorking = true;
     try {
       // Started, the browser is leaving for the provider: the section stays busy.
@@ -191,18 +235,22 @@
 </script>
 
 {#snippet unreadProviders(said: string)}
-  <div class="flex flex-wrap items-center gap-2" data-testid="export-archive-providers-unread">
+  <div
+    class="flex flex-wrap items-center gap-2"
+    aria-busy={signInLoading}
+    data-testid="export-archive-providers-unread"
+  >
     <p class="text-xs text-destructive" role="alert">{said}</p>
     <Button
       type="button"
       variant="outline"
       size="sm"
       class="roomy:min-h-touch"
-      disabled={archiveWorking}
+      disabled={archiveWorking || signInLoading}
       data-testid="export-archive-providers-retry"
       onclick={readSignInChoices}
     >
-      {m.account_privacy_archive_providers_retry()}
+      {signInLoading ? m.account_working() : m.account_privacy_archive_providers_retry()}
     </Button>
   </div>
 {/snippet}
@@ -352,45 +400,51 @@
       {problem}
     </p>
   {/if}
-  {#if signInChoices && onSignInAgain}
-    {#await signInChoices then choices}
+  {#if signInPrompted && onSignInAgain}
+    {#if signInResult && signInResult.organizations.length > 0}
       <!-- One way back for each: the reader knows which provider their account is connected to. -->
-      {#if choices.organizations.length > 0}
-        <div class="flex flex-wrap gap-2">
-          {#each choices.organizations as one (one.orgId)}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              class="roomy:min-h-touch"
-              disabled={archiveWorking}
-              data-testid="export-archive-sign-in-again"
-              onclick={() => void signInAgain(one.orgId)}
-            >
-              {choices.organizations.length === 1 && choices.unread === 0
-                ? m.password_notice_to_provider()
-                : m.account_privacy_archive_sign_in_through({ organization: one.name })}
-            </Button>
-          {/each}
-        </div>
-      {/if}
-      {#if choices.unread > 0}
-        {@render unreadProviders(
-          choices.organizations.length > 0
-            ? m.account_privacy_archive_providers_some_unread()
-            : m.account_privacy_archive_providers_unread(),
-        )}
-      {:else if choices.organizations.length === 0}
-        <p
-          class="text-xs text-muted-foreground"
-          role="status"
-          data-testid="export-archive-no-provider"
-        >
-          {m.account_privacy_archive_no_provider()}
-        </p>
-      {/if}
-    {:catch}
-      {@render unreadProviders(m.account_privacy_archive_providers_unread())}
-    {/await}
+      <div class="flex flex-wrap gap-2">
+        {#each signInResult.organizations as one (one.orgId)}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={archiveWorking}
+            data-testid="export-archive-sign-in-again"
+            onclick={() => void signInAgain(one.orgId)}
+          >
+            {signInResult.organizations.length === 1 &&
+            signInResult.unread === 0 &&
+            !signInReadFailed
+              ? m.password_notice_to_provider()
+              : m.account_privacy_archive_sign_in_through({ organization: one.name })}
+          </Button>
+        {/each}
+      </div>
+    {/if}
+    {#if signInReadFailed || (signInResult && signInResult.unread > 0)}
+      {@render unreadProviders(
+        signInResult && signInResult.organizations.length > 0
+          ? m.account_privacy_archive_providers_some_unread()
+          : m.account_privacy_archive_providers_unread(),
+      )}
+    {:else if signInLoading}
+      <p
+        class="text-xs text-muted-foreground"
+        role="status"
+        data-testid="export-archive-providers-loading"
+      >
+        {m.account_privacy_archive_providers_loading()}
+      </p>
+    {:else if signInResult?.organizations.length === 0}
+      <p
+        class="text-xs text-muted-foreground"
+        role="status"
+        data-testid="export-archive-no-provider"
+      >
+        {m.account_privacy_archive_no_provider()}
+      </p>
+    {/if}
   {/if}
 </section>

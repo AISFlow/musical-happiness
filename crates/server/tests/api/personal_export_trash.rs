@@ -5,6 +5,8 @@
 //! What another member wrote is in no archive but theirs, in a container in the trash
 //! the member made too; what the trash was emptied of for good is in none.
 
+mod r1;
+
 use std::collections::BTreeMap;
 
 use fvoci_model::BlockType;

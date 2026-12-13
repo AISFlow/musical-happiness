@@ -53,6 +53,8 @@ pub struct TrashedBlockPage {
     pub blocks: Vec<TrashedBlock>,
     /// Whether there may be blocks after the last of them.
     pub more: bool,
+    /// Whether the page stopped short of the blocks it looked at for what their JSON weighs.
+    pub cut: bool,
 }
 
 /// What keeps the trash's containers (`d`) of a workspace to the download's: no
@@ -284,10 +286,10 @@ impl Store {
                     deleted_at: row.time(1)?,
                 });
             }
-            let cut = seen.is_some_and(|seen| {
+            page.cut = seen.is_some_and(|seen| {
                 usize::try_from(seen).is_ok_and(|seen| page.blocks.len() < seen)
             });
-            page.more = cut || seen == Some(limit);
+            page.more = page.cut || seen == Some(limit);
             Ok(page)
         })
         .await

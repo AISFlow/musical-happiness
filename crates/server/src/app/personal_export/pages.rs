@@ -26,7 +26,7 @@ pub(super) const BLOCK_EXPORT_PAGE_SIZE: i64 = 200;
 
 /// How many blocks the first page of a container looks at: the pages look at twice as
 /// many each time their bodies fit, up to [`BLOCK_EXPORT_PAGE_SIZE`] ([`next_look`]).
-const FIRST_LOOK: i64 = 16;
+pub(super) const FIRST_LOOK: i64 = 16;
 
 /// What the bodies of a page weigh together at most, past its first block (which is read
 /// whatever it weighs): a body may weigh up to 8 MiB ([`fvoci_model::BODY_MAX_BYTES`]),
@@ -219,7 +219,7 @@ fn too_long() -> AppError {
 
 /// What the bodies of a page weighed against its budget.
 #[derive(Debug, Clone, Copy)]
-enum Weighed {
+pub(super) enum Weighed {
     /// Every block it looked at fit.
     Fit,
     /// Their weight cut it short after `kept` of them.
@@ -242,7 +242,7 @@ impl Weighed {
 /// kept if their weight cut it short: every block a page looks at is weighed, so that a
 /// container of heavy bodies would otherwise weigh 200 to keep one or two, page after
 /// page. Twice what it looked at if not, up to [`BLOCK_EXPORT_PAGE_SIZE`].
-fn next_look(looked: i64, weighed: Weighed) -> i64 {
+pub(super) fn next_look(looked: i64, weighed: Weighed) -> i64 {
     let next = match weighed {
         Weighed::Cut { kept } => {
             i64::try_from(kept).map_or(BLOCK_EXPORT_PAGE_SIZE, |kept| kept.saturating_mul(2))

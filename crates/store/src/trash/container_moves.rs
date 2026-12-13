@@ -121,10 +121,14 @@ pub(crate) async fn undelete_container(
     let now = scope.now_millis();
     let trashed_at = container.deleted_at.take();
     container.updated_at = now;
-    user_id.clone_into(&mut container.modified_by);
+    // Restoring changes no title or metadata: keep the last editor (`modified_by`),
+    // scrubbing erased users alongside `created_by`.
     let mut known_users = KnownUsers::default();
     known_users
         .forget_if_gone(scope, &mut container.created_by)
+        .await?;
+    known_users
+        .forget_if_gone(scope, &mut container.modified_by)
         .await?;
     containers::insert_container_row(scope, &container).await?;
     if let Some(snapshot) = &mut trip_snapshot {

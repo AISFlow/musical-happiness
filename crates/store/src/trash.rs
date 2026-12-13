@@ -220,8 +220,9 @@ impl Store {
     }
 
     /// Restores a block from the trash, with every block that was deleted along with
-    /// it and the subscriptions to them, and returns the block. The restored blocks are
-    /// marked as modified by `user_id` now. A top-level card in the deletion whose parent
+    /// it and the subscriptions to them, and returns the block. Restored blocks update
+    /// `updated_at` to now while preserving `modified_by` (clearing it if that user no
+    /// longer exists). A top-level card in the deletion whose parent
     /// card is no longer live is re-rooted to the top level (`parent_id == ""`).
     ///
     /// # Errors
@@ -394,8 +395,9 @@ impl Store {
     /// deleted with it and the subscriptions to them, its file records, and the
     /// memberships and places in the sidebar of the users who still exist: under the
     /// category the user had filed it under, or the user's default category if that
-    /// category is gone since. The board is marked as modified by `user_id` now. Its
-    /// sharing does not come back: a restored board is not shared until someone shares
+    /// category is gone since. Restoring updates `updated_at` to now while preserving
+    /// `modified_by` (clearing it if that user no longer exists). Its sharing does not
+    /// come back: a restored board is not shared until someone shares
     /// it again.
     ///
     /// # Errors

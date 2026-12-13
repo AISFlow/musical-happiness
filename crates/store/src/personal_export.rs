@@ -13,8 +13,8 @@ use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 
 pub use self::course_records::{
-    CourseIn, ExamFrame, ExportedAttendance, ExportedExamScore, ExportedUnitNote,
-    ExportedUnitProgress, ExportedUnitReview, MeetingFrame,
+    ExamFrame, ExportedAttendance, ExportedExamScore, ExportedUnitNote, ExportedUnitProgress,
+    ExportedUnitReview, MeetingFrame,
 };
 pub use self::made::MadeAt;
 pub use self::own::{ExportedContainer, ExportedInlineComment, OWN_CONTAINER_PAGE_MAX};

@@ -109,22 +109,22 @@ pub(super) async fn put_blocks_in_trash(
 }
 
 /// Takes the blocks of one deletion out of the trash and puts them back among the
-/// blocks, marked as modified by `user_id` at `now`, each as `adjust` leaves it, with
-/// the subscriptions and the reactions they kept. Returns them.
+/// blocks, updating `updated_at` to `now` while preserving each block's `modified_by`
+/// (clearing it if that user no longer exists), each as `adjust` leaves it, with the
+/// subscriptions and the reactions they kept. Returns them.
 ///
 /// The reactions are made again last ([`KeptReactions::make_again`]): the transaction
 /// is to take no lock after it but of accounts further on.
 pub(crate) async fn take_blocks_out_of_trash(
     scope: &mut Scope<'_>,
     deletion_id: &str,
-    user_id: &str,
+    _user_id: &str,
     now: i64,
     adjust: impl FnMut(&mut Block),
 ) -> Result<Vec<Block>, StoreError> {
     let mut reactions = KeptReactions::default();
     let restored =
-        take_out_keeping_reactions(scope, deletion_id, user_id, now, adjust, &mut reactions)
-            .await?;
+        take_out_keeping_reactions(scope, deletion_id, now, adjust, &mut reactions).await?;
     reactions.make_again(scope).await?;
     Ok(restored)
 }
@@ -135,7 +135,6 @@ pub(crate) async fn take_blocks_out_of_trash(
 pub(crate) async fn take_out_keeping_reactions(
     scope: &mut Scope<'_>,
     deletion_id: &str,
-    user_id: &str,
     now: i64,
     mut adjust: impl FnMut(&mut Block),
     reactions: &mut KeptReactions,
@@ -160,9 +159,13 @@ pub(crate) async fn take_out_keeping_reactions(
         }
         block.deleted_at = None;
         block.updated_at = now;
-        user_id.clone_into(&mut block.modified_by);
+        // Restoring writes no new content: keep the last editor (`modified_by`) so
+        // exports never mistake a restorer for the last author of another's edit.
         known_users
             .forget_if_gone(scope, &mut block.created_by)
+            .await?;
+        known_users
+            .forget_if_gone(scope, &mut block.modified_by)
             .await?;
     }
     crate::card_numbers::number_restored(scope, &mut restored).await?;

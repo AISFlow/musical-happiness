@@ -2,9 +2,11 @@
 //! reviews of the units of a course, their attendance at its meetings, their exam
 //! scores and their unit notes, each with what names the row it is of: the course's,
 //! meeting's or exam's frame, which the download keeps only where the user still reads
-//! the course ([`ExportedAttendance::meeting`], [`ExportedExamScore::exam`]). The rows
-//! of a course in the trash stay until the trash is emptied of it for good, and are
-//! read apart ([`CourseIn::Trash`]), by their identifiers alone.
+//! the live course ([`ExportedAttendance::meeting`], [`ExportedExamScore::exam`]). Each
+//! read walks live (`containers`) and trashed (`deleted_containers`) courses in a single
+//! pass ordered by row identifier so a course moved between live and trash mid-export
+//! cannot duplicate or omit rows; rows of trashed courses are marked `in_trash` and carry
+//! identifiers alone.
 
 use serde::Serialize;
 
@@ -12,57 +14,34 @@ use crate::Store;
 use crate::db::{Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
-/// Where the courses are whose rows a read of [`Store`]'s course records takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CourseIn {
-    /// Live courses: `containers`.
-    Live,
-    /// Courses in the trash (`deleted_containers`), whose rows of their members stay
-    /// until the trash is emptied of them for good. What names a row of one (the
-    /// course's, meeting's or exam's title) is not read.
-    Trash,
-}
-
-impl CourseIn {
-    /// The table the course `c` is read from.
-    const fn table(self) -> &'static str {
-        match self {
-            Self::Live => "containers",
-            Self::Trash => "deleted_containers",
-        }
-    }
-
-    /// Whether what names a row (its frame) is read.
-    const fn framed(self) -> bool {
-        matches!(self, Self::Live)
-    }
-
-    /// The course's title (`c`), where it is read: `NULL` in the trash.
-    const fn course_title(self) -> &'static str {
-        match self {
-            Self::Live => "c.title",
-            Self::Trash => "NULL::text",
-        }
-    }
-
-    /// The statement `select` (up to its `FROM`) reading `from` (the row's table and
-    /// alias, and the join to its course's row `on`), the course joined as `c` and its
-    /// workspace as `w`, whose `deleted_at` keeps the rows to live workspaces, as the
-    /// other study rows are; ends where the row's user is compared.
-    fn sql(self, scope: &Scope<'_>, select: &[&'static str], [from, on]: [&'static str; 2]) -> Sql {
-        let mut text = select.to_vec();
-        text.extend([
-            " FROM ",
-            from,
-            " JOIN ",
-            self.table(),
-            " AS c ON ",
-            on,
-            " JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
-             WHERE w.deleted_at IS NULL AND ",
-        ]);
-        scope.sql(text.as_slice())
-    }
+/// Builds the single-pass `SELECT` reading `from`, joining its course whether live
+/// (`containers` as `lc`) or in the trash (`deleted_containers` as `dc`), and keeping
+/// only rows in live workspaces (`w.deleted_at IS NULL`); ends where the row's user is
+/// compared. Rows whose course has been purged match neither `lc` nor `dc` and are
+/// excluded by the inner join to `workspaces`.
+fn course_sql(
+    scope: &Scope<'_>,
+    select: &[&'static str],
+    [from, org_col, container_col]: [&'static str; 3],
+) -> Sql {
+    let mut text = select.to_vec();
+    text.extend([
+        " FROM ",
+        from,
+        " LEFT JOIN containers AS lc ON lc.org_id = ",
+        org_col,
+        " AND lc.id = ",
+        container_col,
+        " LEFT JOIN deleted_containers AS dc ON dc.org_id = ",
+        org_col,
+        " AND dc.id = ",
+        container_col,
+        " JOIN workspaces AS w \
+         ON w.org_id = COALESCE(lc.org_id, dc.org_id) \
+         AND w.id = COALESCE(lc.workspace_id, dc.workspace_id) \
+         WHERE w.deleted_at IS NULL AND ",
+    ]);
+    scope.sql(text.as_slice())
 }
 
 /// Binds the user `user_id` (the statement ends at its column), the rows past `after`
@@ -213,29 +192,26 @@ pub struct ExportedUnitNote {
 }
 
 impl Store {
-    /// Reads one keyset-paginated page of the user's own `unit_progress` rows in the
-    /// courses `course` says of the handle's organization, after the unit `after_unit_id`.
+    /// Reads one keyset-paginated page of the user's own `unit_progress` rows across live
+    /// and trashed courses of the handle's organization, after the unit `after_unit_id`.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
     pub async fn export_user_unit_progress_page(
         &self,
-        (user_id, course): (&str, CourseIn),
+        user_id: &str,
         after_unit_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedUnitProgress>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = course.sql(
+            let mut sql = course_sql(
                 scope,
                 &[
                     "SELECT up.container_id, up.unit_id, up.completed_at, up.planned_date, \
-                 up.last_position, up.updated_at",
+                     up.last_position, up.updated_at, lc.id IS NULL",
                 ],
-                [
-                    "unit_progress AS up",
-                    "c.org_id = up.org_id AND c.id = up.container_id",
-                ],
+                ["unit_progress AS up", "up.org_id", "up.container_id"],
             );
             sql.push("up.user_id = ");
             page(&mut sql, user_id, ("up.unit_id", after_unit_id), limit);
@@ -249,7 +225,7 @@ impl Store {
                         planned_date: row.opt_text(3)?,
                         last_position: row.opt_text(4)?.unwrap_or_default(),
                         updated_at: row.time(5)?,
-                        in_trash: course == CourseIn::Trash,
+                        in_trash: row.bool(6)?,
                     })
                 })
                 .collect()
@@ -257,29 +233,26 @@ impl Store {
         .await
     }
 
-    /// Reads one keyset-paginated page of the user's own `unit_reviews` in the courses
-    /// `course` says, after the review `after_id`.
+    /// Reads one keyset-paginated page of the user's own `unit_reviews` across live and
+    /// trashed courses of the handle's organization, after the review `after_id`.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
     pub async fn export_user_unit_reviews_page(
         &self,
-        (user_id, course): (&str, CourseIn),
+        user_id: &str,
         after_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedUnitReview>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = course.sql(
+            let mut sql = course_sql(
                 scope,
                 &[
                     "SELECT ur.id, ur.container_id, ur.unit_id, ur.scheduled_date, \
-                 ur.interval_days::bigint, ur.completed_at, ur.created_at",
+                     ur.interval_days::bigint, ur.completed_at, ur.created_at, lc.id IS NULL",
                 ],
-                [
-                    "unit_reviews AS ur",
-                    "c.org_id = ur.org_id AND c.id = ur.container_id",
-                ],
+                ["unit_reviews AS ur", "ur.org_id", "ur.container_id"],
             );
             sql.push("ur.user_id = ");
             page(&mut sql, user_id, ("ur.id", after_id), limit);
@@ -294,7 +267,7 @@ impl Store {
                         interval_days: row.int(4)?,
                         completed_at: row.opt_time(5)?,
                         created_at: row.time(6)?,
-                        in_trash: course == CourseIn::Trash,
+                        in_trash: row.bool(7)?,
                     })
                 })
                 .collect()
@@ -302,31 +275,31 @@ impl Store {
         .await
     }
 
-    /// Reads one keyset-paginated page of the user's own attendance in the courses
-    /// `course` says of the handle's organization, after the meeting `after_meeting`,
-    /// by meeting: with what names the meeting of a live course.
+    /// Reads one keyset-paginated page of the user's own attendance across live and
+    /// trashed courses of the handle's organization, after the meeting `after_meeting`,
+    /// by meeting: with what names the meeting only when the course is live.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
     pub async fn export_user_attendance_page(
         &self,
-        (user_id, course): (&str, CourseIn),
+        user_id: &str,
         after_meeting: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedAttendance>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = course.sql(
+            let mut sql = course_sql(
                 scope,
                 &[
                     "SELECT ma.meeting_id, cm.container_id, cm.title, cm.starts_at, ma.status, \
-                     ma.updated_at, ",
-                    course.course_title(),
+                     ma.updated_at, lc.title, lc.id IS NULL",
                 ],
                 [
                     "meeting_attendance AS ma JOIN course_meetings AS cm \
                      ON cm.org_id = ma.org_id AND cm.id = ma.meeting_id",
-                    "c.org_id = cm.org_id AND c.id = cm.container_id",
+                    "cm.org_id",
+                    "cm.container_id",
                 ],
             );
             sql.push("ma.user_id = ");
@@ -334,13 +307,14 @@ impl Store {
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
+                    let in_trash = row.bool(7)?;
                     Ok(ExportedAttendance {
                         meeting_id: row.id(0)?,
                         container_id: row.id(1)?,
-                        meeting: course.framed().then(|| meeting_frame(row)).transpose()?,
+                        meeting: (!in_trash).then(|| meeting_frame(row)).transpose()?,
                         status: row.text(4)?,
                         updated_at: row.time(5)?,
-                        in_trash: course == CourseIn::Trash,
+                        in_trash,
                     })
                 })
                 .collect()
@@ -348,30 +322,31 @@ impl Store {
         .await
     }
 
-    /// Reads one keyset-paginated page of the user's own exam scores in the courses
-    /// `course` says of the handle's organization, after the exam `after_exam`, by exam:
-    /// with what names the exam of a live course.
+    /// Reads one keyset-paginated page of the user's own exam scores across live and
+    /// trashed courses of the handle's organization, after the exam `after_exam`, by
+    /// exam: with what names the exam only when the course is live.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
     pub async fn export_user_exam_scores_page(
         &self,
-        (user_id, course): (&str, CourseIn),
+        user_id: &str,
         after_exam: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedExamScore>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = course.sql(
+            let mut sql = course_sql(
                 scope,
                 &[
                     "SELECT es.exam_id, es.container_id, es.score, es.note, es.updated_at, \
-                 ce.title, ce.exam_date, ce.max_score",
+                     ce.title, ce.exam_date, ce.max_score, lc.id IS NULL",
                 ],
                 [
                     "exam_scores AS es JOIN course_exams AS ce \
                      ON ce.org_id = es.org_id AND ce.id = es.exam_id",
-                    "c.org_id = es.org_id AND c.id = es.container_id",
+                    "es.org_id",
+                    "es.container_id",
                 ],
             );
             sql.push("es.user_id = ");
@@ -379,14 +354,15 @@ impl Store {
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
-                    let exam = if course.framed() {
+                    let in_trash = row.bool(8)?;
+                    let exam = if in_trash {
+                        None
+                    } else {
                         Some(ExamFrame {
                             exam_title: row.text(5)?,
                             exam_date: row.opt_text(6)?,
                             max_score: row.float(7)?,
                         })
-                    } else {
-                        None
                     };
                     Ok(ExportedExamScore {
                         exam_id: row.id(0)?,
@@ -395,7 +371,7 @@ impl Store {
                         score: row.float(2)?,
                         note: row.text(3)?,
                         updated_at: row.time(4)?,
-                        in_trash: course == CourseIn::Trash,
+                        in_trash,
                     })
                 })
                 .collect()
@@ -403,8 +379,8 @@ impl Store {
         .await
     }
 
-    /// Reads one keyset-paginated page of the notes the user wrote on units of the
-    /// courses `course` says of the handle's organization, after the note `after_id`, by
+    /// Reads one keyset-paginated page of the notes the user wrote on units across live
+    /// and trashed courses of the handle's organization, after the note `after_id`, by
     /// identifier.
     ///
     /// # Errors
@@ -412,21 +388,18 @@ impl Store {
     /// Returns [`StoreError::Database`] or [`StoreError::InvalidId`] on failure.
     pub async fn export_user_unit_notes_page(
         &self,
-        (user_id, course): (&str, CourseIn),
+        user_id: &str,
         after_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedUnitNote>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = course.sql(
+            let mut sql = course_sql(
                 scope,
                 &[
                     "SELECT un.id, un.container_id, un.unit_id, un.kind, un.content, \
-                 un.created_at, un.updated_at",
+                     un.created_at, un.updated_at, lc.id IS NULL",
                 ],
-                [
-                    "unit_notes AS un",
-                    "c.org_id = un.org_id AND c.id = un.container_id",
-                ],
+                ["unit_notes AS un", "un.org_id", "un.container_id"],
             );
             sql.push("un.user_id = ");
             page(&mut sql, user_id, ("un.id", after_id), limit);
@@ -441,7 +414,7 @@ impl Store {
                         content: row.text(4)?,
                         created_at: row.time(5)?,
                         updated_at: row.time(6)?,
-                        in_trash: course == CourseIn::Trash,
+                        in_trash: row.bool(7)?,
                     })
                 })
                 .collect()

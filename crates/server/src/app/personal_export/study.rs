@@ -7,14 +7,14 @@
 //! member still reads that course, and the identifiers alone otherwise.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fvoci_store::personal_export::CourseIn;
 use serde::Serialize;
 
 use super::ExportCounts;
 use super::frame::Frame;
-use super::json::{Begin, write_json_array_entry};
+use super::json::{write_json_array_entry, write_split_json_array_entries};
 use super::pages::Run;
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
@@ -56,12 +56,11 @@ impl OrgGate<'_> {
 
     /// Writes the entry `path` as one JSON array of what `read` reads a page at a
     /// time after the cursor `cursor_of` gives, each page while the organization is
-    /// open, begun as `begin` says; nothing once it was found closed. Gives how many
-    /// rows it wrote.
+    /// open; nothing once it was found closed. Gives how many rows it wrote.
     async fn entry<T, F, Fut>(
         &self,
         writer: &mut ArchiveWriter,
-        (path, begin): (&str, Begin),
+        path: &str,
         mut read: F,
         cursor_of: impl FnMut(&T) -> String,
     ) -> Result<u64, AppError>
@@ -75,7 +74,7 @@ impl OrgGate<'_> {
         }
         write_json_array_entry(
             writer,
-            (path, STREAM_PAGE_SIZE, begin),
+            (path, STREAM_PAGE_SIZE),
             |cursor| {
                 let page = read(cursor);
                 async move {
@@ -85,6 +84,43 @@ impl OrgGate<'_> {
                     page.await
                 }
             },
+            cursor_of,
+        )
+        .await
+    }
+
+    /// Writes two JSON array entries (`live_path` and lazily `trash_path`) in one
+    /// paginated pass while the organization is open; nothing once closed. Returns
+    /// `(live_count, trash_count)`.
+    async fn split_entry<T, F, Fut>(
+        &self,
+        writer: &mut ArchiveWriter,
+        (live_path, trash_path, spool_dir): (&str, &str, PathBuf),
+        mut read: F,
+        is_trash: impl FnMut(&T) -> bool,
+        cursor_of: impl FnMut(&T) -> String,
+    ) -> Result<(u64, u64), AppError>
+    where
+        T: Serialize,
+        F: FnMut(Option<String>) -> Fut,
+        Fut: Future<Output = Result<Vec<T>, AppError>>,
+    {
+        if self.closed() {
+            return Ok((0, 0));
+        }
+        write_split_json_array_entries(
+            writer,
+            (live_path, trash_path, spool_dir, STREAM_PAGE_SIZE),
+            |cursor| {
+                let page = read(cursor);
+                async move {
+                    if !self.open().await? {
+                        return Ok(Vec::new());
+                    }
+                    page.await
+                }
+            },
+            is_trash,
             cursor_of,
         )
         .await
@@ -134,22 +170,17 @@ impl App {
             return Ok(());
         }
         let prefix = format!("study/{org_id}");
-        self.export_org_live_study_rows(writer, &gate, &prefix, counts)
-            .await?;
-        if gate.closed() {
-            counts.add_partial(prefix);
-            return Ok(());
-        }
         let trash_prefix = format!("trash/{prefix}");
-        let trashed = self
-            .export_org_course_records(writer, &gate, (&trash_prefix, CourseIn::Trash))
+        self.export_org_time_and_cards(writer, &gate, &prefix, counts)
             .await?;
-        if trashed.any() {
-            counts.trash.folders.push(trash_prefix.clone());
-            if gate.closed() {
-                counts.add_partial(trash_prefix);
-            }
-        }
+        let (live, trashed) = self
+            .export_org_course_records(writer, &gate, (&prefix, &trash_prefix))
+            .await?;
+        counts.unit_progress += live.unit_progress;
+        counts.unit_reviews += live.unit_reviews;
+        counts.attendance += live.attendance;
+        counts.exam_scores += live.exam_scores;
+        counts.unit_notes += live.unit_notes;
         counts.trash.add_course_records((
             trashed.unit_progress,
             trashed.unit_reviews,
@@ -157,12 +188,20 @@ impl App {
             trashed.exam_scores,
             trashed.unit_notes,
         ));
+        if trashed.any() {
+            counts.trash.folders.push(trash_prefix.clone());
+        }
+        if gate.closed() {
+            counts.add_partial(prefix);
+            if trashed.any() {
+                counts.add_partial(trash_prefix);
+            }
+        }
         Ok(())
     }
 
-    /// Writes the live study rows of [`App::export_org_study_data`] into `prefix` while
-    /// `gate` is open.
-    async fn export_org_live_study_rows(
+    /// Writes the member's time entries and FSRS cards into `prefix` while `gate` is open.
+    async fn export_org_time_and_cards(
         &self,
         writer: &mut ArchiveWriter,
         gate: &OrgGate<'_>,
@@ -174,7 +213,7 @@ impl App {
         counts.time_entries += gate
             .entry(
                 writer,
-                (&format!("{prefix}/time-entries.json"), Begin::Now),
+                &format!("{prefix}/time-entries.json"),
                 |cursor| async move {
                     Ok(store
                         .export_user_time_entries_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
@@ -186,7 +225,7 @@ impl App {
         counts.fsrs_cards += gate
             .entry(
                 writer,
-                (&format!("{prefix}/fsrs-cards.json"), Begin::Now),
+                &format!("{prefix}/fsrs-cards.json"),
                 |cursor| async move {
                     Ok(store
                         .export_user_fsrs_cards_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
@@ -195,165 +234,174 @@ impl App {
                 |row| row.id.clone(),
             )
             .await?;
-        let live = self
-            .export_org_course_records(writer, gate, (prefix, CourseIn::Live))
-            .await?;
-        counts.unit_progress += live.unit_progress;
-        counts.unit_reviews += live.unit_reviews;
-        counts.attendance += live.attendance;
-        counts.exam_scores += live.exam_scores;
-        counts.unit_notes += live.unit_notes;
         Ok(())
     }
 
-    /// Writes the member's own course records of the organization `gate` opens, of the
-    /// courses `course` says, into the folder `prefix`, as [`App::export_org_study_data`]
-    /// writes the rest, and counts them: their progress and reviews of its units, their
-    /// attendance at its meetings, their scores in its exams with the notes they keep with
-    /// them, and the notes they wrote on its units. What names a meeting or an exam goes
-    /// with its row only where the member still reads the live course
-    /// ([`App::frame_for`]), never of one in the trash, whose rows are each marked
-    /// `inTrash` and whose files are written only where they hold one; nothing another
-    /// member recorded is in it.
+    /// Writes the member's own course records of the organization `gate` opens in a
+    /// single pass per table across live and trashed courses, streaming live rows into
+    /// `live_prefix` and lazily spooling trashed rows into `trash_prefix`. What names a
+    /// meeting or an exam goes with its row only where the member still reads the live
+    /// course ([`App::frame_for`]), never of one in the trash, whose rows are each marked
+    /// `inTrash` and whose files are written only where they hold one.
     async fn export_org_course_records(
         &self,
         writer: &mut ArchiveWriter,
         gate: &OrgGate<'_>,
-        (prefix, course): (&str, CourseIn),
-    ) -> Result<CourseRows, AppError> {
+        (live_prefix, trash_prefix): (&str, &str),
+    ) -> Result<(CourseRows, CourseRows), AppError> {
         let user_id = gate.run.user_id();
-        let org_app = gate.app;
-        let store = org_app.store();
-        let path = |file: &str| (format!("{prefix}/{file}"), Begin::of(course));
-        let mut rows = CourseRows::default();
-        let (file, begin) = path("unit-progress.json");
-        rows.unit_progress = gate
-            .entry(
+        let store = gate.app.store();
+        let spool_dir = self.exports_dir();
+        let mut live = CourseRows::default();
+        let mut trashed = CourseRows::default();
+        let paths = |file: &str| {
+            (
+                format!("{live_prefix}/{file}"),
+                format!("{trash_prefix}/{file}"),
+            )
+        };
+        let (live_file, trash_file) = paths("unit-progress.json");
+        (live.unit_progress, trashed.unit_progress) = gate
+            .split_entry(
                 writer,
-                (&file, begin),
+                (&live_file, &trash_file, spool_dir.clone()),
                 |cursor| async move {
                     Ok(store
                         .export_user_unit_progress_page(
-                            (user_id, course),
+                            user_id,
                             cursor.as_deref(),
                             STREAM_PAGE_SIZE,
                         )
                         .await?)
                 },
+                |row| row.in_trash,
                 |row| row.unit_id.clone(),
             )
             .await?;
-        let (file, begin) = path("unit-reviews.json");
-        rows.unit_reviews = gate
-            .entry(
+        let (live_file, trash_file) = paths("unit-reviews.json");
+        (live.unit_reviews, trashed.unit_reviews) = gate
+            .split_entry(
                 writer,
-                (&file, begin),
+                (&live_file, &trash_file, spool_dir.clone()),
                 |cursor| async move {
                     Ok(store
-                        .export_user_unit_reviews_page(
-                            (user_id, course),
-                            cursor.as_deref(),
-                            STREAM_PAGE_SIZE,
-                        )
+                        .export_user_unit_reviews_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
                         .await?)
                 },
+                |row| row.in_trash,
                 |row| row.id.clone(),
             )
             .await?;
-        let (file, begin) = path("unit-notes.json");
-        rows.unit_notes = gate
-            .entry(
+        let (live_file, trash_file) = paths("unit-notes.json");
+        (live.unit_notes, trashed.unit_notes) = gate
+            .split_entry(
                 writer,
-                (&file, begin),
+                (&live_file, &trash_file, spool_dir.clone()),
                 |cursor| async move {
                     Ok(store
-                        .export_user_unit_notes_page(
-                            (user_id, course),
-                            cursor.as_deref(),
-                            STREAM_PAGE_SIZE,
-                        )
+                        .export_user_unit_notes_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
                         .await?)
                 },
+                |row| row.in_trash,
                 |row| row.id.clone(),
             )
             .await?;
-        self.export_org_meeting_records(writer, gate, (prefix, course), &mut rows)
-            .await?;
-        Ok(rows)
+        self.export_org_meeting_records(
+            writer,
+            gate,
+            (live_prefix, trash_prefix, spool_dir),
+            (&mut live, &mut trashed),
+        )
+        .await?;
+        Ok((live, trashed))
     }
 
-    /// Writes the member's attendance and exam scores of the organization `gate` opens,
-    /// of the courses `course` says, into the folder `prefix`, as
-    /// [`App::export_org_course_records`] writes the rest, and counts them in `rows`:
-    /// what names a meeting or an exam only where the member reads the live course.
+    /// Writes the member's attendance and exam scores of the organization `gate` opens in
+    /// a single pass per table across live and trashed courses, keeping meeting/exam
+    /// frames only for live rows whose course the member still reads.
     async fn export_org_meeting_records(
         &self,
         writer: &mut ArchiveWriter,
         gate: &OrgGate<'_>,
-        (prefix, course): (&str, CourseIn),
-        rows: &mut CourseRows,
+        (live_prefix, trash_prefix, spool_dir): (&str, &str, PathBuf),
+        (live, trashed): (&mut CourseRows, &mut CourseRows),
     ) -> Result<(), AppError> {
         let user_id = gate.run.user_id();
         let org_app = gate.app;
         let store = org_app.store();
-        let path = |file: &str| (format!("{prefix}/{file}"), Begin::of(course));
-        let (file, begin) = path("attendance.json");
-        rows.attendance = gate
-            .entry(
+        let paths = |file: &str| {
+            (
+                format!("{live_prefix}/{file}"),
+                format!("{trash_prefix}/{file}"),
+            )
+        };
+        let (live_file, trash_file) = paths("attendance.json");
+        (live.attendance, trashed.attendance) = gate
+            .split_entry(
                 writer,
-                (&file, begin),
+                (&live_file, &trash_file, spool_dir.clone()),
                 |cursor| async move {
                     let mut page = store
-                        .export_user_attendance_page(
-                            (user_id, course),
-                            cursor.as_deref(),
-                            STREAM_PAGE_SIZE,
+                        .export_user_attendance_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
+                        .await?;
+                    let live_courses: Vec<String> = page
+                        .iter()
+                        .filter(|row| !row.in_trash)
+                        .map(|row| row.container_id.clone())
+                        .collect();
+                    if !live_courses.is_empty() {
+                        let frames = course_frames(
+                            org_app,
+                            user_id,
+                            live_courses.iter().map(String::as_str),
                         )
                         .await?;
-                    if course == CourseIn::Live {
-                        let courses: Vec<String> =
-                            page.iter().map(|row| row.container_id.clone()).collect();
-                        let frames =
-                            course_frames(org_app, user_id, courses.iter().map(String::as_str))
-                                .await?;
                         for row in &mut page {
-                            if frames.get(row.container_id.as_str()) != Some(&Frame::Shown) {
+                            if !row.in_trash
+                                && frames.get(row.container_id.as_str()) != Some(&Frame::Shown)
+                            {
                                 row.meeting = None;
                             }
                         }
                     }
                     Ok(page)
                 },
+                |row| row.in_trash,
                 |row| row.meeting_id.clone(),
             )
             .await?;
-        let (file, begin) = path("exam-scores.json");
-        rows.exam_scores = gate
-            .entry(
+        let (live_file, trash_file) = paths("exam-scores.json");
+        (live.exam_scores, trashed.exam_scores) = gate
+            .split_entry(
                 writer,
-                (&file, begin),
+                (&live_file, &trash_file, spool_dir),
                 |cursor| async move {
                     let mut page = store
-                        .export_user_exam_scores_page(
-                            (user_id, course),
-                            cursor.as_deref(),
-                            STREAM_PAGE_SIZE,
+                        .export_user_exam_scores_page(user_id, cursor.as_deref(), STREAM_PAGE_SIZE)
+                        .await?;
+                    let live_courses: Vec<String> = page
+                        .iter()
+                        .filter(|row| !row.in_trash)
+                        .map(|row| row.container_id.clone())
+                        .collect();
+                    if !live_courses.is_empty() {
+                        let frames = course_frames(
+                            org_app,
+                            user_id,
+                            live_courses.iter().map(String::as_str),
                         )
                         .await?;
-                    if course == CourseIn::Live {
-                        let courses: Vec<String> =
-                            page.iter().map(|row| row.container_id.clone()).collect();
-                        let frames =
-                            course_frames(org_app, user_id, courses.iter().map(String::as_str))
-                                .await?;
                         for row in &mut page {
-                            if frames.get(row.container_id.as_str()) != Some(&Frame::Shown) {
+                            if !row.in_trash
+                                && frames.get(row.container_id.as_str()) != Some(&Frame::Shown)
+                            {
                                 row.exam = None;
                             }
                         }
                     }
                     Ok(page)
                 },
+                |row| row.in_trash,
                 |row| row.exam_id.clone(),
             )
             .await?;

@@ -5480,6 +5480,7 @@
   "account_privacy_archive_part_too_large": "{space} alone is too large to download at once.",
   "account_privacy_archive_sign_in_again": "Sign in through single sign-on again, then download within five minutes.",
   "account_privacy_archive_sign_in_through": "Sign in again through {organization}",
+  "account_privacy_archive_providers_loading": "Reading your organizations' single sign-on…",
   "account_privacy_archive_providers_unread": "Your organizations' single sign-on could not be read.",
   "account_privacy_archive_providers_some_unread": "The single sign-on of some of your organizations could not be read, so they are not listed.",
   "account_privacy_archive_providers_retry": "Read them again",

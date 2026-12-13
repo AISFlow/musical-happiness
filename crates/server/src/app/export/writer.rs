@@ -224,6 +224,18 @@ impl ArchiveWriter {
         .await
     }
 
+    /// Checks whether `extra` additional bytes would stay within the writer's budget
+    /// without writing them yet (used while spooling a secondary entry to disk before
+    /// copying it into the archive).
+    pub(crate) fn check_budget(&self, extra: u64) -> Result<(), AppError> {
+        if let Some(budget) = self.budget
+            && self.written.saturating_add(extra) > budget.bytes
+        {
+            return Err((budget.overrun)(budget.bytes));
+        }
+        Ok(())
+    }
+
     /// Writes bytes to the current entry.
     ///
     /// # Errors
