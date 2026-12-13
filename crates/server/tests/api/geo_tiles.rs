@@ -99,6 +99,26 @@ async fn map_base_path_surfaces_in_client_config_and_ping() {
         .ok_json();
     assert_eq!(ping_edge["mapBasePath"], json!("/tiles"));
     th_edge.teardown().await;
+
+    // Direct first-party HTTPS R2 custom domain (`https://maps.fvoci.com`,
+    // `map_tiles_storage = "none"`): reports normalized URL + `mapBasemapAvailable: true`.
+    let th_direct = Setup::local_mode()
+        .configure(|config| {
+            "https://maps.fvoci.com/".clone_into(&mut config.map_tiles.map_base_path);
+            "none".clone_into(&mut config.map_tiles.map_tiles_storage);
+        })
+        .start()
+        .await;
+
+    let cc_direct: Value = th_direct.anonymous().get("/client-config").await.ok_json();
+    assert_eq!(cc_direct["mapBasePath"], json!("https://maps.fvoci.com"));
+    assert_eq!(cc_direct["mapBasemapAvailable"], json!(true));
+    let ping_direct: Value =
+        Client::send(th_direct.client.raw_request(Method::GET, "/api/v1/ping"))
+            .await
+            .ok_json();
+    assert_eq!(ping_direct["mapBasePath"], json!("https://maps.fvoci.com"));
+    th_direct.teardown().await;
 }
 
 async fn pmtiles_get(client: &Client, range: Option<&str>) -> crate::common::ApiResponse {

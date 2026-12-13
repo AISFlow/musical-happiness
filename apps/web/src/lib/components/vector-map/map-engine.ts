@@ -71,11 +71,33 @@ export async function loadMapEngine(): Promise<LoadedMapEngine> {
   return enginePromise;
 }
 
-/** Ensures a `FetchSource` with `credentials: 'same-origin'` is registered for `archiveHttpUrl`. */
+type FetchSourceCredentials = ConstructorParameters<typeof pmtilesModule.FetchSource>[2];
+
+/** Selects `'same-origin'` for same-origin archives and `'omit'` for explicit cross-origin basemap hosts. */
+export function archiveCredentials(archiveHttpUrl: string): RequestCredentials {
+  if (
+    typeof window === 'undefined' ||
+    !window.location.origin ||
+    window.location.origin === 'null'
+  ) {
+    return archiveHttpUrl.startsWith('/') ? 'same-origin' : 'omit';
+  }
+  try {
+    return new URL(archiveHttpUrl, window.location.origin).origin === window.location.origin
+      ? 'same-origin'
+      : 'omit';
+  } catch {
+    return 'omit';
+  }
+}
+
+/** Ensures a `FetchSource` with origin-appropriate credentials is registered for `archiveHttpUrl`. */
 export function registerArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
   if (!protocolInstance) return;
   if (!protocolInstance.get(archiveHttpUrl)) {
-    const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), 'same-origin');
+    // pmtiles's FetchSource.d.ts omits 'omit', though FetchSource forwards credentials straight to fetch().
+    const credentials = archiveCredentials(archiveHttpUrl) as unknown as FetchSourceCredentials;
+    const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), credentials);
     protocolInstance.add(new engine.pmtiles.PMTiles(source));
   }
 }
@@ -83,7 +105,8 @@ export function registerArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: s
 /** Replaces a cached `PMTiles` entry so a transient header error does not poison retries. */
 export function resetArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
   if (!protocolInstance) return;
-  const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), 'same-origin');
+  const credentials = archiveCredentials(archiveHttpUrl) as unknown as FetchSourceCredentials;
+  const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), credentials);
   protocolInstance.add(new engine.pmtiles.PMTiles(source));
 }
 

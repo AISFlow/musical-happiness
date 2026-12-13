@@ -373,6 +373,119 @@ async fn the_index_policy_lets_the_page_send_to_the_bucket_alone() {
     );
 }
 
+/// With an explicit basemap origin configured, `connect-src` admits that origin alone,
+/// combines it in order with `upload_origin`, deduplicates identical origins, and fails
+/// closed if an invalid origin is supplied.
+#[tokio::test]
+async fn the_index_policy_allows_explicit_map_origin_and_fails_closed_when_invalid() {
+    let maps = "https://maps.fvoci.com";
+    let bucket = "https://fvoci.abc.r2.cloudflarestorage.com";
+    let hash = "'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='";
+
+    let connect_src_of = |response: &Response| -> Vec<String> {
+        header(response, &CONTENT_SECURITY_POLICY)
+            .split("; ")
+            .filter(|directive| directive.starts_with("connect-src"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    // Map origin alone (with and without csp.json).
+    let mut maps_only = Fixture::new("https://fvoci.com");
+    maps_only.web = maps_only.web.clone().with_map_origin(Some(maps.to_owned()));
+    for csp_json in [None, Some(format!(r#"{{"script-src":["{hash}"]}}"#))] {
+        if let Some(content) = &csp_json {
+            std::fs::write(maps_only.dir.join("csp.json"), content).expect("csp.json is written");
+        }
+        let response = maps_only.web.serve_index().await;
+        let policy = header(&response, &CONTENT_SECURITY_POLICY);
+        assert_eq!(
+            connect_src_of(&response),
+            [format!("connect-src 'self' {maps}")],
+            "{csp_json:?}"
+        );
+        assert!(!policy.contains('*'), "no wildcard: {policy}");
+    }
+
+    // Upload origin + distinct map origin preserve order.
+    let combined = maps_only
+        .web
+        .clone()
+        .with_upload_origin(Some(bucket.to_owned()))
+        .serve_index()
+        .await;
+    assert_eq!(
+        connect_src_of(&combined),
+        [format!("connect-src 'self' {bucket} {maps}")]
+    );
+
+    // Identical upload and map origins are deduplicated.
+    let dedup = maps_only
+        .web
+        .clone()
+        .with_upload_origin(Some(maps.to_owned()))
+        .serve_index()
+        .await;
+    assert_eq!(
+        connect_src_of(&dedup),
+        [format!("connect-src 'self' {maps}")]
+    );
+
+    // Invalid map origin fails closed to the lockdown document policy.
+    let invalid_fixture = Fixture::new("https://fvoci.com");
+    let invalid = invalid_fixture
+        .web
+        .clone()
+        .with_map_origin(Some("https://*.fvoci.com".to_owned()))
+        .serve_index()
+        .await;
+    assert_eq!(
+        header(&invalid, &CONTENT_SECURITY_POLICY),
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    );
+}
+
+/// End-to-end `Server::new` wiring propagates `map_base_path`'s explicit origin into `index.html` CSP.
+#[tokio::test]
+async fn server_wires_explicit_map_base_path_origin_into_index_csp() {
+    let maps = "https://maps.fvoci.com";
+    let fixture = Fixture::new("https://fvoci.com");
+    let data_dir = fixture.dir.join(new_id());
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let database = fvoci_store::testing::TestDatabase::create().await;
+    let mut cfg = fvoci_server::config::Configuration::default();
+    "https://fvoci.com".clone_into(&mut cfg.server_url);
+    cfg.web_app_path = fixture.dir.display().to_string();
+    database
+        .database_connection()
+        .clone_into(&mut cfg.database_connection);
+    cfg.file_storage_path = data_dir.join("files").display().to_string();
+    cfg.skip_template_init = true;
+    cfg.trusted_proxies = vec!["127.0.0.1/32".to_owned()];
+    "https://maps.fvoci.com/".clone_into(&mut cfg.map_tiles.map_base_path);
+    "none".clone_into(&mut cfg.map_tiles.map_tiles_storage);
+    let server = fvoci_server::Server::new(cfg, "")
+        .await
+        .expect("server built");
+    let res = server
+        .router()
+        .oneshot(
+            Request::get("/")
+                .body(Body::empty())
+                .expect("valid request"),
+        )
+        .await
+        .expect("infallible router");
+    assert_eq!(res.status(), StatusCode::OK);
+    let connect: Vec<&str> = header(&res, &CONTENT_SECURITY_POLICY)
+        .split("; ")
+        .filter(|directive| directive.starts_with("connect-src"))
+        .collect();
+    assert_eq!(connect, [format!("connect-src 'self' {maps}")]);
+    server.shutdown().await;
+    database.remove().await;
+}
+
 #[tokio::test]
 async fn missing_index_is_a_server_error() {
     let fixture = Fixture::new("http://localhost:8000");

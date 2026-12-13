@@ -5,16 +5,15 @@ fn default_tmp() -> PathBuf {
 }
 
 #[test]
-fn map_base_path_refuses_external_hosts_and_accepts_same_origin_paths() {
+fn map_base_path_accepts_same_origin_paths_and_explicit_https_or_loopback_urls() {
     let s3 = S3Config::default();
     let tmp = default_tmp();
-    assert_eq!(
-        MapTilesSettings::default()
-            .check("local", "./files", &tmp, &s3)
-            .expect("default")
-            .base_path,
-        "/api/geo"
-    );
+    let default_plan = MapTilesSettings::default()
+        .check("local", "./files", &tmp, &s3)
+        .expect("default");
+    assert_eq!(default_plan.base_path, "/api/geo");
+    assert_eq!(default_plan.connect_origin(), None);
+
     let tiles = MapTilesSettings {
         map_base_path: "/tiles/".to_owned(),
         ..MapTilesSettings::default()
@@ -22,6 +21,7 @@ fn map_base_path_refuses_external_hosts_and_accepts_same_origin_paths() {
     .check("local", "./files", &tmp, &s3)
     .expect("/tiles allowed");
     assert_eq!(tiles.base_path, "/tiles");
+    assert_eq!(tiles.connect_origin(), None);
     assert!(tiles.basemap_available(), "/tiles assumes edge R2 routing");
 
     let disabled = MapTilesSettings {
@@ -30,16 +30,94 @@ fn map_base_path_refuses_external_hosts_and_accepts_same_origin_paths() {
     }
     .check("local", "./files", &tmp, &s3)
     .expect("empty disables");
+    assert_eq!(disabled.connect_origin(), None);
     assert!(!disabled.basemap_available());
 
+    for (raw, want_base, want_origin) in [
+        (
+            "https://maps.fvoci.com",
+            "https://maps.fvoci.com",
+            "https://maps.fvoci.com",
+        ),
+        (
+            "https://maps.fvoci.com/",
+            "https://maps.fvoci.com",
+            "https://maps.fvoci.com",
+        ),
+        (
+            "https://maps.fvoci.com/v4/",
+            "https://maps.fvoci.com/v4",
+            "https://maps.fvoci.com",
+        ),
+        (
+            "https://maps.fvoci.com:443/",
+            "https://maps.fvoci.com",
+            "https://maps.fvoci.com",
+        ),
+        (
+            "https://maps.fvoci.com:8443/v4",
+            "https://maps.fvoci.com:8443/v4",
+            "https://maps.fvoci.com:8443",
+        ),
+        (
+            "http://127.0.0.1:28170",
+            "http://127.0.0.1:28170",
+            "http://127.0.0.1:28170",
+        ),
+        (
+            "http://localhost:28170/tiles/",
+            "http://localhost:28170/tiles",
+            "http://localhost:28170",
+        ),
+        (
+            "http://[::1]:28170",
+            "http://[::1]:28170",
+            "http://[::1]:28170",
+        ),
+    ] {
+        let plan = MapTilesSettings {
+            map_base_path: raw.to_owned(),
+            ..MapTilesSettings::default()
+        }
+        .check("local", "./files", &tmp, &s3)
+        .unwrap_or_else(|err| panic!("expected {raw:?} to be accepted: {err}"));
+        assert_eq!(plan.base_path, want_base, "{raw}");
+        assert_eq!(plan.connect_origin(), Some(want_origin), "{raw}");
+        assert!(plan.basemap_available(), "{raw}");
+    }
+}
+
+#[test]
+fn map_base_path_rejects_invalid_values_and_mismatched_storage() {
+    let s3 = S3Config::default();
+    let tmp = default_tmp();
+
     for bad in [
-        "https://tiles.example.com",
-        "http://localhost/tiles",
         "//cdn.example.com/tiles",
+        "tiles",
         "/",
         "/tiles/../secret",
+        "/tiles/./v4",
+        "/tiles//v4",
         "/tiles?foo=1",
-        "tiles",
+        "/tiles#frag",
+        "http://remote.example.com",
+        "http://tiles.example.com/v4",
+        "http://127.0.0.2:28170",
+        "ftp://maps.fvoci.com",
+        "javascript:alert(1)",
+        "data:text/plain,tiles",
+        "https://user:pass@maps.fvoci.com",
+        "https://@maps.fvoci.com",
+        "https://*.fvoci.com",
+        "https://maps_bad.fvoci.com",
+        "https://maps.fvoci.com?x=1",
+        "https://maps.fvoci.com#frag",
+        "https://maps.fvoci.com/../x",
+        "https://maps.fvoci.com/v4/./x",
+        "https://maps.fvoci.com/v4//x",
+        "https://maps.fvoci.com\\x",
+        "https://maps.fvoci.com/a b",
     ] {
         let err = MapTilesSettings {
             map_base_path: bad.to_owned(),
@@ -51,7 +129,13 @@ fn map_base_path_refuses_external_hosts_and_accepts_same_origin_paths() {
     }
 
     // Non-default map_base_path combined with server storage must fail fast at startup.
-    for (base, storage) in [("/tiles", "local"), ("/tiles", "s3"), ("", "local")] {
+    for (base, storage) in [
+        ("/tiles", "local"),
+        ("/tiles", "s3"),
+        ("https://maps.fvoci.com", "local"),
+        ("https://maps.fvoci.com", "s3"),
+        ("", "local"),
+    ] {
         let err = MapTilesSettings {
             map_base_path: base.to_owned(),
             map_tiles_storage: storage.to_owned(),

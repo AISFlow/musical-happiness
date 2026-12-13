@@ -10,7 +10,7 @@ import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
 
-/** Derives same-origin vector basemap config from server `ClientConfig`. */
+/** Derives vector basemap config (same-origin prefix or explicit HTTPS origin) from `ClientConfig`. */
 export function mapBasemapOf(
   appBasePath: string,
   config: Schemas['ClientConfig'],

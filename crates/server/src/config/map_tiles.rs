@@ -2,15 +2,19 @@
 //!
 //! Keeps basemap storage (`PMTiles` archives, PBF glyphs, sprites) physically isolated from
 //! organization file storage (`file_storage_path` / `file_storage_s3`) and ensures
-//! `map_base_path` is always a same-origin path (never an external hostname).
+//! `map_base_path` is either a same-origin path prefix or an explicit operator-configured
+//! HTTPS basemap URL (plus loopback `http://` for local tests).
+
+mod isolation;
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use serde::Deserialize;
 
 use super::{EnvKind, S3Config};
+use isolation::check_local_isolation;
 
 /// Default same-origin basemap base path served by this server (`/api/geo`).
 pub const DEFAULT_MAP_BASE_PATH: &str = "/api/geo";
@@ -43,7 +47,8 @@ pub(super) const SECRET_KEYS: [&str; 1] = ["map_tiles_s3_secret_access_key"];
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct MapTilesSettings {
-    /// Same-origin path prefix for vector basemap assets (`/api/geo`, `/tiles`, or `""` to disable).
+    /// Same-origin path prefix or explicit operator HTTPS basemap URL
+    /// (`/api/geo`, `/tiles`, `https://maps.fvoci.com`, or `""` to disable).
     pub map_base_path: String,
     /// Read-only storage backend for `/api/geo/*`: `none`, `local`, or `s3`.
     pub map_tiles_storage: String,
@@ -127,8 +132,11 @@ pub enum MapTilesStorageKind {
 /// Checked basemap configuration kept in [`super::Settings`].
 #[derive(Debug, Clone)]
 pub struct MapTilesPlan {
-    /// Normalized same-origin path prefix (`"/api/geo"`, `"/tiles"`, or `""` when disabled).
+    /// Normalized basemap base path (`"/api/geo"`, `"/tiles"`, `"https://maps.fvoci.com"`, or `""` when disabled).
     pub base_path: String,
+    /// Explicit basemap origin (`"https://maps.fvoci.com"`) allowed in CSP `connect-src`,
+    /// or `None` for same-origin paths and disabled basemaps.
+    pub connect_origin: Option<String>,
     /// Isolated read-only storage backend for `/api/geo/*`.
     pub storage: MapTilesStorageKind,
     /// Validated object key for `/api/geo/planet.pmtiles`.
@@ -138,11 +146,18 @@ pub struct MapTilesPlan {
 }
 
 impl MapTilesPlan {
-    /// Whether the web client has a working same-origin vector basemap at `base_path`.
+    /// Explicit external basemap origin to allow in `Content-Security-Policy` `connect-src`,
+    /// or `None` when the basemap is same-origin or disabled.
+    #[must_use]
+    pub fn connect_origin(&self) -> Option<&str> {
+        self.connect_origin.as_deref()
+    }
+
+    /// Whether the web client has a working self-hosted vector basemap at `base_path`.
     ///
-    /// True when `base_path` is enabled and either served externally at the same origin
-    /// (such as Cloudflare's `/tiles` -> `fvoci-maps` R2 route) or backed by local/S3
-    /// basemap storage on this server.
+    /// True when `base_path` is enabled and either served externally (such as a direct
+    /// first-party R2 custom domain `https://maps.fvoci.com` or edge `/tiles`) or backed
+    /// by local/S3 basemap storage on this server.
     #[must_use]
     pub fn basemap_available(&self) -> bool {
         !self.base_path.is_empty()
@@ -156,7 +171,7 @@ impl MapTilesSettings {
     ///
     /// # Errors
     ///
-    /// Returns an error if `map_base_path` is not a same-origin path, `map_tiles_pmtiles_key`
+    /// Returns an error if `map_base_path` is invalid, `map_tiles_pmtiles_key`
     /// is invalid, `map_tiles_storage` is unknown, or basemap storage overlaps organization
     /// file storage.
     pub fn check(
@@ -166,7 +181,7 @@ impl MapTilesSettings {
         tmp_dir: &Path,
         file_storage_s3: &S3Config,
     ) -> anyhow::Result<MapTilesPlan> {
-        let base_path = checked_map_base_path(&self.map_base_path)?;
+        let (base_path, connect_origin) = checked_map_base_path(&self.map_base_path)?;
         let pmtiles_key = checked_pmtiles_key(&self.map_tiles_pmtiles_key)?;
         let storage = match self.map_tiles_storage.trim() {
             "" | "none" => MapTilesStorageKind::None,
@@ -194,6 +209,7 @@ impl MapTilesSettings {
         }
         Ok(MapTilesPlan {
             base_path,
+            connect_origin,
             storage,
             pmtiles_key,
             public: self.map_tiles_public,
@@ -276,36 +292,6 @@ fn pick_non_empty(primary: &str, fallback: &str) -> String {
     }
 }
 
-/// Ensures `map_tiles_path` does not overlap organization `file_storage_path` or any
-/// temporary cleanup directory (`tmp_dir`, `tmp_dir/uploads`, `tmp_dir/exports`), even
-/// when organization files use S3.
-fn check_local_isolation(
-    map_tiles_path: &Path,
-    file_storage_path: &str,
-    tmp_dir: &Path,
-) -> anyhow::Result<()> {
-    let files_trimmed = file_storage_path.trim();
-    if !files_trimmed.is_empty() && paths_overlap(map_tiles_path, Path::new(files_trimmed))? {
-        bail!(
-            "map_tiles_path must be outside file_storage_path so basemap assets stay isolated \
-             from organization file storage and garbage collection"
-        );
-    }
-    for (label, reserved) in [
-        ("tmp_path", tmp_dir.to_path_buf()),
-        ("tmp_path/uploads", tmp_dir.join("uploads")),
-        ("tmp_path/exports", tmp_dir.join("exports")),
-    ] {
-        if paths_overlap(map_tiles_path, &reserved)? {
-            bail!(
-                "map_tiles_path must be outside {label} so basemap assets stay isolated from \
-                 temporary upload and export cleanup"
-            );
-        }
-    }
-    Ok(())
-}
-
 /// Validates and normalizes `map_tiles_s3_key_prefix`, rejecting empty internal segments
 /// (`a//b`), `.`, `..`, and backslashes.
 fn checked_s3_prefix(raw: &str) -> anyhow::Result<String> {
@@ -361,41 +347,108 @@ fn normalized_s3_endpoint(s3: &S3Config) -> String {
     }
 }
 
-/// Validates and normalizes `map_base_path` as a strict same-origin path (or empty).
-fn checked_map_base_path(raw: &str) -> anyhow::Result<String> {
+/// Validates and normalizes `map_base_path` as empty, a strict same-origin path prefix,
+/// or an explicit HTTPS basemap URL (plus loopback `http://` for local tests).
+fn checked_map_base_path(raw: &str) -> anyhow::Result<(String, Option<String>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok(String::new());
-    }
-    if !trimmed.starts_with('/') || trimmed.starts_with("//") {
-        bail!(
-            "map_base_path {trimmed:?} must be a same-origin path starting with a single '/' \
-             (never an external URL or protocol-relative host)"
-        );
+        return Ok((String::new(), None));
     }
     if trimmed.contains(['?', '#', '\\'])
         || trimmed
             .chars()
             .any(|ch| ch.is_whitespace() || ch.is_control())
     {
-        bail!("map_base_path {trimmed:?} contains a character a path prefix cannot have");
+        bail!("map_base_path {trimmed:?} contains a character a basemap path or URL cannot have");
     }
-    let normalized = trimmed.trim_end_matches('/');
-    if normalized.is_empty() {
+    if trimmed.starts_with('/') {
+        if trimmed.starts_with("//") {
+            bail!(
+                "map_base_path {trimmed:?} must be a same-origin path starting with a single '/' \
+                 or an explicit https:// URL (never a protocol-relative host)"
+            );
+        }
+        let normalized = trimmed.trim_end_matches('/');
+        if normalized.is_empty() {
+            bail!(
+                "map_base_path cannot be \"/\": use a dedicated prefix such as \"/api/geo\" or \"/tiles\""
+            );
+        }
+        if has_invalid_path_segments(normalized) {
+            bail!(
+                "map_base_path {trimmed:?} must contain normalized path segments without '.' or '..'"
+            );
+        }
+        return Ok((normalized.to_owned(), None));
+    }
+    if trimmed.contains("://") {
+        return checked_map_base_url(trimmed);
+    }
+    bail!(
+        "map_base_path {trimmed:?} must be a same-origin path starting with a single '/' \
+         or an explicit https:// URL"
+    );
+}
+
+/// Validates and normalizes an explicit absolute basemap URL (`https://...` or loopback `http://...`).
+fn checked_map_base_url(trimmed: &str) -> anyhow::Result<(String, Option<String>)> {
+    let after_scheme = trimmed.split_once("://").map_or("", |(_, rest)| rest);
+    let (raw_authority, raw_path) = match after_scheme.find('/') {
+        Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
+        None => (after_scheme, ""),
+    };
+    if raw_authority.contains('@') {
+        bail!("map_base_path {trimmed:?} must not contain credentials");
+    }
+    if raw_path.contains("//") || has_invalid_path_segments(raw_path.trim_end_matches('/')) {
         bail!(
-            "map_base_path cannot be \"/\": use a dedicated prefix such as \"/api/geo\" or \"/tiles\""
+            "map_base_path {trimmed:?} must contain normalized path segments without '//', '.', or '..'"
         );
     }
-    if normalized
-        .split('/')
+    let url = reqwest::Url::parse(trimmed)
+        .with_context(|| format!("map_base_path {trimmed:?} is not a valid absolute URL"))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        bail!("map_base_path {trimmed:?} must not contain credentials");
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        bail!("map_base_path {trimmed:?} must not contain a query or fragment");
+    }
+    let Some(host_name) = url.host_str() else {
+        bail!("map_base_path {trimmed:?} must name a host");
+    };
+    let scheme_allowed = match url.scheme() {
+        "https" => true,
+        "http" => is_loopback_host(host_name),
+        _ => false,
+    };
+    if !scheme_allowed {
+        bail!("map_base_path {trimmed:?} must use https:// (or loopback http:// for local tests)");
+    }
+    let host = match url.port() {
+        Some(port) => format!("{host_name}:{port}"),
+        None => host_name.to_owned(),
+    };
+    let origin = format!("{}://{host}", url.scheme());
+    if !super::is_policy_origin(&origin) {
+        bail!("map_base_path {trimmed:?} names an origin a Content-Security-Policy cannot allow");
+    }
+    let path = url.path().trim_end_matches('/');
+    if has_invalid_path_segments(path) {
+        bail!(
+            "map_base_path {trimmed:?} must contain normalized path segments without '//', '.', or '..'"
+        );
+    }
+    Ok((format!("{origin}{path}"), Some(origin)))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn has_invalid_path_segments(path: &str) -> bool {
+    path.split('/')
         .skip(1)
         .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-    {
-        bail!(
-            "map_base_path {trimmed:?} must contain normalized path segments without '.' or '..'"
-        );
-    }
-    Ok(normalized.to_owned())
 }
 
 /// Validates `map_tiles_pmtiles_key` as a normalized storage key ending in `.pmtiles`.
@@ -409,75 +462,6 @@ fn checked_pmtiles_key(raw: &str) -> anyhow::Result<String> {
         bail!("map_tiles_pmtiles_key {key:?} must be a normalized relative key ending in .pmtiles");
     }
     Ok(key.to_owned())
-}
-
-/// Normalizes a filesystem path lexically (resolving `.` and `..` without touching disk)
-/// so overlap checks work before directories exist.
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// Resolves `path` to an absolute path by canonicalizing its deepest existing ancestor
-/// (resolving symlinks) and lexically normalizing any remaining non-existent tail segments.
-fn resolve_for_overlap(path: &Path) -> anyhow::Result<PathBuf> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .context("resolving working directory for local basemap isolation check")?
-            .join(path)
-    };
-    let all: Vec<Component<'_>> = absolute.components().collect();
-    let mut cut = all.len();
-    let mut prefix = absolute.clone();
-    let mut tail: Vec<Component<'_>> = Vec::new();
-    let base = loop {
-        match std::fs::canonicalize(&prefix) {
-            Ok(resolved) => break resolved,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                if cut <= 1 {
-                    break lexical_normalize(&prefix);
-                }
-                cut -= 1;
-                tail.push(all[cut]);
-                prefix = all[..cut].iter().collect();
-            }
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "checking symlink ancestry of {} for basemap isolation",
-                        prefix.display()
-                    )
-                });
-            }
-        }
-    };
-    let mut combined = base;
-    combined.extend(tail.into_iter().rev());
-    Ok(lexical_normalize(&combined))
-}
-
-/// Whether two local directories overlap (same path or one nested inside the other) after
-/// normalizing to absolute paths and resolving existing symlink ancestors.
-fn paths_overlap(a: &Path, b: &Path) -> anyhow::Result<bool> {
-    let a = resolve_for_overlap(a)?;
-    let b = resolve_for_overlap(b)?;
-    Ok(a.starts_with(&b) || b.starts_with(&a))
 }
 
 /// Whether two trimmed S3 key prefixes overlap (an empty prefix covers the whole bucket).

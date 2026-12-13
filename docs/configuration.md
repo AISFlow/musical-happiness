@@ -579,16 +579,17 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 
 ## 키: 벡터 지도 베이스맵 (PMTiles)
 
-여행 경로 지도(`TripRouteMap`), 보드 지도 보기, 카드·도감 위치 지도는 브라우저가 외부 타일·글꼴 서버에 직접 연결하지 않도록 **동일 출처(same-origin)** 자체 호스팅 벡터 베이스맵(`planet.pmtiles`, PBF 글꼴 글리프, 라이트·다크 스프라이트)을 사용합니다.
+여행 경로 지도(`TripRouteMap`), 보드 지도 보기, 카드·도감 위치 지도는 브라우저가 제3자 타일·글꼴 서버에 연결하지 않도록 자체 호스팅 벡터 베이스맵(`planet.pmtiles`, PBF 글꼴 글리프, 라이트·다크 스프라이트)을 **동일 출처(same-origin)** 또는 운영자가 명시한 **자사 HTTPS 베이스맵 출처**(예: 전용 R2 사용자 지정 도메인 `https://maps.fvoci.com`)에서만 읽습니다.
 베이스맵 저장소는 조직 파일 저장소(`file_storage_path`, `file_storage_s3`)와 물리적·논리적으로 분리되어 있으며 조직 저장 용량이나 파일 정리 대상에 포함하지 않습니다.
 
 - **로컬 개발·오프라인·폐쇄망 설치**: `map_base_path`를 기본값 `"/api/geo"`로 두고 `map_tiles_storage`를 `"local"`(`map_tiles_path` 지정) 또는 `"s3"`(전용 `fvoci-maps` 버킷)로 설정하십시오. `/api/geo/planet.pmtiles`는 최대 `4 MiB` 단일 `Range` 요청만 `206 Partial Content`로 스트리밍하며, 전체 다운로드나 `4 MiB` 초과 범위는 `416`으로 거절합니다.
-- **운영 환경(Cloudflare 엣지 + 전용 `fvoci-maps` R2 버킷)**: Cloudflare Worker/규칙이 동일 출처 `/tiles/*`를 전용 `fvoci-maps` R2 버킷에서 직접 응답하도록 구성하고 서버에는 `FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none`을 설정하십시오. 이 구성에서는 오리진 트래픽과 제3자 IP 노출이 모두 0입니다.
+- **권장 운영 환경(무-Worker R2 사용자 지정 도메인 직접 서빙)**: 전용 `fvoci-maps` R2 버킷에 사용자 지정 도메인(예: `https://maps.fvoci.com`)을 연결하고 버킷 CORS(`GET`/`HEAD`, `Range`/`If-None-Match` 허용, 앱 출처만 허용)와 무료 Cloudflare WAF·Cache Rules를 적용한 뒤 서버에 `FVOCI_MAP_BASE_PATH="https://maps.fvoci.com"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오. 서버가 `index.html`의 `Content-Security-Policy` `connect-src`에 해당 단일 출처만 자동 추가하고 웹 클라이언트는 `credentials: 'omit'`으로 쿠키·공유 토큰 없이 요청하므로, Worker 유지 비용·CloudFront `/tiles/*` 송신(egress) 과금·Cloudflare Tunnel 헤어핀과 제3자 IP 노출이 모두 0입니다.
+- **선택 동일 출처 엣지 경로(`/tiles`)**: Cloudflare Worker/규칙으로 동일 출처 `/tiles/*`를 전용 `fvoci-maps` R2 버킷에 연결하는 경우 `FVOCI_MAP_BASE_PATH="/tiles"`, `FVOCI_MAP_TILES_STORAGE="none"`을 설정하십시오(`connect-src 'self'` 유지).
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`..`·질의·조각은 시작 오류입니다. `"/api/geo"`가 아닌 값(예: `"/tiles"` 또는 `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류입니다 |
-| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, 엣지 `/tiles` 사용 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류입니다 |
+| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 벡터 베이스맵 기준 경로 또는 명시적 자사 HTTPS 출처(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화), `/`로 시작하는 동일 출처 경로(`/api/geo`, `/tiles`), 또는 운영자가 지정한 `https://` URL(예: `https://maps.fvoci.com`, 로컬 시험용 루프백 `http://127.0.0.1[:포트]`·`http://localhost[:포트]`·`http://[::1][:포트]` 포함)을 허용합니다. 절대 URL을 지정하면 서버가 해당 단일 출처만 `index.html` CSP `connect-src`에 자동 추가하고 브라우저는 `credentials: 'omit'`으로 요청합니다. `//`·비루프백 `http://`·자격 증명(`user:pass@`)·와일드카드(`*`)·`.`/`..`·빈 조각(`//`)·질의·조각·역슬래시는 시작 오류입니다. `"/api/geo"`가 아닌 값(예: `https://maps.fvoci.com`, `"/tiles"`, `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류입니다 |
+| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, R2 사용자 지정 도메인 직접 서빙·엣지 `/tiles` 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류입니다 |
 | `map_tiles_path` | `FVOCI_MAP_TILES_PATH` | 문자열 | `""` | `map_tiles_storage`가 `"local"`일 때 필수. `planet.pmtiles`·`fonts/`·`sprites/`가 들어 있는 디렉터리 경로. 심볼릭 링크를 푼 절대 경로 기준으로 조직 파일 저장소(`file_storage_path`)나 임시 정리 디렉터리(`tmp_path`·`.tmp`의 `uploads`/`exports`)와 겹치면(`file_storage`가 `"s3"`일 때도 포함) 시작 오류입니다 |
 | `map_tiles_s3_bucket` | `FVOCI_MAP_TILES_S3_BUCKET` | 문자열 | `"fvoci-maps"` | `map_tiles_storage`가 `"s3"`일 때 읽는 전용 S3/R2 버킷 이름. 전용 버킷(`fvoci-maps` 등) 사용을 권장하며, 같은 엔드포인트의 `file_storage_s3.bucket`을 공유할 때는 `map_tiles_s3_key_prefix`와 `file_storage_s3.key_prefix`가 서로 겹치지 않아야 합니다(겹치면 시작 오류입니다) |
 | `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽습니다. 빈 조각(`//`)·`.`·`..`·역슬래시는 시작 오류입니다 |

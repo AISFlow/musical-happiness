@@ -73,6 +73,9 @@ pub struct WebRoot {
     /// The origin the app's pages may send files to besides their own: the bucket's,
     /// when the server signs uploads to it.
     upload_origin: Option<String>,
+    /// Explicit first-party basemap origin (e.g. `https://maps.fvoci.com`) allowed in
+    /// `connect-src` when `map_base_path` names an external HTTPS or loopback URL.
+    map_origin: Option<String>,
     logged_missing_csp: Arc<AtomicBool>,
 }
 
@@ -85,6 +88,7 @@ impl WebRoot {
             https_origin: https_origin_of(server_url),
             security_txt: None,
             upload_origin: None,
+            map_origin: None,
             logged_missing_csp: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -102,6 +106,15 @@ impl WebRoot {
     #[must_use]
     pub fn with_upload_origin(mut self, origin: Option<String>) -> Self {
         self.upload_origin = origin;
+        self
+    }
+
+    /// Lets the app's pages fetch vector basemap assets from `origin` (`https://host[:port]`
+    /// or loopback `http://...`, as [`crate::config::map_tiles::MapTilesPlan::connect_origin`]
+    /// derives it), and from no other external host.
+    #[must_use]
+    pub fn with_map_origin(mut self, origin: Option<String>) -> Self {
+        self.map_origin = origin;
         self
     }
 
@@ -205,13 +218,15 @@ impl WebRoot {
 
     async fn index_csp_header(&self) -> HeaderValue {
         let csp_path = self.root.join("csp.json");
+        let upload_origin = self.upload_origin.as_deref();
+        let map_origin = self.map_origin.as_deref();
         match tokio::fs::read_to_string(&csp_path).await {
             Ok(raw) => {
                 if let Some(policy) =
                     serde_json::from_str::<CspManifest>(&raw)
                         .ok()
                         .and_then(|manifest| {
-                            strict_index_csp(&manifest.script_src, self.upload_origin.as_deref())
+                            strict_index_csp(&manifest.script_src, upload_origin, map_origin)
                         })
                 {
                     self.logged_missing_csp.store(false, Ordering::Relaxed);
@@ -223,7 +238,7 @@ impl WebRoot {
                             "csp.json is malformed; the index is served with no inline script allowed"
                         );
                     }
-                    index_csp_without_hashes(self.upload_origin.as_deref())
+                    index_csp_without_hashes(upload_origin, map_origin)
                 }
             }
             Err(error) => {
@@ -234,7 +249,7 @@ impl WebRoot {
                         "csp.json could not be read; the index is served with no inline script allowed"
                     );
                 }
-                index_csp_without_hashes(self.upload_origin.as_deref())
+                index_csp_without_hashes(upload_origin, map_origin)
             }
         }
     }
