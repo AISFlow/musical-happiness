@@ -35,6 +35,13 @@ impl Frame {
     pub(super) fn shows<T>(self, value: T) -> Option<T> {
         (self == Self::Shown).then_some(value)
     }
+
+    /// What names the container `container` while the frame is so: its title while it
+    /// is shown, its identifier while it is withheld.
+    pub(super) fn name(self, container: &ExportedContainer) -> &str {
+        self.shows(container.title.as_str())
+            .unwrap_or(container.id.as_str())
+    }
 }
 
 impl App {
@@ -74,18 +81,13 @@ pub(super) struct Folders {
 }
 
 impl Folders {
-    /// The folder of `container` (of the workspace whose folder is `ws_dir` in each
-    /// kind's folder), under a name of its own among its kind's: its title while its
-    /// `frame` is shown, its identifier while it is withheld. A diary's is in `diary/`,
-    /// as the only diary in the archive is the caller's own.
-    pub(super) fn of(
-        &mut self,
-        container: &ExportedContainer,
-        ws_dir: &str,
-        frame: Frame,
-    ) -> String {
-        let name = frame.shows(&container.title).unwrap_or(&container.id);
-        let (names, kind, fallback) = match container.kind {
+    /// The folder of a container of `kind` named `name` (of the workspace whose folder is
+    /// `ws_dir` in each kind's folder), under a name of its own among its kind's: its
+    /// title while its frame is shown, its identifier while it is withheld
+    /// ([`Frame::name`]). A diary's is in `diary/`, as the only diary in the archive is
+    /// the caller's own.
+    pub(super) fn of(&mut self, kind: ContainerKind, name: &str, ws_dir: &str) -> String {
+        let (names, kind, fallback) = match kind {
             ContainerKind::Board => (&mut self.boards, "boards", "board"),
             ContainerKind::Wiki => (&mut self.wikis, "wikis", "wiki"),
             ContainerKind::Diary => {

@@ -432,7 +432,6 @@ async fn purge_trash_removes_what_was_deleted_before_the_cutoff() {
         store,
         &tree,
         &["other card", "other text"],
-        user_id,
         other_card.updated_at,
     )
     .await;

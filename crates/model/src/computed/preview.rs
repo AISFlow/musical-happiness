@@ -62,11 +62,7 @@ impl BoardSource {
                 .find(|definition| definition.id == id)
                 .filter(|definition| definition.property_type == PropertyType::Formula)
             else {
-                return refused(FormulaError::at(
-                    FormulaErrorKind::UnknownProperty,
-                    0,
-                    "propertyId names no formula property of the board",
-                ));
+                return refused(FormulaError::at(FormulaErrorKind::UnknownProperty, 0));
             };
             definition.formula = Some(request.formula.clone());
             id.to_owned()
@@ -82,22 +78,11 @@ impl BoardSource {
             Err(CardPropertyError::InvalidFormula { id: of, error }) if of == id => {
                 return refused(error);
             }
-            Err(CardPropertyError::ComputedCycle { ids }) => {
-                return refused(FormulaError::at(
-                    FormulaErrorKind::Cycle,
-                    0,
-                    format!(
-                        "the properties read each other in a circle: {}",
-                        ids.join(" → ")
-                    ),
-                ));
+            Err(CardPropertyError::ComputedCycle { .. }) => {
+                return refused(FormulaError::at(FormulaErrorKind::Cycle, 0));
             }
-            Err(other) => {
-                return refused(FormulaError::at(
-                    FormulaErrorKind::UnsupportedProperty,
-                    0,
-                    other.to_string(),
-                ));
+            Err(_) => {
+                return refused(FormulaError::at(FormulaErrorKind::UnsupportedProperty, 0));
             }
         };
         let shown = BoardSource {

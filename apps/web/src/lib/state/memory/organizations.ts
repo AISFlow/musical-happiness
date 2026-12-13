@@ -8,13 +8,15 @@ import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OrgEmbeddings } from '../org-embeddings.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '../oidc.ts';
-import type { OrgUsage } from '../plan-types.ts';
+import type { OrgUsage, PlanQuote, PlanQuoteRequest } from '../plan-types.ts';
 import type {
   AuditRecord,
   Organization,
   OrganizationPatch,
   Organizations,
   OrgMember,
+  OrgMembersPage,
+  OrgMembersQuery,
   OrgRole,
   OrgWorkspace,
 } from '../organization.ts';
@@ -22,8 +24,9 @@ import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
 import { MemoryOrgEmbeddings } from './org-embeddings.ts';
+import { pageMemoryOrgMembers, seedMemoryOrganization } from './org-members.ts';
 import { MemoryOrgWebhooks } from './org-webhooks.ts';
-import { usageOf } from './plans.ts';
+import { quoteMemoryPlan, usageOf } from './plans.ts';
 import type { World } from './world.ts';
 
 const DEFAULT_ORG_ID = '00000000-0000-7000-8000-000000000001';
@@ -51,92 +54,19 @@ export class MemoryOrganizations implements Organizations {
     const ws = world.workspace;
     this.#orgId = ws.orgId ?? DEFAULT_ORG_ID;
     ws.orgId = this.#orgId;
-    const now = world.now();
-    this.#org = {
-      id: this.#orgId,
-      name: ws.title || 'Sample Organization',
-      publicLinks: true,
-      allowCopyOut: true,
-      allowApiTokens: true,
-      hideFormBadge: false,
-      canHideFormBadge: true,
-      defaultWorkspaceId: ws.id,
-    };
-    this.#workspaces = [
-      {
-        id: ws.id,
-        name: ws.title || 'Workspace',
-        memberCount: world.workspaceMembers.size,
-        isDefault: true,
-        role: 'admin',
-        joinedAsOrgAdmin: false,
-      },
-    ];
-    this.#members = [...world.users.values()].map((user) => ({
-      userId: user.id,
-      username: user.username,
-      displayName: user.displayName,
-      ...(user.name ? { name: user.name } : {}),
-      role: user.id === readerId ? 'admin' : 'member',
-    }));
-    this.#tokens = [
-      {
-        id: world.newId(),
-        userId: readerId,
-        name: 'CI automation token',
-        tokenPrefix: 'fvoci_pat_demo01',
-        scope: 'read',
-        workspaces: [{ workspaceId: ws.id, orgId: this.#orgId, name: ws.title || 'Workspace' }],
-        createdAt: now - 86_400_000,
-        expiresAt: now + 30 * 86_400_000,
-        lastUsedAt: now - 3_600_000,
-      },
-    ];
-    this.#aiSettings = {
-      enabled: false,
-      provider: 'anthropic',
-      opencodeAllowed: false,
-      model: '',
-      defaultModel: 'claude-sonnet-4-5',
-      hasOrgApiKey: false,
-      keyHint: '',
-      operatorKeyAvailable: false,
-      operatorProvider: 'anthropic',
-      effectiveSource: 'none',
-      updatedAt: now,
-    };
-    this.#records = this.#initialRecords(world, readerId, now);
+    const seed = seedMemoryOrganization(world, this.#orgId, readerId);
+    this.#org = seed.org;
+    this.#workspaces = seed.workspaces;
+    this.#members = seed.members;
+    this.#tokens = seed.tokens;
+    this.#aiSettings = seed.aiSettings;
+    this.#records = seed.records;
     this.apiTokens = this.#buildApiTokens();
     this.ai = this.#buildAi();
     this.geo = this.#buildGeo();
     this.webhooks = new MemoryOrgWebhooks(world);
     const embeddings = new MemoryOrgEmbeddings(() => world.now());
     this.embeddings = () => Promise.resolve(embeddings);
-  }
-
-  #initialRecords(world: World, readerId: string, now: number): AuditRecord[] {
-    const ws = world.workspace;
-    const reader = world.users.get(readerId);
-    return [
-      {
-        id: world.newId(),
-        action: 'workspace_created',
-        actor: {
-          kind: 'person',
-          id: readerId,
-          username: reader?.username ?? 'admin',
-          displayName: reader?.displayName ?? 'Admin',
-        },
-        subject: null,
-        targetId: ws.id,
-        targetName: ws.title || 'Workspace',
-        changes: [],
-        issuer: null,
-        tokenPrefix: null,
-        identity: null,
-        createdAt: now - 86_400_000,
-      },
-    ];
   }
 
   #buildApiTokens(): OrgApiTokens {
@@ -357,6 +287,11 @@ export class MemoryOrganizations implements Organizations {
     return Promise.resolve(usageOf(this.#world, orgId, this.#members.length));
   }
 
+  quotePlan(orgId: string, request: PlanQuoteRequest): Promise<PlanQuote> {
+    this.#requireOrg(orgId);
+    return Promise.resolve(quoteMemoryPlan(request));
+  }
+
   organization(orgId: string): Promise<Organization> {
     this.#requireOrg(orgId);
     return Promise.resolve({ ...this.#org });
@@ -368,9 +303,9 @@ export class MemoryOrganizations implements Organizations {
     return Promise.resolve({ ...this.#org });
   }
 
-  members(orgId: string): Promise<OrgMember[]> {
+  members(orgId: string, query?: OrgMembersQuery): Promise<OrgMembersPage> {
     this.#requireOrg(orgId);
-    return Promise.resolve(this.#members.map((member) => ({ ...member })));
+    return Promise.resolve(pageMemoryOrgMembers(this.#members, query));
   }
 
   setRole(orgId: string, userId: string, role: OrgRole): Promise<void> {

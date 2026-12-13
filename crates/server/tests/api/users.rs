@@ -1126,41 +1126,35 @@ async fn settings_refuse_what_is_no_setting_or_no_value_of_one() {
         (json!({"timezone": "auto"}), "timezone"),
         (json!({"density": "compact", "theme": "sepia"}), "theme"),
     ];
+    let client = &th.client;
     for (body, field) in &refused {
-        let response = th.client.patch(SETTINGS, body).await;
+        let response = client.patch(SETTINGS, body).await;
         response.check_bad_request();
         assert_eq!(response.refused_at(), format!("/{field}"), "{body}");
     }
-    let response = th
-        .client
-        .patch(SETTINGS, &json!({"cardOpen": "auto"}))
-        .await;
+    let response = client.patch(SETTINGS, &json!({"cardOpen": "auto"})).await;
     response.check_error(
         StatusCode::BAD_REQUEST,
         "cardOpen must be one of \"center\", \"side\", \"full\"",
     );
-    let response = th.client.patch(SETTINGS, &json!({"locale": "ko"})).await;
-    response.check_error(StatusCode::BAD_REQUEST, "there is no setting \"locale\"");
+    let response = client.patch(SETTINGS, &json!({"locale": "ko"})).await;
+    response.check_bad_request();
+    assert_eq!(
+        response.value()["errors"],
+        json!([{"pointer": "/locale", "reason": "unknown"}])
+    );
     for body in ["[]", "null", "5", "{"] {
-        th.client
+        client
             .send_raw_body(reqwest::Method::PATCH, SETTINGS, body)
             .await
             .check_bad_request();
     }
-
-    assert_eq!(
-        th.client.get(SETTINGS).await.value(),
-        before,
-        "none of these changed anything"
-    );
+    assert_eq!(client.get(SETTINGS).await.value(), before, "unchanged");
     // Names the time zone database keeps for compatibility are names, kept as given.
-    let old_name = th
-        .client
+    let old_name = client
         .patch(SETTINGS, &json!({"timeZone": "Asia/Calcutta"}))
-        .await
-        .value();
-    assert_eq!(old_name["timeZone"], json!("Asia/Calcutta"));
-
+        .await;
+    assert_eq!(old_name.value()["timeZone"], json!("Asia/Calcutta"));
     th.teardown().await;
 }
 

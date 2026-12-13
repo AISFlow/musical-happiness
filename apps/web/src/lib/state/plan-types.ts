@@ -140,11 +140,44 @@ export interface UsageMeters {
 export interface TierEntitlements {
   tier: Tier;
   entitlements: EntitlementsView;
+  supportsPerSeat: boolean;
+  allowsAlphaEarlyAdopter: boolean;
   perSeatBreakEvenSeats: number | null;
   perSeatStorageBytes: number | null;
   perSeatMailPerMonth: number | null;
   perSeatFormsPerMonth: number | null;
 }
+
+/** Request body for quoting a plan (`POST /org/{orgId}/plan-quote`, `POST /operator/plan-quote`). */
+export interface PlanQuoteRequest {
+  tier: Tier;
+  billingMode: BillingMode;
+  seats?: number | null | undefined;
+}
+
+/** Server-normalized billing mode and resolved pools for a requested plan. */
+export interface PlanQuote {
+  billingMode: BillingMode;
+  licensedSeats: number | null;
+  snappedToFlat: boolean;
+  breakEvenSeats: number | null;
+  entitlements: EntitlementsView;
+}
+
+/** Server-computed threshold state of one metered capability. */
+export type MeterState = 'ok' | 'near' | 'over' | 'blocked';
+
+/** One server-computed usage meter (accounting for `form_grace` on forms). */
+export interface UsageMeter {
+  capability: Capability;
+  used: number;
+  limit: number | null;
+  percent: number | null;
+  state: MeterState;
+}
+
+/** Server-computed EDU self-service verification status. */
+export type EduStatus = 'none' | 'requestable' | 'pending' | 'verified';
 
 /** An organization's plan and what it used, as its administrators read them. */
 export interface OrgUsage {
@@ -155,6 +188,8 @@ export interface OrgUsage {
   licensedSeats: number | null;
   entitlements: EntitlementsView;
   usage: UsageMeters;
+  /** Server-computed usage meters including `form_grace` for form submissions. */
+  meters: UsageMeter[];
   /** The month (UTC) the monthly counts are of: `YYYY-MM`. */
   period: string;
   /** When the monthly counts start anew: the first instant of the next month (UTC). */
@@ -165,6 +200,8 @@ export interface OrgUsage {
   canRequestEdu: boolean;
   /** When EDU verification completed (epoch ms), or `null`/`undefined` if never verified. */
   eduVerifiedAt?: number | null | undefined;
+  /** Server-computed EDU verification standing (`none` | `requestable` | `pending` | `verified`). */
+  eduStatus: EduStatus;
 }
 
 /** Closed set of de-identified product statistics metrics (`product_daily_stats.metric`). */

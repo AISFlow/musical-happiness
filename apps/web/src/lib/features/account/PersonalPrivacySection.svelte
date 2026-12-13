@@ -9,11 +9,13 @@
     offers it one space at a time instead of again; where an account without a
     password signed in through its provider too long ago, offers that again
     through each organization that signs in through one, for the reader to choose
-    the one their account is connected to.
+    the one their account is connected to; says plainly when none does, and when
+    some could not be read, which it reads again without asking for the archive.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
   import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+  import { onDestroy } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { dateOfInstant } from '$lib/logic/dates.ts';
@@ -22,6 +24,7 @@
     isBackendError,
     isPasswordConfirmationRequired,
     type CollectionNotice,
+    type SignInChoices,
     type SignInOrganization,
     type User,
   } from '$lib/state/backend.ts';
@@ -51,9 +54,10 @@
      * The reader's organizations that sign in through a provider, for an account
      * without a password to sign in again through, which the archive takes within
      * five minutes (403 `sign_in_again`). The account may be connected to the
-     * provider of one of them only: the reader chooses.
+     * provider of one of them only: the reader chooses. Those whose sign-in could
+     * not be read are counted apart.
      */
-    signInOrganizations?: (() => Promise<readonly SignInOrganization[]>) | undefined;
+    signInOrganizations?: ((signal?: AbortSignal) => Promise<SignInChoices>) | undefined;
     /** Sends the browser to the provider of the organization `orgId` to sign in again. */
     onSignInAgain?: ((orgId: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
@@ -90,11 +94,33 @@
   let needStepUp = $state(false);
   /**
    * The account signed in through its provider too long ago for the archive: the
-   * organizations it may sign in again through, read when that was answered.
+   * organizations it may sign in again through, read when that was answered and
+   * again when the reader asks without clearing organizations already found.
    */
-  let signInChoices = $state<Promise<readonly SignInOrganization[]>>();
+  let signInPrompted = $state(false);
+  let signInLoading = $state(false);
+  let signInReadFailed = $state(false);
+  let signInResult = $state.raw<SignInChoices>();
+  let signInReadToken = 0;
+  let signInAbort: AbortController | undefined;
   let stepUpPassword = $state('');
   let problem = $state('');
+
+  function cancelSignInLookup(clearState: boolean): void {
+    signInReadToken += 1;
+    signInAbort?.abort();
+    signInAbort = undefined;
+    signInLoading = false;
+    if (clearState) {
+      signInPrompted = false;
+      signInReadFailed = false;
+      signInResult = undefined;
+    }
+  }
+
+  onDestroy(() => {
+    cancelSignInLookup(false);
+  });
 
   const whenFormatter = $derived(
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
@@ -111,7 +137,7 @@
     archiveWorking = true;
     archiveDone = '';
     problem = '';
-    signInChoices = undefined;
+    cancelSignInLookup(true);
     askedSpace = space;
     try {
       const blob = await exportPersonalArchive(space?.id);
@@ -128,7 +154,7 @@
         needStepUp = true;
       } else if (isBackendError(error) && error.reason === 'sign_in_again') {
         problem = m.account_privacy_archive_sign_in_again();
-        signInChoices = signInOrganizations?.();
+        readSignInChoices();
       } else if (isBackendError(error) && error.status === 429) {
         problem = m.account_privacy_archive_rate_limited();
       } else if (isBackendError(error) && error.reason === 'personal_export_too_long') {
@@ -145,8 +171,55 @@
     }
   }
 
+  /**
+   * Keeps organizations already confirmed on an earlier read if a retry still has
+   * unread lookups, while taking an authoritative full read (`unread === 0`) as-is.
+   */
+  function mergeSignInChoices(
+    previous: SignInChoices | undefined,
+    next: SignInChoices,
+  ): SignInChoices {
+    if (!previous || next.unread === 0) return next;
+    const merged: SignInOrganization[] = [];
+    for (const org of previous.organizations) {
+      const refreshed = next.organizations.find((item) => item.orgId === org.orgId);
+      merged.push(refreshed ?? org);
+    }
+    for (const org of next.organizations) {
+      if (!merged.some((item) => item.orgId === org.orgId)) merged.push(org);
+    }
+    return { organizations: merged, unread: next.unread };
+  }
+
+  /** Reads the organizations to sign in again through, the archive not asked for again. */
+  function readSignInChoices(): void {
+    if (!signInOrganizations) return;
+    signInAbort?.abort();
+    const controller = new AbortController();
+    signInAbort = controller;
+    const token = ++signInReadToken;
+    signInPrompted = true;
+    signInLoading = true;
+    signInReadFailed = false;
+    void signInOrganizations(controller.signal).then(
+      (choices) => {
+        if (token !== signInReadToken) return;
+        signInAbort = undefined;
+        signInLoading = false;
+        signInResult = mergeSignInChoices(signInResult, choices);
+      },
+      () => {
+        if (token !== signInReadToken) return;
+        signInAbort = undefined;
+        signInLoading = false;
+        signInReadFailed = true;
+      },
+    );
+  }
+
   async function signInAgain(orgId: string): Promise<void> {
     if (archiveWorking || !onSignInAgain) return;
+    cancelSignInLookup(false);
     archiveWorking = true;
     try {
       // Started, the browser is leaving for the provider: the section stays busy.
@@ -181,6 +254,27 @@
     await downloadPersonalArchive(askedSpace);
   }
 </script>
+
+{#snippet unreadProviders(said: string)}
+  <div
+    class="flex flex-wrap items-center gap-2"
+    aria-busy={signInLoading}
+    data-testid="export-archive-providers-unread"
+  >
+    <p class="text-xs text-destructive" role="alert">{said}</p>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      class="roomy:min-h-touch"
+      disabled={archiveWorking || signInLoading}
+      data-testid="export-archive-providers-retry"
+      onclick={readSignInChoices}
+    >
+      {signInLoading ? m.account_working() : m.account_privacy_archive_providers_retry()}
+    </Button>
+  </div>
+{/snippet}
 
 <section {@attach revealed} class="grid gap-3 border-t pt-4" data-testid="personal-privacy-section">
   <h4 class="font-medium">{m.account_privacy_title()}</h4>
@@ -327,11 +421,11 @@
       {problem}
     </p>
   {/if}
-  {#if signInChoices && onSignInAgain}
-    {#await signInChoices then offered}
+  {#if signInPrompted && onSignInAgain}
+    {#if signInResult && signInResult.organizations.length > 0}
       <!-- One way back for each: the reader knows which provider their account is connected to. -->
       <div class="flex flex-wrap gap-2">
-        {#each offered as one (one.orgId)}
+        {#each signInResult.organizations as one (one.orgId)}
           <Button
             type="button"
             variant="outline"
@@ -341,14 +435,37 @@
             data-testid="export-archive-sign-in-again"
             onclick={() => void signInAgain(one.orgId)}
           >
-            {offered.length === 1
+            {signInResult.organizations.length === 1 &&
+            signInResult.unread === 0 &&
+            !signInReadFailed
               ? m.password_notice_to_provider()
               : m.account_privacy_archive_sign_in_through({ organization: one.name })}
           </Button>
         {/each}
       </div>
-    {:catch}
-      <p class="text-xs text-destructive" role="alert">{m.account_oidc_failed()}</p>
-    {/await}
+    {/if}
+    {#if signInReadFailed || (signInResult && signInResult.unread > 0)}
+      {@render unreadProviders(
+        signInResult && signInResult.organizations.length > 0
+          ? m.account_privacy_archive_providers_some_unread()
+          : m.account_privacy_archive_providers_unread(),
+      )}
+    {:else if signInLoading}
+      <p
+        class="text-xs text-muted-foreground"
+        role="status"
+        data-testid="export-archive-providers-loading"
+      >
+        {m.account_privacy_archive_providers_loading()}
+      </p>
+    {:else if signInResult?.organizations.length === 0}
+      <p
+        class="text-xs text-muted-foreground"
+        role="status"
+        data-testid="export-archive-no-provider"
+      >
+        {m.account_privacy_archive_no_provider()}
+      </p>
+    {/if}
   {/if}
 </section>

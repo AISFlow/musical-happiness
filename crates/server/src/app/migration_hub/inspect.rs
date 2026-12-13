@@ -327,6 +327,14 @@ async fn inspect_spreadsheet(
         SpreadsheetFormat::Xlsx => "Excel (.xlsx)",
         SpreadsheetFormat::Csv | SpreadsheetFormat::Tsv => "CSV / TSV",
     };
+    let mut summary = ImportSummary::default();
+    for warn in preview.warnings {
+        let loc = match warn.row {
+            Some(row) => format!("row {row}"),
+            None => file_name.to_owned(),
+        };
+        summary.push_spreadsheet_warning(loc, warn);
+    }
     Ok(RawInspection {
         format: MigrationFormat::Spreadsheet,
         source_product: source_product.to_owned(),
@@ -334,7 +342,7 @@ async fn inspect_spreadsheet(
         estimated_items: usize::try_from(preview.total_rows).unwrap_or(0),
         attachment_count: 0,
         raw_authors: Vec::new(),
-        warnings: Vec::new(),
+        warnings: summary.warnings,
     })
 }
 

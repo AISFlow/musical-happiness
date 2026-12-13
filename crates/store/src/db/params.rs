@@ -42,8 +42,14 @@ pub(crate) enum Param {
     /// A time in milliseconds since the Unix epoch, bound to a `timestamptz` column.
     /// Made by [`Time`].
     Time(i64),
+    /// A time in exact microseconds since the Unix epoch, bound to a `timestamptz` column
+    /// (for sub-millisecond keyset cursors). Made by [`TimeMicros`].
+    TimeMicros(i64),
     /// A time that may be `NULL`, as [`Self::Time`]. Made by [`OptTime`].
     OptTime(Option<i64>),
+    /// A raw PostgreSQL `timestamptz` binary value (microseconds since 2000-01-01 UTC),
+    /// for exact keyset cursors. Made by [`ExactTime`].
+    ExactTime(i64),
     /// Identifiers bound to one `uuid[]`, for `= ANY(...)`. Made by [`Ids`].
     Ids(Vec<Uuid>),
     /// Integers bound to one `bigint[]`, beside an [`Self::Ids`] of the same length in
@@ -94,6 +100,23 @@ pub(crate) struct Time(pub(crate) i64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OptTime(pub(crate) Option<i64>);
 
+/// A full-precision `timestamptz` as PostgreSQL encodes it in binary (microseconds since
+/// 2000-01-01 UTC), read from [`super::Row::exact_time`] and bound back without loss for
+/// exact keyset pagination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExactTime(pub(crate) i64);
+
+impl From<ExactTime> for Param {
+    fn from(ExactTime(raw): ExactTime) -> Self {
+        Self::ExactTime(raw)
+    }
+}
+
+/// A time as a query parameter in exact microseconds since the Unix epoch, bound to a
+/// `timestamptz` column without sub-millisecond truncation (used for keyset cursors).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TimeMicros(pub(crate) i64);
+
 /// A parameter of a statement, and whether it carried text that is no identifier where
 /// one was needed, or a time that no database holds.
 #[derive(Debug, Clone)]
@@ -116,6 +139,24 @@ impl<T: Into<Param>> From<T> for Bound {
 impl From<Time> for Bound {
     fn from(Time(millis): Time) -> Self {
         Self::from(OptTime(Some(millis)))
+    }
+}
+
+impl From<TimeMicros> for Bound {
+    fn from(TimeMicros(micros): TimeMicros) -> Self {
+        if super::time::holds_micros(micros) {
+            Self {
+                param: Param::TimeMicros(micros),
+                invalid_id: None,
+                invalid_time: None,
+            }
+        } else {
+            Self {
+                param: Param::OptTime(None),
+                invalid_id: None,
+                invalid_time: Some(micros),
+            }
+        }
     }
 }
 
@@ -305,5 +346,17 @@ mod tests {
         let none = Bound::from(OptTime(None));
         assert_eq!(none.invalid_time, None, "no time is NULL");
         assert!(matches!(none.param, Param::OptTime(None)));
+
+        let bad_micros = Bound::from(super::TimeMicros(super::super::time::EARLIEST_MICROS - 1));
+        assert_eq!(
+            bad_micros.invalid_time,
+            Some(super::super::time::EARLIEST_MICROS - 1)
+        );
+        let ok_micros = Bound::from(super::TimeMicros(1_765_584_000_123_456));
+        assert_eq!(ok_micros.invalid_time, None);
+        assert!(matches!(
+            ok_micros.param,
+            Param::TimeMicros(1_765_584_000_123_456)
+        ));
     }
 }

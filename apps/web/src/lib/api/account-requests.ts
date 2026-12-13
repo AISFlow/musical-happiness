@@ -175,11 +175,11 @@ export class AccountRequests {
     };
   }
 
-  async loginOptions(orgId: string | undefined): Promise<LoginOptions> {
+  async loginOptions(orgId: string | undefined, signal?: AbortSignal): Promise<LoginOptions> {
     const options = await this.#http.request<Schemas['LoginOptions']>(
       '/api/v1/login-options',
       {},
-      { query: { org: orgId } },
+      signal ? { query: { org: orgId }, signal } : { query: { org: orgId } },
     );
     return {
       ...(options.organization ? { organization: options.organization } : {}),

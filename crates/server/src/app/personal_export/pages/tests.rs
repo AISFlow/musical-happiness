@@ -57,11 +57,13 @@ fn a_page_read_again_keeps_to_the_blocks_whose_typing_was_stored() {
         blocks: vec![block("a", "before")],
         more: false,
         cut: true,
+        ..BlockPage::default()
     };
     let again = BlockPage {
         blocks: vec![block("a", "stored"), block("b", "never stored")],
         more: false,
         cut: false,
+        ..BlockPage::default()
     };
     let page = within(&first, again);
     assert_eq!(page.blocks, vec![block("a", "stored")], "as stored now");
@@ -71,6 +73,7 @@ fn a_page_read_again_keeps_to_the_blocks_whose_typing_was_stored() {
         blocks: vec![block("a", "stored")],
         more: false,
         cut: false,
+        ..BlockPage::default()
     };
     assert!(!within(&first, again).more, "nothing past it");
 
@@ -78,6 +81,7 @@ fn a_page_read_again_keeps_to_the_blocks_whose_typing_was_stored() {
         blocks: vec![block("b", "never stored")],
         more: false,
         cut: false,
+        ..BlockPage::default()
     };
     let page = within(&first, again);
     assert!(

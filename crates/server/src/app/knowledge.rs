@@ -12,7 +12,9 @@ use fvoci_model::knowledge::{
     NoteQuery, NoteQueryRow, NoteRefusal, NotesFound, PAGE_FRONTMATTER_FIELD, PageFrontmatter,
     StubPage, StubPageMade, frontmatter_of, link_titled,
 };
-use fvoci_model::{Block, BlockPatch, BodyChange, ContainerKind, NewPage, PAGE_ICON_FIELD, Page};
+use fvoci_model::{
+    Block, BlockPatch, BodyChange, ContainerKind, NewPage, PAGE_ICON_FIELD, Page, Refusal, Refusals,
+};
 use fvoci_store::{ByAgent, StubOutcome};
 
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
@@ -31,9 +33,10 @@ pub const PUT_PROPERTIES_DENIED: &str = "access denied to change the properties 
 /// The most pages a link by title is made a reference in when its page is made.
 const STUB_SOURCES_LINKED_MAX: usize = 50;
 
-/// A refusal of front matter or of a question, as the request's error.
+/// A refusal of front matter, a canvas or a question, as the request's error: a 400
+/// whose entry of `errors` names the member and the reason.
 pub(crate) fn refused(refusal: NoteRefusal) -> AppError {
-    AppError::bad_request(format_args!("{refusal}")).with_pointer(refusal.pointer)
+    AppError::from(Refusals::from(Refusal::from(refusal)))
 }
 
 impl App {
@@ -58,8 +61,7 @@ impl App {
         if !on.holds(page) {
             return Err(AppError::not_found("page"));
         }
-        let frontmatter = written.normalized();
-        frontmatter.check().map_err(refused)?;
+        let frontmatter = written.normalize_checked().map_err(refused)?;
         if frontmatter == frontmatter_of(&page.fields) {
             return Ok(frontmatter);
         }

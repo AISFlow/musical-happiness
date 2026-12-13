@@ -421,7 +421,7 @@ fn kept_front_matter(
         }
         match check_alias(&alias) {
             Ok(()) => kept.aliases.push(alias),
-            Err(why) => warn(&alias, why),
+            Err(refusal) => warn(&alias, refusal.message),
         }
     }
     for tag in wanted.tags {
@@ -431,7 +431,7 @@ fn kept_front_matter(
         }
         match check_tag(&tag) {
             Ok(()) => kept.tags.push(tag),
-            Err(why) => warn(&tag, why),
+            Err(refusal) => warn(&tag, refusal.message),
         }
     }
     for property in wanted.properties {
@@ -441,7 +441,7 @@ fn kept_front_matter(
         }
         match check_property(&property) {
             Ok(()) => kept.properties.push(property),
-            Err((_, why)) => warn(&property.key, why),
+            Err(refusal) => warn(&property.key, refusal.message),
         }
     }
     if let Err(refusal) = kept.check() {

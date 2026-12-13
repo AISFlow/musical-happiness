@@ -225,9 +225,9 @@ fn validation_refuses_bad_dates_empty_study_days_and_missing_saved_schedule() {
     assert_eq!(
         refused
             .iter()
-            .map(|r| r.pointer.as_str())
+            .map(|r| (r.pointer.as_str(), r.reason))
             .collect::<Vec<_>>(),
-        ["/studyDays"]
+        [("/studyDays", RefusalReason::Invalid)]
     );
 
     let reverse: CourseScheduleUpdate = serde_json::from_value(json!({
@@ -237,8 +237,17 @@ fn validation_refuses_bad_dates_empty_study_days_and_missing_saved_schedule() {
     }))
     .expect("decodes");
     let refused = reverse.check_request().expect_err("refused");
-    let pointers: Vec<&str> = refused.iter().map(|r| r.pointer.as_str()).collect();
-    assert_eq!(pointers, ["/studyDays", "/targetDate"]);
+    let entries: Vec<(&str, RefusalReason)> = refused
+        .iter()
+        .map(|r| (r.pointer.as_str(), r.reason))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("/studyDays", RefusalReason::OutOfRange),
+            ("/targetDate", RefusalReason::Invalid),
+        ]
+    );
 
     let empty_req = RedistributeScheduleRequest::default();
     let missing = empty_req
@@ -314,8 +323,10 @@ fn distribute_units_edge_cases_and_span_limits() {
     .expect("decodes");
     let err = bad_req.check_request().expect_err("3661-day span refused");
     assert_eq!(
-        err.iter().map(|r| r.pointer.as_str()).collect::<Vec<_>>(),
-        ["/targetDate"]
+        err.iter()
+            .map(|r| (r.pointer.as_str(), r.reason))
+            .collect::<Vec<_>>(),
+        [("/targetDate", RefusalReason::TooLong)]
     );
 
     // Maximum scale: 2,000 units * 100,000 weight does not overflow and stays monotonic.

@@ -30,7 +30,9 @@ pub(crate) use checked::{CheckedSelect, checked_select, is_plain_select_text};
 pub(crate) use locks::{
     DeletedContainersHeld, InstanceHeld, LockRank, OrganizationHeld, RowLock, Unranked,
 };
-pub(crate) use params::{Bound, Id, Ids, OptId, OptTime, Param, Time, to_json_text};
+pub(crate) use params::{
+    Bound, ExactTime, Id, Ids, OptId, OptTime, Param, Time, TimeMicros, to_json_text,
+};
 pub(crate) use sql_text::IntoSql;
 pub(crate) use time::PgTime;
 

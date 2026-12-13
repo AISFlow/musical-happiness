@@ -1363,28 +1363,19 @@ fn names(blocks: &[Block]) -> Vec<&str> {
     blocks.iter().map(|block| block.title.as_str()).collect()
 }
 
-/// Asserts that the named blocks of a tree exist again as they were stored, parents
-/// included, except that `restorer_id` modified them at `restored_at`, and that none of
-/// them is in the trash any more.
-async fn assert_restored(
-    store: &Store,
-    tree: &[Block],
-    restored: &[&str],
-    restorer_id: &str,
-    restored_at: i64,
-) {
+/// Asserts that the named blocks of a tree exist again as they were stored, parents and
+/// `modified_by` included, with `updated_at` at `restored_at`, and none in the trash.
+async fn assert_restored(store: &Store, tree: &[Block], restored: &[&str], restored_at: i64) {
     for name in restored {
         let stored = block_named(tree, name);
         let expected = Block {
-            modified_by: restorer_id.to_owned(),
             updated_at: restored_at,
             ..stored.clone()
         };
         assert_eq!(
             existing_block(store, &stored.id).await,
             expected,
-            "{name} is back as it was, with the restoring user as modifier at the time of \
-             the restore"
+            "{name} is back as it was, keeping its last editor with updated_at at restore"
         );
         assert_not_in_trash(store, &stored.id).await;
     }

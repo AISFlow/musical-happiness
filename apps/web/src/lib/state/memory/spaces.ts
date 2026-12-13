@@ -117,7 +117,10 @@ export function confirmPassword(world: World, userId: string, password: string):
   if (kept === undefined) fail(409, 'the account has no password');
   if (kept !== password) {
     const refusal = { detail: 'the password is wrong', reason: 'invalid_credentials' };
-    throw new BackendError(400, { ...refusal, errors: [{ ...refusal, pointer: '/password' }] });
+    throw new BackendError(400, {
+      ...refusal,
+      errors: [{ pointer: '/password', reason: refusal.reason }],
+    });
   }
   world.passwordConfirmedAt.set(userId, world.now());
   ownSpaceOf(world, userId).passwordRequired = false;

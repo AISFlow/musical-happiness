@@ -12,6 +12,8 @@ import type {
   OperatorProductStats,
   OperatorSecretModules,
   OperatorSecretModulesRequest,
+  PlanQuote,
+  PlanQuoteRequest,
 } from './plan-types.ts';
 
 /** What the owning store does for this one. */
@@ -137,6 +139,19 @@ export class OperatorPlansStore {
     if (!shown) return undefined;
     return this.#set(this.#api.grantOrgEntitlements(shown.orgId, request), (set) => {
       this.plan = set;
+    });
+  }
+
+  /**
+   * Requests a server-normalized plan quote without mutating the organization's plan.
+   * Resolves to `undefined` when intercepted by step-up/auth hooks so the form can retry
+   * once `OperatorAdminStore.stepUpRevision` advances.
+   */
+  quotePlan(request: PlanQuoteRequest): Promise<PlanQuote | undefined> {
+    if (!this.#api.quotePlan) return Promise.resolve(undefined);
+    return this.#api.quotePlan(request).catch((error: unknown) => {
+      if (this.#hooks.intercept(error)) return undefined;
+      throw error;
     });
   }
 

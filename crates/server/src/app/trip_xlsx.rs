@@ -29,14 +29,14 @@ use std::sync::Arc;
 
 use fvoci_model::{
     Block, Container, ContainerKind, TripImportResult, TripSeedLanguage, TripSettings,
-    seed_trip_notes, shown_name,
+    seed_trip_notes,
 };
 use fvoci_store::{Standing, StoreError, TripImportBundle};
 
 use self::ooxml::{Workbook, read_workbook_sheets};
 use self::rows::{
     InferBounds, Warnings, cell_at, find_col, header_map, infer_dates, infer_update_dates,
-    matches_any, text_at,
+    matches_any, shown_sheet, text_at,
 };
 pub use self::writer::trip_template_xlsx;
 use self::writer::workbook_of;
@@ -384,13 +384,9 @@ fn parse_workbook(
             )));
         }
         for kind in [SheetKind::Notes, SheetKind::Money] {
-            let names: Vec<String> = sheets_of(kind)
-                .map(|sheet| shown_name(&sheet.name))
-                .collect();
-            if names.len() > 1 {
+            if sheets_of(kind).count() > 1 {
                 return Err(AppError::unprocessable_entity(format_args!(
-                    "the workbook has more than one sheet of {kind:?}: {}",
-                    names.join(", ")
+                    "the workbook has more than one sheet of {kind:?}"
                 )));
             }
         }
@@ -450,7 +446,7 @@ fn parse_workbook(
 fn warn_skipped(book: &Workbook, w: &mut Warnings) {
     for name in &book.skipped {
         if !matches_any(&name.to_lowercase(), &["안내", "guide", "help"]) {
-            w.push(format!("skipped unrecognized sheet: {}", shown_name(name)));
+            w.push(format!("skipped unrecognized sheet: {}", shown_sheet(name)));
         }
     }
 }

@@ -10,7 +10,7 @@ use fvoci_model::{AuditAction, MailKind, MailOutcome, OrgRole};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{Id, LockRank, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Sql, Time};
 use crate::entitlements::{
     can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
     upgrade_free_to_edu,
@@ -87,6 +87,42 @@ pub enum EduConfirmOutcome {
     CapReached,
 }
 
+/// SQL predicate ensuring alias `r` (`edu_verification_requests`) still belongs to a live,
+/// email-verified user who administers the live shared organization `r.org_id`.
+const PENDING_REQUESTER_ELIGIBLE: &str = "\
+    EXISTS (SELECT 1 FROM users AS u \
+     WHERE u.id = r.user_id AND u.deleted_at IS NULL AND u.email_verified_at IS NOT NULL) \
+    AND EXISTS (SELECT 1 FROM organizations AS org \
+     JOIN organization_members AS m ON m.org_id = org.id \
+     WHERE org.id = r.org_id AND org.deleted_at IS NULL \
+     AND org.kind = 'shared' AND NOT org.is_system \
+     AND m.user_id = r.user_id AND m.role = 'admin')";
+
+const EDU_MAIL_MATCH: &str = "SELECT 1 FROM mail_outbox AS mo \
+    WHERE mo.id = r.token_mail_id AND mo.org_id = r.org_id AND mo.kind = ";
+
+/// Appends the `AND ...` conditions for an `edu_verification_requests AS r` row to be
+/// actively pending at `now`: unexpired request, still-eligible admin requester, and either
+/// a live token whose linked mail did not fail or an open queued mail delivery.
+pub(crate) fn push_pending_edu_conditions(sql: &mut Sql, now: i64) {
+    let kind = MailKind::EduVerification.as_str();
+    let sent = MailOutcome::Sent.as_str();
+    sql.push_bind(" AND r.expires_at > ", Time(now))
+        .push_bind(
+            " AND ((r.token_hash IS NOT NULL AND r.token_expires_at > ",
+            Time(now),
+        )
+        .push(" AND (r.token_mail_id IS NULL OR NOT EXISTS (")
+        .push(EDU_MAIL_MATCH)
+        .bind(kind)
+        .push_bind(" AND mo.outcome IS NOT NULL AND mo.outcome <> ", sent)
+        .push("))) OR (r.token_mail_id IS NOT NULL AND EXISTS (")
+        .push(EDU_MAIL_MATCH)
+        .bind(kind)
+        .push(" AND mo.outcome IS NULL))) AND ")
+        .push(PENDING_REQUESTER_ELIGIBLE);
+}
+
 impl Store {
     /// When the handle's organization completed EDU self-service verification, if ever.
     ///
@@ -101,6 +137,23 @@ impl Store {
                 return Ok(None);
             };
             Ok(Some(row.time(0)?))
+        })
+        .await
+    }
+
+    /// Whether the handle's organization has an actionable EDU verification request waiting
+    /// for confirmation or mail delivery at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
+    pub async fn has_pending_edu_request(&self, now: i64) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql =
+                scope.sql("SELECT 1 FROM edu_verification_requests AS r WHERE r.org_id = ");
+            sql.bind(scope.org()?);
+            push_pending_edu_conditions(&mut sql, now);
+            scope.exists(sql).await
         })
         .await
     }
@@ -175,26 +228,18 @@ impl Store {
         };
         self.system()
             .transaction(async |scope| {
-                let mut sql = scope.sql("UPDATE edu_verification_requests SET token_hash = ");
+                let mut sql = scope.sql("UPDATE edu_verification_requests AS r SET token_hash = ");
                 sql.bind(digest).push_bind(
                     ", token_expires_at = ",
                     Time(now.saturating_add(EDU_LINK_LIFETIME_MILLIS)),
                 );
                 mail_outbox::push_link_maker(&mut sql, mail);
-                sql.push_bind(" WHERE org_id = ", Id(org_id))
-                    .push_bind(" AND user_id = ", Id(user_id))
-                    .push_bind(" AND token_mail_id = ", Id(&mail.id))
-                    .push_bind(" AND expires_at > ", Time(now))
-                    .push(
-                        " AND EXISTS (SELECT 1 FROM users AS u \
-                         WHERE u.id = edu_verification_requests.user_id \
-                         AND u.deleted_at IS NULL AND u.email_verified_at IS NOT NULL) \
-                         AND EXISTS (SELECT 1 FROM organizations AS o \
-                         JOIN organization_members AS m ON m.org_id = o.id \
-                         WHERE o.id = edu_verification_requests.org_id \
-                         AND o.deleted_at IS NULL AND o.kind = 'shared' AND NOT o.is_system \
-                         AND m.user_id = edu_verification_requests.user_id AND m.role = 'admin')",
-                    );
+                sql.push_bind(" WHERE r.org_id = ", Id(org_id))
+                    .push_bind(" AND r.user_id = ", Id(user_id))
+                    .push_bind(" AND r.token_mail_id = ", Id(&mail.id))
+                    .push_bind(" AND r.expires_at > ", Time(now))
+                    .push(" AND ")
+                    .push(PENDING_REQUESTER_ELIGIBLE);
                 mail_outbox::push_no_newer_maker(&mut sql, mail);
                 mail_outbox::push_still_claimed(&mut sql, fence, mail);
                 if scope.execute(sql).await? == 1 {

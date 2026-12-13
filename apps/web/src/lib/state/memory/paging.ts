@@ -18,7 +18,7 @@ function checked(parameter: string, count: number, least: number, most: number):
   const detail = `invalid \`${parameter}\` parameter: ${count < least ? `below ${String(least)}` : `above ${String(most)}`}`;
   throw new BackendError(400, {
     ...problemOf(400, detail),
-    errors: [{ parameter, detail, reason: 'invalid' }],
+    errors: [{ parameter, reason: 'invalid' }],
   });
 }
 

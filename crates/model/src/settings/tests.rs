@@ -200,8 +200,16 @@ fn a_name_that_is_no_setting_is_refused() {
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(refused[0].pointer, format!("/{name}"));
         assert_eq!(refused[0].reason, RefusalReason::Unknown);
-        assert_eq!(refused[0].detail, wanted.to_string());
+        assert_eq!(refused[0].detail, "unknown setting");
     }
+    let long = "x".repeat(300);
+    let refused = UserSettingsPatch::from_members(&members(json!({&long: 1})))
+        .expect_err("long unknown setting");
+    assert_eq!(refused.to_string(), "unknown setting");
+    assert!(
+        !refused.to_string().contains("xxx"),
+        "never echoes request text"
+    );
 }
 
 #[test]

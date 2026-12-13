@@ -395,7 +395,8 @@ async fn a_user_row_stays_while_a_board_or_a_block_names_the_user() {
 
 /// What is in the trash names its users without holding them: the row of a user goes
 /// while a board or a block they made is there. What then comes back from the trash is
-/// made by nobody, and the membership of the user who is gone does not come back.
+/// made and last changed by nobody (preserving `modified_by` across restore while
+/// forgetting erased users), and the membership of the user who is gone does not come back.
 #[tokio::test]
 async fn what_comes_back_from_the_trash_forgets_a_creator_whose_row_is_gone() {
     let test = common::setup().await;
@@ -455,8 +456,8 @@ async fn what_comes_back_from_the_trash_forgets_a_creator_whose_row_is_gone() {
         .expect("the board comes back although its creator is gone");
     assert_eq!(
         (board.created_by.as_str(), board.modified_by.as_str()),
-        ("", stays.as_str()),
-        "the board is made by nobody and restored by the user who stays"
+        ("", ""),
+        "the board is made and last changed by nobody"
     );
     let stored = store
         .get_container(&board.id)
@@ -477,8 +478,8 @@ async fn what_comes_back_from_the_trash_forgets_a_creator_whose_row_is_gone() {
             came_with_it.created_by.as_str(),
             came_with_it.modified_by.as_str()
         ),
-        ("", stays.as_str()),
-        "the block of the board is made by nobody"
+        ("", ""),
+        "the block of the board is made and last changed by nobody"
     );
 
     let block = store
@@ -487,8 +488,8 @@ async fn what_comes_back_from_the_trash_forgets_a_creator_whose_row_is_gone() {
         .expect("the block comes back although its creator is gone");
     assert_eq!(
         (block.created_by.as_str(), block.modified_by.as_str()),
-        ("", stays.as_str()),
-        "the block is made by nobody and restored by the user who stays"
+        ("", ""),
+        "the block is made and last changed by nobody"
     );
     let stored = store
         .get_block(&block.id)

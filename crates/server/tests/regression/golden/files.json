@@ -70,7 +70,6 @@
       "detail": "the request has no part named `file` with a file name",
       "errors": [
         {
-          "detail": "the request has no part named `file` with a file name",
           "parameter": "file",
           "reason": "invalid"
         }
@@ -235,7 +234,6 @@
       "detail": "the range is not in the file",
       "errors": [
         {
-          "detail": "the range is not in the file",
           "header": "Range",
           "reason": "invalid"
         }

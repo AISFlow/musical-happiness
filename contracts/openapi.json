@@ -8498,6 +8498,16 @@
         ],
         "type": "string"
       },
+      "EduStatus": {
+        "description": "Where an organization stands in EDU self-service verification.",
+        "enum": [
+          "none",
+          "requestable",
+          "pending",
+          "verified"
+        ],
+        "type": "string"
+      },
       "EmailVerified": {
         "description": "Where a confirmed registration's account was let in.",
         "properties": {
@@ -9847,16 +9857,20 @@
         "type": "object"
       },
       "FormulaError": {
-        "description": "Why a formula is refused: what, where (the character it starts at, counted from 0),\nand in English words.",
+        "description": "Why a formula is refused: what and where (the character it starts at, counted from\n0), and for a type mismatch the types met. A client words it by `kind`; nothing of it\nis prose.",
         "properties": {
           "at": {
             "description": "The character it is at, counted from 0.",
             "minimum": 0,
             "type": "integer"
           },
-          "detail": {
-            "description": "What is wrong, in English.",
-            "type": "string"
+          "expected": {
+            "$ref": "#/components/schemas/FormulaType",
+            "description": "For `typeMismatch`: the type the place takes, where it takes one type."
+          },
+          "found": {
+            "$ref": "#/components/schemas/FormulaType",
+            "description": "For `typeMismatch`: the type the operand there comes to."
           },
           "kind": {
             "$ref": "#/components/schemas/FormulaErrorKind",
@@ -9865,7 +9879,6 @@
         },
         "required": [
           "at",
-          "detail",
           "kind"
         ],
         "type": "object"
@@ -11332,8 +11345,12 @@
             "type": "string"
           },
           "reason": {
-            "description": "Short explanation of what happened.",
+            "description": "Short explanation of what happened; empty when `Self::spreadsheet_warning` carries\nthe structured notice.",
             "type": "string"
+          },
+          "spreadsheetWarning": {
+            "$ref": "#/components/schemas/SpreadsheetWarning",
+            "description": "Structured spreadsheet warning for `ImportWarningCode::CsvRowWarning`, worded by\nthe client in the reader's language."
           }
         },
         "required": [
@@ -11748,10 +11765,6 @@
       "InvalidInput": {
         "description": "One thing of a request that was refused, and where in the request it is: exactly\none of `pointer`, `parameter` and `header` says.",
         "properties": {
-          "detail": {
-            "description": "What is wrong with it, in English. Not for showing to users.",
-            "type": "string"
-          },
           "header": {
             "description": "The name of the request header.",
             "type": "string"
@@ -11765,12 +11778,11 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it was refused, stable: the `reason` of the problem where it has one, else\nwhat the check found: `required` (missing or blank), `too_short`, `too_long`,\n`invalid_format` (not the form the member has), `invalid_characters`, `unknown`\n(the request has no such member), `unknown_option` (a choice the question no\nlonger offers: taken away or replaced since it was read), or `invalid` where no\nfiner cause is told.",
+            "description": "Why it was refused, stable: the `reason` of the problem where it has one, else\nwhat the check found: `required` (missing or blank), `too_short`, `too_long`,\n`invalid_format` (not the form the member has), `invalid_characters`, `unknown`\n(the request has no such member), `unknown_option` (a choice the question no\nlonger offers: taken away or replaced since it was read), `duplicate` (a name or\nidentifier given twice where each is one of its own), `reserved` (a name the\nserver keeps for itself), `out_of_range` (a number or bitmask outside its\nbounds), or `invalid` where no finer cause is told.",
             "type": "string"
           }
         },
         "required": [
-          "detail",
           "reason"
         ],
         "type": "object"
@@ -13827,6 +13839,20 @@
             "description": "The name its owner gave it.",
             "type": "string"
           },
+          "ownerDisplayName": {
+            "description": "The owner's display name (empty string if unset); `null` if their account has been erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerUsername": {
+            "description": "The owner's username; `null` if their account has been erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scope": {
             "$ref": "#/components/schemas/ApiTokenScope",
             "description": "What it may do."
@@ -13852,6 +13878,8 @@
           "expiresAt",
           "id",
           "name",
+          "ownerDisplayName",
+          "ownerUsername",
           "scope",
           "tokenPrefix",
           "userId",
@@ -13878,6 +13906,16 @@
           "userId"
         ],
         "type": "object"
+      },
+      "MeterState": {
+        "description": "Threshold standing of one metered capability.",
+        "enum": [
+          "ok",
+          "near",
+          "over",
+          "blocked"
+        ],
+        "type": "string"
       },
       "MigrationFormat": {
         "description": "Registered migration formats supported by the soft-landing migration hub.",
@@ -17407,6 +17445,30 @@
         ],
         "description": "A member of an organization, as its administrators list them."
       },
+      "OrgMembersPage": {
+        "description": "One page of an organization's members, ordered oldest first (`created_at`, then `user_id`).",
+        "properties": {
+          "members": {
+            "description": "The members of this page, the oldest member first.",
+            "items": {
+              "$ref": "#/components/schemas/OrgMember"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Opaque keyset cursor to pass as `cursor` for the next page; `null` after the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "members",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "OrgPasskeyPolicy": {
         "description": "Whether an organization's administrators show a passkey for what changes its\nsecurity: its deletion, the keys of its single sign-on, AI and maps, and this.",
         "properties": {
@@ -17473,6 +17535,10 @@
             "description": "Whether this organization is eligible to start EDU self-service verification.",
             "type": "boolean"
           },
+          "eduStatus": {
+            "$ref": "#/components/schemas/EduStatus",
+            "description": "Server-computed EDU self-service verification standing (`none`, `requestable`,\n`pending`, or `verified`)."
+          },
           "eduVerifiedAt": {
             "description": "When this organization completed EDU verification, in milliseconds since the Unix\nepoch; `null` if it has not.",
             "format": "int64",
@@ -17497,6 +17563,13 @@
               "integer",
               "null"
             ]
+          },
+          "meters": {
+            "description": "Server-computed threshold meters for metered capabilities (accounting for\n`form_grace` on `form_submissions_per_month`).",
+            "items": {
+              "$ref": "#/components/schemas/UsageMeter"
+            },
+            "type": "array"
           },
           "period": {
             "description": "The month (UTC) the monthly meters count, `YYYY-MM`.",
@@ -17526,9 +17599,11 @@
         "required": [
           "billingMode",
           "canRequestEdu",
+          "eduStatus",
           "enforced",
           "entitlements",
           "licensedSeats",
+          "meters",
           "period",
           "resetsAt",
           "tier",
@@ -19681,6 +19756,67 @@
         },
         "type": "object"
       },
+      "PendingOrgDeletion": {
+        "description": "A shared organization waiting out its scheduled deletion grace window, as listed for\nthe server's operator (`GET /api/v1/operator/organizations/pending-deletions`).",
+        "properties": {
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "The organization's identifier.",
+            "type": "string"
+          },
+          "purgeDueAt": {
+            "description": "When its grace period ends and housekeeping may remove it for good, in\nmilliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requestedAt": {
+            "description": "When its administrator asked to delete it, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requestedBy": {
+            "description": "Who asked; absent if their account has since been erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "orgId",
+          "purgeDueAt",
+          "requestedAt"
+        ],
+        "type": "object"
+      },
+      "PendingOrgDeletionPage": {
+        "description": "One page of shared organizations waiting to be deleted, ordered soonest to be purged\nfirst (`purgeDueAt` ascending, then `orgId` ascending).",
+        "properties": {
+          "entries": {
+            "description": "Pending organization deletions in ascending `(purgeDueAt, orgId)` order.",
+            "items": {
+              "$ref": "#/components/schemas/PendingOrgDeletion"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Cursor to pass as `cursor` for the next page; `null` after the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
       "PersonName": {
         "description": "A person's name, every part of which may be empty.",
         "properties": {
@@ -20139,6 +20275,78 @@
           "passage"
         ],
         "type": "string"
+      },
+      "PlanQuote": {
+        "additionalProperties": false,
+        "description": "Server-computed billing normalization and resolved entitlements for a requested plan.",
+        "properties": {
+          "billingMode": {
+            "$ref": "#/components/schemas/BillingMode",
+            "description": "Effective billing mode after applying the Auto-Snap Pricing Invariant (`flat` or\n`per_seat`)."
+          },
+          "breakEvenSeats": {
+            "description": "Break-even seat count of the quoted tier, if it supports `per_seat` billing.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "entitlements": {
+            "$ref": "#/components/schemas/EntitlementsView",
+            "description": "Resolved capabilities for the quoted tier and billing mode within server ceilings."
+          },
+          "licensedSeats": {
+            "description": "Effective licensed seat count (`null` when `billingMode` is `flat`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "snappedToFlat": {
+            "description": "True when a `per_seat` request at or above the tier's break-even threshold snapped\nautomatically to `flat`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "billingMode",
+          "breakEvenSeats",
+          "entitlements",
+          "licensedSeats",
+          "snappedToFlat"
+        ],
+        "type": "object"
+      },
+      "PlanQuoteRequest": {
+        "additionalProperties": false,
+        "description": "Request body for quoting a plan's normalized billing mode and resolved pools\n(`POST /api/v1/org/{orgId}/plan-quote` and `POST /api/v1/operator/plan-quote`).",
+        "properties": {
+          "billingMode": {
+            "$ref": "#/components/schemas/BillingMode",
+            "description": "Requested orthogonal billing mode (`flat` or `per_seat`)."
+          },
+          "seats": {
+            "description": "Requested licensed seat count when `billingMode` is `per_seat`; omitted or `null`\nwhen `billingMode` is `flat`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tier": {
+            "$ref": "#/components/schemas/Tier",
+            "description": "Capability tier to quote."
+          }
+        },
+        "required": [
+          "tier",
+          "billingMode"
+        ],
+        "type": "object"
       },
       "PostedGoalCheckin": {
         "description": "What posting a check-in made: the check-in and the goal after it.",
@@ -24569,7 +24777,7 @@
         "type": "object"
       },
       "SpreadsheetWarning": {
-        "description": "Something an import says of the rows it read.",
+        "description": "Something an import says of the rows it read: what, and the values a client words it\nwith. Which members a warning has is said by its code.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/SpreadsheetWarningCode",
@@ -24581,9 +24789,25 @@
             "minimum": 0,
             "type": "integer"
           },
-          "message": {
-            "description": "What happened, in English.",
+          "count": {
+            "description": "How many there were: characters, choices, cells or warnings.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "description": "The bound it met: the characters or the choices kept.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name it is about, as the sheet or the board has it: a header, a property or\na sheet.",
             "type": "string"
+          },
+          "propertyType": {
+            "$ref": "#/components/schemas/PropertyType",
+            "description": "The type of the property whose value it is about."
           },
           "row": {
             "description": "The row of the sheet it is about, counted from 1 with the header as row 1.",
@@ -24593,24 +24817,28 @@
           }
         },
         "required": [
-          "code",
-          "message"
+          "code"
         ],
         "type": "object"
       },
       "SpreadsheetWarningCode": {
-        "description": "Why an import says something of the rows it read besides what it made.",
+        "description": "Why an import says something of the rows it read besides what it made. Each names\nthe members of the `SpreadsheetWarning` it is told with; a client words it by them.",
         "enum": [
           "controlCharacters",
-          "headerRenamed",
+          "headerMissing",
+          "headerRepeated",
           "titleCut",
           "valueCut",
           "valueDropped",
+          "valueMismatch",
           "optionLimit",
+          "choicesDropped",
+          "choiceCut",
           "formulaValue",
+          "sheetPassedOver",
+          "bodyFilesDropped",
           "bodyDropped",
-          "more",
-          "other"
+          "more"
         ],
         "type": "string"
       },
@@ -25507,6 +25735,10 @@
         "additionalProperties": false,
         "description": "One tier row from `entitlement_tiers`, within the server's ceilings, including\ndata-driven per-seat scaling thresholds.",
         "properties": {
+          "allowsAlphaEarlyAdopter": {
+            "description": "Whether an operator may mark an organization on this tier as an alpha early adopter.",
+            "type": "boolean"
+          },
           "entitlements": {
             "$ref": "#/components/schemas/EntitlementsView",
             "description": "What this tier grants in flat mode, within the server's ceilings."
@@ -25547,17 +25779,23 @@
               "null"
             ]
           },
+          "supportsPerSeat": {
+            "description": "Whether this tier supports orthogonal `per_seat` billing.",
+            "type": "boolean"
+          },
           "tier": {
             "$ref": "#/components/schemas/Tier",
             "description": "The tier."
           }
         },
         "required": [
+          "allowsAlphaEarlyAdopter",
           "entitlements",
           "perSeatBreakEvenSeats",
           "perSeatFormsPerMonth",
           "perSeatMailPerMonth",
           "perSeatStorageBytes",
+          "supportsPerSeat",
           "tier"
         ],
         "type": "object"
@@ -26957,7 +27195,7 @@
             "type": "integer"
           },
           "title": {
-            "description": "The note's title (`Day 1`, `개요 · 예약 · 준비`, …).",
+            "description": "The note's title: empty for an untitled day, which the reader's language names.",
             "type": "string"
           },
           "tripId": {
@@ -28552,6 +28790,52 @@
         "required": [
           "fileId",
           "name"
+        ],
+        "type": "object"
+      },
+      "UsageMeter": {
+        "additionalProperties": false,
+        "description": "One metered capability of an organization, with server-computed percentage and state\n(accounting for `form_grace` on `Capability::FormSubmissionsPerMonth`).",
+        "properties": {
+          "capability": {
+            "$ref": "#/components/schemas/Capability",
+            "description": "Metered capability (`max_members`, `max_storage_bytes`,\n`form_submissions_per_month`, or `workspace_mail_per_month`)."
+          },
+          "limit": {
+            "description": "Nominal cap within server ceilings; `null` when unlimited.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "percent": {
+            "description": "Percentage of `limit` used (`0..=100`); `null` when `limit` is `null`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/MeterState",
+            "description": "Server-computed threshold state (`ok`, `near`, `over`, or `blocked`)."
+          },
+          "used": {
+            "description": "Current usage count (bytes for `max_storage_bytes`).",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capability",
+          "limit",
+          "percent",
+          "state",
+          "used"
         ],
         "type": "object"
       },
@@ -32739,6 +33023,60 @@
         ]
       }
     },
+    "/api/v1/operator/organizations/pending-deletions": {
+      "get": {
+        "description": "Returns one cursor-paged slice of shared organizations whose administrators scheduled\ndeletion, ordered soonest to be purged first (`purgeDueAt` ascending, then `orgId`).\nPersonal spaces and the server's system organization are never listed. Behind the\noperator's step-up (`403` otherwise).",
+        "operationId": "operatorListPendingOrgDeletions",
+        "parameters": [
+          {
+            "description": "Maximum pending organization deletions per page (1-200, default 50).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque keyset cursor from `nextCursor` of the previous page (ordered by `purgeDueAt` ascending, then `orgId`). Anything else is 400.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingOrgDeletionPage"
+                }
+              }
+            },
+            "description": "One page of organizations scheduled for deletion."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List organizations waiting to be deleted",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/organizations/{orgId}/purge": {
       "post": {
         "description": "Removes for good, now, an organization whose administrators asked to delete it,\nas the server does when its 30 days end: everything in it and its files, with a\nrecord in `privacy_destruction_log` that names it by a digest alone, and in\n`operator_audit_log`. 404 for one that does not wait to be deleted. Asked as the\nother operations of the operator are: by an administrator of the server whose\nsession stepped up, with a reason (a blank one is 400, and recorded refused).",
@@ -33191,6 +33529,48 @@
           }
         },
         "summary": "Operator compliance overview",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/plan-quote": {
+      "post": {
+        "description": "Resolves a requested tier, billing mode (`flat` or `per_seat`), and optional seat\ncount on the server using the Auto-Snap Pricing Invariant and this server's file and\nstorage ceilings. Behind the operator's step-up.",
+        "operationId": "operatorQuotePlan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanQuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanQuote"
+                }
+              }
+            },
+            "description": "The normalized billing mode and resolved plan capabilities."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Quote a plan for the operator console",
         "tags": [
           "operator"
         ]
@@ -34852,7 +35232,7 @@
     },
     "/api/v1/org/{orgId}/members": {
       "get": {
-        "description": "One page of them with their roles, the oldest member first.",
+        "description": "One cursor-paged slice of them with their roles, the oldest member first (`createdAt`,\nthen `userId`), optionally narrowed by case-insensitive substring search `q` against\nusername, display name, or structured person name (email addresses are never matched).",
         "operationId": "getOrgMembers",
         "parameters": [
           {
@@ -34865,14 +35245,22 @@
             }
           },
           {
-            "description": "The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400.",
+            "description": "Opaque keyset cursor from `nextCursor` of the previous page (ordered by membership `createdAt` ascending, then `userId`). Anything else is 400.",
             "in": "query",
-            "name": "page",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "format": "int32",
-              "minimum": 0,
-              "type": "integer"
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive substring search against member username, display name, or structured person name (at most 200 characters). Email addresses are never matched.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
             }
           },
           {
@@ -34893,14 +35281,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/OrgMember"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/OrgMembersPage"
                 }
               }
             },
-            "description": "The members of the page."
+            "description": "One page of organization members and an optional nextCursor."
           },
           "default": {
             "content": {
@@ -35612,6 +35997,59 @@
           }
         },
         "summary": "Change the organization's passkey policy",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/plan-quote": {
+      "post": {
+        "description": "Resolves a requested tier, billing mode (`flat` or `per_seat`), and optional seat\ncount on the server using the Auto-Snap Pricing Invariant and this server's file and\nstorage ceilings. For the organization's administrators.",
+        "operationId": "quoteOrgPlan",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanQuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanQuote"
+                }
+              }
+            },
+            "description": "The normalized billing mode and resolved plan capabilities."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Quote a plan for an organization",
         "tags": [
           "organization"
         ]
@@ -41921,7 +42359,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
       "post": {
-        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyDropped`): an import brings no files.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
+        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyFilesDropped`): an import brings no files; a body whose Markdown cannot be read\nis left out with `bodyDropped`.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
         "operationId": "importSpreadsheetBoard",
         "parameters": [
           {

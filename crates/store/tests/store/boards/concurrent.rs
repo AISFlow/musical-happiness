@@ -494,7 +494,7 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
         .await
         .expect("the board is restored");
 
-    // Restoring changes who modified the board and its blocks last, and when; nothing else.
+    // Restoring updates `updated_at` while keeping the last content/metadata editor.
     let restored = test
         .get_container(&board.id)
         .await
@@ -503,15 +503,14 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
     assert_eq!(
         restored,
         Container {
-            modified_by: restorer_id.clone(),
             updated_at: restored.updated_at,
             ..board.clone()
         },
         "the board as it was"
     );
-    assert_ne!(
+    assert_eq!(
         restored.modified_by, board.modified_by,
-        "restored by another user than the one who wrote the board"
+        "restoring preserves who last edited the board"
     );
     assert_eq!(
         members_of(&test, &board.id).await,
@@ -521,7 +520,6 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
     let expected: Vec<Block> = blocks
         .iter()
         .map(|block| Block {
-            modified_by: restorer_id.clone(),
             updated_at: restored.updated_at,
             ..block.clone()
         })

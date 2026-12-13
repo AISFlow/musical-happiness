@@ -255,7 +255,6 @@
         "detail": "invalid `page` parameter: not a whole number",
         "errors": [
           {
-            "detail": "invalid `page` parameter: not a whole number",
             "parameter": "page",
             "reason": "invalid"
           }

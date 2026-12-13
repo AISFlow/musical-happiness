@@ -10,6 +10,8 @@ mod frontmatter;
 mod linking;
 mod note_query;
 
+use crate::refusal::{Refusal, RefusalReason};
+
 pub use canvas::{
     CANVAS_CARD_SIZE, CANVAS_EDGES_MAX, CANVAS_GRID_COLUMNS, CANVAS_IMPORT_MAX_BYTES,
     CANVAS_NODES_MAX, CANVAS_PLACE_MAX, CanvasEdge, CanvasImported, CanvasNode, JsonCanvas,
@@ -31,12 +33,47 @@ pub use note_query::{
     UnlinkedMention, UnlinkedMentionLink,
 };
 
-/// Why front matter or a question of the notes is refused, and where in it.
+/// Why front matter, a canvas or a question of the notes is refused, and where in it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{pointer}: {message}")]
 pub struct NoteRefusal {
     /// The JSON pointer of what is refused, from the front matter or the question.
     pub pointer: String,
-    /// What it should have been.
+    /// Why, as a client words it: the `reason` of the entry of `errors`.
+    pub reason: RefusalReason,
+    /// What it should have been, in English, for logs and tests.
     pub message: &'static str,
+}
+
+impl NoteRefusal {
+    /// What is at `pointer` refused for `reason`.
+    pub fn new(pointer: impl Into<String>, reason: RefusalReason, message: &'static str) -> Self {
+        Self {
+            pointer: pointer.into(),
+            reason,
+            message,
+        }
+    }
+
+    /// The refusal of a part of what is at `pointer`: under it, where this one's own
+    /// pointer (a member of it, or none) says.
+    #[must_use]
+    pub fn under(self, pointer: &str) -> Self {
+        let pointer = if self.pointer.is_empty() {
+            pointer.to_owned()
+        } else {
+            format!("{pointer}/{}", self.pointer)
+        };
+        Self { pointer, ..self }
+    }
+}
+
+impl From<NoteRefusal> for Refusal {
+    fn from(refusal: NoteRefusal) -> Self {
+        Self {
+            pointer: refusal.pointer,
+            reason: refusal.reason,
+            detail: refusal.message.to_owned(),
+        }
+    }
 }

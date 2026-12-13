@@ -154,6 +154,12 @@ pub struct MemberApiToken {
     pub id: String,
     /// Whose it is.
     pub user_id: String,
+    /// The owner's username; `null` if their account has been erased.
+    #[serde(default)]
+    pub owner_username: Option<String>,
+    /// The owner's display name (empty string if unset); `null` if their account has been erased.
+    #[serde(default)]
+    pub owner_display_name: Option<String>,
     /// The name its owner gave it.
     pub name: String,
     /// The first characters of the token (`fvoci_pat_` and six more).
@@ -172,12 +178,20 @@ pub struct MemberApiToken {
     pub expires_at: i64,
 }
 
-impl From<ApiToken> for MemberApiToken {
-    /// Leaves out what is its owner's alone.
-    fn from(token: ApiToken) -> Self {
+impl MemberApiToken {
+    /// Builds an organization-scoped token view from `token` and its non-erased owner's
+    /// handle and display name (`None` when the owner's account has been erased).
+    #[must_use]
+    pub fn from_with_owner(
+        token: ApiToken,
+        owner_username: Option<String>,
+        owner_display_name: Option<String>,
+    ) -> Self {
         Self {
             id: token.id,
             user_id: token.user_id,
+            owner_username,
+            owner_display_name,
             name: token.name,
             token_prefix: token.token_prefix,
             scope: token.scope,
@@ -186,6 +200,13 @@ impl From<ApiToken> for MemberApiToken {
             created_at: token.created_at,
             expires_at: token.expires_at,
         }
+    }
+}
+
+impl From<ApiToken> for MemberApiToken {
+    /// Leaves out what is its owner's alone.
+    fn from(token: ApiToken) -> Self {
+        Self::from_with_owner(token, None, None)
     }
 }
 

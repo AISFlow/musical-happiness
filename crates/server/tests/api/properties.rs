@@ -113,6 +113,23 @@ fn card_block(board_id: &str, properties: Value) -> Value {
     block
 }
 
+/// Checks that a card property value was refused with a structured L5 pointer and reason.
+#[track_caller]
+fn check_refused_property(response: &ApiResponse, pointer: &str, what: &str) {
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{what}: {}",
+        response.text()
+    );
+    assert_eq!(
+        response.value()["errors"],
+        json!([{"pointer": pointer, "reason": "invalid"}]),
+        "{what}: {}",
+        response.text()
+    );
+}
+
 /// Checks that a request was refused as a bad request that says what is wrong.
 #[track_caller]
 fn check_refused(response: &ApiResponse, what: &str) {
@@ -539,51 +556,66 @@ async fn date_properties_hold_date_values() {
 }
 
 async fn assert_refused_date_cases(client: &Client, cards_path: &str, card_id: &str) {
-    for (what, properties) in [
-        ("a date as text", json!({"due": "{\"from\":1772679600000}"})),
-        ("no calendar day", json!({"due": {"from": "2026-02-30"}})),
+    for (what, property, properties) in [
+        (
+            "a date as text",
+            "due",
+            json!({"due": "{\"from\":1772679600000}"}),
+        ),
+        (
+            "no calendar day",
+            "due",
+            json!({"due": {"from": "2026-02-30"}}),
+        ),
         (
             "a time zone",
+            "due",
             json!({"due": {"from": 1, "timeZone": "UTC"}}),
         ),
         (
             "to before from",
+            "due",
             json!({"due": {"from": "2026-03-05", "to": "2026-03-01"}}),
         ),
         (
             "a date in a text property",
+            "note",
             json!({"note": {"from": "2026-03-05"}}),
         ),
         (
             "a date in no property",
+            "other",
             json!({"other": {"from": "2026-03-05"}}),
         ),
     ] {
-        check_refused(
+        check_refused_property(
             &client
                 .post(
                     cards_path,
                     &json!({"title": "Card", "properties": properties}),
                 )
                 .await,
+            &format!("/properties/{property}"),
             what,
         );
-        check_refused(
+        check_refused_property(
             &client
                 .patch(
                     &format!("{TEST_WS}/cards/{card_id}"),
                     &json!({"updatedProperties": properties}),
                 )
                 .await,
+            &format!("/updatedProperties/{property}"),
             what,
         );
-        check_refused(
+        check_refused_property(
             &client
                 .post(
                     &format!("{cards_path}/batch-patch"),
                     &json!({"cardIds": [card_id], "updatedProperties": properties}),
                 )
                 .await,
+            &format!("/updatedProperties/{property}"),
             what,
         );
     }
@@ -628,10 +660,11 @@ async fn values_left_behind_by_a_change_of_definitions_stay_until_written() {
         .await
         .ok_json();
     assert_eq!(renamed.properties, card.properties, "the values stay");
-    check_refused(
+    check_refused_property(
         &th.client
             .patch(&path, &json!({"updatedProperties": {"note": "y"}}))
             .await,
+        "/updatedProperties/note",
         "a text written to what is now a date",
     );
     th.client
@@ -680,7 +713,11 @@ async fn date_values_in_a_batch_and_in_an_archive() {
         .check_ok();
     let batch = format!("{TEST_WS}/boards/{}/cards/batch-patch", board.id);
     let text = json!({"cardIds": [card.id], "updatedProperties": {"p1": "open", "due": "soon"}});
-    check_refused(&th.client.post(&batch, &text).await, "batchPatchCards");
+    check_refused_property(
+        &th.client.post(&batch, &text).await,
+        "/updatedProperties/due",
+        "batchPatchCards",
+    );
     let date = json!({"cardIds": [card.id],
                       "updatedProperties": {"p1": "open", "due": {"from": "2026-03-05"}}});
     th.client.post(&batch, &date).await.check_ok();

@@ -13,7 +13,7 @@ use std::str::FromStr;
 use serde::Serialize;
 
 use crate::JsonMap;
-use crate::refusal::{RefusalReason, Refusals, shown_name};
+use crate::refusal::{RefusalReason, Refusals};
 
 /// The text is no value of the setting it was read as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -573,7 +573,7 @@ pub struct UserSettingsPatch {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
     /// The request names a setting there is not.
-    #[error("there is no setting {name:?}")]
+    #[error("unknown setting")]
     UnknownSetting {
         /// The name the request used.
         name: String,
@@ -619,7 +619,7 @@ impl SettingChange {
     fn read(name: &str, value: &serde_json::Value) -> Result<Self, SettingsError> {
         let setting =
             SettingName::from_name(name).ok_or_else(|| SettingsError::UnknownSetting {
-                name: shown_name(name),
+                name: name.to_owned(),
             })?;
         let invalid = || SettingsError::InvalidValue {
             name: setting.as_str(),

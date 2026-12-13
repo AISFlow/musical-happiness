@@ -4,6 +4,8 @@
 //! [`OrgAdmin`]: for anybody but an administrator of the organization it is not there
 //! (404).
 
+mod members;
+
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::HeaderValue;
@@ -12,8 +14,8 @@ use axum::response::IntoResponse as _;
 use futures_util::stream;
 use fvoci_model::product_stats::UtcDay;
 use fvoci_model::{
-    AuditRecord, CleanFilename, OrgMember, OrgRoleChange, OrgWorkspace, Organization,
-    OrganizationPatch, WorkspaceName,
+    AuditRecord, CleanFilename, OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch,
+    WorkspaceName,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -33,7 +35,7 @@ const AUDIT_EXPORT_PAGE_SIZE: i64 = 500;
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_organization, handle_patch_organization))
-        .routes(routes!(handle_get_org_members))
+        .merge(members::routes())
         .routes(routes!(handle_remove_org_member))
         .routes(routes!(handle_put_org_role))
         .routes(routes!(
@@ -91,25 +93,6 @@ async fn handle_patch_organization(org: OrgAdmin, body: Bytes) -> ApiResult {
         .update_organization(&patch, &org.session.user_id)
         .await?;
     Ok(json_response(&organization))
-}
-
-/// The members of an organization
-///
-/// One page of them with their roles, the oldest member first.
-#[utoipa::path(
-    get,
-    path = "/org/{orgId}/members",
-    operation_id = "getOrgMembers",
-    tag = tag::ORGANIZATION,
-    params(OrgId, Page, PerPage),
-    responses((status = 200, description = "The members of the page.", body = Vec<OrgMember>)),
-)]
-async fn handle_get_org_members(
-    org: OrgAdmin,
-    QueryParams(query): QueryParams<PagingQuery>,
-) -> ApiResult {
-    let paging = query.into_list_page()?;
-    Ok(json_response(&org.app.org_members(paging).await?))
 }
 
 /// Change a member's role in an organization

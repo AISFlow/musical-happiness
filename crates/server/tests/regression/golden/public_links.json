@@ -94,7 +94,6 @@
       "detail": "the server makes the read token; a request cannot set it",
       "errors": [
         {
-          "detail": "the server makes the read token; a request cannot set it",
           "pointer": "/token",
           "reason": "invalid"
         }
@@ -115,7 +114,6 @@
       "detail": "enabled must be true or false",
       "errors": [
         {
-          "detail": "enabled must be true or false",
           "pointer": "/enabled",
           "reason": "required"
         }

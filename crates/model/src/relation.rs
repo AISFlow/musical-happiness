@@ -134,7 +134,7 @@ pub enum RelationLinkError {
     #[error("a relation link must be an object with card, and optional kind and lagDays")]
     NotAnObject,
     /// The object contains an unrecognized field.
-    #[error("unknown field {field:?} in a relation link")]
+    #[error("unknown field in a relation link")]
     UnknownField {
         /// The unexpected field name.
         field: String,

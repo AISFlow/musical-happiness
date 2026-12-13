@@ -13,6 +13,7 @@ import NoteQueryBlock from '$lib/features/card/knowledge/NoteQueryBlock.svelte';
 import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
 import RevisionSealPanel from '$lib/features/card/wiki-revisions/RevisionSealPanel.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { BackendError } from '$lib/state/backend.ts';
 import type { Knowledge, PageFrontmatter } from '$lib/state/knowledge-types.ts';
 import type { LibraryApi } from '$lib/state/library-types.ts';
@@ -25,15 +26,16 @@ import { openFirstBoard } from '../state/support.ts';
 const BROKEN = 'the database said no';
 const broken = () => new BackendError(500, { title: 'Internal Server Error', detail: BROKEN });
 
-/** The server's refusal of a front matter, at this JSON Pointer. */
-const refusedAt = (pointer: string) =>
+/** The server's refusal of a front matter, at this JSON Pointer, for this reason. */
+const refusedAt = (pointer: string, reason = 'invalid') =>
   new BackendError(400, {
-    detail: 'a name no other property has, and none front matter keeps for itself',
-    errors: [{ pointer, reason: 'invalid', detail: BROKEN }],
+    detail: 'a name front matter does not keep for itself',
+    errors: [{ pointer, reason }],
   });
 
 afterEach(() => {
   cleanup();
+  void setLocale('en', { reload: false });
   vi.restoreAllMocks();
   document.body.replaceChildren();
 });
@@ -59,7 +61,9 @@ describe('a page’s properties the server refused', () => {
     render(PagePropertiesBar, {
       props: { workspace, wikiId: 'wiki-1', pageId: 'page-1', canEdit: true },
     });
-    await fireEvent.click(await screen.findByRole('button', { name: /edit properties/i }));
+    await fireEvent.click(
+      await screen.findByRole('button', { name: m.knowledge_properties_edit() }),
+    );
     const form = screen.getByTestId('page-aliases-input').closest('form');
     if (!form) throw new Error('missing properties form');
     await fireEvent.submit(form);
@@ -67,10 +71,10 @@ describe('a page’s properties the server refused', () => {
 
   const text = (key: string, value = 'x') => ({ key, type: 'text' as const, value });
 
-  it('names a name front matter keeps for itself, in any case', async () => {
+  it('names a name front matter keeps for itself, by the reason the server gives', async () => {
     await saveRefused(
       { aliases: [], tags: [], properties: [text('Due'), text('Created')] },
-      refusedAt('/properties/1/key'),
+      refusedAt('/properties/1/key', 'reserved'),
     );
     await alertSays(m.knowledge_refused_name_reserved({ name: 'Created' }));
   });
@@ -78,7 +82,7 @@ describe('a page’s properties the server refused', () => {
   it('names a name two properties have', async () => {
     await saveRefused(
       { aliases: [], tags: [], properties: [text('Owner'), text('owner')] },
-      refusedAt('/properties/1/key'),
+      refusedAt('/properties/1/key', 'duplicate'),
     );
     await alertSays(m.knowledge_refused_name_repeated({ name: 'owner' }));
   });
@@ -86,7 +90,7 @@ describe('a page’s properties the server refused', () => {
   it('says what a name may hold', async () => {
     await saveRefused(
       { aliases: [], tags: [], properties: [text('a:b')] },
-      refusedAt('/properties/0/key'),
+      refusedAt('/properties/0/key', 'invalid_characters'),
     );
     await alertSays(m.knowledge_refused_name_form());
   });
@@ -99,6 +103,32 @@ describe('a page’s properties the server refused', () => {
     await alertSays(m.knowledge_refused_value({ name: 'Site' }));
   });
 
+  it('takes the server’s reason over a guess from what was sent', async () => {
+    await saveRefused(
+      { aliases: [], tags: [], properties: [text('Owner')] },
+      refusedAt('/properties/0/key', 'reserved'),
+    );
+    await alertSays(m.knowledge_refused_name_reserved({ name: 'Owner' }));
+  });
+
+  it('words front-matter refusal reasons in Korean for a Korean reader', async () => {
+    await setLocale('ko', { reload: false });
+    const hangul = /[가-힣]/;
+    for (const [reason, expected] of [
+      ['reserved', m.knowledge_refused_name_reserved({ name: 'Owner' })],
+      ['duplicate', m.knowledge_refused_name_repeated({ name: 'Owner' })],
+      ['invalid_characters', m.knowledge_refused_name_form()],
+    ] as const) {
+      expect(expected).toMatch(hangul);
+      await saveRefused(
+        { aliases: [], tags: [], properties: [text('Owner')] },
+        refusedAt('/properties/0/key', reason),
+      );
+      await alertSays(expected);
+      cleanup();
+    }
+  });
+
   it('says what other names and tags may be, and how many a page keeps', async () => {
     await saveRefused({ aliases: ['A|B'], tags: [], properties: [] }, refusedAt('/aliases/0'));
     await alertSays(m.knowledge_refused_alias());
@@ -106,8 +136,17 @@ describe('a page’s properties the server refused', () => {
     await saveRefused({ aliases: [], tags: ['a#b'], properties: [] }, refusedAt('/tags/0'));
     await alertSays(m.knowledge_refused_tag());
     cleanup();
-    await saveRefused({ aliases: ['A'], tags: [], properties: [] }, refusedAt('/aliases'));
+    await saveRefused(
+      { aliases: ['A'], tags: [], properties: [] },
+      refusedAt('/aliases', 'too_long'),
+    );
     await alertSays(m.knowledge_refused_too_many());
+    cleanup();
+    await saveRefused(
+      { aliases: [], tags: ['a b'], properties: [] },
+      refusedAt('/tags', 'invalid'),
+    );
+    await alertSays(m.knowledge_refused_tag());
   });
 });
 

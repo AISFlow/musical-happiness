@@ -7,13 +7,14 @@
 
 use std::collections::HashMap;
 
+use fvoci_model::org_members::{OrgMemberCursor, OrgMembersPage};
 use fvoci_model::{
-    AuditAction, AuditRecord, AuthParamError, ContainerKinds, Named, OrgMember, OrgRole,
-    OrgWorkspace, Organization, OrganizationPatch, Workspace, is_id, new_id, organization_name,
-    required_name,
+    AuditAction, AuditRecord, AuthParamError, ContainerKinds, Named, OrgRole, OrgWorkspace,
+    Organization, OrganizationPatch, Workspace, is_id, new_id, organization_name, required_name,
 };
 use fvoci_store::{
-    AuditPlace, Joining, MemberRemoval, OrgRoleChange, StoreError, Taken, WorkspaceTrashing,
+    AuditPlace, Joining, MemberRemoval, OrgMembersFilter, OrgRoleChange, StoreError, Taken,
+    WorkspaceTrashing,
 };
 
 use super::App;
@@ -112,14 +113,25 @@ impl App {
         Ok(())
     }
 
-    /// One page of the organization's members, the oldest member first.
+    /// One cursor-paged slice of the organization's members, oldest first.
     ///
     /// # Errors
     ///
     /// Returns the store's error if they cannot be read.
-    pub async fn org_members(&self, asked: ListPage) -> Result<Vec<OrgMember>, AppError> {
-        let paging = asked.paging();
-        Ok(self.store().org_members(paging).await?)
+    pub async fn org_members(
+        &self,
+        cursor: Option<&OrgMemberCursor>,
+        q: Option<&str>,
+        per_page: u32,
+    ) -> Result<OrgMembersPage, AppError> {
+        Ok(self
+            .store()
+            .org_members(&OrgMembersFilter {
+                cursor,
+                q,
+                limit: per_page,
+            })
+            .await?)
     }
 
     /// Gives a member of the organization a role in it, on behalf of `actor_id`. Who is

@@ -204,7 +204,7 @@ pub(super) async fn commit_spreadsheet(
                     Some(row) => format!("row {row}"),
                     None => job.upload.name.clone(),
                 };
-                summary.push_warning(ImportWarningCode::CsvRowWarning, loc, warn.message);
+                summary.push_spreadsheet_warning(loc, warn);
             }
             Ok((summary, spreadsheet_product(format)))
         }

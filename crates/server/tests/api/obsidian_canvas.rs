@@ -147,6 +147,16 @@ async fn a_canvas_goes_out_and_comes_back_onto_another_board() {
     th.teardown().await;
 }
 
+fn assert_refused(res: &crate::common::ApiResponse, pointer: &str, reason: &str) {
+    assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text());
+    assert_eq!(
+        res.value()["errors"],
+        json!([{"pointer": pointer, "reason": reason}]),
+        "{}",
+        res.text()
+    );
+}
+
 #[tokio::test]
 async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
     let th = Setup::local_mode().start().await.init_basic().await;
@@ -157,20 +167,18 @@ async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
         .map(|n| json!({"id": format!("n{n}"), "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "a"}))
         .collect();
     let many = client.post(&import, &json!({"nodes": nodes})).await;
-    assert_eq!(many.status, StatusCode::BAD_REQUEST, "{}", many.text());
-    assert!(many.text().contains("/nodes"), "{}", many.text());
+    assert_refused(&many, "/nodes", "too_long");
     let twice = json!({"nodes": [
         {"id": "a", "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "a"},
         {"id": "a", "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "b"},
     ]});
     let refused = client.post(&import, &twice).await;
-    assert_eq!(
-        refused.status,
-        StatusCode::BAD_REQUEST,
-        "{}",
-        refused.text()
-    );
-    assert!(refused.text().contains("/nodes/1/id"), "{}", refused.text());
+    assert_refused(&refused, "/nodes/1/id", "duplicate");
+    let blank = json!({"nodes": [
+        {"id": "", "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "a"},
+    ]});
+    let empty_id = client.post(&import, &blank).await;
+    assert_refused(&empty_id, "/nodes/0/id", "required");
     assert_eq!(
         client.post(&import, &json!([[], []])).await.status,
         StatusCode::BAD_REQUEST

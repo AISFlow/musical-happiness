@@ -7,6 +7,8 @@
 //! is; the tables a question of the notes reads are made from it with every write of
 //! the page. A page without any has no such field.
 
+mod check;
+
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,9 @@ use serde_json::Value;
 
 use super::NoteRefusal;
 use crate::JsonMap;
-use crate::diary::DiaryDate;
+use crate::refusal::RefusalReason::{Duplicate, TooLong};
+
+pub use check::{check_alias, check_property, check_tag, is_address};
 
 /// The field of a page that holds its front matter.
 pub const PAGE_FRONTMATTER_FIELD: &str = "frontmatter";
@@ -139,8 +143,10 @@ impl PropertyScalar {
     }
 }
 
-fn refuse(pointer: String, message: &'static str) -> NoteRefusal {
-    NoteRefusal { pointer, message }
+struct IndexedFrontmatter {
+    aliases: Vec<(usize, String)>,
+    tags: Vec<(usize, String)>,
+    properties: Vec<(usize, PageProperty)>,
 }
 
 impl PageFrontmatter {
@@ -156,35 +162,100 @@ impl PageFrontmatter {
     /// stays).
     #[must_use]
     pub fn normalized(self) -> Self {
+        let IndexedFrontmatter {
+            aliases,
+            tags,
+            properties,
+        } = self.normalized_indexed();
+        Self {
+            aliases: aliases.into_iter().map(|(_, alias)| alias).collect(),
+            tags: tags.into_iter().map(|(_, tag)| tag).collect(),
+            properties: properties.into_iter().map(|(_, prop)| prop).collect(),
+        }
+    }
+
+    /// Normalizes as [`Self::normalized`] does and checks every kept entry, pointing any
+    /// refusal at the entry's original submitted index rather than its post-filter index.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first [`NoteRefusal`] found, using the caller's original indices.
+    pub fn normalize_checked(self) -> Result<Self, NoteRefusal> {
+        let IndexedFrontmatter {
+            aliases,
+            tags,
+            properties,
+        } = self.normalized_indexed();
+        if aliases.len() > ALIASES_MAX {
+            return Err(NoteRefusal::new(
+                "/aliases",
+                TooLong,
+                "at most 20 other names",
+            ));
+        }
+        for (index, alias) in &aliases {
+            check_alias(alias).map_err(|refusal| refusal.under(&format!("/aliases/{index}")))?;
+        }
+        if tags.len() > TAGS_MAX {
+            return Err(NoteRefusal::new("/tags", TooLong, "at most 30 tags"));
+        }
+        for (index, tag) in &tags {
+            check_tag(tag).map_err(|refusal| refusal.under(&format!("/tags/{index}")))?;
+        }
+        if properties.len() > PROPERTIES_MAX {
+            return Err(NoteRefusal::new(
+                "/properties",
+                TooLong,
+                "at most 40 properties",
+            ));
+        }
+        for (index, property) in &properties {
+            let at = format!("/properties/{index}");
+            check_property(property).map_err(|refusal| refusal.under(&at))?;
+        }
+        Ok(Self {
+            aliases: aliases.into_iter().map(|(_, alias)| alias).collect(),
+            tags: tags.into_iter().map(|(_, tag)| tag).collect(),
+            properties: properties.into_iter().map(|(_, prop)| prop).collect(),
+        })
+    }
+
+    fn normalized_indexed(self) -> IndexedFrontmatter {
         let mut names = HashSet::new();
         let aliases = self
             .aliases
             .into_iter()
-            .map(|alias| alias.trim().to_owned())
-            .filter(|alias| !alias.is_empty() && names.insert(name_key(alias)))
+            .enumerate()
+            .map(|(index, alias)| (index, alias.trim().to_owned()))
+            .filter(|(_, alias)| !alias.is_empty() && names.insert(name_key(alias)))
             .collect();
         let mut tags_seen = HashSet::new();
         let tags = self
             .tags
             .iter()
-            .map(|tag| normalized_tag(tag))
-            .filter(|tag| !tag.is_empty() && tags_seen.insert(tag_key(tag)))
+            .enumerate()
+            .map(|(index, tag)| (index, normalized_tag(tag)))
+            .filter(|(_, tag)| !tag.is_empty() && tags_seen.insert(tag_key(tag)))
             .collect();
         let mut keys = HashSet::new();
         let properties = self
             .properties
             .into_iter()
-            .map(|property| PageProperty {
-                key: property.key.trim().to_owned(),
-                value: match property.value {
-                    PropertyScalar::Text(text) => PropertyScalar::Text(text.trim().to_owned()),
-                    other => other,
-                },
-                ..property
+            .enumerate()
+            .map(|(index, property)| {
+                let property = PageProperty {
+                    key: property.key.trim().to_owned(),
+                    value: match property.value {
+                        PropertyScalar::Text(text) => PropertyScalar::Text(text.trim().to_owned()),
+                        other => other,
+                    },
+                    ..property
+                };
+                (index, property)
             })
-            .filter(|property| !property.key.is_empty() && keys.insert(name_key(&property.key)))
+            .filter(|(_, prop)| !prop.key.is_empty() && keys.insert(name_key(&prop.key)))
             .collect();
-        Self {
+        IndexedFrontmatter {
             aliases,
             tags,
             properties,
@@ -200,40 +271,46 @@ impl PageFrontmatter {
     /// break, a tag of a space, a `#` or an empty level, two of one name, a reserved
     /// property name, or a value not of its property's kind.
     pub fn check(&self) -> Result<(), NoteRefusal> {
+        let twice = |pointer: String, message| NoteRefusal::new(pointer, Duplicate, message);
         if self.aliases.len() > ALIASES_MAX {
-            return Err(refuse("/aliases".into(), "at most 20 other names"));
+            return Err(NoteRefusal::new(
+                "/aliases",
+                TooLong,
+                "at most 20 other names",
+            ));
         }
         let mut names = HashSet::new();
         for (index, alias) in self.aliases.iter().enumerate() {
-            let at = || format!("/aliases/{index}");
-            check_alias(alias).map_err(|message| refuse(at(), message))?;
+            let at = format!("/aliases/{index}");
+            check_alias(alias).map_err(|refusal| refusal.under(&at))?;
             if !names.insert(name_key(alias)) {
-                return Err(refuse(at(), "a name not given twice"));
+                return Err(twice(at, "a name not given twice"));
             }
         }
         if self.tags.len() > TAGS_MAX {
-            return Err(refuse("/tags".into(), "at most 30 tags"));
+            return Err(NoteRefusal::new("/tags", TooLong, "at most 30 tags"));
         }
         let mut tags = HashSet::new();
         for (index, tag) in self.tags.iter().enumerate() {
-            let at = || format!("/tags/{index}");
-            check_tag(tag).map_err(|message| refuse(at(), message))?;
+            let at = format!("/tags/{index}");
+            check_tag(tag).map_err(|refusal| refusal.under(&at))?;
             if !tags.insert(tag_key(tag)) {
-                return Err(refuse(at(), "a tag not given twice"));
+                return Err(twice(at, "a tag not given twice"));
             }
         }
         if self.properties.len() > PROPERTIES_MAX {
-            return Err(refuse("/properties".into(), "at most 40 properties"));
+            return Err(NoteRefusal::new(
+                "/properties",
+                TooLong,
+                "at most 40 properties",
+            ));
         }
         let mut keys = HashSet::new();
         for (index, property) in self.properties.iter().enumerate() {
-            check_property(property)
-                .map_err(|(part, msg)| refuse(format!("/properties/{index}/{part}"), msg))?;
+            let at = format!("/properties/{index}");
+            check_property(property).map_err(|refusal| refusal.under(&at))?;
             if !keys.insert(name_key(&property.key)) {
-                return Err(refuse(
-                    format!("/properties/{index}/key"),
-                    "a name no other property has, and none front matter keeps for itself",
-                ));
+                return Err(twice(format!("{at}/key"), "a name no other property has"));
             }
         }
         Ok(())
@@ -258,104 +335,6 @@ impl PageFrontmatter {
             .iter()
             .find(|property| name_key(&property.key) == key)
     }
-}
-
-/// Checks one alias, tag, or property without checking duplicates.
-///
-/// # Errors
-///
-/// Returns why the alias is refused.
-pub fn check_alias(alias: &str) -> Result<(), &'static str> {
-    if alias.trim() != alias || alias.is_empty() || alias.chars().count() > ALIAS_MAX_CHARS {
-        return Err("a name of 1 to 120 characters");
-    }
-    let bad = |c: char| c.is_control() || matches!(c, '[' | ']' | '|');
-    if alias.chars().any(bad) {
-        return Err("a name without `[`, `]`, `|` or a line break");
-    }
-    Ok(())
-}
-
-/// Checks one tag (without checking duplicates).
-///
-/// # Errors
-///
-/// Returns why the tag is refused.
-pub fn check_tag(tag: &str) -> Result<(), &'static str> {
-    let bad = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '#' | ',');
-    let ok = !tag.is_empty()
-        && tag.chars().count() <= TAG_MAX_CHARS
-        && tag_key(tag).chars().count() <= TAG_MAX_CHARS
-        && tag.split('/').all(|l| !l.is_empty() && !l.chars().any(bad));
-    ok.then_some(())
-        .ok_or("a tag of levels divided by `/`, without spaces or `#`")
-}
-
-/// Checks one property (without checking duplicate keys), naming `"key"` or `"value"`.
-///
-/// # Errors
-///
-/// Returns the refused part (`"key"` or `"value"`) and why it is refused.
-pub fn check_property(property: &PageProperty) -> Result<(), (&'static str, &'static str)> {
-    let key = property.key.as_str();
-    let bad = |c: char| c.is_control() || matches!(c, ':' | '#');
-    if key.trim() != key
-        || key.is_empty()
-        || key.chars().count() > PROPERTY_KEY_MAX_CHARS
-        || key.chars().any(bad)
-    {
-        return Err((
-            "key",
-            "a name of 1 to 60 characters, without `:`, `#` or a line break",
-        ));
-    }
-    if RESERVED_KEYS.contains(&name_key(key).as_str()) {
-        return Err((
-            "key",
-            "a name no other property has, and none front matter keeps for itself",
-        ));
-    }
-    check_value(property.kind, &property.value).map_err(|message| ("value", message))
-}
-
-/// Whether `value` is the value of a property of the kind.
-fn check_value(kind: PropertyKind, value: &PropertyScalar) -> Result<(), &'static str> {
-    let text = match value {
-        PropertyScalar::Text(text) if !text.contains('\0') => Some(text.as_str()),
-        _ => None,
-    };
-    match (kind, value, text) {
-        (PropertyKind::Number, PropertyScalar::Number(n), _) if n.is_finite() => Ok(()),
-        (PropertyKind::Number, _, _) => Err("a finite number"),
-        (PropertyKind::Checkbox, PropertyScalar::Bool(_), _) => Ok(()),
-        (PropertyKind::Checkbox, _, _) => Err("true or false"),
-        (PropertyKind::Date, _, Some(day)) if day.parse::<DiaryDate>().is_ok() => Ok(()),
-        (PropertyKind::Date, _, _) => Err("a day, as `2026-12-08`"),
-        (PropertyKind::Text | PropertyKind::Select, _, Some(t))
-            if t.chars().count() <= PROPERTY_TEXT_MAX_CHARS =>
-        {
-            Ok(())
-        }
-        (PropertyKind::Text | PropertyKind::Select, _, _) => {
-            Err("a text of at most 500 characters")
-        }
-        (PropertyKind::Url, _, Some(address)) if is_address(address) => Ok(()),
-        (PropertyKind::Url, _, _) => {
-            Err("an http, https or mailto address of at most 500 characters")
-        }
-    }
-}
-
-/// Whether `text` is an address a property may hold: of the schemes a link of a body
-/// follows, without spaces.
-#[must_use]
-pub fn is_address(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    text.chars().count() <= PROPERTY_TEXT_MAX_CHARS
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
-        && ["http://", "https://", "mailto:"]
-            .iter()
-            .any(|scheme| lower.starts_with(scheme) && lower.len() > scheme.len())
 }
 
 /// A tag as it is kept: without its `#`, the spaces at the edges of its levels, and its
@@ -404,92 +383,4 @@ pub fn is_frontmatter_value(value: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn read(value: Value) -> PageFrontmatter {
-        serde_json::from_value(value).expect("front matter of the form")
-    }
-
-    #[test]
-    fn normalizing_keeps_the_first_of_each_name() {
-        let written = read(json!({
-            "aliases": [" Ledger ", "ledger", "", "Books"],
-            "tags": ["#Research/ Accounting/", "research/accounting", "#", "plan"],
-            "properties": [
-                {"key": " status ", "type": "select", "value": " done "},
-                {"key": "Status", "type": "text", "value": "again"},
-            ],
-        }))
-        .normalized();
-        assert_eq!(written.aliases, ["Ledger", "Books"]);
-        assert_eq!(written.tags, ["Research/Accounting", "plan"]);
-        assert_eq!(written.properties.len(), 1);
-        assert_eq!(
-            written.properties[0].value,
-            PropertyScalar::Text("done".into())
-        );
-        assert_eq!(written.check(), Ok(()));
-    }
-
-    #[test]
-    fn values_are_held_to_their_kinds() {
-        for (kind, value, ok) in [
-            ("number", json!(3.5), true),
-            ("number", json!("3"), false),
-            ("checkbox", json!(true), true),
-            ("checkbox", json!("true"), false),
-            ("date", json!("2026-12-08"), true),
-            ("date", json!("2026-02-30"), false),
-            ("url", json!("https://example.com/a"), true),
-            ("url", json!("javascript:alert(1)"), false),
-            ("url", json!("https://a b"), false),
-            ("select", json!("a".repeat(501)), false),
-            ("text", json!("회계"), true),
-        ] {
-            let frontmatter =
-                read(json!({"properties": [{"key": "k", "type": kind, "value": value}]}));
-            assert_eq!(frontmatter.check().is_ok(), ok, "{kind} {value}");
-        }
-    }
-
-    #[test]
-    fn names_tags_and_keys_are_refused_where_they_break_the_form() {
-        let cases = [
-            (json!({"aliases": ["a|b"]}), "/aliases/0"),
-            (json!({"aliases": ["A", "a"]}), "/aliases/1"),
-            (json!({"tags": ["two words"]}), "/tags/0"),
-            (json!({"tags": ["a//b"]}), "/tags/0"),
-            (json!({"tags": ["Plan", "plan"]}), "/tags/1"),
-            (json!({"tags": ["İ".repeat(60)]}), "/tags/0"),
-            (
-                json!({"properties": [{"key": "Tags", "type": "text", "value": ""}]}),
-                "/properties/0/key",
-            ),
-            (
-                json!({"aliases": (0..21).map(|i| format!("n{i}")).collect::<Vec<_>>()}),
-                "/aliases",
-            ),
-        ];
-        for (value, pointer) in cases {
-            let refused = read(value.clone()).check().expect_err("refused");
-            assert_eq!(refused.pointer, pointer, "{value}");
-        }
-    }
-
-    #[test]
-    fn a_page_keeps_no_empty_front_matter_and_nothing_unknown() {
-        assert!(PageFrontmatter::default().to_field().is_none());
-        assert!(!is_frontmatter_value(&json!({})));
-        assert!(!is_frontmatter_value(&json!({"tags": ["a"], "other": 1})));
-        assert!(!is_frontmatter_value(
-            &json!({"properties": [{"key": "k", "type": "text", "value": "v", "x": 1}]})
-        ));
-        assert!(is_frontmatter_value(&json!({"tags": ["a/b"]})));
-        let mut fields = JsonMap::new();
-        fields.insert(PAGE_FRONTMATTER_FIELD.into(), json!({"aliases": ["X"]}));
-        assert_eq!(frontmatter_of(&fields).aliases, ["X"]);
-    }
-}
+mod tests;

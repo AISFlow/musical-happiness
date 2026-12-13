@@ -293,6 +293,36 @@ fn a_moment_in_a_text_reads_the_same_for_every_reader() {
 }
 
 #[test]
+fn a_mismatch_names_the_type_taken_and_the_type_found() {
+    let types = |text: &str| {
+        let error = formula(text).expect_err(text);
+        (error.kind, error.expected, error.found)
+    };
+    assert_eq!(
+        types("$t * 2"),
+        (
+            FormulaErrorKind::TypeMismatch,
+            Some(FormulaType::Number),
+            Some(FormulaType::Text)
+        )
+    );
+    assert_eq!(
+        types("$f < $f"),
+        (
+            FormulaErrorKind::TypeMismatch,
+            None,
+            Some(FormulaType::Bool)
+        ),
+        "true and false have no order, and no one type is taken"
+    );
+    assert_eq!(
+        types("1 +"),
+        (FormulaErrorKind::Syntax, None, None),
+        "only a mismatch names types"
+    );
+}
+
+#[test]
 fn types_are_checked_before_a_formula_is_stored() {
     assert_eq!(refused("$t * 2"), (FormulaErrorKind::TypeMismatch, 0));
     assert_eq!(refused("if($a, 1, 2)").0, FormulaErrorKind::TypeMismatch);

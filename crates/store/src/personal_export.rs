@@ -3,26 +3,46 @@
 //! requesting user wrote and recorded, and nothing another person did.
 
 mod course_records;
+mod made;
 mod own;
+mod trash;
+mod trash_watermark;
+
+use std::collections::HashMap;
 
 use fvoci_model::{Block, BlockType};
 use serde::Serialize;
 
 pub use self::course_records::{
-    ExamFrame, ExportedAttendance, ExportedExamScore, ExportedUnitNote, MeetingFrame,
+    ExamFrame, ExportedAttendance, ExportedExamScore, ExportedUnitNote, ExportedUnitProgress,
+    ExportedUnitReview, MeetingFrame,
 };
+pub use self::made::MadeAt;
 pub use self::own::{ExportedContainer, ExportedInlineComment, OWN_CONTAINER_PAGE_MAX};
-pub use crate::trips::TripRecords;
+#[cfg(any(test, feature = "test-util"))]
+pub(crate) use self::trash::trashed_page_sql;
+pub use self::trash::{ExportedTrashedContainer, TrashedAt, TrashedBlock, TrashedBlockPage};
+pub use self::trash_watermark::{OwnTrashWatermark, WatermarkScope};
+pub use crate::trips::{TripRawData, TripRecords};
 
+use self::made::push_made_after;
 use crate::Store;
 use crate::blocks;
 use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
+use crate::trips::notes::days::DAY_PLACE;
 
 /// The column of a row of [`Store::blocks_for_container_page`] past the block's own
 /// ([`blocks::BLOCK_COLUMNS`], counted): how many blocks its page looked at before it
 /// weighed their bodies.
 const PAGE_SEEN: usize = columns_in(blocks::BLOCK_COLUMNS);
+
+/// The column after [`PAGE_SEEN`]: when the block was made, to the microsecond.
+const PAGE_MADE: usize = PAGE_SEEN + 1;
+
+/// The column after [`PAGE_MADE`]: the block's place among its trip's days, if it is a
+/// day of a trip.
+const PAGE_DAY: usize = PAGE_MADE + 1;
 
 /// How many columns the list `list` names: one more than its commas outside brackets.
 const fn columns_in(list: &str) -> usize {
@@ -62,6 +82,22 @@ pub struct BlockPage {
     /// Whether the page stopped short of the blocks it looked at, for what their bodies
     /// weigh.
     pub cut: bool,
+    /// When each of its blocks was made, at full microsecond precision, by identifier:
+    /// where the page after one of them starts ([`BlockPage::made_at`]).
+    pub made_at: HashMap<String, MadeAt>,
+    /// The place of each of its blocks that is a day of a trip among the trip's days,
+    /// from 1, by identifier: counted in the statement that read the page, as a trip's
+    /// read counts them, so that a day made or moved since an earlier read is placed as
+    /// the page finds it.
+    pub day_places: HashMap<String, u32>,
+}
+
+impl BlockPage {
+    /// Where the page after `block`, one of this page's, starts.
+    #[must_use]
+    pub fn made_at(&self, block: &Block) -> Option<MadeAt> {
+        self.made_at.get(&block.id).cloned()
+    }
 }
 
 /// Portable JSON row for one user-owned time entry in a PIPA Art. 35 export.
@@ -91,47 +127,6 @@ pub struct ExportedTimeEntry {
     pub ended_at: Option<i64>,
     /// Note text.
     pub note: String,
-    /// Created timestamp in milliseconds since Unix epoch.
-    pub created_at: i64,
-}
-
-/// Portable JSON row for one user-owned course unit progress entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportedUnitProgress {
-    /// Course container identifier.
-    pub container_id: String,
-    /// Unit block identifier.
-    pub unit_id: String,
-    /// Completion timestamp, if completed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<i64>,
-    /// Personal planned date, if set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub planned_date: Option<String>,
-    /// Last recorded position string.
-    pub last_position: String,
-    /// Updated timestamp in milliseconds since Unix epoch.
-    pub updated_at: i64,
-}
-
-/// Portable JSON row for one user-owned spaced-repetition review entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportedUnitReview {
-    /// Review identifier.
-    pub id: String,
-    /// Course container identifier.
-    pub container_id: String,
-    /// Unit block identifier.
-    pub unit_id: String,
-    /// Scheduled review date (`YYYY-MM-DD`).
-    pub scheduled_date: String,
-    /// Interval in days.
-    pub interval_days: i64,
-    /// Completion timestamp, if completed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<i64>,
     /// Created timestamp in milliseconds since Unix epoch.
     pub created_at: i64,
 }
@@ -201,92 +196,6 @@ impl Store {
                     ended_at: row.opt_time(7)?,
                     note: row.text(8)?,
                     created_at: row.time(9)?,
-                });
-            }
-            Ok(out)
-        })
-        .await
-    }
-
-    /// Reads one keyset-paginated page of the user's own `unit_progress` rows in live
-    /// courses of the handle's scoped organization.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] on failure.
-    pub async fn export_user_unit_progress_page(
-        &self,
-        user_id: &str,
-        after_unit_id: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<ExportedUnitProgress>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT up.container_id, up.unit_id, up.completed_at, up.planned_date, \
-                 up.last_position, up.updated_at \
-                 FROM unit_progress AS up \
-                 JOIN containers AS c ON c.org_id = up.org_id AND c.id = up.container_id \
-                 JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
-                 WHERE w.deleted_at IS NULL AND up.user_id = ",
-            );
-            sql.bind(Id(user_id));
-            if let Some(cursor) = after_unit_id {
-                sql.push_bind(" AND up.unit_id > ", Id(cursor));
-            }
-            sql.push_bind(" ORDER BY up.unit_id ASC LIMIT ", limit.clamp(1, 500));
-            let rows = scope.fetch_all(sql).await?;
-            let mut out = Vec::with_capacity(rows.len());
-            for row in &rows {
-                out.push(ExportedUnitProgress {
-                    container_id: row.id(0)?,
-                    unit_id: row.id(1)?,
-                    completed_at: row.opt_time(2)?,
-                    planned_date: row.opt_text(3)?,
-                    last_position: row.opt_text(4)?.unwrap_or_default(),
-                    updated_at: row.time(5)?,
-                });
-            }
-            Ok(out)
-        })
-        .await
-    }
-
-    /// Reads one keyset-paginated page of the user's own `unit_reviews` in live courses.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] on failure.
-    pub async fn export_user_unit_reviews_page(
-        &self,
-        user_id: &str,
-        after_id: Option<&str>,
-        limit: i64,
-    ) -> Result<Vec<ExportedUnitReview>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT ur.id, ur.container_id, ur.unit_id, ur.scheduled_date, \
-                 ur.interval_days::bigint, ur.completed_at, ur.created_at \
-                 FROM unit_reviews AS ur \
-                 JOIN containers AS c ON c.org_id = ur.org_id AND c.id = ur.container_id \
-                 JOIN workspaces AS w ON w.org_id = c.org_id AND w.id = c.workspace_id \
-                 WHERE w.deleted_at IS NULL AND ur.user_id = ",
-            );
-            sql.bind(Id(user_id));
-            if let Some(cursor) = after_id {
-                sql.push_bind(" AND ur.id > ", Id(cursor));
-            }
-            sql.push_bind(" ORDER BY ur.id ASC LIMIT ", limit.clamp(1, 500));
-            let rows = scope.fetch_all(sql).await?;
-            let mut out = Vec::with_capacity(rows.len());
-            for row in &rows {
-                out.push(ExportedUnitReview {
-                    id: row.id(0)?,
-                    container_id: row.id(1)?,
-                    unit_id: row.id(2)?,
-                    scheduled_date: row.text(3)?,
-                    interval_days: row.int(4)?,
-                    completed_at: row.opt_time(5)?,
-                    created_at: row.time(6)?,
                 });
             }
             Ok(out)
@@ -367,8 +276,7 @@ impl Store {
     }
 
     /// Reads one page of the live blocks `blocks` names (of one type, in one container, by
-    /// one writer), those after `after` (`created_at`, `id`) in the order they were made:
-    /// at most `limit`
+    /// one writer), those after `after` in the order they were made: at most `limit`
     /// (`1..=500`), and past the first only as many as keep their bodies, as JSON text,
     /// within `budget` bytes together. A body may be up to 8 MiB, so a page of them is
     /// bounded by what they weigh and not by how many they are; the first is read
@@ -381,7 +289,7 @@ impl Store {
     pub async fn blocks_for_container_page(
         &self,
         blocks: OwnBlocks<'_>,
-        after: Option<(i64, &str)>,
+        after: Option<&MadeAt>,
         limit: i64,
         budget: i64,
     ) -> Result<BlockPage, StoreError> {
@@ -390,14 +298,30 @@ impl Store {
             let sql = page_sql(scope, blocks, after, limit, budget);
             let rows = scope.fetch_all(sql).await?;
             let seen = rows.first().map(|row| row.int(PAGE_SEEN)).transpose()?;
-            let blocks = rows
-                .iter()
-                .map(blocks::block_from_row)
-                .collect::<Result<Vec<Block>, StoreError>>()?;
-            let cut = seen
-                .is_some_and(|seen| usize::try_from(seen).is_ok_and(|seen| blocks.len() < seen));
-            let more = cut || seen == Some(limit);
-            Ok(BlockPage { blocks, more, cut })
+            let mut page = BlockPage::default();
+            for row in &rows {
+                let block = blocks::block_from_row(row)?;
+                page.made_at.insert(
+                    block.id.clone(),
+                    MadeAt {
+                        instant: row.exact_time(PAGE_MADE)?,
+                        id: block.id.clone(),
+                    },
+                );
+                if let Some(place) = row.opt_int(PAGE_DAY)? {
+                    let place = u32::try_from(place).map_err(|_| StoreError::Corrupt {
+                        column: "(the place of a day)",
+                        reason: format!("{place} days"),
+                    })?;
+                    page.day_places.insert(block.id.clone(), place);
+                }
+                page.blocks.push(block);
+            }
+            page.cut = seen.is_some_and(|seen| {
+                usize::try_from(seen).is_ok_and(|seen| page.blocks.len() < seen)
+            });
+            page.more = page.cut || seen == Some(limit);
+            Ok(page)
         })
         .await
     }
@@ -406,11 +330,12 @@ impl Store {
 /// The statement of [`Store::blocks_for_container_page`]: a page of `limit` (`1..=500`)
 /// of the blocks `blocks` names after `after`, weighed in it, and of those the ones
 /// within `budget` together past the first; each row with how many the page looked at
-/// ([`PAGE_SEEN`]).
+/// ([`PAGE_SEEN`]), when its block was made ([`PAGE_MADE`]) and its place among its
+/// trip's days ([`PAGE_DAY`]).
 pub(crate) fn page_sql(
     scope: &Scope<'_>,
     blocks: OwnBlocks<'_>,
-    after: Option<(i64, &str)>,
+    after: Option<&MadeAt>,
     limit: i64,
     budget: i64,
 ) -> Sql {
@@ -425,10 +350,8 @@ pub(crate) fn page_sql(
     // One row comparison, which the index on (container_id, type, created_at, id) starts
     // its scan at: the page reads no row of the pages before it. Another writer's blocks
     // are passed over in that scan, as many as the container holds at most.
-    if let Some((created_at, block_id)) = after {
-        sql.push_bind(" AND (created_at, id) > (", Time(created_at))
-            .push_bind(", ", Id(block_id))
-            .push(")");
+    if let Some(after) = after {
+        push_made_after(&mut sql, "(created_at, id) > (", after);
     }
     sql.push_bind(" ORDER BY created_at ASC, id ASC LIMIT ", limit)
         .push(
@@ -437,7 +360,8 @@ pub(crate) fn page_sql(
              FROM page) SELECT ",
         )
         .push(blocks::BLOCK_COLUMNS)
-        .push(", page_seen FROM blocks JOIN weighed ON blocks.id = weighed.page_id")
+        .push([", page_seen, blocks.created_at, ", DAY_PLACE])
+        .push(" FROM blocks JOIN weighed ON blocks.id = weighed.page_id")
         .push_bind(" WHERE page_running <= ", budget)
         .push(" OR page_running = page_size ORDER BY blocks.created_at, blocks.id");
     sql

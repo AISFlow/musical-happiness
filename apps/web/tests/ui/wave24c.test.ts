@@ -21,11 +21,16 @@ import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
 import type { PublicForm, PublicForms } from '$lib/state/board-form-types.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
+import { computeMemoryMeters, quoteMemoryPlan } from '$lib/state/memory/plan-catalog.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
 import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { Organization, Organizations } from '$lib/state/organization.ts';
-import type { EntitlementsView, OrgUsage as OrgUsageData } from '$lib/state/plan-types.ts';
+import type {
+  EntitlementsView,
+  OrgUsage as OrgUsageData,
+  PlanQuoteRequest,
+} from '$lib/state/plan-types.ts';
 import { BackendError } from '$lib/state/problems.ts';
 
 afterEach(() => {
@@ -137,24 +142,29 @@ const TEAM_PRO_ENTS: EntitlementsView = {
   canManageEnterprisePolicies: false,
 };
 
+const SAMPLE_METERS_INPUT = {
+  members: 2,
+  storageBytes: 512 * MiB,
+  formSubmissions: 40,
+  workspaceMail: 20,
+};
+
 const SAMPLE_USAGE: OrgUsageData = {
   enforced: true,
   tier: 'free',
   billingMode: 'flat',
   licensedSeats: null,
   entitlements: FREE_ENTS,
-  usage: {
-    members: 2,
-    storageBytes: 512 * MiB,
-    formSubmissions: 40,
-    workspaceMail: 20,
-  },
+  usage: SAMPLE_METERS_INPUT,
+  meters: computeMemoryMeters(FREE_ENTS, SAMPLE_METERS_INPUT),
   period: '2026-12',
   resetsAt: Date.UTC(2027, 0, 1),
   tiers: [
     {
       tier: 'free',
       entitlements: FREE_ENTS,
+      supportsPerSeat: false,
+      allowsAlphaEarlyAdopter: false,
       perSeatBreakEvenSeats: null,
       perSeatStorageBytes: null,
       perSeatMailPerMonth: null,
@@ -163,6 +173,8 @@ const SAMPLE_USAGE: OrgUsageData = {
     {
       tier: 'edu_pro',
       entitlements: EDU_PRO_ENTS,
+      supportsPerSeat: true,
+      allowsAlphaEarlyAdopter: true,
       perSeatBreakEvenSeats: 7,
       perSeatStorageBytes: 40 * GiB,
       perSeatMailPerMonth: 1_500,
@@ -171,6 +183,8 @@ const SAMPLE_USAGE: OrgUsageData = {
     {
       tier: 'team',
       entitlements: TEAM_ENTS,
+      supportsPerSeat: true,
+      allowsAlphaEarlyAdopter: true,
       perSeatBreakEvenSeats: 5,
       perSeatStorageBytes: 50 * GiB,
       perSeatMailPerMonth: 2_500,
@@ -179,6 +193,8 @@ const SAMPLE_USAGE: OrgUsageData = {
     {
       tier: 'team_pro',
       entitlements: TEAM_PRO_ENTS,
+      supportsPerSeat: true,
+      allowsAlphaEarlyAdopter: true,
       perSeatBreakEvenSeats: 6,
       perSeatStorageBytes: 120 * GiB,
       perSeatMailPerMonth: 6_000,
@@ -187,7 +203,10 @@ const SAMPLE_USAGE: OrgUsageData = {
   ],
   canRequestEdu: true,
   eduVerifiedAt: null,
+  eduStatus: 'requestable',
 };
+
+const sampleQuote = (request: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(request));
 
 describe('OrgUsage meters, API tier table, and EDU self-service', () => {
   it('renders progress meters, API tier rows, and EDU verification flow', async () => {
@@ -227,13 +246,20 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     expect(requestEdu).toHaveBeenCalledTimes(3);
   });
 
-  it('shows eduVerifiedAt only while the organization tier is edu', async () => {
+  it('renders server-owned eduStatus states without recomputing from tier or eduVerifiedAt', async () => {
     const historicalTs = Date.UTC(2026, 10, 1);
 
-    // Downgraded to free with a historical eduVerifiedAt: hides EDU badge, shows form again.
+    // Requestable on free with historical eduVerifiedAt: hides EDU badge, shows form.
     render(OrgUsage, {
       props: {
-        read: () => Promise.resolve({ ...SAMPLE_USAGE, tier: 'free', eduVerifiedAt: historicalTs }),
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            tier: 'free',
+            eduVerifiedAt: historicalTs,
+            eduStatus: 'requestable',
+          }),
+        quote: sampleQuote,
         requestEdu: () => Promise.resolve(),
       },
     });
@@ -241,10 +267,28 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
       expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Free');
     });
     expect(screen.queryByTestId('org-edu-verified')).toBeNull();
+    expect(screen.queryByTestId('org-edu-pending')).toBeNull();
     expect(screen.getByTestId('org-edu-form')).toBeInTheDocument();
     cleanup();
 
-    // Upgraded to team with a historical eduVerifiedAt: hides EDU badge.
+    // Pending EDU request on free: shows pending notice alongside form.
+    render(OrgUsage, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            tier: 'free',
+            eduStatus: 'pending',
+          }),
+        quote: sampleQuote,
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    expect(await screen.findByTestId('org-edu-pending')).toBeInTheDocument();
+    expect(screen.getByTestId('org-edu-form')).toBeInTheDocument();
+    cleanup();
+
+    // None on team with historical eduVerifiedAt: hides both badge and form.
     render(OrgUsage, {
       props: {
         read: () =>
@@ -254,7 +298,9 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
             entitlements: TEAM_ENTS,
             canRequestEdu: false,
             eduVerifiedAt: historicalTs,
+            eduStatus: 'none',
           }),
+        quote: sampleQuote,
         requestEdu: () => Promise.resolve(),
       },
     });
@@ -262,9 +308,10 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
       expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Team');
     });
     expect(screen.queryByTestId('org-edu-verified')).toBeNull();
+    expect(screen.queryByTestId('org-edu-form')).toBeNull();
     cleanup();
 
-    // Active edu tier with eduVerifiedAt: displays EDU verified timestamp.
+    // Verified EDU status: displays EDU verified timestamp.
     render(OrgUsage, {
       props: {
         read: () =>
@@ -273,25 +320,78 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
             tier: 'edu',
             canRequestEdu: false,
             eduVerifiedAt: historicalTs,
+            eduStatus: 'verified',
           }),
+        quote: sampleQuote,
         requestEdu: () => Promise.resolve(),
       },
     });
     expect(await screen.findByTestId('org-edu-verified')).toBeInTheDocument();
   });
 
-  it('scales pools per seat and enforces the Auto-Snap Pricing Invariant in OrgPlanCalculator', async () => {
+  it('renders server-computed forms meter inside form_grace as near (not over/destructive)', async () => {
+    const inGraceUsage = { ...SAMPLE_METERS_INPUT, formSubmissions: 210 };
     render(OrgUsage, {
-      props: { read: () => Promise.resolve(SAMPLE_USAGE), requestEdu: () => Promise.resolve() },
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            usage: inGraceUsage,
+            meters: computeMemoryMeters(FREE_ENTS, inGraceUsage),
+          }),
+        quote: sampleQuote,
+      },
+    });
+    const formsMeter = await screen.findByTestId('org-usage-meter-forms');
+    expect(formsMeter).toHaveTextContent('210 of 200');
+    expect(formsMeter).toHaveAttribute('data-state', 'near');
+    const stateLabel = screen.getByTestId('org-usage-meter-forms-state');
+    expect(stateLabel).toHaveTextContent('Near limit');
+    expect(stateLabel.className).toContain('meter-state-near');
+    const bar = screen.getByTestId('org-usage-meter-forms-bar');
+    expect(bar).toHaveAttribute('data-state', 'near');
+    expect(bar.className).toContain('meter-bar-near');
+    expect(bar.className).not.toContain('bg-destructive');
+    expect(bar.parentElement).toHaveAttribute('aria-valuetext', '210 of 200 (Near limit)');
+    cleanup();
+
+    // At cap + form_grace (220): server reports over -> destructive bar and visible status text.
+    const overUsage = { ...SAMPLE_METERS_INPUT, formSubmissions: 220 };
+    render(OrgUsage, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            usage: overUsage,
+            meters: computeMemoryMeters(FREE_ENTS, overUsage),
+          }),
+        quote: sampleQuote,
+      },
+    });
+    const overBar = await screen.findByTestId('org-usage-meter-forms-bar');
+    expect(overBar).toHaveAttribute('data-state', 'over');
+    expect(overBar.className).toContain('bg-destructive');
+    expect(screen.getByTestId('org-usage-meter-forms-state')).toHaveTextContent('At limit');
+    expect(overBar.parentElement).toHaveAttribute('aria-valuetext', '220 of 200 (At limit)');
+  });
+
+  it('delegates pool previews and Auto-Snap to the server quote endpoint in OrgPlanCalculator', async () => {
+    const quoteSpy = vi.fn(sampleQuote);
+    render(OrgUsage, {
+      props: {
+        read: () => Promise.resolve(SAMPLE_USAGE),
+        quote: quoteSpy,
+        requestEdu: () => Promise.resolve(),
+      },
     });
     await screen.findByTestId('org-plan-calculator');
 
-    // TEAM per_seat(3) scales pools to 3 members, 150 GiB, 7,500 forms/mail.
+    // TEAM per_seat(3) quotes via server and displays 7,500 forms/mail.
     await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team' } });
     await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
       target: { value: 'per_seat' },
     });
-    // Blank or zero seat counts in per_seat mode show a validation error instead of flat pools.
+    // Blank or zero seat counts in per_seat mode show a validation error instead of quoting.
     await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '' } });
     expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
     expect(screen.getByTestId('plan-calc-seats')).toHaveAttribute('aria-invalid', 'true');
@@ -303,15 +403,17 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
     expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
 
-    // TEAM per_seat(3) scales pools to 3 members, 150 GiB, 7,500 forms/mail.
     await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '3' } });
     expect(screen.queryByTestId('plan-calc-seats-error')).toBeNull();
-    expect(screen.getByTestId('plan-calc-preview')).toHaveTextContent('7,500');
+    expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('7,500');
     expect(screen.queryByTestId('plan-calc-auto-snap')).toBeNull();
+    expect(quoteSpy).toHaveBeenCalledWith({ tier: 'team', billingMode: 'per_seat', seats: 3 });
 
-    // TEAM >= 5 snaps to flat automatically.
+    // TEAM >= 5 snaps to flat automatically via server quote.
     await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '5' } });
-    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    await waitFor(() => {
+      expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    });
     expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('5');
 
     // EDU_PRO >= 7 snaps to flat automatically.
@@ -320,17 +422,63 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
       target: { value: 'per_seat' },
     });
     await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '7' } });
-    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    await waitFor(() => {
+      expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    });
     expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('7');
 
-    // TEAM_PRO >= 6 snaps to flat automatically.
+    // Quote failure surfaces a retryable error instead of silently swallowing it.
+    quoteSpy.mockRejectedValueOnce(new BackendError(500));
     await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team_pro' } });
+    expect(await screen.findByTestId('plan-calc-error')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('plan-calc-error')).toBeNull();
+      expect(screen.getByTestId('plan-calc-preview')).toBeInTheDocument();
+    });
+
+    // Seats above i32::MAX show invalid-seats message without firing a server quote.
     await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
       target: { value: 'per_seat' },
     });
-    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '6' } });
-    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
-    expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('6');
+    const callsBeforeOverflow = quoteSpy.mock.calls.length;
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), {
+      target: { value: '2147483648' },
+    });
+    expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+    expect(quoteSpy.mock.calls.length).toBe(callsBeforeOverflow);
+  });
+
+  it('clears previous-tier preview immediately while a new tier quote is in flight', async () => {
+    let resolvePending!: () => void;
+    const pendingQuote = vi.fn((request: PlanQuoteRequest) => {
+      if (request.tier === 'team_pro') {
+        return new Promise<ReturnType<typeof quoteMemoryPlan>>((resolve) => {
+          resolvePending = () => {
+            resolve(quoteMemoryPlan(request));
+          };
+        });
+      }
+      return Promise.resolve(quoteMemoryPlan(request));
+    });
+
+    render(OrgUsage, {
+      props: {
+        read: () => Promise.resolve(SAMPLE_USAGE),
+        quote: pendingQuote,
+      },
+    });
+    expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('Free');
+
+    await fireEvent.change(screen.getByTestId('plan-calc-tier'), {
+      target: { value: 'team_pro' },
+    });
+    // While the team_pro quote is pending, stale Free pools must NOT render under Team Pro.
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+
+    resolvePending();
+    expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('Team Pro');
   });
 });
 
@@ -350,7 +498,7 @@ describe('OrgPolicy hideFormBadge capability gate', () => {
       const api = {
         organization: () => Promise.resolve({ ...org }),
         workspaces: () => Promise.resolve([]),
-        members: () => Promise.resolve([]),
+        members: () => Promise.resolve({ members: [], nextCursor: null }),
         records: () => Promise.resolve([]),
         changeOrganization: (_id: string, patch: Partial<Organization>) => {
           org = { ...org, ...patch };
@@ -474,7 +622,7 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
       const api = {
         organization: () => Promise.resolve(org),
         workspaces: () => Promise.resolve([]),
-        members: () => Promise.resolve([]),
+        members: () => Promise.resolve({ members: [], nextCursor: null }),
         records: () => {
           recordReads += 1;
           if (failReload && recordReads > 1) return Promise.reject(new BackendError(500));
@@ -482,6 +630,7 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
         },
         oidcProvider: () => Promise.resolve(undefined),
         usage: () => Promise.resolve(usageData),
+        quotePlan: (_id: string, req: PlanQuoteRequest) => sampleQuote(req),
         exportAudit,
       } as unknown as Organizations;
       return { api, exportAudit };

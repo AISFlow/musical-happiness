@@ -114,7 +114,7 @@ describe('writing a body', () => {
       }),
     );
     expect(error.status).toBe(400);
-    expect(error.errors).toEqual([{ pointer: '/body', detail: error.message, reason: 'invalid' }]);
+    expect(error.errors).toEqual([{ pointer: '/body', reason: 'invalid' }]);
     expect(error.refusalAt('/body')?.reason).toBe('invalid');
   });
 

@@ -78,7 +78,7 @@ describe('the notice to set a password', () => {
     mount(() =>
       Promise.reject(
         new BackendError(400, {
-          errors: [{ pointer: '/password', reason: 'too_short', detail: 'short' }],
+          errors: [{ pointer: '/password', reason: 'too_short' }],
         }),
       ),
     );

@@ -38,7 +38,10 @@ async function adminOf(orgId: string): Promise<OrgAdmin> {
       Promise.resolve({ id: orgId, name: orgId, publicLinks: true, defaultWorkspaceId: 'w1' }),
     workspaces: () => Promise.resolve([]),
     members: () =>
-      Promise.resolve([{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }]),
+      Promise.resolve({
+        members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
+        nextCursor: null,
+      }),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(undefined),
     oidcDomains: () => Promise.resolve([]),

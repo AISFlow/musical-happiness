@@ -6,6 +6,7 @@
  * vault as a ZIP.
  */
 import type { UploadOptions } from './backend.ts';
+import type { SpreadsheetWarning } from './spreadsheet-import-types.ts';
 
 /** Source format selectable in workspace-level archive import. */
 export type WorkspaceImportFormat =
@@ -114,6 +115,7 @@ export interface ImportWarning {
   readonly code: ImportWarningCode;
   readonly item: string;
   readonly reason: string;
+  readonly spreadsheetWarning?: SpreadsheetWarning;
 }
 
 /** Result summary returned after a completed import. */

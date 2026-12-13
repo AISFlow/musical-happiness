@@ -147,7 +147,7 @@ describe('readGrid of a workbook', () => {
     });
     const grid = await readGrid('p.xlsx', new Uint8Array(file), undefined);
     expect([grid.sheets, grid.selectedSheet]).toEqual([['Raw', 'Summary'], 'Summary']);
-    expect(grid.warnings.map((warning) => warning.code)).toEqual(['other']);
+    expect(grid.warnings).toEqual([{ code: 'sheetPassedOver', name: 'Raw' }]);
     await expect(readGrid('p.xlsx', new Uint8Array(file), 'Raw')).rejects.toMatchObject({
       reason: 'spreadsheet_too_large',
     });

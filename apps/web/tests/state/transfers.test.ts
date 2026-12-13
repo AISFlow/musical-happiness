@@ -154,7 +154,7 @@ describe('uploads in the stack', () => {
       [
         new BackendError(400, {
           detail: 'name',
-          errors: [{ header: 'Upload-Metadata', reason: 'invalid', detail: 'name' }],
+          errors: [{ header: 'Upload-Metadata', reason: 'invalid' }],
         }),
         false,
       ],
@@ -541,7 +541,7 @@ describe('why an upload failed', () => {
     [
       new BackendError(400, {
         detail: 'the upload filename is too long',
-        errors: [{ header: 'Upload-Metadata', reason: 'invalid', detail: 'too long' }],
+        errors: [{ header: 'Upload-Metadata', reason: 'invalid' }],
       }),
       { failure: 'refused' },
     ],

@@ -293,9 +293,9 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&body.errors).expect("the entries serialize"),
             serde_json::json!([
-                { "pointer": "/role", "detail": "no admins", "reason": "last_admin" }
+                { "pointer": "/role", "reason": "last_admin" }
             ]),
-            "the member, with the detail and the reason of the problem"
+            "the member, with the reason of the problem"
         );
 
         let (_, body) = reported(AppError::payload_too_large(4096)).await;
@@ -313,10 +313,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&body.errors).expect("the entries serialize"),
             serde_json::json!([
-                { "pointer": "/a~1b", "detail": "no", "reason": "invalid" },
-                { "pointer": "/blocks/0/title", "detail": "no", "reason": "invalid" },
-                { "parameter": "page", "detail": "no", "reason": "invalid" },
-                { "header": "Content-Digest", "detail": "no", "reason": "invalid" },
+                { "pointer": "/a~1b", "reason": "invalid" },
+                { "pointer": "/blocks/0/title", "reason": "invalid" },
+                { "parameter": "page", "reason": "invalid" },
+                { "header": "Content-Digest", "reason": "invalid" },
             ])
         );
     }

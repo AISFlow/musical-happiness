@@ -227,6 +227,22 @@ impl MigrationSummary {
         self.warnings = inner.warnings;
         self.warnings_omitted = inner.warnings_omitted;
     }
+
+    /// Records a structured spreadsheet import warning, bounded by the summary warning cap.
+    pub fn push_spreadsheet_warning(
+        &mut self,
+        item: impl AsRef<str>,
+        warning: fvoci_model::SpreadsheetWarning,
+    ) {
+        let mut inner = ImportSummary {
+            warnings: std::mem::take(&mut self.warnings),
+            warnings_omitted: self.warnings_omitted,
+            ..ImportSummary::default()
+        };
+        inner.push_spreadsheet_warning(item, warning);
+        self.warnings = inner.warnings;
+        self.warnings_omitted = inner.warnings_omitted;
+    }
 }
 
 /// Commit result returned by `POST /w/{workspaceId}/migrations/commit`.

@@ -8,6 +8,7 @@ use fvoci_model::{
     new_id,
 };
 use fvoci_store::Store;
+use fvoci_store::personal_export::MadeAt;
 
 use crate::common;
 use crate::pages::stored;
@@ -20,19 +21,19 @@ async fn walked(
     limit: i64,
 ) -> Vec<Vec<String>> {
     let mut pages = Vec::new();
-    let mut after: Option<(i64, String)> = None;
+    let mut after: Option<MadeAt> = None;
     loop {
         let page = store
             .own_record_containers_page(
                 (user_id, workspace_id),
                 ContainerKinds::EVERY,
-                after.as_ref().map(|(at, id)| (*at, id.as_str())),
+                after.as_ref(),
                 limit,
             )
             .await
             .expect("a page is read");
         let full = usize::try_from(limit).is_ok_and(|limit| page.len() == limit);
-        after = page.last().map(|last| (last.created_at, last.id.clone()));
+        after = page.last().map(|last| last.made.clone());
         pages.push(page.into_iter().map(|container| container.id).collect());
         if !full {
             return pages;

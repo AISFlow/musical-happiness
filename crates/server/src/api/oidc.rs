@@ -19,9 +19,7 @@ use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use fvoci_model::{
-    LoginOptions, OidcStart, OidcStartRequest, Problem, RefusalReason, Refusals, shown_name,
-};
+use fvoci_model::{LoginOptions, OidcStart, OidcStartRequest, Problem, RefusalReason, Refusals};
 
 use self::cookies::{
     app_root, flow_cookie, flow_cookie_name, held_page, org_page, see_other, to_login_page,
@@ -389,11 +387,7 @@ fn link_password(body: &Bytes) -> Result<Option<String>, AppError> {
                 RefusalReason::Invalid,
                 "linkPassword must be a string",
             ),
-            (other, _) => refused.refuse(
-                other,
-                RefusalReason::Unknown,
-                format!("there is no member {:?}", shown_name(other)),
-            ),
+            (other, _) => refused.refuse(other, RefusalReason::Unknown, "unknown member"),
         }
     }
     refused.into_result()?;

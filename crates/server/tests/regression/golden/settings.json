@@ -169,7 +169,6 @@
       "detail": "timeZone must be \"auto\" or the name of an IANA time zone",
       "errors": [
         {
-          "detail": "timeZone must be \"auto\" or the name of an IANA time zone",
           "pointer": "/timeZone",
           "reason": "invalid"
         }
@@ -190,7 +189,6 @@
       "detail": "timeZone must be \"auto\" or the name of an IANA time zone",
       "errors": [
         {
-          "detail": "timeZone must be \"auto\" or the name of an IANA time zone",
           "pointer": "/timeZone",
           "reason": "invalid"
         }
@@ -211,7 +209,6 @@
       "detail": "weekStart must be one of \"auto\", \"sunday\", \"monday\", \"saturday\"",
       "errors": [
         {
-          "detail": "weekStart must be one of \"auto\", \"sunday\", \"monday\", \"saturday\"",
           "pointer": "/weekStart",
           "reason": "invalid"
         }
@@ -232,7 +229,6 @@
       "detail": "hourCycle must be one of \"auto\", \"h12\", \"h23\"",
       "errors": [
         {
-          "detail": "hourCycle must be one of \"auto\", \"h12\", \"h23\"",
           "pointer": "/hourCycle",
           "reason": "invalid"
         }
@@ -253,7 +249,6 @@
       "detail": "theme must be one of \"auto\", \"light\", \"dark\"",
       "errors": [
         {
-          "detail": "theme must be one of \"auto\", \"light\", \"dark\"",
           "pointer": "/theme",
           "reason": "invalid"
         }
@@ -274,7 +269,6 @@
       "detail": "cardOpen must be one of \"center\", \"side\", \"full\"",
       "errors": [
         {
-          "detail": "cardOpen must be one of \"center\", \"side\", \"full\"",
           "pointer": "/cardOpen",
           "reason": "invalid"
         }
@@ -295,7 +289,6 @@
       "detail": "density must be one of \"auto\", \"compact\", \"comfortable\"",
       "errors": [
         {
-          "detail": "density must be one of \"auto\", \"compact\", \"comfortable\"",
           "pointer": "/density",
           "reason": "invalid"
         }
@@ -316,7 +309,6 @@
       "detail": "haptics must be true or false",
       "errors": [
         {
-          "detail": "haptics must be true or false",
           "pointer": "/haptics",
           "reason": "invalid"
         }
@@ -337,7 +329,6 @@
       "detail": "language must be \"auto\" or a language tag such as \"ko\" or \"en-US\"",
       "errors": [
         {
-          "detail": "language must be \"auto\" or a language tag such as \"ko\" or \"en-US\"",
           "pointer": "/language",
           "reason": "invalid"
         }
@@ -358,7 +349,6 @@
       "detail": "theme must be one of \"auto\", \"light\", \"dark\"",
       "errors": [
         {
-          "detail": "theme must be one of \"auto\", \"light\", \"dark\"",
           "pointer": "/theme",
           "reason": "invalid"
         }
@@ -376,10 +366,9 @@
     "status": 400,
     "content_type": "application/problem+json",
     "body": {
-      "detail": "there is no setting \"locale\"",
+      "detail": "unknown setting",
       "errors": [
         {
-          "detail": "there is no setting \"locale\"",
           "pointer": "/locale",
           "reason": "unknown"
         }
@@ -400,7 +389,6 @@
       "detail": "theme must be one of \"auto\", \"light\", \"dark\"",
       "errors": [
         {
-          "detail": "theme must be one of \"auto\", \"light\", \"dark\"",
           "pointer": "/theme",
           "reason": "invalid"
         }
@@ -511,7 +499,6 @@
       "detail": "the name of an entry is 1 to 64 of the characters A-Z, a-z, 0-9, '_', '.' and '-'",
       "errors": [
         {
-          "detail": "the name of an entry is 1 to 64 of the characters A-Z, a-z, 0-9, '_', '.' and '-'",
           "pointer": "/updatedFields/with space",
           "reason": "invalid_characters"
         }
@@ -532,7 +519,6 @@
       "detail": "the name of an entry is 1 to 64 of the characters A-Z, a-z, 0-9, '_', '.' and '-'",
       "errors": [
         {
-          "detail": "the name of an entry is 1 to 64 of the characters A-Z, a-z, 0-9, '_', '.' and '-'",
           "pointer": "/updatedFields/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
           "reason": "too_long"
         }
@@ -553,7 +539,6 @@
       "detail": "the value of an entry is at most 4096 bytes",
       "errors": [
         {
-          "detail": "the value of an entry is at most 4096 bytes",
           "pointer": "/updatedFields/big",
           "reason": "too_long"
         }
@@ -574,7 +559,6 @@
       "detail": "a user keeps at most 100 entries of client state",
       "errors": [
         {
-          "detail": "a user keeps at most 100 entries of client state",
           "pointer": "/updatedFields",
           "reason": "invalid"
         }

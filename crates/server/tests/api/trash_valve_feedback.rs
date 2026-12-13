@@ -436,9 +436,14 @@ async fn pipa_art35_zip_export_streams_owner_data_and_diary_and_rate_limits() {
         "live board exported: {:?}",
         entries.keys().collect::<Vec<_>>()
     );
+    let trashed_at = |k: &String| k.contains("Trashed Export Board");
     assert!(
-        !entries.keys().any(|k| k.contains("Trashed Export Board")),
-        "trashed board excluded from personal export: {:?}",
+        entries
+            .keys()
+            .filter(|k| trashed_at(k))
+            .all(|k| k.starts_with("trash/boards/"))
+            && entries.keys().any(trashed_at),
+        "the trashed board in the archive's trash/ alone: {:?}",
         entries.keys().collect::<Vec<_>>()
     );
     assert!(

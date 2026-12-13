@@ -43,7 +43,7 @@
     type Account,
     type LinkedIdentity,
     type PersonalPrivacy,
-    type SignInOrganization,
+    type SignInChoices,
     type UserOrganization,
   } from '$lib/state/backend.ts';
   import { leaveOrganization } from '$lib/state/workspace-entry.ts';
@@ -52,7 +52,7 @@
   import EmailChangeHost from './EmailChangeHost.svelte';
   import LazyView from './LazyView.svelte';
   import type { Router } from './router.svelte.ts';
-  import { signInOrganizations } from './sign-in-organizations.ts';
+  import { signInChoices, signInOrganizations } from './sign-in-organizations.ts';
 
   interface Props {
     workspace: Workspace;
@@ -166,13 +166,16 @@
   /**
    * The reader's organizations that sign in through a provider, for the archive's
    * sign-in again: the account may be connected to one of them only, so each is
-   * offered and the reader chooses.
+   * offered and the reader chooses; those that could not be read are counted, for
+   * the section to say so and read them again.
    */
-  function providerOrganizations(): Promise<SignInOrganization[]> {
+  function providerOrganizations(signal?: AbortSignal): Promise<SignInChoices> {
     const current = account;
-    if (!current) return Promise.resolve([]);
-    return signInOrganizations(workspace.workspaces, (orgId: string) =>
-      current.loginOptions(orgId),
+    if (!current) return Promise.resolve({ organizations: [], unread: 0 });
+    return signInChoices(
+      workspace.workspaces,
+      (orgId: string, lookupSignal?: AbortSignal) => current.loginOptions(orgId, lookupSignal),
+      signal ? { signal } : undefined,
     );
   }
 </script>
@@ -183,8 +186,8 @@
   <LinkedSignIns
     read={() => signedIn(() => currentAccount.identities())}
     organizations={() =>
-      signInOrganizations(workspace.workspaces, (orgId: string) =>
-        currentAccount.loginOptions(orgId),
+      signInOrganizations(workspace.workspaces, (orgId: string, lookupSignal?: AbortSignal) =>
+        currentAccount.loginOptions(orgId, lookupSignal),
       )}
     {onLink}
     {onUnlink}

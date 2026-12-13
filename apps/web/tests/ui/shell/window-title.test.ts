@@ -171,7 +171,10 @@ describe('the window title', () => {
         Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
       workspaces: () => Promise.resolve([]),
       members: () =>
-        Promise.resolve([{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }]),
+        Promise.resolve({
+          members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
+          nextCursor: null,
+        }),
       records: () => Promise.resolve([]),
       oidcProvider: () => Promise.resolve(undefined),
       oidcDomains: () => Promise.resolve([]),

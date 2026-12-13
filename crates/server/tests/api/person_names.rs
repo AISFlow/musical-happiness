@@ -1,9 +1,8 @@
 //! A person's name: its parts, which of them they are shown by, their title and
 //! credentials, changed by them (`patchMe`) and seen by whoever sees them.
 
-use fvoci_model::{
-    ContainerVisibility, Credential, NameShown, OrgMember, Title, User, WorkspaceMember,
-};
+use fvoci_model::org_members::OrgMembersPage;
+use fvoci_model::{ContainerVisibility, Credential, NameShown, Title, User, WorkspaceMember};
 use serde_json::{Value, json};
 
 use crate::board_broadcasts::WorkspaceSocket;
@@ -155,7 +154,7 @@ async fn the_lists_of_members_carry_the_title_and_credentials() {
         .await
         .ok_json();
     let org_id = org_of(&th).await;
-    let org: Vec<OrgMember> = th
+    let org: OrgMembersPage = th
         .client
         .get(&format!("/org/{org_id}/members"))
         .await
@@ -166,6 +165,7 @@ async fn the_lists_of_members_carry_the_title_and_credentials() {
         .await
         .ok_json();
     let in_org = org
+        .members
         .iter()
         .find(|member| member.user_id == kim.id)
         .expect("a member of the organization");

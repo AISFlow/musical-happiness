@@ -31,7 +31,7 @@ pub(in crate::api::contract) const BOARDS: &[(&str, Members)] = &[
     ("DateMark", Members::AsWritten),
     ("FormulaFault", Members::AsWritten),
     ("FormulaType", Members::AsWritten),
-    ("FormulaError", Members::All),
+    ("FormulaError", Members::AllBut(&["expected", "found"])),
     ("FormulaErrorKind", Members::AsWritten),
     ("FormulaPreview", Members::AllBut(&["valueType", "error"])),
     ("FormulaPreviewRequest", Members::Only(&["formula"])),

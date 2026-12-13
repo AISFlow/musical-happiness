@@ -142,7 +142,7 @@ pub(crate) fn paging_from_strings(page: &str, per_page: &str) -> Result<ListPage
 
 /// A count of the query parameter `name` (`default` if it is empty) within `range`,
 /// as the type `T` holds it.
-fn count_param<T: TryFrom<u32>>(
+pub(crate) fn count_param<T: TryFrom<u32>>(
     text: &str,
     name: &str,
     default: u32,

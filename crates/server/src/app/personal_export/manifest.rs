@@ -1,6 +1,8 @@
 //! `manifest.json` of the member's own download: when it was made, for whom, of which
 //! workspace if it is a part, how many of each kind it holds, the folders it holds in
-//! part, and how many of the member's blocks it left out as another wrote them last. Its `formatVersion` stays 1 while a reader of an older
+//! part, how many of the member's blocks it left out as another wrote them last, and
+//! what it holds of theirs in the trash (`trash`: its folders and counts). Its
+//! `formatVersion` stays 1 while a reader of an older
 //! archive finds what it read where it was: a kind joins as a folder of its own and
 //! counts of its own, and no entry before it changes.
 
@@ -9,6 +11,7 @@ use serde_json::json;
 use super::comments::CommentCount;
 use super::json::to_pretty_json;
 use super::pages::Written;
+use super::trash::TrashCounts;
 use super::trips::TripCount;
 use crate::app::export::utc;
 use crate::error::AppError;
@@ -49,6 +52,8 @@ pub(super) struct ExportCounts {
     /// the organizations' study data the session stopped opening, of which something
     /// was written: they hold what was read of them before.
     partial: Vec<String>,
+    /// What the archive holds in `trash/`.
+    pub(super) trash: TrashCounts,
 }
 
 /// What one container counts for once it is written whole, past the files of it that
@@ -79,7 +84,7 @@ impl ExportCounts {
         self.inline_comments += comments.inline_comments;
         if !files.whole {
             if files.count > 0 {
-                self.partial.push(folder.to_owned());
+                self.add_partial(folder.to_owned());
             }
             return;
         }
@@ -101,9 +106,23 @@ impl ExportCounts {
         }
     }
 
-    /// Lists the folder `folder`, of which something was written, as held in part.
+    /// Lists the folder `folder` as held in part, without duplicates.
     pub(super) fn add_partial(&mut self, folder: String) {
-        self.partial.push(folder);
+        if !self.partial.contains(&folder) {
+            self.partial.push(folder);
+        }
+    }
+
+    /// Lists the folder `folder` of `trash/`, which holds `written` files, and as held in
+    /// part too if it was not written whole; nothing if no file was written in it.
+    pub(super) fn add_trash_folder(&mut self, folder: String, written: Written<u64>) {
+        if written.count == 0 {
+            return;
+        }
+        if !written.whole {
+            self.add_partial(folder.clone());
+        }
+        self.trash.folders.push(folder);
     }
 
     /// The bytes of `manifest.json` of an archive of `user_id`'s made at `exported_at`:
@@ -122,6 +141,7 @@ impl ExportCounts {
             "userId": user_id,
             "partial": self.partial,
             "leftOut": {"lastWrittenByOthers": self.last_written_by_others},
+            "trash": &self.trash,
             "counts": {
                 "boards": self.boards,
                 "cards": self.cards,

@@ -78,7 +78,7 @@ function checkStudyDaysField(bits: number): number {
   if (!isValidStudyDays(bits)) {
     fail(400, 'studyDays must be a weekday bitmask from 1 to 127', {
       field: 'studyDays',
-      reason: 'invalid',
+      reason: 'out_of_range',
     });
   }
   return bits;
@@ -94,7 +94,7 @@ function checkWindow(start: CalendarDate, target: CalendarDate, studyDays: numbe
   if (daysBetween(start, target) > MAX_SCHEDULE_SPAN_DAYS) {
     fail(400, `schedule span must be at most ${MAX_SCHEDULE_SPAN_DAYS} days`, {
       field: 'targetDate',
-      reason: 'invalid',
+      reason: 'too_long',
     });
   }
   if (!hasStudyDayInRange(start, target, studyDays)) {

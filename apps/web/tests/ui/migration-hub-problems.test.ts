@@ -127,7 +127,7 @@ describe('what the migration hub says', () => {
     vi.spyOn(api, 'commit').mockRejectedValueOnce(
       new BackendError(400, {
         detail: 'mapped author is not an active member of this workspace',
-        errors: [{ pointer: '/authorMap', reason: 'invalid', detail: 'not a member' }],
+        errors: [{ pointer: '/authorMap', reason: 'invalid' }],
       }),
     );
     await fireEvent.click(screen.getByTestId('migration-commit-button'));

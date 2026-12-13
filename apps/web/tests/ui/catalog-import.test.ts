@@ -120,7 +120,7 @@ describe('the catalog import drawer', () => {
   it('says what a full catalog left out, and the catalog limit only when it is refused', async () => {
     const limit = new BackendError(400, {
       detail: 'a workspace has at most 50 catalogs',
-      errors: [{ pointer: '/title', detail: 'at most 50', reason: 'too_long' }],
+      errors: [{ pointer: '/title', reason: 'too_long' }],
     });
     const importPlaces = vi
       .fn<CatalogsApi['importPlaces']>()

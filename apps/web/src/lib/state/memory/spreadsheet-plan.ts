@@ -223,24 +223,17 @@ function choiceWarnings(
   const choices = type === 'select' ? [cell] : splitChoices(cell);
   const past = choices.length - MAX_CHOICES_PER_CELL;
   if (past > 0)
-    warn(
-      warnings,
-      'valueDropped',
-      `${past} choices past the first ${MAX_CHOICES_PER_CELL} were left out`,
+    warn(warnings, {
+      code: 'choicesDropped',
       row,
       column,
-    );
+      count: past,
+      limit: MAX_CHOICES_PER_CELL,
+    });
   const long = choices
     .slice(0, MAX_CHOICES_PER_CELL)
     .some((choice) => Array.from(choice.normalize('NFC')).length > MAX_OPTION_LABEL_CHARS);
-  if (long)
-    warn(
-      warnings,
-      'valueCut',
-      `a choice was cut to ${MAX_OPTION_LABEL_CHARS} characters`,
-      row,
-      column,
-    );
+  if (long) warn(warnings, { code: 'choiceCut', row, column, limit: MAX_OPTION_LABEL_CHARS });
 }
 
 /** The body a row's Markdown makes, read as the server reads it; none for none. */
@@ -260,13 +253,11 @@ function bodyOf(
 ): DocNode | null {
   const kept = markdown.replace(FILE_TARGET, '');
   if (kept !== markdown)
-    warn(
-      warnings,
-      'bodyDropped',
-      'the images and files the Markdown names were left out: an import brings no files',
+    warn(warnings, {
+      code: 'bodyFilesDropped',
       row,
-      column,
-    );
+      ...(column === undefined ? {} : { column }),
+    });
   const { content } = markdownToBlocks(kept);
   return content.length === 0 ? null : { type: 'doc', content };
 }
@@ -387,13 +378,7 @@ export function planCards(
     let title = trimWhite(layout.title === undefined ? '' : (row.cells[layout.title] ?? ''));
     if (Array.from(title).length > TITLE_MAX_CHARS) {
       title = Array.from(title).slice(0, TITLE_MAX_CHARS).join('');
-      warn(
-        warnings,
-        'titleCut',
-        `the title was cut to ${TITLE_MAX_CHARS} characters`,
-        row.number,
-        layout.title,
-      );
+      warn(warnings, { code: 'titleCut', row: row.number, limit: TITLE_MAX_CHARS });
     }
     const properties: Record<string, unknown> = {};
     columns.forEach(({ column, property }, index) => {
@@ -401,13 +386,11 @@ export function planCards(
       if (text === '') return;
       const value = valueOf(property, text, keysOf.get(property.id) ?? new Map<string, string>());
       if (value === undefined || value === null) {
-        const code = value === null ? 'optionLimit' : 'valueDropped';
         warn(
           warnings,
-          code,
-          `the value does not fit the property "${property.name}"`,
-          row.number,
-          column,
+          value === null
+            ? { code: 'optionLimit', row: row.number, column }
+            : { code: 'valueMismatch', row: row.number, column, propertyType: property.type },
         );
         return;
       }

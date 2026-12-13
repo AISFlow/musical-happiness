@@ -46,18 +46,17 @@ refusal_reasons! {
     /// a `multiSelect` that its property no longer has, as when the option was taken
     /// away or replaced after the question was read.
     UnknownOption => "unknown_option";
+    /// The value is one another member of the request already has: a name or an
+    /// identifier given twice where each is one of its own.
+    Duplicate => "duplicate";
+    /// The value is a name the server keeps for itself, such as a reserved front matter
+    /// property name (`tags`, `aliases`, `title`, `created`, `updated`, `icon`).
+    Reserved => "reserved";
+    /// The value is outside the range the member takes: a limit or a weekday bitmask
+    /// past its bounds.
+    OutOfRange => "out_of_range";
     /// The value is one the member cannot have, for a cause no finer than that.
     Invalid => "invalid";
-}
-
-/// How much of a name of the client's own the words of a refusal show.
-pub const NAME_SHOWN_CHARS: usize = 64;
-
-/// A name of the client's own as the words of a refusal show it: at most
-/// [`NAME_SHOWN_CHARS`] characters of it, since it may be as long as a request.
-#[must_use]
-pub fn shown_name(name: &str) -> String {
-    crate::ellipsized(name, NAME_SHOWN_CHARS)
 }
 
 /// One member of a request body that a check refused.
@@ -67,7 +66,8 @@ pub struct Refusal {
     pub pointer: String,
     /// Why it was refused.
     pub reason: RefusalReason,
-    /// What is wrong with it, in English; sent to the client as it is.
+    /// What is wrong with it, in English, for logs, tests, and a single-refusal problem's
+    /// top-level `detail`; never sent in `errors` entries and never echoing request text.
     pub detail: String,
 }
 

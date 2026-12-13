@@ -74,12 +74,12 @@ describe('what the dialog says of a refusal', () => {
   });
 
   it('says what is wrong with the name beside the field', () => {
-    const errors = [{ pointer: '/name', reason: 'too_long', detail: 'too long' }];
+    const errors = [{ pointer: '/name', reason: 'too_long' }];
     const long = newOrganizationProblemOf(new BackendError(400, { errors }));
     expect(long.ofName).toBe(true);
     const odd = newOrganizationProblemOf(
       new BackendError(400, {
-        errors: [{ pointer: '/name', reason: 'invalid_characters', detail: 'odd' }],
+        errors: [{ pointer: '/name', reason: 'invalid_characters' }],
       }),
     );
     expect(odd.ofName).toBe(true);

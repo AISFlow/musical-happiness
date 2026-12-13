@@ -5,7 +5,7 @@
  * lists stay as they were.
  */
 import type { OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from './assistant.ts';
-import type { OrgUsage } from './plan-types.ts';
+import type { OrgUsage, PlanQuote, PlanQuoteRequest } from './plan-types.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
 import type { MemberApiToken } from './api-tokens.ts';
 import type {
@@ -17,6 +17,8 @@ import type { OrgWebhooks } from './org-webhooks.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
 import { noteCopyOut } from './copy-out.svelte.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from './oidc.ts';
+import { OrgMembersRoster } from './org-members-roster.svelte.ts';
+import { refusalOf, type OrgRefusal } from './org-refusal.ts';
 import type {
   AuditRecord,
   Organization,
@@ -25,6 +27,8 @@ import type {
   OrgRole,
   OrgWorkspace,
 } from './organization.ts';
+
+export { refusalOf, type OrgRefusal } from './org-refusal.ts';
 
 /**
  * `sso`: the organization takes no password and the session was made another
@@ -45,40 +49,6 @@ interface Shell {
   renamedOrganization?(orgId: string, name: string): void;
 }
 
-/** Why a change was refused, as the screen tells it. */
-export type OrgRefusal =
-  | 'name_taken'
-  | 'default_workspace'
-  | 'last_org_admin'
-  | 'cannot_remove_self'
-  | 'last_instance_admin'
-  | 'sole_org_admin'
-  | 'alone_in_organization'
-  | 'not_found'
-  | 'failed';
-
-export function refusalOf(error: unknown): OrgRefusal {
-  if (!isBackendError(error)) return 'failed';
-  switch (error.reason) {
-    case 'workspace_name_taken':
-      return 'name_taken';
-    case 'default_workspace':
-      return 'default_workspace';
-    case 'last_org_admin':
-      return 'last_org_admin';
-    case 'cannot_remove_self':
-      return 'cannot_remove_self';
-    case 'last_instance_admin':
-      return 'last_instance_admin';
-    case 'sole_org_admin':
-      return 'sole_org_admin';
-    case 'alone_in_organization':
-      return 'alone_in_organization';
-    default:
-      return error.status === 404 ? 'not_found' : 'failed';
-  }
-}
-
 export class OrgAdmin {
   readonly orgId: string;
   readonly #api: Organizations;
@@ -86,7 +56,7 @@ export class OrgAdmin {
   status = $state<OrgStatus>('loading');
   organization = $state.raw<Organization | undefined>(undefined);
   workspaces = $state.raw<OrgWorkspace[]>([]);
-  members = $state.raw<OrgMember[]>([]);
+  readonly #roster: OrgMembersRoster;
   records = $state.raw<AuditRecord[]>([]);
   /** What the last change came to when it was refused; undefined after one that was not. */
   refusal = $state<OrgRefusal | undefined>(undefined);
@@ -103,6 +73,8 @@ export class OrgAdmin {
   canExportAuditLog = $state(false);
   /** The records were not read again after the audit log was saved (`reloadRecords`). */
   recordsStale = $state(false);
+  /** Bumps on full reload and immediately on member removal so `OrgUsage` refreshes in place. */
+  usageRevision = $state(0);
 
   readonly #shell: Shell | undefined;
   #loadSeq = 0;
@@ -118,6 +90,51 @@ export class OrgAdmin {
     this.#api = api;
     this.orgId = orgId;
     this.#shell = shell;
+    this.#roster = new OrgMembersRoster(api, orgId, {
+      onSignedOut: (error) => {
+        this.#shell?.report('load', error);
+      },
+      onSso: () => {
+        this.status = 'sso';
+        this.#shell?.evictOrg?.(this.orgId);
+      },
+    });
+  }
+
+  get members(): OrgMember[] {
+    return this.#roster.members;
+  }
+
+  get membersNextCursor(): string | null {
+    return this.#roster.nextCursor;
+  }
+
+  get membersQuery(): string {
+    return this.#roster.query;
+  }
+
+  get membersLoadedQuery(): string {
+    return this.#roster.loadedQuery;
+  }
+
+  get membersSearching(): boolean {
+    return this.#roster.searching;
+  }
+
+  get membersLoadingMore(): boolean {
+    return this.#roster.loadingMore;
+  }
+
+  get membersLoading(): boolean {
+    return this.#roster.loading;
+  }
+
+  get membersError(): boolean {
+    return this.#roster.error;
+  }
+
+  get membersErrorKind(): 'replace' | 'append' | null {
+    return this.#roster.errorKind;
   }
 
   readonly inUse = $derived(
@@ -127,23 +144,29 @@ export class OrgAdmin {
     this.workspaces.filter((workspace) => workspace.deletedAt !== undefined),
   );
 
-  async load(): Promise<void> {
+  load(): Promise<void> {
+    return this.#load(true);
+  }
+
+  async #load(refreshUsage: boolean): Promise<void> {
     const loadSeq = ++this.#loadSeq;
     const recordsSeq = ++this.#recordsSeq;
+    const memberLoad = this.#roster.beginFullLoad();
     try {
-      const [organization, workspaces, members, records] = await Promise.all([
+      const [organization, workspaces, memberPage, records] = await Promise.all([
         this.#api.organization(this.orgId),
         this.#api.workspaces(this.orgId),
-        this.#api.members(this.orgId),
+        this.#roster.fetchFullLoad(memberLoad),
         this.#api.records(this.orgId),
       ]);
       if (loadSeq === this.#loadSeq) {
         this.organization = organization;
         noteCopyOut(organization.id, organization.allowCopyOut);
         this.workspaces = workspaces;
-        this.members = members;
         this.status = 'ready';
+        if (refreshUsage) this.usageRevision += 1;
       }
+      if (memberPage) this.#roster.applyFullLoad(memberLoad, memberPage);
       if (recordsSeq === this.#recordsSeq) [this.records, this.recordsStale] = [records, false];
     } catch (error) {
       if (loadSeq !== this.#loadSeq) return;
@@ -157,7 +180,24 @@ export class OrgAdmin {
       }
       this.status = isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
       if (this.status === 'failed' && isSignedOut(error)) this.#shell?.report('load', error);
+    } finally {
+      this.#roster.finishFullLoad(memberLoad.seq);
     }
+  }
+
+  /** Searches members on the server, resetting to the first cursor page. */
+  searchMembers(query: string): Promise<void> {
+    return this.#roster.search(query);
+  }
+
+  /** Loads the next cursor page of members and appends unique rows. */
+  loadMoreMembers(): Promise<void> {
+    return this.#roster.loadMore();
+  }
+
+  /** Retries whichever member read failed last (append page vs fresh search). */
+  retryMembers(): Promise<void> {
+    return this.#roster.retry();
   }
 
   /** Does `step`, then reads everything again however it ended: the records name what changed. */
@@ -170,7 +210,10 @@ export class OrgAdmin {
   }
 
   /** Runs a change, then reads everything again. False when it was refused. */
-  async #change(step: () => Promise<unknown>): Promise<boolean> {
+  async #change(
+    step: () => Promise<unknown>,
+    refreshUsageOnReload: () => boolean = () => true,
+  ): Promise<boolean> {
     if (this.busy) return false;
     this.busy = true;
     try {
@@ -181,7 +224,7 @@ export class OrgAdmin {
       this.refusal = refusalOf(error);
       return false;
     } finally {
-      await this.load();
+      await this.#load(refreshUsageOnReload());
       this.busy = false;
     }
   }
@@ -293,10 +336,16 @@ export class OrgAdmin {
   }
 
   removeMember(userId: string): Promise<boolean> {
-    return this.#change(async () => {
-      await this.#api.removeMember(this.orgId, userId);
-      this.#shell?.evictOrg?.(this.orgId);
-    });
+    let usageRefreshed = false;
+    return this.#change(
+      async () => {
+        await this.#api.removeMember(this.orgId, userId);
+        this.usageRevision += 1;
+        usageRefreshed = true;
+        this.#shell?.evictOrg?.(this.orgId);
+      },
+      () => !usageRefreshed,
+    );
   }
 
   /** Gives the organization another name; empty leaves it unnamed. */
@@ -363,6 +412,11 @@ export class OrgAdmin {
       this.canExportAuditLog = data.entitlements.canExportAuditLog;
     }
     return data;
+  }
+
+  /** Server-owned plan quote for the organization plan calculator. */
+  quotePlan(request: PlanQuoteRequest): Promise<PlanQuote> {
+    return this.#api.quotePlan(this.orgId, request);
   }
 
   /** The personal API tokens of its members that reach its workspaces. */

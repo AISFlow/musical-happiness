@@ -40,15 +40,18 @@ mod markdown;
 mod pages;
 mod study;
 mod support;
+mod trash;
 mod trips;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use fvoci_model::{
     Block, BlockType, ContainerKind, ContainerKinds, ENTRY_DATE_FIELD, OrgKind, Session,
     UserWorkspace,
 };
-use fvoci_store::personal_export::{ExportedContainer, OWN_CONTAINER_PAGE_MAX};
+use fvoci_store::personal_export::{
+    ExportedContainer, MadeAt, OWN_CONTAINER_PAGE_MAX, WatermarkScope,
+};
 
 use self::comments::CommentCount;
 use self::frame::{Folders, Frame};
@@ -58,6 +61,7 @@ use self::markdown::MarkdownFile;
 use self::pages::{Run, Written};
 pub(super) use self::support::PersonalExportLimiter;
 use self::support::{ExportKind, UniqueNames};
+use self::trash::TrashContext;
 use super::body_markdown::MarkdownReader;
 use super::export::{ArchiveWriter, Budget, ExportedArchive};
 use super::oidc_pending::require_fresh_sign_in;
@@ -297,42 +301,67 @@ impl App {
             dir: &ws_dir,
             kind: ws.kind,
         };
+        let trash_before = org_app
+            .store()
+            .own_trash_watermark((run.user_id(), &ws.id), WatermarkScope::Current)
+            .await?;
+        let mut live_whole = HashSet::new();
         let mut folders = Folders::default();
-        let mut after: Option<(i64, String)> = None;
+        let mut after: Option<MadeAt> = None;
         loop {
-            let at = after.as_ref().map(|(made, id)| (*made, id.as_str()));
             let page = org_app
                 .store()
                 .own_record_containers_page(
                     (run.user_id(), &ws.id),
                     ContainerKinds::EVERY,
-                    at,
+                    after.as_ref(),
                     OWN_CONTAINER_PAGE_MAX,
                 )
                 .await?;
             for container in &page {
-                org_app
+                if org_app
                     .export_container(writer, space, container, &mut folders, counts)
-                    .await?;
+                    .await?
+                {
+                    live_whole.insert(container.id.clone());
+                }
             }
             match page.last() {
                 Some(last)
                     if i64::try_from(page.len()).is_ok_and(|n| n == OWN_CONTAINER_PAGE_MAX) =>
                 {
-                    after = Some((last.created_at, last.id.clone()));
+                    after = Some(last.made.clone());
                 }
-                _ => return Ok(()),
+                _ => break,
             }
         }
+        let context = TrashContext {
+            live_whole: &live_whole,
+            before: trash_before,
+        };
+        org_app
+            .export_workspace_trash(writer, space, context, counts)
+            .await?;
+        if trash_before.has_trash() {
+            let trash_after = org_app
+                .store()
+                .own_trash_watermark((run.user_id(), &ws.id), WatermarkScope::UpTo(trash_before))
+                .await?;
+            if trash_before.changed_in(&trash_after) {
+                counts.add_partial(format!("trash/{ws_dir}"));
+            }
+        }
+        Ok(())
     }
 
     /// Writes what the caller made and wrote of `container`, of the workspace `space`,
     /// into its kind's folder, with its frame while they read it ([`Run::holds`]), then
-    /// the comments they wrote in it, and counts what it wrote; nothing if it is no
-    /// longer held (listed when the run began). One that stops being held while it is
-    /// written is counted by what was written of it, and listed as written in part
-    /// ([`ExportCounts::add_container`]). A diary is in its owner's archive alone: the
-    /// only personal space the archive walks for one is the one the caller owns.
+    /// the comments they wrote in it, and counts what it wrote; returns `true` if at least
+    /// one file of it was written whole. Nothing if it is no longer held (listed when the
+    /// run began). One that stops being held while it is written is counted by what was
+    /// written of it, and listed as written in part ([`ExportCounts::add_container`]). A
+    /// diary is in its owner's archive alone: the only personal space the archive walks
+    /// for one is the one the caller owns.
     async fn export_container(
         &self,
         writer: &mut ArchiveWriter,
@@ -340,10 +369,10 @@ impl App {
         container: &ExportedContainer,
         folders: &mut Folders,
         counts: &mut ExportCounts,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let personal = space.kind == OrgKind::Personal;
         if container.kind == ContainerKind::Diary && !personal {
-            return Ok(());
+            return Ok(false);
         }
         // One frame for the whole of the container's writing: what its pages and its
         // comments find withheld stays withheld for the rest of it.
@@ -352,18 +381,18 @@ impl App {
             .holds(self, space.reader.workspace_id, &container.id)
             .await?
         else {
-            return Ok(());
+            return Ok(false);
         };
-        let folder = folders.of(container, space.dir, frame);
+        let folder = folders.of(container.kind, frame.name(container), space.dir);
         let Some((files, whole)) = self
             .export_container_kind(writer, space, (container, &mut frame), &folder, counts)
             .await?
         else {
-            return Ok(());
+            return Ok(false);
         };
         if !files.whole {
             counts.add_container(&folder, files, CommentCount::default(), whole);
-            return Ok(());
+            return Ok(false);
         }
         let comments = self
             .archive_comments(writer, space, (&container.id, &mut frame), &folder)
@@ -372,8 +401,9 @@ impl App {
             count: files.count + comments.count.files(),
             whole: comments.whole,
         };
+        let written_whole = files.whole && files.count > 0;
         counts.add_container(&folder, files, comments.count, whole);
-        Ok(())
+        Ok(written_whole)
     }
 
     /// Writes what the caller made and wrote of `container` as its kind has it into

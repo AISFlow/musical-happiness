@@ -254,7 +254,6 @@
       "detail": "an invitation makes a member or a guest",
       "errors": [
         {
-          "detail": "an invitation makes a member or a guest",
           "pointer": "/role",
           "reason": "invalid"
         }
@@ -275,7 +274,6 @@
       "detail": "an invitation for members names no board",
       "errors": [
         {
-          "detail": "an invitation for members names no board",
           "pointer": "/containerId",
           "reason": "invalid"
         }
@@ -355,7 +353,6 @@
       "detail": "isAdmin must be true or false",
       "errors": [
         {
-          "detail": "isAdmin must be true or false",
           "pointer": "/isAdmin",
           "reason": "invalid"
         }

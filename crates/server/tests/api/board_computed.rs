@@ -193,7 +193,21 @@ async fn a_formula_is_tried_on_the_board_before_it_is_saved() {
         .await
         .ok_json();
     assert!(broken.get("valueType").is_none(), "{broken}");
-    assert_eq!(broken["error"]["kind"], json!("syntax"));
+    assert_eq!(
+        broken["error"],
+        json!({"kind": "syntax", "at": 5}),
+        "a kind and a place, and no prose"
+    );
+    let mixed: Value = ts
+        .client
+        .post(&path, &json!({"formula": "prop(\"Estimate\") + \"x\""}))
+        .await
+        .ok_json();
+    assert_eq!(
+        mixed["error"],
+        json!({"kind": "typeMismatch", "at": 19, "expected": "number", "found": "text"}),
+        "a mismatch names the types it met"
+    );
     let looping: Value = ts
         .client
         .post(
@@ -202,7 +216,26 @@ async fn a_formula_is_tried_on_the_board_before_it_is_saved() {
         )
         .await
         .ok_json();
-    assert_eq!(looping["error"]["kind"], json!("cycle"));
+    assert_eq!(
+        looping["error"],
+        json!({"kind": "cycle", "at": 0}),
+        "cycle carries no prose"
+    );
+    for (formula, expected_error) in [
+        ("nope(1)", json!({"kind": "unknownFunction", "at": 0})),
+        ("abs(1, 2)", json!({"kind": "arity", "at": 0})),
+        (
+            "prop(\"Missing\")",
+            json!({"kind": "unknownProperty", "at": 0}),
+        ),
+    ] {
+        let answered: Value = ts
+            .client
+            .post(&path, &json!({"formula": formula}))
+            .await
+            .ok_json();
+        assert_eq!(answered["error"], expected_error, "{formula}");
+    }
     ts.teardown().await;
 }
 

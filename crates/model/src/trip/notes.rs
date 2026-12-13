@@ -38,7 +38,7 @@ pub struct TripNote {
     pub id: String,
     /// The trip the note is of.
     pub trip_id: String,
-    /// The note's title (`Day 1`, `개요 · 예약 · 준비`, …).
+    /// The note's title: empty for an untitled day, which the reader's language names.
     pub title: String,
     /// Which section of the trip the note is.
     pub section_kind: TripSectionKind,

@@ -3,7 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{BillingMode, Capability, Entitlements, Limit, PerSeatScaling, Tier};
+use super::{
+    BillingMode, Capability, EduStatus, Entitlements, Limit, PerSeatScaling, Tier, UsageMeter,
+};
 
 /// What an operator sets in place of the values of an organization's tier, each on its
 /// own: a value takes its tier's value's place, raising it as well as lowering it; none
@@ -245,6 +247,10 @@ pub struct TierEntitlements {
     pub per_seat_mail_per_month: Option<u64>,
     /// Monthly form submissions added per licensed seat (`null` for flat-only tiers).
     pub per_seat_forms_per_month: Option<u64>,
+    /// Whether this tier supports orthogonal `per_seat` billing.
+    pub supports_per_seat: bool,
+    /// Whether an operator may mark an organization on this tier as an alpha early adopter.
+    pub allows_alpha_early_adopter: bool,
 }
 
 impl TierEntitlements {
@@ -263,6 +269,8 @@ impl TierEntitlements {
             per_seat_storage_bytes: per_seat.map(|s| s.storage_bytes),
             per_seat_mail_per_month: per_seat.map(|s| s.mail_per_month),
             per_seat_forms_per_month: per_seat.map(|s| s.forms_per_month),
+            supports_per_seat: tier.supports_per_seat() && per_seat.is_some(),
+            allows_alpha_early_adopter: tier.allows_alpha_early_adopter(),
         }
     }
 }
@@ -299,6 +307,9 @@ pub struct OrgUsage {
     pub entitlements: EntitlementsView,
     /// What it used.
     pub usage: UsageMeters,
+    /// Server-computed threshold meters for metered capabilities (accounting for
+    /// `form_grace` on `form_submissions_per_month`).
+    pub meters: Vec<UsageMeter>,
     /// The month (UTC) the monthly meters count, `YYYY-MM`.
     pub period: String,
     /// When the monthly meters start anew, in milliseconds since the Unix epoch.
@@ -307,6 +318,9 @@ pub struct OrgUsage {
     pub tiers: Vec<TierEntitlements>,
     /// Whether this organization is eligible to start EDU self-service verification.
     pub can_request_edu: bool,
+    /// Server-computed EDU self-service verification standing (`none`, `requestable`,
+    /// `pending`, or `verified`).
+    pub edu_status: EduStatus,
     /// When this organization completed EDU verification, in milliseconds since the Unix
     /// epoch; `null` if it has not.
     pub edu_verified_at: Option<i64>,

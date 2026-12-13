@@ -163,7 +163,7 @@ describe('the page of an invitation', () => {
           new BackendError(409, {
             detail: 'taken',
             reason: 'email_taken',
-            errors: [{ pointer: '/account/email', detail: 'taken', reason: 'email_taken' }],
+            errors: [{ pointer: '/account/email', reason: 'email_taken' }],
           }),
         ),
     });

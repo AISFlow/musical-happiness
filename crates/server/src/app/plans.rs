@@ -18,6 +18,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use fvoci_model::entitlements::{EduRequestState, EduStatus, UsageMeter};
 use fvoci_model::{
     Capability, Ceilings, ContainerKind, EntitlementMode, Entitlements, FileRecord, Limit,
     NotificationKind, OrgUsage, PeriodYm, SearchKind, Session, TierEntitlements, UsageMeters,
@@ -371,32 +372,46 @@ impl App {
         let period = PeriodYm::of_millis(now)
             .map_err(|_| AppError::internal("the clock is past the months it counts"))?;
         let mode = self.store().entitlement_mode();
-        let plan = self.store().org_plan().await?;
+        let snapshot = self.store().org_plan_with_edu(now).await?;
+        let plan = snapshot.plan;
         let counted = self.store().counted_usage(period).await?;
         let storage = self.store().organization_storage_bytes().await?;
         let tiers = self.tier_catalog().await?;
-        let edu_verified_at = self.store().edu_verified_at().await?;
+        let edu_verified_at = snapshot.edu_verified_at;
         let can_request_edu = plan.grantable
             && plan.tier.can_self_verify_edu()
             && self.config().mail_enabled()
             && self.config().secret_key.is_some();
+        let edu_request = if !can_request_edu {
+            EduRequestState::Ineligible
+        } else if snapshot.has_pending_edu_request {
+            EduRequestState::Pending
+        } else {
+            EduRequestState::Requestable
+        };
+        let resolved = self.within_server_limits(plan.resolve(mode));
+        let usage = UsageMeters {
+            members: counted.members,
+            storage_bytes: u64::try_from(storage).unwrap_or(0),
+            form_submissions: counted.form_submissions,
+            workspace_mail: counted.workspace_mail,
+        };
+        let meters = UsageMeter::for_usage(&resolved, &usage);
+        let edu_status = EduStatus::resolve(plan.tier, edu_request, edu_verified_at);
         Ok(OrgUsage {
             enforced: matches!(mode, EntitlementMode::On),
             tier: plan.tier,
             billing_mode: plan.billing_mode,
             licensed_seats: plan.licensed_seats,
-            entitlements: self.within_server_limits(plan.resolve(mode)).into(),
-            usage: UsageMeters {
-                members: counted.members,
-                storage_bytes: u64::try_from(storage).unwrap_or(0),
-                form_submissions: counted.form_submissions,
-                workspace_mail: counted.workspace_mail,
-            },
+            entitlements: resolved.into(),
+            usage,
+            meters,
             period: period.to_string(),
             resets_at: period.resets_at_millis(),
             tiers,
             can_request_edu,
             edu_verified_at,
+            edu_status,
         })
     }
 

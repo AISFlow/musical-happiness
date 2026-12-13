@@ -16,6 +16,7 @@
 mod billing;
 mod grant;
 mod period;
+mod quote;
 mod wire;
 
 pub use billing::{
@@ -26,6 +27,7 @@ pub use grant::{
     OperatorOrgEntitlements,
 };
 pub use period::{ParsePeriodError, PeriodYm};
+pub use quote::{EduRequestState, EduStatus, MeterState, PlanQuote, PlanQuoteRequest, UsageMeter};
 pub use wire::{EntitlementOverrides, EntitlementsView, OrgUsage, TierEntitlements, UsageMeters};
 
 use crate::OrgKind;

@@ -327,7 +327,7 @@ impl Store {
         course_id: &str,
         unit_id: &str,
         limits: CourseLimits,
-        user_id: &str,
+        _user_id: &str,
     ) -> Result<Written, StoreError> {
         self.transaction(async |scope| {
             if containers::lock_container_of_kind(scope, course_id).await?
@@ -337,7 +337,7 @@ impl Store {
             }
             let deletion =
                 page_trash::deletion_of(scope, course_id, unit_id, &COURSE_TYPES).await?;
-            undelete(scope, course_id, unit_id, deletion, limits, user_id).await
+            undelete(scope, course_id, unit_id, deletion, limits).await
         })
         .await
     }
@@ -385,7 +385,6 @@ async fn undelete(
     unit_id: &str,
     deletion: page_trash::Deletion,
     limits: CourseLimits,
-    user_id: &str,
 ) -> Result<Written, StoreError> {
     let invalid = |source| StoreError::InvalidBlock {
         id: unit_id.to_owned(),
@@ -438,7 +437,7 @@ async fn undelete(
         }
     }
     let now = scope.now_millis();
-    let mut units = take_blocks_out_of_trash(scope, &deletion.id, user_id, now, |block| {
+    let mut units = take_blocks_out_of_trash(scope, &deletion.id, now, |block| {
         if let Some(top) = tops.iter().find(|top| top.id == block.id) {
             block.parent_id.clone_from(&top.parent_id);
             block.fields.clone_from(&top.fields);

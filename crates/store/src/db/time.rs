@@ -21,9 +21,19 @@ pub(crate) const EARLIEST_MILLIS: i64 = -210_866_803_200_000;
 /// The latest time a `timestamptz` holds: the last millisecond of 294276 AD, UTC.
 pub(crate) const LATEST_MILLIS: i64 = 9_224_318_015_999_999;
 
+/// The earliest time a `timestamptz` holds, in microseconds since the Unix epoch.
+pub(crate) const EARLIEST_MICROS: i64 = -210_866_803_200_000_000;
+
+/// The latest finite time representable in Unix epoch microseconds (`i64::MAX` is reserved
+/// for PostgreSQL's `infinity`).
+pub(crate) const LATEST_MICROS: i64 = i64::MAX - 1;
+
 /// Midnight UTC of 1 January 2000, from which PostgreSQL counts the microseconds of a
 /// `timestamptz`, in milliseconds since the Unix epoch.
 const POSTGRES_EPOCH_MILLIS: i64 = 946_684_800_000;
+
+/// Midnight UTC of 1 January 2000, in microseconds since the Unix epoch.
+const POSTGRES_EPOCH_MICROS: i64 = POSTGRES_EPOCH_MILLIS * MICROS_A_MILLI;
 
 /// The type `date` of PostgreSQL, by its fixed identifier (`pg_type.oid`).
 const DATE: Oid = Oid(1082);
@@ -41,6 +51,12 @@ const MICROS_A_MILLI: i64 = 1000;
 /// or an end that is no time (`infinity`, `-infinity`).
 pub(crate) fn holds(millis: i64) -> bool {
     is_an_end(millis) || (EARLIEST_MILLIS..=LATEST_MILLIS).contains(&millis)
+}
+
+/// Whether `micros` (Unix epoch microseconds) is a time the database holds, or an end
+/// (`infinity`, `-infinity`).
+pub(crate) fn holds_micros(micros: i64) -> bool {
+    is_an_end(micros) || (EARLIEST_MICROS..=LATEST_MICROS).contains(&micros)
 }
 
 /// Whether `value`, milliseconds or microseconds alike, is `infinity` or `-infinity`.
@@ -100,6 +116,83 @@ impl Decode<'_, Postgres> for PgTime {
     }
 }
 
+/// A `timestamptz` kept at PostgreSQL's full microsecond resolution: the raw signed
+/// 64-bit integer of its binary wire form (microseconds since 2000-01-01 UTC, or
+/// `i64::MAX` / `i64::MIN` for `infinity` / `-infinity`). Used for exact keyset cursors
+/// so sub-millisecond timestamps round-trip without rounding or floating-point loss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PgExactTime(pub(crate) i64);
+
+impl Type<Postgres> for PgExactTime {
+    fn type_info() -> PgTypeInfo {
+        PgTypeInfo::with_oid(TIMESTAMPTZ)
+    }
+}
+
+impl Encode<'_, Postgres> for PgExactTime {
+    fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+        <i64 as Encode<'_, Postgres>>::encode_by_ref(&self.0, buf)
+    }
+
+    fn size_hint(&self) -> usize {
+        size_of::<i64>()
+    }
+}
+
+impl Decode<'_, Postgres> for PgExactTime {
+    fn decode(value: PgValueRef<'_>) -> Result<Self, BoxDynError> {
+        if !matches!(value.format(), PgValueFormat::Binary) {
+            return Err("a timestamptz in text, which the store does not ask for".into());
+        }
+        Ok(Self(<i64 as Decode<'_, Postgres>>::decode(value)?))
+    }
+}
+
+/// A time bound to or read from a `timestamptz` of PostgreSQL, in exact microseconds
+/// since the Unix epoch (without sub-millisecond truncation), for lossless keyset cursors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PgTimeMicros(pub(crate) i64);
+
+impl Type<Postgres> for PgTimeMicros {
+    fn type_info() -> PgTypeInfo {
+        PgTypeInfo::with_oid(TIMESTAMPTZ)
+    }
+}
+
+impl Encode<'_, Postgres> for PgTimeMicros {
+    fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+        let micros = if is_an_end(self.0) {
+            self.0
+        } else {
+            self.0
+                .checked_sub(POSTGRES_EPOCH_MICROS)
+                .filter(|_| holds_micros(self.0))
+                .ok_or_else(|| format!("{} us is no time a timestamptz holds", self.0))?
+        };
+        <i64 as Encode<'_, Postgres>>::encode_by_ref(&micros, buf)
+    }
+
+    fn size_hint(&self) -> usize {
+        size_of::<i64>()
+    }
+}
+
+impl Decode<'_, Postgres> for PgTimeMicros {
+    fn decode(value: PgValueRef<'_>) -> Result<Self, BoxDynError> {
+        if !matches!(value.format(), PgValueFormat::Binary) {
+            return Err("a timestamptz in text, which the store does not ask for".into());
+        }
+        let micros = <i64 as Decode<'_, Postgres>>::decode(value)?;
+        if is_an_end(micros) {
+            return Ok(Self(micros));
+        }
+        let unix = micros
+            .checked_add(POSTGRES_EPOCH_MICROS)
+            .ok_or("a timestamptz out of Unix microsecond range")?;
+        Ok(Self(unix))
+    }
+}
+
 /// A UTC calendar day bound to or read from a PostgreSQL `date` column (`Oid(1082)`),
 /// encoded in PostgreSQL's binary wire format as signed 32-bit days since `2000-01-01`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +234,10 @@ impl Decode<'_, Postgres> for PgDate {
 
 #[cfg(test)]
 mod tests {
-    use super::{EARLIEST_MILLIS, LATEST_MILLIS, POSTGRES_EPOCH_MILLIS, holds};
+    use super::{
+        EARLIEST_MICROS, EARLIEST_MILLIS, LATEST_MICROS, LATEST_MILLIS, POSTGRES_EPOCH_MICROS,
+        POSTGRES_EPOCH_MILLIS, holds, holds_micros,
+    };
 
     #[test]
     fn the_ends_are_those_of_a_timestamptz() {
@@ -160,5 +256,10 @@ mod tests {
         assert!(holds(0) && holds(EARLIEST_MILLIS) && holds(LATEST_MILLIS));
         assert!(!holds(EARLIEST_MILLIS - 1) && !holds(LATEST_MILLIS + 1));
         assert!(holds(i64::MAX) && holds(i64::MIN), "infinity and -infinity");
+        assert_eq!(EARLIEST_MICROS - POSTGRES_EPOCH_MICROS, min_timestamp);
+        assert!(LATEST_MICROS - POSTGRES_EPOCH_MICROS < end_timestamp);
+        assert!(holds_micros(0) && holds_micros(EARLIEST_MICROS) && holds_micros(LATEST_MICROS));
+        assert!(!holds_micros(EARLIEST_MICROS - 1));
+        assert!(holds_micros(i64::MAX) && holds_micros(i64::MIN));
     }
 }
