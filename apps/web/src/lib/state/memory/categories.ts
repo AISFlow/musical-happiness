@@ -48,6 +48,7 @@ export type CategoryMethod =
   | 'patchCategory'
   | 'deleteCategory'
   | 'reorderCategories'
+  | 'reorderCategoryContainers'
   | 'moveContainerToCategory'
   | 'setContainerHidden';
 
@@ -154,6 +155,23 @@ export class MemoryCategories {
     }
     for (const category of mine) category.sortOrder = categoryIds.indexOf(category.id) * 10;
     this.#tell(workspaceId);
+  }
+
+  async reorderCategoryContainers(
+    workspaceId: string,
+    categoryId: string,
+    containerIds: string[],
+  ): Promise<string[]> {
+    await this.#enter('reorderCategoryContainers', workspaceId);
+    const category = this.#category(workspaceId, categoryId);
+    const filed = new Set(category.containerIds);
+    const once = new Set(containerIds).size === containerIds.length;
+    if (!once || containerIds.length !== filed.size || !containerIds.every((id) => filed.has(id))) {
+      fail(400, 'the order must name every board of the category once');
+    }
+    category.containerIds = [...containerIds];
+    this.#tell(workspaceId);
+    return [...containerIds];
   }
 
   async moveContainerToCategory(

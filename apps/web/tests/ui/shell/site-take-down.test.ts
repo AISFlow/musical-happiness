@@ -1,0 +1,75 @@
+/**
+ * Taking a site down from its settings: asked first in place, then the site is off, its
+ * settings forgotten and its address free for another site; a refusal is said beside the
+ * button, and the site stays as it was.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import PublicSiteSettingsSection from '$lib/features/shell/PublicSiteSettingsSection.svelte';
+import { NO_SITE } from '$lib/state/public-site.ts';
+import { BackendError } from '$lib/state/problems.ts';
+import { firstKanban } from '$lib/state/workspace-entry.ts';
+
+import { setup } from '../../state/support.ts';
+
+afterEach(cleanup);
+
+/** A board of the shared workspace published at `/s/handbook`, its settings open. */
+async function published() {
+  const made = setup();
+  const shared = (await made.backend.workspaces()).find((one) => one.kind !== 'personal');
+  if (!shared) throw new Error('no shared workspace');
+  await made.workspace.load(shared.id);
+  const { board } = await made.backend.createBoard(
+    shared.id,
+    { title: 'Handbook' },
+    firstKanban([], 'Board'),
+  );
+  await made.backend.setPublicSite(board.id, { ...NO_SITE, enabled: true, slug: 'handbook' });
+  render(PublicSiteSettingsSection, {
+    props: { workspace: made.workspace, container: board, openVersion: 0 },
+  });
+  return { ...made, board, shared };
+}
+
+describe('taking a site down', () => {
+  it('is asked first, then frees the address for another site', async () => {
+    const { backend, board, shared } = await published();
+    await fireEvent.click(await screen.findByTestId('share-site-remove-ask'));
+    expect(screen.getByText(/Another site may then take the address \/s\/handbook\./)).toBeTruthy();
+    expect((await backend.publicSite(board.id)).enabled).toBe(true);
+
+    await fireEvent.click(screen.getByTestId('share-site-remove-confirm'));
+
+    expect(await screen.findByTestId('share-site-removed')).toBeTruthy();
+    expect(screen.queryByTestId('share-site-remove')).toBeNull();
+    expect(await backend.publicSite(board.id)).toEqual(NO_SITE);
+    const { board: other } = await backend.createBoard(
+      shared.id,
+      { title: 'Other' },
+      firstKanban([], 'Board'),
+    );
+    const taken = await backend.setPublicSite(other.id, {
+      ...NO_SITE,
+      enabled: true,
+      slug: 'handbook',
+    });
+    expect(taken.slug).toBe('handbook');
+  });
+
+  it('says why beside the button when it is refused, and keeps the site', async () => {
+    const { backend, board } = await published();
+    backend.failNext('deletePublicSite', new BackendError(403, { detail: 'admins only' }));
+    await fireEvent.click(await screen.findByTestId('share-site-remove-ask'));
+    await fireEvent.click(screen.getByTestId('share-site-remove-confirm'));
+
+    expect((await screen.findByTestId('share-site-remove-refused')).textContent.trim()).toBe(
+      'Only an admin can take the site down.',
+    );
+    await waitFor(async () => {
+      expect((await backend.publicSite(board.id)).slug).toBe('handbook');
+    });
+    expect(screen.getByTestId('share-site-remove-ask')).toBeTruthy();
+  });
+});

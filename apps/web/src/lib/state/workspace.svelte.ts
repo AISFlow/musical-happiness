@@ -380,6 +380,16 @@ export class Workspace {
       containerId,
     );
   }
+  /**
+   * Ends the reader's own membership of a board or wiki, and reads the sidebar again: a
+   * private one goes from it, an open one waits there to be joined. What refused it is
+   * thrown, for the screen that asked to say.
+   */
+  async leaveContainer(containerId: string): Promise<void> {
+    await this.backend.leaveContainer(containerId);
+    this.evictContainer(containerId);
+    await this.#refresh();
+  }
   async restoreContainer(containerId: string): Promise<void> {
     const container = await this.backend.restoreContainer(containerId);
     await this.#refresh();

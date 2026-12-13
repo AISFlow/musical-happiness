@@ -47,6 +47,7 @@
   import { PeopleOpener, peopleOpener } from './people-opener.svelte.ts';
   import SidebarDialogs from './SidebarDialogs.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
+  import LeaveContainerDialog from './LeaveContainerDialog.svelte';
   import SidebarList from './SidebarList.svelte';
   import SidebarPages, { type NavPage } from './SidebarPages.svelte';
   import SidebarTools from './SidebarTools.svelte';
@@ -217,6 +218,16 @@
     if (next) onOpenContainer(next);
   }
 
+  let leaving = $state.raw<Container | undefined>(undefined);
+  let leaveOpen = $state(false);
+
+  /** Off the page of a board or wiki the reader left: to the first one the sidebar has. */
+  function left(container: Container): void {
+    if (container.id !== containerId) return;
+    const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
+    if (next) onOpenContainer(next);
+  }
+
   async function templateFromBoard(boardId: string): Promise<void> {
     const made = await whileHere(workspace, () => workspace.createTemplateFromBoard(boardId));
     if (made) onOpenContainer(made);
@@ -374,6 +385,10 @@
       asked = { kind: 'container', container };
       askOpen = true;
     }}
+    onLeaveContainer={(container: Container) => {
+      leaving = container;
+      leaveOpen = true;
+    }}
   />
 </nav>
 
@@ -439,3 +454,5 @@
   bind:copyOpen
   onCopiedToWorkspace={onOpenContainer}
 />
+
+<LeaveContainerDialog bind:open={leaveOpen} {workspace} container={leaving} onLeft={left} />

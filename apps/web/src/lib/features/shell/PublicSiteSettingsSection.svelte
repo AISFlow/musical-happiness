@@ -3,7 +3,9 @@
   publishing it at `/s/<address>`, its address with the link it makes, the title and the
   description readers and link previews see, and what readers may do: search it, copy
   it as a template, and let search engines index it (off unless turned on). Nothing is
-  kept until Save, the one action of the section.
+  kept until Save. A site that has an address can also be taken down for good: asked
+  first, in place, it goes offline, its settings are forgotten, and its address is free
+  for another site to take.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -55,6 +57,10 @@
   let refused = $state<SlugProblem | 'taken' | 'serverOff' | 'orgOff' | undefined>(undefined);
   /** The title or the description the server refused (too long, or what it holds). */
   let refusedText = $state<'siteTitle' | 'siteDescription' | undefined>(undefined);
+  /** Taking the site down: asked, being done, done, or what refused it. */
+  let removal = $state<'asking' | 'removing' | 'removed' | 'refused' | 'forbidden' | undefined>(
+    undefined,
+  );
   let readings = 0;
 
   const problem = $derived(slugProblem(draft.slug));
@@ -73,6 +79,7 @@
     kept = undefined;
     refused = undefined;
     saved = false;
+    removal = undefined;
     try {
       const site = await workspace.backend.publicSite(id);
       if (reading !== readings) return;
@@ -143,6 +150,27 @@
     if (!isBackendError(error)) return undefined;
     const members = ['siteTitle', 'siteDescription'] as const;
     return members.find((member) => error.errors.some((one) => one.pointer === `/${member}`));
+  }
+
+  async function takeDown(): Promise<void> {
+    if (removal === 'removing') return;
+    const id = container.id;
+    const reading = ++readings;
+    removal = 'removing';
+    try {
+      await workspace.backend.deletePublicSite(id);
+      if (reading !== readings) return;
+      kept = NO_SITE;
+      shown = { ...NO_SITE, slug: slugFrom(container.title) };
+      draft = { ...shown };
+      saved = false;
+      refused = undefined;
+      refusedText = undefined;
+      removal = 'removed';
+    } catch (error) {
+      if (reading !== readings) return;
+      removal = isBackendError(error) && error.status === 403 ? 'forbidden' : 'refused';
+    }
   }
 
   function edited(): void {
@@ -261,9 +289,64 @@
           </a>
         {/if}
       </div>
+      {#if kept?.slug}
+        {@render removeSite(kept.slug)}
+      {:else if removal === 'removed'}
+        <p class="text-muted-foreground" role="status" data-testid="share-site-removed">
+          {m.share_site_removed()}
+        </p>
+      {/if}
     {/if}
   </form>
 {/if}
+
+{#snippet removeSite(slug: string)}
+  <div class="grid gap-2 border-t pt-3" data-testid="share-site-remove">
+    {#if removal === 'asking' || removal === 'removing'}
+      <p id="{uid}-remove-what">{m.share_site_remove_what({ slug })}</p>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          class="roomy:min-h-touch"
+          disabled={removal === 'removing'}
+          aria-describedby="{uid}-remove-what"
+          data-testid="share-site-remove-confirm"
+          onclick={() => void takeDown()}
+        >
+          {m.share_site_remove_confirm()}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          class="roomy:min-h-touch"
+          disabled={removal === 'removing'}
+          onclick={() => (removal = undefined)}
+        >
+          {m.shared_cancel()}
+        </Button>
+      </div>
+    {:else}
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          class="roomy:min-h-touch"
+          disabled={saving}
+          data-testid="share-site-remove-ask"
+          onclick={() => (removal = 'asking')}
+        >
+          {m.share_site_remove()}
+        </Button>
+      </div>
+      {#if removal === 'refused' || removal === 'forbidden'}
+        <p class="text-destructive" role="alert" data-testid="share-site-remove-refused">
+          {removal === 'forbidden' ? m.share_site_remove_forbidden() : m.share_site_remove_failed()}
+        </p>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
 
 {#snippet textRefused()}
   <p id="{uid}-text-refused" class="text-destructive" role="alert">
