@@ -10,6 +10,7 @@ use crate::sidebar::{
 use fvoci_model::Category;
 use fvoci_store::StoreError;
 use reqwest::StatusCode;
+use serde_json::json;
 
 /// Text as one segment of a path, with every byte that is no letter or digit
 /// percent-encoded, so that the server is handed exactly this text.
@@ -115,8 +116,7 @@ async fn reorder_categories_treats_a_hostile_identifier_as_data() {
 
         // In a path it names no category.
         let named = format!("{ROOT_WS}/categories/{}", path_segment(hostile_id));
-        let change = category(ROOT_WORKSPACE_ID, &user.id, "renamed");
-        let response = th.client.put(&named, &change).await;
+        let response = th.client.patch(&named, &json!({"name": "renamed"})).await;
         check_error(&response, StatusCode::NOT_FOUND, "category not found");
         let response = th.client.delete(&named).await;
         check_error(&response, StatusCode::NOT_FOUND, "category not found");
@@ -194,7 +194,7 @@ async fn reorder_category_containers_treats_a_hostile_identifier_as_data() {
         // asked past the route, does not file one.
         let response = th
             .client
-            .post_empty(&format!("{category_path}/containers/{segment}"))
+            .put(&format!("{category_path}/containers/{segment}"), &json!({}))
             .await;
         check_error(&response, StatusCode::NOT_FOUND, "board not found");
         let filed = th

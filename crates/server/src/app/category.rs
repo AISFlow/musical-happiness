@@ -48,34 +48,6 @@ impl App {
         Ok(created)
     }
 
-    /// Changes the name and the collapsed state of a category to those of `category`,
-    /// and tells the owner's connection about it. Nothing else can be changed, and a
-    /// system category keeps its name.
-    ///
-    /// # Errors
-    ///
-    /// Returns a bad request if `category` is not valid, a not-found error if the user
-    /// and workspace `category` names have no such category (also if it is deleted), or the
-    /// store's error if it cannot be written or read back.
-    pub async fn update_category(&self, mut category: Category) -> Result<Category, AppError> {
-        let now = now_millis();
-        category.hydrate(now);
-        category.validate()?;
-
-        let existing = self
-            .user_category(&category.workspace_id, &category.user_id, &category.id)
-            .await?;
-        if existing.category_type == CategoryType::System {
-            category.name = existing.name;
-        }
-        category.updated_at = now;
-        self.store().update_category(&category).await?;
-
-        let updated = self.store().get_category(&category.id).await?;
-        self.ws().broadcast_category_change(&updated).await;
-        Ok(updated)
-    }
-
     /// Patches the name and/or collapsed state of a user's category in a single
     /// transaction and broadcasts the updated category. System categories ignore name
     /// changes.

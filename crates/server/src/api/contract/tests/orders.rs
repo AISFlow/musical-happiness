@@ -21,7 +21,6 @@ const ORDERS: &[(&str, &str)] = &[
     ("getCardCommentVersions", "the first one first"),
     ("getCardComments", "oldest first"),
     ("getCards", "Oldest first; the pages cut that order"),
-    ("getCategories", "by `sortOrder`, lowest first"),
     (
         "getContainerTeams",
         "Ordered by team name in any letter case, by code point, then by identifier",

@@ -75,7 +75,7 @@ pub(super) async fn exercise_trash(case: &mut Case, server: &TestServer) {
         .await;
 }
 
-/// Exercises `exportMyPersonalData`, `submitFeedback`, `joinWaitlist`, and the 6
+/// Exercises `exportMyPersonalData`, `submitFeedback`, `joinWaitlist`, and the 5
 /// operator signup-valve/waitlist/feedback operations while step-up confirmation is
 /// active and the password is still current.
 pub(super) async fn exercise_valve_and_export(case: &mut Case, server: &TestServer) {
@@ -120,7 +120,6 @@ pub(super) async fn exercise_valve_and_export(case: &mut Case, server: &TestServ
     assert_eq!(joined.status.as_u16(), 202, "{}", joined.text());
     case.record("joinWaitlist", &joined);
 
-    service::send_operator_case(case, "operatorGetSignupValve", &[], &json!({})).await;
     service::send_operator_case(
         case,
         "operatorSetSignupValve",

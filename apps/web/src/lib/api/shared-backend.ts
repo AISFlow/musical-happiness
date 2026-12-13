@@ -408,7 +408,6 @@ export class SharedBackend implements Backend {
   usersById: Backend['usersById'] = nothing;
   members: Backend['members'] = nothing;
   boards: Backend['boards'] = nothing;
-  categories: Backend['categories'] = nothing;
   templates: Backend['templates'] = nothing;
   searchBoards: Backend['searchBoards'] = nothing;
   searchUsers: Backend['searchUsers'] = nothing;

@@ -270,10 +270,6 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
     );
   }
 
-  signupValve(): Promise<SignupValveState> {
-    return this.#http.request<Schemas['SignupValveState']>('/api/v1/operator/signup-valve');
-  }
-
   updateSignupValve(valve: SignupValve, reason: string): Promise<SignupValveState> {
     const json: Schemas['UpdateSignupValveRequest'] = { valve, reason };
     return this.#http.request<Schemas['SignupValveState']>(

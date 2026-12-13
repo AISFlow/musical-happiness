@@ -46,15 +46,17 @@ impl Default for Workspace {
     }
 }
 
-/// A workspace as its member enters it: what `getWorkspaceUsers` (without a search),
-/// `getCategories` and the list of each kind of container answer, read together.
+/// A workspace as its member enters it: what `getWorkspaceUsers` (without a search)
+/// and the list of each kind of container answer, and the member's sidebar, read
+/// together.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceEntry {
     /// The people the member sees there, as `getWorkspaceUsers` lists them.
     pub users: Vec<User>,
-    /// The member's categories with the containers filed in each, as `getCategories`
-    /// has them.
+    /// The member's categories by `sortOrder`, lowest first (the oldest first among
+    /// equals), each with the containers filed in it in the order the member gave them;
+    /// a guest's hold only the containers they are on.
     pub categories: Vec<CategoryContainers>,
     /// The boards, the wikis, the diaries, the courses and the trips the member lists,
     /// in that order of kinds, and those of a kind as its own list orders them.

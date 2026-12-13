@@ -213,7 +213,7 @@ async fn a_token_is_refused_by_what_is_the_accounts_the_peoples_and_the_administ
         writer.get("/users/me/time/active").await,
         writer.get("/users/me/time/entries").await,
         writer.post("/users/me/time/start", &json!({})).await,
-        writer.get(&format!("{ws}/categories")).await,
+        writer.get(&format!("{ws}/entry")).await,
         writer
             .post(&format!("{ws}/boards"), &json!({"title": "made"}))
             .await,

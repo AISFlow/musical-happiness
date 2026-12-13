@@ -64,9 +64,9 @@ test('a board is made with its first view, changed, deleted and brought back', a
   expect(first).toMatchObject({ id: viewId, title: 'Board view' });
   expect(first?.fields).toMatchObject({ viewType: 'board', groupBy: status?.id });
   // Filed under the reader's default category by the server.
-  const categories = (await (
-    await api.get(`/api/v1/w/${board.workspaceId}/categories`)
-  ).json()) as Schemas['CategoryContainers'][];
+  const { categories } = (await (
+    await api.get(`/api/v1/w/${board.workspaceId}/entry`)
+  ).json()) as Schemas['WorkspaceEntry'];
   expect(
     categories.flatMap((one) => one.containerMetadata.map((entry) => entry.containerId)),
   ).toContain(boardId);
@@ -123,9 +123,9 @@ test('a board is made with its first view, changed, deleted and brought back', a
   await chooseFromMenu(page, boardMenu(page, 'Launch plan'), 'hide');
   await expect
     .poll(async () => {
-      const categories = (await (
-        await api.get(`/api/v1/w/${board.workspaceId}/categories`)
-      ).json()) as Schemas['CategoryContainers'][];
+      const { categories } = (await (
+        await api.get(`/api/v1/w/${board.workspaceId}/entry`)
+      ).json()) as Schemas['WorkspaceEntry'];
       return categories
         .flatMap((one) => one.containerMetadata)
         .find((entry) => entry.containerId === boardId);

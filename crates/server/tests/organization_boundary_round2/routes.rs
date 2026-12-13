@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use fvoci_model::{
     Block, BlockType, CategoryContainers, Container, ContainerMember, ContainerVisibility,
-    UserWorkspace, Workspace, WorkspaceRole, new_id,
+    UserWorkspace, Workspace, WorkspaceEntry, WorkspaceRole, new_id,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -229,11 +229,6 @@ pub(super) async fn compare_workspace_routes(
             hidden.status == StatusCode::OK
                 && answer(&hidden).1 == json!({"nodes": [], "edges": [], "truncated": false})
                 && absent.status == StatusCode::NOT_FOUND
-        } else if *operation == "getCategories" && asker == Asker::Guest {
-            // The guest's own sidebar: the default category, with no board here.
-            hidden.status == StatusCode::OK
-                && answer(&hidden).1[0]["containerMetadata"] == json!([])
-                && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceOverview" && asker == Asker::Guest {
             // The workspace as its guest has it: theirs to be in, with no container here.
             hidden.status == StatusCode::OK
@@ -305,9 +300,9 @@ pub(super) async fn compare_workspace_routes(
 
 /// Every route under `/w/{workspaceId}` answers for a workspace the asker is not in, a
 /// workspace of another organization, and a workspace the asker is a guest of as for one
-/// that does not exist; but `getWorkspaceBoards`, `getCategories`, `exportWorkspaceArchive`,
-/// the overview, the entry and the users of the workspace, which let a guest see, file and
-/// export the boards it is on and their people.
+/// that does not exist; but `getWorkspaceBoards`, `exportWorkspaceArchive`, the overview,
+/// the entry and the users of the workspace, which let a guest see, file and export the
+/// boards it is on and their people.
 #[tokio::test]
 async fn every_workspace_route_hides_the_workspace_from_nonmembers_guests_and_other_org_users() {
     const HIDDEN: &str = HIDDEN_WORKSPACE_ID;
@@ -363,21 +358,24 @@ async fn every_workspace_route_hides_the_workspace_from_nonmembers_guests_and_ot
     );
 }
 
+/// The user's sidebar in the workspace at `workspace` (`/w/{workspaceId}`), as they
+/// enter it.
+async fn sidebar(client: &Client, workspace: &str) -> Vec<CategoryContainers> {
+    let entry: WorkspaceEntry = client.get(&format!("{workspace}/entry")).await.ok_json();
+    entry.categories
+}
+
 #[tokio::test]
 async fn a_category_path_rejects_a_normal_board_from_another_workspace() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
-    let categories: Vec<CategoryContainers> = ts
-        .client
-        .get(&format!("{ROOT_WS}/categories"))
-        .await
-        .ok_json();
+    let categories = sidebar(&ts.client, ROOT_WS).await;
     let category = &categories[0].category;
     let hidden = ts
         .client
-        .post(
+        .put(
             &format!(
                 "{ROOT_WS}/categories/{}/containers/{}",
                 category.id, board.id
@@ -387,7 +385,7 @@ async fn a_category_path_rejects_a_normal_board_from_another_workspace() {
         .await;
     let absent = ts
         .client
-        .post(
+        .put(
             &format!(
                 "{ROOT_WS}/categories/{}/containers/{UNKNOWN_ID}",
                 category.id
@@ -395,11 +393,7 @@ async fn a_category_path_rejects_a_normal_board_from_another_workspace() {
             &json!({}),
         )
         .await;
-    let after: Vec<CategoryContainers> = ts
-        .client
-        .get(&format!("{ROOT_WS}/categories"))
-        .await
-        .ok_json();
+    let after = sidebar(&ts.client, ROOT_WS).await;
     let filed = after
         .iter()
         .flat_map(|entry| &entry.container_metadata)
@@ -433,42 +427,38 @@ async fn a_category_path_hides_no_board_of_another_workspace_but_takes_a_templat
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
-    let categories: Vec<CategoryContainers> = ts
-        .client
-        .get(&format!("{ROOT_WS}/categories"))
-        .await
-        .ok_json();
+    let categories = sidebar(&ts.client, ROOT_WS).await;
     let category = format!(
         "{ROOT_WS}/categories/{}/containers",
         categories[0].category.id
     );
     let mut answers = Vec::new();
-    for change in ["hide", "unhide"] {
+    for (change, hidden) in [("hide", true), ("unhide", false)] {
+        let change_to = json!({ "hidden": hidden });
         let hidden = ts
             .client
-            .put(&format!("{category}/{}/{change}", board.id), &json!({}))
+            .put(&format!("{category}/{}", board.id), &change_to)
             .await;
         let absent = ts
             .client
-            .put(&format!("{category}/{UNKNOWN_ID}/{change}"), &json!({}))
+            .put(&format!("{category}/{UNKNOWN_ID}"), &change_to)
             .await;
         answers.push((change, answer(&hidden) == answer(&absent), absent.status));
     }
     let filed = ts
         .client
-        .post(&format!("{category}/{}", template.id), &json!({}))
+        .put(&format!("{category}/{}", template.id), &json!({}))
         .await
         .status;
     let hidden = ts
         .client
-        .put(&format!("{category}/{}/hide", template.id), &json!({}))
+        .put(
+            &format!("{category}/{}", template.id),
+            &json!({ "hidden": true }),
+        )
         .await
         .status;
-    let after: Vec<CategoryContainers> = ts
-        .client
-        .get(&format!("{ROOT_WS}/categories"))
-        .await
-        .ok_json();
+    let after = sidebar(&ts.client, ROOT_WS).await;
     let template_hidden = after
         .iter()
         .flat_map(|entry| &entry.container_metadata)
@@ -522,11 +512,7 @@ async fn a_category_path_rejects_a_board_the_user_is_on_in_a_workspace_they_are_
         })
         .await
         .expect("the user is on a board of a workspace they are not in");
-    let categories: Vec<CategoryContainers> = ts
-        .client
-        .get(&format!("{ROOT_WS}/categories"))
-        .await
-        .ok_json();
+    let categories = sidebar(&ts.client, ROOT_WS).await;
     let category = format!(
         "{ROOT_WS}/categories/{}/containers",
         categories[0].category.id
@@ -538,11 +524,11 @@ async fn a_category_path_rejects_a_board_the_user_is_on_in_a_workspace_they_are_
         .status;
     let filed = ts
         .client
-        .post(&format!("{category}/{}", board.id), &json!({}))
+        .put(&format!("{category}/{}", board.id), &json!({}))
         .await;
     let absent = ts
         .client
-        .post(&format!("{category}/{UNKNOWN_ID}"), &json!({}))
+        .put(&format!("{category}/{UNKNOWN_ID}"), &json!({}))
         .await;
     ts.teardown().await;
     assert_eq!(
@@ -597,12 +583,8 @@ async fn deleting_a_category_files_a_board_of_another_workspace_in_its_own() {
         .status;
     let mut filed = Vec::new();
     for workspace_id in [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID] {
-        let sidebar: Vec<CategoryContainers> = ts
-            .client
-            .get(&format!("/w/{workspace_id}/categories"))
+        let boards: Vec<String> = sidebar(&ts.client, &format!("/w/{workspace_id}"))
             .await
-            .ok_json();
-        let boards: Vec<String> = sidebar
             .iter()
             .flat_map(|entry| &entry.container_metadata)
             .map(|metadata| metadata.container_id.clone())

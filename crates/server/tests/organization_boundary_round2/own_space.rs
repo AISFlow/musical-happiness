@@ -452,7 +452,7 @@ async fn compare_what_is_found(client: &Client, space: &Space, workspace: &str) 
         format!("/w/{workspace}/diaries"),
         format!("/w/{workspace}/courses"),
         format!("/w/{workspace}/learning/today"),
-        format!("/w/{workspace}/categories"),
+        format!("/w/{workspace}/entry"),
         format!("/w/{workspace}/audit"),
     ];
     for path in paths {

@@ -62,28 +62,6 @@ impl Store {
             .await
     }
 
-    /// Overwrites the name, the modification time and the collapsed state of the category
-    /// that has the identifier of `category`, with the values `category` holds.
-    ///
-    /// Every other member of `category` is ignored. Updating a category that does not
-    /// exist succeeds and changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn update_category(&self, category: &Category) -> Result<(), StoreError> {
-        self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE categories SET ");
-            sql.push_bind("name = ", &category.name)
-                .push_bind(", updated_at = ", Time(category.updated_at))
-                .push_bind(", collapsed = ", category.collapsed)
-                .push_bind(" WHERE id = ", Id(&category.id));
-            scope.execute(sql).await?;
-            Ok(())
-        })
-        .await
-    }
-
     /// Deletes a category of a user in a workspace. The boards filed under it are filed under
     /// nothing afterwards.
     ///

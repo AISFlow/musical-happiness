@@ -67,9 +67,9 @@ test('a wiki is made, filed among the boards, and kept apart from them', async (
     await api.get(`/api/v1/w/${workspaceId}/boards`)
   ).json()) as Schemas['Container'][];
   expect(boards.map((one) => one.id)).not.toContain(wikiId);
-  const categories = (await (
-    await api.get(`/api/v1/w/${workspaceId}/categories`)
-  ).json()) as Schemas['CategoryContainers'][];
+  const { categories } = (await (
+    await api.get(`/api/v1/w/${workspaceId}/entry`)
+  ).json()) as Schemas['WorkspaceEntry'];
   const system = categories.find((category) => category.type === 'system');
   expect(system?.containerMetadata.map((entry) => entry.containerId)).toContain(wikiId);
 

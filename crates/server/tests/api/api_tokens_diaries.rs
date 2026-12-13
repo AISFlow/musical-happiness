@@ -205,14 +205,14 @@ async fn a_token_given_the_own_space_is_refused_by_the_routes_of_a_person_and_of
             .post(&format!("{ws}/archive/import"), &json!({}))
             .await,
         crate::uploads::tus_create_import(&agent, &own, "a.zip", 10).await,
-        agent.get(&format!("{ws}/categories")).await,
+        agent.get(&format!("{ws}/entry")).await,
         agent
             .post(&format!("{ws}/categories"), &json!({"name": "c"}))
             .await,
         agent
             .put(
-                &format!("{ws}/categories/{category}/containers/{diary_id}/hide"),
-                &json!({}),
+                &format!("{ws}/categories/{category}/containers/{diary_id}"),
+                &json!({"hidden": true}),
             )
             .await,
         agent.get(&format!("{ws}/trash/containers")).await,

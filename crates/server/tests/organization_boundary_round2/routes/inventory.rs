@@ -255,28 +255,11 @@ pub(in super::super) const WORKSPACE_ROUTES_HEAD: &[(&str, &str, &str)] = &[
     ("DELETE", "/favorites/{targetId}", "deleteFavorite"),
     ("PUT", "/favorite-order", "reorderFavorites"),
     ("POST", "/categories", "createCategory"),
-    ("GET", "/categories", "getCategories"),
     ("DELETE", "/categories/{categoryId}", "deleteCategory"),
-    ("PUT", "/categories/{categoryId}", "updateCategory"),
     (
         "PUT",
         "/categories/{categoryId}/container-order",
         "reorderCategoryContainers",
-    ),
-    (
-        "POST",
-        "/categories/{categoryId}/containers/{containerId}",
-        "setContainerCategory",
-    ),
-    (
-        "PUT",
-        "/categories/{categoryId}/containers/{containerId}/hide",
-        "hideContainer",
-    ),
-    (
-        "PUT",
-        "/categories/{categoryId}/containers/{containerId}/unhide",
-        "unhideContainer",
     ),
     ("PUT", "/category-order", "reorderCategories"),
     ("GET", "/members", "getWorkspaceMembers"),

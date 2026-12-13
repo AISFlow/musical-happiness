@@ -96,10 +96,7 @@ impl Hidden {
             .to_owned();
 
         // Listing creates the default category; then one of the owner's own.
-        th.client
-            .get(&format!("{TEST_WS}/categories"))
-            .await
-            .check_ok();
+        th.client.get(&format!("{TEST_WS}/entry")).await.check_ok();
         let category: Category = th
             .client
             .post(
@@ -159,10 +156,7 @@ impl Hidden {
             &[own_block(BlockType::Attachment, &own_card.id)],
         )
         .await;
-        th.client2
-            .get(&format!("{TEST_WS}/categories"))
-            .await
-            .check_ok();
+        th.client2.get(&format!("{TEST_WS}/entry")).await.check_ok();
         let own_category: Category = th
             .client2
             .post(
@@ -558,9 +552,9 @@ fn content_cases() -> Vec<Case> {
         ),
         // The owner's category.
         case(
-            Method::PUT,
+            Method::PATCH,
             |h, i| category_path(&h.category[i], ""),
-            |h, i| json!({"id": h.category[i], "name": "x", "workspaceId": TEST_WORKSPACE_ID}),
+            |_, _| json!({"name": "x"}),
         ),
         case(
             Method::DELETE,
@@ -573,14 +567,14 @@ fn content_cases() -> Vec<Case> {
             |_, _| json!([]),
         ),
         case(
-            Method::POST,
+            Method::PUT,
             |h, i| filed_path(&h.category[i], &h.board[i], ""),
-            no_body,
+            |_, _| json!({}),
         ),
         case(
             Method::PUT,
-            |h, i| filed_path(&h.category[i], &h.board[i], "/hide"),
-            no_body,
+            |h, i| filed_path(&h.category[i], &h.board[i], ""),
+            |_, _| json!({"hidden": true}),
         ),
     ]
 }
@@ -781,19 +775,19 @@ fn mixed_place_cases() -> Vec<Case> {
     vec![
         // A hidden board in the asker's own category.
         case(
-            Method::POST,
+            Method::PUT,
             |h, i| filed_path(&h.own_category, &h.board[i], ""),
-            no_body,
+            |_, _| json!({}),
         ),
         case(
             Method::PUT,
-            |h, i| filed_path(&h.own_category, &h.board[i], "/hide"),
-            no_body,
+            |h, i| filed_path(&h.own_category, &h.board[i], ""),
+            |_, _| json!({"hidden": true}),
         ),
         case(
             Method::PUT,
-            |h, i| filed_path(&h.own_category, &h.board[i], "/unhide"),
-            no_body,
+            |h, i| filed_path(&h.own_category, &h.board[i], ""),
+            |_, _| json!({"hidden": false}),
         ),
         // A new category that names the identifier of somebody's category.
         case(
@@ -830,6 +824,19 @@ fn mixed_place_cases() -> Vec<Case> {
 /// identifier by what it is (400 at the member), whatever is stored.
 fn reads_identifiers_first(path: &str) -> bool {
     path.ends_with("/cards/batch-delete") || path.ends_with("/cards/batch-restore")
+}
+
+/// Whether a route read the identifier and found nothing (else any two answers compare alike):
+/// its own 404, not the router's, or removing no member, adding none or listing by nothing.
+fn read_and_found_nothing(method: &Method, path: &str, answer: &ApiResponse) -> bool {
+    let member = path.contains("/containers/") && path.contains("/members");
+    let nothing = match *method {
+        Method::DELETE if member => StatusCode::NO_CONTENT,
+        Method::POST if member => StatusCode::BAD_REQUEST,
+        Method::GET if path.starts_with("/users/me/time/entries?") => StatusCode::OK,
+        _ => StatusCode::NOT_FOUND,
+    };
+    answer.status == nothing && told(answer).1["detail"] != "route not found"
 }
 
 /// The parts of an answer a client could tell two requests apart by.
@@ -1345,7 +1352,8 @@ fn time_entry_requests() -> Vec<(Method, String, Value)> {
 )]
 async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
     let hidden = Box::pin(Hidden::start()).await;
-    let owner = &hidden.th.client;
+    // Stepped up, as the operator's routes ask before they read what they name.
+    let owner = &crate::trash_valve_feedback::confirm_password(&hidden.th, &hidden.th.client).await;
     let me = &hidden.owner[0];
     let board = &hidden.board[0];
     let card = &hidden.card[0];
@@ -1365,7 +1373,7 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
         (Method::GET, "/w/{}/boards".to_owned(), Value::Null),
         (Method::GET, "/w/{}/templates".to_owned(), Value::Null),
         (Method::GET, "/w/{}/users".to_owned(), Value::Null),
-        (Method::GET, "/w/{}/categories".to_owned(), Value::Null),
+        (Method::GET, "/w/{}/entry".to_owned(), Value::Null),
         (
             Method::GET,
             "/w/{}/boards/search?q=x".to_owned(),
@@ -1455,9 +1463,9 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             Value::Null,
         ),
         (
-            Method::PUT,
+            Method::PATCH,
             format!("/w/{workspace}/categories/{{}}"),
-            json!({"id": "{}", "name": "x", "userId": me, "workspaceId": workspace}),
+            json!({"name": "x"}),
         ),
         (
             Method::DELETE,
@@ -1465,29 +1473,19 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             Value::Null,
         ),
         (
-            Method::POST,
+            Method::PUT,
             format!("/w/{workspace}/categories/{{}}/containers/{board}"),
-            Value::Null,
-        ),
-        (
-            Method::POST,
-            format!("/w/{workspace}/categories/{category}/containers/{{}}"),
-            Value::Null,
+            json!({"index": 0}),
         ),
         (
             Method::PUT,
-            format!("/w/{workspace}/categories/{category}/containers/{{}}/hide"),
-            Value::Null,
+            format!("/w/{workspace}/categories/{category}/containers/{{}}"),
+            json!({"index": 0}),
         ),
         (
-            Method::POST,
-            format!("/content-blocks/{{}}/moveto/after/{card}"),
-            Value::Null,
-        ),
-        (
-            Method::POST,
-            format!("/content-blocks/{card}/moveto/after/{{}}"),
-            Value::Null,
+            Method::PUT,
+            format!("/w/{workspace}/categories/{category}/containers/{{}}"),
+            json!({"hidden": true}),
         ),
         (
             Method::POST,
@@ -1522,6 +1520,8 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
             "{method} {path}: {}",
             missing.text()
         );
+        let read = read_and_found_nothing(&method, &path, &missing);
+        assert!(read, "{method} {path}: {:?}", told(&missing));
         // (An empty value is not in the list: an empty path segment is another route,
         // and an empty member of a body is a missing one.)
         for no_identifier in [

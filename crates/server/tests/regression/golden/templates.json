@@ -248,9 +248,8 @@
   },
   {
     "name": "categories after the welcome board",
-    "request": "GET /api/v1/w/<id:1>/categories as tpl-alice",
-    "status": 200,
-    "content_type": "application/json",
+    "request": "(observation)",
+    "status": 0,
     "body": [
       {
         "collapsed": false,

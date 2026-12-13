@@ -521,7 +521,12 @@ async fn the_sidebar_of_a_guest_has_the_boards_they_are_on_and_no_other() {
         .created_json();
     let sidebar = format!("/w/{ROOT_WORKSPACE_ID}/categories");
     let filed = async || -> (String, Vec<String>) {
-        let categories = th.client2.get(&sidebar).await.value();
+        let entry: Value = th
+            .client2
+            .get(&format!("/w/{ROOT_WORKSPACE_ID}/entry"))
+            .await
+            .ok_json();
+        let categories = &entry["categories"];
         let boards = categories
             .as_array()
             .into_iter()
@@ -542,7 +547,7 @@ async fn the_sidebar_of_a_guest_has_the_boards_they_are_on_and_no_other() {
     let (category_id, _) = filed().await;
     let file_the_open_board = format!("{sidebar}/{category_id}/containers/{}", open.id);
     th.client2
-        .post_empty(&file_the_open_board)
+        .put(&file_the_open_board, &json!({}))
         .await
         .check_no_content();
     let mut both = vec![joined.id.clone(), open.id.clone()];
@@ -558,7 +563,7 @@ async fn the_sidebar_of_a_guest_has_the_boards_they_are_on_and_no_other() {
         "as a guest: the board they are on"
     );
     th.client2
-        .post_empty(&file_the_open_board)
+        .put(&file_the_open_board, &json!({}))
         .await
         .check_error(StatusCode::NOT_FOUND, "workspace not found");
     th.client2

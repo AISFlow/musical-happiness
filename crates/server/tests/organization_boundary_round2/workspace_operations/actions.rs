@@ -769,27 +769,24 @@ async fn categories(case: &mut Case, board: &str) {
         .value();
     let category = case.remember(&created, "id");
     let at = &[("categoryId", category.as_str())];
-    case.run("updateCategory", at, json!({"id": category, "name": "Renamed category", "userId": case.user, "workspaceId": case.workspace})).await;
     case.run(
         "patchCategory",
         at,
         json!({"name": "Patched category", "collapsed": false}),
     )
     .await;
-    let board_at = &[("categoryId", category.as_str()), ("boardId", board)];
-    case.run("setContainerCategory", board_at, json!({})).await;
-    case.run(
-        "putCategoryContainer",
-        &[("categoryId", category.as_str()), ("containerId", board)],
-        json!({"hidden": false}),
-    )
-    .await;
-    case.run("hideContainer", board_at, json!({})).await;
-    case.run("unhideContainer", board_at, json!({})).await;
+    let board_at = &[("categoryId", category.as_str()), ("containerId", board)];
+    case.run("putCategoryContainer", board_at, json!({"hidden": true}))
+        .await;
+    case.run("putCategoryContainer", board_at, json!({"hidden": false}))
+        .await;
     case.run("reorderCategoryContainers", at, json!([board]))
         .await;
-    let listed = case.present("getCategories", &[], &category).await.value();
-    let mut order: Vec<_> = listed
+    let entry = case
+        .present("getWorkspaceEntry", &[], &category)
+        .await
+        .value();
+    let mut order: Vec<_> = entry["categories"]
         .as_array()
         .expect("categories")
         .iter()
