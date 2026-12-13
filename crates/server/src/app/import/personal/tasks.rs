@@ -12,7 +12,7 @@ use super::tasks_json::parse_tasks_json;
 use super::tasks_tree::{Moved, TaskTree};
 use super::{
     BoardDraft, DraftCard, DraftComment, PrimaryView, TaskPriority, decode_text_flexible,
-    file_stem_or, normalize_title,
+    file_stem_or, normalize_container_title, normalize_title,
 };
 use crate::app::import::bundle::read_bounded_file;
 use crate::app::import::markdown::{
@@ -170,7 +170,7 @@ fn assemble_task_board(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&stem);
-    let board_title = normalize_title(raw_title, default_board_name, &mut summary);
+    let board_title = normalize_container_title(raw_title, default_board_name, &mut summary);
 
     let (columns, done_column, default_open) = settle_kanban_columns(parsed.columns);
     let mut body_budget = BodyBudget::default();

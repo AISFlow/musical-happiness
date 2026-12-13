@@ -37,8 +37,8 @@ mod tests;
 use std::path::Path;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, BlockType, Body, Container, ContainerKind, JsonMap, PropertyColor,
-    Recurrence, Upload,
+    BLOCK_TITLE_MAX_CHARS, BlockType, Body, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind,
+    JsonMap, PropertyColor, Recurrence, Upload,
 };
 use fvoci_store::personal_imports::PersonalBoardAppend;
 
@@ -46,7 +46,7 @@ use super::ImportOptions;
 use super::exports::{ExportFiles, StagedExport};
 use super::summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
-    truncate_chars,
+    truncate_with_warning,
 };
 use crate::app::{App, CREATE_ENTRY_DENIED, Changes};
 use crate::error::AppError;
@@ -422,7 +422,12 @@ pub(super) fn file_stem_or(file_name: &str, fallback: &str) -> String {
         .to_owned()
 }
 
-pub(super) fn normalize_title(raw: &str, fallback: &str, summary: &mut ImportSummary) -> String {
+fn normalize_title_to(
+    raw: &str,
+    fallback: &str,
+    max_chars: usize,
+    summary: &mut ImportSummary,
+) -> String {
     let single_line: String = raw
         .chars()
         .map(|c| {
@@ -437,15 +442,19 @@ pub(super) fn normalize_title(raw: &str, fallback: &str, summary: &mut ImportSum
     if trimmed.is_empty() {
         return fallback.to_owned();
     }
-    if trimmed.chars().count() > BLOCK_TITLE_MAX_CHARS {
-        summary.push_warning(
-            ImportWarningCode::ContentTruncated,
-            truncate_chars(trimmed, 80),
-            format!("title truncated to {BLOCK_TITLE_MAX_CHARS} characters"),
-        );
-        return truncate_chars(trimmed, BLOCK_TITLE_MAX_CHARS);
-    }
-    trimmed.to_owned()
+    truncate_with_warning(trimmed, max_chars, "title", summary)
+}
+
+pub(super) fn normalize_title(raw: &str, fallback: &str, summary: &mut ImportSummary) -> String {
+    normalize_title_to(raw, fallback, BLOCK_TITLE_MAX_CHARS, summary)
+}
+
+pub(super) fn normalize_container_title(
+    raw: &str,
+    fallback: &str,
+    summary: &mut ImportSummary,
+) -> String {
+    normalize_title_to(raw, fallback, CONTAINER_TITLE_MAX_CHARS, summary)
 }
 
 /// Says what an append did beside its cards: what its plan gave up, the board's rules if

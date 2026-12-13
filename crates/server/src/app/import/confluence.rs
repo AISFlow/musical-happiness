@@ -30,8 +30,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, Block, BlockType, Container, ContainerKind, ContainerVisibility,
-    JsonMap, PAGE_ORDER_FIELD, PageLimits, new_id,
+    BLOCK_TITLE_MAX_CHARS, Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind,
+    ContainerVisibility, JsonMap, PAGE_ORDER_FIELD, PageLimits, new_id,
 };
 use serde_json::Value;
 
@@ -43,6 +43,7 @@ use super::staged::{FileOrigin, StagedArchive, StagedContainer};
 use super::staged_authors::StagedAuthors;
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
+    truncate_with_warning,
 };
 use crate::app::App;
 use crate::error::{AppError, Reason};
@@ -418,7 +419,7 @@ fn build_wiki(
             id: wiki_id,
             visibility: ContainerVisibility::Private,
             kind: ContainerKind::Wiki,
-            title: truncate_chars(title, BLOCK_TITLE_MAX_CHARS),
+            title: truncate_with_warning(title, CONTAINER_TITLE_MAX_CHARS, "title", summary),
             ..Container::default()
         },
         blocks,

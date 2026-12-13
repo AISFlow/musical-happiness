@@ -521,7 +521,8 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
     bad_desc.check_bad_request();
     assert_eq!(refused(&bad_desc), pairs(&[("/description", "too_long")]));
 
-    th.client
+    let bad_prop = th
+        .client
         .post(
             &format!("{TEST_WS}/boards"),
             &json!({
@@ -530,8 +531,13 @@ async fn container_category_and_property_name_bounds_refuse_over_limit_with_400(
                 "cardProperties": [{ "id": "p1", "name": over_prop, "type": "text" }],
             }),
         )
-        .await
-        .check_bad_request();
+        .await;
+    bad_prop.check_bad_request();
+    assert_eq!(
+        refused(&bad_prop),
+        pairs(&[("/cardProperties", "too_long")])
+    );
+    assert_eq!(bad_prop.value()["limit"], json!(PROPERTY_NAME_MAX_CHARS));
 
     let created: Value = th
         .client

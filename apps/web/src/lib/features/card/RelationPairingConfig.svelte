@@ -5,6 +5,7 @@
 <script lang="ts">
   import ArrowLeftRightIcon from '@lucide/svelte/icons/arrow-left-right';
 
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PropertyTemplate } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -34,7 +35,9 @@
   let reciprocalName = $derived.by(() => {
     const target = board.workspace.containers.find((c) => c.id === template.pairedBoardId);
     const paired = target?.cardProperties.find((p) => p.id === template.pairedPropertyId);
-    return paired?.name || board.board?.title || '';
+    if (paired?.name) return paired.name;
+    const title = (board.board?.title ?? '').trim();
+    return Array.from(title).slice(0, CONTAINERS.propertyNameMaxChars).join('');
   });
   let saving = $state(false);
 

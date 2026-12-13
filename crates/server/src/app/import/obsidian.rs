@@ -29,7 +29,8 @@ use super::bundle_stream::{blocking_within, parse_timeout_error, remaining_timeo
 use super::markdown_nodes::BodyBudget;
 use super::notion::{
     AssetLookup, LogicalEntry, PlannedPage, build_asset_lookup, build_wiki_plan,
-    convert_markdown_off_thread, is_markdown_path, strip_single_wrapper, truncate_title,
+    convert_markdown_off_thread, is_markdown_path, strip_single_wrapper, truncate_container_title,
+    truncate_title,
 };
 use super::staged::{StagedArchive, StagedContainer, StagedFile};
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
@@ -151,7 +152,7 @@ pub(super) async fn convert_vault(
         id: wiki_id,
         visibility: ContainerVisibility::Private,
         kind: ContainerKind::Wiki,
-        title: truncate_title(&title, &mut summary),
+        title: truncate_container_title(&title, &mut summary),
         ..Container::default()
     };
     Ok(StagedArchive {

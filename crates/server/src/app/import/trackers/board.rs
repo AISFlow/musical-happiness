@@ -6,8 +6,8 @@
 use std::collections::HashSet;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, Block, BlockType, Container, ContainerKind, ContainerVisibility,
-    JsonMap, RelationLink, check_date_value, new_id, spread_view_orders,
+    BLOCK_TITLE_MAX_CHARS, Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind,
+    ContainerVisibility, JsonMap, RelationLink, check_date_value, new_id, spread_view_orders,
 };
 use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Value, json};
@@ -21,7 +21,9 @@ use crate::app::import::markdown::{
 };
 use crate::app::import::markdown_nodes::BodyBudget;
 use crate::app::import::staged::StagedContainer;
-use crate::app::import::summary::{ImportFormat, ImportSummary, ImportWarningCode, truncate_chars};
+use crate::app::import::summary::{
+    ImportFormat, ImportSummary, ImportWarningCode, truncate_chars, truncate_with_warning,
+};
 use crate::error::{AppError, ErrorKind};
 
 /// The most characters of a text value (a key, an assignee's name).
@@ -104,6 +106,7 @@ pub(crate) fn build_board(
     let title = clean_title(
         &export.title,
         &format!("{} import", tracker_name(format)),
+        CONTAINER_TITLE_MAX_CHARS,
         summary,
     );
     let container = Container {
@@ -237,7 +240,7 @@ fn card_block(
         container_id: board_id.to_owned(),
         parent_id: card.parent,
         block_type: BlockType::Card,
-        title: clean_title(title, &issue.key, summary),
+        title: clean_title(title, &issue.key, BLOCK_TITLE_MAX_CHARS, summary),
         fields,
         body,
         ..Block::default()
@@ -447,25 +450,17 @@ pub(crate) fn text_value(text: &str) -> String {
     truncate_chars(text.trim(), TEXT_VALUE_CHARS)
 }
 
-/// `raw` as a title: trimmed, `fallback` where blank, cut to [`BLOCK_TITLE_MAX_CHARS`].
-fn clean_title(raw: &str, fallback: &str, summary: &mut ImportSummary) -> String {
+/// `raw` as a title: trimmed, `fallback` where blank, cut to `max_chars`.
+fn clean_title(raw: &str, fallback: &str, max_chars: usize, summary: &mut ImportSummary) -> String {
     let trimmed = raw.trim();
     let trimmed = if trimmed.is_empty() {
         fallback.trim()
     } else {
         trimmed
     };
-    if trimmed.chars().count() > BLOCK_TITLE_MAX_CHARS {
-        summary.push_warning(
-            ImportWarningCode::ContentTruncated,
-            truncate_chars(trimmed, 80),
-            format!("title truncated to {BLOCK_TITLE_MAX_CHARS} characters"),
-        );
-        return truncate_chars(trimmed, BLOCK_TITLE_MAX_CHARS);
-    }
     if trimmed.is_empty() {
         "Untitled".to_owned()
     } else {
-        trimmed.to_owned()
+        truncate_with_warning(trimmed, max_chars, "title", summary)
     }
 }

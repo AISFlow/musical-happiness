@@ -368,3 +368,111 @@ fn a_csv_author_comes_from_a_column_after_the_title_and_is_keyed_by_email() {
         "two people of one name stay apart"
     );
 }
+
+#[test]
+fn notion_csv_caps_overlong_and_colliding_column_headers_to_property_name_limit() {
+    use fvoci_model::{PROPERTY_NAME_MAX_CHARS, validate_card_property_shapes};
+
+    let h1 = "속".repeat(220);
+    let prefix = "열".repeat(205);
+    let h2 = format!("{prefix}-first");
+    let h3 = format!("{prefix}-second");
+    let csv = format!("Name,{h1},{h2},{h3}\nRow 1,a,b,c\n");
+    let parsed = parse_notion_csv(&csv, &BundleLimits::default()).expect("overlong CSV parses");
+    assert_eq!(parsed.card_properties.len(), 3);
+    assert_eq!(parsed.truncated_headers.len(), 3);
+    assert_eq!(
+        validate_card_property_shapes(&parsed.card_properties),
+        Ok(())
+    );
+    let names: Vec<&str> = parsed
+        .card_properties
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    for name in &names {
+        assert!(
+            name.chars().count() <= PROPERTY_NAME_MAX_CHARS,
+            "capped to 200 chars: {name}"
+        );
+    }
+    assert_ne!(
+        names[1], names[2],
+        "colliding long headers are disambiguated"
+    );
+    assert!(
+        names[2].ends_with(" (2)"),
+        "suffix keeps uniqueness: {}",
+        names[2]
+    );
+}
+
+#[test]
+fn importers_cap_300_char_container_titles_and_emit_truncation_warning() {
+    use fvoci_model::{CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS};
+
+    use crate::app::import::personal::ics::convert_ics_bytes;
+    use crate::app::import::summary::{ImportFormat, ImportSummary, ImportWarningCode};
+    use crate::app::import::trello::convert_trello_bytes;
+
+    let long_title = "보".repeat(300);
+    let long_desc = "설".repeat(2_500);
+
+    let mut summary = ImportSummary::new(ImportFormat::Notion);
+    let notion_title =
+        crate::app::import::notion::truncate_container_title(&long_title, &mut summary);
+    assert_eq!(notion_title.chars().count(), CONTAINER_TITLE_MAX_CHARS);
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|w| w.code == ImportWarningCode::ContentTruncated),
+        "{:?}",
+        summary.warnings
+    );
+
+    let trello_json = serde_json::json!({
+        "id": "tr-long",
+        "name": long_title,
+        "desc": long_desc,
+        "lists": [{"id": "l1", "name": "Todo", "closed": false, "pos": 1.0}],
+        "cards": [{"id": "c1", "name": "Card", "idList": "l1", "closed": false, "pos": 1.0}],
+    })
+    .to_string();
+    let trello =
+        convert_trello_bytes(trello_json.as_bytes(), &BundleLimits::default()).expect("trello");
+    let board = &trello.containers[0].container;
+    assert_eq!(board.title.chars().count(), CONTAINER_TITLE_MAX_CHARS);
+    assert_eq!(
+        board.description.chars().count(),
+        CONTAINER_DESCRIPTION_MAX_CHARS
+    );
+    assert_eq!(board.check_storable(), Ok(()));
+    assert_eq!(
+        trello
+            .summary
+            .warnings
+            .iter()
+            .filter(|w| w.code == ImportWarningCode::ContentTruncated)
+            .count(),
+        2
+    );
+
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:{long_title}\r\n\
+         BEGIN:VEVENT\r\nUID:e1\r\nDTSTART:20260501T090000Z\r\nSUMMARY:Meet\r\nEND:VEVENT\r\n\
+         END:VCALENDAR\r\n"
+    );
+    let draft =
+        convert_ics_bytes(ics.as_bytes(), "cal.ics", &BundleLimits::default()).expect("ics");
+    assert_eq!(draft.board_title.chars().count(), CONTAINER_TITLE_MAX_CHARS);
+    assert!(
+        draft
+            .summary
+            .warnings
+            .iter()
+            .any(|w| w.code == ImportWarningCode::ContentTruncated),
+        "{:?}",
+        draft.summary.warnings
+    );
+}

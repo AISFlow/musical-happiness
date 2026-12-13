@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use fvoci_model::{BLOCK_TITLE_MAX_CHARS, PageLimits};
+use fvoci_model::{BLOCK_TITLE_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, PageLimits};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::bundle::{BundleEntry, SafeBundle};
@@ -31,7 +31,7 @@ use super::notion_csv::ParsedCsvDatabase;
 use super::staged::StagedArchive;
 use super::staged_authors::AuthorCollector;
 use super::summary::{
-    BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
+    BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_with_warning,
 };
 use crate::error::{AppError, Reason};
 use boards::build_board_container;
@@ -392,18 +392,18 @@ pub(super) fn is_image_path(path: &str) -> bool {
         })
 }
 
-pub(super) fn truncate_title(raw: &str, summary: &mut ImportSummary) -> String {
+fn truncate_title_to(raw: &str, max_chars: usize, summary: &mut ImportSummary) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "Untitled".to_owned();
     }
-    if trimmed.chars().count() > BLOCK_TITLE_MAX_CHARS {
-        summary.push_warning(
-            ImportWarningCode::ContentTruncated,
-            truncate_chars(trimmed, 80),
-            format!("title truncated to {BLOCK_TITLE_MAX_CHARS} characters"),
-        );
-        return truncate_chars(trimmed, BLOCK_TITLE_MAX_CHARS);
-    }
-    trimmed.to_owned()
+    truncate_with_warning(trimmed, max_chars, "title", summary)
+}
+
+pub(super) fn truncate_title(raw: &str, summary: &mut ImportSummary) -> String {
+    truncate_title_to(raw, BLOCK_TITLE_MAX_CHARS, summary)
+}
+
+pub(super) fn truncate_container_title(raw: &str, summary: &mut ImportSummary) -> String {
+    truncate_title_to(raw, CONTAINER_TITLE_MAX_CHARS, summary)
 }

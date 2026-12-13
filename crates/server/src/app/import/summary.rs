@@ -2,7 +2,10 @@
 
 mod format;
 
+use std::collections::HashSet;
 use std::time::Duration;
+
+use fvoci_model::PROPERTY_NAME_MAX_CHARS;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -178,6 +181,47 @@ impl ImportSummary {
 /// Truncates `text` to at most `max_chars` Unicode scalar values without double allocation.
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     fvoci_model::first_chars(text, max_chars).to_owned()
+}
+
+/// Truncates `text` to at most `max_chars` Unicode scalar values, recording a
+/// [`ImportWarningCode::ContentTruncated`] warning when characters are dropped.
+pub(crate) fn truncate_with_warning(
+    text: &str,
+    max_chars: usize,
+    label: &str,
+    summary: &mut ImportSummary,
+) -> String {
+    if text.chars().count() > max_chars {
+        summary.push_warning(
+            ImportWarningCode::ContentTruncated,
+            truncate_chars(text, 80),
+            format!("{label} truncated to {max_chars} characters"),
+        );
+        return truncate_chars(text, max_chars);
+    }
+    text.to_owned()
+}
+
+/// Trims and caps a card property name to [`PROPERTY_NAME_MAX_CHARS`], disambiguating
+/// collisions introduced by truncation with a bounded `" (N)"` suffix. Returns
+/// `(capped_name, was_truncated)`.
+pub(crate) fn cap_property_name(raw: &str, seen: &mut HashSet<String>) -> (String, bool) {
+    let trimmed = raw.trim();
+    let truncated = trimmed.chars().count() > PROPERTY_NAME_MAX_CHARS;
+    let base = truncate_chars(trimmed, PROPERTY_NAME_MAX_CHARS);
+    if seen.insert(base.clone()) {
+        return (base, truncated);
+    }
+    let mut suffix = 2_usize;
+    loop {
+        let tag = format!(" ({suffix})");
+        let keep = PROPERTY_NAME_MAX_CHARS.saturating_sub(tag.chars().count());
+        let candidate = format!("{}{tag}", truncate_chars(&base, keep));
+        if seen.insert(candidate.clone()) {
+            return (candidate, truncated);
+        }
+        suffix += 1;
+    }
 }
 
 /// Security and resource bounds enforced while reading and converting external imports.

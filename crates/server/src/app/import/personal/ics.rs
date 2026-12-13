@@ -15,7 +15,10 @@ use super::ics_lines::{
 };
 use super::ics_rrule::parse_rrule;
 use super::ics_time::{RawIcsTime, build_ics_date_value, parse_ics_date, resolve_iana_tz};
-use super::{BoardDraft, DraftCard, PrimaryView, decode_utf8_input, file_stem_or, normalize_title};
+use super::{
+    BoardDraft, DraftCard, PrimaryView, decode_utf8_input, file_stem_or, normalize_container_title,
+    normalize_title,
+};
 use crate::app::import::bundle::read_bounded_file;
 use crate::app::import::markdown::{
     BodyContext, ExternalOnlyResolver, blocks_to_body, markdown_to_blocks,
@@ -71,7 +74,7 @@ pub(crate) fn convert_ics_bytes(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&fallback_title);
-    let board_title = normalize_title(raw_cal_title, "Imported Calendar", &mut summary);
+    let board_title = normalize_container_title(raw_cal_title, "Imported Calendar", &mut summary);
 
     let mut body_budget = BodyBudget::default();
     let mut seen_uids = HashSet::new();

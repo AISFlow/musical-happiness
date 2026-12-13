@@ -18,7 +18,7 @@ use super::super::summary::{ImportSummary, ImportWarningCode};
 use super::bodies::convert_markdown_off_thread;
 use super::{
     Conversion, LogicalEntry, PlannedPage, WikiPlan, strip_extension, strip_notion_id,
-    too_many_notion_items, truncate_title,
+    too_many_notion_items, truncate_container_title, truncate_title,
 };
 use crate::app::pages::refused_without_member;
 use crate::error::AppError;
@@ -215,7 +215,7 @@ pub(super) async fn build_wiki_container(
         id: wiki_id,
         visibility: ContainerVisibility::Private,
         kind: ContainerKind::Wiki,
-        title: truncate_title(wiki_title, conversion.summary),
+        title: truncate_container_title(wiki_title, conversion.summary),
         ..Container::default()
     };
     Ok(StagedContainer {
