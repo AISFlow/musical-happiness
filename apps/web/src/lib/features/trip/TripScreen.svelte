@@ -173,26 +173,16 @@
   );
 
   const geoToolsAllowed = $derived(Boolean(edit && trip.settings.allowExternalGeo));
-  const routePlaces = $derived<RoutePlaceOption[]>([
-    ...mapped.stops.map((stop) => ({
-      id: stop.id,
-      label: stop.title || `${stop.lat.toFixed(4)}, ${stop.lng.toFixed(4)}`,
-      lat: stop.lat,
-      lng: stop.lng,
-    })),
-    ...mapped.lodgings.map((mark) => ({
-      id: mark.id,
-      label: mark.title || `${mark.lat.toFixed(4)}, ${mark.lng.toFixed(4)}`,
-      lat: mark.lat,
-      lng: mark.lng,
-    })),
-    ...mapped.planB.map((mark) => ({
-      id: mark.id,
-      label: mark.title || `${mark.lat.toFixed(4)}, ${mark.lng.toFixed(4)}`,
-      lat: mark.lat,
-      lng: mark.lng,
-    })),
-  ]);
+  const routePlaces = $derived<RoutePlaceOption[]>(
+    [...mapped.stops, ...mapped.lodgings, ...mapped.planB]
+      .filter((place) => Number.isFinite(place.lat) && Number.isFinite(place.lng))
+      .map((place) => ({
+        id: place.id,
+        label: place.title || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`,
+        lat: place.lat,
+        lng: place.lng,
+      })),
+  );
 
   function deleteNote(): void {
     if (!edit || !note) return;

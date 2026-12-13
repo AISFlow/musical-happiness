@@ -3,7 +3,7 @@
  * somebody else made in a shared workspace, asked first, and done by the server; a
  * refusal (the last admin) is said in the dialog, which stays open.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LeaveContainerDialog from '$lib/features/shell/LeaveContainerDialog.svelte';
@@ -16,7 +16,7 @@ import { openToJoinOf } from '$lib/state/order.ts';
 import { BackendError } from '$lib/state/problems.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
 
-import { setup } from '../../state/support.ts';
+import { boardOpened, setup } from '../../state/support.ts';
 
 afterEach(cleanup);
 
@@ -216,5 +216,52 @@ describe('leaving the only remaining container in Sidebar', () => {
       expect(onSwitchWorkspace).toHaveBeenCalledExactlyOnceWith(workspaceId);
     });
     expect(onOpenContainer).not.toHaveBeenCalled();
+  });
+
+  it('keeps the deleted sole container URL instead of navigating away so Undo can restore it', async () => {
+    const { workspace, backend, workspaceId } = await sharedBoard();
+    const { board: mine } = await backend.createBoard(
+      workspaceId,
+      { title: 'Sole Own Board' },
+      firstKanban([], 'Board'),
+    );
+    for (const existing of [...workspace.containers]) {
+      if (existing.id !== mine.id) await backend.deleteContainer(existing.id);
+    }
+    await workspace.load(workspaceId);
+    await boardOpened(workspace, mine.id);
+    expect(workspace.sidebar.flatMap((entry) => entry.containers).map((c) => c.id)).toEqual([
+      mine.id,
+    ]);
+
+    const onOpenContainer = vi.fn();
+    const onSwitchWorkspace = vi.fn();
+    render(Sidebar, {
+      props: {
+        workspace,
+        containerId: mine.id,
+        containerHref: (place: ContainerPlace) => `/w/${place.workspaceId}/boards/${place.id}`,
+        beside: true,
+        onOpenContainer,
+        onClose: vi.fn(),
+        onAddBoard: vi.fn(),
+        onOpenSettings: vi.fn(),
+        onSwitchWorkspace,
+      },
+    });
+
+    const row = document.querySelector(`[data-board="${mine.id}"]`);
+    const menuTrigger = row?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (!menuTrigger) throw new Error('no container menu trigger');
+    await fireEvent.click(menuTrigger);
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete board' }));
+    const confirm = await screen.findByRole('alertdialog');
+    await fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(workspace.containers.some((one) => one.id === mine.id)).toBe(false);
+    });
+    expect(onOpenContainer).not.toHaveBeenCalled();
+    expect(onSwitchWorkspace).not.toHaveBeenCalled();
   });
 });

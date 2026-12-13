@@ -219,13 +219,12 @@
   >
     {#snippet noteBody()}
       {#if opened}
-        {@const currentNoteId = opened.noteId}
         <TripNoteBody
           note={opened}
           trip={store}
-          onEditor={(editor: TiptapEditor | undefined) => {
-            if (editor) noteEditor = { noteId: currentNoteId, editor };
-            else if (noteEditor?.noteId === currentNoteId) noteEditor = undefined;
+          onEditor={(editorNoteId: string, editor: TiptapEditor | undefined) => {
+            if (editor) noteEditor = { noteId: editorNoteId, editor };
+            else if (noteEditor?.noteId === editorNoteId) noteEditor = undefined;
           }}
         />
       {/if}

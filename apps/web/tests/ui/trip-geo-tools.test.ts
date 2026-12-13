@@ -548,4 +548,39 @@ describe('trip geo tools in TripScreen', () => {
     await fireEvent.click(secondInsert);
     expect(await screen.findByTestId('trip-geo-insert-error')).toBeTruthy();
   });
+
+  it('handles switching to an added untitled day with no coordinates and deleting it cleanly', async () => {
+    const trip = makeTrip({ allowExternalGeo: true });
+    trip.notes.push({
+      id: 'note-day-2',
+      tripId: 'trip-1',
+      title: '',
+      sectionKind: 'day',
+      dayDate: '2027-05-02',
+      order: 'a1',
+      body: null,
+      tasksDone: 0,
+      tasksTotal: 0,
+      createdBy: 'u1',
+      modifiedBy: 'u1',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    render(TripScreen, {
+      props: {
+        trip,
+        edit: makeEditStore({}),
+        noteId: 'note-day-2',
+        onNote: vi.fn(),
+        files: FILES,
+        locale: 'en',
+        tab: 'notes',
+        onTab: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('trip-note-delete'));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(confirm).toHaveTextContent('Day 2');
+  });
 });

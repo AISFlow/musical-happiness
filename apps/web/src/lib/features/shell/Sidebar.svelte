@@ -202,21 +202,6 @@
   let copyingContainer = $state.raw<Container | undefined>(undefined);
   let copyOpen = $state(false);
 
-  /** Moves off a container just deleted or left: to the first remaining one, or workspace home. */
-  function stepOffRemovedContainer(): void {
-    const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
-    if (next) {
-      onOpenContainer(next);
-      return;
-    }
-    if (workspace.info && onSwitchWorkspace) {
-      onSwitchWorkspace(workspace.info.id);
-      if (!beside) onClose();
-    } else if (todayHub) {
-      todayHub.onOpen();
-    }
-  }
-
   async function deleteContainer(container: Container): Promise<void> {
     const here = await whileHere(workspace, async () => {
       await workspace.deleteContainer(container.id);
@@ -229,7 +214,8 @@
     ) {
       return;
     }
-    stepOffRemovedContainer();
+    const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
+    if (next) onOpenContainer(next);
   }
 
   let leaving = $state.raw<Container | undefined>(undefined);
@@ -238,7 +224,17 @@
   /** Off the page of a board or wiki the reader left: to the first remaining one, or workspace home. */
   function left(container: Container): void {
     if (container.id !== containerId) return;
-    stepOffRemovedContainer();
+    const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
+    if (next) {
+      onOpenContainer(next);
+      return;
+    }
+    if (workspace.info && onSwitchWorkspace) {
+      onSwitchWorkspace(workspace.info.id);
+      if (!beside) onClose();
+    } else if (todayHub) {
+      todayHub.onOpen();
+    }
   }
 
   async function templateFromBoard(boardId: string): Promise<void> {
