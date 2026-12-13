@@ -107,6 +107,7 @@ pub struct VisibilityItemRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BatchVisibilityRequest {
     /// Owned library item references to update (1..=500).
+    #[schema(min_items = 1, max_items = 500)]
     pub items: Vec<VisibilityItemRef>,
     /// Target visibility (`owner` for private, `workspace` to share).
     pub visibility: PaperVisibilityKind,
@@ -315,9 +316,11 @@ pub struct CreateCitationRequest {
     pub dav_node_id: Option<String>,
     /// Optional 1-based page number (`1..=100000`).
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 100_000)]
     pub page: Option<u32>,
     /// Optional bounded excerpt quote (`<= 2,000` characters).
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub quote: Option<String>,
 }
 

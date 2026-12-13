@@ -23,43 +23,34 @@ use crate::{Block, BlockPatch, JsonMap};
 
 /// The field of an entry that holds its day ([`DiaryDate`]): a string, `2026-11-21`.
 pub const ENTRY_DATE_FIELD: &str = "date";
-
 /// The field of an entry that holds its mood ([`Mood`]): a string; absent for none.
 pub const ENTRY_MOOD_FIELD: &str = "mood";
-
 /// The field of an entry that holds the weather of its day, as its writer put it: a
 /// string; absent for none.
 pub const ENTRY_WEATHER_FIELD: &str = "weather";
-
 /// The field of an entry that holds where its day was spent, as its writer put it: a
 /// string; absent for none.
 pub const ENTRY_PLACE_FIELD: &str = "place";
-
 /// The field of an entry that holds when its body last changed (or when the entry was
 /// made, if its body has not changed since), in milliseconds since the Unix epoch.
 /// Managed by the store so conditional body writes compare `readAt` against body
 /// changes rather than metadata patches (`mood`, `weather`, `place`).
 pub const ENTRY_BODY_UPDATED_AT_FIELD: &str = "bodyUpdatedAt";
-
 /// The most characters the weather of an entry has, and its place: a few words each,
 /// shown on one line at the head of the entry.
 pub const ENTRY_NOTE_MAX_CHARS: usize = 100;
-
 /// The most diaries the workspace of a space has at once, those in the trash not
 /// counted. A diary is a volume a person keeps (a journal, a training log): the limit
 /// is far above what one keeps, and holds what a request can make of them.
 pub const DIARIES_PER_SPACE: u32 = 20;
-
 /// The most entries a diary has at once, those in the trash not counted: a hundred
 /// years of days and some.
 pub const ENTRIES_PER_DIARY: u32 = 40_000;
-
 /// How many days past the server's own day (UTC) the day of a new entry may be. The
 /// server does not know what day it is where the writer is, and no place is more than
 /// a day ahead of UTC: two days leave a device whose clock runs fast its room and
 /// keep a diary from being filled with days far to come.
 pub const ENTRY_DAYS_AHEAD: i32 = 2;
-
 /// How many days of a diary one list of its written days spans at most: a year, the
 /// most a calendar shows at once. A diary is not read whole for its days.
 pub const DAYS_PER_LIST: u16 = 366;
@@ -387,8 +378,10 @@ pub struct DiaryEntry {
     /// How the day was; `null` for none.
     pub mood: Option<Mood>,
     /// The weather of the day as its writer put it; empty for none.
+    #[schema(max_length = 100)]
     pub weather: String,
     /// Where the day was spent as its writer put it; empty for none.
+    #[schema(max_length = 100)]
     pub place: String,
     /// The entry's body; `null` for an entry without one.
     pub body: Option<Body>,
@@ -488,9 +481,11 @@ pub struct NewDiaryEntry {
     pub mood: Option<Mood>,
     /// The weather of the day, at most 100 characters. Left out, none.
     #[serde(default)]
+    #[schema(max_length = 100)]
     pub weather: String,
     /// Where the day was spent, at most 100 characters. Left out, none.
     #[serde(default)]
+    #[schema(max_length = 100)]
     pub place: String,
 }
 
@@ -619,8 +614,10 @@ pub struct DiaryEntryPatch {
     #[schema(value_type = Option<Mood>)]
     pub mood: MoodChange,
     /// The new weather, at most 100 characters; empty for none.
+    #[schema(max_length = 100)]
     pub weather: Option<String>,
     /// The new place, at most 100 characters; empty for none.
+    #[schema(max_length = 100)]
     pub place: Option<String>,
     /// The new body; `null` takes the body away. Sent only with `readAt`, and not
     /// together with `appendBody`.

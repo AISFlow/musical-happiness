@@ -14,14 +14,17 @@ use crate::refusal::{RefusalReason, Refusals};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateCatalog {
     /// Its title (1..=100 characters).
+    #[schema(min_length = 1, max_length = 100)]
     pub title: String,
     /// What it collects.
     pub category: CatalogCategory,
     /// An emoji or two shown beside the title.
     #[serde(default)]
+    #[schema(max_length = 16)]
     pub icon: String,
     /// What it is about (at most 1,000 characters).
     #[serde(default)]
+    #[schema(max_length = 1000)]
     pub description: String,
 }
 
@@ -82,12 +85,15 @@ impl CreateCatalog {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchCatalog {
     /// Its new title.
+    #[schema(min_length = 1, max_length = 100)]
     pub title: Option<String>,
     /// What it collects now.
     pub category: Option<CatalogCategory>,
     /// Its new icon; empty for none.
+    #[schema(max_length = 16)]
     pub icon: Option<String>,
     /// Its new description.
+    #[schema(max_length = 1000)]
     pub description: Option<String>,
     /// Where it stands now in the workspace's list of catalogs.
     pub sort_order: Option<i64>,

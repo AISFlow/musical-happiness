@@ -18,6 +18,13 @@ pub enum StoreError {
     #[error("a workspace guest cannot be added to a team")]
     GuestCannotJoinTeam,
 
+    /// A workspace guest cannot be granted container `admin` on initial member assignment.
+    #[error("a guest of the workspace is given no role above editor")]
+    GuestRoleLimit {
+        /// Zero-based index in `members.users`.
+        index: usize,
+    },
+
     /// Copying containers outside the source organization was disabled (`allow_copy_out = false`).
     #[error("copying containers outside this organization is disabled")]
     CopyOutDisabled,

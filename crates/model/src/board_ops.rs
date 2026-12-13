@@ -170,19 +170,17 @@ impl BlankBoardScaffolding {
 /// The properties of a new blank board ([`BlankBoardScaffolding`]), named in `locale`.
 #[must_use]
 pub fn default_blank_board_scaffolding(locale: BoardLocale) -> BlankBoardScaffolding {
-    let (status_name, todo_label, doing_label, done_label, assignee_name, due_name) =
-        if locale == BoardLocale::Korean {
-            ("상태", "할 일", "진행 중", "완료", "담당", "마감일")
-        } else {
-            (
-                "Status",
-                "To do",
-                "In progress",
-                "Done",
-                "Assignee",
-                "Due date",
-            )
-        };
+    let (status_name, todo_label, doing_label, done_label, assignee_name, due_name) = match locale {
+        BoardLocale::Korean => ("상태", "할 일", "진행 중", "완료", "담당", "마감일"),
+        BoardLocale::English => (
+            "Status",
+            "To do",
+            "In progress",
+            "Done",
+            "Assignee",
+            "Due date",
+        ),
+    };
     let done_id = new_id();
     let status = CardPropertyDefinition {
         options: vec![
@@ -464,8 +462,9 @@ pub struct NewCardAttachment {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct CategoryPatch {
-    /// Optional new display name (non-blank).
+    /// Optional new display name (non-blank, at most 100 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 100)]
     pub name: Option<String>,
 }
 

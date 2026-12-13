@@ -10,14 +10,14 @@ use axum::extract::{Multipart, Path};
 use axum::http::HeaderMap;
 use axum::http::header::CONTENT_LENGTH;
 use fvoci_model::{
-    Block, Container, ContainerKind, ContainerVisibility, DeletedPage, MinimumRole, NewPage, Page,
-    PageDuplicate, PageMove, PageNode, PagePatch, PageWithReactions, Problem,
+    Block, Container, ContainerKind, DeletedPage, NewPage, Page, PageDuplicate, PageMove, PageNode,
+    PagePatch, PageWithReactions, Problem,
 };
-use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization as _;
-use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
+
+pub(crate) use super::containers::NewWiki;
 
 use super::cards::{BodyFormatValue, BodyQuery};
 use super::contract::bodies::ImportPageForm;
@@ -56,27 +56,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// Upload routes under wikis whose request bodies are bounded by document import limits.
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(handle_import_page))
-}
-
-/// A wiki to make.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct NewWiki {
-    /// Whether the wiki is `open`, for whoever works in the workspace to read, and to
-    /// join to write in it, or `private`, for whom it is shared with.
-    visibility: ContainerVisibility,
-    /// The role a user gets who joins the wiki. Left out, `editor`.
-    #[serde(default)]
-    minimum_role: MinimumRole,
-    /// The wiki's title. Left out, empty.
-    #[serde(default)]
-    title: String,
-    /// The wiki's description. Left out, empty.
-    #[serde(default)]
-    description: String,
-    /// The wiki's icon, usually one emoji. Left out, none.
-    #[serde(default)]
-    icon: String,
 }
 
 /// The wikis of a workspace
@@ -118,27 +97,30 @@ async fn handle_get_wikis(Delegated(InWiki(ws), ..): Delegated<Read, InWiki>) ->
 )]
 async fn handle_create_wiki(InWiki(ws): InWiki, body: Bytes) -> ApiResult {
     ws.require_container_maker("access denied to create wiki")?;
-    let NewWiki {
-        visibility,
-        minimum_role,
-        title,
-        description,
-        icon,
-    } = decode_object(&body)?;
+    let req: NewWiki = decode_object(&body)?;
+    let initial = req
+        .members
+        .unwrap_or_default()
+        .check_request(&ws.caller.user_id)?;
     let wiki = Container {
         workspace_id: ws.workspace_id.clone(),
-        visibility,
+        visibility: req.visibility,
         kind: ContainerKind::Wiki,
-        minimum_role,
-        title,
-        description,
-        icon,
+        minimum_role: req.minimum_role,
+        title: req.title,
+        description: req.description,
+        icon: req.icon,
         ..Container::default()
     };
-    let wiki = ws
-        .app
-        .create_container_with_admin(wiki, &ws.caller.user_id)
-        .await?;
+    let wiki = if initial.is_empty() {
+        ws.app
+            .create_container_with_admin(wiki, &ws.caller.user_id)
+            .await?
+    } else {
+        ws.app
+            .create_container_with_initial_members(wiki, None, &ws.caller.user_id, &initial)
+            .await?
+    };
     Ok(created(&wiki))
 }
 

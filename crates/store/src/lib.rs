@@ -189,8 +189,8 @@ pub use calendar_feed::{
 };
 pub use category_containers::ContainerPlace;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use container_membership::Standing;
-pub use containers::{ContainerAccessFacts, Joined, MemberChange};
+pub use container_membership::{InitialMembersError, Standing};
+pub use containers::{ContainerAccessFacts, Joined, MemberAdded, MemberChange, MemberUpdated};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
 pub use course_exams::{
     ExamPublishError, ExamScoreOutcome, ExamViewer, MIN_SCORER_DELTA_TO_REPUBLISH,

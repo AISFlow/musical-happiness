@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap, new_id,
-    spread_view_orders,
+    Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap,
+    PROPERTY_NAME_MAX_CHARS, new_id, spread_view_orders,
 };
 use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Value, json};
@@ -15,8 +15,9 @@ use super::super::bundle_stream::check_parse_deadline;
 use super::super::notion_csv::ParsedCsvDatabase;
 use super::super::staged::StagedContainer;
 use super::super::staged_authors::extract_frontmatter_author;
+use super::super::summary::ImportWarningCode;
 use super::bodies::convert_markdown_off_thread;
-use super::{Conversion, CsvDatabaseSpec, truncate_title};
+use super::{Conversion, CsvDatabaseSpec, truncate_container_title, truncate_title};
 use crate::error::AppError;
 
 pub(super) async fn build_board_container(
@@ -101,11 +102,12 @@ pub(super) async fn build_board_container(
         ));
     }
 
+    warn_truncated_headers(parsed.truncated_headers, conversion.summary);
     let container = Container {
         id: board_id,
         visibility: ContainerVisibility::Private,
         kind: ContainerKind::Board,
-        title: truncate_title(&spec.title, conversion.summary),
+        title: truncate_container_title(&spec.title, conversion.summary),
         card_properties: parsed.card_properties,
         ..Container::default()
     };
@@ -114,6 +116,19 @@ pub(super) async fn build_board_container(
         blocks,
         files: staged_files,
     })
+}
+
+fn warn_truncated_headers(
+    headers: Vec<String>,
+    summary: &mut super::super::summary::ImportSummary,
+) {
+    for header in headers {
+        summary.push_warning(
+            ImportWarningCode::ContentTruncated,
+            header,
+            format!("property name truncated to {PROPERTY_NAME_MAX_CHARS} characters"),
+        );
+    }
 }
 
 fn build_csv_card(

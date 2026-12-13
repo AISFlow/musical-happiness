@@ -13,8 +13,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use fvoci_model::{
-    Block, BlockType, CleanFilename, Container, ContainerKind, ContainersAndBlocks,
-    ContainersAndBlocksError, FileRecord, WorkspaceRole, renew_containers_and_blocks_ids,
+    Block, BlockType, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, CleanFilename,
+    Container, ContainerKind, ContainersAndBlocks, ContainersAndBlocksError, FileRecord,
+    PROPERTY_NAME_MAX_CHARS, WorkspaceRole, first_chars, renew_containers_and_blocks_ids,
 };
 
 use super::bundle::{BundleEntry, SafeBundle};
@@ -335,12 +336,24 @@ fn validate_and_merge_staged(
     Ok((combined, files_by_index))
 }
 
+fn clamp_in_place(text: &mut String, max_chars: usize) {
+    if text.chars().count() > max_chars {
+        *text = first_chars(text, max_chars).to_owned();
+    }
+}
+
 fn stamp_container_and_blocks(
     container: &mut Container,
     blocks: &mut [Block],
     options: &ImportOptions,
     now: i64,
 ) {
+    // Defensive clamp so no staged importer can fail `check_storable()` on overlong upstream text.
+    clamp_in_place(&mut container.title, CONTAINER_TITLE_MAX_CHARS);
+    clamp_in_place(&mut container.description, CONTAINER_DESCRIPTION_MAX_CHARS);
+    for prop in &mut container.card_properties {
+        clamp_in_place(&mut prop.name, PROPERTY_NAME_MAX_CHARS);
+    }
     container.workspace_id.clone_from(&options.workspace_id);
     container.created_by.clone_from(&options.modified_by);
     container.modified_by.clone_from(&options.modified_by);

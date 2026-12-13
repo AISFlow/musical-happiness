@@ -24,7 +24,11 @@ export const MAX_FUNCTION_LINES = 100;
 export const MEASURED = 'src';
 const EXTENSIONS = ['.ts', '.svelte', '.js'];
 const UNMEASURED = ['.mts', '.cts', '.mjs', '.cjs', '.tsx', '.jsx'];
-export const GENERATED = ['src/lib/i18n/paraglide/', 'src/lib/api/contract.ts'];
+export const GENERATED = [
+  'src/lib/i18n/paraglide/',
+  'src/lib/api/contract.ts',
+  'src/lib/api/contract-bounds.ts',
+];
 
 export interface Subject {
   kind: 'file' | 'function';

@@ -80,8 +80,10 @@ pub struct Block {
     /// of a wiki, `createDiaryEntry` entries, and `createUnit` chapters and units.
     #[serde(rename = "type")]
     pub block_type: BlockType,
-    /// The display title. A title with U+0000 is refused (400 naming `title`).
+    /// The display title (at most 16,383 characters). A title with U+0000 is refused
+    /// (400 naming `title`).
     #[serde(default)]
+    #[schema(max_length = 16_383)]
     pub title: String,
     /// Type-specific data, free-form: serialized, at most 64,000 characters for a card, a
     /// comment, an attachment, a page, an entry, a unit or a chapter and 800,000 for a
@@ -346,10 +348,7 @@ impl Block {
     #[must_use]
     pub fn is_well_formed(&self) -> bool {
         self.block_type != BlockType::View
-            && !self
-                .fields
-                .iter()
-                .any(|(field, value)| self.is_malformed(field, value))
+            && !self.fields.iter().any(|(f, v)| self.is_malformed(f, v))
     }
 
     /// Whether `field` of a block that is no view is one it can no longer be stored with.
@@ -400,8 +399,8 @@ impl Block {
         if self.block_type == BlockType::Attachment {
             return self
                 .attachment_file()
-                .map(str::to_owned)
                 .into_iter()
+                .map(str::to_owned)
                 .collect();
         }
         self.body
@@ -418,8 +417,9 @@ pub struct BlockPatch {
     /// The new parent identifier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// Fields to set, replacing any existing value under the same key.
     #[schema(value_type = Object)]
@@ -468,13 +468,13 @@ impl PropertyChanges {
         if self.updated.is_empty() && fields.card_values().is_none() {
             return;
         }
-        let properties = fields
+        let props = fields
             .entry(CARD_VALUES_FIELD)
             .or_insert_with(|| Value::Object(JsonMap::new()));
-        if !properties.is_object() {
-            *properties = Value::Object(JsonMap::new());
+        if !props.is_object() {
+            *props = Value::Object(JsonMap::new());
         }
-        if let Value::Object(values) = properties {
+        if let Value::Object(values) = props {
             self.apply_to(values);
         }
     }

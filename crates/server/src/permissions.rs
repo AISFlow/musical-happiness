@@ -10,11 +10,12 @@
 //! sentence of what the product promises.
 
 use fvoci_model::{
-    Container, ContainerKind, ContainerMember, ContainerPermissions, ContainerRole,
-    ContainerVisibility, OrgRole, Workspace, WorkspaceRole,
+    Container, ContainerKind, ContainerPermissions, ContainerRole, ContainerVisibility, OrgRole,
+    Workspace, WorkspaceRole,
 };
 use fvoci_store::{Looking, Reach};
 
+mod derived;
 #[cfg(test)]
 mod table;
 #[cfg(test)]
@@ -23,6 +24,12 @@ mod team_table;
 mod wiki_table;
 #[cfg(test)]
 mod workspace_table;
+
+pub use derived::{
+    assignable_workspace_roles, can_delete_comment, can_delete_inline_comment, can_edit_comment,
+    can_edit_inline_comment, container_permissions, join_offer, join_offer_for_grant, role_of,
+    with_role,
+};
 
 /// What a user is where a board lives: in the board's organization and in its
 /// workspace. A user who is no member of the workspace has no `workspace` role, and for
@@ -619,17 +626,4 @@ pub fn told_without_a_role(scope: ContainerScope, role: WorkspaceRole) -> bool {
 #[must_use]
 pub const fn reads_the_audit_log(role: Option<WorkspaceRole>) -> bool {
     matches!(role, Some(WorkspaceRole::Admin | WorkspaceRole::Member))
-}
-
-/// The membership with `role` as its direct role.
-#[must_use]
-pub fn with_role(member: ContainerMember, role: ContainerRole) -> ContainerMember {
-    member.with_role(role)
-}
-
-/// The effective role a membership grants: the higher of its direct `role` and any
-/// `inherited_role`.
-#[must_use]
-pub fn role_of(member: &ContainerMember) -> ContainerRole {
-    member.effective_role()
 }

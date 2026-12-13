@@ -277,6 +277,7 @@
         {
           "data": {
             "containerId": "<id:3>",
+            "effectiveRole": "admin",
             "role": "admin",
             "userId": "<id:2>"
           },
@@ -631,6 +632,8 @@
           ],
           "type": "doc"
         },
+        "canDelete": true,
+        "canEdit": true,
         "containerId": "<id:8>",
         "createdAt": "<ts>",
         "createdBy": "<id:22>",
@@ -652,11 +655,13 @@
     "body": [
       {
         "containerId": "<id:8>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:2>"
       },
       {
         "containerId": "<id:8>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:22>"
       }

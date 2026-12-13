@@ -32,6 +32,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:4>"
     }
@@ -43,6 +44,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "viewer",
       "role": "viewer",
       "userId": "<id:5>"
     }
@@ -515,6 +517,8 @@
           ],
           "type": "doc"
         },
+        "canDelete": true,
+        "canEdit": true,
         "containerId": "<id:3>",
         "createdAt": "<ts>",
         "createdBy": "<id:2>",
@@ -789,6 +793,16 @@
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": true,
+        "canDelete": true,
+        "canEdit": true,
+        "canManageOthersComments": true,
+        "canManageProperties": true,
+        "canManageRoles": true,
+        "canManageVisibility": true,
+        "canShare": true
+      },
       "properties": {},
       "showDescription": false,
       "templateVersion": 0,
@@ -806,16 +820,19 @@
     "body": [
       {
         "containerId": "<id:3>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:2>"
       },
       {
         "containerId": "<id:3>",
+        "effectiveRole": "editor",
         "role": "editor",
         "userId": "<id:4>"
       },
       {
         "containerId": "<id:3>",
+        "effectiveRole": "viewer",
         "role": "viewer",
         "userId": "<id:5>"
       }

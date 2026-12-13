@@ -296,7 +296,8 @@ pub struct DeletedPage {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewPage {
-    /// The page's title. Left out, empty.
+    /// The page's title (at most 16,383 characters). Left out, empty.
+    #[schema(max_length = 16_383)]
     pub title: String,
     /// The page's icon, at most one grapheme. Left out, none.
     pub icon: String,
@@ -341,8 +342,9 @@ pub struct PageMove {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageDuplicate {
-    /// The copy's title; left out or `null`, the page's own. A client names the copy
-    /// in its reader's language (" (copy)"): the server does not.
+    /// The copy's title (at most 16,383 characters); left out or `null`, the page's own.
+    /// A client names the copy in its reader's language (" (copy)"): the server does not.
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
 }
 
@@ -376,8 +378,9 @@ const READ_AT_MISSING: &str =
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PagePatch {
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// The new icon, at most one grapheme; empty for none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -633,33 +636,19 @@ mod tests {
         block.fields.insert(PAGE_ORDER_FIELD.to_owned(), json!("V"));
         let node = PageNode::from(block.clone());
         let page = Page::from(block);
-        assert_eq!(
-            (
-                page.wiki_id.as_str(),
-                page.parent_id.as_str(),
-                page.icon.as_str(),
-                page.order.as_str()
-            ),
-            ("w", "above", "👋", "V")
-        );
-        assert_eq!(
-            (
-                node.id,
-                node.parent_id,
-                node.title,
-                node.icon,
-                node.order,
-                node.updated_at
-            ),
-            (
-                page.id,
-                page.parent_id,
-                page.title,
-                page.icon,
-                page.order,
-                2
-            )
-        );
+        let fields = [
+            page.wiki_id.as_str(),
+            page.parent_id.as_str(),
+            page.icon.as_str(),
+            page.order.as_str(),
+        ];
+        assert_eq!(fields, ["w", "above", "👋", "V"]);
+        assert_eq!(node.id, page.id);
+        assert_eq!(node.parent_id, page.parent_id);
+        assert_eq!(node.title, page.title);
+        assert_eq!(node.icon, page.icon);
+        assert_eq!(node.order, page.order);
+        assert_eq!(node.updated_at, 2);
 
         let patch = PagePatch {
             title: Some("Start".to_owned()),
@@ -685,15 +674,17 @@ mod tests {
             icon: Some("ab".to_owned()),
             body: BodyChange::Clear,
             ..PagePatch::default()
-        };
-        let refused = refused.check_request().expect_err("refused");
+        }
+        .check_request()
+        .expect_err("refused");
         assert_eq!(refused.len(), 3, "{refused}");
-        let new = NewPage {
+        let refused = NewPage {
             title: long,
             icon: "ab".to_owned(),
             ..NewPage::default()
-        };
-        let refused = new.check_request().expect_err("refused");
+        }
+        .check_request()
+        .expect_err("refused");
         assert_eq!(refused.len(), 2, "{refused}");
         let moved: Result<PagePatch, _> = serde_json::from_value(json!({"parentId": "p"}));
         assert!(moved.is_err(), "a patch has no place to move the page to");

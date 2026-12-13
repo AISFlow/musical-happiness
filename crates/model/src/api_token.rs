@@ -28,6 +28,9 @@ pub const API_TOKEN_MAX_DAYS: u32 = 365;
 /// past their end): one agent's token each, for as many agents as a person runs.
 pub const API_TOKEN_MAX_LIVE: usize = 25;
 
+/// The most workspaces one personal API token names.
+pub const API_TOKEN_MAX_WORKSPACES: usize = 50;
+
 /// What a token may do with the content it reaches.
 #[derive(
     Debug,
@@ -215,6 +218,7 @@ impl From<ApiToken> for MemberApiToken {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewApiToken {
     /// Its name, 1 to 80 characters after trimming.
+    #[schema(min_length = 1, max_length = 80)]
     pub name: String,
     /// What it may do.
     pub scope: ApiTokenScope,
@@ -222,6 +226,7 @@ pub struct NewApiToken {
     /// in (no guest's), and none of the owner's own space, which `allowPersonalSpace`
     /// says.
     #[serde(default)]
+    #[schema(max_items = 50)]
     pub workspace_ids: Vec<String>,
     /// Whether it reaches the owner's own space too. An account with a password gives
     /// it in `password`.
@@ -235,6 +240,7 @@ pub struct NewApiToken {
     /// organization that takes only sessions made through its provider lasts no longer
     /// than such a session may: what is asked beyond that is cut to it.
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 365)]
     pub expires_in_days: Option<u32>,
     /// The account's password, for a token that reaches the owner's own space.
     #[serde(default)]

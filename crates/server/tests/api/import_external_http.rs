@@ -3,7 +3,10 @@
 
 use std::io::{Cursor, Write as _};
 
-use fvoci_model::{Container, WorkspaceRole};
+use fvoci_model::{
+    CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, Container, PROPERTY_NAME_MAX_CHARS,
+    WorkspaceRole,
+};
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
@@ -357,6 +360,105 @@ async fn http_import_enforces_guest_non_member_and_allows_own_space_owner() {
     let own_res = http_import(&ts.client, &own_id, "board.json", &trello, Some("trello")).await;
     own_res.check_ok();
     assert_eq!(own_res.value()["imported"]["boards"], json!(1));
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn http_import_caps_overlong_container_titles_descriptions_and_csv_headers() {
+    let ts = Setup::native().start().await.init_basic().await;
+
+    let long_title = "보".repeat(300);
+    let long_desc = "설".repeat(2_500);
+    let trello = json!({
+        "id": "tr-bounds-1",
+        "name": long_title,
+        "desc": long_desc,
+        "lists": [{"id": "l-1", "name": "Todo", "closed": false, "pos": 1.0}],
+        "cards": [{"id": "c-1", "name": "Card", "idList": "l-1", "closed": false, "pos": 1.0}],
+    })
+    .to_string()
+    .into_bytes();
+    let trello_res = http_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "long-board.json",
+        &trello,
+        Some("trello"),
+    )
+    .await;
+    trello_res.check_ok();
+    let trello_body = trello_res.value();
+    assert_eq!(trello_body["imported"]["boards"], json!(1));
+    assert!(
+        trello_body["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .any(|w| w["code"] == "content_truncated"),
+        "{trello_body}"
+    );
+    let trello_id = trello_body["containerIds"][0]
+        .as_str()
+        .expect("trello board id");
+    let trello_board: Container = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{trello_id}"))
+        .await
+        .ok_json();
+    assert_eq!(
+        trello_board.title.chars().count(),
+        CONTAINER_TITLE_MAX_CHARS
+    );
+    assert_eq!(
+        trello_board.description.chars().count(),
+        CONTAINER_DESCRIPTION_MAX_CHARS
+    );
+
+    let h1 = "속".repeat(220);
+    let h2 = format!("{}a", "열".repeat(205));
+    let h3 = format!("{}b", "열".repeat(205));
+    let csv = format!("Name,{h1},{h2},{h3}\nTask 1,v1,v2,v3\n");
+    let notion_zip = build_zip(&[("Tasks 0123456789abcdef0123456789abcdef.csv", csv.as_bytes())]);
+    let notion_res = http_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "notion-long-headers.zip",
+        &notion_zip,
+        Some("notion"),
+    )
+    .await;
+    notion_res.check_ok();
+    let notion_body = notion_res.value();
+    assert_eq!(notion_body["imported"]["boards"], json!(1));
+    assert!(
+        notion_body["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .any(|w| w["code"] == "content_truncated"),
+        "{notion_body}"
+    );
+    let notion_id = notion_body["containerIds"][0]
+        .as_str()
+        .expect("notion board id");
+    let notion_board: Container = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{notion_id}"))
+        .await
+        .ok_json();
+    assert_eq!(notion_board.card_properties.len(), 3);
+    for prop in &notion_board.card_properties {
+        assert!(
+            prop.name.chars().count() <= PROPERTY_NAME_MAX_CHARS,
+            "{}",
+            prop.name
+        );
+    }
+    assert_ne!(
+        notion_board.card_properties[1].name,
+        notion_board.card_properties[2].name
+    );
 
     ts.teardown().await;
 }

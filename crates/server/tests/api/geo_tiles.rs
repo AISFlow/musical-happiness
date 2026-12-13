@@ -193,6 +193,13 @@ async fn pmtiles_bounded_range_headers_etag_and_416_caps() {
     assert_eq!(no_range.status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(no_range.header("accept-ranges"), "bytes");
     assert_eq!(no_range.header("content-range"), expected_cr);
+    let no_range_problem = no_range.value();
+    assert_eq!(no_range_problem["limit"], json!(4 * 1024 * 1024));
+    let no_range_detail = no_range_problem["detail"].as_str().expect("detail");
+    assert!(
+        !no_range_detail.contains("4 MiB") && !no_range_detail.contains("4194304"),
+        "missing Range detail must not hardcode byte prose: {no_range_detail}"
+    );
 
     for bad_range in [
         "bytes=0-",
@@ -301,6 +308,13 @@ async fn pmtiles_enforces_exact_4_mib_range_cap_on_large_archive() {
     let mut big = vec![0x5Au8; big_size];
     big[..8].copy_from_slice(b"PMTiles\x03");
     std::fs::write(temp.path().join("planet.pmtiles"), &big).expect("write 5 MiB fixture");
+    let sprites_dir = temp.path().join("sprites");
+    std::fs::create_dir_all(&sprites_dir).expect("create temp sprites dir");
+    std::fs::write(
+        sprites_dir.join("light.json"),
+        vec![b' '; 4 * 1024 * 1024 + 1],
+    )
+    .expect("write >4 MiB sprite fixture");
 
     let th_big = Setup::local_mode()
         .configure(move |config| {
@@ -334,6 +348,30 @@ async fn pmtiles_enforces_exact_4_mib_range_cap_on_large_archive() {
     assert_eq!(over.status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(over.header("accept-ranges"), "bytes");
     assert_eq!(over.header("content-range"), format!("bytes */{big_size}"));
+    let over_problem = over.value();
+    assert_eq!(over_problem["limit"], json!(4 * 1024 * 1024));
+    let over_detail = over_problem["detail"].as_str().expect("detail");
+    assert!(
+        !over_detail.contains("4 MiB") && !over_detail.contains("4194304"),
+        "oversized Range detail must not hardcode byte prose: {over_detail}"
+    );
+
+    let over_asset = Client::send(
+        th_big
+            .client
+            .raw_request(Method::GET, "/api/geo/sprites/light.json")
+            .bearer_auth(&th_big.client.token),
+    )
+    .await;
+    assert_eq!(over_asset.status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(over_asset.header("accept-ranges"), "bytes");
+    let asset_problem = over_asset.value();
+    assert_eq!(asset_problem["limit"], json!(4 * 1024 * 1024));
+    let asset_detail = asset_problem["detail"].as_str().expect("detail");
+    assert!(
+        !asset_detail.contains("4 MiB") && !asset_detail.contains("4194304"),
+        "oversized asset detail must not hardcode byte prose: {asset_detail}"
+    );
     th_big.teardown().await;
 }
 

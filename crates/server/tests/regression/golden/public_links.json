@@ -32,6 +32,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:4>"
     }

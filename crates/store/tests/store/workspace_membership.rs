@@ -149,7 +149,8 @@ async fn who_is_taken_out_leaves_their_boards_with_an_admin() {
     assert_eq!(
         removed,
         MembershipChange::Done {
-            taken_over: expected
+            taken_over: expected,
+            another_admin: true,
         }
     );
     let role = async |board_id: &str, user_id: &str| {
@@ -217,6 +218,51 @@ async fn a_change_of_role_from_what_a_member_is_no_longer_changes_nothing() {
             ("admin".to_owned(), WorkspaceRole::Admin),
             ("member".to_owned(), WorkspaceRole::Guest),
         ]
+    );
+
+    // Read-only admin check reports whether another workspace admin exists.
+    assert!(
+        !test
+            .has_other_workspace_admin(&test.workspace_id, &admin)
+            .await
+            .expect("sole admin check"),
+        "sole admin has no other workspace admin"
+    );
+    let second_admin = common::user(&test, "second_admin").await;
+    let promoted = test
+        .change_workspace_role(
+            &test.workspace_id,
+            &second_admin,
+            (WorkspaceRole::Member, WorkspaceRole::Admin),
+            &admin,
+        )
+        .await
+        .expect("promote second admin");
+    assert_eq!(
+        promoted,
+        MembershipChange::Done {
+            taken_over: Vec::new(),
+            another_admin: true,
+        }
+    );
+    assert!(
+        test.has_other_workspace_admin(&test.workspace_id, &admin)
+            .await
+            .expect("two admins check for first admin"),
+        "another workspace admin exists once a second is promoted"
+    );
+    assert!(
+        test.has_other_workspace_admin(&test.workspace_id, &second_admin)
+            .await
+            .expect("two admins check for second admin"),
+        "second admin also sees another workspace admin"
+    );
+    assert!(
+        !test
+            .has_other_workspace_admin(&fvoci_model::new_id(), &admin)
+            .await
+            .expect("unknown workspace check"),
+        "unknown workspace has no other workspace admin"
     );
 
     test.teardown().await;

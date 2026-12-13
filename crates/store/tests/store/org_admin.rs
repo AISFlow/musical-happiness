@@ -1045,7 +1045,7 @@ async fn a_change_let_in_before_a_joining_was_taken_back_is_not_made() {
         test.add_member_asked(&viewer, holds)
             .await
             .expect("as they were"),
-        None,
+        fvoci_store::MemberAdded::New(viewer.clone()),
         "a new membership"
     );
     test.teardown().await;

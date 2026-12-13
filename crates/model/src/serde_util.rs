@@ -15,7 +15,11 @@ pub(crate) fn is_zero(value: &i64) -> bool {
 }
 
 /// Deserializes a present field as `Some(T)`, refusing explicit JSON `null`.
-pub(crate) fn non_null<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+///
+/// # Errors
+///
+/// Returns the underlying deserialization error, including when the field value is `null`.
+pub fn non_null<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,
@@ -52,3 +56,20 @@ where
 {
     Option::<T>::deserialize(deserializer).map(Some)
 }
+
+/// OpenAPI schema helper for a bounded string element inside `Vec<String>` fields.
+///
+/// Paired with `#[schema(value_type = Vec<BoundedString<N>>, max_items = M, inline)]`, emits
+/// a plain `"type": "array"` schema with `"maxItems": M` and `"items": { "type": "string", "maxLength": N }`.
+pub(crate) struct BoundedString<const MAX_CHARS: usize>;
+
+impl<const MAX_CHARS: usize> utoipa::PartialSchema for BoundedString<MAX_CHARS> {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .max_length(Some(MAX_CHARS))
+            .into()
+    }
+}
+
+impl<const MAX_CHARS: usize> utoipa::ToSchema for BoundedString<MAX_CHARS> {}

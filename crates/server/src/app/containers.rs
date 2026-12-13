@@ -1,9 +1,12 @@
 //! Boards: reading, creating, patching, deleting, restoring, and sidebar placement.
 
-use fvoci_model::PublicContainers;
+mod initial_members;
+
+pub(super) use initial_members::refuse_named_id;
+
 use fvoci_model::{
     CategoryType, Container, ContainerCategoryWebsocketData, ContainerKind, ContainerMember,
-    ContainerPatch, ContainerVisibility, new_id,
+    ContainerPatch, ContainerVisibility, PublicContainers, new_id,
 };
 use fvoci_store::DeletedContainer;
 
@@ -533,15 +536,5 @@ impl App {
                     .await;
             }
         }
-    }
-}
-
-/// Refuses a new board that names its own identifier: the server gives it one, however
-/// the board is made.
-pub(super) fn refuse_named_id(container: &Container) -> Result<(), AppError> {
-    if container.id.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::bad_request("new board cannot have an ID").with_field("id"))
     }
 }

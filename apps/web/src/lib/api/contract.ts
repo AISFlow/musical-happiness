@@ -7542,9 +7542,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A board
-         * @description For a user who may see the board: a member of it, or for an open board anyone in
-         *     its workspace.
+         * A container
+         * @description For a user who may see the board, wiki, course, journal, trip, or diary: a member of
+         *     it, or for an open container anyone in its workspace. Includes caller-scoped account
+         *     `permissions` plus `joinPermissions` and `joinRole` when the container is open and the
+         *     caller is not yet a member.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -8265,8 +8267,9 @@ export interface paths {
         };
         /**
          * Caller's effective permissions on a container
-         * @description Returns the caller-scoped `ContainerPermissions` on `containerId` without embedding
-         *     caller permissions inside `Container` or WebSocket broadcasts.
+         * @description Returns caller-scoped `MyContainerPermissions` on `containerId` (current effective
+         *     permissions plus optional `joinPermissions`/`joinRole`) without embedding caller
+         *     permissions inside `Container` or WebSocket broadcasts.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -13959,18 +13962,24 @@ export interface components {
              *     in the order they are written. `null` or empty for none.
              */
             credentials?: components["schemas"]["Credential"][] | null;
-            /** @description The name the person wrote to be shown by; as `firstName`. */
+            /**
+             * @description The name the person wrote to be shown by (at most 64 UTF-16 code units; as
+             *     `firstName`).
+             */
             customName?: string | null;
             /**
              * @description The given name, in the letters the person writes it in: at most 64 UTF-16 code
              *     units without control characters. Empty or `null` for none.
              */
             firstName?: string | null;
-            /** @description The family name, in the letters the person writes it in; as `firstName`. */
+            /**
+             * @description The family name, in the letters the person writes it in (at most 64 UTF-16 code
+             *     units; as `firstName`).
+             */
             lastName?: string | null;
-            /** @description The given name in Latin letters; as `firstName`. */
+            /** @description The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`). */
             latinFirstName?: string | null;
-            /** @description The family name in Latin letters; as `firstName`. */
+            /** @description The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`). */
             latinLastName?: string | null;
             nameShown?: components["schemas"]["NameShown"] | null;
             title?: components["schemas"]["Title"] | null;
@@ -14909,7 +14918,10 @@ export interface components {
             number?: number | null;
             /** @description The identifier of the parent block; empty for root blocks. */
             parentId: string;
-            /** @description The display title. A title with U+0000 is refused (400 naming `title`). */
+            /**
+             * @description The display title (at most 16,383 characters). A title with U+0000 is refused
+             *     (400 naming `title`).
+             */
             title: string;
             /**
              * @description The block type: `card`, `view`, `comment` or `attachment` on a board, `page`
@@ -14985,7 +14997,7 @@ export interface components {
         BoardCardTemplate: {
             /** @description Board identifier. */
             boardId: string;
-            /** @description Default Markdown body parsed when instantiating cards (`<= 64 KiB`). */
+            /** @description Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes). */
             bodyMarkdown: string;
             /**
              * Format: int64
@@ -15033,7 +15045,7 @@ export interface components {
         };
         /** @description Partial update payload for a board card template. */
         BoardCardTemplatePatch: {
-            /** @description Replacement Markdown body (`<= 64 KiB`). */
+            /** @description Replacement Markdown body (at most 65,536 UTF-8 bytes). */
             bodyMarkdown?: string | null;
             /** @description Replacement default property map. */
             defaultProperties?: {
@@ -15194,9 +15206,23 @@ export interface components {
              *     which `getCards` reads from its second page on.
              */
             cards: components["schemas"]["Card"][];
+            /**
+             * @description What joining this open board would grant the reader; omitted when already a member
+             *     or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open board would grant the reader; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
             /** @description Its members, as `getMembers` lists them. */
             members: components["schemas"]["ContainerMember"][];
-            /** @description What the reader may do there, as `getMyContainerPermissions` answers it. */
+            /**
+             * @description What the caller's account grant currently allows on this board, as
+             *     `getMyContainerPermissions` answers it (API-token route scopes remain enforced per
+             *     endpoint).
+             */
             permissions: components["schemas"]["ContainerPermissions"];
             /**
              * @description The people the board, its cards and its members name that the reader sees in the
@@ -15587,6 +15613,23 @@ export interface components {
              */
             y: number;
         };
+        /** @description A point of the canvas: where the top left corner of a card stands. */
+        CanvasPoint: {
+            /**
+             * Format: double
+             * @description Rightwards from the origin, from `-1000000` to `1000000`.
+             */
+            x: number;
+            /**
+             * Format: double
+             * @description Downwards from the origin, from `-1000000` to `1000000`.
+             */
+            y: number;
+        };
+        /** @description Bound-reference component for the map of card identifiers to 2D canvas positions on a board view. */
+        CanvasPositions: {
+            [key: string]: components["schemas"]["CanvasPoint"];
+        };
         /**
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
          * @enum {string}
@@ -15660,12 +15703,12 @@ export interface components {
              */
             number: number | null;
             /**
-             * @description The card's place in its board's manual order: a view without sort options lists
-             *     the cards by it as strings compare (by code unit, not by a locale), and by `id`
-             *     where two have the same; the cards without one (`""`) come after them, oldest
-             *     first. The server gives it: a new card that comes without one goes last, a copy
-             *     right after the card it copies, and `moveViewCards` moves cards. Empty for a
-             *     template.
+             * @description The card's place in its board's manual order (at most 255 characters stored): a
+             *     view without sort options lists the cards by it as strings compare (by code unit,
+             *     not by a locale), and by `id` where two have the same; the cards without one (`""`)
+             *     come after them, oldest first. The server gives it: a new card that comes without
+             *     one goes last, a copy right after the card it copies, and `moveViewCards` moves
+             *     cards. Empty for a template.
              */
             order: string;
             /**
@@ -15715,7 +15758,7 @@ export interface components {
              * @description How many task items the body has.
              */
             tasksTotal: number;
-            /** @description The display title. */
+            /** @description The display title (at most 16,383 characters). */
             title: string;
             /**
              * Format: int64
@@ -15916,7 +15959,7 @@ export interface components {
              */
             readAt?: number | null;
             recurrence?: components["schemas"]["Recurrence"] | null;
-            /** @description The new title. */
+            /** @description The new title (at most 16,383 characters). */
             title?: string | null;
             /**
              * @description Property values to set, by property identifier, each replacing the card's value
@@ -15946,29 +15989,23 @@ export interface components {
         };
         /** @description A property definition of a board's cards (`Container::card_properties`). */
         CardPropertyDefinition: {
-            /**
-             * @description Where the whole days of a `date` property end as deadlines: `local` (the reader's,
-             *     left out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property.
-             */
+            /** @description Deadline time zone mode (`local`, `utc`, `aoe`); only on `date` properties. */
             deadlineTzMode?: components["schemas"]["DeadlineTzMode"];
-            /**
-             * @description The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
-             *     the server computes for every card; only on a `formula` property.
-             */
+            /** @description Computed expression (`prop("Budget") - prop("Spent")`); only on `formula` properties. */
             formula?: string;
             /** @description The property's identifier on its board; non-empty and unique on the board. */
             id: string;
-            /** @description The property's display name. Left out in a request, empty. */
+            /** @description Property display name (at most 200 characters); empty when omitted. */
             name: string;
-            /** @description Selectable options when `type` is `select` or `multiSelect`. Left out, empty. */
+            /** @description Selectable options for `select` / `multiSelect` (empty when omitted). */
             options: components["schemas"]["PropertyOption"][];
-            /** @description Target board identifier for a cross-board or two-way `relation` property. */
+            /** @description Target board ID for a cross-board or two-way `relation` property. */
             pairedBoardId?: string;
-            /** @description Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active. */
+            /** @description Reciprocal `relation` property ID on `pairedBoardId` when two-way sync is active. */
             pairedPropertyId?: string;
-            /** @description What a `rollup` property gathers; only on a `rollup` property. */
+            /** @description Rollup configuration; only on `rollup` properties. */
             rollup?: components["schemas"]["RollupSettings"];
-            /** @description The kind of values cards hold for this property. Left out in a request, `text`. */
+            /** @description Kind of values cards hold (`text` when omitted). */
             type: components["schemas"]["PropertyType"];
         };
         /** @description `1..=200` cards of a board set back at once, all or none (`revertCards`). */
@@ -16255,7 +16292,7 @@ export interface components {
             deletedAt?: number;
             /** @description The category's identifier. */
             id: string;
-            /** @description The display name. */
+            /** @description The display name (at most 100 characters). */
             name: string;
             /**
              * Format: int64
@@ -16298,7 +16335,7 @@ export interface components {
         };
         /** @description Partial update of a sidebar category (`PATCH /w/{ws}/categories/{categoryId}`). */
         CategoryPatch: {
-            /** @description Optional new display name (non-blank). */
+            /** @description Optional new display name (non-blank, at most 100 characters). */
             name?: string | null;
         };
         /**
@@ -16359,6 +16396,8 @@ export interface components {
             };
             /** @description Target URL for the "Powered by fvoci" link on public intake forms (`form_badge_url`). */
             formBadgeUrl: string;
+            /** @description Static server-enforced bounds not attached to a single request field. */
+            limits: components["schemas"]["ClientLimits"];
             /**
              * @description Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
              *     glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
@@ -16419,6 +16458,71 @@ export interface components {
              *     them (`trash_retention_days`, default 30).
              */
             trashRetentionDays: number;
+        };
+        /** @description Static server-enforced bounds that are not attached to a single request field. */
+        ClientLimits: {
+            /** @description Maximum existing options passed to the board AI autofill prompt. */
+            aiAutofillOfferedOptionsMax: number;
+            /** @description Maximum automation rules allowed on one board. */
+            automationsPerBoard: number;
+            /** @description Maximum characters in a newly generated fractional card order string. */
+            cardOrderMaxChars: number;
+            /** @description Maximum UTF-8 byte length of a database card template Markdown body. */
+            cardTemplateBodyMarkdownMaxBytes: number;
+            /** @description Maximum database card templates allowed on one board. */
+            cardTemplatesPerBoard: number;
+            /**
+             * Format: int64
+             * @description Maximum byte size of a catalog entry cover image.
+             */
+            catalogCoverMaxBytes: number;
+            /** @description Maximum characters in a sidebar category name. */
+            categoryNameMaxChars: number;
+            /** @description Maximum characters in a container description. */
+            containerDescriptionMaxChars: number;
+            /** @description Maximum characters in a container title. */
+            containerTitleMaxChars: number;
+            /** @description Maximum UTF-8 byte length of an email address (RFC 5321). */
+            emailMaxBytes: number;
+            /** @description Fallback handle used when no valid ASCII characters remain. */
+            fallbackHandle: string;
+            /** @description Maximum characters in one text answer on a public intake form. */
+            formAnswerMaxChars: number;
+            /** @description Maximum intake forms allowed on one board. */
+            formsPerBoard: number;
+            /** @description Default node limit for workspace knowledge graph queries. */
+            graphDefaultLimit: number;
+            /** @description Maximum nodes returned by a local neighborhood graph query. */
+            graphLocalMaxNodes: number;
+            /** @description Maximum base length of a handle derived from an email address. */
+            handleBaseMaxLength: number;
+            /** @description Maximum UTF-16 code units allowed in an inline or display LaTeX expression. */
+            latexMaxChars: number;
+            /**
+             * Format: int32
+             * @description Maximum nesting depth of sub-cards on a board.
+             */
+            maxCardDepth: number;
+            /**
+             * Format: int64
+             * @description Maximum archive entries accepted in a single import archive.
+             */
+            maxImportEntries: number;
+            /** @description Shortest email local-part rejected as a password substring. */
+            passwordEmailLocalPartMinChars: number;
+            /** @description Maximum UTF-8 byte length of a password. */
+            passwordMaxBytes: number;
+            /** @description Maximum consecutive identical characters allowed in a password. */
+            passwordMaxConsecutiveIdenticalChars: number;
+            /** @description Minimum password length when using only two character classes. */
+            passwordTwoClassMinLength: number;
+            /**
+             * Format: int32
+             * @description Minimum active-user cohort size before aggregate product stats are shown.
+             */
+            productStatsSuppressionThreshold: number;
+            /** @description Maximum characters in a board card property or imported column name. */
+            propertyNameMaxChars: number;
         };
         /**
          * @description A change to the bag of state a client keeps with the account: entries the server
@@ -16527,10 +16631,20 @@ export interface components {
             writtenBy: string;
         };
         /**
-         * @description A comment as the comments of a card, a page or a unit list it: the block, and the
-         *     reactions to it.
+         * @description A comment as the comments of a card, a page, a unit, or a trip note list it: the
+         *     block, the reactions to it, and whether the caller may edit or delete it.
          */
         CommentWithReactions: components["schemas"]["Block"] & {
+            /**
+             * @description Whether the caller's account grant allows deleting this comment (API-token route
+             *     scopes remain enforced per endpoint).
+             */
+            canDelete: boolean;
+            /**
+             * @description Whether the caller's account grant allows editing this comment (API-token route
+             *     scopes remain enforced per endpoint).
+             */
+            canEdit: boolean;
             /**
              * @description The reactions to it, the emoji it was first answered with first; left out
              *     where there are none.
@@ -16848,9 +16962,11 @@ export interface components {
         ContainerMember: {
             /** @description The identifier of the board. */
             containerId: string;
+            /** @description The user's effective role on the board: the higher of `role` and any `inheritedRole`. */
+            effectiveRole: components["schemas"]["ContainerRole"];
             /** @description The highest role inherited from teams; the direct `role` remains unchanged. */
             inheritedRole?: components["schemas"]["MinimumRole"];
-            /** @description The user's role on the board. */
+            /** @description The user's direct role on the board. */
             role: components["schemas"]["ContainerRole"];
             /** @description The membership has no directly stored role record. */
             synthetic?: boolean;
@@ -16920,6 +17036,28 @@ export interface components {
             canManageVisibility: boolean;
             /** @description Whether the caller may manage public read-token sharing links on the container. */
             canShare: boolean;
+        };
+        /**
+         * @description A container as its reader opens it (`getContainer`): the container with the caller's
+         *     current effective account permissions and, for an open container the caller has not
+         *     joined, the role and permissions joining would grant.
+         */
+        ContainerRead: components["schemas"]["Container"] & {
+            /**
+             * @description What joining this open container would grant the caller; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open container would grant the caller; omitted when already
+             *     a member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
+            /**
+             * @description What the caller's account grant currently allows on this container (API-token route
+             *     scopes remain enforced per endpoint).
+             */
+            permissions: components["schemas"]["ContainerPermissions"];
         };
         /**
          * @description A role on a board, from least to most privileged.
@@ -18254,7 +18392,7 @@ export interface components {
         FeedbackSubmissionRequest: {
             /** @description Feedback category (`bug`, `feature`, `usability`, `other`). */
             category: components["schemas"]["FeedbackCategory"];
-            /** @description Optional reply email address explicitly entered by the caller. */
+            /** @description Optional reply email address explicitly entered by the caller (at most 254 UTF-8 bytes). */
             contactEmail?: string;
             /** @description Detailed message (1-4000 characters). */
             message: string;
@@ -19295,6 +19433,36 @@ export interface components {
          * @enum {string}
          */
         IngestStatus: "none" | "pending" | "running" | "done" | "skipped" | "dead_letter";
+        /** @description An initial direct user grant requested when creating a container. */
+        InitialContainerMember: {
+            /**
+             * @description Direct role on the new container (`viewer`, `commenter`, `editor`, or `admin`).
+             *     Workspace guests cannot be granted `admin`.
+             */
+            role: components["schemas"]["ContainerRole"];
+            /** @description Identifier of a member of the target workspace (including guests). */
+            userId: string;
+        };
+        /**
+         * @description Optional initial direct member and team grants written atomically when creating a
+         *     container (`NewBoard.members`, `NewWiki.members`).
+         */
+        InitialContainerMembers: {
+            /** @description Workspace team grants to create alongside the container (at most 200). */
+            teams?: components["schemas"]["InitialContainerTeam"][];
+            /** @description Direct user grants to create alongside the container creator (at most 200). */
+            users?: components["schemas"]["InitialContainerMember"][];
+        };
+        /** @description An initial workspace team grant requested when creating a container. */
+        InitialContainerTeam: {
+            /**
+             * @description Inherited role granted to current non-guest members of the team (`viewer`,
+             *     `commenter`, or `editor`; teams never hold `admin`).
+             */
+            role: components["schemas"]["MinimumRole"];
+            /** @description Identifier of a team belonging to the target workspace. */
+            teamId: string;
+        };
         /**
          * @description Where a new thread's text is, for who may comment on a body but not write in it: the
          *     start and end of the chosen text as relative positions of the Y library
@@ -19313,6 +19481,16 @@ export interface components {
             authorId?: string | null;
             /** @description Message text (`1..=4,000` characters). */
             body: string;
+            /**
+             * @description Whether the caller's account grant allows deleting this message (API-token route
+             *     scopes remain enforced per endpoint).
+             */
+            canDelete: boolean;
+            /**
+             * @description Whether the caller's account grant allows editing this message (API-token route
+             *     scopes remain enforced per endpoint).
+             */
+            canEdit: boolean;
             /**
              * Format: int64
              * @description When the message was created, in Unix milliseconds.
@@ -19621,7 +19799,7 @@ export interface components {
         JoinWaitlistRequest: {
             /** @description Explicit PIPA notice consent required to record the email address. */
             acceptedPrivacy: boolean;
-            /** @description Contact email address (at most 254 bytes). */
+            /** @description Contact email address (at most 254 UTF-8 bytes). */
             email: string;
             /** @description Optional UI language tag (at most 32 characters). */
             language?: string;
@@ -20559,6 +20737,25 @@ export interface components {
          */
         Mood: "great" | "good" | "okay" | "bad" | "awful";
         /**
+         * @description Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus
+         *     what joining would grant when the container is open and the caller is not yet a member.
+         *
+         *     Flags reflect the caller's account grant on the container; API-token route scopes are
+         *     still enforced per endpoint.
+         */
+        MyContainerPermissions: components["schemas"]["ContainerPermissions"] & {
+            /**
+             * @description What joining this open container would grant the caller; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open container would grant the caller; omitted when already
+             *     a member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
+        };
+        /**
          * @description The calling learner's own personal score on an exam.
          *
          *     Intentionally carries no user identifier and is never embedded for any user other than
@@ -20619,7 +20816,7 @@ export interface components {
              *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
              */
             displayName?: string;
-            /** @description The email address. */
+            /** @description The email address (at most 254 UTF-8 bytes). */
             email: string;
             /**
              * @description The password the account is to have: at least 8 characters and at most 1024
@@ -20711,6 +20908,11 @@ export interface components {
             icon?: string;
             /** @description Whether the board is a template. */
             isTemplate?: boolean;
+            /**
+             * @description Optional initial direct user and team grants created atomically with the board in
+             *     the same database transaction.
+             */
+            members?: components["schemas"]["InitialContainerMembers"];
             /** @description The role a user gets who joins the board. Left out, `editor`. */
             minimumRole?: components["schemas"]["MinimumRole"];
             /** @description Free-form properties of the board itself. */
@@ -20736,7 +20938,7 @@ export interface components {
         };
         /** @description Request payload for creating a board card template. */
         NewBoardCardTemplate: {
-            /** @description Default Markdown body (`<= 64 KiB`). */
+            /** @description Default Markdown body (at most 65,536 UTF-8 bytes). */
             bodyMarkdown?: string;
             /** @description Default property values keyed by board property ID. */
             defaultProperties?: {
@@ -21053,7 +21255,7 @@ export interface components {
         NewOrganization: {
             /**
              * @description The name of the organization, and of its first workspace: read as
-             *     `organizationName` of `register` is.
+             *     `organizationName` of `register` is (1 to 64 UTF-16 code units).
              */
             name: string;
         };
@@ -21071,7 +21273,7 @@ export interface components {
              *     empty, the page is at the top of the wiki.
              */
             parentId?: string;
-            /** @description The page's title. Left out, empty. */
+            /** @description The page's title (at most 16,383 characters). Left out, empty. */
             title?: string;
         };
         /** @description A comment to write on a page. */
@@ -21221,7 +21423,7 @@ export interface components {
              *     (400 at `/scheduledDate`).
              */
             scheduledDate?: string | null;
-            /** @description The title. Left out, empty. */
+            /** @description The title (at most 16,383 characters). Left out, empty. */
             title?: string;
         };
         /** @description A comment to write on a unit. */
@@ -21254,6 +21456,8 @@ export interface components {
             description?: string;
             /** @description The wiki's icon, usually one emoji. Left out, none. */
             icon?: string;
+            /** @description Optional initial direct user and team grants created atomically with the wiki. */
+            members?: components["schemas"]["InitialContainerMembers"];
             /** @description The role a user gets who joins the wiki. Left out, `editor`. */
             minimumRole?: components["schemas"]["MinimumRole"];
             /** @description The wiki's title. Left out, empty. */
@@ -22437,7 +22641,7 @@ export interface components {
              *     on requires `can_hide_form_badge`; turning it off is always allowed.
              */
             hideFormBadge?: boolean | null;
-            /** @description The new name, at most `MAX_NAME_CHARS` characters; may be empty. */
+            /** @description The new name, at most 64 UTF-16 code units; may be empty. */
             name?: string | null;
             /** @description Whether boards may be read by a public link. */
             publicLinks?: boolean | null;
@@ -22593,8 +22797,8 @@ export interface components {
          */
         PageDuplicate: {
             /**
-             * @description The copy's title; left out or `null`, the page's own. A client names the copy
-             *     in its reader's language (" (copy)"): the server does not.
+             * @description The copy's title (at most 16,383 characters); left out or `null`, the page's own.
+             *     A client names the copy in its reader's language (" (copy)"): the server does not.
              */
             title?: string | null;
         };
@@ -22676,7 +22880,7 @@ export interface components {
              *     checked whenever it is sent.
              */
             readAt?: number | null;
-            /** @description The new title. */
+            /** @description The new title (at most 16,383 characters). */
             title?: string | null;
         };
         /** @description One property of a page: its name, its kind, and a value of that kind. */
@@ -24458,19 +24662,20 @@ export interface components {
              *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
              */
             displayName?: string;
-            /** @description The email address. */
+            /** @description The email address (at most 254 UTF-8 bytes). */
             email: string;
             /**
              * @description The language tag of the screen the request comes from (`ko`, `en-GB`): the
              *     language of the mail that confirms the address, where the server asks for that
-             *     (English, Korean); English for any other.
+             *     (English, Korean); unknown or longer tags are safely ignored and fall back to
+             *     English.
              */
             language?: string;
             /**
              * @description The name of the organization the account starts, and of that organization's
-             *     first workspace, read as `organization_name` reads it. Left out or blank for
-             *     none: the account starts with its own space alone, and may start an
-             *     organization later (`createOrganization`).
+             *     first workspace (at most 64 UTF-16 code units). Left out or blank for none: the
+             *     account starts with its own space alone, and may start an organization later
+             *     (`createOrganization`).
              */
             organizationName?: string;
             /**
@@ -24503,6 +24708,23 @@ export interface components {
          * @enum {string}
          */
         RelationKind: "fs" | "ss" | "ff" | "sf";
+        /**
+         * @description One entry in a card relation property value. Requests may omit `kind` (defaults to
+         *     `fs`) or `lagDays` (defaults to `0`); stored values always carry all three fields.
+         */
+        RelationLink: {
+            /** @description Identifier of the related card on the same board. */
+            card: string;
+            /** @description Dependency kind (`fs`, `ss`, `ff`, `sf`). */
+            kind?: components["schemas"]["RelationKind"];
+            /**
+             * Format: int32
+             * @description Lag in whole calendar days (`-3650..=3650`).
+             */
+            lagDays?: number;
+        };
+        /** @description Bound-reference component for the ordered list of relation links stored on one card property. */
+        RelationLinks: components["schemas"]["RelationLink"][];
         /** @description An event a relay signed with `mail_events_secret`. */
         RelayEvent: {
             /**
@@ -26701,8 +26923,9 @@ export interface components {
             toTravelerName: string;
         };
         /**
-         * @description A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in
-         *     one statement, so every part is of the same moment.
+         * @description A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): stored
+         *     trip parts are read in one statement so they reflect the same moment, paired with the
+         *     caller's effective account permissions and optional join offer.
          */
         TripSnapshot: {
             /** @description The trip's container (`kind == "trip"`). */
@@ -26715,8 +26938,23 @@ export interface components {
             extractedPlaces: components["schemas"]["TripNotePlace"][];
             /** @description Whether this trip may ask the server's map proxy, and with which key. */
             geoStatus: components["schemas"]["TripGeoStatus"];
+            /**
+             * @description What joining this open trip would grant the caller; omitted when already a member
+             *     or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open trip would grant the caller; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
             /** @description The notes, in their order, with their bodies as last stored. */
             notes: components["schemas"]["TripNote"][];
+            /**
+             * @description What the caller's account grant currently allows on this trip (API-token route
+             *     scopes remain enforced per endpoint).
+             */
+            permissions: components["schemas"]["ContainerPermissions"];
             /** @description The trip's dates, currencies, rates, budget and privacy toggles. */
             settings: components["schemas"]["TripSettings"];
             /**
@@ -27019,7 +27257,7 @@ export interface components {
              *     on a chapter (400 at `/scheduledDate`).
              */
             scheduledDate?: string | null;
-            /** @description The new title. */
+            /** @description The new title (at most 16,383 characters). */
             title?: string | null;
         };
         /** @description One learner's personal progress on a single unit. */
@@ -27923,6 +28161,12 @@ export interface components {
         /** @description A member of a workspace, as its administrators list them. */
         WorkspaceMember: components["schemas"]["PersonName"] & {
             /**
+             * @description Workspace roles the caller may assign to this member (includes their current role,
+             *     omits demotion for the sole workspace admin, and is empty when the caller cannot
+             *     manage workspace roles, e.g. in a personal space).
+             */
+            assignableRoles: components["schemas"]["WorkspaceRole"][];
+            /**
              * Format: int64
              * @description When the user became a member, in milliseconds since the Unix epoch.
              */
@@ -27941,8 +28185,8 @@ export interface components {
         /** @description The name of a workspace: the body of making one and of renaming one. */
         WorkspaceName: {
             /**
-             * @description The name, 1 to `MAX_NAME_CHARS` characters, not only spaces. Spaces around it
-             *     are dropped. One workspace in use of the organization has it.
+             * @description The name, 1 to 64 UTF-16 code units, not only spaces. Spaces around it are
+             *     dropped. One workspace in use of the organization has it.
              */
             name: string;
         };
@@ -40069,13 +40313,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The board. */
+            /** @description The container with caller permissions. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Container"];
+                    "application/json": components["schemas"]["ContainerRead"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -41441,7 +41685,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContainerPermissions"];
+                    "application/json": components["schemas"]["MyContainerPermissions"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

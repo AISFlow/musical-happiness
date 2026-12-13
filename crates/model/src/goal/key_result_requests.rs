@@ -15,21 +15,27 @@ use crate::refusal::{RefusalReason, Refusals};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateKeyResult {
     /// Its title (1..=200 characters, one line).
+    #[schema(min_length = 1, max_length = 200)]
     pub title: String,
     /// The unit of its values (at most 24 characters).
     #[serde(default)]
+    #[schema(max_length = 24)]
     pub unit: String,
     /// Where it starts; 0 if left out.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000_000.0, maximum = 1_000_000_000_000.0)]
     pub start_value: Option<f64>,
     /// Its value now, for a manual one; the start if left out.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000_000.0, maximum = 1_000_000_000_000.0)]
     pub current_value: Option<f64>,
     /// Where it is to get to (not the start); 100 if left out.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000_000.0, maximum = 1_000_000_000_000.0)]
     pub target_value: Option<f64>,
     /// Its weight in the goal's progress (`0 < weight <= 100`); 1 if left out.
     #[serde(default)]
+    #[schema(exclusive_minimum = 0.0, maximum = 100.0)]
     pub weight: Option<f64>,
     /// Where its value comes from; `manual` if left out.
     #[serde(default)]
@@ -174,21 +180,27 @@ impl NewKeyResult {
 pub struct PatchKeyResult {
     /// A new title.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 200)]
     pub title: Option<String>,
     /// A new unit.
     #[serde(default)]
+    #[schema(max_length = 24)]
     pub unit: Option<String>,
     /// A new start.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000_000.0, maximum = 1_000_000_000_000.0)]
     pub start_value: Option<f64>,
     /// A new value, for a manual key result.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000_000.0, maximum = 1_000_000_000_000.0)]
     pub current_value: Option<f64>,
     /// A new target.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000_000.0, maximum = 1_000_000_000_000.0)]
     pub target_value: Option<f64>,
     /// A new weight.
     #[serde(default)]
+    #[schema(exclusive_minimum = 0.0, maximum = 100.0)]
     pub weight: Option<f64>,
     /// A new source.
     #[serde(default)]

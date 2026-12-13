@@ -4,7 +4,9 @@
 
 use std::io::{Cursor, Write as _};
 
-use fvoci_model::{Block, Card, Container, DiaryEntry, OrgKind, UserWorkspace};
+use fvoci_model::{
+    Block, CONTAINER_TITLE_MAX_CHARS, Card, Container, DiaryEntry, OrgKind, UserWorkspace,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
@@ -427,4 +429,41 @@ async fn dayone_import_enforces_password_step_up_for_oidc_session() {
     let ok_res = import_dayone(&stepped_up, &own.id, &diary.id, &zip_bytes).await;
     ok_res.check_ok();
     assert_eq!(ok_res.value()["imported"]["entries"], json!(1));
+}
+
+#[tokio::test]
+async fn ics_import_caps_300_char_calendar_title_to_container_limit() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let long_title = "일".repeat(300);
+    let ics = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:{long_title}\r\n\
+         BEGIN:VEVENT\r\nUID:long-cal-1\r\nDTSTART:20260501T090000Z\r\nSUMMARY:Standup\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let summary = import_board(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "long-cal.ics",
+        ics.as_bytes(),
+        "ics",
+        None,
+    )
+    .await;
+    assert_eq!(summary["imported"]["boards"], json!(1));
+    assert!(
+        summary["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .any(|w| w["code"] == "content_truncated"),
+        "{summary}"
+    );
+    let board_id = summary["containerIds"][0].as_str().expect("board id");
+    let board: Container = ts
+        .client
+        .get(&format!("/w/{TEST_WORKSPACE_ID}/containers/{board_id}"))
+        .await
+        .ok_json();
+    assert_eq!(board.title.chars().count(), CONTAINER_TITLE_MAX_CHARS);
+    ts.teardown().await;
 }

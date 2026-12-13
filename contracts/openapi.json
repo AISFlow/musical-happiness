@@ -75,7 +75,8 @@
             ]
           },
           "customName": {
-            "description": "The name the person wrote to be shown by; as `firstName`.",
+            "description": "The name the person wrote to be shown by (at most 64 UTF-16 code units; as\n`firstName`).",
+            "maxLength": 64,
             "type": [
               "string",
               "null"
@@ -83,27 +84,31 @@
           },
           "firstName": {
             "description": "The given name, in the letters the person writes it in: at most 64 UTF-16 code\nunits without control characters. Empty or `null` for none.",
+            "maxLength": 64,
             "type": [
               "string",
               "null"
             ]
           },
           "lastName": {
-            "description": "The family name, in the letters the person writes it in; as `firstName`.",
+            "description": "The family name, in the letters the person writes it in (at most 64 UTF-16 code\nunits; as `firstName`).",
+            "maxLength": 64,
             "type": [
               "string",
               "null"
             ]
           },
           "latinFirstName": {
-            "description": "The given name in Latin letters; as `firstName`.",
+            "description": "The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`).",
+            "maxLength": 64,
             "type": [
               "string",
               "null"
             ]
           },
           "latinLastName": {
-            "description": "The family name in Latin letters; as `firstName`.",
+            "description": "The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`).",
+            "maxLength": 64,
             "type": [
               "string",
               "null"
@@ -2338,6 +2343,8 @@
             "items": {
               "$ref": "#/components/schemas/VisibilityItemRef"
             },
+            "maxItems": 500,
+            "minItems": 1,
             "type": "array"
           },
           "visibility": {
@@ -2445,7 +2452,8 @@
             "type": "string"
           },
           "title": {
-            "description": "The display title. A title with U+0000 is refused (400 naming `title`).",
+            "description": "The display title (at most 16,383 characters). A title with U+0000 is refused\n(400 naming `title`).",
+            "maxLength": 16383,
             "type": "string"
           },
           "type": {
@@ -2640,7 +2648,7 @@
             "type": "string"
           },
           "bodyMarkdown": {
-            "description": "Default Markdown body parsed when instantiating cards (`<= 64 KiB`).",
+            "description": "Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes).",
             "type": "string"
           },
           "createdAt": {
@@ -2659,6 +2667,7 @@
           },
           "icon": {
             "description": "Optional icon string (`<= 32` chars).",
+            "maxLength": 32,
             "type": "string"
           },
           "id": {
@@ -2671,6 +2680,8 @@
           },
           "name": {
             "description": "Template display name (`1..=120` chars).",
+            "maxLength": 120,
+            "minLength": 1,
             "type": "string"
           },
           "nextRunAt": {
@@ -2688,6 +2699,7 @@
           },
           "titlePattern": {
             "description": "Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.",
+            "maxLength": 200,
             "type": "string"
           },
           "updatedAt": {
@@ -2721,7 +2733,7 @@
         "description": "Partial update payload for a board card template.",
         "properties": {
           "bodyMarkdown": {
-            "description": "Replacement Markdown body (`<= 64 KiB`).",
+            "description": "Replacement Markdown body (at most 65,536 UTF-8 bytes).",
             "type": [
               "string",
               "null"
@@ -2737,6 +2749,7 @@
           },
           "icon": {
             "description": "Updated icon string (`<= 32` chars).",
+            "maxLength": 32,
             "type": [
               "string",
               "null"
@@ -2751,6 +2764,8 @@
           },
           "name": {
             "description": "Updated template name (`1..=120` chars).",
+            "maxLength": 120,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -2769,6 +2784,7 @@
           },
           "titlePattern": {
             "description": "Updated title pattern (`<= 200` chars).",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -2813,6 +2829,7 @@
               },
               "consentText": {
                 "description": "What is agreed to; not empty while `consentRequired`.",
+                "maxLength": 4000,
                 "type": "string"
               },
               "defaultProperties": {
@@ -2822,6 +2839,7 @@
               },
               "description": {
                 "description": "What is shown under the title.",
+                "maxLength": 4000,
                 "type": "string"
               },
               "enabled": {
@@ -2833,6 +2851,7 @@
                 "items": {
                   "$ref": "#/components/schemas/FormField"
                 },
+                "maxItems": 50,
                 "type": "array"
               },
               "randomAssignment": {
@@ -2848,18 +2867,23 @@
               },
               "submitLabel": {
                 "description": "The label of the button that sends the form; empty, the client's own.",
+                "maxLength": 200,
                 "type": "string"
               },
               "thankYouMessage": {
                 "description": "What is shown once the form was sent; empty, the client's own.",
+                "maxLength": 4000,
                 "type": "string"
               },
               "title": {
                 "description": "The form's title, shown at its head; not empty.",
+                "maxLength": 200,
+                "minLength": 1,
                 "type": "string"
               },
               "titleFieldLabel": {
                 "description": "The label of the field that is the card's title; empty, the client's own.",
+                "maxLength": 200,
                 "type": "string"
               }
             },
@@ -2945,6 +2969,7 @@
           },
           "consentText": {
             "description": "The new text agreed to.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -2960,6 +2985,7 @@
           },
           "description": {
             "description": "The new description.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -2977,6 +3003,7 @@
             "items": {
               "$ref": "#/components/schemas/FormField"
             },
+            "maxItems": 50,
             "type": [
               "array",
               "null"
@@ -2995,6 +3022,7 @@
           },
           "submitLabel": {
             "description": "The new label of the button.",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -3002,6 +3030,7 @@
           },
           "thankYouMessage": {
             "description": "The new message shown once it was sent.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -3009,6 +3038,8 @@
           },
           "title": {
             "description": "The new title.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -3016,6 +3047,7 @@
           },
           "titleFieldLabel": {
             "description": "The new label of the title field.",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -3034,6 +3066,7 @@
           },
           "consentText": {
             "description": "What is agreed to; not empty while `consentRequired`.",
+            "maxLength": 4000,
             "type": "string"
           },
           "defaultProperties": {
@@ -3043,6 +3076,7 @@
           },
           "description": {
             "description": "What is shown under the title.",
+            "maxLength": 4000,
             "type": "string"
           },
           "enabled": {
@@ -3054,6 +3088,7 @@
             "items": {
               "$ref": "#/components/schemas/FormField"
             },
+            "maxItems": 50,
             "type": "array"
           },
           "randomAssignment": {
@@ -3069,18 +3104,23 @@
           },
           "submitLabel": {
             "description": "The label of the button that sends the form; empty, the client's own.",
+            "maxLength": 200,
             "type": "string"
           },
           "thankYouMessage": {
             "description": "What is shown once the form was sent; empty, the client's own.",
+            "maxLength": 4000,
             "type": "string"
           },
           "title": {
             "description": "The form's title, shown at its head; not empty.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           },
           "titleFieldLabel": {
             "description": "The label of the field that is the card's title; empty, the client's own.",
+            "maxLength": 200,
             "type": "string"
           }
         },
@@ -3112,6 +3152,14 @@
             },
             "type": "array"
           },
+          "joinPermissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What joining this open board would grant the reader; omitted when already a member\nor when joining is unavailable."
+          },
+          "joinRole": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "The role joining this open board would grant the reader; omitted when already a\nmember or when joining is unavailable."
+          },
           "members": {
             "description": "Its members, as `getMembers` lists them.",
             "items": {
@@ -3121,7 +3169,7 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/ContainerPermissions",
-            "description": "What the reader may do there, as `getMyContainerPermissions` answers it."
+            "description": "What the caller's account grant currently allows on this board, as\n`getMyContainerPermissions` answers it (API-token route scopes remain enforced per\nendpoint)."
           },
           "users": {
             "description": "The people the board, its cards and its members name that the reader sees in the\nworkspace, as `getWorkspaceUsersById` answers for them: who made the board, who\nmade and last changed each card, whom the cards are given to, and the members,\nof the first `SNAPSHOT_USERS_MAX` the board names.",
@@ -3810,6 +3858,40 @@
         ],
         "type": "object"
       },
+      "CanvasPoint": {
+        "additionalProperties": false,
+        "description": "A point of the canvas: where the top left corner of a card stands.",
+        "properties": {
+          "x": {
+            "description": "Rightwards from the origin, from `-1000000` to `1000000`.",
+            "format": "double",
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "number"
+          },
+          "y": {
+            "description": "Downwards from the origin, from `-1000000` to `1000000`.",
+            "format": "double",
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
+      "CanvasPositions": {
+        "additionalProperties": {
+          "$ref": "#/components/schemas/CanvasPoint"
+        },
+        "description": "Bound-reference component for the map of card identifiers to 2D canvas positions on a board view.",
+        "maxProperties": 5000,
+        "type": "object",
+        "x-bounds-only": true
+      },
       "Capability": {
         "description": "What a plan grants: a number of something, or a thing it lets an organization do.",
         "enum": [
@@ -3924,7 +4006,8 @@
             ]
           },
           "order": {
-            "description": "The card's place in its board's manual order: a view without sort options lists\nthe cards by it as strings compare (by code unit, not by a locale), and by `id`\nwhere two have the same; the cards without one (`\"\"`) come after them, oldest\nfirst. The server gives it: a new card that comes without one goes last, a copy\nright after the card it copies, and `moveViewCards` moves cards. Empty for a\ntemplate.",
+            "description": "The card's place in its board's manual order (at most 255 characters stored): a\nview without sort options lists the cards by it as strings compare (by code unit,\nnot by a locale), and by `id` where two have the same; the cards without one (`\"\"`)\ncome after them, oldest first. The server gives it: a new card that comes without\none goes last, a copy right after the card it copies, and `moveViewCards` moves\ncards. Empty for a template.",
+            "maxLength": 255,
             "type": "string"
           },
           "parentId": {
@@ -3974,7 +4057,8 @@
             "type": "integer"
           },
           "title": {
-            "description": "The display title.",
+            "description": "The display title (at most 16,383 characters).",
+            "maxLength": 16383,
             "type": "string"
           },
           "updatedAt": {
@@ -4324,7 +4408,8 @@
             ]
           },
           "title": {
-            "description": "The new title.",
+            "description": "The new title (at most 16,383 characters).",
+            "maxLength": 16383,
             "type": [
               "string",
               "null"
@@ -4385,10 +4470,10 @@
         "properties": {
           "deadlineTzMode": {
             "$ref": "#/components/schemas/DeadlineTzMode",
-            "description": "Where the whole days of a `date` property end as deadlines: `local` (the reader's,\nleft out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property."
+            "description": "Deadline time zone mode (`local`, `utc`, `aoe`); only on `date` properties."
           },
           "formula": {
-            "description": "The expression of a `formula` property (`prop(\"Budget\") - prop(\"Spent\")`), which\nthe server computes for every card; only on a `formula` property.",
+            "description": "Computed expression (`prop(\"Budget\") - prop(\"Spent\")`); only on `formula` properties.",
             "type": "string"
           },
           "id": {
@@ -4396,31 +4481,32 @@
             "type": "string"
           },
           "name": {
-            "description": "The property's display name. Left out in a request, empty.",
+            "description": "Property display name (at most 200 characters); empty when omitted.",
+            "maxLength": 200,
             "type": "string"
           },
           "options": {
-            "description": "Selectable options when `type` is `select` or `multiSelect`. Left out, empty.",
+            "description": "Selectable options for `select` / `multiSelect` (empty when omitted).",
             "items": {
               "$ref": "#/components/schemas/PropertyOption"
             },
             "type": "array"
           },
           "pairedBoardId": {
-            "description": "Target board identifier for a cross-board or two-way `relation` property.",
+            "description": "Target board ID for a cross-board or two-way `relation` property.",
             "type": "string"
           },
           "pairedPropertyId": {
-            "description": "Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active.",
+            "description": "Reciprocal `relation` property ID on `pairedBoardId` when two-way sync is active.",
             "type": "string"
           },
           "rollup": {
             "$ref": "#/components/schemas/RollupSettings",
-            "description": "What a `rollup` property gathers; only on a `rollup` property."
+            "description": "Rollup configuration; only on `rollup` properties."
           },
           "type": {
             "$ref": "#/components/schemas/PropertyType",
-            "description": "The kind of values cards hold for this property. Left out in a request, `text`."
+            "description": "Kind of values cards hold (`text` when omitted)."
           }
         },
         "required": [
@@ -5031,7 +5117,8 @@
             "type": "string"
           },
           "name": {
-            "description": "The display name.",
+            "description": "The display name (at most 100 characters).",
+            "maxLength": 100,
             "type": "string"
           },
           "sortOrder": {
@@ -5138,7 +5225,8 @@
         "description": "Partial update of a sidebar category (`PATCH /w/{ws}/categories/{categoryId}`).",
         "properties": {
           "name": {
-            "description": "Optional new display name (non-blank).",
+            "description": "Optional new display name (non-blank, at most 100 characters).",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -5160,6 +5248,7 @@
         "properties": {
           "newPassword": {
             "description": "The password to change to: checked against the Korean PIPA password creation\nrules (8+ characters with 3+ character types or 10+ characters with 2+ types, at\nmost 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive\ncharacters, and distinct from the account's handle and email).",
+            "minLength": 8,
             "type": "string"
           },
           "oldPassword": {
@@ -5268,6 +5357,10 @@
             "description": "Target URL for the \"Powered by fvoci\" link on public intake forms (`form_badge_url`).",
             "type": "string"
           },
+          "limits": {
+            "$ref": "#/components/schemas/ClientLimits",
+            "description": "Static server-enforced bounds not attached to a single request field."
+          },
           "mapBasePath": {
             "description": "Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF\nglyphs, sprites) are served (`map_base_path`, default `\"/api/geo\"`, switchable to\n`\"/tiles\"` behind a Cloudflare R2 route, or empty when disabled).",
             "type": "string"
@@ -5332,6 +5425,7 @@
           "allowPublicLinks",
           "featureFlags",
           "formBadgeUrl",
+          "limits",
           "mapBasePath",
           "mapBasemapAvailable",
           "maxFileBytes",
@@ -5346,6 +5440,194 @@
           "trashRetentionDays"
         ],
         "type": "object"
+      },
+      "ClientLimits": {
+        "description": "Static server-enforced bounds that are not attached to a single request field.",
+        "properties": {
+          "aiAutofillOfferedOptionsMax": {
+            "description": "Maximum existing options passed to the board AI autofill prompt.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "automationsPerBoard": {
+            "description": "Maximum automation rules allowed on one board.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cardOrderMaxChars": {
+            "description": "Maximum characters in a newly generated fractional card order string.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cardTemplateBodyMarkdownMaxBytes": {
+            "description": "Maximum UTF-8 byte length of a database card template Markdown body.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cardTemplatesPerBoard": {
+            "description": "Maximum database card templates allowed on one board.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "catalogCoverMaxBytes": {
+            "description": "Maximum byte size of a catalog entry cover image.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "categoryNameMaxChars": {
+            "description": "Maximum characters in a sidebar category name.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "containerDescriptionMaxChars": {
+            "description": "Maximum characters in a container description.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "containerTitleMaxChars": {
+            "description": "Maximum characters in a container title.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "emailMaxBytes": {
+            "description": "Maximum UTF-8 byte length of an email address (RFC 5321).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fallbackHandle": {
+            "description": "Fallback handle used when no valid ASCII characters remain.",
+            "type": "string"
+          },
+          "formAnswerMaxChars": {
+            "description": "Maximum characters in one text answer on a public intake form.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "formsPerBoard": {
+            "description": "Maximum intake forms allowed on one board.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "graphDefaultLimit": {
+            "description": "Default node limit for workspace knowledge graph queries.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "graphLocalMaxNodes": {
+            "description": "Maximum nodes returned by a local neighborhood graph query.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "handleBaseMaxLength": {
+            "description": "Maximum base length of a handle derived from an email address.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "latexMaxChars": {
+            "description": "Maximum UTF-16 code units allowed in an inline or display LaTeX expression.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxCardDepth": {
+            "description": "Maximum nesting depth of sub-cards on a board.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxImportEntries": {
+            "description": "Maximum archive entries accepted in a single import archive.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passwordEmailLocalPartMinChars": {
+            "description": "Shortest email local-part rejected as a password substring.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passwordMaxBytes": {
+            "description": "Maximum UTF-8 byte length of a password.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passwordMaxConsecutiveIdenticalChars": {
+            "description": "Maximum consecutive identical characters allowed in a password.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passwordTwoClassMinLength": {
+            "description": "Minimum password length when using only two character classes.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "productStatsSuppressionThreshold": {
+            "description": "Minimum active-user cohort size before aggregate product stats are shown.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNameMaxChars": {
+            "description": "Maximum characters in a board card property or imported column name.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "aiAutofillOfferedOptionsMax",
+          "automationsPerBoard",
+          "cardOrderMaxChars",
+          "cardTemplateBodyMarkdownMaxBytes",
+          "cardTemplatesPerBoard",
+          "catalogCoverMaxBytes",
+          "categoryNameMaxChars",
+          "containerDescriptionMaxChars",
+          "containerTitleMaxChars",
+          "emailMaxBytes",
+          "fallbackHandle",
+          "formAnswerMaxChars",
+          "formsPerBoard",
+          "graphDefaultLimit",
+          "graphLocalMaxNodes",
+          "handleBaseMaxLength",
+          "latexMaxChars",
+          "maxCardDepth",
+          "maxImportEntries",
+          "passwordEmailLocalPartMinChars",
+          "passwordMaxBytes",
+          "passwordMaxConsecutiveIdenticalChars",
+          "passwordTwoClassMinLength",
+          "productStatsSuppressionThreshold",
+          "propertyNameMaxChars"
+        ],
+        "type": "object",
+        "x-values": {
+          "aiAutofillOfferedOptionsMax": 200,
+          "automationsPerBoard": 50,
+          "cardOrderMaxChars": 32,
+          "cardTemplateBodyMarkdownMaxBytes": 65536,
+          "cardTemplatesPerBoard": 30,
+          "catalogCoverMaxBytes": 10485760,
+          "categoryNameMaxChars": 100,
+          "containerDescriptionMaxChars": 2000,
+          "containerTitleMaxChars": 255,
+          "emailMaxBytes": 254,
+          "fallbackHandle": "user",
+          "formAnswerMaxChars": 5000,
+          "formsPerBoard": 20,
+          "graphDefaultLimit": 250,
+          "graphLocalMaxNodes": 120,
+          "handleBaseMaxLength": 59,
+          "latexMaxChars": 4000,
+          "maxCardDepth": 3,
+          "maxImportEntries": 10000,
+          "passwordEmailLocalPartMinChars": 3,
+          "passwordMaxBytes": 1024,
+          "passwordMaxConsecutiveIdenticalChars": 3,
+          "passwordTwoClassMinLength": 10,
+          "productStatsSuppressionThreshold": 5,
+          "propertyNameMaxChars": 200
+        }
       },
       "ClientStatePatch": {
         "description": "A change to the bag of state a client keeps with the account: entries the server\nstores without knowing what they mean.",
@@ -5377,12 +5659,16 @@
           "tags": {
             "description": "Tags of the item (at most 10, each at most 40 characters without spaces).",
             "items": {
+              "maxLength": 40,
               "type": "string"
             },
+            "maxItems": 10,
             "type": "array"
           },
           "url": {
             "description": "The address of the page: `https` (or `http` where the server allows private\naddresses), at most 2048 characters, without credentials.",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -5603,10 +5889,18 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/Block",
-            "description": "What is read, its members beside `reactions`."
+            "description": "What is read, its members beside `reactions`, `canEdit`, and `canDelete`."
           },
           {
             "properties": {
+              "canDelete": {
+                "description": "Whether the caller's account grant allows deleting this comment (API-token route\nscopes remain enforced per endpoint).",
+                "type": "boolean"
+              },
+              "canEdit": {
+                "description": "Whether the caller's account grant allows editing this comment (API-token route\nscopes remain enforced per endpoint).",
+                "type": "boolean"
+              },
               "reactions": {
                 "description": "The reactions to it, the emoji it was first answered with first; left out\nwhere there are none.",
                 "items": {
@@ -5615,10 +5909,14 @@
                 "type": "array"
               }
             },
+            "required": [
+              "canDelete",
+              "canEdit"
+            ],
             "type": "object"
           }
         ],
-        "description": "A comment as the comments of a card, a page or a unit list it: the block, and the\nreactions to it."
+        "description": "A comment as the comments of a card, a page, a unit, or a trip note list it: the\nblock, the reactions to it, and whether the caller may edit or delete it."
       },
       "CommitMigrationRequest": {
         "additionalProperties": false,
@@ -6087,6 +6385,9 @@
         "properties": {
           "cardIdPrefix": {
             "description": "Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`.",
+            "maxLength": 8,
+            "minLength": 2,
+            "pattern": "^[A-Z][A-Z0-9]{1,7}$",
             "type": "string"
           },
           "cardProperties": {
@@ -6112,6 +6413,7 @@
           },
           "description": {
             "description": "The board's description.",
+            "maxLength": 2000,
             "type": "string"
           },
           "doneWhen": {
@@ -6176,6 +6478,7 @@
           },
           "title": {
             "description": "The board's title. No text of a board (this, `description`, `icon`, and the\nstrings and member names of `properties` and `cardProperties`) holds U+0000:\n400 naming the member.",
+            "maxLength": 255,
             "type": "string"
           },
           "updatedAt": {
@@ -6233,13 +6536,17 @@
             "description": "The identifier of the board.",
             "type": "string"
           },
+          "effectiveRole": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "The user's effective role on the board: the higher of `role` and any `inheritedRole`."
+          },
           "inheritedRole": {
             "$ref": "#/components/schemas/MinimumRole",
             "description": "The highest role inherited from teams; the direct `role` remains unchanged."
           },
           "role": {
             "$ref": "#/components/schemas/ContainerRole",
-            "description": "The user's role on the board."
+            "description": "The user's direct role on the board."
           },
           "synthetic": {
             "description": "The membership has no directly stored role record.",
@@ -6252,6 +6559,7 @@
         },
         "required": [
           "containerId",
+          "effectiveRole",
           "role",
           "userId"
         ],
@@ -6275,6 +6583,7 @@
         "properties": {
           "cardIdPrefix": {
             "description": "Optional change to `cardIdPrefix`: omitted keeps it, `null` or `\"\"` clears it.",
+            "maxLength": 8,
             "type": [
               "string",
               "null"
@@ -6296,6 +6605,7 @@
           },
           "description": {
             "description": "The new description.",
+            "maxLength": 2000,
             "type": [
               "string",
               "null"
@@ -6356,6 +6666,7 @@
           },
           "title": {
             "description": "The new title.",
+            "maxLength": 255,
             "type": [
               "string",
               "null"
@@ -6434,6 +6745,35 @@
           "canShare"
         ],
         "type": "object"
+      },
+      "ContainerRead": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Container",
+            "description": "The container's fields, flattened beside `permissions`, `joinPermissions`, and\n`joinRole`."
+          },
+          {
+            "properties": {
+              "joinPermissions": {
+                "$ref": "#/components/schemas/ContainerPermissions",
+                "description": "What joining this open container would grant the caller; omitted when already a\nmember or when joining is unavailable."
+              },
+              "joinRole": {
+                "$ref": "#/components/schemas/ContainerRole",
+                "description": "The role joining this open container would grant the caller; omitted when already\na member or when joining is unavailable."
+              },
+              "permissions": {
+                "$ref": "#/components/schemas/ContainerPermissions",
+                "description": "What the caller's account grant currently allows on this container (API-token route\nscopes remain enforced per endpoint)."
+              }
+            },
+            "required": [
+              "permissions"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A container as its reader opens it (`getContainer`): the container with the caller's\ncurrent effective account permissions and, for an open container the caller has not\njoined, the role and permissions joining would grant."
       },
       "ContainerRole": {
         "description": "A role on a board, from least to most privileged.",
@@ -6553,6 +6893,7 @@
         "properties": {
           "note": {
             "description": "Optional bounded inspection note (at most 500 characters).",
+            "maxLength": 500,
             "type": "string"
           }
         },
@@ -7029,14 +7370,18 @@
           },
           "description": {
             "description": "What it is about (at most 1,000 characters).",
+            "maxLength": 1000,
             "type": "string"
           },
           "icon": {
             "description": "An emoji or two shown beside the title.",
+            "maxLength": 16,
             "type": "string"
           },
           "title": {
             "description": "Its title (1..=100 characters).",
+            "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -7052,6 +7397,7 @@
         "properties": {
           "countryCode": {
             "description": "The ISO 3166-1 alpha-2 country of its place.",
+            "maxLength": 2,
             "type": "string"
           },
           "experiencedOn": {
@@ -7060,11 +7406,14 @@
           },
           "formattedAddress": {
             "description": "The address of its place.",
+            "maxLength": 500,
             "type": "string"
           },
           "lat": {
             "description": "Latitude of its place; with `lng`.",
             "format": "double",
+            "maximum": 90,
+            "minimum": -90,
             "type": [
               "number",
               "null"
@@ -7073,6 +7422,8 @@
           "lng": {
             "description": "Longitude of its place; with `lat`.",
             "format": "double",
+            "maximum": 180,
+            "minimum": -180,
             "type": [
               "number",
               "null"
@@ -7080,28 +7431,34 @@
           },
           "locationText": {
             "description": "A Google or Apple Maps link or coordinates (decimal or DMS) pasted as they are:\nread offline for the place. Not with `lat` and `lng`.",
+            "maxLength": 2048,
             "type": "string"
           },
           "mapsUrl": {
             "description": "A link to its place on a map (`https`); its coordinates are read from it, offline,\nwhen the body gives none.",
+            "maxLength": 2048,
             "type": "string"
           },
           "notes": {
             "description": "Longer notes (at most 10,000 characters).",
+            "maxLength": 10000,
             "type": "string"
           },
           "oneLiner": {
             "description": "The one-line review (at most 300 characters).",
+            "maxLength": 300,
             "type": "string"
           },
           "placeName": {
             "description": "The name of its place; taken from a map link's label when left empty.",
+            "maxLength": 200,
             "type": "string"
           },
           "ratingHalf": {
             "description": "Its rating in half stars, `1` (0.5) to `10` (5.0).",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 10,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -7109,21 +7466,27 @@
           },
           "region": {
             "description": "The city or neighborhood of its place.",
+            "maxLength": 100,
             "type": "string"
           },
           "subtitle": {
             "description": "A neighborhood, a chef, an author, a director or a winery.",
+            "maxLength": 200,
             "type": "string"
           },
           "tags": {
             "description": "Its tags (at most 10, each at most 40 characters without spaces).",
             "items": {
+              "maxLength": 40,
               "type": "string"
             },
+            "maxItems": 10,
             "type": "array"
           },
           "title": {
             "description": "Its title (1..=200 characters).",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -7167,7 +7530,8 @@
           "page": {
             "description": "Optional 1-based page number (`1..=100000`).",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 100000,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -7175,6 +7539,7 @@
           },
           "quote": {
             "description": "Optional bounded excerpt quote (`<= 2,000` characters).",
+            "maxLength": 2000,
             "type": [
               "string",
               "null"
@@ -7245,6 +7610,7 @@
         "properties": {
           "description": {
             "description": "What it is about (at most 4,000 characters).",
+            "maxLength": 4000,
             "type": "string"
           },
           "dueDate": {
@@ -7270,6 +7636,7 @@
           },
           "periodLabel": {
             "description": "The period it is of (`2026 Q4`; at most 40 characters).",
+            "maxLength": 40,
             "type": "string"
           },
           "startDate": {
@@ -7292,6 +7659,8 @@
           },
           "title": {
             "description": "Its title (1..=200 characters, one line).",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -7306,14 +7675,17 @@
         "properties": {
           "blockersNote": {
             "description": "What is in the way (at most 2,000 characters).",
+            "maxLength": 2000,
             "type": "string"
           },
           "nextFocusNote": {
             "description": "What next week is about (at most 2,000 characters).",
+            "maxLength": 2000,
             "type": "string"
           },
           "progressNote": {
             "description": "What moved this week (at most 2,000 characters).",
+            "maxLength": 2000,
             "type": "string"
           },
           "progressPercent": {
@@ -7342,6 +7714,7 @@
         "properties": {
           "back": {
             "description": "The back, instead of the one made of the highlight.",
+            "maxLength": 10000,
             "type": [
               "string",
               "null"
@@ -7360,6 +7733,7 @@
           },
           "front": {
             "description": "The front, instead of the one made of the highlight.",
+            "maxLength": 10000,
             "type": [
               "string",
               "null"
@@ -7378,6 +7752,8 @@
           "currentValue": {
             "description": "Its value now, for a manual one; the start if left out.",
             "format": "double",
+            "maximum": 1000000000000,
+            "minimum": -1000000000000,
             "type": [
               "number",
               "null"
@@ -7404,6 +7780,8 @@
           "startValue": {
             "description": "Where it starts; 0 if left out.",
             "format": "double",
+            "maximum": 1000000000000,
+            "minimum": -1000000000000,
             "type": [
               "number",
               "null"
@@ -7412,6 +7790,8 @@
           "targetValue": {
             "description": "Where it is to get to (not the start); 100 if left out.",
             "format": "double",
+            "maximum": 1000000000000,
+            "minimum": -1000000000000,
             "type": [
               "number",
               "null"
@@ -7419,15 +7799,20 @@
           },
           "title": {
             "description": "Its title (1..=200 characters, one line).",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           },
           "unit": {
             "description": "The unit of its values (at most 24 characters).",
+            "maxLength": 24,
             "type": "string"
           },
           "weight": {
             "description": "Its weight in the goal's progress (`0 < weight <= 100`); 1 if left out.",
+            "exclusiveMinimum": 0,
             "format": "double",
+            "maximum": 100,
             "type": [
               "number",
               "null"
@@ -7445,10 +7830,13 @@
         "properties": {
           "folder": {
             "description": "The folder to list it under (at most 60 characters); empty for none.",
+            "maxLength": 60,
             "type": "string"
           },
           "url": {
             "description": "The address of the feed (RSS 2.0 or Atom 1.0).",
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -7475,20 +7863,25 @@
           "endOffset": {
             "description": "Where it ends, past its last character; after `startOffset`, at most 200,000.",
             "format": "int32",
+            "maximum": 200000,
             "minimum": 0,
             "type": "integer"
           },
           "note": {
             "description": "A note on it (at most 2,000 characters).",
+            "maxLength": 2000,
             "type": "string"
           },
           "quoteText": {
             "description": "The passage (1 to 4,000 characters).",
+            "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "startOffset": {
             "description": "Where it begins in the text of the item as the reader shows it (the text of its\nrendered Markdown), in UTF-16 code units, as a browser's selection counts them.",
             "format": "int32",
+            "maximum": 200000,
             "minimum": 0,
             "type": "integer"
           }
@@ -7505,6 +7898,7 @@
         "properties": {
           "note": {
             "description": "Optional bounded seal note (at most 500 characters).",
+            "maxLength": 500,
             "type": "string"
           }
         },
@@ -7520,6 +7914,7 @@
           },
           "icon": {
             "description": "Its icon: an emoji or a short token (at most 16 characters).",
+            "maxLength": 16,
             "type": "string"
           },
           "kind": {
@@ -7529,7 +7924,8 @@
           "targetDaysPerWeek": {
             "description": "On how many days of a week it is to be done (1–7, default 5).",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 7,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -7537,7 +7933,9 @@
           },
           "targetValue": {
             "description": "The value that makes a day of a metric done (greater than 0, at most 1,000,000;\ndefault 1). A habit's is 1.",
+            "exclusiveMinimum": 0,
             "format": "double",
+            "maximum": 1000000,
             "type": [
               "number",
               "null"
@@ -7545,10 +7943,13 @@
           },
           "title": {
             "description": "Its title (1–80 characters).",
+            "maxLength": 80,
+            "minLength": 1,
             "type": "string"
           },
           "unit": {
             "description": "The unit of a metric (at most 24 characters); a habit has none.",
+            "maxLength": 24,
             "type": "string"
           }
         },
@@ -7632,6 +8033,8 @@
           "endedAt": {
             "description": "End timestamp in milliseconds since the Unix epoch (`>= startedAt`).",
             "format": "int64",
+            "maximum": 8640000000000000,
+            "minimum": 0,
             "type": "integer"
           },
           "kind": {
@@ -7640,11 +8043,14 @@
           },
           "note": {
             "description": "Optional note (at most 1000 characters).",
+            "maxLength": 1000,
             "type": "string"
           },
           "startedAt": {
             "description": "Start timestamp in milliseconds since the Unix epoch.",
             "format": "int64",
+            "maximum": 8640000000000000,
+            "minimum": 0,
             "type": "integer"
           },
           "workspaceId": {
@@ -8297,6 +8703,7 @@
           },
           "place": {
             "description": "Where the day was spent as its writer put it; empty for none.",
+            "maxLength": 100,
             "type": "string"
           },
           "updatedAt": {
@@ -8306,6 +8713,7 @@
           },
           "weather": {
             "description": "The weather of the day as its writer put it; empty for none.",
+            "maxLength": 100,
             "type": "string"
           }
         },
@@ -8363,6 +8771,7 @@
           },
           "place": {
             "description": "The new place, at most 100 characters; empty for none.",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -8378,6 +8787,7 @@
           },
           "weather": {
             "description": "The new weather, at most 100 characters; empty for none.",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -9355,15 +9765,19 @@
             "description": "Feedback category (`bug`, `feature`, `usability`, `other`)."
           },
           "contactEmail": {
-            "description": "Optional reply email address explicitly entered by the caller.",
+            "description": "Optional reply email address explicitly entered by the caller (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "message": {
             "description": "Detailed message (1-4000 characters).",
+            "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "summary": {
             "description": "Short one-line summary (1-200 characters).",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -9715,6 +10129,7 @@
         "properties": {
           "password": {
             "description": "The new password: at least 8 characters with 3+ character types or 10+ characters\nwith 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical\nconsecutive characters, and distinct from the account's handle and email.",
+            "minLength": 8,
             "type": "string"
           },
           "token": {
@@ -9770,10 +10185,12 @@
         "properties": {
           "helpText": {
             "description": "What is shown under the field.",
+            "maxLength": 1000,
             "type": "string"
           },
           "label": {
             "description": "What the field is called on the form; empty, the property's name.",
+            "maxLength": 200,
             "type": "string"
           },
           "propertyId": {
@@ -9821,10 +10238,13 @@
           },
           "note": {
             "description": "A note, the card's body: plain text, each line a paragraph.",
+            "maxLength": 10000,
             "type": "string"
           },
           "title": {
             "description": "The card's title; not blank.",
+            "maxLength": 16383,
+            "minLength": 1,
             "type": "string"
           },
           "values": {
@@ -9969,6 +10389,7 @@
         "properties": {
           "back": {
             "description": "Back answer or extra cloze explanation.",
+            "maxLength": 10000,
             "type": "string"
           },
           "cardKind": {
@@ -9978,6 +10399,8 @@
           "clozeIndex": {
             "description": "Active cloze deletion index (`1..=50`).",
             "format": "int32",
+            "maximum": 50,
+            "minimum": 1,
             "type": "integer"
           },
           "createdAt": {
@@ -10009,6 +10432,7 @@
           },
           "front": {
             "description": "Front prompt or cloze text.",
+            "maxLength": 10000,
             "type": "string"
           },
           "id": {
@@ -10061,8 +10485,10 @@
           "tags": {
             "description": "Personal tags attached to the card.",
             "items": {
+              "maxLength": 64,
               "type": "string"
             },
+            "maxItems": 20,
             "type": "array"
           },
           "updatedAt": {
@@ -10314,6 +10740,8 @@
           "pageNumber": {
             "description": "Optional 1-based PDF/document page number.",
             "format": "int32",
+            "maximum": 100000,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -10321,14 +10749,17 @@
           },
           "quote": {
             "description": "Optional bounded excerpt quoted from the source (at most 500 characters).",
+            "maxLength": 500,
             "type": "string"
           },
           "sectionAnchor": {
             "description": "Optional wiki/unit section or heading anchor text.",
+            "maxLength": 256,
             "type": "string"
           },
           "targetId": {
             "description": "Target item ID (page/card/unit/paper UUID, or attachment `fileId`).",
+            "maxLength": 255,
             "type": "string"
           }
         },
@@ -11462,6 +11893,67 @@
         ],
         "type": "string"
       },
+      "InitialContainerMember": {
+        "additionalProperties": false,
+        "description": "An initial direct user grant requested when creating a container.",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "Direct role on the new container (`viewer`, `commenter`, `editor`, or `admin`).\nWorkspace guests cannot be granted `admin`."
+          },
+          "userId": {
+            "description": "Identifier of a member of the target workspace (including guests).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "InitialContainerMembers": {
+        "additionalProperties": false,
+        "description": "Optional initial direct member and team grants written atomically when creating a\ncontainer (`NewBoard.members`, `NewWiki.members`).",
+        "properties": {
+          "teams": {
+            "description": "Workspace team grants to create alongside the container (at most 200).",
+            "items": {
+              "$ref": "#/components/schemas/InitialContainerTeam"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "users": {
+            "description": "Direct user grants to create alongside the container creator (at most 200).",
+            "items": {
+              "$ref": "#/components/schemas/InitialContainerMember"
+            },
+            "maxItems": 200,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "InitialContainerTeam": {
+        "additionalProperties": false,
+        "description": "An initial workspace team grant requested when creating a container.",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/MinimumRole",
+            "description": "Inherited role granted to current non-guest members of the team (`viewer`,\n`commenter`, or `editor`; teams never hold `admin`)."
+          },
+          "teamId": {
+            "description": "Identifier of a team belonging to the target workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "teamId"
+        ],
+        "type": "object"
+      },
       "InlineCommentAnchor": {
         "additionalProperties": false,
         "description": "Where a new thread's text is, for who may comment on a body but not write in it: the\nstart and end of the chosen text as relative positions of the Y library\n(`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between\nthem with the thread, as an editor's editor does.",
@@ -11495,6 +11987,14 @@
             "description": "Message text (`1..=4,000` characters).",
             "type": "string"
           },
+          "canDelete": {
+            "description": "Whether the caller's account grant allows deleting this message (API-token route\nscopes remain enforced per endpoint).",
+            "type": "boolean"
+          },
+          "canEdit": {
+            "description": "Whether the caller's account grant allows editing this message (API-token route\nscopes remain enforced per endpoint).",
+            "type": "boolean"
+          },
           "createdAt": {
             "description": "When the message was created, in Unix milliseconds.",
             "format": "int64",
@@ -11519,6 +12019,8 @@
         },
         "required": [
           "body",
+          "canDelete",
+          "canEdit",
           "createdAt",
           "id",
           "threadId"
@@ -11531,6 +12033,8 @@
         "properties": {
           "body": {
             "description": "Replacement message text (`1..=4,000` characters).",
+            "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "mentions": {
@@ -11538,6 +12042,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "type": "array"
           }
         },
@@ -12076,15 +12581,17 @@
             "type": "boolean"
           },
           "email": {
-            "description": "Contact email address (at most 254 bytes).",
+            "description": "Contact email address (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "language": {
             "description": "Optional UI language tag (at most 32 characters).",
+            "maxLength": 32,
             "type": "string"
           },
           "note": {
             "description": "Optional affiliation or short note (at most 500 characters).",
+            "maxLength": 500,
             "type": "string"
           }
         },
@@ -12248,8 +12755,10 @@
           "tags": {
             "description": "Replacement list of tags (empty list clears all tags).",
             "items": {
+              "maxLength": 40,
               "type": "string"
             },
+            "maxItems": 10,
             "type": [
               "array",
               "null"
@@ -12257,6 +12766,7 @@
           },
           "title": {
             "description": "New title (at most 300 characters).",
+            "maxLength": 300,
             "type": [
               "string",
               "null"
@@ -14058,6 +14568,28 @@
         ],
         "type": "string"
       },
+      "MyContainerPermissions": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What the caller's account grant currently allows on this container."
+          },
+          {
+            "properties": {
+              "joinPermissions": {
+                "$ref": "#/components/schemas/ContainerPermissions",
+                "description": "What joining this open container would grant the caller; omitted when already a\nmember or when joining is unavailable."
+              },
+              "joinRole": {
+                "$ref": "#/components/schemas/ContainerRole",
+                "description": "The role joining this open container would grant the caller; omitted when already\na member or when joining is unavailable."
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus\nwhat joining would grant when the container is open and the caller is not yet a member.\n\nFlags reflect the caller's account grant on the container; API-token route scopes are\nstill enforced per endpoint."
+      },
       "MyExamScore": {
         "description": "The calling learner's own personal score on an exam.\n\nIntentionally carries no user identifier and is never embedded for any user other than\nthe authenticated caller.",
         "properties": {
@@ -14129,18 +14661,21 @@
           },
           "displayName": {
             "description": "The name to be shown by; may be left out or empty for none, not `null`. Checked\nas `patchMe` checks it: at most 64 UTF-16 code units without control characters.",
+            "maxLength": 64,
             "type": "string"
           },
           "email": {
-            "description": "The email address.",
+            "description": "The email address (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "password": {
             "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's handle and email.",
+            "minLength": 8,
             "type": "string"
           },
           "username": {
             "description": "The handle the account is @mentioned by; left out or blank for one made of the\nemail address (`crate::derive_handle_base`), as `register` makes it.",
+            "maxLength": 64,
             "type": "string"
           }
         },
@@ -14161,7 +14696,8 @@
           "expiresInDays": {
             "description": "How many days it lasts, 1 to 365; 90 if absent. A token that reaches an\norganization that takes only sessions made through its provider lasts no longer\nthan such a session may: what is asked beyond that is cut to it.",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 365,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -14169,6 +14705,8 @@
           },
           "name": {
             "description": "Its name, 1 to 80 characters after trimming.",
+            "maxLength": 80,
+            "minLength": 1,
             "type": "string"
           },
           "notifySelf": {
@@ -14191,6 +14729,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "type": "array"
           }
         },
@@ -14297,6 +14836,10 @@
             "description": "Whether the board is a template.",
             "type": "boolean"
           },
+          "members": {
+            "$ref": "#/components/schemas/InitialContainerMembers",
+            "description": "Optional initial direct user and team grants created atomically with the board in\nthe same database transaction."
+          },
           "minimumRole": {
             "$ref": "#/components/schemas/MinimumRole",
             "description": "The role a user gets who joins the board. Left out, `editor`."
@@ -14338,7 +14881,7 @@
         "description": "Request payload for creating a board card template.",
         "properties": {
           "bodyMarkdown": {
-            "description": "Default Markdown body (`<= 64 KiB`).",
+            "description": "Default Markdown body (at most 65,536 UTF-8 bytes).",
             "type": "string"
           },
           "defaultProperties": {
@@ -14348,6 +14891,7 @@
           },
           "icon": {
             "description": "Optional icon string (`<= 32` chars).",
+            "maxLength": 32,
             "type": "string"
           },
           "isDefault": {
@@ -14356,6 +14900,8 @@
           },
           "name": {
             "description": "Template display name (`1..=120` chars).",
+            "maxLength": 120,
+            "minLength": 1,
             "type": "string"
           },
           "recurrence": {
@@ -14371,6 +14917,7 @@
           },
           "titlePattern": {
             "description": "Optional title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.",
+            "maxLength": 200,
             "type": "string"
           }
         },
@@ -14391,6 +14938,7 @@
           },
           "consentText": {
             "description": "The words consent is asked in: required with `consentRequired`.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -14406,6 +14954,7 @@
           },
           "description": {
             "description": "What the form says below its title, at most 4000 characters.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -14423,6 +14972,7 @@
             "items": {
               "$ref": "#/components/schemas/FormField"
             },
+            "maxItems": 50,
             "type": [
               "array",
               "null"
@@ -14441,6 +14991,7 @@
           },
           "submitLabel": {
             "description": "The words of its button; the client's own if empty.",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -14448,6 +14999,7 @@
           },
           "thankYouMessage": {
             "description": "What it says once a card is taken; the client's own if empty.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -14455,10 +15007,13 @@
           },
           "title": {
             "description": "The form's title, at most 200 characters.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           },
           "titleFieldLabel": {
             "description": "The label of the card's title; the client's own if empty.",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -14552,6 +15107,7 @@
           },
           "title": {
             "description": "The display title.",
+            "maxLength": 16383,
             "type": "string"
           }
         },
@@ -14590,6 +15146,8 @@
         "properties": {
           "name": {
             "description": "The display name; not blank.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           },
           "sortOrder": {
@@ -14623,6 +15181,7 @@
         "properties": {
           "description": {
             "description": "The course's description. Left out, empty.",
+            "maxLength": 2000,
             "type": "string"
           },
           "icon": {
@@ -14635,6 +15194,7 @@
           },
           "title": {
             "description": "The course's title. Left out, empty.",
+            "maxLength": 255,
             "type": "string"
           },
           "visibility": {
@@ -14742,7 +15302,8 @@
           "expiresInDays": {
             "description": "Optional lifetime in days (1–365); omit for a non-expiring device token.",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 365,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -14750,6 +15311,8 @@
           },
           "name": {
             "description": "User-chosen label (1–80 chars after trimming).",
+            "maxLength": 80,
+            "minLength": 1,
             "type": "string"
           },
           "orgId": {
@@ -14785,6 +15348,7 @@
         "properties": {
           "description": {
             "description": "The diary's description. Left out, empty.",
+            "maxLength": 2000,
             "type": "string"
           },
           "icon": {
@@ -14797,6 +15361,7 @@
           },
           "title": {
             "description": "The diary's title. Left out, empty: a client shows its own word for a diary.",
+            "maxLength": 255,
             "type": "string"
           }
         },
@@ -14823,10 +15388,12 @@
           },
           "place": {
             "description": "Where the day was spent, at most 100 characters. Left out, none.",
+            "maxLength": 100,
             "type": "string"
           },
           "weather": {
             "description": "The weather of the day, at most 100 characters. Left out, none.",
+            "maxLength": 100,
             "type": "string"
           }
         },
@@ -14860,6 +15427,8 @@
         "properties": {
           "body": {
             "description": "Message text (`1..=4,000` characters).",
+            "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "mentions": {
@@ -14867,6 +15436,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "type": "array"
           }
         },
@@ -14892,10 +15462,13 @@
           },
           "anchorQuote": {
             "description": "Fallback excerpt of the selected prose (`<= 500` characters).",
+            "maxLength": 500,
             "type": "string"
           },
           "body": {
             "description": "Initial message text (`1..=4,000` characters).",
+            "maxLength": 4000,
+            "minLength": 1,
             "type": "string"
           },
           "mentions": {
@@ -14903,6 +15476,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "type": "array"
           }
         },
@@ -14944,6 +15518,7 @@
         "properties": {
           "description": {
             "description": "Optional journal description.",
+            "maxLength": 2000,
             "type": "string"
           },
           "icon": {
@@ -14956,6 +15531,7 @@
           },
           "title": {
             "description": "Journal title.",
+            "maxLength": 255,
             "type": "string"
           },
           "visibility": {
@@ -14991,12 +15567,15 @@
           "tags": {
             "description": "Optional tags (at most 10 unique normalized tags, each up to 40 characters).",
             "items": {
+              "maxLength": 40,
               "type": "string"
             },
+            "maxItems": 10,
             "type": "array"
           },
           "title": {
             "description": "Editable entry title (at most 300 characters; optional).",
+            "maxLength": 300,
             "type": "string"
           }
         },
@@ -15039,7 +15618,9 @@
         "description": "A request of an account to start an organization.",
         "properties": {
           "name": {
-            "description": "The name of the organization, and of its first workspace: read as\n`organizationName` of `register` is.",
+            "description": "The name of the organization, and of its first workspace: read as\n`organizationName` of `register` is (1 to 64 UTF-16 code units).",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -15068,7 +15649,8 @@
             "type": "string"
           },
           "title": {
-            "description": "The page's title. Left out, empty.",
+            "description": "The page's title (at most 16,383 characters). Left out, empty.",
+            "maxLength": 16383,
             "type": "string"
           }
         },
@@ -15098,6 +15680,8 @@
           },
           "label": {
             "description": "The name to give it: 1 to 64 characters, no control character.",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -15165,6 +15749,7 @@
         "properties": {
           "description": {
             "description": "Trip description; defaults to empty.",
+            "maxLength": 2000,
             "type": "string"
           },
           "endDate": {
@@ -15191,6 +15776,7 @@
           },
           "title": {
             "description": "Trip title; defaults to empty.",
+            "maxLength": 255,
             "type": "string"
           },
           "visibility": {
@@ -15210,6 +15796,8 @@
           "amountMinor": {
             "description": "Amount in minor currency units (`>= 0`).",
             "format": "int64",
+            "maximum": 1000000000000000,
+            "minimum": 0,
             "type": "integer"
           },
           "category": {
@@ -15218,6 +15806,9 @@
           },
           "currency": {
             "description": "Currency code (e.g. `\"USD\"`, `\"KRW\"`).",
+            "maxLength": 8,
+            "minLength": 1,
+            "pattern": "^[A-Za-z]{1,8}$",
             "type": "string"
           },
           "expenseDate": {
@@ -15229,10 +15820,12 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 20,
             "type": "array"
           },
           "notes": {
             "description": "Optional notes.",
+            "maxLength": 4000,
             "type": "string"
           },
           "paidByTravelerId": {
@@ -15251,10 +15844,13 @@
             "items": {
               "$ref": "#/components/schemas/TripExpenseSplitInput"
             },
+            "maxItems": 100,
             "type": "array"
           },
           "title": {
             "description": "Expense title.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -15336,15 +15932,20 @@
           },
           "name": {
             "description": "Traveler display name.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string"
           },
           "role": {
             "description": "Optional role label.",
+            "maxLength": 120,
             "type": "string"
           },
           "sortOrder": {
             "description": "Optional display order.",
             "format": "int32",
+            "maximum": 1000000000,
+            "minimum": -1000000000,
             "type": "integer"
           },
           "userId": {
@@ -15408,7 +16009,8 @@
             ]
           },
           "title": {
-            "description": "The title. Left out, empty.",
+            "description": "The title (at most 16,383 characters). Left out, empty.",
+            "maxLength": 16383,
             "type": "string"
           }
         },
@@ -15475,6 +16077,10 @@
           "icon": {
             "description": "The wiki's icon, usually one emoji. Left out, none.",
             "type": "string"
+          },
+          "members": {
+            "$ref": "#/components/schemas/InitialContainerMembers",
+            "description": "Optional initial direct user and team grants created atomically with the wiki."
           },
           "minimumRole": {
             "$ref": "#/components/schemas/MinimumRole",
@@ -17184,6 +17790,7 @@
         "properties": {
           "apiKey": {
             "description": "A key of the organization's own to store, sealed; left out, the stored key\nstays, for the same provider and endpoint.",
+            "maxLength": 512,
             "type": [
               "string",
               "null"
@@ -17195,6 +17802,7 @@
           },
           "endpoint": {
             "description": "An HTTPS endpoint of the organization's own, for `custom` alone.",
+            "maxLength": 512,
             "type": [
               "string",
               "null"
@@ -17202,6 +17810,7 @@
           },
           "model": {
             "description": "The provider's model; left out or empty for its default.",
+            "maxLength": 128,
             "type": [
               "string",
               "null"
@@ -17798,7 +18407,8 @@
             ]
           },
           "name": {
-            "description": "The new name, at most `MAX_NAME_CHARS` characters; may be empty.",
+            "description": "The new name, at most 64 UTF-16 code units; may be empty.",
+            "maxLength": 64,
             "type": [
               "string",
               "null"
@@ -18124,7 +18734,8 @@
         "description": "What a copy of a page, with every page below it, is given: its title, for the copy\nof the page asked for alone (the pages below it keep theirs).",
         "properties": {
           "title": {
-            "description": "The copy's title; left out or `null`, the page's own. A client names the copy\nin its reader's language (\" (copy)\"): the server does not.",
+            "description": "The copy's title (at most 16,383 characters); left out or `null`, the page's own.\nA client names the copy in its reader's language (\" (copy)\"): the server does not.",
+            "maxLength": 16383,
             "type": [
               "string",
               "null"
@@ -18260,7 +18871,8 @@
             ]
           },
           "title": {
-            "description": "The new title.",
+            "description": "The new title (at most 16,383 characters).",
+            "maxLength": 16383,
             "type": [
               "string",
               "null"
@@ -19147,6 +19759,8 @@
         "properties": {
           "label": {
             "description": "The new name: 1 to 64 characters, no control character.",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -19233,6 +19847,7 @@
           },
           "description": {
             "description": "Its new description.",
+            "maxLength": 1000,
             "type": [
               "string",
               "null"
@@ -19240,6 +19855,7 @@
           },
           "icon": {
             "description": "Its new icon; empty for none.",
+            "maxLength": 16,
             "type": [
               "string",
               "null"
@@ -19255,6 +19871,8 @@
           },
           "title": {
             "description": "Its new title.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -19269,6 +19887,7 @@
         "properties": {
           "countryCode": {
             "description": "Its place's new country; empty takes it away.",
+            "maxLength": 2,
             "type": [
               "string",
               "null"
@@ -19283,6 +19902,7 @@
           },
           "formattedAddress": {
             "description": "Its place's new address.",
+            "maxLength": 500,
             "type": [
               "string",
               "null"
@@ -19291,6 +19911,8 @@
           "lat": {
             "description": "Its place's new latitude, with `lng`; `null` with `null` takes it off the map.",
             "format": "double",
+            "maximum": 90,
+            "minimum": -90,
             "type": [
               "number",
               "null"
@@ -19299,6 +19921,8 @@
           "lng": {
             "description": "Its place's new longitude, with `lat`.",
             "format": "double",
+            "maximum": 180,
+            "minimum": -180,
             "type": [
               "number",
               "null"
@@ -19306,6 +19930,7 @@
           },
           "locationText": {
             "description": "A map link or coordinates read offline for its new place; empty takes the place\noff the map. Not with `lat` and `lng`.",
+            "maxLength": 2048,
             "type": [
               "string",
               "null"
@@ -19313,6 +19938,7 @@
           },
           "mapsUrl": {
             "description": "Its new map link; its coordinates are read from it, offline, when the body says\nnothing else of the place.",
+            "maxLength": 2048,
             "type": [
               "string",
               "null"
@@ -19320,6 +19946,7 @@
           },
           "notes": {
             "description": "Its new notes.",
+            "maxLength": 10000,
             "type": [
               "string",
               "null"
@@ -19327,6 +19954,7 @@
           },
           "oneLiner": {
             "description": "Its new one-line review.",
+            "maxLength": 300,
             "type": [
               "string",
               "null"
@@ -19334,6 +19962,7 @@
           },
           "placeName": {
             "description": "Its place's new name.",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -19342,7 +19971,8 @@
           "ratingHalf": {
             "description": "Its new rating in half stars; `null` takes the rating away.",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 10,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -19350,6 +19980,7 @@
           },
           "region": {
             "description": "Its place's new region.",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -19357,6 +19988,7 @@
           },
           "subtitle": {
             "description": "Its new subtitle.",
+            "maxLength": 200,
             "type": [
               "string",
               "null"
@@ -19365,8 +19997,10 @@
           "tags": {
             "description": "Its new tags.",
             "items": {
+              "maxLength": 40,
               "type": "string"
             },
+            "maxItems": 10,
             "type": [
               "array",
               "null"
@@ -19374,6 +20008,8 @@
           },
           "title": {
             "description": "Its new title.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -19434,6 +20070,7 @@
           },
           "description": {
             "description": "A new description.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -19462,6 +20099,7 @@
           },
           "periodLabel": {
             "description": "A new period label.",
+            "maxLength": 40,
             "type": [
               "string",
               "null"
@@ -19497,6 +20135,8 @@
           },
           "title": {
             "description": "A new title.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -19512,6 +20152,8 @@
           "currentValue": {
             "description": "A new value, for a manual key result.",
             "format": "double",
+            "maximum": 1000000000000,
+            "minimum": -1000000000000,
             "type": [
               "number",
               "null"
@@ -19548,6 +20190,8 @@
           "startValue": {
             "description": "A new start.",
             "format": "double",
+            "maximum": 1000000000000,
+            "minimum": -1000000000000,
             "type": [
               "number",
               "null"
@@ -19556,6 +20200,8 @@
           "targetValue": {
             "description": "A new target.",
             "format": "double",
+            "maximum": 1000000000000,
+            "minimum": -1000000000000,
             "type": [
               "number",
               "null"
@@ -19563,6 +20209,8 @@
           },
           "title": {
             "description": "A new title.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -19570,6 +20218,7 @@
           },
           "unit": {
             "description": "A new unit.",
+            "maxLength": 24,
             "type": [
               "string",
               "null"
@@ -19577,7 +20226,9 @@
           },
           "weight": {
             "description": "A new weight.",
+            "exclusiveMinimum": 0,
             "format": "double",
+            "maximum": 100,
             "type": [
               "number",
               "null"
@@ -19592,6 +20243,7 @@
         "properties": {
           "folder": {
             "description": "Its new folder; empty for none.",
+            "maxLength": 60,
             "type": [
               "string",
               "null"
@@ -19599,6 +20251,8 @@
           },
           "title": {
             "description": "Its new title (1 to 300 characters).",
+            "maxLength": 300,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -19624,6 +20278,7 @@
           },
           "note": {
             "description": "Its new note; empty for none.",
+            "maxLength": 2000,
             "type": [
               "string",
               "null"
@@ -19660,8 +20315,10 @@
           "tags": {
             "description": "Its tags, all of them.",
             "items": {
+              "maxLength": 40,
               "type": "string"
             },
+            "maxItems": 10,
             "type": [
               "array",
               "null"
@@ -19694,6 +20351,7 @@
           },
           "icon": {
             "description": "A new icon.",
+            "maxLength": 16,
             "type": [
               "string",
               "null"
@@ -19710,7 +20368,8 @@
           "targetDaysPerWeek": {
             "description": "A new number of target days of a week.",
             "format": "int32",
-            "minimum": 0,
+            "maximum": 7,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -19718,7 +20377,9 @@
           },
           "targetValue": {
             "description": "A new target value (a metric's alone).",
+            "exclusiveMinimum": 0,
             "format": "double",
+            "maximum": 1000000,
             "type": [
               "number",
               "null"
@@ -19726,6 +20387,8 @@
           },
           "title": {
             "description": "A new title.",
+            "maxLength": 80,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -19733,6 +20396,7 @@
           },
           "unit": {
             "description": "A new unit (a metric's alone).",
+            "maxLength": 24,
             "type": [
               "string",
               "null"
@@ -22144,6 +22808,7 @@
         "properties": {
           "note": {
             "description": "A note of the day (at most 280 characters). Omitted (or null), an existing note of\nthat day is kept; empty string clears it.",
+            "maxLength": 280,
             "type": [
               "string",
               "null"
@@ -22152,6 +22817,8 @@
           "value": {
             "description": "The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`\ntakes the day away, its note with it.",
             "format": "double",
+            "maximum": 1000000,
+            "minimum": 0,
             "type": "number"
           }
         },
@@ -22169,6 +22836,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 50,
             "type": "array"
           },
           "propertyId": {
@@ -22987,26 +23655,30 @@
           },
           "displayName": {
             "description": "The name to be shown by; may be left out or empty for none, not `null`. Checked\nas `patchMe` checks it: at most 64 UTF-16 code units without control characters.",
+            "maxLength": 64,
             "type": "string"
           },
           "email": {
-            "description": "The email address.",
+            "description": "The email address (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "language": {
-            "description": "The language tag of the screen the request comes from (`ko`, `en-GB`): the\nlanguage of the mail that confirms the address, where the server asks for that\n(English, Korean); English for any other.",
+            "description": "The language tag of the screen the request comes from (`ko`, `en-GB`): the\nlanguage of the mail that confirms the address, where the server asks for that\n(English, Korean); unknown or longer tags are safely ignored and fall back to\nEnglish.",
             "type": "string"
           },
           "organizationName": {
-            "description": "The name of the organization the account starts, and of that organization's\nfirst workspace, read as `organization_name` reads it. Left out or blank for\nnone: the account starts with its own space alone, and may start an\norganization later (`createOrganization`).",
+            "description": "The name of the organization the account starts, and of that organization's\nfirst workspace (at most 64 UTF-16 code units). Left out or blank for none: the\naccount starts with its own space alone, and may start an organization later\n(`createOrganization`).",
+            "maxLength": 64,
             "type": "string"
           },
           "password": {
             "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's handle and email.",
+            "minLength": 8,
             "type": "string"
           },
           "username": {
             "description": "The handle the account is @mentioned by, read as `patchMe` reads it; left out or\nblank, the server makes one of the email address: the part before the `@`\nwithout a `+tag`, in lower case, numbered (`young-2`) where somebody has it.",
+            "maxLength": 64,
             "type": "string"
           }
         },
@@ -23053,6 +23725,39 @@
           "sf"
         ],
         "type": "string"
+      },
+      "RelationLink": {
+        "description": "One entry in a card relation property value. Requests may omit `kind` (defaults to\n`fs`) or `lagDays` (defaults to `0`); stored values always carry all three fields.",
+        "properties": {
+          "card": {
+            "description": "Identifier of the related card on the same board.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RelationKind",
+            "description": "Dependency kind (`fs`, `ss`, `ff`, `sf`)."
+          },
+          "lagDays": {
+            "description": "Lag in whole calendar days (`-3650..=3650`).",
+            "format": "int32",
+            "maximum": 3650,
+            "minimum": -3650,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "card"
+        ],
+        "type": "object"
+      },
+      "RelationLinks": {
+        "description": "Bound-reference component for the ordered list of relation links stored on one card property.",
+        "items": {
+          "$ref": "#/components/schemas/RelationLink"
+        },
+        "maxItems": 50,
+        "type": "array",
+        "x-bounds-only": true
       },
       "RelayEvent": {
         "additionalProperties": false,
@@ -24110,6 +24815,7 @@
         "properties": {
           "password": {
             "description": "The password to sign in with from now on: checked against the Korean PIPA password\ncreation rules (8+ characters with 3+ character types or 10+ characters with 2+\ntypes, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical\nconsecutive characters, and distinct from the account's handle and email).",
+            "minLength": 8,
             "type": "string"
           }
         },
@@ -24866,6 +25572,7 @@
           },
           "note": {
             "description": "Optional note (at most 1000 characters).",
+            "maxLength": 1000,
             "type": "string"
           },
           "workspaceId": {
@@ -25643,6 +26350,8 @@
         "properties": {
           "name": {
             "description": "The name, by the rule of an organization's: surrounding whitespace is removed, and\nwhat is left is 1 to 64 characters (UTF-16 code units), none of them a control\ncharacter or one that shows nothing, breaks a line or turns the text around.",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -25840,6 +26549,7 @@
           },
           "note": {
             "description": "Optional note written by the user (at most 1000 characters).",
+            "maxLength": 1000,
             "type": "string"
           },
           "startedAt": {
@@ -25964,6 +26674,8 @@
           "endedAt": {
             "description": "New end timestamp in milliseconds since the Unix epoch. Setting this on a running\ntimer stops it at the given timestamp.",
             "format": "int64",
+            "maximum": 8640000000000000,
+            "minimum": 0,
             "type": "integer"
           },
           "kind": {
@@ -25972,11 +26684,14 @@
           },
           "note": {
             "description": "New note (at most 1000 characters).",
+            "maxLength": 1000,
             "type": "string"
           },
           "startedAt": {
             "description": "New start timestamp in milliseconds since the Unix epoch.",
             "format": "int64",
+            "maximum": 8640000000000000,
+            "minimum": 0,
             "type": "integer"
           }
         },
@@ -26848,6 +27563,8 @@
           "amountMinor": {
             "description": "Updated amount in minor currency units.",
             "format": "int64",
+            "maximum": 1000000000000000,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -26866,6 +27583,9 @@
           },
           "currency": {
             "description": "Updated currency code.",
+            "maxLength": 8,
+            "minLength": 1,
+            "pattern": "^[A-Za-z]{1,8}$",
             "type": [
               "string",
               "null"
@@ -26883,6 +27603,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 20,
             "type": [
               "array",
               "null"
@@ -26890,6 +27611,7 @@
           },
           "notes": {
             "description": "Updated notes.",
+            "maxLength": 4000,
             "type": [
               "string",
               "null"
@@ -26918,6 +27640,7 @@
             "items": {
               "$ref": "#/components/schemas/TripExpenseSplitInput"
             },
+            "maxItems": 100,
             "type": [
               "array",
               "null"
@@ -26925,6 +27648,8 @@
           },
           "title": {
             "description": "Updated title.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -26965,6 +27690,8 @@
           "shareMinor": {
             "description": "Share in minor units (used for `exact_amounts`; ignored or `0` for `equal_selected`).",
             "format": "int64",
+            "maximum": 1000000000000000,
+            "minimum": 0,
             "type": "integer"
           },
           "travelerId": {
@@ -26974,6 +27701,7 @@
           "weight": {
             "description": "Optional positive weight (defaults to 1).",
             "format": "int32",
+            "minimum": 1,
             "type": "integer"
           }
         },
@@ -27589,6 +28317,8 @@
           "budgetHomeMinor": {
             "description": "The whole trip's budget in minor units of the home currency (`Some(None)`, sent as\n`null`, clears it).",
             "format": "int64",
+            "maximum": 1000000000000000,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -27596,6 +28326,9 @@
           },
           "defaultTripCurrency": {
             "description": "Default spending currency code (e.g. `\"USD\"`).",
+            "maxLength": 8,
+            "minLength": 1,
+            "pattern": "^[A-Za-z]{1,8}$",
             "type": [
               "string",
               "null"
@@ -27624,6 +28357,9 @@
           },
           "homeCurrency": {
             "description": "Home settlement currency code (e.g. `\"KRW\"`). A change of it on a trip with a\nbudget says `budgetHomeMinor` too, in the new currency or `null` (400 otherwise).",
+            "maxLength": 8,
+            "minLength": 1,
+            "pattern": "^[A-Za-z]{1,8}$",
             "type": [
               "string",
               "null"
@@ -27785,7 +28521,7 @@
         "type": "object"
       },
       "TripSnapshot": {
-        "description": "A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in\none statement, so every part is of the same moment.",
+        "description": "A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): stored\ntrip parts are read in one statement so they reflect the same moment, paired with the\ncaller's effective account permissions and optional join offer.",
         "properties": {
           "container": {
             "$ref": "#/components/schemas/Container",
@@ -27816,12 +28552,24 @@
             "$ref": "#/components/schemas/TripGeoStatus",
             "description": "Whether this trip may ask the server's map proxy, and with which key."
           },
+          "joinPermissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What joining this open trip would grant the caller; omitted when already a member\nor when joining is unavailable."
+          },
+          "joinRole": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "The role joining this open trip would grant the caller; omitted when already a\nmember or when joining is unavailable."
+          },
           "notes": {
             "description": "The notes, in their order, with their bodies as last stored.",
             "items": {
               "$ref": "#/components/schemas/TripNote"
             },
             "type": "array"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What the caller's account grant currently allows on this trip (API-token route\nscopes remain enforced per endpoint)."
           },
           "settings": {
             "$ref": "#/components/schemas/TripSettings",
@@ -27846,6 +28594,7 @@
           "extractedPlaces",
           "geoStatus",
           "notes",
+          "permissions",
           "settings",
           "settlement",
           "travelers"
@@ -27987,6 +28736,8 @@
           },
           "name": {
             "description": "Updated display name.",
+            "maxLength": 200,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -27994,6 +28745,7 @@
           },
           "role": {
             "description": "Updated role label.",
+            "maxLength": 120,
             "type": [
               "string",
               "null"
@@ -28002,6 +28754,8 @@
           "sortOrder": {
             "description": "Updated sort order.",
             "format": "int32",
+            "maximum": 1000000000,
+            "minimum": -1000000000,
             "type": [
               "integer",
               "null"
@@ -28420,7 +29174,8 @@
             ]
           },
           "title": {
-            "description": "The new title.",
+            "description": "The new title (at most 16,383 characters).",
+            "maxLength": 16383,
             "type": [
               "string",
               "null"
@@ -28729,6 +29484,8 @@
         "properties": {
           "reason": {
             "description": "Mandatory operator reason recorded in `operator_audit_log` (1-500 chars).",
+            "maxLength": 500,
+            "minLength": 1,
             "type": "string"
           },
           "valve": {
@@ -30236,6 +30993,13 @@
           },
           {
             "properties": {
+              "assignableRoles": {
+                "description": "Workspace roles the caller may assign to this member (includes their current role,\nomits demotion for the sole workspace admin, and is empty when the caller cannot\nmanage workspace roles, e.g. in a personal space).",
+                "items": {
+                  "$ref": "#/components/schemas/WorkspaceRole"
+                },
+                "type": "array"
+              },
               "createdAt": {
                 "description": "When the user became a member, in milliseconds since the Unix epoch.",
                 "format": "int64",
@@ -30263,6 +31027,7 @@
               }
             },
             "required": [
+              "assignableRoles",
               "createdAt",
               "displayName",
               "joinedAsOrgAdmin",
@@ -30280,7 +31045,9 @@
         "description": "The name of a workspace: the body of making one and of renaming one.",
         "properties": {
           "name": {
-            "description": "The name, 1 to `MAX_NAME_CHARS` characters, not only spaces. Spaces around it\nare dropped. One workspace in use of the organization has it.",
+            "description": "The name, 1 to 64 UTF-16 code units, not only spaces. Spaces around it are\ndropped. One workspace in use of the organization has it.",
+            "maxLength": 64,
+            "minLength": 1,
             "type": "string"
           }
         },
@@ -37286,6 +38053,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -37296,6 +38064,8 @@
             "required": false,
             "schema": {
               "format": "int64",
+              "maximum": 30,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -37977,7 +38747,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 100,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -38007,6 +38778,7 @@
             "name": "tag",
             "required": false,
             "schema": {
+              "maxLength": 40,
               "type": "string"
             }
           }
@@ -47731,7 +48503,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 500,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -48997,7 +49770,7 @@
         ]
       },
       "get": {
-        "description": "For a user who may see the board: a member of it, or for an open board anyone in\nits workspace.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "For a user who may see the board, wiki, course, journal, trip, or diary: a member of\nit, or for an open container anyone in its workspace. Includes caller-scoped account\n`permissions` plus `joinPermissions` and `joinRole` when the container is open and the\ncaller is not yet a member.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getContainer",
         "parameters": [
           {
@@ -49024,11 +49797,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Container"
+                  "$ref": "#/components/schemas/ContainerRead"
                 }
               }
             },
-            "description": "The board."
+            "description": "The container with caller permissions."
           },
           "default": {
             "content": {
@@ -49041,7 +49814,7 @@
             "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
           }
         },
-        "summary": "A board",
+        "summary": "A container",
         "tags": [
           "boards"
         ],
@@ -51207,7 +51980,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/my-permissions": {
       "get": {
-        "description": "Returns the caller-scoped `ContainerPermissions` on `containerId` without embedding\ncaller permissions inside `Container` or WebSocket broadcasts.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Returns caller-scoped `MyContainerPermissions` on `containerId` (current effective\npermissions plus optional `joinPermissions`/`joinRole`) without embedding caller\npermissions inside `Container` or WebSocket broadcasts.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getMyContainerPermissions",
         "parameters": [
           {
@@ -51234,7 +52007,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ContainerPermissions"
+                  "$ref": "#/components/schemas/MyContainerPermissions"
                 }
               }
             },
@@ -56276,6 +57049,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           }
@@ -56553,7 +57327,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -56932,6 +57707,8 @@
             "required": false,
             "schema": {
               "format": "int64",
+              "maximum": 2,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -56942,6 +57719,8 @@
             "required": false,
             "schema": {
               "format": "int64",
+              "maximum": 500,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -57363,7 +58142,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 100,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -57393,6 +58173,7 @@
             "name": "tag",
             "required": false,
             "schema": {
+              "maxLength": 40,
               "type": "string"
             }
           }
@@ -58489,7 +59270,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 100,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -58726,7 +59508,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 500,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -59988,6 +60771,8 @@
             "name": "q",
             "required": true,
             "schema": {
+              "maxLength": 400,
+              "minLength": 1,
               "type": "string"
             }
           },
@@ -60139,6 +60924,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -61242,6 +62028,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -61270,7 +62057,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 100,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -61844,6 +62632,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           }
@@ -62432,6 +63221,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },
@@ -62460,6 +63250,8 @@
             "required": false,
             "schema": {
               "format": "int64",
+              "maximum": 50,
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -68838,7 +69630,8 @@
             "required": false,
             "schema": {
               "format": "int32",
-              "minimum": 0,
+              "maximum": 100,
+              "minimum": 1,
               "type": "integer"
             }
           }

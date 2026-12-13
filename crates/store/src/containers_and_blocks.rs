@@ -468,11 +468,10 @@ async fn add_members(
         }
     }
     for member in members {
-        if container_membership::add_member(scope, member)
-            .await?
-            .is_none()
+        if let crate::MemberAdded::New(added) =
+            container_membership::add_member(scope, member).await?
         {
-            made.push(member.clone());
+            made.push(added);
         }
     }
     Ok(made)

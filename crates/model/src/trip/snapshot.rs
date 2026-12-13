@@ -4,13 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use super::notes::TripNote;
 use super::records::{TripExpense, TripSettings, TripTraveler};
-use crate::Container;
 use crate::geo::TripGeoStatus;
 use crate::trip_places::{TripDaySummary, TripNotePlace};
 use crate::trip_settlement::TripSettlementSummary;
+use crate::{Container, ContainerPermissions, ContainerRole};
 
-/// A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in
-/// one statement, so every part is of the same moment.
+/// A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): stored
+/// trip parts are read in one statement so they reflect the same moment, paired with the
+/// caller's effective account permissions and optional join offer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripSnapshot {
@@ -33,6 +34,19 @@ pub struct TripSnapshot {
     pub settlement: TripSettlementSummary,
     /// Whether this trip may ask the server's map proxy, and with which key.
     pub geo_status: TripGeoStatus,
+    /// What the caller's account grant currently allows on this trip (API-token route
+    /// scopes remain enforced per endpoint).
+    pub permissions: ContainerPermissions,
+    /// What joining this open trip would grant the caller; omitted when already a member
+    /// or when joining is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub join_permissions: Option<ContainerPermissions>,
+    /// The role joining this open trip would grant the caller; omitted when already a
+    /// member or when joining is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub join_role: Option<ContainerRole>,
 }
 
 /// A trip as a public link shows it (`GET /api/v1/shared/{containerId}/trip`): no user's

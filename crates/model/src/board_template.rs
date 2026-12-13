@@ -37,15 +37,18 @@ pub struct BoardCardTemplate {
     /// Board identifier.
     pub board_id: String,
     /// Template display name (`1..=120` chars).
+    #[schema(min_length = 1, max_length = 120)]
     pub name: String,
     /// Optional icon string (`<= 32` chars).
+    #[schema(max_length = 32)]
     pub icon: String,
     /// Card title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.
+    #[schema(max_length = 200)]
     pub title_pattern: String,
     /// Default property values copied to instantiated cards.
     #[schema(value_type = Object)]
     pub default_properties: JsonMap,
-    /// Default Markdown body parsed when instantiating cards (`<= 64 KiB`).
+    /// Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes).
     pub body_markdown: String,
     /// Whether this template is the board's default card template.
     pub is_default: bool,
@@ -87,15 +90,18 @@ pub struct TemplateSkip {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewBoardCardTemplate {
     /// Template display name (`1..=120` chars).
+    #[schema(min_length = 1, max_length = 120)]
     pub name: String,
     /// Optional icon string (`<= 32` chars).
+    #[schema(max_length = 32)]
     pub icon: String,
     /// Optional title pattern (`<= 200` chars), supporting `{{date}}` and `{{week}}`.
+    #[schema(max_length = 200)]
     pub title_pattern: String,
     /// Default property values keyed by board property ID.
     #[schema(value_type = Object)]
     pub default_properties: JsonMap,
-    /// Default Markdown body (`<= 64 KiB`).
+    /// Default Markdown body (at most 65,536 UTF-8 bytes).
     pub body_markdown: String,
     /// Whether this template becomes the board's default template.
     pub is_default: bool,
@@ -134,18 +140,21 @@ impl NewBoardCardTemplate {
 pub struct BoardCardTemplatePatch {
     /// Updated template name (`1..=120` chars).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(min_length = 1, max_length = 120)]
     pub name: Option<String>,
     /// Updated icon string (`<= 32` chars).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 32)]
     pub icon: Option<String>,
     /// Updated title pattern (`<= 200` chars).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 200)]
     pub title_pattern: Option<String>,
     /// Replacement default property map.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     pub default_properties: Option<JsonMap>,
-    /// Replacement Markdown body (`<= 64 KiB`).
+    /// Replacement Markdown body (at most 65,536 UTF-8 bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body_markdown: Option<String>,
     /// Toggle whether this template is the board's default.

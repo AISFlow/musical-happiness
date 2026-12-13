@@ -3,15 +3,27 @@
 //! The handlers read their parameters themselves; these types only say, in a handler's
 //! `params(...)`, which ones it reads.
 
-use fvoci_model::goal::GoalStatus;
+use fvoci_model::catalog::MAX_ENTRY_PAGE as CATALOG_MAX_ENTRY_PAGE;
+use fvoci_model::goal::{CHECKIN_PAGE_MAX, GOAL_SEARCH_MAX_CHARS, GoalStatus};
+use fvoci_model::journal::{JOURNAL_ENTRIES_MAX_LIMIT, JOURNAL_ENTRY_TAG_MAX_CHARS};
 use fvoci_model::org_members::ORG_MEMBER_SEARCH_MAX_CHARS;
-use fvoci_model::{NotificationKind, TimeEntryKind};
+use fvoci_model::paper::PAPER_SEARCH_MAX_QUERY_CHARS;
+use fvoci_model::reader::{
+    MAX_PAGE_ITEMS as READER_MAX_PAGE_ITEMS, SEARCH_MAX_CHARS as READER_SEARCH_MAX_CHARS,
+};
+use fvoci_model::wiki_seal::SEAL_LIST_MAX;
+use fvoci_model::{GRAPH_MAX_LIMIT, GraphDepth, NotificationKind, TimeEntryKind};
 use utoipa::openapi::path::{Parameter, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
 use utoipa::openapi::{RefOr, Required};
 use utoipa::{IntoParams, PartialSchema};
 
-use crate::app::MAX_PER_PAGE;
+use crate::api::fsrs::FSRS_LIST_MAX_LIMIT;
+use crate::app::references::MAX_TITLE_TERM_CHARS;
+use crate::app::{MAX_PER_PAGE, SITE_SEARCH_MAX_CHARS, SITE_SEARCH_MAX_HITS};
+use crate::search::{
+    MAX_LIMIT as CONTENT_SEARCH_MAX_LIMIT, MAX_TEXT_CHARS as CONTENT_SEARCH_MAX_CHARS,
+};
 
 /// Defines a type that stands for one parameter.
 macro_rules! parameter {
@@ -34,6 +46,63 @@ macro_rules! parameter {
             }
         }
     };
+}
+
+/// Bounded string parameter schema (`MIN..=MAX` characters; `minLength` omitted when `MIN == 0`).
+struct BoundedStr<const MIN: usize, const MAX: usize>;
+
+impl<const MIN: usize, const MAX: usize> PartialSchema for BoundedStr<MIN, MAX> {
+    fn schema() -> RefOr<Schema> {
+        let mut builder = ObjectBuilder::new()
+            .schema_type(Type::String)
+            .max_length(Some(MAX));
+        if MIN > 0 {
+            builder = builder.min_length(Some(MIN));
+        }
+        builder.into()
+    }
+}
+
+/// Bounded 64-bit integer parameter schema (`MIN..=MAX`).
+struct BoundedI64<const MIN: i64, const MAX: i64>;
+
+impl<const MIN: i64, const MAX: i64> PartialSchema for BoundedI64<MIN, MAX> {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::Integer)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64)))
+            .minimum(Some(MIN))
+            .maximum(Some(MAX))
+            .into()
+    }
+}
+
+/// Bounded `usize` integer parameter schema (`MIN..=MAX`, emitted as `int64`).
+struct BoundedUsize<const MIN: usize, const MAX: usize>;
+
+impl<const MIN: usize, const MAX: usize> PartialSchema for BoundedUsize<MIN, MAX> {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::Integer)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64)))
+            .minimum(Some(MIN))
+            .maximum(Some(MAX))
+            .into()
+    }
+}
+
+/// Bounded 32-bit unsigned integer parameter schema (`MIN..=MAX`).
+struct BoundedU32<const MIN: u32, const MAX: u32>;
+
+impl<const MIN: u32, const MAX: u32> PartialSchema for BoundedU32<MIN, MAX> {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::Integer)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int32)))
+            .minimum(Some(MIN))
+            .maximum(Some(MAX))
+            .into()
+    }
 }
 
 /// The schema of `perPage`: a whole number from 1 to [`MAX_PER_PAGE`].
@@ -93,8 +162,8 @@ parameter!(LinkedContainerId: Path "containerId", String, True, "The identifier 
 parameter!(PublishedContainerId: Path "containerId", String, True, "The identifier of the board or the wiki. A diary, a journal, a course or a trip is 404, as an identifier of nothing is.");
 parameter!(SiteSlug: Path "slug", String, True, "The address of the site (`/s/{slug}`), as `setPublicSiteSettings` keeps it.");
 parameter!(SitePageId: Path "pageId", String, True, "The identifier of a page of the site's wiki, or of a card of the site's board.");
-parameter!(SiteSearchText: Query "q", String, False, "The words to find, at most 200 characters; the first 8 are looked for. Without one nothing is found.");
-parameter!(SiteSearchLimit: Query "limit", i64, False, "How many hits to answer with at most, from 1 to 30; 20 if left out.");
+parameter!(SiteSearchText: Query "q", BoundedStr<0, SITE_SEARCH_MAX_CHARS>, False, "The words to find, at most 200 characters; the first 8 are looked for. Without one nothing is found.");
+parameter!(SiteSearchLimit: Query "limit", BoundedI64<1, SITE_SEARCH_MAX_HITS>, False, "How many hits to answer with at most, from 1 to 30; 20 if left out.");
 parameter!(CopiedContainerId: Path "containerId", String, True, "The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is.");
 parameter!(OwnWorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace of the user's own space. 404 for any other workspace, which has no diaries, as for one the user of the session is no member of.");
 parameter!(DiaryId: Path "diaryId", String, True, "The identifier of the diary: a board of the `kind` `diary`. A board of another kind is 404, as an identifier of nothing is.");
@@ -208,8 +277,8 @@ parameter!(Compact: Query "compact", bool, False, "`true` gives each card in sho
 parameter!(GraphKindsFilter: Query "kinds", String, False, "The kinds of node the graph shows, separated by commas: `board`, `card`, `wiki`, `page`, `course`, `unit`, `journal`, and `journal_entry`. Left out or empty, every kind. Any other word is refused (400).");
 parameter!(GraphCenter: Query "containerId", String, False, "Centers the graph on this board, wiki, journal or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike.");
 parameter!(GraphFocusId: Query "focusId", String, False, "Makes the graph local: this card, page, unit or journal entry, and what is one or two links away from it (`depth`), at most 120 nodes. 404 unless it is one on a board, wiki, course or journal of the workspace the user reads, of the kinds asked for: one in a diary, in the trash, of another workspace, one the user does not read and an identifier of nothing are answered alike. Not with `containerId` (400).");
-parameter!(GraphDepthParam: Query "depth", i64, False, "How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400).");
-parameter!(GraphLimit: Query "limit", i64, False, "The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400).");
+parameter!(GraphDepthParam: Query "depth", BoundedUsize<{ GraphDepth::One.hops() }, { GraphDepth::Two.hops() }>, False, "How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400).");
+parameter!(GraphLimit: Query "limit", BoundedUsize<1, GRAPH_MAX_LIMIT>, False, "The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400).");
 parameter!(ContainerKindFilter: Query "kind", String, False, "Only the containers of this kind: `board`, `wiki`, `course`, `trip`, `journal` or `diary` (a personal API token reaches no diary).");
 parameter!(ContainerVisibilityFilter: Query "visibility", String, False, "Only the containers of this visibility: `open` or `private`.");
 parameter!(ContainerText: Query "q", String, False, "Only the containers whose title holds this text, whatever the case of its letters.");
@@ -231,20 +300,20 @@ parameter!(OrgMemberSearchParam: Query "q", OrgMemberSearchTerm, False, "Case-in
 parameter!(PendingOrgDeletionLimit: Query "limit", u32, False, "Maximum pending organization deletions per page (1-200, default 50).");
 parameter!(PendingOrgDeletionCursorParam: Query "cursor", String, False, "Opaque keyset cursor from `nextCursor` of the previous page (ordered by `purgeDueAt` ascending, then `orgId`). Anything else is 400.");
 parameter!(SearchTerm: Query "q", String, False, "What to look for. Without it nothing is found.");
-parameter!(TitleTerm: Query "q", String, False, "The words to look for in titles, at most 200 characters. Without it, what was changed last is found.");
+parameter!(TitleTerm: Query "q", BoundedStr<0, MAX_TITLE_TERM_CHARS>, False, "The words to look for in titles, at most 200 characters. Without it, what was changed last is found.");
 parameter!(SearchField: Query "field", String, False, "What the term is matched against: `title` (also when left out), or `property_name`, for the boards whose own `properties` object has a member named exactly as the term. Anything else is 400.");
-parameter!(ContentText: Query "q", String, False, "The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found.");
+parameter!(ContentText: Query "q", BoundedStr<0, CONTENT_SEARCH_MAX_CHARS>, False, "The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found.");
 parameter!(ContentKind: Query "kind", String, False, "The kind of thing to find: `card`, `page`, `entry`, `journal_entry`, `unit` or `trip`. Left out, every kind. Anything else is 400.");
 parameter!(ContentScope: Query "scope", String, False, "Where to look: `all` (also when left out) for everything; `boards` for cards and `wikis` for pages, as `kind` `card` and `page` are; `papers` for the papers of the library the user reads (for a session of one who works in the workspace: for a guest or a personal API token, nothing); `files` for the cards, pages, entries, journal entries and units by the files they show alone. A `kind` the scope does not hold (`boards` and `page`, `papers` and any kind, `files` and `trip`) is 400, and so is anything else.");
 parameter!(JournalBeforeRecordedAt: Query "beforeRecordedAt", i64, False, "Exclusive keyset cursor timestamp (`nextBeforeRecordedAt` from the previous page). Must be provided together with `beforeId`.");
 parameter!(JournalBeforeId: Query "beforeId", String, False, "Exclusive keyset cursor entry identifier (`nextBeforeId` from the previous page). Must be provided together with `beforeRecordedAt`.");
-parameter!(JournalLimit: Query "limit", u32, False, "Maximum journal entries returned per page (1-100, default 50).");
+parameter!(JournalLimit: Query "limit", BoundedU32<1, JOURNAL_ENTRIES_MAX_LIMIT>, False, "Maximum journal entries returned per page (1-100, default 50).");
 parameter!(JournalFrom: Query "from", i64, False, "Optional inclusive lower bound on entry `recordedAt` (milliseconds since Unix epoch).");
 parameter!(JournalTo: Query "to", i64, False, "Optional inclusive upper bound on entry `recordedAt` (milliseconds since Unix epoch).");
-parameter!(JournalTag: Query "tag", String, False, "Optional normalized tag filter; only entries carrying this tag are returned.");
+parameter!(JournalTag: Query "tag", BoundedStr<0, JOURNAL_ENTRY_TAG_MAX_CHARS>, False, "Optional normalized tag filter; only entries carrying this tag are returned.");
 parameter!(DaysFrom: Query "from", String, True, "The first day to list, as `2026-11-01`. 400 for what is no day, and where it is left out.");
 parameter!(DaysTo: Query "to", String, True, "The last day to list, as `2026-11-30`, at most 365 days after the first. 400 for what is no day, and where it is left out.");
-parameter!(ContentLimit: Query "limit", i64, False, "How many hits to answer with at most, from 1 to 50; 20 if left out.");
+parameter!(ContentLimit: Query "limit", BoundedUsize<1, CONTENT_SEARCH_MAX_LIMIT>, False, "How many hits to answer with at most, from 1 to 50; 20 if left out.");
 parameter!(ReviewStatus: Query "status", String, False, "Filter course reviews by completion state: `pending`, `completed`, or `all` (also when left out). Anything else is 400.");
 parameter!(ReviewUnitId: Query "unitId", String, False, "Narrows the course review list to reviews for this unit.");
 parameter!(NoteKind: Query "kind", String, False, "Filter unit notes by category: `question`, `mistake`, or `review`. Left out, every category. Anything else is 400.");
@@ -270,9 +339,9 @@ parameter!(FsrsDeckContainerId: Query "deckContainerId", String, False, "Optiona
 parameter!(FsrsSourceKindParam: Query "sourceKind", String, False, "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, `paper`, or `reader`.");
 parameter!(FsrsSourceTargetId: Query "sourceTargetId", String, False, "Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`).");
 parameter!(FsrsTagFilter: Query "tag", String, False, "Optional exact tag filter for personal FSRS flashcards.");
-parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashcards returned (1-500, default 100).");
+parameter!(FsrsLimit: Query "limit", BoundedU32<1, FSRS_LIST_MAX_LIMIT>, False, "Maximum number of FSRS flashcards returned (1-500, default 100).");
 parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
-parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
+parameter!(SealsLimit: Query "limit", BoundedU32<1, SEAL_LIST_MAX>, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
 parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routine of the workspace.");
 parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
@@ -284,9 +353,9 @@ parameter!(GoalCheckinId: Path "checkinId", String, True, "The identifier of a c
 parameter!(GoalPeriod: Query "period", String, False, "Only the goals of this period label (`2026 Q4`).");
 parameter!(GoalStatusFilter: Query "status", GoalStatus, False, "Only the goals in this status.");
 parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` lists the archived goals too, after the others; `false` or omitted leaves them out.");
-parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
+parameter!(GoalSearch: Query "q", BoundedStr<0, GOAL_SEARCH_MAX_CHARS>, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
 parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
-parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");
+parameter!(GoalCheckinLimit: Query "limit", BoundedU32<1, CHECKIN_PAGE_MAX>, False, "The most check-ins of the page (1-50, default 20).");
 parameter!(DavNodeId: Path "nodeId", String, True, "The identifier of a soft-deleted WebDAV file or folder in Trash.");
 parameter!(TrashDavScope: Query "scope", String, False, "Optional WebDAV trash scope: `workspace` (default, workspace admins: the workspace's drive and the admin's own personal drive in this organization) or `personal` (caller's private personal WebDAV root in this organization).");
 parameter!(WaitlistEntryId: Path "waitlistEntryId", String, True, "The identifier of a signup waitlist entry.");
@@ -300,7 +369,7 @@ parameter!(CatalogYear: Query "year", String, False, "The year (`YYYY`) the entr
 parameter!(CatalogHasLocation: Query "hasLocation", bool, False, "`true` lists the entries on the map alone, `false` those off it.");
 parameter!(CatalogSearch: Query "q", String, False, "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).");
 parameter!(CatalogCursor: Query "cursor", String, False, "The `nextCursor` of the previous page.");
-parameter!(CatalogLimit: Query "limit", u32, False, "How many entries a page has at most (1-500, default 60).");
+parameter!(CatalogLimit: Query "limit", BoundedU32<1, CATALOG_MAX_ENTRY_PAGE>, False, "How many entries a page has at most (1-500, default 60).");
 parameter!(CatalogCoverVersion: Query "v", String, False, "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.");
 parameter!(LibraryIdParam: Query "libraryId", String, True, "Zotero library identifier (`users/<id>` or `groups/<id>`).");
 parameter!(OptionalLibraryIdParam: Query "libraryId", String, False, "Optional Zotero library identifier filter (`users/<id>` or `groups/<id>`).");
@@ -316,10 +385,10 @@ parameter!(ReaderHighlightId: Path "highlightId", String, True, "The identifier 
 parameter!(ReaderViewParam: Query "view", String, False, "Which items: `inbox` (not archived; also when left out), `starred`, `archive` or `all`. Anything else is 400.");
 parameter!(ReaderFeedFilter: Query "feedId", String, False, "Only the entries of this feed of the workspace.");
 parameter!(ReaderTagFilter: Query "tag", String, False, "Only the items with this tag.");
-parameter!(ReaderSearch: Query "q", String, False, "Only the items whose title, excerpt or text holds every word of this, in any letter case: at most 8 words and 200 characters.");
+parameter!(ReaderSearch: Query "q", BoundedStr<0, READER_SEARCH_MAX_CHARS>, False, "Only the items whose title, excerpt or text holds every word of this, in any letter case: at most 8 words and 200 characters.");
 parameter!(ReaderUnreadOnly: Query "unread", bool, False, "`true` lists only the items not read.");
 parameter!(ReaderCursor: Query "cursor", String, False, "`nextCursor` of the page before. Anything else is 400.");
-parameter!(ReaderLimit: Query "limit", u32, False, "The most items of the page, 1 to 100; 30 if left out.");
+parameter!(ReaderLimit: Query "limit", BoundedU32<1, READER_MAX_PAGE_ITEMS>, False, "The most items of the page, 1 to 100; 30 if left out.");
 parameter!(ReaderForce: Query "force", bool, False, "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).");
 parameter!(InlineCommentBlockId: Path "blockId", String, True, "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.");
 parameter!(InlineCommentThreadId: Path "threadId", String, True, "The identifier of an inline comment thread anchored to the block of the path.");
@@ -334,7 +403,7 @@ parameter!(ZoteroLibraryIdParam: Query "libraryId", String, False, "Zotero libra
 parameter!(LibraryScopeParam: Query "scope", String, False, "Visibility filter: `all` (default), `mine`, or `shared`.");
 parameter!(LibraryLimitParam: Query "limit", u32, False, "Maximum items or hits returned.");
 parameter!(LibraryOffsetParam: Query "offset", u32, False, "Zero-based pagination offset.");
-parameter!(LibraryQueryParam: Query "q", String, True, "Search query in Korean, English, or mixed scripts (1..=400 characters).");
+parameter!(LibraryQueryParam: Query "q", BoundedStr<1, PAPER_SEARCH_MAX_QUERY_CHARS>, True, "Search query in Korean, English, or mixed scripts (1..=400 characters).");
 parameter!(LibraryFromPage: Query "fromPage", u32, False, "Inclusive 1-based starting page number (default 1).");
 parameter!(LibraryToPage: Query "toPage", u32, False, "Inclusive 1-based ending page number (at most 10 pages per request).");
 parameter!(LibraryFormatParam: Query "format", String, False, "Bibliography format: `bibtex`, `ris`, `enw` or `endnote` (EndNote XML); auto-detected if omitted.");

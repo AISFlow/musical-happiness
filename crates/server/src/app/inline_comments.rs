@@ -19,7 +19,7 @@ use super::{App, Reached};
 use crate::auth::now_millis;
 use crate::collab::CommentAnchor;
 use crate::error::{AppError, OrMissing};
-use crate::permissions::ContainerPermission;
+use crate::permissions::{self, ContainerPermission, Grant};
 
 /// Block types that may carry inline text-range comment threads.
 const INLINE_COMMENT_BLOCKS: [BlockType; 3] = [BlockType::Page, BlockType::Card, BlockType::Unit];
@@ -53,13 +53,18 @@ impl App {
         block_id: &str,
         filter: InlineCommentStatusFilter,
     ) -> Result<Vec<InlineCommentThread>, AppError> {
-        let (_on, block) = self
+        let (on, block) = self
             .reach_inline_block(workspace_id, user_id, block_id, TO_VIEW)
             .await?;
-        Ok(self
+        let mut threads = self
             .store()
             .list_inline_comment_threads(workspace_id, &block.id, filter)
-            .await?)
+            .await?;
+        let grant = on.grant();
+        for thread in &mut threads {
+            stamp_thread(grant, user_id, thread);
+        }
+        Ok(threads)
     }
 
     /// Creates a new inline comment thread and its initial message on `block_id`.
@@ -78,7 +83,7 @@ impl App {
         block_id: &str,
         decode: impl FnOnce() -> Result<NewInlineCommentThread, AppError>,
     ) -> Result<InlineCommentThread, AppError> {
-        let (_on, block) = self
+        let (on, block) = self
             .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let checked = decode()?.check_request()?;
@@ -94,6 +99,7 @@ impl App {
         if let Some(anchor) = &checked.anchor {
             thread.anchored = Some(self.anchor_thread(user_id, &thread, anchor).await);
         }
+        stamp_thread(on.grant(), user_id, &mut thread);
         self.announce_inline_threads(workspace_id, &block);
         Ok(thread)
     }
@@ -136,7 +142,7 @@ impl App {
         thread_id: &str,
         decode: impl FnOnce() -> Result<NewInlineCommentMessage, AppError>,
     ) -> Result<InlineCommentMessage, AppError> {
-        let (_on, block) = self
+        let (on, block) = self
             .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let checked = decode()?.check_request()?;
@@ -145,10 +151,11 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        let message = self
+        let mut message = self
             .store()
             .add_inline_comment_message(place, thread_id, user_id, &checked, now_millis())
             .await?;
+        stamp_message(on.grant(), user_id, &mut message);
         self.announce_inline_threads(workspace_id, &block);
         Ok(message)
     }
@@ -166,7 +173,7 @@ impl App {
         (block_id, thread_id, message_id): (&str, &str, &str),
         decode: impl FnOnce() -> Result<InlineCommentMessagePatch, AppError>,
     ) -> Result<InlineCommentMessage, AppError> {
-        let (_on, block) = self
+        let (on, block) = self
             .reach_inline_block(workspace_id, user_id, block_id, TO_COMMENT)
             .await?;
         let existing = self
@@ -174,7 +181,8 @@ impl App {
             .get_inline_comment_message(workspace_id, &block.id, thread_id, message_id)
             .await?
             .ok_or_else(|| AppError::not_found("inline comment message"))?;
-        if existing.author_id.as_deref() != Some(user_id) {
+        if !permissions::can_edit_inline_comment(on.grant(), user_id, existing.author_id.as_deref())
+        {
             return Err(AppError::forbidden(EDIT_OTHERS_DENIED));
         }
         let checked = decode()?.check_request()?;
@@ -183,7 +191,7 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        let message = self
+        let mut message = self
             .store()
             .patch_inline_comment_message(
                 place,
@@ -193,6 +201,7 @@ impl App {
                 now_millis(),
             )
             .await?;
+        stamp_message(on.grant(), user_id, &mut message);
         self.announce_inline_threads(workspace_id, &block);
         Ok(message)
     }
@@ -217,9 +226,11 @@ impl App {
             .get_inline_comment_message(workspace_id, &block.id, thread_id, message_id)
             .await?
             .ok_or_else(|| AppError::not_found("inline comment message"))?;
-        let is_author = existing.author_id.as_deref() == Some(user_id);
-        let is_admin = on.grant().allows(ContainerPermission::ManageOthersComments);
-        if !is_author && !is_admin {
+        if !permissions::can_delete_inline_comment(
+            on.grant(),
+            user_id,
+            existing.author_id.as_deref(),
+        ) {
             return Err(AppError::forbidden(DELETE_OTHERS_DENIED));
         }
         let place = InlineCommentPlace {
@@ -269,10 +280,11 @@ impl App {
             container_id: &block.container_id,
             block_id: &block.id,
         };
-        let thread = self
+        let mut thread = self
             .store()
             .set_inline_comment_thread_status(place, thread_id, status, user_id, now_millis())
             .await?;
+        stamp_thread(on.grant(), user_id, &mut thread);
         self.announce_inline_threads(workspace_id, &block);
         Ok(thread)
     }
@@ -310,5 +322,17 @@ impl App {
             return Err(AppError::not_found("block"));
         }
         Ok((on, block))
+    }
+}
+
+fn stamp_message(grant: Grant, user_id: &str, message: &mut InlineCommentMessage) {
+    let author = message.author_id.as_deref();
+    message.can_edit = permissions::can_edit_inline_comment(grant, user_id, author);
+    message.can_delete = permissions::can_delete_inline_comment(grant, user_id, author);
+}
+
+fn stamp_thread(grant: Grant, user_id: &str, thread: &mut InlineCommentThread) {
+    for message in &mut thread.messages {
+        stamp_message(grant, user_id, message);
     }
 }

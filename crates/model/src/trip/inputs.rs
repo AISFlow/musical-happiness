@@ -38,9 +38,11 @@ pub struct TripSettingsUpdate {
     /// Home settlement currency code (e.g. `"KRW"`). A change of it on a trip with a
     /// budget says `budgetHomeMinor` too, in the new currency or `null` (400 otherwise).
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 8, pattern = "^[A-Za-z]{1,8}$")]
     pub home_currency: Option<String>,
     /// Default spending currency code (e.g. `"USD"`).
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 8, pattern = "^[A-Za-z]{1,8}$")]
     pub default_trip_currency: Option<String>,
     /// Exchange rates to home currency major units (`{"USD": 1380.0}`).
     #[serde(default)]
@@ -52,7 +54,7 @@ pub struct TripSettingsUpdate {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::serde_util::nullable_patch"
     )]
-    #[schema(value_type = Option<i64>)]
+    #[schema(value_type = Option<i64>, minimum = 0, maximum = 1_000_000_000_000_000_i64)]
     pub budget_home_minor: Option<Option<i64>>,
     /// Whether external Google Maps API proxy calls are allowed for this trip.
     #[serde(default)]
@@ -159,15 +161,18 @@ impl TripSettingsUpdate {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewTripTraveler {
     /// Traveler display name.
+    #[schema(min_length = 1, max_length = 200)]
     pub name: String,
     /// Optional display order.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000, maximum = 1_000_000_000)]
     pub sort_order: i32,
     /// Optional linked fvoci user identifier.
     #[serde(default)]
     pub user_id: Option<String>,
     /// Optional role label.
     #[serde(default)]
+    #[schema(max_length = 120)]
     pub role: String,
     /// Optional inclusive start date (`YYYY-MM-DD`).
     #[serde(default)]
@@ -220,9 +225,11 @@ impl NewTripTraveler {
 pub struct TripTravelerPatch {
     /// Updated display name.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 200)]
     pub name: Option<String>,
     /// Updated sort order.
     #[serde(default)]
+    #[schema(minimum = -1_000_000_000, maximum = 1_000_000_000)]
     pub sort_order: Option<i32>,
     /// Updated linked user identifier (`Some(None)` clears).
     #[serde(
@@ -234,6 +241,7 @@ pub struct TripTravelerPatch {
     pub user_id: Option<Option<String>>,
     /// Updated role label.
     #[serde(default)]
+    #[schema(max_length = 120)]
     pub role: Option<String>,
     /// Updated first active date (`Some(None)` clears).
     #[serde(

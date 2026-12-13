@@ -413,18 +413,22 @@ fn container_member_json_members() {
         synthetic: true,
         inherited_role: Some(MinimumRole::Editor),
     };
-    // Direct role and inherited role remain distinguishable on the wire.
+    // Direct role, inherited role, and computed effectiveRole appear on the wire.
     assert_eq!(
         to_json(&member),
         json!({
             "containerId": "b",
             "userId": "u",
             "role": "viewer",
+            "effectiveRole": "editor",
             "synthetic": true,
             "inheritedRole": "editor",
         })
     );
     assert_eq!(member.effective_role(), ContainerRole::Editor);
+    let mut direct_admin = ContainerMember::new("b", "u", ContainerRole::Admin);
+    direct_admin.inherited_role = Some(MinimumRole::Viewer);
+    assert_eq!(to_json(&direct_admin)["effectiveRole"], json!("admin"));
 
     // Every closed-set role decodes and serializes identically, and invalid or missing
     // roles are refused.
@@ -722,7 +726,8 @@ fn config_error_and_request_json_members() {
             "maxImportBytes": 9, "searchEnabled": false, "trashRetentionDays": 0,
             "termsUrl": null, "privacyUrl": null, "termsVersion": "", "privacyVersion": "",
             "allowHwpViewer": false, "formBadgeUrl": "",
-            "mapBasePath": "", "mapBasemapAvailable": false, "signedUploads": false
+            "mapBasePath": "", "mapBasemapAvailable": false, "signedUploads": false,
+            "limits": to_json(&fvoci_model::ClientLimits::default()),
         })
     );
 

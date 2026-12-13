@@ -377,13 +377,22 @@ async fn the_cookie_is_renewed_when_the_use_of_the_session_is_recorded() {
 
     // Where the body is large enough for the session to be asked for before the route
     // is: the renewal still reaches the answer.
+    let board = th
+        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
     move_last_use_back(11).await;
     let large = browser
         .post(
-            &format!("{ROOT_WS}/boards"),
+            &format!("{ROOT_WS}/boards/{}/cards", board.id),
             &json!({
-                "workspaceId": ROOT_WORKSPACE_ID, "visibility": "private",
-                "description": "d".repeat(70 * 1024),
+                "title": "Large",
+                "body": {
+                    "type": "doc",
+                    "content": [{
+                        "type": "paragraph",
+                        "content": [{"type": "text", "text": "d".repeat(70 * 1024)}],
+                    }],
+                },
             }),
         )
         .await;

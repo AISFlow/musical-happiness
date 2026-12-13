@@ -14,9 +14,11 @@ use crate::refusal::{RefusalReason, Refusals};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRoutine {
     /// Its title (1–80 characters).
+    #[schema(min_length = 1, max_length = 80)]
     pub title: String,
     /// Its icon: an emoji or a short token (at most 16 characters).
     #[serde(default)]
+    #[schema(max_length = 16)]
     pub icon: String,
     /// Its color (default `green`).
     #[serde(default)]
@@ -25,13 +27,16 @@ pub struct CreateRoutine {
     pub kind: RoutineKind,
     /// The unit of a metric (at most 24 characters); a habit has none.
     #[serde(default)]
+    #[schema(max_length = 24)]
     pub unit: String,
     /// The value that makes a day of a metric done (greater than 0, at most 1,000,000;
     /// default 1). A habit's is 1.
     #[serde(default)]
+    #[schema(exclusive_minimum = 0.0, maximum = 1_000_000.0)]
     pub target_value: Option<f64>,
     /// On how many days of a week it is to be done (1–7, default 5).
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 7)]
     pub target_days_per_week: Option<u8>,
 }
 
@@ -60,21 +65,26 @@ pub struct NewRoutine {
 pub struct PatchRoutine {
     /// A new title.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 80)]
     pub title: Option<String>,
     /// A new icon.
     #[serde(default)]
+    #[schema(max_length = 16)]
     pub icon: Option<String>,
     /// A new color.
     #[serde(default)]
     pub color: Option<RoutineColor>,
     /// A new unit (a metric's alone).
     #[serde(default)]
+    #[schema(max_length = 24)]
     pub unit: Option<String>,
     /// A new target value (a metric's alone).
     #[serde(default)]
+    #[schema(exclusive_minimum = 0.0, maximum = 1_000_000.0)]
     pub target_value: Option<f64>,
     /// A new number of target days of a week.
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 7)]
     pub target_days_per_week: Option<u8>,
     /// A new place among the workspace's routines.
     #[serde(default)]
@@ -111,10 +121,12 @@ pub struct RoutineChange {
 pub struct PutRoutineLog {
     /// The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`
     /// takes the day away, its note with it.
+    #[schema(minimum = 0.0, maximum = 1_000_000.0)]
     pub value: f64,
     /// A note of the day (at most 280 characters). Omitted (or null), an existing note of
     /// that day is kept; empty string clears it.
     #[serde(default)]
+    #[schema(max_length = 280)]
     pub note: Option<String>,
 }
 

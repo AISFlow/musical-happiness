@@ -16,7 +16,7 @@ use std::fmt;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail};
-use fvoci_model::search::embedding::ModelName;
+use fvoci_model::search::embedding::{MAX_KEY_CHARS, ModelName};
 use serde::Deserialize;
 
 use super::outbound;
@@ -53,9 +53,6 @@ const QUERY_TIMEOUT: Duration = Duration::from_millis(1_000);
 
 /// How long the index lane may take to embed a batch of chunks.
 const INDEX_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// The most characters of a key: what a header carries.
-const MAX_KEY_CHARS: usize = 512;
 
 /// How searches are held, flattened into the configuration with no key of its own but
 /// those of the platform's embedding service.

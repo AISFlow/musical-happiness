@@ -74,9 +74,11 @@ pub struct PublicFormField {
 pub struct FormSubmission {
     /// The card's title; not blank.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 16_383)]
     pub title: String,
     /// A note, the card's body: plain text, each line a paragraph.
     #[serde(default)]
+    #[schema(max_length = 10_000)]
     pub note: String,
     /// The answers, by the `propertyId` of their field.
     #[serde(default)]

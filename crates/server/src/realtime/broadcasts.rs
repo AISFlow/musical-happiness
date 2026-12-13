@@ -38,7 +38,7 @@ impl Outgoing for SyncedBlockChangedMessage<'_> {
 use super::{
     Access, CategoryContainersReorderMessage, CategoryReorderMessage, Hub, ListenerId, Outgoing,
     Readers, RemoveMemberMessage, RemovedMemberRef, TripChangedMessage, UpdateCategoryMessage,
-    UpdateClientConfigMessage, UpdateContainerMessage, UpdateMemberMessage, UpdateUserMessage,
+    UpdateClientConfigMessage, UpdateContainerMessage, UpdateUserMessage,
 };
 use crate::app::Former;
 use crate::auth::now_millis;
@@ -209,28 +209,19 @@ impl Hub {
     }
 
     /// Tells the board's members in the workspace that a membership changed.
+    ///
+    /// Workspace guests never see team inheritance (`inheritedRole` / `synthetic`): when
+    /// `member` carries inherited or synthetic fields, guests receive the same redacted
+    /// shape that `getMembers` serves (`members_as_told`), preserving `effectiveRole`.
     pub async fn broadcast_member_change(
         &self,
         workspace_id: &str,
         container_id: &str,
         member: &ContainerMember,
     ) {
-        let message = UpdateMemberMessage {
-            kind: "containerMemberChanged",
-            workspace_id,
-            member,
-        };
         let recipients = self.workspace_listeners(workspace_id);
-        self.send(
-            &recipients,
-            &message,
-            Access::Members {
-                workspace: workspace_id,
-                readers: Readers::Now(container_id),
-                also: None,
-            },
-        )
-        .await;
+        self.send_member_change(&recipients, workspace_id, container_id, member)
+            .await;
     }
 
     /// Tells the board's members in the workspace, and the removed user, that a membership

@@ -9,9 +9,11 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { AUTOMATIONS } from '$lib/api/contract-bounds.ts';
 import {
   ACTION_TYPES,
   ACTIONS_MAX,
+  AUTOMATIONS_MAX,
   CONDITION_TYPES,
   CONDITIONS_MAX,
   DAYS_MAX,
@@ -72,22 +74,35 @@ describe('the builder of rules', () => {
     expect([...ACTION_TYPES].sort()).toEqual(tags('AutomationAction', 'type'));
   });
 
-  it('holds a rule to the server’s limits', () => {
+  it('holds a rule to the server’s limits via generated contract-bounds', () => {
+    expect(AUTOMATIONS_MAX).toBe(AUTOMATIONS.perBoard);
+    expect(NAME_MAX).toBe(AUTOMATIONS.nameMaxChars);
+    expect(CONDITIONS_MAX).toBe(AUTOMATIONS.conditionsMax);
+    expect(ACTIONS_MAX).toBe(AUTOMATIONS.actionsMax);
+    expect(TEXT_MAX).toBe(AUTOMATIONS.textMaxChars);
+    expect(DAYS_MAX).toBe(AUTOMATIONS.daysMax);
+    expect(NOTIFY_MAX).toBe(AUTOMATIONS.notifyMax);
+
     const settings = schema('AutomationSettings');
-    expect(member(settings, 'name').maxLength).toBe(NAME_MAX);
-    expect(member(settings, 'conditions').maxItems).toBe(CONDITIONS_MAX);
-    expect(member(settings, 'actions').maxItems).toBe(ACTIONS_MAX);
+    expect(member(settings, 'name').maxLength).toBe(AUTOMATIONS.nameMaxChars);
+    expect(member(settings, 'conditions').maxItems).toBe(AUTOMATIONS.conditionsMax);
+    expect(member(settings, 'actions').maxItems).toBe(AUTOMATIONS.actionsMax);
     expect(member(variant('AutomationAction', 'type', 'notifyUsers'), 'userIds').maxItems).toBe(
-      NOTIFY_MAX,
+      AUTOMATIONS.notifyMax,
     );
     const days = member(variant('AutomationValue', 'kind', 'today'), 'days');
-    expect([days.minimum, days.maximum]).toEqual([-DAYS_MAX, DAYS_MAX]);
+    expect([days.minimum, days.maximum]).toEqual([-AUTOMATIONS.daysMax, AUTOMATIONS.daysMax]);
     // Every text a rule holds: what a trigger waits for, a value compared or set, a comment.
     expect([
       member(variant('AutomationTrigger', 'type', 'propertyChanged'), 'to').maxLength,
       member(variant('AutomationCondition', 'type', 'propertyEquals'), 'value').maxLength,
       member(variant('AutomationValue', 'kind', 'text'), 'text').maxLength,
       member(variant('AutomationAction', 'type', 'addComment'), 'text').maxLength,
-    ]).toEqual([TEXT_MAX, TEXT_MAX, TEXT_MAX, TEXT_MAX]);
+    ]).toEqual([
+      AUTOMATIONS.textMaxChars,
+      AUTOMATIONS.textMaxChars,
+      AUTOMATIONS.textMaxChars,
+      AUTOMATIONS.textMaxChars,
+    ]);
   });
 });

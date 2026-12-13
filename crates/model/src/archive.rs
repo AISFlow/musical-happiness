@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Maximum number of archive entries accepted in one import bundle.
+pub const ARCHIVE_MAX_ENTRIES: u64 = 10_000;
+
 /// The content of `version.json`, the first entry of an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]

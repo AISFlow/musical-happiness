@@ -15,6 +15,7 @@
 //! in a plain `//` comment, which the contract leaves out.
 
 pub(crate) mod bodies;
+mod bounds;
 mod finish;
 pub(crate) mod params;
 mod schemas;
@@ -357,7 +358,7 @@ fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
         schemas.insert(name.to_owned(), schema);
     }
     schemas["Problem"]["x-problem-types"] = problem_types();
-
+    bounds::attach_bound_schemas(schemas)?;
     let listed: BTreeSet<&str> = listed_schemas().map(|(name, _)| *name).collect();
     if let Some(unlisted) = schemas.keys().find(|name| !listed.contains(name.as_str())) {
         return Err(ContractError(format!(
@@ -537,28 +538,26 @@ fn require_members(name: &str, schema: &mut Value, members: Members) -> Result<(
         .get("properties")
         .and_then(Value::as_object)
         .map_or_default(|properties| properties.keys().cloned().collect());
-    let unknown = |listed: &[&str]| {
-        listed
-            .iter()
-            .find(|member| !names.iter().any(|name| name == *member))
-            .map(|member| ContractError(format!("the schema {name} has no member {member}")))
+    let check_known = |listed: &[&str]| {
+        let missing = listed.iter().find(|m| !names.iter().any(|n| n == *m));
+        missing.map_or(Ok(()), |m| {
+            Err(ContractError(format!(
+                "the schema {name} has no member {m}"
+            )))
+        })
     };
     let required: Vec<String> = match members {
         Members::AsWritten => return Ok(()),
         Members::All => names,
         Members::AllBut(optional) => {
-            if let Some(error) = unknown(optional) {
-                return Err(error);
-            }
+            check_known(optional)?;
             names
                 .into_iter()
                 .filter(|name| !optional.contains(&name.as_str()))
                 .collect()
         }
         Members::Only(required) => {
-            if let Some(error) = unknown(required) {
-                return Err(error);
-            }
+            check_known(required)?;
             required.iter().map(|&member| member.to_owned()).collect()
         }
     };

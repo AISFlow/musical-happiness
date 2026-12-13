@@ -129,13 +129,16 @@ pub struct OrgEmbeddingsChange {
     pub provider: Provider,
     /// The provider's model; left out or empty for its default.
     #[serde(default)]
+    #[schema(max_length = 128)]
     pub model: Option<String>,
     /// An HTTPS endpoint of the organization's own, for `custom` alone.
     #[serde(default)]
+    #[schema(max_length = 512)]
     pub endpoint: Option<String>,
     /// A key of the organization's own to store, sealed; left out, the stored key
     /// stays, for the same provider and endpoint.
     #[serde(default)]
+    #[schema(max_length = 512)]
     pub api_key: Option<String>,
     /// Whether to remove the stored key.
     #[serde(default)]

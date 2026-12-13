@@ -69,8 +69,10 @@ pub(crate) struct NewJournal {
     /// Minimum role granted to workspace members who join; defaults to `editor`.
     minimum_role: MinimumRole,
     /// Journal title.
+    #[schema(max_length = 255)]
     title: String,
     /// Optional journal description.
+    #[schema(max_length = 2000)]
     description: String,
     /// Optional emoji icon.
     icon: String,

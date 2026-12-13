@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Container, ContainerVisibility, MinimumRole};
+use super::{
+    CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS, Container, ContainerError,
+    ContainerVisibility, MinimumRole,
+};
 use crate::JsonMap;
 use crate::board_ops::DoneWhen;
-use crate::card_property::{
-    CardPropertyDefinition, CardPropertyError, PropertyType, validate_card_property_shapes,
-};
+use crate::card_property::{CardPropertyDefinition, PropertyType, validate_card_property_shapes};
 use crate::formula::rename_references;
 
 /// A partial update of a `Container`. Absent members leave the board unchanged.
@@ -25,9 +26,11 @@ pub struct ContainerPatch {
     pub minimum_role: Option<MinimumRole>,
     /// The new title.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 255)]
     pub title: Option<String>,
     /// The new description.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 2000)]
     pub description: Option<String>,
     /// The new icon.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,7 +69,7 @@ pub struct ContainerPatch {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::serde_util::nullable_patch"
     )]
-    #[schema(value_type = Option<String>)]
+    #[schema(value_type = Option<String>, max_length = 8)]
     pub card_id_prefix: Option<Option<String>>,
     /// Optional display names for newly created reciprocal two-way relation properties on
     /// target boards, keyed by the source property `id`.
@@ -75,16 +78,35 @@ pub struct ContainerPatch {
 }
 
 impl ContainerPatch {
-    /// Checks the card property definitions the patch sets, each on its own. Applying
-    /// the patch would drop a definition without an `id` silently; a client that sends
-    /// one is told. What their formulas and rollups read is checked of the board the
-    /// patch makes, when it is stored.
+    /// Checks the patch's title/description bounds and card property definitions, each on
+    /// its own. Applying the patch would drop a definition without an `id` silently; a
+    /// client that sends one is told. What their formulas and rollups read is checked of
+    /// the board the patch makes, when it is stored.
     ///
     /// # Errors
     ///
-    /// Returns the error of [`validate_card_property_shapes`].
-    pub fn validate(&self) -> Result<(), CardPropertyError> {
-        validate_card_property_shapes(&self.updated_card_properties)
+    /// Returns [`ContainerError::TooLong`] if `title` or `description` exceeds its character
+    /// limit, or [`ContainerError::InvalidCardProperty`] for the error of
+    /// [`validate_card_property_shapes`].
+    pub fn validate(&self) -> Result<(), ContainerError> {
+        if let Some(title) = &self.title
+            && title.chars().count() > CONTAINER_TITLE_MAX_CHARS
+        {
+            return Err(ContainerError::TooLong {
+                member: "title",
+                limit: CONTAINER_TITLE_MAX_CHARS,
+            });
+        }
+        if let Some(description) = &self.description
+            && description.chars().count() > CONTAINER_DESCRIPTION_MAX_CHARS
+        {
+            return Err(ContainerError::TooLong {
+                member: "description",
+                limit: CONTAINER_DESCRIPTION_MAX_CHARS,
+            });
+        }
+        validate_card_property_shapes(&self.updated_card_properties)?;
+        Ok(())
     }
 
     /// Applies the patch to `container`.

@@ -4,11 +4,15 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    JOURNAL_RECORDED_AT_FIELD, JOURNAL_TAGS_FIELD, check_tags, check_title, is_valid_recorded_at,
+    JOURNAL_ENTRY_TAG_MAX_CHARS, JOURNAL_RECORDED_AT_FIELD, JOURNAL_TAGS_FIELD, check_tags,
+    check_title, is_valid_recorded_at,
 };
 use crate::body::{Body, BodyChange};
 use crate::refusal::{RefusalReason, Refusals};
+use crate::serde_util::BoundedString;
 use crate::{BlockPatch, JsonMap};
+
+type JournalTagSchema = BoundedString<JOURNAL_ENTRY_TAG_MAX_CHARS>;
 
 const RECORDED_AT_INVALID: &str =
     "recordedAt must be a valid timestamp between years 0001 and 9999";
@@ -20,10 +24,12 @@ const BODY_AND_APPEND: &str = "`body` and `appendBody` cannot be sent in the sam
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewJournalEntry {
     /// Editable entry title (at most 300 characters; optional).
+    #[schema(max_length = 300)]
     pub title: String,
     /// Chronological timestamp in milliseconds since the Unix epoch; defaults to now.
     pub recorded_at: Option<i64>,
     /// Optional tags (at most 10 unique normalized tags, each up to 40 characters).
+    #[schema(value_type = Vec<JournalTagSchema>, max_items = 10, inline)]
     pub tags: Vec<String>,
     /// Optional initial rich-text body document.
     pub body: Option<Body>,
@@ -90,10 +96,12 @@ impl ValidatedNewJournalEntry {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct JournalEntryPatch {
     /// New title (at most 300 characters).
+    #[schema(max_length = 300)]
     pub title: Option<String>,
     /// New chronological timestamp (milliseconds since Unix epoch).
     pub recorded_at: Option<i64>,
     /// Replacement list of tags (empty list clears all tags).
+    #[schema(value_type = Option<Vec<JournalTagSchema>>, max_items = 10, inline)]
     pub tags: Option<Vec<String>>,
     /// New whole body (`null` clears it). Requires `readAt`; cannot combine with `appendBody`.
     #[schema(value_type = Option<Body>)]
