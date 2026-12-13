@@ -5337,7 +5337,8 @@ export interface paths {
          *     `previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more
          *     than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image
          *     or a file a body's Markdown names (`fvoci-file://`) is left out with a warning
-         *     (`bodyDropped`): an import brings no files.
+         *     (`bodyFilesDropped`): an import brings no files; a body whose Markdown cannot be read
+         *     is left out with `bodyDropped`.
          *
          *     It is an import as `importArchive` is: a user runs one import at a time, and the
          *     server as many as its setting `max_concurrent_imports` (2 unless set). Over either it

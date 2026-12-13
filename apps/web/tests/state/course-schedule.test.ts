@@ -225,6 +225,25 @@ describe('in-memory course schedule contract & store integration', () => {
         .status,
     ).toBe(400);
 
+    // Out-of-range unit amounts return out_of_range on both create and patch.
+    for (const badAmount of [0, 100_001]) {
+      const createdErr = await rejection(
+        made.backend.course.createUnit(course.id, {
+          kind: 'unit',
+          title: 'Bad amount',
+          amount: badAmount,
+        }),
+      );
+      expect(createdErr.status).toBe(400);
+      expect(createdErr.errors).toEqual([{ pointer: '/amount', reason: 'out_of_range' }]);
+
+      const patchedErr = await rejection(
+        made.backend.course.patchUnit(course.id, u1.id, { amount: badAmount }),
+      );
+      expect(patchedErr.status).toBe(400);
+      expect(patchedErr.errors).toEqual([{ pointer: '/amount', reason: 'out_of_range' }]);
+    }
+
     // Save schedule with autoAssign starting in the past (Mon Nov 2 .. Wed Nov 4) -> u1 is overdue, u2 is today.
     const view = await made.backend.course.putSchedule(course.id, {
       startDate: '2026-11-02',

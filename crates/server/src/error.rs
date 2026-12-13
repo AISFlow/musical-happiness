@@ -455,14 +455,21 @@ impl AppError {
         self
     }
 
-    /// Says that what was refused at the JSON Pointer `from` is at `to` in the request:
-    /// for a request that names a member otherwise than what it changes does, as a
-    /// patch's `updatedProperties` are a board's `properties`.
+    /// Says that what was refused at the JSON Pointer `from` (or a member below it) is at
+    /// `to` in the request: for a request that names a member otherwise than what it
+    /// changes does, as a patch's `updatedProperties` are a board's `properties`.
     #[must_use]
     pub fn moved(mut self, from: &str, to: &str) -> Self {
         for refused in &mut self.refused {
-            if refused.place == Place::Body(from.to_owned()) {
-                refused.place = Place::Body(to.to_owned());
+            let Place::Body(pointer) = &mut refused.place else {
+                continue;
+            };
+            if pointer == from {
+                to.clone_into(pointer);
+            } else if let Some(rest) = pointer.strip_prefix(from)
+                && rest.starts_with('/')
+            {
+                *pointer = format!("{to}{rest}");
             }
         }
         self
@@ -666,10 +673,7 @@ impl From<StoreError> for AppError {
             // What a client sent and the store refused.
             StoreError::DuplicateReorderId(_)
             | StoreError::InvalidBlock {
-                source:
-                    BlockError::TitleSizeLimitExceeded
-                    | BlockError::FieldsSizeLimitExceeded
-                    | BlockError::InvalidCardProperties(_),
+                source: BlockError::TitleSizeLimitExceeded | BlockError::FieldsSizeLimitExceeded,
                 ..
             }
             | StoreError::InvalidContainersAndBlocks(_)

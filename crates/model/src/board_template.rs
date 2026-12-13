@@ -261,7 +261,9 @@ pub fn check_template_properties_against_board(
         match &error {
             crate::CardPropertyError::NotADateValue { id }
             | crate::CardPropertyError::DateValueOfOtherProperty { id }
-            | crate::CardPropertyError::RelationValueOfOtherProperty { id } => {
+            | crate::CardPropertyError::RelationValueOfOtherProperty { id }
+            | crate::CardPropertyError::ComputedValue { id }
+            | crate::CardPropertyError::InvalidTypedValue { id, .. } => {
                 refused.refuse_within("defaultProperties", id, RefusalReason::Invalid, detail);
             }
             _ => refused.refuse("defaultProperties", RefusalReason::Invalid, detail),

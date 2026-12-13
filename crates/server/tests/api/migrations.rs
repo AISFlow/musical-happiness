@@ -955,7 +955,7 @@ async fn spreadsheet_migration_warnings_carry_structured_spreadsheet_warning() {
     let long_title = "t".repeat(fvoci_model::BLOCK_TITLE_MAX_CHARS + 5);
     let mut csv = String::from("Title,,Score\n");
     for row in 0..105 {
-        let _ = writeln!(csv, "{long_title},note {row},{row}");
+        writeln!(csv, "{long_title},note {row},{row}").expect("writing CSV to String cannot fail");
     }
     let upload = upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "warn.csv", csv.as_bytes()).await;
     let inspected = inspect_upload(&ts.client, &upload).await;

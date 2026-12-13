@@ -364,14 +364,14 @@ pub enum CardPropertyError {
         limit: usize,
     },
     /// A card is given a value of a property the server computes.
-    #[error("card property {id:?} is computed by the server: its value is not written")]
+    #[error("a computed card property is written by the server")]
     ComputedValue {
         /// The identifier of the property.
         id: String,
     },
     /// The value of a typed property (`number`, `email`, `url`, `checkbox`, `select`,
     /// `multiSelect`, `person`, `multiPerson`) does not match that property's rules.
-    #[error("the value of card property {id:?} must be {expected}")]
+    #[error("a card property value must be {expected}")]
     InvalidTypedValue {
         /// The identifier of the property.
         id: String,

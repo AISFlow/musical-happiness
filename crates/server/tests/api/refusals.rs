@@ -500,3 +500,84 @@ async fn a_course_schedule_sends_typed_reason_codes_without_entry_prose() {
     );
     th.teardown().await;
 }
+
+/// Card template default property mismatches (`InvalidTypedValue`, `ComputedValue`) land
+/// on `/defaultProperties/<id>`, and relation links with unknown fields do not echo the
+/// submitted field key in prose.
+#[tokio::test]
+async fn card_template_and_relation_link_refusals_use_pointers_without_echoing_keys() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let made = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "open",
+                "title": "Templates",
+                "cardProperties": [
+                    {"id": "score", "name": "Score", "type": "number"},
+                    {"id": "calc", "name": "Calc", "type": "formula", "formula": "1 + 1"},
+                    {"id": "rel", "name": "Rel", "type": "relation"}
+                ]
+            }),
+        )
+        .await;
+    made.check_created();
+    let board_id = made.value()["id"].as_str().expect("board id").to_owned();
+    let templates_url = format!("{TEST_WS}/boards/{board_id}/card-templates");
+
+    for (prop_id, prop_val) in [("score", json!("not-a-number")), ("calc", json!("2"))] {
+        let response = th
+            .client
+            .post(
+                &templates_url,
+                &json!({
+                    "name": "Daily",
+                    "defaultProperties": { prop_id: prop_val }
+                }),
+            )
+            .await;
+        response.check_bad_request();
+        assert_eq!(
+            response.value()["errors"],
+            json!([{"pointer": format!("/defaultProperties/{prop_id}"), "reason": "invalid"}]),
+            "{prop_id}: {}",
+            response.value()
+        );
+        assert!(
+            !response.value()["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(prop_id),
+            "template property ID must not be echoed into detail: {}",
+            response.value()
+        );
+    }
+
+    let secret_field = "clientUnknownRelationKey";
+    let bad_rel = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Linked",
+                "properties": {"rel": [{"card": "c1", secret_field: 1}]}
+            }),
+        )
+        .await;
+    bad_rel.check_bad_request();
+    assert_eq!(
+        bad_rel.value()["errors"],
+        json!([{"pointer": "/properties/rel", "reason": "invalid"}])
+    );
+    assert!(
+        !bad_rel.value()["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(secret_field),
+        "unknown relation link field must not be echoed into detail: {}",
+        bad_rel.value()
+    );
+    th.teardown().await;
+}
