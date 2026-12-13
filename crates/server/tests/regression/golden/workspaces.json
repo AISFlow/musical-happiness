@@ -147,6 +147,12 @@
     "content_type": "application/problem+json",
     "body": {
       "detail": "User IDs are empty",
+      "errors": [
+        {
+          "pointer": "",
+          "reason": "invalid"
+        }
+      ],
       "instance": "urn:uuid:<request-id>",
       "requestId": "<request-id>",
       "status": 400,
