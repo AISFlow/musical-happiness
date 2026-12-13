@@ -472,10 +472,9 @@ impl Store {
                          WHERE tw.token_id = api_tokens.id)",
                     );
                 scope.execute(sql).await?;
-                let mut entry =
-                    AuditEntry::new("", actor_id, AuditAction::ApiTokenRevoked, &org_id);
-                entry.subject_id = owner;
-                entry.detail = prefix;
+                let entry = AuditEntry::new("", actor_id, AuditAction::ApiTokenRevoked, &org_id)
+                    .with_subject(&owner)
+                    .with_token_prefix(&prefix);
                 audit::record_entry_in(scope, &org_id, &entry).await?;
                 Ok(true)
             })

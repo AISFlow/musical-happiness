@@ -85,7 +85,7 @@ async fn records(store: &Store) -> Vec<(AuditAction, AuditRecordActor, String)> 
             (
                 record.action,
                 record.actor,
-                record.detail.unwrap_or_default(),
+                record.issuer.unwrap_or_default(),
             )
         })
         .collect()

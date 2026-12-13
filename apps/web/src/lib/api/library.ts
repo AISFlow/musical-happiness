@@ -15,12 +15,15 @@ import type {
   ImportBibliographyResponse,
   IngestIdentifierRequest,
   IngestIdentifierResponse,
+  LibraryAnnotation,
+  LibraryAnnotationsPage,
   LibraryApi,
   LibraryAuthor,
   LibraryExportQuery,
   LibraryItemDetailView,
   LibraryItemListResponse,
   LibraryItemView,
+  ListLibraryAnnotationsQuery,
   ListLibraryItemsQuery,
   PaperBacklinksResponse,
   PaperBacklinkView,
@@ -66,6 +69,8 @@ export type LibraryTypesAgree = All<
     Same<CitekeyResolution, Schemas['CitekeyResolution']>,
     Same<CitekeyResolutionResponse, Schemas['CitekeyResolutionResponse']>,
     Same<SimilarPapers, Schemas['SimilarPapers']>,
+    Same<LibraryAnnotation, Schemas['LibraryAnnotation']>,
+    Same<LibraryAnnotationsPage, Schemas['LibraryAnnotationsPage']>,
   ]
 >;
 
@@ -270,6 +275,66 @@ export class ServerLibrary implements LibraryApi {
       '/cards/{cardId}/citations/{citationId}',
       { workspaceId, cardId, citationId },
       { method: 'DELETE' },
+    );
+  }
+
+  listBlockCitations(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    signal?: AbortSignal,
+  ): Promise<PaperCitationView[]> {
+    return this.#ask<Schemas['PaperCitationView'][]>(
+      '/containers/{containerId}/blocks/{blockId}/citations',
+      { workspaceId, containerId, blockId },
+      signal ? { signal } : {},
+    );
+  }
+
+  createBlockCitation(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    request: CreateCitationRequest,
+  ): Promise<PaperCitationView> {
+    const json: Schemas['CreateCitationRequest'] = request;
+    return this.#ask<Schemas['PaperCitationView']>(
+      '/containers/{containerId}/blocks/{blockId}/citations',
+      { workspaceId, containerId, blockId },
+      { method: 'POST', json },
+    );
+  }
+
+  async deleteBlockCitation(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    citationId: string,
+  ): Promise<void> {
+    await this.#ask(
+      '/containers/{containerId}/blocks/{blockId}/citations/{citationId}',
+      { workspaceId, containerId, blockId, citationId },
+      { method: 'DELETE' },
+    );
+  }
+
+  listAnnotations(
+    workspaceId: string,
+    query: ListLibraryAnnotationsQuery = {},
+    signal?: AbortSignal,
+  ): Promise<LibraryAnnotationsPage> {
+    return this.#ask<Schemas['LibraryAnnotationsPage']>(
+      '/library/annotations',
+      { workspaceId },
+      {
+        query: {
+          libraryId: query.libraryId,
+          itemKey: query.itemKey,
+          limit: query.limit,
+          after: query.after,
+        },
+        ...(signal ? { signal } : {}),
+      },
     );
   }
 

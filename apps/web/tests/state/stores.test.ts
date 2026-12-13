@@ -45,7 +45,6 @@ describe('the workspace', () => {
       userId: 'u',
       workspaceId: 't',
       type: system ? ('system' as const) : ('custom' as const),
-      collapsed: false,
       sortOrder,
       containerIds: boardIds,
       hiddenContainerIds: [],

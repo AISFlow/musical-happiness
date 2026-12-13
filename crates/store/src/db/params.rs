@@ -33,6 +33,8 @@ pub(crate) enum Param {
     OptBool(Option<bool>),
     /// Text that may be `NULL`.
     OptText(Option<String>),
+    /// A `text[]` array that may be `NULL`.
+    OptTexts(Option<Vec<String>>),
     /// Bytes, bound to a `bytea` column.
     Bytes(Vec<u8>),
     /// A UTC calendar day bound to a PostgreSQL `date` column.

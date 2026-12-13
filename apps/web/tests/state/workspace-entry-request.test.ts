@@ -64,7 +64,6 @@ const ENTRY = {
       userId: 'u1',
       workspaceId: 'w2',
       type: 'system',
-      collapsed: false,
       sortOrder: 0,
       createdAt: 1,
       updatedAt: 1,

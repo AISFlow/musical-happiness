@@ -16,6 +16,7 @@ import {
 
 import { sharedOrgsOf } from './privacy.ts';
 import { copy } from './shapes.ts';
+import { MEMORY_SHARED_ORG_ID } from './spaces.ts';
 import type { World } from './world.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -362,4 +363,112 @@ export function deleteMemoryFeedback(world: World, feedbackId: string): boolean 
   if (idx < 0) return false;
   world.feedbackSubmissions.splice(idx, 1);
   return true;
+}
+
+/** Permanently purges a pending-deletion organization and records destruction and audit rows. */
+export async function purgeMemoryOrganization(
+  world: World,
+  actorUserId: string,
+  orgId: string,
+  reason: string,
+): Promise<void> {
+  const trimmed = orgId.trim();
+  if (!world.pendingOrgDeletions.has(trimmed)) {
+    throw new BackendError(404, { detail: 'no such organization waiting to be deleted' });
+  }
+  world.pendingOrgDeletions.delete(trimmed);
+  world.purgedOrgIds.add(trimmed);
+  world.orgSsoRequired.delete(trimmed);
+  world.secretAccountingOrgs.delete(trimmed);
+  for (const [uid, list] of world.organizations) {
+    world.organizations.set(
+      uid,
+      list.filter((org) => org.id !== trimmed),
+    );
+  }
+  const sharedOrgId = world.workspace.orgId ?? MEMORY_SHARED_ORG_ID;
+  if (world.workspace.id !== '' && sharedOrgId === trimmed) {
+    const purgedWorkspaceId = world.workspace.id;
+    world.workspaceMembers.clear();
+    world.workspaceGuests.clear();
+    for (const [cid, container] of [...world.containers.entries()]) {
+      if (container.workspaceId !== purgedWorkspaceId) continue;
+      world.containers.delete(cid);
+      world.members.delete(cid);
+      world.publicLinks.delete(cid);
+      world.publicSites.delete(cid);
+      for (const [bid, block] of [...world.blocks.entries()]) {
+        if (block.containerId === cid) world.blocks.delete(bid);
+      }
+      for (const [fid, file] of [...world.files.entries()]) {
+        if (file.containerId === cid) world.files.delete(fid);
+      }
+    }
+    for (const [uid, categories] of world.categories) {
+      world.categories.set(
+        uid,
+        categories.filter((category) => category.workspaceId !== purgedWorkspaceId),
+      );
+    }
+  }
+  const subjectRef = await digestRef(`org:${trimmed}`);
+  world.privacyDestructionLog.push({
+    id: world.newId(),
+    subjectRef,
+    kind: 'org_purged_operator',
+    actorChannel: 'web_admin',
+    actorUserId,
+    reason,
+    destroyedItems: { organization: 1 },
+    createdAt: world.now(),
+  });
+  recordMemoryAudit(world, actorUserId, 'org_purged', reason, {
+    targetOrgId: trimmed,
+    detail: { subjectRef },
+  });
+}
+
+/** Grants or revokes instance admin on `targetUserId`, enforcing the `last_admin` invariant. */
+export function setMemoryUserAdmin(
+  world: World,
+  actorUserId: string,
+  targetUserId: string,
+  isAdmin: boolean,
+): User {
+  const actor = world.users.get(actorUserId);
+  if (!actor || isGone(actor)) throw new BackendError(401, { detail: 'no session' });
+  if (actor.isAdmin !== true) {
+    throw new BackendError(403, {
+      reason: 'admin_required',
+      detail: 'only an administrator of the instance may do this',
+    });
+  }
+  const target = world.users.get(targetUserId);
+  if (!target || isGone(target)) throw new BackendError(404, { detail: 'no such user' });
+  const otherAdmins = [...world.users.values()].filter(
+    (u) =>
+      u.id !== targetUserId &&
+      !isGone(u) &&
+      u.deletedAt === undefined &&
+      u.processingSuspendedAt === undefined &&
+      u.isAdmin === true,
+  ).length;
+  if (!isAdmin && target.isAdmin === true && otherAdmins === 0) {
+    throw new BackendError(409, {
+      reason: 'last_admin',
+      detail: 'the instance must keep an administrator',
+    });
+  }
+  target.isAdmin = isAdmin;
+  world.adminPrivilegeLog.push({
+    id: world.newId(),
+    actorUserId,
+    actorChannel: 'web_admin',
+    targetUserId,
+    granted: isAdmin,
+    reason: 'instance admin role updated',
+    clientIp: '127.0.0.1',
+    createdAt: world.now(),
+  });
+  return copy(target);
 }

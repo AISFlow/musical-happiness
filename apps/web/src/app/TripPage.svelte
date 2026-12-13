@@ -7,6 +7,7 @@
   Fetched as its own chunk the first time a trip is opened.
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import LinkIcon from '@lucide/svelte/icons/link';
   import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
@@ -65,6 +66,7 @@
       });
     });
     return () => {
+      if (noteEditor?.noteId === note.noteId) noteEditor = undefined;
       trip.listenNotes(undefined);
       note.close();
     };
@@ -114,6 +116,17 @@
   let importNote = $state.raw<TripImportNote | undefined>(
     untrack(() => (tripId ? takeImportNote(tripId) : undefined)),
   );
+
+  let noteEditor: { noteId: string; editor: TiptapEditor } | undefined;
+  const currentNoteEditor = () => noteEditor;
+
+  async function insertPlace(targetNoteId: string, markdown: string): Promise<boolean> {
+    const held = currentNoteEditor();
+    if (held?.noteId !== targetNoteId || held.editor.isDestroyed) return false;
+    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
+    if (currentNoteEditor()?.editor !== held.editor) return false;
+    return appendMarkdown(held.editor, markdown);
+  }
 
   function replace(file: File): void {
     const current = store;
@@ -200,9 +213,21 @@
     {basemap}
     notice={importNote ? imported : undefined}
     onReplace={store.canEdit ? replace : undefined}
+    onInsertPlace={store.canEdit && noteId
+      ? (markdown: string) => insertPlace(noteId, markdown)
+      : undefined}
   >
     {#snippet noteBody()}
-      {#if opened}<TripNoteBody note={opened} trip={store} />{/if}
+      {#if opened}
+        <TripNoteBody
+          note={opened}
+          trip={store}
+          onEditor={(editorNoteId: string, editor: TiptapEditor | undefined) => {
+            if (editor) noteEditor = { noteId: editorNoteId, editor };
+            else if (noteEditor?.noteId === editorNoteId) noteEditor = undefined;
+          }}
+        />
+      {/if}
     {/snippet}
     {#snippet tools()}
       {#if store.canShare}

@@ -1250,17 +1250,17 @@
             "$ref": "#/components/schemas/AuditRecordActor",
             "description": "Who did it."
           },
+          "changes": {
+            "description": "Settings changed by `org_ai_updated`, `org_embeddings_updated`, or\n`org_geo_updated`, in fixed order; empty for other actions. Never carries a key.",
+            "items": {
+              "$ref": "#/components/schemas/AuditSettingChange"
+            },
+            "type": "array"
+          },
           "createdAt": {
             "description": "When, in milliseconds since the epoch.",
             "format": "int64",
             "type": "integer"
-          },
-          "detail": {
-            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,\n`model`, `key_set`, `key_cleared`, by commas, never a key) or of\n`org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,\n`key_set`, `key_cleared`); `null` for the others.",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "id": {
             "description": "The record's identifier.",
@@ -1268,6 +1268,13 @@
           },
           "identity": {
             "description": "Who the identity a record of `oidc_identity_bound` or\n`oidc_identity_carried_over` tied is: the email address its provider gave, or\nits subject where it gave none, as it was then. `null` for the others, and in\nthe records of a workspace: the organization's are read by its administrators\nalone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issuer": {
+            "description": "The OIDC issuer named by `oidc_former_provider_*` or `oidc_identity_*`;\n`null` for other actions.",
             "type": [
               "string",
               "null"
@@ -1294,18 +1301,27 @@
               "string",
               "null"
             ]
+          },
+          "tokenPrefix": {
+            "description": "The leading characters identifying the token revoked by `api_token_revoked`;\n`null` for other actions.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "action",
           "actor",
+          "changes",
           "createdAt",
-          "detail",
           "id",
           "identity",
+          "issuer",
           "subject",
           "targetId",
-          "targetName"
+          "targetName",
+          "tokenPrefix"
         ],
         "type": "object"
       },
@@ -1366,6 +1382,22 @@
             "type": "object"
           }
         ]
+      },
+      "AuditSettingChange": {
+        "description": "Which setting changed in an `org_ai_updated`, `org_embeddings_updated`, or\n`org_geo_updated` audit record. Never carries a key or secret value.",
+        "enum": [
+          "enabled",
+          "provider",
+          "base_url",
+          "opencode_plan",
+          "model",
+          "endpoint",
+          "private_only",
+          "key_set",
+          "key_cleared",
+          "deleted"
+        ],
+        "type": "string"
       },
       "Automation": {
         "allOf": [
@@ -4984,10 +5016,6 @@
       "Category": {
         "description": "A sidebar category of one user in one workspace.",
         "properties": {
-          "collapsed": {
-            "description": "Whether the category is collapsed in the sidebar.",
-            "type": "boolean"
-          },
           "createdAt": {
             "description": "Creation time in milliseconds since the Unix epoch.",
             "format": "int64",
@@ -5030,7 +5058,6 @@
           }
         },
         "required": [
-          "collapsed",
           "createdAt",
           "id",
           "name",
@@ -5110,13 +5137,6 @@
         "additionalProperties": false,
         "description": "Partial update of a sidebar category (`PATCH /w/{ws}/categories/{categoryId}`).",
         "properties": {
-          "collapsed": {
-            "description": "Optional collapsed state in the sidebar.",
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "name": {
             "description": "Optional new display name (non-blank).",
             "type": [
@@ -14566,10 +14586,6 @@
       "NewCategory": {
         "description": "A sidebar category to make.",
         "properties": {
-          "collapsed": {
-            "description": "Whether the category is collapsed in the sidebar.",
-            "type": "boolean"
-          },
           "name": {
             "description": "The display name; not blank.",
             "type": "string"
@@ -20354,8 +20370,7 @@
           "housekeeping",
           "web_admin",
           "unix_socket",
-          "self_service",
-          "org_admin"
+          "self_service"
         ],
         "type": "string"
       },
@@ -20415,7 +20430,6 @@
           "account_erased_grace",
           "account_erased_operator",
           "account_erased_self",
-          "organization_erased",
           "waitlist_erased",
           "expired_signup_purged",
           "org_purged_grace",
@@ -48582,7 +48596,7 @@
         ]
       },
       "patch": {
-        "description": "Updates the display `name` and/or `collapsed` state of one of the user's categories\nin a single transaction. System categories ignore name changes.",
+        "description": "Updates the display `name` of one of the user's categories in a single transaction.\nSystem categories ignore name changes.",
         "operationId": "patchCategory",
         "parameters": [
           {

@@ -65,6 +65,15 @@ export type BoardFormPatch = Partial<Omit<BoardFormSettings, 'randomAssignment'>
   randomAssignment?: RandomAssignment | null;
 };
 
+/** What a card was sent agreeing to through an intake form (`getCardFormConsent`). */
+export interface FormConsentRecord {
+  acceptedAt: number;
+  cardId: string;
+  consentDigest: string;
+  consentText: string;
+  formId?: string | null | undefined;
+}
+
 /** The forms of the boards the reader is an admin of. */
 export interface BoardForms {
   /** The forms of a board, the oldest first. */
@@ -81,6 +90,13 @@ export interface BoardForms {
   rotate(workspaceId: string, boardId: string, formId: string): Promise<BoardForm>;
   /** Deletes the form; the cards it took stay. */
   remove(workspaceId: string, boardId: string, formId: string): Promise<void>;
+  /** The consent record of a card submitted through an intake form (board admins only; 404 if none). */
+  consent?(
+    workspaceId: string,
+    boardId: string,
+    cardId: string,
+    signal?: AbortSignal,
+  ): Promise<FormConsentRecord>;
 }
 
 /** The forms' calls, which the server's backend fetches as their own chunk the first time. */

@@ -10,13 +10,7 @@ import {
   type LegalLinks,
   type LegalPolicy,
 } from '../logic/legal-links.ts';
-import type {
-  BlockPatch,
-  BoardView,
-  Container,
-  ContainerMember,
-  ContainerPatch,
-} from '../logic/wire.ts';
+import type { BlockPatch, BoardView, Container, ContainerPatch } from '../logic/wire.ts';
 import type {
   Account,
   AccountSettings,
@@ -46,7 +40,6 @@ import type {
   Comment,
   CommentVersion,
   ContainerPermissions,
-  ContainerRole,
   CopiedContainerOutput,
   CopyToWorkspaceInput,
   DownloadedFile,
@@ -55,8 +48,6 @@ import type {
   ImportUploadOptions,
   MapBasemapConfig,
   PersonalPrivacy,
-  PublicLink,
-  PublicLinkChange,
   UploadedFile,
   UploadOptions,
   User,
@@ -64,7 +55,6 @@ import type {
   WorkspaceToday,
 } from '../state/backend.ts';
 import { openRoomLater } from '../state/doc-opener.ts';
-import type { PublicSite } from '../state/public-site.ts';
 import { BlockTurns } from '../state/write.ts';
 
 import { KeptSnapshots, readBoardSnapshot } from './board-snapshot.ts';
@@ -236,33 +226,24 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   restoreContainer(id: string): Promise<Container> {
     return this.#containers.restoreContainer(id);
   }
-  members(id: string): Promise<ContainerMember[]> {
-    return this.#containers.members(id);
-  }
-  addMember(id: string, userId: string, role: ContainerRole): Promise<ContainerMember> {
-    return this.#containers.addMember(id, userId, role);
-  }
-  setMemberRole(id: string, userId: string, role: ContainerRole): Promise<ContainerMember> {
-    return this.#containers.setMemberRole(id, userId, role);
-  }
-  removeMember(id: string, userId: string): Promise<void> {
-    return this.#containers.removeMember(id, userId);
-  }
-  publicLink(id: string): Promise<PublicLink> {
-    return this.#containers.publicLink(id);
-  }
-  setPublicLink(id: string, change: PublicLinkChange): Promise<PublicLink> {
-    return this.#containers.setPublicLink(id, change);
-  }
-  publicSite(id: string): Promise<PublicSite> {
-    return this.#containers.publicSite(id);
-  }
-  setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
-    return this.#containers.setPublicSite(id, site);
-  }
-  joinContainer(id: string): Promise<ContainerMember> {
-    return this.#containers.joinContainer(id);
-  }
+  // The members, the public link and the site of a board or wiki.
+  readonly members: Backend['members'] = (id) => this.#containers.members(id);
+  readonly addMember: Backend['addMember'] = (id, userId, role) =>
+    this.#containers.addMember(id, userId, role);
+  readonly setMemberRole: Backend['setMemberRole'] = (id, userId, role) =>
+    this.#containers.setMemberRole(id, userId, role);
+  readonly removeMember: Backend['removeMember'] = (id, userId) =>
+    this.#containers.removeMember(id, userId);
+  readonly joinContainer: Backend['joinContainer'] = (id) => this.#containers.joinContainer(id);
+  readonly leaveContainer: Backend['leaveContainer'] = (id) => this.#containers.leaveContainer(id);
+  readonly publicLink: Backend['publicLink'] = (id) => this.#containers.publicLink(id);
+  readonly setPublicLink: Backend['setPublicLink'] = (id, change) =>
+    this.#containers.setPublicLink(id, change);
+  readonly publicSite: Backend['publicSite'] = (id) => this.#containers.publicSite(id);
+  readonly setPublicSite: Backend['setPublicSite'] = (id, site) =>
+    this.#containers.setPublicSite(id, site);
+  readonly deletePublicSite: Backend['deletePublicSite'] = (id) =>
+    this.#containers.deletePublicSite(id);
   async trashRetentionDays(): Promise<number> {
     return (await this.#config.read()).trashRetentionDays;
   }
@@ -327,6 +308,8 @@ export class ServerBackend extends JournalRequests implements Backend, Account {
   reorderCategories(workspaceId: string, categoryIds: string[]): Promise<void> {
     return this.#sidebar.reorderCategories(workspaceId, categoryIds);
   }
+  readonly reorderCategoryContainers: Backend['reorderCategoryContainers'] = (w, c, ids) =>
+    this.#sidebar.reorderCategoryContainers(w, c, ids);
   moveContainerToCategory(w: string, id: string, c: string, index: number): Promise<void> {
     return this.#sidebar.moveContainerToCategory(w, id, c, index);
   }

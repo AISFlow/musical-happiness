@@ -231,6 +231,22 @@ export class ServerContainers {
     );
   }
 
+  async leaveContainer(id: string): Promise<void> {
+    await this.#deps.inWorkspace(
+      '/containers/{containerId}/leave',
+      { containerId: id },
+      { method: 'POST' },
+    );
+  }
+
+  async deletePublicSite(id: string): Promise<void> {
+    await this.#deps.inWorkspace(
+      '/containers/{containerId}/public-site',
+      { containerId: id },
+      { method: 'DELETE' },
+    );
+  }
+
   async publicLink(id: string): Promise<PublicLink> {
     return publicLinkOf(
       await this.#deps.inWorkspace<Schemas['PublicLink']>('/containers/{containerId}/public-link', {

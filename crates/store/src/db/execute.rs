@@ -30,6 +30,7 @@ macro_rules! bind_params {
                 Param::OptInt(value) => query.bind(value),
                 Param::OptBool(value) => query.bind(value),
                 Param::OptText(value) => query.bind(value),
+                Param::OptTexts(value) => query.bind(value),
                 Param::Bytes(value) => query.bind(value),
                 Param::Date(value) => query.bind(PgDate(value)),
                 Param::Time(value) => query.bind(PgTime(value)),

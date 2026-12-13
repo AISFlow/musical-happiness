@@ -769,12 +769,8 @@ async fn categories(case: &mut Case, board: &str) {
         .value();
     let category = case.remember(&created, "id");
     let at = &[("categoryId", category.as_str())];
-    case.run(
-        "patchCategory",
-        at,
-        json!({"name": "Patched category", "collapsed": false}),
-    )
-    .await;
+    case.run("patchCategory", at, json!({"name": "Patched category"}))
+        .await;
     let board_at = &[("categoryId", category.as_str()), ("containerId", board)];
     case.run("putCategoryContainer", board_at, json!({"hidden": true}))
         .await;

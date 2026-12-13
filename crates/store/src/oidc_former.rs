@@ -151,7 +151,7 @@ impl Store {
                     AuditAction::OidcFormerProviderLapsed,
                     &org_id,
                 )
-                .with_detail(&row.text(1)?);
+                .with_issuer(&row.text(1)?);
                 entries.push((org_id, entry));
             }
             audit::record_entries_in(scope, &entries).await?;
@@ -211,7 +211,7 @@ pub(crate) async fn keep_after_move<'c>(
             AuditAction::OidcFormerProviderKept,
             &before.org_id,
         )
-        .with_detail(&before.issuer);
+        .with_issuer(&before.issuer);
         audit::record_entry(scope, &entry).await?;
     }
     Ok(())
@@ -282,7 +282,7 @@ async fn end_former(
         ),
         Ended::Unrecorded => return Ok(()),
     };
-    audit::record_entry(scope, &entry.with_detail(&former.issuer)).await
+    audit::record_entry(scope, &entry.with_issuer(&former.issuer)).await
 }
 
 impl FromRow for FormerProvider {

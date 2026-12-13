@@ -28,13 +28,12 @@ export type PrivacyDestructionKind =
   | 'account_erased_grace'
   | 'account_erased_operator'
   | 'account_erased_self'
-  | 'organization_erased'
   | 'waitlist_erased'
   | 'expired_signup_purged'
   | 'org_purged_grace'
   | 'org_purged_operator';
 export type PrivacyDestructionChannel =
-  'housekeeping' | 'web_admin' | 'unix_socket' | 'self_service' | 'org_admin';
+  'housekeeping' | 'web_admin' | 'unix_socket' | 'self_service';
 export type SignupValve = 'open' | 'edu_and_invite' | 'waitlist';
 export type FeedbackCategory = 'bug' | 'feature' | 'usability' | 'other';
 
@@ -457,4 +456,8 @@ export interface OperatorAdminApi {
   listFeedback?(query?: OperatorRegisterQuery): Promise<FeedbackPage>;
   /** Deletes a stored feedback submission behind step-up + audit reason. */
   deleteFeedbackEntry?(feedbackId: string, reason: string): Promise<void>;
+  /** Permanently purges a shared organization that is waiting to be deleted. */
+  purgeOrganization?(orgId: string, reason: string): Promise<void>;
+  /** Grants or revokes instance administrator privileges for a user account. */
+  setUserAdmin?(userId: string, isAdmin: boolean): Promise<User>;
 }

@@ -41,6 +41,8 @@ const KEY = 'fvoci:last-workspace:';
  * an account goes. Written out rather than imported, as `STUDIO_KEYS` is.
  */
 const VIEW_KEYS = 'fvoci:view:';
+/** Reader marker cleared first so racing tabs cannot resurrect `fvoci:view:` keys. */
+const VIEW_READER = `${VIEW_KEYS}reader`;
 
 /** None without storage: the first workspace then. */
 export function lastWorkspace(userId: string): string | undefined {
@@ -82,6 +84,7 @@ export function forgetUnscoped(): void {
   forgetCommentDrafts();
   forgetCopyOut();
   forgetWriteToday();
+  writeStored(VIEW_READER, null);
   forgetStored(
     (key) =>
       key.startsWith(VIEW_KEYS) ||
@@ -105,6 +108,7 @@ export function forgetStudioDrafts(keep?: string): void {
 export function forgetUser(userId: string): void {
   if (!userId) return;
   forgetRecentPlaces();
+  writeStored(VIEW_READER, null);
   forgetStored(
     (key) =>
       key === `${KEY}${userId}` ||

@@ -32,7 +32,7 @@ mod card_recurrence;
 mod card_room;
 mod card_values;
 mod catalogs;
-mod categories;
+pub mod categories;
 mod category_containers;
 mod clock;
 mod comment_places;

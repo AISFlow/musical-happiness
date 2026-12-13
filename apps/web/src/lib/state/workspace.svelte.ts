@@ -32,7 +32,7 @@ import type { DiaryStore } from './diary.svelte.ts';
 import { reactiveBrowserTimeZone } from './device-time-zone.svelte.ts';
 import type { EmbeddedBoards } from './embedded-board.svelte.ts';
 import { KeptSaves } from './kept-saves.svelte.ts';
-import { readerOf } from './memberships.svelte.ts';
+import { noteMembership, readerOf } from './memberships.svelte.ts';
 import { hiddenContainersOf, sidebarOf, type SidebarCategory } from './order.ts';
 import { SidebarWrites } from './sidebar-writes.ts';
 import { Transfers, type RunWatch } from './transfers.svelte.ts';
@@ -380,6 +380,17 @@ export class Workspace {
       containerId,
     );
   }
+  /**
+   * Ends the reader's own membership of a board or wiki, and reads the sidebar again: a
+   * private one goes from it, an open one waits there to be joined. What refused it is
+   * thrown, for the screen that asked to say.
+   */
+  async leaveContainer(containerId: string): Promise<void> {
+    await this.backend.leaveContainer(containerId);
+    noteMembership(this, containerId, []);
+    this.evictContainer(containerId);
+    await this.#refresh();
+  }
   async restoreContainer(containerId: string): Promise<void> {
     const container = await this.backend.restoreContainer(containerId);
     await this.#refresh();
@@ -390,9 +401,6 @@ export class Workspace {
   }
   renameCategory(id: string, name: string): Promise<void> {
     return this.#categoryOps.rename(id, name);
-  }
-  setCategoryCollapsed(id: string, collapsed: boolean): Promise<void> {
-    return this.#categoryOps.setCollapsed(id, collapsed);
   }
   deleteCategory(id: string): Promise<void> {
     return this.#categoryOps.remove(id);

@@ -6,6 +6,7 @@ use super::Members;
 /// schemas: a set that is not listed in either fails [`crate::api::contract::document`].
 pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("AssignmentStrategy", Members::AsWritten),
+    ("AuditSettingChange", Members::AsWritten),
     ("AutomationPause", Members::AsWritten),
     ("AutomationRunOutcome", Members::AsWritten),
     ("AutomationRunReason", Members::AsWritten),

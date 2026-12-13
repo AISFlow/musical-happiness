@@ -3,6 +3,7 @@
  * `/api/v1/w/{workspaceId}/catalogs`. Loaded on demand (`ServerRequests.catalogs`), so
  * the pre-auth boot and the workspace shell carry none of it.
  */
+import type { TripParsedLocation } from '../logic/trip-wire.ts';
 import type {
   Catalog,
   CatalogEntry,
@@ -36,6 +37,7 @@ export type CatalogTypesAgree = All<
     Same<CreateCatalogEntryRequest, Schemas['CreateCatalogEntry']>,
     Same<PatchCatalogEntryRequest, Schemas['PatchCatalogEntry']>,
     Same<CatalogPlacesImported, Schemas['CatalogPlacesImported']>,
+    Same<TripParsedLocation, Schemas['TripParsedLocation']>,
   ]
 >;
 
@@ -188,6 +190,19 @@ export class ServerCatalogs implements CatalogsApi {
       '/catalogs/import-places',
       { workspaceId },
       { method: 'POST', form },
+    );
+  }
+
+  parseLocation(
+    workspaceId: string,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<TripParsedLocation> {
+    const json: Schemas['ParseCatalogLocation'] = { text };
+    return this.#ask<Schemas['TripParsedLocation']>(
+      '/catalog-location/parse',
+      { workspaceId },
+      { method: 'POST', json, ...(signal ? { signal } : {}) },
     );
   }
 }

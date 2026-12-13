@@ -25,7 +25,9 @@ const EXPORTED: AuditRecord = {
   targetId: 'o1',
   targetName: null,
   createdAt: Date.UTC(2026, 11, 12),
-  detail: null,
+  changes: [],
+  issuer: null,
+  tokenPrefix: null,
   identity: null,
 };
 

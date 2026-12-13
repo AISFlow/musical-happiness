@@ -152,8 +152,8 @@ async fn handle_create_category(InContainer(ws): InContainer, body: Bytes) -> Ap
 
 /// Partially update a category
 ///
-/// Updates the display `name` and/or `collapsed` state of one of the user's categories
-/// in a single transaction. System categories ignore name changes.
+/// Updates the display `name` of one of the user's categories in a single transaction.
+/// System categories ignore name changes.
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/categories/{categoryId}",

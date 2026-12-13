@@ -467,9 +467,6 @@ pub struct CategoryPatch {
     /// Optional new display name (non-blank).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Optional collapsed state in the sidebar.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub collapsed: Option<bool>,
 }
 
 /// Atomic move and/or visibility update of a container in a sidebar category

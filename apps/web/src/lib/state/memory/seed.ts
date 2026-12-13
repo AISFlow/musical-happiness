@@ -174,7 +174,6 @@ function seedSidebarCategories(
       userId: reader.id,
       workspaceId: world.workspace.id,
       type: category.type,
-      collapsed: false,
       sortOrder: index * 10,
       containerIds: keys.flatMap((key) => boardIdOf.get(key) ?? []),
       hiddenContainerIds: [],

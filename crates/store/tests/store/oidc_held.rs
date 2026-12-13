@@ -269,7 +269,7 @@ async fn a_held_sign_in_is_carried_over_to_the_members_account() {
         .filter(|record| record.action == AuditAction::OidcIdentityCarriedOver)
         .collect();
     assert_eq!(carried.len(), 1, "recorded once");
-    assert_eq!(carried[0].detail.as_deref(), Some(NEW));
+    assert_eq!(carried[0].issuer.as_deref(), Some(NEW));
     assert_eq!(
         carried[0].identity.as_deref(),
         Some("ada@new.example.test"),

@@ -459,6 +459,7 @@ CREATE TABLE api_tokens (
         CHECK ((origin_provider_id IS NULL) = (origin_provider_revision IS NULL)),
     CONSTRAINT api_tokens_check2 CHECK ((origin_provider_id IS NULL) = (origin_issuer IS NULL)),
     CONSTRAINT api_tokens_name_check CHECK (char_length(name) >= 1 AND char_length(name) <= 80),
+    CONSTRAINT api_tokens_token_prefix_check CHECK (token_prefix ~ '^fvoci_pat_[A-Za-z0-9_-]{6}$'),
     CONSTRAINT api_tokens_scope_check CHECK (scope IN ('read', 'write')),
     CONSTRAINT api_tokens_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -615,20 +616,18 @@ CREATE TABLE privacy_destruction_log (
             'account_erased_grace',
             'account_erased_operator',
             'account_erased_self',
-            'organization_erased',
             'waitlist_erased',
             'expired_signup_purged',
             'org_purged_grace',
             'org_purged_operator'
         )),
     CONSTRAINT privacy_destruction_log_actor_channel_check
-        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service', 'org_admin')),
+        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service')),
     CONSTRAINT privacy_destruction_log_reason_check
         CHECK (reason IN (
             'grace_period_expired',
             'operator_erasure',
             'self_statutory_erasure',
-            'organization_erasure',
             'waitlist_erasure',
             'expired_signup_purged',
             'org_deletion_grace_expired'
@@ -2051,7 +2050,6 @@ CREATE TABLE categories (
     workspace_id uuid NOT NULL,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    collapsed boolean NOT NULL DEFAULT false,
     type text NOT NULL,
     sort_order bigint NOT NULL DEFAULT 0,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -7684,10 +7682,10 @@ BEGIN
     IF TG_OP = 'UPDATE'
        AND NEW.identity IS NULL
        AND (NEW.id, NEW.org_id, NEW.workspace_id, NEW.actor_id, NEW.actor_kind, NEW.action,
-            NEW.target_id, NEW.subject_id, NEW.created_at, NEW.detail)
+            NEW.target_id, NEW.subject_id, NEW.created_at, NEW.changes, NEW.issuer, NEW.token_prefix)
            IS NOT DISTINCT FROM
            (OLD.id, OLD.org_id, OLD.workspace_id, OLD.actor_id, OLD.actor_kind, OLD.action,
-            OLD.target_id, OLD.subject_id, OLD.created_at, OLD.detail)
+            OLD.target_id, OLD.subject_id, OLD.created_at, OLD.changes, OLD.issuer, OLD.token_prefix)
        AND EXISTS (SELECT 1 FROM users
                    WHERE id IN (OLD.actor_id, OLD.subject_id) AND erase_started_at IS NOT NULL) THEN
         RETURN NEW;
@@ -7707,7 +7705,9 @@ CREATE TABLE audit_log (
     created_at timestamptz NOT NULL,
     subject_id uuid,
     actor_kind text NOT NULL DEFAULT 'person',
-    detail text,
+    changes text[],
+    issuer text,
+    token_prefix text,
     identity text,
     CONSTRAINT audit_log_pkey PRIMARY KEY (id, org_id),
     CONSTRAINT audit_log_action_check CHECK (action IN (
@@ -7729,6 +7729,69 @@ CREATE TABLE audit_log (
         OR (actor_kind IN ('server_operator', 'server') AND actor_id IS NULL)),
     CONSTRAINT audit_log_actor_kind_check
         CHECK (actor_kind IN ('person', 'server_operator', 'server')),
+    CONSTRAINT audit_log_changes_check CHECK (
+        (changes IS NULL OR (
+            cardinality(changes) >= 1
+            AND COALESCE(array_ndims(changes), 0) = 1
+            AND COALESCE(array_lower(changes, 1), 0) = 1
+            AND CASE
+                WHEN COALESCE(array_ndims(changes), 0) = 1
+                    THEN array_position(changes, NULL) IS NULL
+                ELSE false
+            END
+            AND cardinality(changes) = (
+                (CASE WHEN 'enabled' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'provider' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'base_url' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'opencode_plan' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'model' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'endpoint' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'private_only' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'key_set' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'key_cleared' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'deleted' = ANY(changes) THEN 1 ELSE 0 END)
+            )
+        ))
+        AND CASE action
+            WHEN 'org_ai_updated' THEN
+                changes IS NOT NULL
+                AND changes <@ ARRAY[
+                    'enabled', 'provider', 'base_url', 'opencode_plan',
+                    'model', 'key_set', 'key_cleared'
+                ]::text[]
+            WHEN 'org_embeddings_updated' THEN
+                changes IS NOT NULL
+                AND changes <@ ARRAY[
+                    'provider', 'model', 'endpoint', 'private_only',
+                    'key_set', 'key_cleared'
+                ]::text[]
+            WHEN 'org_geo_updated' THEN
+                changes IS NOT NULL
+                AND changes <@ ARRAY[
+                    'enabled', 'key_set', 'key_cleared', 'deleted'
+                ]::text[]
+            ELSE changes IS NULL
+        END
+    ),
+    CONSTRAINT audit_log_issuer_check CHECK (
+        CASE
+            WHEN action IN (
+                'oidc_former_provider_kept',
+                'oidc_former_provider_ended',
+                'oidc_former_provider_lapsed',
+                'oidc_identity_bound',
+                'oidc_identity_carried_over'
+            ) THEN issuer IS NOT NULL AND length(btrim(issuer)) > 0
+            ELSE issuer IS NULL
+        END
+    ),
+    CONSTRAINT audit_log_token_prefix_check CHECK (
+        CASE
+            WHEN action = 'api_token_revoked'
+                THEN token_prefix IS NOT NULL AND token_prefix ~ '^fvoci_pat_[A-Za-z0-9_-]{6}$'
+            ELSE token_prefix IS NULL
+        END
+    ),
     CONSTRAINT audit_log_place_check CHECK (workspace_id IS NOT NULL OR action IN (
         'org_admin_granted', 'org_admin_removed', 'org_member_removed', 'workspace_created',
         'workspace_renamed', 'workspace_deleted', 'workspace_restored',

@@ -137,7 +137,7 @@ async fn another_users_category_cannot_be_changed() {
     let path = format!("{ROOT_WS}/categories/{}", two.category.id);
 
     // Change.
-    let change = json!({"name": "Taken over", "collapsed": true});
+    let change = json!({"name": "Taken over"});
     let response = intruder.patch(&path, &change).await;
     check_error(&response, StatusCode::NOT_FOUND, "category not found");
 

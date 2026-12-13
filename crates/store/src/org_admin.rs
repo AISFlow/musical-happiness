@@ -126,9 +126,10 @@ impl Store {
     }
 
     /// Records in the handle's organization's audit log that `actor_id` copied
-    /// `container_id` out to another organization or personal space (`detail`). Locks the
-    /// organization row (`FOR SHARE`) and
-    /// re-checks `allow_copy_out` atomically so concurrent admin disabling blocks the copy.
+    /// `container_id` out to another organization or personal space. Locks the
+    /// organization row (`FOR SHARE`) and re-checks `allow_copy_out` atomically so
+    /// concurrent admin disabling blocks the copy. Intentionally omits the destination
+    /// organization or personal-space ID to protect cross-org privacy.
     ///
     /// # Errors
     ///
@@ -140,10 +141,8 @@ impl Store {
         &self,
         actor_id: &str,
         container_id: &str,
-        detail: &str,
     ) -> Result<(), StoreError> {
-        let entry = AuditEntry::new("", actor_id, AuditAction::ContainerCopiedOut, container_id)
-            .with_detail(detail);
+        let entry = AuditEntry::new("", actor_id, AuditAction::ContainerCopiedOut, container_id);
         self.transaction(async |scope| {
             let org_key = scope.org_id().ok_or(StoreError::NoOrganization)?;
             let mut sql = scope

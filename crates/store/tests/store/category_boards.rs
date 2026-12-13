@@ -122,7 +122,6 @@ async fn get_user_category_containers() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
     store
@@ -138,7 +137,6 @@ async fn get_user_category_containers() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
     store
@@ -154,7 +152,6 @@ async fn get_user_category_containers() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
     store

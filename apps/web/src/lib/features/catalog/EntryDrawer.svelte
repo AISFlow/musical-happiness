@@ -27,12 +27,12 @@
     NOTES_MAX,
     ONE_LINER_MAX,
     patchRequestOf,
-    placed,
     starsNumber,
     starsText,
     TITLE_MAX,
   } from './catalog.ts';
   import CatalogSheet from './CatalogSheet.svelte';
+  import EntryPlaceFields from './EntryPlaceFields.svelte';
 
   interface Props {
     open: boolean;
@@ -280,44 +280,12 @@
       <span>{m.catalog_entry_tags()}</span>
       <Input data-testid="catalog-entry-tags" placeholder="#ramen, seoul" bind:value={draft.tags} />
     </label>
-    <fieldset class="field place">
-      <legend>{m.catalog_entry_place()}</legend>
-      {#if current && placed(current) && !draft.clearPlace}
-        <p class="placed" data-testid="catalog-entry-placed">
-          {m.catalog_entry_placed_at({
-            place: current.placeName || `${current.lat.toFixed(4)}, ${current.lng.toFixed(4)}`,
-          })}
-          <button type="button" class="link" onclick={() => (draft.clearPlace = true)}>
-            {m.catalog_entry_clear_place()}
-          </button>
-        </p>
-      {/if}
-      <label class="field">
-        <span>{m.catalog_entry_location()}</span>
-        <Input
-          data-testid="catalog-entry-location"
-          inputmode="url"
-          placeholder="https://maps.google.com/… · 37.5665, 126.9780"
-          aria-describedby={`${uid}-location-hint`}
-          bind:value={draft.locationText}
-        />
-      </label>
-      <p id={`${uid}-location-hint`} class="hint">{m.catalog_entry_location_hint()}</p>
-      <div class="pair">
-        <label class="field">
-          <span>{m.catalog_entry_place_name()}</span>
-          <Input
-            data-testid="catalog-entry-place-name"
-            maxlength={200}
-            bind:value={draft.placeName}
-          />
-        </label>
-        <label class="field">
-          <span>{m.catalog_entry_region()}</span>
-          <Input data-testid="catalog-entry-region" maxlength={100} bind:value={draft.region} />
-        </label>
-      </div>
-    </fieldset>
+    <EntryPlaceFields
+      {hub}
+      {current}
+      bind:draft
+      resetKey={`${open ? '1' : '0'}\u0000${current?.id ?? ''}`}
+    />
     <div class="field">
       <span id={`${uid}-cover`}>{m.catalog_entry_cover()}</span>
       <div class="cover">
@@ -413,22 +381,10 @@
     font-size: 0.875rem;
   }
   .field > span,
-  .field > label,
-  legend {
+  .field > label {
     color: var(--muted-foreground);
     font-size: 0.8125rem;
     font-weight: 600;
-  }
-  legend {
-    margin-bottom: 0.375rem;
-  }
-  .place {
-    gap: 0.5rem;
-  }
-  .pair {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.5rem;
   }
   .rating {
     display: flex;
@@ -444,12 +400,6 @@
     min-width: 7rem;
     color: var(--option-orange);
     font-variant-numeric: tabular-nums;
-  }
-  .hint,
-  .placed {
-    margin: 0;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
   }
   .link {
     padding: 0;

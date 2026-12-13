@@ -25,6 +25,8 @@
   import TripHead from './TripHead.svelte';
   import TripNotePane from './TripNotePane.svelte';
   import TripNotesNav from './TripNotesNav.svelte';
+  import TripPlaceTools from './TripPlaceTools.svelte';
+  import TripRouteCalc, { type RoutePlaceOption } from './TripRouteCalc.svelte';
   import TripRouteMap from './TripRouteMap.svelte';
 
   interface Props {
@@ -52,6 +54,8 @@
     onReplace?: ((file: File) => void) | undefined;
     /** Self-hosted same-origin PMTiles vector basemap config, when configured on the server. */
     basemap?: MapBasemapConfig | undefined;
+    /** Inserts a Markdown place link into the open trip note; undefined when read-only. */
+    onInsertPlace?: ((markdown: string) => Promise<boolean> | boolean) | undefined;
   }
 
   let {
@@ -70,6 +74,7 @@
     notice,
     onReplace,
     basemap,
+    onInsertPlace,
   }: Props = $props();
 
   /** The map of the open note alone, or of the whole trip. */
@@ -167,6 +172,18 @@
       : undefined,
   );
 
+  const geoToolsAllowed = $derived(Boolean(edit && trip.settings.allowExternalGeo));
+  const routePlaces = $derived<RoutePlaceOption[]>(
+    [...mapped.stops, ...mapped.lodgings, ...mapped.planB]
+      .filter((place) => Number.isFinite(place.lat) && Number.isFinite(place.lng))
+      .map((place) => ({
+        id: place.id,
+        label: place.title || `${place.lat.toFixed(4)}, ${place.lng.toFixed(4)}`,
+        lat: place.lat,
+        lng: place.lng,
+      })),
+  );
+
   function deleteNote(): void {
     if (!edit || !note) return;
     const at = trip.notes.findIndex((one) => one.id === note.id);
@@ -244,6 +261,14 @@
           <p class="trip-map-empty" data-testid="trip-map-empty">{m.trip_map_empty()}</p>
         {/if}
       </section>
+      {#if geoToolsAllowed && edit}
+        <div class="trip-geo" data-testid="trip-geo-tools">
+          {#if routePlaces.length >= 2}
+            <TripRouteCalc {edit} places={routePlaces} />
+          {/if}
+          <TripPlaceTools {edit} geoStatus={trip.geoStatus} {onInsertPlace} />
+        </div>
+      {/if}
       <section class="trip-money" data-testid="trip-money-pane">
         <ExpensesTab {trip} {edit} {files} {locale} />
       </section>
@@ -286,8 +311,13 @@
   [data-pane='map'] .trip-notes,
   [data-pane='map'] .trip-money,
   [data-pane='money'] .trip-notes,
-  [data-pane='money'] .trip-map {
+  [data-pane='money'] .trip-map,
+  [data-pane='money'] .trip-geo {
     display: none;
+  }
+  .trip-geo {
+    display: grid;
+    gap: 0.75rem;
   }
   .trip-side {
     display: grid;
@@ -348,7 +378,8 @@
       overscroll-behavior: contain;
       border-inline-start: 1px solid var(--border);
     }
-    [data-pane] .trip-map {
+    [data-pane] .trip-map,
+    [data-pane] .trip-geo {
       display: grid;
     }
     [data-pane] .trip-money {
