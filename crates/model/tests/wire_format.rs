@@ -426,13 +426,8 @@ fn container_member_json_members() {
         })
     );
     assert_eq!(member.effective_role(), ContainerRole::Editor);
-    let direct_admin = ContainerMember {
-        container_id: "b".to_owned(),
-        user_id: "u".to_owned(),
-        role: ContainerRole::Admin,
-        synthetic: false,
-        inherited_role: Some(MinimumRole::Viewer),
-    };
+    let mut direct_admin = ContainerMember::new("b", "u", ContainerRole::Admin);
+    direct_admin.inherited_role = Some(MinimumRole::Viewer);
     assert_eq!(to_json(&direct_admin)["effectiveRole"], json!("admin"));
 
     // Every closed-set role decodes and serializes identically, and invalid or missing
