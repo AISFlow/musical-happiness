@@ -148,7 +148,8 @@ pub(super) fn read_grid(
                 let formulas = SpreadsheetWarning::new(SpreadsheetWarningCode::FormulaValue);
                 warnings.push(formulas.counting(workbook.formula_cells));
             }
-            for (name, _) in &workbook.passed_over {
+            for (name, why) in &workbook.passed_over {
+                tracing::debug!(sheet = %name, %why, "a sheet past a bound was passed over");
                 let passed = SpreadsheetWarning::new(SpreadsheetWarningCode::SheetPassedOver);
                 warnings.push(passed.named(name.as_str()));
             }
@@ -582,16 +583,9 @@ fn headers_of(header: &GridRow, width: usize, warnings: &mut SpreadsheetWarnings
             .take(MAX_HEADER_CHARS)
             .collect();
         let column = u32::try_from(index).ok();
-        let base = if text.is_empty() {
-            let letters = column_letters(index);
-            let missing = SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderMissing);
-            warnings.push(
-                missing
-                    .at_row(header.number)
-                    .at_column(column)
-                    .named(&letters),
-            );
-            letters
+        let is_blank = text.is_empty();
+        let base = if is_blank {
+            column_letters(index)
         } else {
             text
         };
@@ -604,14 +598,16 @@ fn headers_of(header: &GridRow, width: usize, warnings: &mut SpreadsheetWarnings
             count += 1;
             name = format!("{base} ({count})");
         }
-        if count > 1 {
-            let repeated = SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderRepeated);
-            warnings.push(
-                repeated
-                    .at_row(header.number)
-                    .at_column(column)
-                    .named(&name),
-            );
+        let code = if is_blank {
+            Some(SpreadsheetWarningCode::HeaderMissing)
+        } else if count > 1 {
+            Some(SpreadsheetWarningCode::HeaderRepeated)
+        } else {
+            None
+        };
+        if let Some(code) = code {
+            let warning = SpreadsheetWarning::new(code);
+            warnings.push(warning.at_row(header.number).at_column(column).named(&name));
         }
         headers.push(name);
     }

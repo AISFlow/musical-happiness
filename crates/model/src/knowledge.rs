@@ -41,7 +41,7 @@ pub struct NoteRefusal {
     pub pointer: String,
     /// Why, as a client words it: the `reason` of the entry of `errors`.
     pub reason: RefusalReason,
-    /// What it should have been, in English, for whoever reads the log.
+    /// What it should have been, in English, for logs and tests.
     pub message: &'static str,
 }
 

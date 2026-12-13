@@ -146,14 +146,23 @@
     asked += 1;
   });
 
+  const lookup = (
+    table: Readonly<Record<string, () => string>>,
+    key: string,
+  ): (() => string) | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+
   /** What is wrong, with the types a mismatch met where the server names them. */
   function reasonOf(error: FormulaError): string {
     const { expected, found } = error;
-    if (error.kind !== 'typeMismatch' || found === undefined) return ERRORS[error.kind]();
-    const met = TYPES[found]();
-    return expected === undefined
+    const fallback = (lookup(ERRORS, error.kind) ?? m.formula_preview_failed)();
+    if (error.kind !== 'typeMismatch' || found === undefined) return fallback;
+    const met = lookup(TYPES, found)?.();
+    if (met === undefined) return fallback;
+    if (expected === undefined) return m.formula_error_typeMismatch_found({ found: met });
+    const want = lookup(TYPES, expected)?.();
+    return want === undefined
       ? m.formula_error_typeMismatch_found({ found: met })
-      : m.formula_error_typeMismatch_types({ expected: TYPES[expected](), found: met });
+      : m.formula_error_typeMismatch_types({ expected: want, found: met });
   }
 
   const said = $derived.by(() => {
@@ -163,7 +172,7 @@
     if (preview.error) {
       return m.formula_error({ reason: reasonOf(preview.error), at: preview.error.at + 1 });
     }
-    const type = preview.valueType ? TYPES[preview.valueType]() : '';
+    const type = preview.valueType ? (lookup(TYPES, preview.valueType)?.() ?? '') : '';
     const sample = Object.values(preview.values)[0];
     return sample
       ? m.formula_comes_to_sample({ type, value: displayComputed(sample, context) })

@@ -199,14 +199,23 @@ fn long_values_are_cut_to_fit_a_card() {
         card.title.chars().count(),
         crate::block::BLOCK_TITLE_MAX_CHARS
     );
-    let codes: Vec<_> = plan
-        .warnings
-        .into_list()
-        .into_iter()
-        .map(|w| w.code)
-        .collect();
-    assert!(codes.contains(&SpreadsheetWarningCode::TitleCut));
-    assert!(codes.contains(&SpreadsheetWarningCode::ValueCut));
+    let warnings = plan.warnings.into_list();
+    let title_cut = warnings
+        .iter()
+        .find(|w| w.code == SpreadsheetWarningCode::TitleCut)
+        .expect("titleCut warning");
+    assert_eq!(
+        title_cut.limit,
+        Some(u32::try_from(crate::block::BLOCK_TITLE_MAX_CHARS).expect("u32"))
+    );
+    let value_cut = warnings
+        .iter()
+        .find(|w| w.code == SpreadsheetWarningCode::ValueCut)
+        .expect("valueCut warning");
+    assert!(
+        matches!(value_cut.name.as_deref(), Some("A" | "B")),
+        "valueCut names the trimmed property: {value_cut:?}"
+    );
 }
 
 #[test]

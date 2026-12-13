@@ -56,7 +56,7 @@ describe('warningLine', () => {
 
   it('names a cell by its row and its column letters, as the sheet does', async () => {
     expect(warningLine(EVERY.valueMismatch)).toBe(
-      'Row 6, column AB: The value is not one a property of the type Number takes, and was left out',
+      'Row 6, column AB: The value doesn’t fit a Number property, and was left out',
     );
     await setLocale('ko', { reload: false });
     expect(warningLine(EVERY.choicesDropped)).toBe(
@@ -65,5 +65,23 @@ describe('warningLine', () => {
     expect(warningLine(EVERY.formulaValue)).toBe(
       '수식이 든 셀 12개는 통합 문서를 마지막으로 저장할 때의 값을 읽었습니다',
     );
+  });
+
+  it('uses singular English for count === 1 and falls back cleanly for unknown codes', async () => {
+    expect(warningLine({ code: 'controlCharacters', row: 2, count: 1 })).toBe(
+      'Row 2: 1 control character was taken out from this row on',
+    );
+    expect(warningLine({ code: 'choicesDropped', row: 3, column: 0, count: 1, limit: 20 })).toBe(
+      'Row 3, column A: 1 choice past the first 20 was left out',
+    );
+    expect(warningLine({ code: 'formulaValue', count: 1 })).toBe(
+      '1 cell holds a formula: the value it had when the workbook was last saved was read',
+    );
+    expect(warningLine({ code: 'more', count: 1 })).toBe('1 more note');
+
+    const unknown = { code: 'futureCode' } as unknown as SpreadsheetWarning;
+    expect(warningLine(unknown)).toBe('Some imported data was adjusted');
+    await setLocale('ko', { reload: false });
+    expect(warningLine(unknown)).toMatch(HANGUL);
   });
 });

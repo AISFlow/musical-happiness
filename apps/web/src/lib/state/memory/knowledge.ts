@@ -47,33 +47,55 @@ export interface KnowledgeHost {
   gate(method: string): Promise<void>;
 }
 
-/** Each name once, whatever its case, trimmed, empty ones left out. */
-function once(
+/** Each name once with its original index, whatever its case, trimmed, empty ones left out. */
+function onceIndexed(
   names: readonly string[],
   clean: (name: string) => string = (name) => name,
-): string[] {
+): { index: number; value: string }[] {
   const seen = new Set<string>();
-  return names
-    .map((name) => clean(name.trim()))
-    .filter((name) => name !== '' && !seen.has(titleKey(name)) && seen.add(titleKey(name)));
+  const kept: { index: number; value: string }[] = [];
+  for (let index = 0; index < names.length; index += 1) {
+    const value = clean((names[index] ?? '').trim());
+    const key = titleKey(value);
+    if (value !== '' && !seen.has(key)) {
+      seen.add(key);
+      kept.push({ index, value });
+    }
+  }
+  return kept;
 }
+
+/** Each name once, whatever its case, trimmed, empty ones left out. */
+const once = (names: readonly string[], clean?: (name: string) => string): string[] =>
+  onceIndexed(names, clean).map(({ value }) => value);
 
 /** The front matter as the server keeps it, or a refusal at the member it does not take. */
 function cleaned(written: PageFrontmatter): PageFrontmatter {
-  const aliases = once(written.aliases);
-  const tags = once(written.tags, (tag) => tag.replace(/^#+/, ''));
+  const aliases = onceIndexed(written.aliases);
+  const tags = onceIndexed(written.tags, (tag) => tag.replace(/^#+/, ''));
   const keys = new Set<string>();
   const properties = written.properties.filter((property) => {
     const key = titleKey(property.key);
     return key !== '' && !keys.has(key) && keys.add(key);
   });
-  if (aliases.length > ALIASES_MAX) fail(400, 'too many other names', { field: 'aliases' });
-  if (tags.some((tag) => /[\s#,]/.test(tag))) fail(400, 'a tag has no space', { field: 'tags' });
-  if (tags.length > TAGS_MAX) fail(400, 'too many tags', { field: 'tags' });
-  if (properties.length > PROPERTIES_MAX) fail(400, 'too many properties', { field: 'properties' });
+  if (aliases.length > ALIASES_MAX) {
+    fail(400, 'too many other names', { field: 'aliases', reason: 'too_long' });
+  }
+  const badTag = tags.find(({ value }) => /[\s#,]/.test(value));
+  if (badTag) {
+    fail(400, 'a tag has no space', {
+      field: String(badTag.index),
+      within: 'tags',
+      reason: 'invalid_format',
+    });
+  }
+  if (tags.length > TAGS_MAX) fail(400, 'too many tags', { field: 'tags', reason: 'too_long' });
+  if (properties.length > PROPERTIES_MAX) {
+    fail(400, 'too many properties', { field: 'properties', reason: 'too_long' });
+  }
   return {
-    aliases,
-    tags,
+    aliases: aliases.map(({ value }) => value),
+    tags: tags.map(({ value }) => value),
     properties: properties.map((each) => ({ ...each, key: each.key.trim() })),
   };
 }

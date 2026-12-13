@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::refusal::RefusalReason::{InvalidCharacters, InvalidFormat, Reserved, TooLong};
 
 fn read(value: Value) -> PageFrontmatter {
     serde_json::from_value(value).expect("front matter of the form")
@@ -97,4 +98,48 @@ fn a_page_keeps_no_empty_front_matter_and_nothing_unknown() {
     let mut fields = JsonMap::new();
     fields.insert(PAGE_FRONTMATTER_FIELD.into(), json!({"aliases": ["X"]}));
     assert_eq!(frontmatter_of(&fields).aliases, ["X"]);
+}
+
+#[test]
+fn normalize_checked_keeps_original_submitted_indices_and_fine_reasons() {
+    let shifted = read(json!({
+        "properties": [
+            {"key": "Owner", "type": "text", "value": "a"},
+            {"key": "owner", "type": "text", "value": "b"},
+            {"key": "Created", "type": "text", "value": "c"},
+        ]
+    }))
+    .normalize_checked()
+    .expect_err("reserved after dropped duplicate");
+    assert_eq!(
+        (shifted.pointer.as_str(), shifted.reason),
+        ("/properties/2/key", Reserved)
+    );
+    let nul_value = read(json!({
+        "properties": [{"key": "Note", "type": "text", "value": "a\u{0000}b"}]
+    }))
+    .check()
+    .expect_err("nul in text value");
+    assert_eq!(
+        (nul_value.pointer.as_str(), nul_value.reason),
+        ("/properties/0/value", InvalidCharacters)
+    );
+    let spaced_key = read(json!({
+        "properties": [{"key": " Owner", "type": "text", "value": "a"}]
+    }))
+    .check()
+    .expect_err("edge space in key");
+    assert_eq!(
+        (spaced_key.pointer.as_str(), spaced_key.reason),
+        ("/properties/0/key", InvalidFormat)
+    );
+    let long_url = read(json!({
+        "properties": [{"key": "Site", "type": "url", "value": format!("https://example.com/{}", "a".repeat(500))}]
+    }))
+    .check()
+    .expect_err("overlong url");
+    assert_eq!(
+        (long_url.pointer.as_str(), long_url.reason),
+        ("/properties/0/value", TooLong)
+    );
 }

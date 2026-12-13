@@ -946,3 +946,40 @@ async fn a_native_archive_names_the_makers_of_its_blocks_among_its_authors() {
     assert!(keys.contains(&left.as_str()), "{keys:?}");
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn spreadsheet_migration_warnings_carry_structured_spreadsheet_warning() {
+    use std::fmt::Write as _;
+
+    let ts = Setup::native().start().await.init_basic().await;
+    let long_title = "t".repeat(fvoci_model::BLOCK_TITLE_MAX_CHARS + 5);
+    let mut csv = String::from("Title,,Score\n");
+    for row in 0..105 {
+        let _ = writeln!(csv, "{long_title},note {row},{row}");
+    }
+    let upload = upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "warn.csv", csv.as_bytes()).await;
+    let inspected = inspect_upload(&ts.client, &upload).await;
+    let preview_warnings = inspected["warnings"].as_array().expect("preview warnings");
+    assert_eq!(preview_warnings[0]["code"], "csv_row_warning");
+    assert_eq!(preview_warnings[0]["reason"], "");
+    assert_eq!(
+        preview_warnings[0]["spreadsheetWarning"],
+        json!({"code": "headerMissing", "row": 1, "column": 1, "name": "B"})
+    );
+
+    let committed = commit_upload(&ts.client, &json!({ "uploadId": upload })).await;
+    let warnings = committed["summary"]["warnings"]
+        .as_array()
+        .expect("commit warnings");
+    assert_eq!(warnings[0]["code"], "csv_row_warning");
+    assert_eq!(warnings[0]["reason"], "");
+    assert_eq!(
+        warnings[0]["spreadsheetWarning"],
+        json!({"code": "headerMissing", "row": 1, "column": 1, "name": "B"})
+    );
+    let more = warnings.last().expect("overflow more entry");
+    assert_eq!(more["code"], "csv_row_warning");
+    assert_eq!(more["spreadsheetWarning"]["code"], "more");
+    assert_eq!(more["spreadsheetWarning"]["count"], 6);
+    ts.teardown().await;
+}

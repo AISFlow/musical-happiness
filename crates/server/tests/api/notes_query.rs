@@ -116,12 +116,12 @@ async fn assert_refused_queries(client: &crate::common::Client) {
         (
             json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "a\u{0000}b"}]}),
             "/propertyFilters/0/value",
-            Some("invalid"),
+            Some("invalid_characters"),
         ),
         (
             json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "x".repeat(501)}]}),
             "/propertyFilters/0/value",
-            Some("invalid"),
+            Some("too_long"),
         ),
         (json!(["not-an-object"]), "", None),
     ] {
@@ -193,6 +193,16 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
         assert_eq!(nothing.value(), json!([]), "{q}");
     }
 
+    assert_refused_frontmatter(client, &properties).await;
+    let unread = th
+        .client2
+        .put(&properties, &json!({"tags": ["mine"]}))
+        .await;
+    assert!(!unread.status.is_success(), "{}", unread.text());
+    th.teardown().await;
+}
+
+async fn assert_refused_frontmatter(client: &crate::common::Client, properties: &str) {
     for (sent, pointer, reason) in [
         (json!({"tags": ["a b"]}), "/tags/0", Some("invalid_format")),
         (
@@ -211,6 +221,15 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
             Some("reserved"),
         ),
         (
+            json!({"properties": [
+                {"key": "Owner", "type": "text", "value": "a"},
+                {"key": "owner", "type": "text", "value": "b"},
+                {"key": "Created", "type": "text", "value": "c"},
+            ]}),
+            "/properties/2/key",
+            Some("reserved"),
+        ),
+        (
             json!({"properties": [{"key": "a:b", "type": "text", "value": "a"}]}),
             "/properties/0/key",
             Some("invalid_characters"),
@@ -222,7 +241,7 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
         ),
         (json!(["not-an-object"]), "", None),
     ] {
-        let refused = client.put(&properties, &sent).await;
+        let refused = client.put(properties, &sent).await;
         assert_eq!(
             refused.status,
             StatusCode::BAD_REQUEST,
@@ -238,10 +257,4 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
             );
         }
     }
-    let unread = th
-        .client2
-        .put(&properties, &json!({"tags": ["mine"]}))
-        .await;
-    assert!(!unread.status.is_success(), "{}", unread.text());
-    th.teardown().await;
 }

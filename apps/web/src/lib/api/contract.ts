@@ -19157,8 +19157,16 @@ export interface components {
             code: components["schemas"]["ImportWarningCode"];
             /** @description Bounded source path or item label. */
             item: string;
-            /** @description Short explanation of what happened. */
+            /**
+             * @description Short explanation of what happened; empty when `Self::spreadsheet_warning` carries
+             *     the structured notice.
+             */
             reason: string;
+            /**
+             * @description Structured spreadsheet warning for `ImportWarningCode::CsvRowWarning`, worded by
+             *     the client in the reader's language.
+             */
+            spreadsheetWarning?: components["schemas"]["SpreadsheetWarning"];
         };
         /**
          * @description Stable machine-readable category for a skipped or degraded import item.

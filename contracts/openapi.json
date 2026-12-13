@@ -11315,8 +11315,12 @@
             "type": "string"
           },
           "reason": {
-            "description": "Short explanation of what happened.",
+            "description": "Short explanation of what happened; empty when `Self::spreadsheet_warning` carries\nthe structured notice.",
             "type": "string"
+          },
+          "spreadsheetWarning": {
+            "$ref": "#/components/schemas/SpreadsheetWarning",
+            "description": "Structured spreadsheet warning for `ImportWarningCode::CsvRowWarning`, worded by\nthe client in the reader's language."
           }
         },
         "required": [

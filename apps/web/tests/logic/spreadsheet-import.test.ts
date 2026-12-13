@@ -230,6 +230,12 @@ describe('readGrid', () => {
     ]);
   });
 
+  it('names a colliding blank header once with its final unique name', async () => {
+    const grid = await readGrid('b.csv', bytes('B,\nTask,Notes\n'), undefined);
+    expect(grid.headers).toEqual(['B', 'B (2)']);
+    expect(grid.warnings).toEqual([{ code: 'headerMissing', row: 1, column: 1, name: 'B (2)' }]);
+  });
+
   it('refuses what is past a bound or no spreadsheet as the server does', async () => {
     const tall = ['Title', ...Array.from({ length: 5_001 }, (_, row) => `row ${row}`)].join('\n');
     const wide = Array.from({ length: 65 }, (_, column) => `c${column}`).join(',');

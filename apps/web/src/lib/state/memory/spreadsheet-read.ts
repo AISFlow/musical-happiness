@@ -231,17 +231,16 @@ function headersOf(header: GridRow, width: number, warnings: SpreadsheetWarning[
     const text = Array.from((header.cells[index] ?? '').split(/\s+/).filter(Boolean).join(' '))
       .slice(0, MAX_HEADER_CHARS)
       .join('');
-    let base = text;
-    if (text === '') {
-      base = columnLetters(index);
-      warn(warnings, { code: 'headerMissing', row: header.number, column: index, name: base });
-    }
+    const isBlank = text === '';
+    const base = isBlank ? columnLetters(index) : text;
     let [name, count] = [base, 1];
     while (headers.some((seen) => seen.toLowerCase() === name.toLowerCase())) {
       count += 1;
       name = `${base} (${count})`;
     }
-    if (count > 1) {
+    if (isBlank) {
+      warn(warnings, { code: 'headerMissing', row: header.number, column: index, name });
+    } else if (count > 1) {
       warn(warnings, { code: 'headerRepeated', row: header.number, column: index, name });
     }
     headers.push(name);
