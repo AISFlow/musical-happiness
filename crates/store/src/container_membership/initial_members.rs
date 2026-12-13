@@ -20,17 +20,6 @@ use crate::notification_noting::Telling;
 use crate::webhook_outbox::Posting;
 use crate::{Store, container_team_access, containers, org_admin, workspace_membership};
 
-/// Result of atomically creating a container with initial direct users and teams.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreatedWithMembers {
-    /// Created direct memberships: the creator (admin) first, then initial direct users,
-    /// each with any inherited role from initially granted teams populated.
-    pub members: Vec<ContainerMember>,
-    /// Current non-guest user IDs belonging to any initially granted team (excluding
-    /// users who also received a direct membership).
-    pub team_member_ids: Vec<String>,
-}
-
 /// Failure when validating initial member grants during container creation.
 #[derive(Debug, thiserror::Error)]
 pub enum InitialMembersError {
@@ -49,7 +38,8 @@ pub enum InitialMembersError {
 impl Store {
     /// Creates `container` (and optional `first_view` block), makes `user_id` its admin,
     /// and writes every initial direct user and team grant from `initial` in one single
-    /// database transaction.
+    /// database transaction, returning the created direct memberships (creator first, then
+    /// initial direct users) with any inherited team role populated.
     ///
     /// Every initial user must be an active member of `container.workspace_id` in this
     /// organization (and workspace guests cannot be given `admin`), and every initial team
@@ -69,7 +59,7 @@ impl Store {
         mut first_view: Option<&mut Block>,
         user_id: &str,
         initial: &CheckedInitialMembers,
-    ) -> Result<CreatedWithMembers, InitialMembersError> {
+    ) -> Result<Vec<ContainerMember>, InitialMembersError> {
         let outcome = self
             .transaction(async |scope| {
                 create_in_tx(
@@ -83,7 +73,7 @@ impl Store {
             })
             .await;
         match outcome {
-            Ok(created) => Ok(created),
+            Ok(members) => Ok(members),
             Err(StoreError::GuestRoleLimit { index }) => {
                 Err(InitialMembersError::GuestRoleLimit { index })
             }
@@ -98,7 +88,7 @@ async fn create_in_tx(
     first_view: Option<&mut Block>,
     user_id: &str,
     initial: &CheckedInitialMembers,
-) -> Result<CreatedWithMembers, StoreError> {
+) -> Result<Vec<ContainerMember>, StoreError> {
     // 1. Hold organization then workspace (`Organization -> Workspace`), serializing
     //    against concurrent workspace/team deletion and membership changes.
     org_admin::hold_organization_row(scope).await?;
@@ -151,13 +141,10 @@ async fn create_in_tx(
 
     // 6. Batch-verify and write initial workspace team grants (`Organization` + `Workspace`
     //    are held, preventing concurrent team deletion), then populate inherited roles on
-    //    `members` and collect team-only member IDs in one query.
-    let team_member_ids = insert_initial_teams(scope, container, initial, &mut members).await?;
+    //    the bounded direct `members` slice in one query.
+    insert_initial_teams(scope, container, initial, &mut members).await?;
 
-    Ok(CreatedWithMembers {
-        members,
-        team_member_ids,
-    })
+    Ok(members)
 }
 
 /// Returns the deduplicated creator + initial user IDs sorted strictly ascending so row
@@ -260,9 +247,9 @@ async fn insert_initial_teams(
     container: &Container,
     initial: &CheckedInitialMembers,
     members: &mut [ContainerMember],
-) -> Result<Vec<String>, StoreError> {
+) -> Result<(), StoreError> {
     if initial.teams.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let org = scope.org()?;
     let team_ids: Vec<&str> = initial
@@ -311,7 +298,7 @@ async fn insert_initial_teams(
     }
     scope.execute(insert_sql).await?;
 
-    container_team_access::attach_inherited_and_team_only(scope, &container.id, members).await
+    container_team_access::attach_inherited_for_members(scope, &container.id, members).await
 }
 
 #[cfg(test)]

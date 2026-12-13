@@ -38,7 +38,7 @@ impl Outgoing for SyncedBlockChangedMessage<'_> {
 use super::{
     Access, CategoryContainersReorderMessage, CategoryReorderMessage, Hub, ListenerId, Outgoing,
     Readers, RemoveMemberMessage, RemovedMemberRef, TripChangedMessage, UpdateCategoryMessage,
-    UpdateClientConfigMessage, UpdateContainerMessage, UpdateMemberMessage, UpdateUserMessage,
+    UpdateClientConfigMessage, UpdateContainerMessage, UpdateUserMessage,
 };
 use crate::app::Former;
 use crate::auth::now_millis;
@@ -220,63 +220,8 @@ impl Hub {
         member: &ContainerMember,
     ) {
         let recipients = self.workspace_listeners(workspace_id);
-        let access = Access::Members {
-            workspace: workspace_id,
-            readers: Readers::Now(container_id),
-            also: None,
-        };
-        if member.inherited_role.is_none() && !member.synthetic {
-            let message = UpdateMemberMessage {
-                kind: "containerMemberChanged",
-                workspace_id,
-                member,
-            };
-            self.send(&recipients, &message, access).await;
-            return;
-        }
-        let (workers, guests) = self.partition_workspace_guests(&recipients, workspace_id);
-        if !workers.is_empty() {
-            let message = UpdateMemberMessage {
-                kind: "containerMemberChanged",
-                workspace_id,
-                member,
-            };
-            self.send(&workers, &message, access).await;
-        }
-        if !guests.is_empty() {
-            let mut for_guest = member.clone();
-            crate::app::members_as_told(
-                fvoci_model::WorkspaceRole::Guest,
-                std::slice::from_mut(&mut for_guest),
-            );
-            let message = UpdateMemberMessage {
-                kind: "containerMemberChanged",
-                workspace_id,
-                member: &for_guest,
-            };
-            self.send(&guests, &message, access).await;
-        }
-    }
-
-    fn partition_workspace_guests(
-        &self,
-        ids: &[ListenerId],
-        workspace_id: &str,
-    ) -> (Vec<ListenerId>, Vec<ListenerId>) {
-        let listeners = self.listeners();
-        let (mut workers, mut guests) = (Vec::new(), Vec::new());
-        for &id in ids {
-            let is_guest = listeners.by_id.get(&id).is_some_and(|listener| {
-                listener.workspace_roles.get(workspace_id)
-                    == Some(&fvoci_model::WorkspaceRole::Guest)
-            });
-            if is_guest {
-                guests.push(id);
-            } else {
-                workers.push(id);
-            }
-        }
-        (workers, guests)
+        self.send_member_change(&recipients, workspace_id, container_id, member)
+            .await;
     }
 
     /// Tells the board's members in the workspace, and the removed user, that a membership

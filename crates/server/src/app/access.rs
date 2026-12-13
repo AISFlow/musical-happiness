@@ -63,7 +63,7 @@ impl ContainerAccess {
     pub fn my_permissions(&self) -> MyContainerPermissions {
         let offer = self.join_offer();
         MyContainerPermissions {
-            permissions: self.grant.to_container_permissions(),
+            permissions: permissions::container_permissions(self.grant, self.container.kind),
             join_permissions: offer.map(|(_, permissions)| permissions),
             join_role: offer.map(|(role, _)| role),
         }

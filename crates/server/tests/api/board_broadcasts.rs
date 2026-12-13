@@ -3,7 +3,10 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use fvoci_model::{Container, ContainerVisibility, ContainersAndBlocks};
+use fvoci_model::{
+    Container, ContainerMember, ContainerRole, ContainerVisibility, ContainersAndBlocks,
+    MinimumRole,
+};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -14,8 +17,9 @@ use crate::boards::{
     board_with_admin, delete_member, duplicate_board, editor, insert_block, member, new_board,
     patch_board, undelete_board, update_member, view_block,
 };
-use crate::common::TEST_WS;
-use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::common::{
+    Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
+};
 
 /// How long to wait for a message that should arrive.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -44,6 +48,14 @@ impl WorkspaceSocket {
             .expect("workspaceSubscribed", "/workspaceId", workspace_id)
             .await;
         socket
+    }
+
+    /// Sends `subscribeWorkspace` again on this existing socket and awaits `workspaceSubscribed`.
+    pub(crate) async fn resubscribe(&mut self, workspace_id: &str) {
+        self.send(json!({"type": "subscribeWorkspace", "workspaceId": workspace_id}))
+            .await;
+        self.expect("workspaceSubscribed", "/workspaceId", workspace_id)
+            .await;
     }
 
     async fn send(&mut self, command: Value) {
@@ -385,5 +397,201 @@ async fn duplicate_container_is_broadcast() {
         .expect("containerMemberChanged", "/member/containerId", copy_id)
         .await;
     assert_eq!(message["member"]["userId"], json!(user1.id), "{message}");
+    th.teardown().await;
+}
+
+async fn demote_to_guest_and_resubscribe(
+    admin: &Client,
+    user_id: &str,
+    socket: &mut WorkspaceSocket,
+) {
+    admin
+        .put(
+            &format!("{ROOT_WS}/members/{user_id}"),
+            &json!({"role": "guest"}),
+        )
+        .await
+        .check_ok();
+    let role_ev = socket
+        .expect("workspaceRoleChanged", "/userId", user_id)
+        .await;
+    assert_eq!(role_ev["role"], json!("guest"), "{role_ev}");
+    socket
+        .expect("workspaceUnsubscribed", "/workspaceId", ROOT_WORKSPACE_ID)
+        .await;
+    socket.resubscribe(ROOT_WORKSPACE_ID).await;
+}
+
+fn assert_redacted_guest_member_event(ev: &Value, expected_role: &str) {
+    assert_eq!(ev["member"]["role"], json!(expected_role), "{ev}");
+    assert_eq!(ev["member"]["effectiveRole"], json!(expected_role), "{ev}");
+    assert!(
+        ev["member"].get("inheritedRole").is_none(),
+        "demoted guest must not receive inheritedRole: {ev}"
+    );
+    assert!(
+        ev["member"].get("synthetic").is_none(),
+        "demoted guest must not receive synthetic flag: {ev}"
+    );
+}
+
+async fn assert_synthetic_guest_redaction_race(
+    th: &TestServer,
+    board_id: &str,
+    team_only_id: &str,
+    demoted_id: &str,
+    admin_ws: &mut WorkspaceSocket,
+    demoted_ws: &mut WorkspaceSocket,
+) {
+    let synthetic_member = ContainerMember {
+        container_id: board_id.to_owned(),
+        user_id: team_only_id.to_owned(),
+        role: ContainerRole::Editor,
+        inherited_role: Some(MinimumRole::Editor),
+        synthetic: true,
+    };
+    let pause = th.app.ws().pause_next_dispatch();
+    let ws = th.app.ws().clone();
+    let bid = board_id.to_owned();
+    let send_task = tokio::spawn(async move {
+        ws.broadcast_member_change(ROOT_WORKSPACE_ID, &bid, &synthetic_member)
+            .await;
+    });
+    tokio::time::timeout(PATIENCE, pause.reached())
+        .await
+        .expect("synthetic dispatch reaches pause");
+    demote_to_guest_and_resubscribe(&th.client, demoted_id, demoted_ws).await;
+    pause.resume();
+    send_task.await.expect("broadcast task completes");
+
+    let synthetic_ev = demoted_ws
+        .expect("containerMemberChanged", "/member/userId", team_only_id)
+        .await;
+    assert_redacted_guest_member_event(&synthetic_ev, "editor");
+    let admin_syn_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", team_only_id)
+        .await;
+    assert_eq!(
+        admin_syn_ev["member"]["synthetic"],
+        json!(true),
+        "{admin_syn_ev}"
+    );
+    assert_eq!(
+        admin_syn_ev["member"]["inheritedRole"],
+        json!("editor"),
+        "{admin_syn_ev}"
+    );
+}
+
+/// Regression test for the guest WS redaction race: a direct board reader demoted to
+/// `WorkspaceRole::Guest` and resubscribed on the same socket while a `containerMemberChanged`
+/// dispatch is in flight must receive the redacted payload (`inheritedRole` and `synthetic`
+/// omitted, `effectiveRole` preserved) on the visibility-revision retry.
+#[tokio::test]
+async fn demoted_guest_resubscribing_mid_dispatch_receives_redacted_member_change() {
+    let th = Setup::native().start().await.init_basic().await;
+    let admin = &th.client;
+    let admin_id = admin.me().await.id;
+    let reader = &th.client2;
+    let reader_id = reader.me().await.id;
+    let second_reader = th.add_user("race-reader-2").await;
+    let second_id = second_reader.me().await.id;
+    let boosted = th.add_user("race-boosted").await;
+    let boosted_id = boosted.me().await.id;
+    let team_only_id = th.add_user("race-team-only").await.me().await.id;
+
+    let board = board_with_admin(
+        &th,
+        new_board(
+            ROOT_WORKSPACE_ID,
+            ContainerVisibility::Private,
+            "Race Board",
+        ),
+        &admin_id,
+    )
+    .await;
+    for uid in [&reader_id, &second_id, &boosted_id] {
+        admin
+            .add_member_in(
+                ROOT_WORKSPACE_ID,
+                &member(&board.id, uid, ContainerRole::Viewer),
+            )
+            .await
+            .check_ok();
+    }
+    let team: Value = admin
+        .post(&format!("{ROOT_WS}/teams"), &json!({"name": "Editors"}))
+        .await
+        .ok_json();
+    let team_id = team["id"].as_str().expect("team id");
+    admin
+        .put(
+            &format!("{ROOT_WS}/teams/{team_id}/members/{boosted_id}"),
+            &json!({}),
+        )
+        .await
+        .check_no_content();
+    admin
+        .put(
+            &format!("{ROOT_WS}/containers/{}/teams/{team_id}", board.id),
+            &json!({"role": "editor"}),
+        )
+        .await
+        .check_no_content();
+
+    let mut admin_ws = WorkspaceSocket::subscribe(&th, admin, ROOT_WORKSPACE_ID, &admin_id).await;
+    let mut reader_ws =
+        WorkspaceSocket::subscribe(&th, reader, ROOT_WORKSPACE_ID, &reader_id).await;
+    let mut second_ws =
+        WorkspaceSocket::subscribe(&th, &second_reader, ROOT_WORKSPACE_ID, &second_id).await;
+    admin_ws.drain().await;
+    reader_ws.drain().await;
+    second_ws.drain().await;
+
+    // 1. Real `updateMember` carrying `inheritedRole`: demote `reader` while dispatch is paused.
+    let pause = th.app.ws().pause_next_dispatch();
+    admin
+        .put(
+            &format!("{ROOT_WS}/containers/{}/members/{boosted_id}", board.id),
+            &json!({"role": "commenter"}),
+        )
+        .await
+        .check_ok();
+    tokio::time::timeout(PATIENCE, pause.reached())
+        .await
+        .expect("updateMember dispatch reaches pause");
+    demote_to_guest_and_resubscribe(admin, &reader_id, &mut reader_ws).await;
+    pause.resume();
+
+    let guest_ev = reader_ws
+        .expect("containerMemberChanged", "/member/userId", &boosted_id)
+        .await;
+    assert_redacted_guest_member_event(&guest_ev, "editor");
+    let admin_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", &boosted_id)
+        .await;
+    assert_eq!(admin_ev["member"]["role"], json!("commenter"), "{admin_ev}");
+    assert_eq!(
+        admin_ev["member"]["inheritedRole"],
+        json!("editor"),
+        "{admin_ev}"
+    );
+    assert_eq!(
+        admin_ev["member"]["effectiveRole"],
+        json!("editor"),
+        "{admin_ev}"
+    );
+
+    // 2. Synthetic member change (`synthetic: true` + `inheritedRole`): demote `second_reader`.
+    assert_synthetic_guest_redaction_race(
+        &th,
+        &board.id,
+        &team_only_id,
+        &second_id,
+        &mut admin_ws,
+        &mut second_ws,
+    )
+    .await;
+
     th.teardown().await;
 }

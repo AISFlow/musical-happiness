@@ -390,6 +390,12 @@ async fn join_offer_handles_workspace_admins_guests_team_members_and_diaries() {
         .ok_json();
     assert!(team_journal.get("joinPermissions").is_none());
 
+    assert_diary_permissions_block_sharing_and_role_management(admin).await;
+
+    th.teardown().await;
+}
+
+async fn assert_diary_permissions_block_sharing_and_role_management(admin: &Client) {
     let own_ws = own_workspace(admin).await.id;
     let diary_path = a_diary(admin, &format!("/w/{own_ws}")).await;
     let diary_id = crate::diaries::last_of(&diary_path);
@@ -397,11 +403,58 @@ async fn join_offer_handles_workspace_admins_guests_team_members_and_diaries() {
         .get(&format!("/w/{own_ws}/containers/{diary_id}"))
         .await
         .ok_json();
-    assert_eq!(diary_read["permissions"]["canEdit"], json!(true));
-    assert_eq!(diary_read["permissions"]["canDelete"], json!(true));
-    assert!(diary_read.get("joinPermissions").is_none());
-
-    th.teardown().await;
+    let diary_my_perms: Value = admin
+        .get(&format!("/w/{own_ws}/containers/{diary_id}/my-permissions"))
+        .await
+        .ok_json();
+    assert_eq!(
+        diary_read["permissions"]["canEdit"],
+        json!(true),
+        "diary owner canEdit on getContainer"
+    );
+    assert_eq!(
+        diary_read["permissions"]["canDelete"],
+        json!(true),
+        "diary owner canDelete on getContainer"
+    );
+    assert_eq!(
+        diary_read["permissions"]["canShare"],
+        json!(false),
+        "getContainer must report canShare=false for diaries"
+    );
+    assert_eq!(
+        diary_read["permissions"]["canManageRoles"],
+        json!(false),
+        "getContainer must report canManageRoles=false for diaries"
+    );
+    assert!(
+        diary_read.get("joinPermissions").is_none(),
+        "diary getContainer omits joinPermissions"
+    );
+    assert_eq!(
+        diary_my_perms["canEdit"],
+        json!(true),
+        "diary owner canEdit on getMyContainerPermissions"
+    );
+    assert_eq!(
+        diary_my_perms["canDelete"],
+        json!(true),
+        "diary owner canDelete on getMyContainerPermissions"
+    );
+    assert_eq!(
+        diary_my_perms["canShare"],
+        json!(false),
+        "getMyContainerPermissions must report canShare=false for diaries"
+    );
+    assert_eq!(
+        diary_my_perms["canManageRoles"],
+        json!(false),
+        "getMyContainerPermissions must report canManageRoles=false for diaries"
+    );
+    assert!(
+        diary_my_perms.get("joinPermissions").is_none(),
+        "diary getMyContainerPermissions omits joinPermissions"
+    );
 }
 
 /// S7: `ContainerMember.effectiveRole` resolves direct role vs team inheritance on
@@ -686,11 +739,25 @@ async fn workspace_members_carry_server_assignable_roles() {
             .expect("workspace member missing")
     };
 
-    // Sole workspace admin cannot be demoted (409 last_admin), so `member` is omitted.
+    // Sole workspace admin cannot be demoted (409 last_admin), so `member` is omitted on
+    // both `getWorkspaceMembers` and unchanged-role `setWorkspaceRole`.
     assert_eq!(
         find(&members, &admin_id)["assignableRoles"],
         json!(["admin"]),
         "sole admin cannot be demoted"
+    );
+    let sole_unchanged: Value = admin
+        .put(
+            &format!("{ROOT_WS}/members/{admin_id}"),
+            &json!({"role": "admin"}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(sole_unchanged["role"], json!("admin"));
+    assert_eq!(
+        sole_unchanged["assignableRoles"],
+        json!(["admin"]),
+        "unchanged sole-admin PUT keeps sole-admin protection"
     );
     assert_eq!(
         find(&members, &member_id)["assignableRoles"],
@@ -711,6 +778,19 @@ async fn workspace_members_carry_server_assignable_roles() {
         .ok_json();
     assert_eq!(promoted["role"], json!("admin"));
     assert_eq!(promoted["assignableRoles"], json!(["admin", "member"]));
+    let admin_unchanged: Value = admin
+        .put(
+            &format!("{ROOT_WS}/members/{admin_id}"),
+            &json!({"role": "admin"}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(admin_unchanged["role"], json!("admin"));
+    assert_eq!(
+        admin_unchanged["assignableRoles"],
+        json!(["admin", "member"]),
+        "unchanged admin PUT reports demotable once another admin exists"
+    );
     let two_admins: Value = admin.get(&format!("{ROOT_WS}/members")).await.ok_json();
     assert_eq!(
         find(&two_admins, &admin_id)["assignableRoles"],

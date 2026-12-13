@@ -127,7 +127,7 @@ async fn handle_set_workspace_role(
 ) -> ApiResult {
     let ws = managing_people(ws)?;
     let change: WorkspaceRoleChange = decode_object(&body)?;
-    let mut member = ws
+    let mut outcome = ws
         .app
         .change_workspace_role(
             &ws.workspace_id,
@@ -138,21 +138,16 @@ async fn handle_set_workspace_role(
         .await?;
     let mut actor = ws.actor();
     if place.user_id == ws.caller.user_id {
-        actor.workspace = Some(member.role);
+        actor.workspace = Some(outcome.member.role);
     }
-    let admin_count = if member.role == WorkspaceRole::Admin {
-        ws.app
-            .workspace_members(&ws.workspace_id)
-            .await?
-            .iter()
-            .filter(|entry| entry.role == WorkspaceRole::Admin)
-            .count()
+    let admin_count = if outcome.member.role == WorkspaceRole::Admin {
+        1 + usize::from(outcome.another_admin)
     } else {
         0
     };
-    member.assignable_roles =
-        permissions::assignable_workspace_roles(actor, ws.kind, member.role, admin_count);
-    Ok(json_response(&member))
+    outcome.member.assignable_roles =
+        permissions::assignable_workspace_roles(actor, ws.kind, outcome.member.role, admin_count);
+    Ok(json_response(&outcome.member))
 }
 
 /// Take a member out of a workspace

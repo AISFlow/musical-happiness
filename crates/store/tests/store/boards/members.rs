@@ -320,7 +320,7 @@ async fn save_member_stores_the_direct_role_only() {
 // atomically inside the store.
 
 #[tokio::test]
-async fn add_member_stores_a_new_membership_and_returns_none() {
+async fn add_member_stores_a_new_membership_and_returns_new() {
     let test = common::setup().await;
     let user_id = common::user(&test, "user").await;
     let workspace_id = common::workspace(&test).await;

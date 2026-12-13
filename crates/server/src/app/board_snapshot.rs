@@ -81,12 +81,13 @@ impl App {
             .collect::<Result<Vec<Card>, AppError>>()?;
         members_as_told(role, &mut members);
         tracing::debug!(board_id, user_id, cards = cards.len(), "GetBoardSnapshot");
+        let permissions = permissions::container_permissions(grant, board.kind);
         Ok(BoardSnapshot {
             board,
             views: views.into_iter().map(Block::outward).collect(),
             cards,
             members,
-            permissions: grant.to_container_permissions(),
+            permissions,
             join_permissions: join.map(|(_, permissions)| permissions),
             join_role: join.map(|(role, _)| role),
             users,

@@ -1,8 +1,10 @@
 //! Effective board memberships, without turning inherited roles into stored direct roles.
 
+use std::collections::HashMap;
+
 use fvoci_model::{Container, ContainerMember, ContainerRole, MinimumRole};
 
-use crate::db::{Id, Scope, Sql, SqlFragment};
+use crate::db::{Id, Ids, Scope, Sql, SqlFragment};
 use crate::{Store, StoreError, containers};
 
 /// All container-level facts needed to resolve container access (`containers` row,
@@ -134,18 +136,11 @@ pub(crate) async fn access_facts(
         }),
         None => None,
     };
-    let team_role = match row.opt_int(member_col + 1)? {
-        None => None,
-        Some(3) => Some(ContainerRole::Editor),
-        Some(2) => Some(ContainerRole::Commenter),
-        Some(1) => Some(ContainerRole::Viewer),
-        Some(other) => {
-            return Err(StoreError::Corrupt {
-                column: "role",
-                reason: format!("invalid team board role rank {other}"),
-            });
-        }
-    };
+    let team_role = row
+        .opt_int(member_col + 1)?
+        .map(role_from_rank)
+        .transpose()?
+        .map(ContainerRole::from);
     Ok(ContainerAccessFacts {
         container,
         member,
@@ -231,35 +226,70 @@ pub(crate) async fn attach_inherited(
 }
 
 /// Populates `inherited_role` for each direct member in `members` from active team
-/// assignments on `container_id` in one query, returning the sorted list of nonguest team
-/// member IDs that have no direct membership in `members`.
-pub(crate) async fn attach_inherited_and_team_only(
+/// assignments on `container_id` in one bounded query (`tm.user_id = ANY(...)`),
+/// aggregated per user in SQL and applied in O(members) time.
+pub(crate) async fn attach_inherited_for_members(
     scope: &mut Scope<'_>,
     container_id: &str,
     members: &mut [ContainerMember],
-) -> Result<Vec<String>, StoreError> {
-    let mut sql = inherited(scope)?;
-    sql.push_bind(" AND bt.container_id = ", Id(container_id))
+) -> Result<(), StoreError> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let user_ids: Vec<&str> = members
+        .iter()
+        .map(|member| member.user_id.as_str())
+        .collect();
+    let org = scope.org()?;
+    let mut sql = scope.sql(
+        "SELECT tm.user_id, CAST(MAX(CASE bt.role \
+           WHEN 'editor' THEN 3 \
+           WHEN 'commenter' THEN 2 \
+           WHEN 'viewer' THEN 1 \
+           ELSE 99 END) AS BIGINT) \
+         FROM container_teams bt JOIN ",
+    );
+    sql.push(&crate::teams::present_members(scope))
         .push(
-            " AND EXISTS (SELECT 1 FROM organizations o \
-              WHERE o.id = bt.org_id AND o.deleted_at IS NULL)",
+            " tm ON tm.team_id = bt.team_id \
+             AND tm.workspace_id = bt.workspace_id \
+             AND tm.org_id = bt.org_id \
+             WHERE bt.org_id = ",
+        )
+        .bind(org)
+        .push_bind(" AND bt.container_id = ", Id(container_id))
+        .push_bind(" AND tm.user_id = ANY(", Ids(&user_ids))
+        .push(
+            ") AND EXISTS (SELECT 1 FROM organizations o \
+               WHERE o.id = bt.org_id AND o.deleted_at IS NULL) \
+             GROUP BY tm.user_id",
         );
-    let mut team_only = std::collections::BTreeSet::new();
+    let mut by_user: HashMap<String, MinimumRole> = HashMap::new();
     for row in scope.fetch_all(sql).await? {
-        let user_id = row.id(1)?;
-        let role = parse_role(&row.text(2)?)?;
-        if let Some(member) = members.iter_mut().find(|m| m.user_id == user_id) {
-            if member
+        by_user.insert(row.id(0)?, role_from_rank(row.int(1)?)?);
+    }
+    for member in members {
+        if let Some(&role) = by_user.get(&member.user_id)
+            && member
                 .inherited_role
                 .is_none_or(|old| ContainerRole::from(old) < ContainerRole::from(role))
-            {
-                member.inherited_role = Some(role);
-            }
-        } else {
-            team_only.insert(user_id);
+        {
+            member.inherited_role = Some(role);
         }
     }
-    Ok(team_only.into_iter().collect())
+    Ok(())
+}
+
+fn role_from_rank(rank: i64) -> Result<MinimumRole, StoreError> {
+    match rank {
+        3 => Ok(MinimumRole::Editor),
+        2 => Ok(MinimumRole::Commenter),
+        1 => Ok(MinimumRole::Viewer),
+        other => Err(StoreError::Corrupt {
+            column: "role",
+            reason: format!("invalid team board role rank {other}"),
+        }),
+    }
 }
 
 pub(crate) fn parse_role(value: &str) -> Result<MinimumRole, StoreError> {

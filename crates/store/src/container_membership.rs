@@ -1,7 +1,7 @@
 //! Making a user a member of a board, and recording it where that is to be accounted for.
 
 mod initial_members;
-pub use initial_members::{CreatedWithMembers, InitialMembersError};
+pub use initial_members::InitialMembersError;
 
 use fvoci_model::{ContainerMember, ContainerRole, WorkspaceRole};
 

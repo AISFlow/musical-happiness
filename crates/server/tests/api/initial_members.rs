@@ -79,6 +79,8 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
     }
 
     let mut admin_ws = WorkspaceSocket::subscribe(&th, admin, ROOT_WORKSPACE_ID, &admin_id).await;
+    let mut team_user_ws =
+        WorkspaceSocket::subscribe(&th, &team_user, ROOT_WORKSPACE_ID, &team_user_id).await;
 
     // 1. Private board with firstView + initial users (including creator as admin and a
     //    direct viewer who also inherits commenter from the granted team) + team.
@@ -113,6 +115,26 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
     assert_eq!(boosted_ev["member"]["role"], json!("viewer"));
     assert_eq!(boosted_ev["member"]["inheritedRole"], json!("commenter"));
     assert_eq!(boosted_ev["member"]["effectiveRole"], json!("commenter"));
+
+    // Team-only members receive the new board via `announce_created` (`containerChanged`
+    // and bounded direct `containerMemberChanged`) with zero per-team-user
+    // `containerMemberRemoved` fan-out.
+    team_user_ws
+        .expect("containerChanged", "/container/id", &board.id)
+        .await;
+    team_user_ws
+        .expect("containerMemberChanged", "/member/userId", &admin_id)
+        .await;
+    for (label, rest) in [
+        ("admin", admin_ws.drain().await),
+        ("team_user", team_user_ws.drain().await),
+    ] {
+        assert!(
+            rest.iter()
+                .all(|ev| ev["type"] != json!("containerMemberRemoved")),
+            "{label} must not receive per-team-user containerMemberRemoved events: {rest:?}"
+        );
+    }
 
     assert_initial_board_members_and_access(
         &board.id,

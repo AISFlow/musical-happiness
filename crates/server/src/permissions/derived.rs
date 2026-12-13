@@ -2,13 +2,31 @@
 //! [`super::comment_permission`], and [`super::may_become`].
 
 use fvoci_model::{
-    ContainerMember, ContainerPermissions, ContainerRole, MinimumRole, OrgKind, WorkspaceRole,
+    ContainerKind, ContainerKinds, ContainerMember, ContainerPermissions, ContainerRole,
+    MinimumRole, OrgKind, WorkspaceRole,
 };
 
 use super::{
     Actor, CommentAction, ContainerFacts, ContainerPermission, ContainerScope, Grant,
     WorkspacePermission, allows_in_workspace, comment_permission, grant, may_become,
 };
+
+/// Projects `grant` into the wire [`ContainerPermissions`] flags for a container of `kind`.
+///
+/// Reflects kind-level wall restrictions: diaries are personal-only (refused by `InLinked`
+/// and `InShared`), so `can_share` and `can_manage_roles` are always `false` on
+/// [`ContainerKind::Diary`].
+#[must_use]
+pub const fn container_permissions(grant: Grant, kind: ContainerKind) -> ContainerPermissions {
+    let mut perms = grant.to_container_permissions();
+    if !ContainerKinds::LINKED.holds(kind) {
+        perms.can_share = false;
+    }
+    if !ContainerKinds::SHARED.holds(kind) {
+        perms.can_manage_roles = false;
+    }
+    perms
+}
 
 /// What joining an open container would grant `actor` when `grant` permits
 /// [`ContainerPermission::Join`], or `None` otherwise.
@@ -287,5 +305,33 @@ mod tests {
             assignable_workspace_roles(MEMBER, OrgKind::Shared, Member, 2),
             Vec::<WorkspaceRole>::new()
         );
+    }
+
+    #[test]
+    fn container_permissions_clears_share_and_role_management_on_diaries_only() {
+        let admin_grant = grant(
+            WORKSPACE_ADMIN,
+            ContainerFacts {
+                scope: ContainerScope::InvitedOnly,
+                role: Some(ContainerRole::Admin),
+                team_role: None,
+            },
+        );
+        let diary = container_permissions(admin_grant, ContainerKind::Diary);
+        assert!(diary.can_edit && diary.can_delete && diary.can_manage_properties);
+        assert!(!diary.can_share, "diaries cannot be publicly shared");
+        assert!(!diary.can_manage_roles, "diaries have no shared members");
+
+        for kind in [
+            ContainerKind::Board,
+            ContainerKind::Wiki,
+            ContainerKind::Course,
+            ContainerKind::Trip,
+            ContainerKind::Journal,
+        ] {
+            let perms = container_permissions(admin_grant, kind);
+            assert!(perms.can_share, "{kind:?} can be shared");
+            assert!(perms.can_manage_roles, "{kind:?} can manage roles");
+        }
     }
 }

@@ -16,17 +16,21 @@
 //! among them. With everything held the list is read again, and if it has grown the
 //! transaction is given up and made anew, in the same order, with the board in it.
 
-use std::collections::BTreeSet;
+mod locks;
 
-use fvoci_model::{ContainerMember, ContainerRole, WorkspaceMember, WorkspaceRole};
+use fvoci_model::{ContainerRole, WorkspaceMember, WorkspaceRole};
+
+use locks::{hand_over, holds_every_container_of};
+pub(crate) use locks::{
+    held_role, hold_containers_of, hold_workspace, is_only_administrator, is_workspace_here,
+};
 
 use crate::Store;
-use crate::audit::{self, AuditEntry};
-use crate::containers::{delete_member, find_member, lock_container, save_member};
-use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope};
+use crate::containers::delete_member;
+use crate::db::{FromRow, Id, Row, Scope};
 use crate::error::StoreError;
 use crate::trash::{self, TrashedRoles};
-use crate::{members, org_admin, person_names};
+use crate::{org_admin, person_names};
 
 /// How often a change is made anew because the user came onto another board while its
 /// locks were waited for.
@@ -36,10 +40,13 @@ const ATTEMPTS: usize = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MembershipChange {
     /// It is done. The boards that would have been left without an admin by it, of
-    /// which who did it is the admin now.
+    /// which who did it is the admin now, and whether another workspace administrator
+    /// exists beside the target.
     Done {
         /// The identifiers of those boards.
         taken_over: Vec<String>,
+        /// Whether another member besides the target administers the workspace.
+        another_admin: bool,
     },
     /// The user is no member of the workspace, or there is no such workspace in use.
     NotAMember,
@@ -174,7 +181,7 @@ async fn change_role(
     }
     // The boards before the membership, as every write of a board's members has them;
     // those in the trash too, as a restore has them.
-    let containers = if to == WorkspaceRole::Guest {
+    let containers = if from != to && to == WorkspaceRole::Guest {
         let containers = hold_containers_of(scope, workspace_id, user_id).await?;
         let _ = trash::hold_deleted_containers(scope, workspace_id).await?;
         containers
@@ -187,6 +194,14 @@ async fn change_role(
             return Ok(Some(MembershipChange::RoleIs(current)));
         }
         Some(_) => {}
+    }
+    if from == to {
+        let another_admin = to == WorkspaceRole::Admin
+            && !is_only_administrator(scope, workspace_id, user_id).await?;
+        return Ok(Some(MembershipChange::Done {
+            taken_over: Vec::new(),
+            another_admin,
+        }));
     }
     if to == WorkspaceRole::Guest
         && !holds_every_container_of(scope, workspace_id, user_id, &containers).await?
@@ -238,7 +253,12 @@ async fn change_role(
         crate::board_forms::forget_booking_host_in_workspace(scope, workspace_id, user_id).await?;
         crate::favorites::forget_user_in_workspace_unjoined(scope, workspace_id, user_id).await?;
     }
-    Ok(Some(MembershipChange::Done { taken_over }))
+    let another_admin =
+        to == WorkspaceRole::Admin && !is_only_administrator(scope, workspace_id, user_id).await?;
+    Ok(Some(MembershipChange::Done {
+        taken_over,
+        another_admin,
+    }))
 }
 
 /// One try at [`Store::remove_workspace_member`], in its transaction: `None` if the
@@ -306,7 +326,10 @@ async fn remove(
         crate::board_forms::forget_booking_host_in_organization(scope, user_id).await?;
         crate::reactions::forget_user_in_organization(scope, user_id).await?;
     }
-    Ok(Some(MembershipChange::Done { taken_over }))
+    Ok(Some(MembershipChange::Done {
+        taken_over,
+        another_admin: true,
+    }))
 }
 
 /// Whether `user_id` is still in the scope's organization: a member of it, or of one of
@@ -359,154 +382,4 @@ pub(crate) fn role_from(text: &str) -> Result<WorkspaceRole, StoreError> {
             column: "role",
             reason: error.to_string(),
         })
-}
-
-/// Whether a workspace in use of the scope's organization has the identifier: read and
-/// not held, for a write that refuses one of another organization, or gone, as not
-/// there before it writes anything.
-pub(crate) async fn is_workspace_here(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("SELECT id FROM workspaces WHERE id = ");
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND org_id = ", scope.org()?)
-        .push(" AND deleted_at IS NULL");
-    scope.exists(sql).await
-}
-
-/// Holds a workspace in use of the scope's organization against other changes of who
-/// is in it; says whether there is such a workspace. The lock leaves alone whoever
-/// stores a row that refers to the workspace (a board, a membership, a record of the
-/// audit log), as the lock of a board does for the board.
-pub(crate) async fn hold_workspace(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("SELECT id FROM workspaces WHERE id = ");
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND org_id = ", scope.org()?)
-        .push(" AND deleted_at IS NULL");
-    sql.push_lock(scope.row_lock(LockRank::Workspace, workspace_id, RowLock::NoKeyUpdate));
-    scope.exists(sql).await
-}
-
-/// Holds every board of the workspace the user has a role on, in the order of their
-/// identifiers, and returns those that are there: one that went to the trash while
-/// this waited is none of them.
-pub(crate) async fn hold_containers_of(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-) -> Result<Vec<String>, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT bm.container_id FROM container_members AS bm JOIN containers AS b ON b.id = bm.container_id \
-         WHERE b.workspace_id = ",
-    );
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND bm.user_id = ", Id(user_id));
-    let mut found = BTreeSet::new();
-    for row in scope.fetch_all(sql).await? {
-        found.insert(row.id(0)?);
-    }
-    let mut held = Vec::with_capacity(found.len());
-    for container_id in found {
-        if lock_container(scope, &container_id).await? {
-            held.push(container_id);
-        }
-    }
-    Ok(held)
-}
-
-/// Whether every board of the workspace the user has a role on is among `held`: read
-/// once their membership is held too, it tells of a board they made, or were put on,
-/// while the locks were waited for.
-async fn holds_every_container_of(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-    held: &[String],
-) -> Result<bool, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT bm.container_id FROM container_members AS bm JOIN containers AS b ON b.id = bm.container_id \
-         WHERE b.workspace_id = ",
-    );
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND bm.user_id = ", Id(user_id));
-    for row in scope.fetch_all(sql).await? {
-        if !held.contains(&row.id(0)?) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// What the user is in the workspace, held against whoever counts them among the
-/// admins of a board until this transaction ends; `None` for who is no member.
-pub(crate) async fn held_role(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-) -> Result<Option<WorkspaceRole>, StoreError> {
-    let mut sql = scope.sql("SELECT role FROM workspace_members WHERE workspace_id = ");
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND user_id = ", Id(user_id));
-    sql.push_lock(scope.row_lock(
-        LockRank::WorkspaceMembers,
-        &format!("{workspace_id}:{user_id}"),
-        RowLock::Update,
-    ));
-    match scope.fetch_optional(sql).await? {
-        Some(row) => role_from(&row.text(0)?).map(Some),
-        None => Ok(None),
-    }
-}
-
-/// Whether no other member of the workspace than the user administers it.
-pub(crate) async fn is_only_administrator(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("SELECT 1 FROM workspace_members WHERE workspace_id = ");
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND user_id <> ", Id(user_id))
-        .push_bind(" AND role = ", WorkspaceRole::Admin.as_str())
-        .push(" LIMIT 1");
-    Ok(!scope.exists(sql).await?)
-}
-
-/// Makes `by` the admin of each of `containers`, which are held, that `user_id` is the only
-/// admin of, before `user_id` stops being one, and returns those boards. A board `by`
-/// had no role on is recorded as taken.
-async fn hand_over(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    containers: &[String],
-    user_id: &str,
-    by: &str,
-) -> Result<Vec<String>, StoreError> {
-    let mut taken_over = Vec::new();
-    for container_id in containers {
-        let administers = find_member(scope, container_id, user_id)
-            .await?
-            .is_some_and(|member| member.role == ContainerRole::Admin);
-        if !administers || !members::is_only_admin(scope, container_id, user_id).await? {
-            continue;
-        }
-        let had_a_role = find_member(scope, container_id, by).await?.is_some();
-        let admin = ContainerMember::new(container_id, by, ContainerRole::Admin);
-        save_member(scope, &admin).await?;
-        if !had_a_role {
-            let entry = AuditEntry::new(
-                workspace_id,
-                by,
-                fvoci_model::AuditAction::SelfAddedToContainer,
-                container_id,
-            );
-            audit::record_entry(scope, &entry).await?;
-        }
-        taken_over.push(container_id.clone());
-    }
-    Ok(taken_over)
 }

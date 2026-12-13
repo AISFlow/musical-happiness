@@ -2,7 +2,7 @@
 //! initial direct user and team grants.
 
 use fvoci_model::{Block, CheckedInitialMembers, Container, ContainersAndBlocks, new_id};
-use fvoci_store::{AddedToContainerNotice, CreatedWithMembers, InitialMembersError};
+use fvoci_store::{AddedToContainerNotice, InitialMembersError};
 
 use super::App;
 use crate::error::{AppError, Reason};
@@ -34,10 +34,7 @@ impl App {
         }
         self.require_makes(&container)?;
 
-        let CreatedWithMembers {
-            members,
-            team_member_ids,
-        } = {
+        let members = {
             let _structure = self.collab().changing_structure(self, &container.id).await;
             self.store()
                 .create_container_with_initial_members(
@@ -55,20 +52,10 @@ impl App {
             blocks: first_view.into_iter().collect(),
         };
         self.recheck_made(&created.containers).await;
+        // `announce_created` already sends `containerChanged`, optional `blockChanged`, and
+        // bounded direct `containerMemberChanged` events to every effective reader (including
+        // members of initially granted teams), so no per-team-user fan-out is needed here.
         self.announce_created(&created, &members).await;
-
-        if !team_member_ids.is_empty() {
-            let app = self.clone();
-            let workspace_id = container.workspace_id.clone();
-            let container_id = container.id.clone();
-            self.spawn_background(async move {
-                for uid in team_member_ids {
-                    app.ws()
-                        .broadcast_member_delete(&workspace_id, &container_id, &uid)
-                        .await;
-                }
-            });
-        }
 
         if !container.is_template {
             for member in &members {

@@ -24,6 +24,17 @@ fn no_such_member() -> AppError {
     AppError::not_found("member")
 }
 
+/// Outcome of [`App::change_workspace_role`]: the updated member together with whether
+/// another workspace administrator exists (computed inside the workspace-locked write
+/// transaction so callers need no post-commit roster query).
+#[derive(Debug, Clone)]
+pub(crate) struct WorkspaceRoleOutcome {
+    /// The member with their resulting workspace role.
+    pub(crate) member: WorkspaceMember,
+    /// Whether another member besides `member` administers the workspace.
+    pub(crate) another_admin: bool,
+}
+
 impl App {
     /// The members of the workspace, its guests too, with their names: the oldest
     /// membership first.
@@ -55,8 +66,9 @@ impl App {
     }
 
     /// Makes a member of the workspace what `role` says, on behalf of `by`, and returns
-    /// the member. Who becomes a guest stops being an admin of the workspace's boards,
-    /// and a board that would be left without one passes to `by`.
+    /// the member together with whether another workspace administrator exists. Who
+    /// becomes a guest stops being an admin of the workspace's boards, and a board that
+    /// would be left without one passes to `by`.
     ///
     /// # Errors
     ///
@@ -64,21 +76,25 @@ impl App {
     /// that is not made so (a guest to a member, an administrator to a guest), and a
     /// 409 (reason `last_admin`) if the workspace would be left without an
     /// administrator.
-    pub async fn change_workspace_role(
+    pub(crate) async fn change_workspace_role(
         &self,
         workspace_id: &str,
         user_id: &str,
         role: WorkspaceRole,
         by: &str,
-    ) -> Result<WorkspaceMember, AppError> {
+    ) -> Result<WorkspaceRoleOutcome, AppError> {
         let mut member = self.workspace_member(workspace_id, user_id).await?;
         // What the change makes of the member is decided of what they are when it is
         // stored: somebody else may have changed it since it was read.
         for _ in 0..ATTEMPTS {
-            if member.role == role {
-                return Ok(member);
+            let unchanged = member.role == role;
+            if unchanged && role != WorkspaceRole::Admin {
+                return Ok(WorkspaceRoleOutcome {
+                    member,
+                    another_admin: false,
+                });
             }
-            if !permissions::may_become(member.role, role) {
+            if !unchanged && !permissions::may_become(member.role, role) {
                 let how = match member.role {
                     WorkspaceRole::Guest => "a guest becomes a member by an invitation for members",
                     WorkspaceRole::Admin | WorkspaceRole::Member => {
@@ -105,19 +121,25 @@ impl App {
                 member.role = current;
                 continue;
             }
-            let taken_over = self.settle(workspace_id, by, change)?;
-            self.ws()
-                .workspace_role_changed_to(workspace_id, user_id, role);
-            self.recheck_member(workspace_id, user_id, by, &taken_over)
-                .await;
-            tracing::info!(
-                workspace_id,
-                user_id,
-                by,
-                role = role.as_str(),
-                "what a member is in a workspace was changed"
-            );
-            return self.workspace_member(workspace_id, user_id).await;
+            let (taken_over, another_admin) = self.settle(workspace_id, by, change)?;
+            if !unchanged {
+                self.ws()
+                    .workspace_role_changed_to(workspace_id, user_id, role);
+                self.recheck_member(workspace_id, user_id, by, &taken_over)
+                    .await;
+                tracing::info!(
+                    workspace_id,
+                    user_id,
+                    by,
+                    role = role.as_str(),
+                    "what a member is in a workspace was changed"
+                );
+                member.role = role;
+            }
+            return Ok(WorkspaceRoleOutcome {
+                member,
+                another_admin,
+            });
         }
         // Changed by somebody else every time it was tried.
         Err(AppError::conflict(CHANGED_MEANWHILE))
@@ -151,7 +173,7 @@ impl App {
             .store()
             .remove_workspace_member(workspace_id, user_id, by)
             .await?;
-        let taken_over = self.settle(workspace_id, by, change)?;
+        let (taken_over, _) = self.settle(workspace_id, by, change)?;
         self.ws().workspace_role_changed(workspace_id, user_id);
         self.recheck_member(workspace_id, user_id, by, &taken_over)
             .await;
@@ -206,9 +228,12 @@ impl App {
         workspace_id: &str,
         by: &str,
         change: MembershipChange,
-    ) -> Result<Vec<String>, AppError> {
+    ) -> Result<(Vec<String>, bool), AppError> {
         match change {
-            MembershipChange::Done { taken_over } => {
+            MembershipChange::Done {
+                taken_over,
+                another_admin,
+            } => {
                 for container_id in taken_over.iter().cloned() {
                     tracing::info!(
                         workspace_id,
@@ -219,7 +244,7 @@ impl App {
                     let admin = ContainerMember::new(container_id, by, ContainerRole::Admin);
                     self.broadcast_member_change_in_background(workspace_id.to_owned(), admin);
                 }
-                Ok(taken_over)
+                Ok((taken_over, another_admin))
             }
             MembershipChange::NotAMember => Err(no_such_member()),
             MembershipChange::RoleIs(_) | MembershipChange::Unsettled => {

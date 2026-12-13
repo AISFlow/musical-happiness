@@ -149,7 +149,8 @@ async fn who_is_taken_out_leaves_their_boards_with_an_admin() {
     assert_eq!(
         removed,
         MembershipChange::Done {
-            taken_over: expected
+            taken_over: expected,
+            another_admin: true,
         }
     );
     let role = async |board_id: &str, user_id: &str| {
@@ -217,6 +218,57 @@ async fn a_change_of_role_from_what_a_member_is_no_longer_changes_nothing() {
             ("admin".to_owned(), WorkspaceRole::Admin),
             ("member".to_owned(), WorkspaceRole::Guest),
         ]
+    );
+
+    // Unchanged-role admin check reports whether another workspace admin exists.
+    let sole_unchanged = test
+        .change_workspace_role(
+            &test.workspace_id,
+            &admin,
+            (WorkspaceRole::Admin, WorkspaceRole::Admin),
+            &admin,
+        )
+        .await
+        .expect("sole admin unchanged");
+    assert_eq!(
+        sole_unchanged,
+        MembershipChange::Done {
+            taken_over: Vec::new(),
+            another_admin: false,
+        }
+    );
+    let second_admin = common::user(&test, "second_admin").await;
+    let promoted = test
+        .change_workspace_role(
+            &test.workspace_id,
+            &second_admin,
+            (WorkspaceRole::Member, WorkspaceRole::Admin),
+            &admin,
+        )
+        .await
+        .expect("promote second admin");
+    assert_eq!(
+        promoted,
+        MembershipChange::Done {
+            taken_over: Vec::new(),
+            another_admin: true,
+        }
+    );
+    let two_unchanged = test
+        .change_workspace_role(
+            &test.workspace_id,
+            &admin,
+            (WorkspaceRole::Admin, WorkspaceRole::Admin),
+            &admin,
+        )
+        .await
+        .expect("two admins unchanged");
+    assert_eq!(
+        two_unchanged,
+        MembershipChange::Done {
+            taken_over: Vec::new(),
+            another_admin: true,
+        }
     );
 
     test.teardown().await;

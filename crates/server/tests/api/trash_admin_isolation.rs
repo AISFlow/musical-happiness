@@ -97,6 +97,18 @@ async fn seed_admin_dav_trash(ts: &TestServer, shared_org_id: &str) {
         b"admin-personal-payload",
     )
     .await;
+    let admin_board: Container = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({"visibility": "private", "title": "Admin Shared Board"}),
+        )
+        .await
+        .created_json();
+    ts.client
+        .delete(&format!("{ROOT_WS}/containers/{}", admin_board.id))
+        .await
+        .check_no_content();
 }
 
 async fn seed_member_and_admin_trash(ts: &TestServer) -> SeededTrash {
@@ -276,7 +288,8 @@ async fn admin_cannot_list_restore_or_purge_another_members_personal_drive_or_pe
         .delete(&format!("{ROOT_WS}/trash"))
         .await
         .ok_json();
-    assert_eq!(emptied["purgedFiles"], json!(2));
+    assert_eq!(emptied["purgedContainers"], json!(1), "{emptied}");
+    assert_eq!(emptied["purgedFiles"], json!(2), "{emptied}");
     assert_eq!(stored_blob_count(&ts), 2);
 
     ts.client2
@@ -322,6 +335,39 @@ async fn admin_cannot_list_restore_or_purge_another_members_personal_drive_or_pe
     .await;
     assert_eq!(get_own.status, StatusCode::OK);
     assert_eq!(get_own.body, b"member-own-space-personal-payload");
+
+    let member_trashed_containers: Value = ts
+        .client2
+        .get(&format!("/w/{}/trash/containers", seeded.own_ws))
+        .await
+        .ok_json();
+    assert!(
+        member_trashed_containers
+            .as_array()
+            .expect("member trashed containers")
+            .iter()
+            .any(|item| item["id"] == json!(seeded.personal_board_id)),
+        "member personal-space board must survive admin emptyWorkspaceTrash: {member_trashed_containers}"
+    );
+    let restored_board: Container = ts
+        .client2
+        .post_empty(&format!(
+            "/w/{}/containers/{}/restore",
+            seeded.own_ws, seeded.personal_board_id
+        ))
+        .await
+        .ok_json();
+    assert_eq!(restored_board.id, seeded.personal_board_id);
+    assert_eq!(restored_board.title, "Member Personal Board");
+    let read_board: Value = ts
+        .client2
+        .get(&format!(
+            "/w/{}/containers/{}",
+            seeded.own_ws, seeded.personal_board_id
+        ))
+        .await
+        .ok_json();
+    assert_eq!(read_board["title"], json!("Member Personal Board"));
 
     ts.teardown().await;
 }
