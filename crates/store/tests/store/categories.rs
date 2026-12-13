@@ -5,6 +5,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fvoci_model::{Category, CategoryContainerMetadata, CategoryPatch, CategoryType, new_id};
+use fvoci_store::categories::CategoryPatchOutcome;
 use fvoci_store::{Store, StoreError};
 
 use crate::common::{self, TestStore};
@@ -178,6 +179,9 @@ async fn patch_category() {
         )
         .await
         .expect("the category is changed");
+    let CategoryPatchOutcome::Updated(changed) = changed else {
+        panic!("rename should report Updated, got {changed:?}");
+    };
     let fetched = store
         .get_category(&category.id)
         .await
@@ -185,17 +189,23 @@ async fn patch_category() {
     assert_eq!(fetched, changed, "the answer is what is stored");
     assert_eq!(fetched.name, "Category 1 New", "the new name, trimmed");
 
-    // An empty patch leaves the name intact and returns the live row.
-    let touched = store
-        .patch_category(&workspace_id, &category.id, &user_id, &patch(None))
-        .await
-        .expect("the category is changed");
-    let fetched = store
+    // An empty patch or identical trimmed name skips UPDATE and returns Unchanged.
+    for noop in [patch(None), patch(Some("  Category 1 New  "))] {
+        let outcome = store
+            .patch_category(&workspace_id, &category.id, &user_id, &noop)
+            .await
+            .expect("no-op patch succeeds");
+        assert_eq!(
+            outcome,
+            CategoryPatchOutcome::Unchanged(fetched.clone()),
+            "no-op patch must not update the row"
+        );
+    }
+    let after = store
         .get_category(&category.id)
         .await
         .expect("the category is found");
-    assert_eq!(fetched, touched, "returning reflects live row");
-    assert_eq!(fetched.name, "Category 1 New", "the name stays");
+    assert_eq!(after, fetched, "updated_at and name stay unchanged");
 
     test.teardown().await;
 }
@@ -688,7 +698,8 @@ async fn patch_category_leaves_other_members_and_rows_alone() {
     let changed = store
         .patch_category(&workspace_id, &category.id, &user_id, &renamed)
         .await
-        .expect("the category is changed");
+        .expect("the category is changed")
+        .into_category();
     assert_eq!(
         changed,
         Category {
@@ -704,14 +715,18 @@ async fn patch_category_leaves_other_members_and_rows_alone() {
         .create_category(&system)
         .await
         .expect("the category is created");
+    let system_before = store
+        .get_category(&system.id)
+        .await
+        .expect("the system category is stored");
     let kept = store
         .patch_category(&another_workspace, &system.id, &user_id, &renamed)
         .await
         .expect("the system category patch succeeds");
     assert_eq!(
-        kept.name.as_str(),
-        system.name.as_str(),
-        "a system category keeps its name"
+        kept,
+        CategoryPatchOutcome::Unchanged(system_before),
+        "a system category keeps its name without updating"
     );
 
     test.teardown().await;

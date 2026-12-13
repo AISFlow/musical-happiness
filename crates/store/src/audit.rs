@@ -34,7 +34,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
-    /// if a stored action is none.
+    /// if a stored action or `changes` setting code is unknown.
     #[cfg(any(test, feature = "test-util"))]
     pub async fn get_audit_log(&self, workspace_id: &str) -> Result<Vec<AuditEntry>, StoreError> {
         self.with_conn(async |scope| {
@@ -78,7 +78,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
-    /// if a stored action is none.
+    /// if a stored action or `changes` setting code is unknown.
     pub async fn audit_records(
         &self,
         place: AuditPlace<'_>,

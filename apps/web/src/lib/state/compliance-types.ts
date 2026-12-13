@@ -31,7 +31,7 @@ export type PrivacyDestructionKind =
   | 'org_purged_grace'
   | 'org_purged_operator';
 export type PrivacyDestructionChannel =
-  'housekeeping' | 'web_admin' | 'unix_socket' | 'self_service' | 'org_admin';
+  'housekeeping' | 'web_admin' | 'unix_socket' | 'self_service';
 export type SignupValve = 'open' | 'edu_and_invite' | 'waitlist';
 export type FeedbackCategory = 'bug' | 'feature' | 'usability' | 'other';
 

@@ -15,6 +15,25 @@ use crate::error::StoreError;
 /// by ascending sort order, so it is also how far a new category pushes the others down.
 const CATEGORY_SORT_ORDER_GAP: i64 = 10;
 
+/// Outcome of [`Store::patch_category`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CategoryPatchOutcome {
+    /// Category name changed and was persisted.
+    Updated(Category),
+    /// Patch made no change (empty patch, system category, or identical trimmed name).
+    Unchanged(Category),
+}
+
+impl CategoryPatchOutcome {
+    /// Returns the category regardless of whether it changed.
+    #[must_use]
+    pub fn into_category(self) -> Category {
+        match self {
+            Self::Updated(category) | Self::Unchanged(category) => category,
+        }
+    }
+}
+
 /// The columns of a category, in the order [`Category::from_row`] reads them.
 const CATEGORY_COLUMNS: &str = "id, name, user_id, workspace_id, created_at, updated_at, \
                                 sort_order, type";
@@ -89,7 +108,8 @@ impl Store {
     }
 
     /// Partially updates `name` of a user's category in `workspace_id` in a single
-    /// transaction, returning the updated category. System categories keep their name.
+    /// transaction, returning whether the row changed. System categories and no-op
+    /// patches return [`CategoryPatchOutcome::Unchanged`] without issuing an `UPDATE`.
     ///
     /// # Errors
     ///
@@ -102,7 +122,7 @@ impl Store {
         category_id: &str,
         user_id: &str,
         patch: &CategoryPatch,
-    ) -> Result<Category, StoreError> {
+    ) -> Result<CategoryPatchOutcome, StoreError> {
         self.transaction(async |scope| {
             let mut category = get_category(scope, category_id).await?;
             if category.workspace_id != workspace_id || category.user_id != user_id {
@@ -110,22 +130,24 @@ impl Store {
                     "category ID={category_id}"
                 )));
             }
-            let renamed = if category.category_type != CategoryType::System
-                && let Some(name) = &patch.name
-            {
-                category.name = name.trim().to_owned();
-                true
-            } else {
-                false
+            if category.category_type == CategoryType::System {
+                return Ok(CategoryPatchOutcome::Unchanged(category));
+            }
+            let Some(name) = &patch.name else {
+                return Ok(CategoryPatchOutcome::Unchanged(category));
             };
+            let trimmed = name.trim();
+            if trimmed == category.name {
+                category.validate()?;
+                return Ok(CategoryPatchOutcome::Unchanged(category));
+            }
+            category.name = trimmed.to_owned();
             category.updated_at = scope.now_millis();
             category.validate()?;
             let mut sql = scope.sql("UPDATE categories SET updated_at = ");
-            sql.bind(Time(category.updated_at));
-            if renamed {
-                sql.push_bind(", name = ", &category.name);
-            }
-            sql.push_bind(" WHERE id = ", Id(&category.id))
+            sql.bind(Time(category.updated_at))
+                .push_bind(", name = ", &category.name)
+                .push_bind(" WHERE id = ", Id(&category.id))
                 .push_bind(" AND user_id = ", Id(user_id))
                 .push_bind(" AND workspace_id = ", Id(workspace_id))
                 .push(" RETURNING ")
@@ -133,6 +155,7 @@ impl Store {
             scope
                 .first(sql)
                 .await?
+                .map(CategoryPatchOutcome::Updated)
                 .ok_or_else(|| StoreError::not_found(format_args!("category ID={category_id}")))
         })
         .await

@@ -123,8 +123,6 @@ pub enum PrivacyDestructionChannel {
     UnixSocket,
     /// Self-service data subject request.
     SelfService,
-    /// Organization administrator hard-purge request.
-    OrgAdmin,
 }
 
 impl PrivacyDestructionChannel {
@@ -136,7 +134,6 @@ impl PrivacyDestructionChannel {
             Self::WebAdmin => "web_admin",
             Self::UnixSocket => "unix_socket",
             Self::SelfService => "self_service",
-            Self::OrgAdmin => "org_admin",
         }
     }
 }
@@ -150,7 +147,6 @@ impl FromStr for PrivacyDestructionChannel {
             "web_admin" => Ok(Self::WebAdmin),
             "unix_socket" => Ok(Self::UnixSocket),
             "self_service" => Ok(Self::SelfService),
-            "org_admin" => Ok(Self::OrgAdmin),
             other => Err(ParseComplianceValueError::new(
                 "privacy destruction channel",
                 other,

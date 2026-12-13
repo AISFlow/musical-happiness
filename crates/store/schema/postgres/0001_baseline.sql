@@ -459,6 +459,7 @@ CREATE TABLE api_tokens (
         CHECK ((origin_provider_id IS NULL) = (origin_provider_revision IS NULL)),
     CONSTRAINT api_tokens_check2 CHECK ((origin_provider_id IS NULL) = (origin_issuer IS NULL)),
     CONSTRAINT api_tokens_name_check CHECK (char_length(name) >= 1 AND char_length(name) <= 80),
+    CONSTRAINT api_tokens_token_prefix_check CHECK (token_prefix ~ '^fvoci_pat_[A-Za-z0-9_-]{6}$'),
     CONSTRAINT api_tokens_scope_check CHECK (scope IN ('read', 'write')),
     CONSTRAINT api_tokens_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -621,7 +622,7 @@ CREATE TABLE privacy_destruction_log (
             'org_purged_operator'
         )),
     CONSTRAINT privacy_destruction_log_actor_channel_check
-        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service', 'org_admin')),
+        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket', 'self_service')),
     CONSTRAINT privacy_destruction_log_reason_check
         CHECK (reason IN (
             'grace_period_expired',
@@ -7729,30 +7730,43 @@ CREATE TABLE audit_log (
     CONSTRAINT audit_log_actor_kind_check
         CHECK (actor_kind IN ('person', 'server_operator', 'server')),
     CONSTRAINT audit_log_changes_check CHECK (
-        CASE action
+        (changes IS NULL OR (
+            cardinality(changes) >= 1
+            AND COALESCE(array_ndims(changes), 0) = 1
+            AND COALESCE(array_lower(changes, 1), 0) = 1
+            AND CASE
+                WHEN COALESCE(array_ndims(changes), 0) = 1
+                    THEN array_position(changes, NULL) IS NULL
+                ELSE false
+            END
+            AND cardinality(changes) = (
+                (CASE WHEN 'enabled' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'provider' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'base_url' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'opencode_plan' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'model' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'endpoint' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'private_only' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'key_set' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'key_cleared' = ANY(changes) THEN 1 ELSE 0 END)
+                + (CASE WHEN 'deleted' = ANY(changes) THEN 1 ELSE 0 END)
+            )
+        ))
+        AND CASE action
             WHEN 'org_ai_updated' THEN
                 changes IS NOT NULL
-                AND cardinality(changes) >= 1
-                AND COALESCE(array_ndims(changes), 0) = 1
-                AND array_position(changes, NULL) IS NULL
                 AND changes <@ ARRAY[
                     'enabled', 'provider', 'base_url', 'opencode_plan',
                     'model', 'key_set', 'key_cleared'
                 ]::text[]
             WHEN 'org_embeddings_updated' THEN
                 changes IS NOT NULL
-                AND cardinality(changes) >= 1
-                AND COALESCE(array_ndims(changes), 0) = 1
-                AND array_position(changes, NULL) IS NULL
                 AND changes <@ ARRAY[
                     'provider', 'model', 'endpoint', 'private_only',
                     'key_set', 'key_cleared'
                 ]::text[]
             WHEN 'org_geo_updated' THEN
                 changes IS NOT NULL
-                AND cardinality(changes) >= 1
-                AND COALESCE(array_ndims(changes), 0) = 1
-                AND array_position(changes, NULL) IS NULL
                 AND changes <@ ARRAY[
                     'enabled', 'key_set', 'key_cleared', 'deleted'
                 ]::text[]
@@ -7774,7 +7788,7 @@ CREATE TABLE audit_log (
     CONSTRAINT audit_log_token_prefix_check CHECK (
         CASE
             WHEN action = 'api_token_revoked'
-                THEN token_prefix IS NOT NULL AND length(btrim(token_prefix)) > 0
+                THEN token_prefix IS NOT NULL AND token_prefix ~ '^fvoci_pat_[A-Za-z0-9_-]{6}$'
             ELSE token_prefix IS NULL
         END
     ),

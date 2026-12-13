@@ -172,6 +172,8 @@ impl AuditEntry {
     /// `oidc_identity_*`).
     #[must_use]
     pub(crate) fn with_issuer(mut self, issuer: &str) -> Self {
+        let issuer = issuer.trim();
+        debug_assert!(!issuer.is_empty(), "audit issuer must be non-blank");
         self.issuer = (!issuer.is_empty()).then(|| issuer.to_owned());
         self
     }
@@ -180,6 +182,8 @@ impl AuditEntry {
     /// (`api_token_revoked`).
     #[must_use]
     pub(crate) fn with_token_prefix(mut self, prefix: &str) -> Self {
+        let prefix = prefix.trim();
+        debug_assert!(!prefix.is_empty(), "audit token prefix must be non-blank");
         self.token_prefix = (!prefix.is_empty()).then(|| prefix.to_owned());
         self
     }

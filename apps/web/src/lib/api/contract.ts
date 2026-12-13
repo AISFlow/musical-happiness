@@ -23419,7 +23419,7 @@ export interface components {
          * @description Channel through which a personal data destruction event occurred.
          * @enum {string}
          */
-        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket" | "self_service" | "org_admin";
+        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket" | "self_service";
         /** @description Entry from the `privacy_destruction_log` legal register (3-year retention, 0% PII). */
         PrivacyDestructionEntry: {
             /** @description Channel through which destruction occurred. */

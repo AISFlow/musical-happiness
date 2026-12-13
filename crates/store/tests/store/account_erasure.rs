@@ -965,6 +965,7 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
     // each column to another value, of one that is NULL to a value, and with the
     // identity taken out in the same statement.
     let workspace = &test.workspace_id;
+    let leaver_where = of(&leaver);
     for change in [
         "identity = 'somebody.else@example.com'".to_owned(),
         "identity = ''".to_owned(),
@@ -978,51 +979,51 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         format!("created_at = {}", time_sql(1)),
         "issuer = 'https://another.example'".to_owned(),
         "action = 'org_ai_updated', issuer = NULL, changes = ARRAY['enabled']".to_owned(),
-        "action = 'api_token_revoked', issuer = NULL, token_prefix = 'fvoci_ab'".to_owned(),
+        "action = 'api_token_revoked', issuer = NULL, token_prefix = 'fvoci_pat_abcdef'".to_owned(),
         format!("workspace_id = '{workspace}', action = 'org_admin_joined', issuer = NULL"),
     ] {
         for with_identity in ["", ", identity = NULL"] {
-            let statement = format!(
-                "UPDATE audit_log SET {change}{with_identity} WHERE {}",
-                of(&leaver)
-            );
             if change.starts_with("identity") && !with_identity.is_empty() {
                 continue;
             }
-            refused(test.execute_unchecked(&statement).await, &statement);
+            let stmt = format!("UPDATE audit_log SET {change}{with_identity} WHERE {leaver_where}");
+            refused(test.execute_unchecked(&stmt).await, &stmt);
         }
     }
-    refused(
-        test.execute_unchecked(&format!("DELETE FROM audit_log WHERE {}", of(&leaver)))
-            .await,
-        "a removal",
-    );
-    refused(
-        test.execute_unchecked(&format!(
-            "UPDATE audit_log SET identity = NULL WHERE {}",
-            of(&stays)
-        ))
-        .await,
-        "the identity of somebody else",
-    );
-
-    let given_up = test
-        .execute_unchecked(&format!(
-            "UPDATE audit_log SET identity = NULL WHERE {}",
-            of(&leaver)
-        ))
-        .await
-        .expect("the identity of the account being erased is taken out");
-    assert_eq!(given_up, 1);
-    assert_eq!(
-        count(
-            &test,
-            "SELECT CAST(count(*) AS TEXT) FROM audit_log WHERE identity IS NOT NULL"
-        )
-        .await,
-        1,
-        "the other record keeps its identity"
-    );
+    let del = format!("DELETE FROM audit_log WHERE {leaver_where}");
+    refused(test.execute_unchecked(&del).await, "a removal");
+    let other_upd = format!("UPDATE audit_log SET identity = NULL WHERE {}", of(&stays));
+    refused(test.execute_unchecked(&other_upd).await, "somebody else");
+    let (org, at) = (&test.org_id, time_sql(T0));
+    for (act, col, val, mut_sql) in [
+        (
+            "org_ai_updated",
+            "changes",
+            "ARRAY['enabled']::text[]",
+            "changes = ARRAY['model']::text[]",
+        ),
+        (
+            "api_token_revoked",
+            "token_prefix",
+            "'fvoci_pat_abcdef'",
+            "token_prefix = 'fvoci_pat_123456'",
+        ),
+    ] {
+        let rid = new_id();
+        let ins = format!(
+            "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+             created_at, {col}) VALUES ('{rid}', '{org}', '{leaver}', 'person', '{act}', '{org}', {at}, {val})"
+        );
+        test.execute_unchecked(&ins).await.expect("recorded");
+        for suffix in ["", ", identity = NULL"] {
+            let stmt = format!("UPDATE audit_log SET {mut_sql}{suffix} WHERE id = '{rid}'");
+            refused(test.execute_unchecked(&stmt).await, &stmt);
+        }
+    }
+    let clear = format!("UPDATE audit_log SET identity = NULL WHERE {leaver_where}");
+    assert_eq!(test.execute_unchecked(&clear).await.expect("cleared"), 1);
+    let left_sql = "SELECT CAST(count(*) AS TEXT) FROM audit_log WHERE identity IS NOT NULL";
+    assert_eq!(count(&test, left_sql).await, 1, "other keeps identity");
     test.teardown().await;
 }
 

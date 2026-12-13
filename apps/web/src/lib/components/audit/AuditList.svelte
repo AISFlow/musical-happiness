@@ -72,12 +72,24 @@
     provider: m.audit_embeddings_provider,
   };
 
-  /** Formats the typed setting changes in order for the active locale. */
+  function labelFor(
+    map: Readonly<Partial<Record<AuditSettingChange, () => string>>> | undefined,
+    change: AuditSettingChange,
+  ): (() => string) | undefined {
+    return map && Object.hasOwn(map, change) ? map[change] : undefined;
+  }
+
+  /** Formats the typed setting changes in order for the active locale, skipping unknown codes. */
   function formatChanges(
     list: readonly AuditSettingChange[],
     overrides?: Partial<Record<AuditSettingChange, () => string>>,
   ): string {
-    return list.map((change) => (overrides?.[change] ?? changeLabels[change])()).join(', ');
+    return list
+      .flatMap((change) => {
+        const label = labelFor(overrides, change) ?? labelFor(changeLabels, change);
+        return label ? [label()] : [];
+      })
+      .join(', ');
   }
 
   /** What a record of an action that names its actor alone says. */

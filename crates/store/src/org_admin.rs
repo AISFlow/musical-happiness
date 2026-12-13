@@ -126,8 +126,9 @@ impl Store {
 
     /// Records in the handle's organization's audit log that `actor_id` copied
     /// `container_id` out to another organization or personal space. Locks the
-    /// organization row (`FOR SHARE`) and
-    /// re-checks `allow_copy_out` atomically so concurrent admin disabling blocks the copy.
+    /// organization row (`FOR SHARE`) and re-checks `allow_copy_out` atomically so
+    /// concurrent admin disabling blocks the copy. Intentionally omits the destination
+    /// organization or personal-space ID to protect cross-org privacy.
     ///
     /// # Errors
     ///

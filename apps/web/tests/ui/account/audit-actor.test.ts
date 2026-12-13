@@ -221,5 +221,35 @@ it('renders typed setting changes and token prefix directly in en and ko', async
   expect(koList).toHaveTextContent(
     '@ada 님이 Bob (@bob) 님의 API 토큰 fvoci_ab12…을 조직에서 뺐습니다',
   );
+
+  // Unknown future setting change codes from a newer server are omitted instead of throwing.
+  cleanup();
+  await setLocale('en', { reload: false });
+  render(AuditList, {
+    records: [
+      {
+        id: 'future-code',
+        action: 'org_ai_updated',
+        targetId: 'org',
+        targetName: null,
+        subject: null,
+        createdAt: 5,
+        changes: [
+          'enabled',
+          'future_setting' as AuditRecord['changes'][number],
+          'constructor' as AuditRecord['changes'][number],
+          'key_set',
+        ],
+        issuer: null,
+        tokenPrefix: null,
+        identity: null,
+        actor,
+      },
+    ],
+    locale: 'en',
+  });
+  expect(screen.getByTestId('audit-list')).toHaveTextContent(
+    '@ada changed the AI assistant: on or off, a key stored',
+  );
   await setLocale(previous, { reload: false });
 });

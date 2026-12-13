@@ -80,8 +80,8 @@ fn compliance_enums_round_trip() {
         PrivacyDestructionChannel::WebAdmin,
         PrivacyDestructionChannel::UnixSocket,
         PrivacyDestructionChannel::SelfService,
-        PrivacyDestructionChannel::OrgAdmin,
     ] {
         assert_eq!(c.as_str().parse::<PrivacyDestructionChannel>(), Ok(c));
     }
+    assert!("org_admin".parse::<PrivacyDestructionChannel>().is_err());
 }

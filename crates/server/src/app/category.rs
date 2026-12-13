@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use fvoci_model::{
     Category, CategoryPatch, CategoryType, MAX_TIME_MILLIS, RefusalReason, Refusals,
 };
+use fvoci_store::categories::CategoryPatchOutcome;
 
 use super::App;
 use super::category_containers::category_of_workspace_takes;
@@ -49,7 +50,8 @@ impl App {
     }
 
     /// Patches the display name of a user's category in a single transaction and
-    /// broadcasts the updated category. System categories ignore name changes.
+    /// broadcasts when the category actually changed. System categories and no-op
+    /// patches return the existing category without updating or broadcasting.
     ///
     /// # Errors
     ///
@@ -62,7 +64,7 @@ impl App {
         category_id: &str,
         patch: &CategoryPatch,
     ) -> Result<Category, AppError> {
-        let updated = self
+        let outcome = self
             .store()
             .patch_category(workspace_id, category_id, user_id, patch)
             .await
@@ -73,8 +75,13 @@ impl App {
                     error.into()
                 }
             })?;
-        self.ws().broadcast_category_change(&updated).await;
-        Ok(updated)
+        match outcome {
+            CategoryPatchOutcome::Updated(updated) => {
+                self.ws().broadcast_category_change(&updated).await;
+                Ok(updated)
+            }
+            CategoryPatchOutcome::Unchanged(existing) => Ok(existing),
+        }
     }
 
     /// Deletes one of a user's categories in a workspace, after moving its boards to the

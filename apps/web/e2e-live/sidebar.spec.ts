@@ -1,8 +1,8 @@
 /**
- * The sidebar on the real server: categories made, renamed, folded, ordered
- * and deleted, boards filed, placed and hidden. Every change is checked on
- * the server, and shows in the reader's other tab without a reload (the
- * server's four category messages).
+ * The sidebar on the real server: categories made, renamed, ordered and deleted,
+ * boards filed, placed and hidden on the server (synced to the reader's other tab
+ * via the server's category messages), while category fold state stays on the
+ * device (`localStorage`, synced across tabs and kept across reloads).
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
@@ -154,13 +154,15 @@ test('categories and the boards under them are kept on the server and show in th
   await expect.poll(() => categories(second)).toEqual([general, 'Projects']);
   expect(await storedNames(api, workspaceId)).toEqual([home, 'Projects']);
 
-  // Folded on this device: synced across tabs via localStorage, kept on reload, not stored on the server.
+  // Folded on this device: synced across tabs via localStorage, kept across reloads, not stored on the server.
   await categoryToggle(first, 'Projects').click();
   await expect(categoryToggle(first, 'Projects')).toHaveAttribute('aria-expanded', 'false');
   await expect(categoryToggle(second, 'Projects')).toHaveAttribute('aria-expanded', 'false');
-  expect(
-    Object.hasOwn((await storedCategory(api, workspaceId, 'Projects')) ?? {}, 'collapsed'),
-  ).toBe(false);
+  const foldedOnServer = await storedCategory(api, workspaceId, 'Projects');
+  expect(foldedOnServer).toBeDefined();
+  expect(Object.hasOwn(foldedOnServer ?? {}, 'collapsed')).toBe(false);
+  await first.reload();
+  await expect(categoryToggle(first, 'Projects')).toHaveAttribute('aria-expanded', 'false');
   await categoryToggle(second, 'Projects').click();
   await expect(categoryToggle(first, 'Projects')).toHaveAttribute('aria-expanded', 'true');
   await expect(categoryToggle(second, 'Projects')).toHaveAttribute('aria-expanded', 'true');

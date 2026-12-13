@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ViewLooks from '$lib/state/view-looks.ts';
 
-import { forgetUnscoped } from '../../src/app/last-workspace.ts';
+import { forgetUnscoped, forgetUser } from '../../src/app/last-workspace.ts';
 
 /** The module as a page that was just loaded has it. */
 async function freshPage(): Promise<typeof ViewLooks> {
@@ -60,5 +60,55 @@ describe('who this device is signed in as', () => {
     expect(localStorage.getItem(key)).toBe('["c1"]');
     expect(keepLook('u1', 'sidebar-folds', 'w1', null)).toBe(true);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('rolls back a write that races with cross-tab sign-out or account erasure', async () => {
+    const { signedInHere, keepLook, lookKey } = await freshPage();
+    signedInHere({ id: 'u1' });
+    const key = lookKey('u1', 'sidebar-folds', 'w1:c1');
+    let raced = false;
+    const setSpy = vi.spyOn(Storage.prototype, 'setItem');
+    setSpy.mockImplementation((k: string, v: string) => {
+      setSpy.mockRestore();
+      if (k === key) {
+        raced = true;
+        // Simulate another tab completing sign-out after keepLook's pre-check.
+        forgetUnscoped();
+      }
+      localStorage.setItem(k, v);
+    });
+    try {
+      expect(keepLook('u1', 'sidebar-folds', 'w1:c1', '1')).toBe(false);
+      expect(raced).toBe(true);
+      expect(localStorage.getItem(key)).toBeNull();
+    } finally {
+      setSpy.mockRestore();
+    }
+
+    // Reverse interleaving: forgetUser removes the reader marker before clearing look keys,
+    // so a concurrent tab attempting keepLook mid-cleanup cannot resurrect any key.
+    const next = await freshPage();
+    next.signedInHere({ id: 'u1' });
+    expect(next.keepLook('u1', 'sidebar-folds', 'w1:c1', '1')).toBe(true);
+    let attemptedDuringForget = false;
+    let writeResult: boolean | undefined;
+    const removeSpy = vi.spyOn(Storage.prototype, 'removeItem');
+    removeSpy.mockImplementation((k: string) => {
+      removeSpy.mockRestore();
+      localStorage.removeItem(k);
+      if (k === 'fvoci:view:reader') {
+        attemptedDuringForget = true;
+        writeResult = next.keepLook('u1', 'sidebar-folds', 'w1:c2', '1');
+      }
+    });
+    try {
+      forgetUser('u1');
+      expect(attemptedDuringForget).toBe(true);
+      expect(writeResult).toBe(false);
+      expect(localStorage.getItem(next.lookKey('u1', 'sidebar-folds', 'w1:c1'))).toBeNull();
+      expect(localStorage.getItem(next.lookKey('u1', 'sidebar-folds', 'w1:c2'))).toBeNull();
+    } finally {
+      removeSpy.mockRestore();
+    }
   });
 });

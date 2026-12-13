@@ -54,20 +54,17 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /** Settings changed on `org_ai_updated`, `org_embeddings_updated`, or `org_geo_updated`. */
-export const AUDIT_SETTING_CHANGES = [
-  'enabled',
-  'provider',
-  'base_url',
-  'opencode_plan',
-  'model',
-  'endpoint',
-  'private_only',
-  'key_set',
-  'key_cleared',
-  'deleted',
-] as const;
-
-export type AuditSettingChange = (typeof AUDIT_SETTING_CHANGES)[number];
+export type AuditSettingChange =
+  | 'enabled'
+  | 'provider'
+  | 'base_url'
+  | 'opencode_plan'
+  | 'model'
+  | 'endpoint'
+  | 'private_only'
+  | 'key_set'
+  | 'key_cleared'
+  | 'deleted';
 
 export interface AuditPerson {
   id: string;

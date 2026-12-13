@@ -102,6 +102,25 @@
   const isCollapsed = (categoryId: string): boolean =>
     folds.isCollapsed(workspace.me?.id, workspace.info?.id, categoryId);
 
+  $effect(() => {
+    const reader = workspace.me?.id;
+    const workspaceId = workspace.info?.id;
+    const categories = workspace.categories;
+    if (
+      !reader ||
+      !workspaceId ||
+      categories.length === 0 ||
+      !categories.every((category) => category.workspaceId === workspaceId)
+    ) {
+      return;
+    }
+    folds.prune(
+      reader,
+      workspaceId,
+      categories.map((category) => category.id),
+    );
+  });
+
   /** The open ones the reader has neither made nor joined: at the foot, folded. None to a guest. */
   const openToJoin = $derived(
     openToJoinOf(workspace.categories, workspace.containers, workspace.locale, readerOf(workspace)),

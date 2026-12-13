@@ -20164,8 +20164,7 @@
           "housekeeping",
           "web_admin",
           "unix_socket",
-          "self_service",
-          "org_admin"
+          "self_service"
         ],
         "type": "string"
       },

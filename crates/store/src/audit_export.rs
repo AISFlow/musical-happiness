@@ -61,7 +61,7 @@ impl Store {
     /// Returns [`StoreError::NotFound`] if `actor_id` no longer administers the live
     /// organization, [`StoreError::OverPlan`] if `can_export_audit_log` is denied,
     /// [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`] if a
-    /// stored action cannot be decoded.
+    /// stored action or `changes` setting code cannot be decoded.
     pub async fn org_audit_export_page(
         &self,
         actor_id: &str,
