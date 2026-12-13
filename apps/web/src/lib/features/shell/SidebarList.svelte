@@ -39,6 +39,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import { shownTitle } from './shown-title.ts';
+  import { CategoryFolds } from './category-folds.svelte.ts';
   import ContainerIcon from './ContainerIcon.svelte';
   import { containerDragMessages } from './drag-messages.ts';
   import {
@@ -97,6 +98,9 @@
 
   const uid = $props.id();
   const instructionsId = `${uid}-drag`;
+  const folds = new CategoryFolds();
+  const isCollapsed = (categoryId: string): boolean =>
+    folds.isCollapsed(workspace.me?.id, workspace.info?.id, categoryId);
 
   /** The open ones the reader has neither made nor joined: at the foot, folded. None to a guest. */
   const openToJoin = $derived(
@@ -131,8 +135,8 @@
   });
 
   const sortable = new Sortable({
-    order: () => (guest ? [] : dragOrder(workspace.sidebar)),
-    zones: () => (guest ? [] : dragZones(workspace.sidebar)),
+    order: () => (guest ? [] : dragOrder(workspace.sidebar, isCollapsed)),
+    zones: () => (guest ? [] : dragZones(workspace.sidebar, isCollapsed)),
     onDrop: ({ itemId, to }) => {
       const move = containerMoveOf(to, itemId, workspace.sidebar);
       if (move) void workspace.moveContainer(move.containerId, move.categoryId, move.index);
@@ -170,6 +174,12 @@
   }
 </script>
 
+<svelte:window
+  onstorage={(event: StorageEvent) => {
+    folds.syncFromStorage(event.key);
+  }}
+/>
+
 <!-- Positioned, so what is placed out of the flow in it (the announcer) scrolls with it, not the page. -->
 <div
   class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2"
@@ -191,7 +201,8 @@
 
   {#each workspace.sidebar as entry (entry.category.id)}
     {@const category = entry.category}
-    {@const open = !category.collapsed}
+    {@const collapsed = isCollapsed(category.id)}
+    {@const open = !collapsed}
     {@const over = drag?.to?.kind === 'zone' && drag.to.zoneId === category.id}
     <div class="pt-2" data-category={category.id}>
       <div
@@ -204,7 +215,9 @@
           aria-expanded={open}
           disabled={guest}
           class="flex min-h-8 w-full items-center gap-1 rounded-md py-1 pr-9 pl-1 text-left text-xs font-medium text-muted-foreground hover:bg-sidebar-accent disabled:hover:bg-transparent roomy:min-h-touch roomy:pr-12"
-          onclick={() => void workspace.setCategoryCollapsed(category.id, !category.collapsed)}
+          onclick={() => {
+            folds.setCollapsed(workspace.me?.id, workspace.info?.id, category.id, !collapsed);
+          }}
         >
           <ChevronRightIcon
             class={['size-4 shrink-0 transition-transform', open && 'rotate-90']}

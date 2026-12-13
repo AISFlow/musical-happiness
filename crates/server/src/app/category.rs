@@ -48,9 +48,8 @@ impl App {
         Ok(created)
     }
 
-    /// Patches the name and/or collapsed state of a user's category in a single
-    /// transaction and broadcasts the updated category. System categories ignore name
-    /// changes.
+    /// Patches the display name of a user's category in a single transaction and
+    /// broadcasts the updated category. System categories ignore name changes.
     ///
     /// # Errors
     ///

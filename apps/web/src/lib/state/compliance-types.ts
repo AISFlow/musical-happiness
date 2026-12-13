@@ -26,7 +26,6 @@ export type PrivacyDestructionKind =
   | 'account_erased_grace'
   | 'account_erased_operator'
   | 'account_erased_self'
-  | 'organization_erased'
   | 'waitlist_erased'
   | 'expired_signup_purged'
   | 'org_purged_grace'

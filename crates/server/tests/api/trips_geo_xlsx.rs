@@ -113,14 +113,16 @@ async fn org_geo_settings_byok_sealing_and_proxy_flow() {
         .iter()
         .find(|a| a.action == AuditAction::OrgGeoUpdated)
         .expect("audit recorded");
-    assert!(
-        !geo_entry
-            .detail
-            .as_deref()
-            .unwrap_or_default()
-            .contains(ORG_BYOK_KEY),
-        "key never audited"
+    assert_eq!(
+        geo_entry.changes,
+        [
+            fvoci_model::AuditSettingChange::Enabled,
+            fvoci_model::AuditSettingChange::KeySet,
+        ],
+        "typed changes recorded without key"
     );
+    let serialized = serde_json::to_string(geo_entry).expect("JSON");
+    assert!(!serialized.contains(ORG_BYOK_KEY), "key never audited");
 
     verify_byok_proxy_calls(&ts.client, &base).await;
     assert!(

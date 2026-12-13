@@ -5,7 +5,7 @@
 //! every request it is sent.
 
 use fvoci_model::{
-    AiAssistResult, AiKeySource, AiStatus, AiTestOutcome, AuditAction, AuditRecord,
+    AiAssistResult, AiKeySource, AiStatus, AiTestOutcome, AuditRecord, AuditSettingChange,
     OrgAiSettingsView, OrgAiTestResult,
 };
 use fvoci_server::config::Configuration;
@@ -319,13 +319,10 @@ async fn a_card_and_a_page_are_answered_with_the_organizations_key_before_the_op
     let sealed = stored.sealed_api_key.expect("a sealed key");
     assert!(!sealed.contains(ORG_KEY) && !sealed.contains("wxyz"));
     let records: Vec<AuditRecord> = admin.get(&format!("/org/{org_id}/audit")).await.ok_json();
-    let details: Vec<&str> = records
-        .iter()
-        .filter(|record| record.action == AuditAction::OrgAiUpdated)
-        .filter_map(|record| record.detail.as_deref())
-        .collect();
-    assert_eq!(details.len(), 2, "{details:?}");
-    assert!(details.contains(&"enabled") && details.contains(&"key_set"));
+    let changes: Vec<_> = records.iter().flat_map(|r| &r.changes).copied().collect();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(changes.contains(&AuditSettingChange::Enabled));
+    assert!(changes.contains(&AuditSettingChange::KeySet));
     let audit = serde_json::to_string(&records).expect("JSON");
     assert!(!audit.contains(ORG_KEY) && !audit.contains("wxyz"));
 

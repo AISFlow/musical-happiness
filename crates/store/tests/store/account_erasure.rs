@@ -505,7 +505,7 @@ async fn leave_traces(test: &TestStore, founder: &str, leaver: &str, board: &str
         ),
         format!(
             "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
-             subject_id, created_at, detail, identity) VALUES ('{id}', '{org}', '{leaver}', \
+             subject_id, created_at, issuer, identity) VALUES ('{id}', '{org}', '{leaver}', \
              'person', 'oidc_identity_bound', '{org}', '{leaver}', {t0}, \
              'https://provider.example', 'leaver-at-the-provider@example.com')",
             id = new_id(),
@@ -597,7 +597,7 @@ async fn check_what_stays(test: &TestStore, leaver: &str, board: &str, card: &st
         .expect("the record stays");
     assert_eq!(bound.identity, None, "without who the identity is");
     assert_eq!(
-        bound.detail.as_deref(),
+        bound.issuer.as_deref(),
         Some("https://provider.example"),
         "with the provider it was of"
     );
@@ -928,11 +928,9 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
     for user_id in [&leaver, &stays] {
         test.execute_unchecked(&format!(
             "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
-             subject_id, created_at, identity) VALUES ('{id}', '{org}', '{user_id}', 'person', \
-             'oidc_identity_bound', '{org}', '{user_id}', {t0}, 'who@example.com')",
-            id = new_id(),
-            org = test.org_id,
-            t0 = time_sql(T0)
+             subject_id, created_at, issuer, identity) VALUES ('{}', '{}', '{user_id}', 'person', \
+             'oidc_identity_bound', '{}', '{user_id}', {}, 'https://provider.example', 'who@example.com')",
+            new_id(), test.org_id, test.org_id, time_sql(T0)
         ))
         .await
         .expect("recorded");
@@ -978,8 +976,10 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         "action = 'oidc_identity_carried_over'".to_owned(),
         format!("target_id = '{}'", new_id()),
         format!("created_at = {}", time_sql(1)),
-        "detail = 'https://another.example'".to_owned(),
-        format!("workspace_id = '{workspace}', action = 'org_admin_joined'"),
+        "issuer = 'https://another.example'".to_owned(),
+        "action = 'org_ai_updated', issuer = NULL, changes = ARRAY['enabled']".to_owned(),
+        "action = 'api_token_revoked', issuer = NULL, token_prefix = 'fvoci_ab'".to_owned(),
+        format!("workspace_id = '{workspace}', action = 'org_admin_joined', issuer = NULL"),
     ] {
         for with_identity in ["", ", identity = NULL"] {
             let statement = format!(
@@ -1461,6 +1461,8 @@ async fn an_erased_account_is_answered_by_its_identifier_to_whoever_asks() {
 /// could be changed with `identity`.
 #[tokio::test]
 async fn the_audit_logs_guard_names_every_column_of_the_table() {
+    const COLS: &str = "action actor_id actor_kind changes created_at id identity issuer org_id \
+                        subject_id target_id token_prefix workspace_id";
     let test = common::setup().await;
     let mut names: Vec<String> = columns(&test.system())
         .await
@@ -1469,21 +1471,9 @@ async fn the_audit_logs_guard_names_every_column_of_the_table() {
         .map(|column| column.name)
         .collect();
     names.sort();
+    let expected: Vec<&str> = COLS.split_whitespace().collect();
     assert_eq!(
-        names,
-        [
-            "action",
-            "actor_id",
-            "actor_kind",
-            "created_at",
-            "detail",
-            "id",
-            "identity",
-            "org_id",
-            "subject_id",
-            "target_id",
-            "workspace_id"
-        ],
+        names, expected,
         "a new column of the audit log is added to its guard as well"
     );
     let guard = std::fs::read_to_string(format!(

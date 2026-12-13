@@ -49,4 +49,16 @@ describe('who this device is signed in as', () => {
     signedInHere({ id: 'u2' });
     expect(note()).toBe('u2');
   });
+
+  it('removes a stored look when passed null, only while signed in as that reader', async () => {
+    const { signedInHere, keepLook, lookKey } = await freshPage();
+    signedInHere({ id: 'u1' });
+    const key = lookKey('u1', 'sidebar-folds', 'w1');
+    expect(keepLook('u1', 'sidebar-folds', 'w1', '["c1"]')).toBe(true);
+    expect(localStorage.getItem(key)).toBe('["c1"]');
+    expect(keepLook('u2', 'sidebar-folds', 'w1', null)).toBe(false);
+    expect(localStorage.getItem(key)).toBe('["c1"]');
+    expect(keepLook('u1', 'sidebar-folds', 'w1', null)).toBe(true);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
 });

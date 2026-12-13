@@ -79,7 +79,7 @@ async fn get_create_category() {
     let user_id = common::user(store, "user").await;
     let workspace_id = common::workspace(store).await;
 
-    // "save uncollapsed category"
+    // "save category"
     {
         let now = now_millis();
         let category = Category {
@@ -90,7 +90,6 @@ async fn get_create_category() {
             created_at: now,
             updated_at: now,
             deleted_at: None,
-            collapsed: false,
             ..Category::default()
         };
 
@@ -106,37 +105,6 @@ async fn get_create_category() {
         assert_eq!(created_category.name, "Category", "the name");
         assert_eq!(created_category.user_id, user_id, "the user");
         assert_eq!(created_category.workspace_id, workspace_id, "the workspace");
-        assert!(!created_category.collapsed, "got {created_category:?}");
-    }
-
-    // "save collapsed category"
-    {
-        let now = now_millis();
-        let category = Category {
-            id: new_id(),
-            name: "Category".to_owned(),
-            user_id: user_id.clone(),
-            workspace_id: workspace_id.clone(),
-            created_at: now,
-            updated_at: now,
-            deleted_at: None,
-            collapsed: true,
-            ..Category::default()
-        };
-
-        store
-            .create_category(&category)
-            .await
-            .expect("the category is created");
-
-        let created_category = store
-            .get_category(&category.id)
-            .await
-            .expect("the category is found");
-        assert_eq!(created_category.name, "Category", "the name");
-        assert_eq!(created_category.user_id, user_id, "the user");
-        assert_eq!(created_category.workspace_id, workspace_id, "the workspace");
-        assert!(created_category.collapsed, "got {created_category:?}");
     }
 
     // "get nonexistent category"
@@ -172,14 +140,13 @@ async fn get_create_category() {
 }
 
 /// The patch of a category whose fields a change names, the name trimmed.
-fn patch(name: Option<&str>, collapsed: Option<bool>) -> CategoryPatch {
+fn patch(name: Option<&str>) -> CategoryPatch {
     CategoryPatch {
         name: name.map(str::to_owned),
-        collapsed,
     }
 }
 
-/// Changing a category: its name and its collapsed state, each as the patch names it.
+/// Changing a category: its name as the patch names it, or leaving it unchanged when empty.
 #[tokio::test]
 async fn patch_category() {
     let test = common::setup().await;
@@ -207,7 +174,7 @@ async fn patch_category() {
             &workspace_id,
             &category.id,
             &user_id,
-            &patch(Some(" Category 1 New "), Some(true)),
+            &patch(Some(" Category 1 New ")),
         )
         .await
         .expect("the category is changed");
@@ -217,24 +184,18 @@ async fn patch_category() {
         .expect("the category is found");
     assert_eq!(fetched, changed, "the answer is what is stored");
     assert_eq!(fetched.name, "Category 1 New", "the new name, trimmed");
-    assert!(fetched.collapsed, "got {fetched:?}");
 
-    // Un-collapsing it alone leaves the name.
-    store
-        .patch_category(
-            &workspace_id,
-            &category.id,
-            &user_id,
-            &patch(None, Some(false)),
-        )
+    // An empty patch leaves the name intact and returns the live row.
+    let touched = store
+        .patch_category(&workspace_id, &category.id, &user_id, &patch(None))
         .await
         .expect("the category is changed");
     let fetched = store
         .get_category(&category.id)
         .await
         .expect("the category is found");
+    assert_eq!(fetched, touched, "returning reflects live row");
     assert_eq!(fetched.name, "Category 1 New", "the name stays");
-    assert!(!fetched.collapsed, "got {fetched:?}");
 
     test.teardown().await;
 }
@@ -256,7 +217,6 @@ async fn delete_category() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
 
@@ -297,7 +257,6 @@ async fn get_user_categories() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
     store
@@ -313,7 +272,6 @@ async fn get_user_categories() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
     store
@@ -330,7 +288,6 @@ async fn get_user_categories() {
         created_at: now,
         updated_at: now,
         deleted_at: None,
-        collapsed: false,
         ..Category::default()
     };
     store
@@ -686,9 +643,9 @@ fn boards_category(user_id: &str, workspace_id: &str) -> Category {
     }
 }
 
-/// A patch writes the name, the modification time and the collapsed state, and nothing
-/// else; of a system category the collapsed state alone. Another user, another workspace
-/// and an identifier of nothing find no category, and change none.
+/// A patch writes the name and the modification time, and nothing else; a system category
+/// keeps its name. Another user, another workspace and an identifier of nothing find no
+/// category, and change none.
 #[tokio::test]
 async fn patch_category_leaves_other_members_and_rows_alone() {
     let test = common::setup().await;
@@ -710,7 +667,7 @@ async fn patch_category_leaves_other_members_and_rows_alone() {
         .get_category(&category.id)
         .await
         .expect("the category is found");
-    let renamed = patch(Some("Renamed"), Some(true));
+    let renamed = patch(Some("Renamed"));
     for (workspace, user, id) in [
         (&workspace_id, &someone_else, &category.id),
         (&another_workspace, &user_id, &category.id),
@@ -737,10 +694,9 @@ async fn patch_category_leaves_other_members_and_rows_alone() {
         Category {
             name: "Renamed".to_owned(),
             updated_at: changed.updated_at,
-            collapsed: true,
             ..unchanged
         },
-        "only the name, the modification time and the collapsed state change"
+        "only the name and the modification time change"
     );
 
     let system = boards_category(&user_id, &another_workspace);
@@ -748,13 +704,13 @@ async fn patch_category_leaves_other_members_and_rows_alone() {
         .create_category(&system)
         .await
         .expect("the category is created");
-    let collapsed = store
+    let kept = store
         .patch_category(&another_workspace, &system.id, &user_id, &renamed)
         .await
-        .expect("the system category is changed");
+        .expect("the system category patch succeeds");
     assert_eq!(
-        (collapsed.name.as_str(), collapsed.collapsed),
-        (system.name.as_str(), true),
+        kept.name.as_str(),
+        system.name.as_str(),
         "a system category keeps its name"
     );
 
@@ -828,7 +784,7 @@ async fn delete_category_matches_owner_and_workspace_and_happens_once() {
             &workspace_id,
             &category.id,
             &user_id,
-            &patch(Some("Renamed again"), None),
+            &patch(Some("Renamed again")),
         )
         .await
         .expect_err("a deleted category is not changed");
@@ -900,7 +856,7 @@ async fn a_category_of_a_user_or_a_workspace_that_does_not_exist_is_refused() {
     test.teardown().await;
 }
 
-/// Rows inserted with column defaults read back uncollapsed with sort order zero, and
+/// Rows inserted with column defaults read back with sort order zero, and
 /// boards filed under them default to visible. (A type is not among what may be left out,
 /// and is one of the two the schema knows: the schema tests have the refusals.)
 #[tokio::test]
@@ -949,7 +905,6 @@ async fn categories_written_by_others() {
         assert_eq!(category.category_type, expected_type, "{category:?}");
         assert_eq!(category.sort_order, 0, "{category:?}");
         assert_eq!(category.deleted_at, None, "{category:?}");
-        assert!(!category.collapsed, "{category:?}");
     }
     let with_board = listed
         .iter()

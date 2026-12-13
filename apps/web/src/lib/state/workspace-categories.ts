@@ -87,17 +87,6 @@ export class WorkspaceCategories {
     );
   }
 
-  async setCollapsed(categoryId: string, collapsed: boolean): Promise<void> {
-    const workspace = this.#host.info;
-    if (!workspace) return;
-    await this.#write(
-      this.#host.categories.map((category) =>
-        category.id === categoryId ? { ...category, collapsed } : category,
-      ),
-      () => this.#host.backend.patchCategory(workspace.id, categoryId, { collapsed }),
-    );
-  }
-
   async remove(categoryId: string): Promise<void> {
     const workspace = this.#host.info;
     const gone = this.#host.categories.find((category) => category.id === categoryId);

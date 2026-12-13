@@ -280,7 +280,7 @@ async fn a_workspaces_records_tell_no_identity_whatever_is_stored() {
     ] {
         test.execute_unchecked(&format!(
             "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, action, target_id, \
-             created_at, actor_kind, detail, identity) VALUES ('{id}', '{}', {workspace}, \
+             created_at, actor_kind, issuer, identity) VALUES ('{id}', '{}', {workspace}, \
              '{actor}', 'oidc_identity_bound', '{}', {}, 'person', \
              'https://issuer.example.test', 'someone@example.test')",
             test.org_id,
@@ -315,5 +315,178 @@ async fn a_workspaces_records_tell_no_identity_whatever_is_stored() {
         told(&of_org),
         [(of_organization, Some("someone@example.test".to_owned()))]
     );
+    test.teardown().await;
+}
+
+const INVALID_AUDIT_ROWS: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "org_ai_updated missing changes",
+        "org_ai_updated",
+        "NULL",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated empty changes",
+        "org_ai_updated",
+        "ARRAY[]::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated 2D changes",
+        "org_ai_updated",
+        "ARRAY[['enabled']]::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated NULL element",
+        "org_ai_updated",
+        "ARRAY['enabled', NULL]::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated disallowed setting",
+        "org_ai_updated",
+        "ARRAY['endpoint']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_embeddings_updated disallowed setting",
+        "org_embeddings_updated",
+        "ARRAY['opencode_plan']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_geo_updated disallowed setting",
+        "org_geo_updated",
+        "ARRAY['model']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "unrelated action with changes",
+        "sso_released",
+        "ARRAY['enabled']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "oidc_identity_bound missing issuer",
+        "oidc_identity_bound",
+        "NULL",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "oidc_former_provider_kept blank issuer",
+        "oidc_former_provider_kept",
+        "NULL",
+        "'   '",
+        "NULL",
+    ),
+    (
+        "unrelated action with issuer",
+        "sso_released",
+        "NULL",
+        "'https://issuer.example'",
+        "NULL",
+    ),
+    (
+        "api_token_revoked missing token_prefix",
+        "api_token_revoked",
+        "NULL",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "api_token_revoked blank token_prefix",
+        "api_token_revoked",
+        "NULL",
+        "NULL",
+        "' '",
+    ),
+    (
+        "unrelated action with token_prefix",
+        "api_tokens_enabled",
+        "NULL",
+        "NULL",
+        "'fvoci_ab'",
+    ),
+    (
+        "org_ai_updated with issuer too",
+        "org_ai_updated",
+        "ARRAY['enabled']::text[]",
+        "'https://issuer.example'",
+        "NULL",
+    ),
+];
+
+const VALID_AUDIT_ROWS: &[(&str, &str, &str, &str)] = &[
+    (
+        "org_ai_updated",
+        "ARRAY['enabled', 'key_set']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_embeddings_updated",
+        "ARRAY['provider', 'endpoint', 'private_only']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_geo_updated",
+        "ARRAY['deleted']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "oidc_former_provider_kept",
+        "NULL",
+        "'https://before.example'",
+        "NULL",
+    ),
+    ("api_token_revoked", "NULL", "NULL", "'fvoci_1234'"),
+    ("container_copied_out", "NULL", "NULL", "NULL"),
+];
+
+/// Typed `audit_log` columns (`changes`, `issuer`, `token_prefix`) enforce per-action
+/// SQL `CHECK` invariants: required when the action carries them, rejected for unrelated
+/// actions, and setting names restricted to each setting action's closed set.
+#[tokio::test]
+async fn audit_log_typed_columns_enforce_action_check_invariants() {
+    let test = common::setup().await;
+    let actor = common::user(&test, "administrator").await;
+    let org = &test.org_id;
+    let at = time_sql(1);
+
+    for (label, action, changes_sql, issuer_sql, prefix_sql) in INVALID_AUDIT_ROWS {
+        let id = new_id();
+        let res = test
+            .execute_unchecked(&format!(
+                "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+                 created_at, changes, issuer, token_prefix) VALUES ('{id}', '{org}', '{actor}', \
+                 'person', '{action}', '{org}', {at}, {changes_sql}, {issuer_sql}, {prefix_sql})"
+            ))
+            .await;
+        assert!(res.is_err(), "{label}: expected CHECK violation");
+    }
+
+    for (action, changes_sql, issuer_sql, prefix_sql) in VALID_AUDIT_ROWS {
+        let id = new_id();
+        test.execute_unchecked(&format!(
+            "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+             created_at, changes, issuer, token_prefix) VALUES ('{id}', '{org}', '{actor}', \
+             'person', '{action}', '{org}', {at}, {changes_sql}, {issuer_sql}, {prefix_sql})"
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("{action} should satisfy CHECK: {error}"));
+    }
+
     test.teardown().await;
 }

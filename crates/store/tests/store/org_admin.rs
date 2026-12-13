@@ -1095,7 +1095,7 @@ async fn record_container_copied_out_refuses_when_copy_out_is_disabled() {
     let workspace = named_workspace(&test, "Source", &admin).await;
     let board = private_board(&test, &workspace, &admin).await;
 
-    test.record_container_copied_out(&admin, &board, "copied to personal space")
+    test.record_container_copied_out(&admin, &board)
         .await
         .expect("copy-out succeeds while enabled");
     let before = organization_records(&test).await;
@@ -1120,7 +1120,7 @@ async fn record_container_copied_out_refuses_when_copy_out_is_disabled() {
     .expect("admin disables copy-out");
 
     let refused = test
-        .record_container_copied_out(&admin, &board, "copied after disable")
+        .record_container_copied_out(&admin, &board)
         .await
         .expect_err("copy-out must be refused once disabled");
     assert!(

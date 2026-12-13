@@ -2,7 +2,7 @@
 //! them, set by an administrator alone, recorded without the key, and the
 //! organization's alone.
 
-use fvoci_model::{AuditAction, OrgRole};
+use fvoci_model::{AuditAction, AuditSettingChange, OrgRole};
 use fvoci_store::{
     ApiKeyChange, AuditPlace, OrgAiChange, OrgAiSave, OrgAiSettings, OrgDeletionAsked, OrgPurger,
     Paging, StoreError, Tenant,
@@ -22,8 +22,8 @@ async fn member(test: &TestStore, username: &str, role: OrgRole) -> String {
     user_id
 }
 
-/// The records of the organization's settings of the assistant, as their `detail`.
-async fn ai_records(test: &TestStore) -> Vec<String> {
+/// The records of the organization's settings of the assistant, as their `changes`.
+async fn ai_records(test: &TestStore) -> Vec<Vec<AuditSettingChange>> {
     let every = Paging {
         page: 0,
         per_page: std::num::NonZeroU32::new(1000).expect("a page size"),
@@ -33,7 +33,7 @@ async fn ai_records(test: &TestStore) -> Vec<String> {
         .expect("the organization's records")
         .into_iter()
         .filter(|record| record.action == AuditAction::OrgAiUpdated)
-        .map(|record| record.detail.unwrap_or_default())
+        .map(|record| record.changes)
         .collect()
 }
 
@@ -107,19 +107,21 @@ async fn an_administrator_sets_the_assistant_and_the_log_names_what_changed_alon
     let records = ai_records(&test).await;
     assert_eq!(records.len(), 2, "one record for each change: {records:?}");
     assert!(
-        records.contains(&"enabled,model,key_set".to_owned()),
+        records.contains(&vec![
+            AuditSettingChange::Enabled,
+            AuditSettingChange::Model,
+            AuditSettingChange::KeySet,
+        ]),
         "{records:?}"
     );
     assert!(
-        records.contains(&"enabled,model,key_cleared".to_owned()),
+        records.contains(&vec![
+            AuditSettingChange::Enabled,
+            AuditSettingChange::Model,
+            AuditSettingChange::KeyCleared,
+        ]),
         "{records:?}"
     );
-    for detail in &records {
-        assert!(
-            !detail.contains("sealed") && !detail.contains("wxyz"),
-            "{detail}"
-        );
-    }
 }
 
 #[tokio::test]
@@ -135,7 +137,10 @@ async fn a_member_who_administers_nothing_sets_nothing() {
         test.org_ai_settings().await.expect("read"),
         OrgAiSettings::default()
     );
-    assert_eq!(ai_records(&test).await, Vec::<String>::new());
+    assert_eq!(
+        ai_records(&test).await,
+        Vec::<Vec<AuditSettingChange>>::new()
+    );
 }
 
 #[tokio::test]

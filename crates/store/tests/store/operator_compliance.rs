@@ -935,19 +935,39 @@ async fn privacy_destruction_log_reason_check_rejects_arbitrary_values() {
     let test = common::setup().await;
     let now = time_sql(wall_now_ms());
 
-    let invalid_id = new_id();
-    let rejected = test
-        .execute_unchecked(&format!(
-            "INSERT INTO privacy_destruction_log \
-             (id, subject_ref, kind, actor_channel, actor_user_id, reason, destroyed_items, created_at) \
-             VALUES ('{invalid_id}', 'sha256:bad', 'account_erased_operator', 'web_admin', NULL, \
-             'arbitrary freeform PII text', '{{}}', {now})"
-        ))
-        .await;
-    assert!(
-        rejected.is_err(),
-        "non-canonical privacy_destruction_log.reason must be rejected by SQL CHECK constraint"
-    );
+    for (label, kind, channel, reason) in [
+        (
+            "non-canonical reason",
+            "account_erased_operator",
+            "web_admin",
+            "arbitrary freeform PII text",
+        ),
+        (
+            "removed kind",
+            "organization_erased",
+            "org_admin",
+            "operator_erasure",
+        ),
+        (
+            "removed reason",
+            "org_purged_operator",
+            "web_admin",
+            "organization_erasure",
+        ),
+    ] {
+        let rejected = test
+            .execute_unchecked(&format!(
+                "INSERT INTO privacy_destruction_log \
+                 (id, subject_ref, kind, actor_channel, actor_user_id, reason, destroyed_items, created_at) \
+                 VALUES ('{}', 'sha256:bad', '{kind}', '{channel}', NULL, '{reason}', '{{}}', {now})",
+                new_id()
+            ))
+            .await;
+        assert!(
+            rejected.is_err(),
+            "{label} must be rejected by SQL CHECK constraint"
+        );
+    }
 
     for (kind, channel, reason) in [
         (

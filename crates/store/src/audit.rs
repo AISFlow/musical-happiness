@@ -5,181 +5,18 @@
 //! good. A record is a workspace's (read by its members) or the organization's (read by
 //! its administrators).
 
-use std::str::FromStr;
+mod entry;
 
-use fvoci_model::{AuditAction, AuditPerson, AuditRecord, AuditRecordActor, new_id};
+pub use entry::{AuditActor, AuditEntry};
+
+use entry::ActorKind;
+use fvoci_model::{
+    AuditAction, AuditPerson, AuditRecord, AuditRecordActor, AuditSettingChange, new_id,
+};
 
 use crate::db::{Bound, Id, OptId, Param, Row, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::{Paging, Store};
-
-/// Who did what a record says: a person by their account, the server's operator
-/// (through the local administration socket), who has none, or the server itself, for
-/// what its timers do. Chosen by the entry point of the change, never taken from what
-/// a request says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AuditActor {
-    /// The user with this identifier, kept when the account goes.
-    Person(String),
-    /// Who runs the server.
-    ServerOperator,
-    /// The server itself: what ends when its time runs out.
-    Server,
-}
-
-impl AuditActor {
-    /// The identifier of the person, or `None` for the server and its operator.
-    #[must_use]
-    pub fn person_id(&self) -> Option<&str> {
-        match self {
-            Self::Person(id) => Some(id),
-            Self::ServerOperator | Self::Server => None,
-        }
-    }
-
-    /// Which of them it is, as the log stores it.
-    const fn kind(&self) -> ActorKind {
-        match self {
-            Self::Person(_) => ActorKind::Person,
-            Self::ServerOperator => ActorKind::ServerOperator,
-            Self::Server => ActorKind::Server,
-        }
-    }
-}
-
-/// Which of them an actor is, as the column `actor_kind` of the log spells it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActorKind {
-    Person,
-    ServerOperator,
-    Server,
-}
-
-impl ActorKind {
-    const ALL: [Self; 3] = [Self::Person, Self::ServerOperator, Self::Server];
-
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Person => "person",
-            Self::ServerOperator => "server_operator",
-            Self::Server => "server",
-        }
-    }
-}
-
-impl FromStr for ActorKind {
-    type Err = StoreError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
-            .ok_or_else(|| StoreError::Corrupt {
-                column: "actor_kind",
-                reason: format!("{text:?} is no audit actor kind"),
-            })
-    }
-}
-
-/// One record of the audit log as it is written: who did what to what (and whom), in
-/// which workspace, and when. The organization is the one of the store's handle, or
-/// the one named to `record_entry_in`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct AuditEntry {
-    /// The workspace it was done in; empty for what was done to the organization.
-    pub workspace_id: String,
-    /// Who did it.
-    pub actor: AuditActor,
-    /// What was done.
-    pub action: AuditAction,
-    /// What it was done to: a board, a workspace or the organization.
-    pub target_id: String,
-    /// Whom it was done to, a user; empty for an action that names nobody.
-    pub subject_id: String,
-    /// When, in milliseconds since the epoch; set when the record is written.
-    pub created_at: i64,
-    /// The issuer a record of a provider's move names; empty for the others.
-    pub detail: String,
-    /// Who an identity a record of a move tied is: the email address its provider
-    /// gave, or its subject; empty for the others.
-    pub identity: String,
-}
-
-impl std::fmt::Debug for AuditEntry {
-    /// Leaves out who the identity is.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AuditEntry")
-            .field("workspace_id", &self.workspace_id)
-            .field("actor", &self.actor)
-            .field("action", &self.action)
-            .field("target_id", &self.target_id)
-            .field("subject_id", &self.subject_id)
-            .field("created_at", &self.created_at)
-            .field("detail", &self.detail)
-            .finish_non_exhaustive()
-    }
-}
-
-impl AuditEntry {
-    /// A record of `actor_id` doing `action` to `target_id` in the workspace, to nobody.
-    #[must_use]
-    pub fn new(workspace_id: &str, actor_id: &str, action: AuditAction, target_id: &str) -> Self {
-        Self::by(
-            &AuditActor::Person(actor_id.to_owned()),
-            workspace_id,
-            action,
-            target_id,
-        )
-    }
-
-    /// A record of `actor` doing `action` to `target_id` in the workspace, to nobody.
-    pub(crate) fn by(
-        actor: &AuditActor,
-        workspace_id: &str,
-        action: AuditAction,
-        target_id: &str,
-    ) -> Self {
-        Self {
-            workspace_id: workspace_id.to_owned(),
-            actor: actor.clone(),
-            action,
-            target_id: target_id.to_owned(),
-            subject_id: String::new(),
-            created_at: 0,
-            detail: String::new(),
-            identity: String::new(),
-        }
-    }
-
-    /// The record with whom it was done to.
-    #[must_use]
-    pub fn with_subject(mut self, subject_id: &str) -> Self {
-        subject_id.clone_into(&mut self.subject_id);
-        self
-    }
-
-    /// The record with the issuer it names.
-    #[must_use]
-    pub(crate) fn with_detail(mut self, detail: &str) -> Self {
-        detail.clone_into(&mut self.detail);
-        self
-    }
-
-    /// The record with who the identity it tied is: `email`, the address its provider
-    /// gave, without the blanks around it, or `oidc_subject`, the identity's subject at
-    /// its issuer, where that leaves nothing.
-    #[must_use]
-    pub(crate) fn with_identity(mut self, email: &str, oidc_subject: &str) -> Self {
-        let email = email.trim();
-        let shown = if email.is_empty() {
-            oidc_subject
-        } else {
-            email
-        };
-        shown.clone_into(&mut self.identity);
-        self
-    }
-}
 
 /// Whose records are read: a workspace's, or those of the organization itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +40,7 @@ impl Store {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT workspace_id, actor_id, action, target_id, subject_id, created_at, \
-                 actor_kind, detail FROM audit_log WHERE org_id = ",
+                 actor_kind, changes, issuer, token_prefix FROM audit_log WHERE org_id = ",
             );
             sql.bind(scope.org()?)
                 .push_bind(" AND workspace_id = ", Id(workspace_id))
@@ -220,7 +57,9 @@ impl Store {
                         target_id: row.id(3)?,
                         subject_id: row.id(4)?,
                         created_at: row.time(5)?,
-                        detail: row.text(7)?,
+                        changes: changes(row, 7)?,
+                        issuer: row.opt_text(8)?,
+                        token_prefix: row.opt_text(9)?,
                         // Of the organization's records alone, which are no workspace's.
                         identity: String::new(),
                     })
@@ -249,7 +88,8 @@ impl Store {
             let mut sql = scope.sql(
                 "SELECT a.id, a.action, a.actor_id, actor.username, actor.display_name, \
                  a.subject_id, subject.username, subject.display_name, a.target_id, w.name, \
-                 a.created_at, a.actor_kind, a.detail, a.identity FROM audit_log AS a \
+                 a.created_at, a.actor_kind, a.changes, a.issuer, a.token_prefix, a.identity \
+                 FROM audit_log AS a \
                  LEFT JOIN users AS actor ON actor.id = a.actor_id \
                  LEFT JOIN users AS subject ON subject.id = a.subject_id \
                  LEFT JOIN workspaces AS w ON w.id = a.target_id AND w.org_id = a.org_id \
@@ -285,6 +125,21 @@ fn action(row: &Row, index: usize) -> Result<AuditAction, StoreError> {
             reason: error.to_string(),
         },
     )
+}
+
+fn changes(row: &Row, index: usize) -> Result<Vec<AuditSettingChange>, StoreError> {
+    row.texts(index)?
+        .into_iter()
+        .map(|name| {
+            name.parse()
+                .map_err(
+                    |error: fvoci_model::UnknownAuditSettingChange| StoreError::Corrupt {
+                        column: "changes",
+                        reason: error.to_string(),
+                    },
+                )
+        })
+        .collect()
 }
 
 /// The actor of a row, from its kind at `kind` and the person's identifier at `id`.
@@ -344,9 +199,11 @@ pub(crate) fn record(row: &Row, identities: Identities) -> Result<AuditRecord, S
         // A board's identifier is no workspace's: the join finds none for it.
         target_name: (!target_name.is_empty()).then_some(target_name),
         created_at: row.time(10)?,
-        detail: row.opt_text(12)?,
+        changes: changes(row, 12)?,
+        issuer: row.opt_text(13)?,
+        token_prefix: row.opt_text(14)?,
         identity: match identities {
-            Identities::Told => row.opt_text(13)?,
+            Identities::Told => row.opt_text(15)?,
             Identities::Withheld => None,
         },
     })
@@ -373,7 +230,7 @@ pub(crate) async fn record_entry_in(
     insert_entry(scope, Id(org_id), entry).await
 }
 
-/// How many records one statement of [`record_entries_in`] writes: eleven values each,
+/// How many records one statement of [`record_entries_in`] writes: thirteen values each,
 /// far within what PostgreSQL binds to one statement.
 const ENTRIES_PER_STATEMENT: usize = 500;
 
@@ -404,7 +261,8 @@ pub(crate) async fn record_entries_in(
 
 /// The statement that writes records, up to its values.
 pub(crate) const INSERT_ENTRY: &str = "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, \
-     action, target_id, subject_id, created_at, actor_kind, detail, identity)";
+     action, target_id, subject_id, created_at, actor_kind, changes, issuer, token_prefix, \
+     identity)";
 
 async fn insert_entry(
     scope: &mut Scope<'_>,
@@ -441,7 +299,26 @@ pub(crate) fn push_entry_with_id(
         .push_bind(", ", entry.actor.kind().as_str())
         .push_bind(
             ", ",
-            Param::OptText((!entry.detail.is_empty()).then(|| entry.detail.clone())),
+            Param::OptTexts((!entry.changes.is_empty()).then(|| {
+                entry
+                    .changes
+                    .iter()
+                    .map(|change| change.as_str().to_owned())
+                    .collect()
+            })),
+        )
+        .push_bind(
+            ", ",
+            Param::OptText(entry.issuer.clone().filter(|issuer| !issuer.is_empty())),
+        )
+        .push_bind(
+            ", ",
+            Param::OptText(
+                entry
+                    .token_prefix
+                    .clone()
+                    .filter(|prefix| !prefix.is_empty()),
+            ),
         )
         .push_bind(
             ", ",

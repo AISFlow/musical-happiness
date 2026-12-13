@@ -359,7 +359,7 @@ describe('the sidebar over a workspace', () => {
     expect(onWarm).toHaveBeenCalledTimes(4);
   });
 
-  it('folding a category hides its boards, saves the fold, and makes its heading a place to drop on', async () => {
+  it('folding a category hides its boards, keeps the fold on this device, and makes its heading a place to drop on', async () => {
     const { workspace } = await mount();
     const toggle = screen.getByRole('button', { name: 'Operations' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -370,7 +370,6 @@ describe('the sidebar over a workspace', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getAllByRole('link')).toHaveLength(6);
     const operations = workspace.categories.find((category) => category.name === 'Operations');
-    expect(operations?.collapsed).toBe(true);
     expect(document.querySelector('[data-drag-zone]')).toHaveAttribute(
       'data-drag-zone',
       operations?.id,

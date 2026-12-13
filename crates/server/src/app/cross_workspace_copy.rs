@@ -84,7 +84,7 @@ impl App {
         if auth.source_org_id != auth.target_org_id && auth.source_kind == OrgKind::Shared {
             auth.source_org_app
                 .store()
-                .record_container_copied_out(&session.user_id, container_id, &auth.target_org_id)
+                .record_container_copied_out(&session.user_id, container_id)
                 .await?;
         }
         self.stage_and_commit_workspace_copy(

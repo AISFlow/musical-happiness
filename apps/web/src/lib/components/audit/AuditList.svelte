@@ -8,7 +8,12 @@
   import DownloadIcon from '@lucide/svelte/icons/download';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { AuditAction, AuditPerson, AuditRecord } from '$lib/logic/audit.ts';
+  import type {
+    AuditAction,
+    AuditPerson,
+    AuditRecord,
+    AuditSettingChange,
+  } from '$lib/logic/audit.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   interface Props {
@@ -48,42 +53,32 @@
       : `@${person.username}`;
   }
 
-  /** What a change of a setting changed, by its names in the record (`enabled,key_set`). */
-  function changes(detail: string | null, said: Record<string, () => string>): string {
-    return (detail ?? '')
-      .split(',')
-      .flatMap((name) => said[name]?.() ?? [])
-      .join(', ');
-  }
-
-  /** The names of a change of the AI assistant. */
-  const aiChanges: Record<string, () => string> = {
+  /** Localized label for every typed setting change code. */
+  const changeLabels: Record<AuditSettingChange, () => string> = {
     enabled: m.audit_ai_enabled,
     provider: m.audit_ai_provider,
     base_url: m.audit_ai_base_url,
     opencode_plan: m.audit_ai_opencode_plan,
     model: m.audit_ai_model,
-    key_set: m.audit_ai_key_set,
-    key_cleared: m.audit_ai_key_cleared,
-  };
-
-  /** The names of a change of the embeddings of the search. */
-  const embeddingChanges: Record<string, () => string> = {
-    provider: m.audit_embeddings_provider,
-    model: m.audit_ai_model,
     endpoint: m.audit_embeddings_endpoint,
     private_only: m.audit_embeddings_private_only,
     key_set: m.audit_ai_key_set,
     key_cleared: m.audit_ai_key_cleared,
-  };
-
-  /** The names of a change of the map service, its settings removed among them. */
-  const geoChanges: Record<string, () => string> = {
-    enabled: m.audit_ai_enabled,
-    key_set: m.audit_ai_key_set,
-    key_cleared: m.audit_ai_key_cleared,
     deleted: m.audit_geo_deleted,
   };
+
+  /** Embeddings localize `provider` separately from AI assistant providers. */
+  const embeddingOverrides: Partial<Record<AuditSettingChange, () => string>> = {
+    provider: m.audit_embeddings_provider,
+  };
+
+  /** Formats the typed setting changes in order for the active locale. */
+  function formatChanges(
+    list: readonly AuditSettingChange[],
+    overrides?: Partial<Record<AuditSettingChange, () => string>>,
+  ): string {
+    return list.map((change) => (overrides?.[change] ?? changeLabels[change])()).join(', ');
+  }
 
   /** What a record of an action that names its actor alone says. */
   const actorOnly = {
@@ -123,7 +118,7 @@
         : record.actor.kind === 'server'
           ? m.audit_server()
           : m.audit_server_operator();
-    const issuer = record.detail ?? '';
+    const issuer = record.issuer ?? '';
     const subject = named(record.subject);
     const board = record.targetName ?? m.audit_a_board();
     const workspace = record.targetName ?? '';
@@ -168,16 +163,16 @@
       case 'container_copied_out':
         return m.audit_container_copied_out({ actor, board });
       case 'api_token_revoked':
-        return m.audit_api_token_revoked({ actor, subject, prefix: record.detail ?? '' });
+        return m.audit_api_token_revoked({ actor, subject, prefix: record.tokenPrefix ?? '' });
       case 'org_ai_updated':
-        return m.audit_org_ai_updated({ actor, changes: changes(record.detail, aiChanges) });
+        return m.audit_org_ai_updated({ actor, changes: formatChanges(record.changes) });
       case 'org_embeddings_updated':
         return m.audit_org_embeddings_updated({
           actor,
-          changes: changes(record.detail, embeddingChanges),
+          changes: formatChanges(record.changes, embeddingOverrides),
         });
       case 'org_geo_updated':
-        return m.audit_org_geo_updated({ actor, changes: changes(record.detail, geoChanges) });
+        return m.audit_org_geo_updated({ actor, changes: formatChanges(record.changes) });
     }
   }
 

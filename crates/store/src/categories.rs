@@ -17,7 +17,7 @@ const CATEGORY_SORT_ORDER_GAP: i64 = 10;
 
 /// The columns of a category, in the order [`Category::from_row`] reads them.
 const CATEGORY_COLUMNS: &str = "id, name, user_id, workspace_id, created_at, updated_at, \
-                                collapsed, sort_order, type";
+                                sort_order, type";
 
 impl Store {
     /// Returns the category with the given identifier.
@@ -88,8 +88,8 @@ impl Store {
         .await
     }
 
-    /// Partially updates `name` and/or `collapsed` of a user's category in `workspace_id`
-    /// in a single transaction, returning the updated category.
+    /// Partially updates `name` of a user's category in `workspace_id` in a single
+    /// transaction, returning the updated category. System categories keep their name.
     ///
     /// # Errors
     ///
@@ -110,29 +110,30 @@ impl Store {
                     "category ID={category_id}"
                 )));
             }
-            if category.category_type != CategoryType::System
+            let renamed = if category.category_type != CategoryType::System
                 && let Some(name) = &patch.name
             {
                 category.name = name.trim().to_owned();
-            }
-            if let Some(collapsed) = patch.collapsed {
-                category.collapsed = collapsed;
-            }
+                true
+            } else {
+                false
+            };
             category.updated_at = scope.now_millis();
             category.validate()?;
-            let mut sql = scope.sql("UPDATE categories SET name = ");
-            sql.bind(&category.name)
-                .push_bind(", updated_at = ", Time(category.updated_at))
-                .push_bind(", collapsed = ", category.collapsed)
-                .push_bind(" WHERE id = ", Id(&category.id))
-                .push_bind(" AND user_id = ", Id(user_id))
-                .push_bind(" AND workspace_id = ", Id(workspace_id));
-            if scope.execute(sql).await? == 0 {
-                return Err(StoreError::not_found(format_args!(
-                    "category ID={category_id}"
-                )));
+            let mut sql = scope.sql("UPDATE categories SET updated_at = ");
+            sql.bind(Time(category.updated_at));
+            if renamed {
+                sql.push_bind(", name = ", &category.name);
             }
-            Ok(category)
+            sql.push_bind(" WHERE id = ", Id(&category.id))
+                .push_bind(" AND user_id = ", Id(user_id))
+                .push_bind(" AND workspace_id = ", Id(workspace_id))
+                .push(" RETURNING ")
+                .push(CATEGORY_COLUMNS);
+            scope
+                .first(sql)
+                .await?
+                .ok_or_else(|| StoreError::not_found(format_args!("category ID={category_id}")))
         })
         .await
     }
@@ -203,9 +204,8 @@ impl FromRow for Category {
             updated_at: row.time(5)?,
             // A category that exists is not deleted.
             deleted_at: None,
-            collapsed: row.bool(6)?,
-            sort_order: row.int(7)?,
-            category_type: category_type_from_column(&row.text(8)?)?,
+            sort_order: row.int(6)?,
+            category_type: category_type_from_column(&row.text(7)?)?,
         })
     }
 }
@@ -237,7 +237,7 @@ pub(crate) async fn create_category(
     category: &Category,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql(
-        "INSERT INTO categories (id, name, user_id, workspace_id, created_at, updated_at, collapsed, \
+        "INSERT INTO categories (id, name, user_id, workspace_id, created_at, updated_at, \
          sort_order, type) VALUES (",
     );
     sql.bind(Id(&category.id))
@@ -246,7 +246,6 @@ pub(crate) async fn create_category(
         .push_bind(", ", Id(&category.workspace_id))
         .push_bind(", ", Time(category.created_at))
         .push_bind(", ", Time(category.updated_at))
-        .push_bind(", ", category.collapsed)
         .push_bind(", ", category.sort_order)
         .push_bind(", ", category.category_type.as_str())
         .push(")");

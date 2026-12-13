@@ -462,13 +462,12 @@ fn category_json_members() {
         created_at: 1,
         updated_at: 2,
         deleted_at: None,
-        collapsed: true,
         sort_order: 20,
         category_type: CategoryType::System,
     };
     let want = json!({
         "id": "7c", "name": "Boards", "userId": "u", "workspaceId": "0", "createdAt": 1,
-        "updatedAt": 2, "collapsed": true, "sortOrder": 20,
+        "updatedAt": 2, "sortOrder": 20,
         "type": "system"
     });
     assert_eq!(to_json(&category), want);
@@ -479,6 +478,10 @@ fn category_json_members() {
 
     let defaulted: Category = serde_json::from_value(json!({ "name": "n" })).expect("decodes");
     assert_eq!(defaulted.category_type, CategoryType::Custom);
+    assert!(
+        serde_json::from_value::<fvoci_model::CategoryPatch>(json!({ "collapsed": true })).is_err(),
+        "CategoryPatch rejects removed collapsed field"
+    );
 }
 
 #[test]
@@ -499,7 +502,7 @@ fn category_containers_json_flattens_the_category() {
         to_json(&category_boards),
         json!({
             "id": "7c", "name": "Boards", "userId": "", "workspaceId": "", "createdAt": 0,
-            "updatedAt": 0, "collapsed": false, "sortOrder": 30,
+            "updatedAt": 0, "sortOrder": 30,
             "type": "custom", "containerMetadata": [{ "containerId": "b1", "hidden": true }]
         })
     );
@@ -922,7 +925,7 @@ fn null_is_refused_for_members_that_are_not_nullable() {
     refuses_null_members::<Category>(
         &json!({
             "id": "c1", "name": "n", "userId": "u1", "workspaceId": "w1", "createdAt": 1,
-            "updatedAt": 1, "deletedAt": 2, "collapsed": false, "sortOrder": 0,
+            "updatedAt": 1, "deletedAt": 2, "sortOrder": 0,
         }),
         &[],
         "a category",

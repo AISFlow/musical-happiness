@@ -391,9 +391,6 @@ export class Workspace {
   renameCategory(id: string, name: string): Promise<void> {
     return this.#categoryOps.rename(id, name);
   }
-  setCategoryCollapsed(id: string, collapsed: boolean): Promise<void> {
-    return this.#categoryOps.setCollapsed(id, collapsed);
-  }
   deleteCategory(id: string): Promise<void> {
     return this.#categoryOps.remove(id);
   }

@@ -99,7 +99,6 @@ export class MemoryCategories {
       userId,
       workspaceId,
       type: 'custom',
-      collapsed: false,
       sortOrder: 0,
       containerIds: [],
       hiddenContainerIds: [],
@@ -123,7 +122,6 @@ export class MemoryCategories {
       // The default category keeps its name, as the server's does.
       if (category.type !== 'system') category.name = patch.name;
     }
-    if (patch.collapsed !== undefined) category.collapsed = patch.collapsed;
     category.updatedAt = this.#asker.world.now();
     this.#tell(workspaceId);
     return copy(category);

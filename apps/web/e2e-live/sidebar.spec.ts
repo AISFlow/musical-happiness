@@ -154,15 +154,16 @@ test('categories and the boards under them are kept on the server and show in th
   await expect.poll(() => categories(second)).toEqual([general, 'Projects']);
   expect(await storedNames(api, workspaceId)).toEqual([home, 'Projects']);
 
-  // Folded.
+  // Folded on this device: synced across tabs via localStorage, kept on reload, not stored on the server.
   await categoryToggle(first, 'Projects').click();
+  await expect(categoryToggle(first, 'Projects')).toHaveAttribute('aria-expanded', 'false');
   await expect(categoryToggle(second, 'Projects')).toHaveAttribute('aria-expanded', 'false');
-  expect((await storedCategory(api, workspaceId, 'Projects'))?.collapsed).toBe(true);
+  expect(
+    Object.hasOwn((await storedCategory(api, workspaceId, 'Projects')) ?? {}, 'collapsed'),
+  ).toBe(false);
   await categoryToggle(second, 'Projects').click();
   await expect(categoryToggle(first, 'Projects')).toHaveAttribute('aria-expanded', 'true');
-  await expect
-    .poll(async () => (await storedCategory(api, workspaceId, 'Projects'))?.collapsed)
-    .toBe(false);
+  await expect(categoryToggle(second, 'Projects')).toHaveAttribute('aria-expanded', 'true');
 
   // Hidden, and undo shows it again.
   await chooseFromMenu(first, boardMenu(first, 'Alpha'), 'hide');

@@ -1,7 +1,8 @@
 /**
  * How a reader looks at each view on this device, which is theirs and not
  * the view's: a calendar's month or week (features/views/calendar/period.svelte.ts),
- * where a canvas is looked at from (features/canvas/canvas-state.svelte.ts).
+ * where a canvas is looked at from (features/canvas/canvas-state.svelte.ts), and
+ * which sidebar categories are folded (features/shell/category-folds.svelte.ts).
  *
  * Kept under the reader and the view (`fvoci:view:<reader>:<what>:<view>`),
  * so that nobody else who signs in on this device reads any of it; and kept
@@ -42,17 +43,17 @@ export function lookKey(reader: string, what: string, viewId: string): string {
 }
 
 /**
- * Keeps `text`, how `reader` looks at the view `viewId` by `what`, unless
- * the device holds it already: as it holds it now, which another tab may
- * have changed, never as this one last wrote it. False when nothing was
- * kept: no reader, this device signed in as another since (or signed out),
+ * Keeps `text` (or removes the entry when `text` is `null`), how `reader` looks at
+ * `viewId` by `what`, unless the device holds it already: as it holds it now, which
+ * another tab may have changed, never as this one last wrote it. False when nothing
+ * was written: no reader, this device signed in as another since (or signed out),
  * or storage that refused.
  */
 export function keepLook(
   reader: string | undefined,
   what: string,
   viewId: string,
-  text: string,
+  text: string | null,
 ): boolean {
   if (!reader || readStored(READER) !== reader) return false;
   const key = lookKey(reader, what, viewId);
