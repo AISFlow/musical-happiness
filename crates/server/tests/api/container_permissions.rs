@@ -858,7 +858,7 @@ async fn workspace_members_carry_server_assignable_roles() {
             .iter()
             .find(|m| m["userId"] == json!(uid))
             .cloned()
-            .unwrap_or_else(|| panic!("workspace member {uid} missing"))
+            .expect("workspace member missing")
     };
 
     assert_eq!(

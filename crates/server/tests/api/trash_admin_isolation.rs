@@ -198,15 +198,21 @@ async fn assert_admin_cannot_see_or_touch_member_trash(ts: &TestServer, seeded: 
             "{query}: {names:?}"
         );
     }
-    for bad_query in [
-        format!("?userId={}", seeded.user_id),
-        "?scope=member".to_owned(),
-        format!("?scope=personal&userId={}", seeded.user_id),
+    for (label, bad_query) in [
+        (
+            "unknown userId param",
+            format!("?userId={}", seeded.user_id),
+        ),
+        ("unknown member scope", "?scope=member".to_owned()),
+        (
+            "personal scope with userId param",
+            format!("?scope=personal&userId={}", seeded.user_id),
+        ),
     ] {
         let resp = admin
             .get(&format!("{ROOT_WS}/trash/files{bad_query}"))
             .await;
-        assert_eq!(resp.status, StatusCode::BAD_REQUEST, "{bad_query}");
+        assert_eq!(resp.status, StatusCode::BAD_REQUEST, "{label}");
     }
     for file_id in [&seeded.shared_file_id, &seeded.own_file_id] {
         for scope in ["workspace", "personal"] {

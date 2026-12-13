@@ -53,16 +53,19 @@ async fn upload_dav(
 async fn assert_admin_targets_never_reach(
     test: &common::TestStore,
     admin: &str,
-    secret_ids: &[&str],
+    member_file_ids: &[&str],
 ) {
     let admin_targets = [
-        DavTrashTarget::Workspace {
-            workspace_id: &test.workspace_id,
-            also_personal_of: Some(admin),
-        },
-        DavTrashTarget::Personal(admin),
+        (
+            "workspace",
+            DavTrashTarget::Workspace {
+                workspace_id: &test.workspace_id,
+                also_personal_of: Some(admin),
+            },
+        ),
+        ("personal", DavTrashTarget::Personal(admin)),
     ];
-    for target in admin_targets {
+    for (scope_label, target) in admin_targets {
         let listed = test
             .list_deleted_dav_nodes(target, None)
             .await
@@ -70,23 +73,23 @@ async fn assert_admin_targets_never_reach(
         assert!(
             !listed
                 .iter()
-                .any(|item| secret_ids.contains(&item.id.as_str())),
-            "admin target {target:?} leaked member personal file: {listed:?}"
+                .any(|item| member_file_ids.contains(&item.id.as_str())),
+            "admin {scope_label} target leaked member personal file"
         );
-        for &secret_id in secret_ids {
+        for (idx, &file_id) in member_file_ids.iter().enumerate() {
             assert_eq!(
-                test.restore_deleted_dav_node(target, secret_id)
+                test.restore_deleted_dav_node(target, file_id)
                     .await
                     .expect("restore check"),
                 DavRestoreOutcome::NotFound,
-                "admin target {target:?} must not restore member personal file {secret_id}"
+                "admin {scope_label} target must not restore member personal file #{idx}"
             );
             assert!(
-                test.purge_deleted_dav_node(target, secret_id)
+                test.purge_deleted_dav_node(target, file_id)
                     .await
                     .expect("purge check")
                     .is_none(),
-                "admin target {target:?} must not purge member personal file {secret_id}"
+                "admin {scope_label} target must not purge member personal file #{idx}"
             );
         }
     }
