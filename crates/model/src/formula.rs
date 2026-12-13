@@ -89,12 +89,38 @@ pub enum FormulaErrorKind {
     Cycle,
 }
 
+impl FormulaErrorKind {
+    /// The wire code of this error kind, in camelCase.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TooLong => "tooLong",
+            Self::Syntax => "syntax",
+            Self::TooDeep => "tooDeep",
+            Self::TooManyNodes => "tooManyNodes",
+            Self::UnknownFunction => "unknownFunction",
+            Self::Arity => "arity",
+            Self::UnknownProperty => "unknownProperty",
+            Self::AmbiguousProperty => "ambiguousProperty",
+            Self::UnsupportedProperty => "unsupportedProperty",
+            Self::TypeMismatch => "typeMismatch",
+            Self::Cycle => "cycle",
+        }
+    }
+}
+
+impl std::fmt::Display for FormulaErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Why a formula is refused: what and where (the character it starts at, counted from
 /// 0), and for a type mismatch the types met. A client words it by `kind`; nothing of it
 /// is prose.
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-#[error("formula refused: {kind:?} at character {at}")]
+#[error("{kind} at character {at}")]
 pub struct FormulaError {
     /// What is wrong.
     pub kind: FormulaErrorKind,

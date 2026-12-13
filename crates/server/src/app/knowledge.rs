@@ -61,8 +61,7 @@ impl App {
         if !on.holds(page) {
             return Err(AppError::not_found("page"));
         }
-        let frontmatter = written.normalized();
-        frontmatter.check().map_err(refused)?;
+        let frontmatter = written.normalize_checked().map_err(refused)?;
         if frontmatter == frontmatter_of(&page.fields) {
             return Ok(frontmatter);
         }

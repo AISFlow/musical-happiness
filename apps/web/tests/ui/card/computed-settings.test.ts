@@ -101,7 +101,7 @@ describe('ComputedSettings', () => {
     };
     Object.assign(backend, { computed: () => Promise.resolve(computed) });
     const exact: [FormulaError, 'en' | 'ko', string][] = [
-      [error, 'en', 'Here a number is expected, not a text (at character 19)'],
+      [error, 'en', 'Here a number is expected, not text (at character 19)'],
       [error, 'ko', '이 자리에는 숫자 값이 와야 합니다(지금은 텍스트) (19번째 글자)'],
       [
         { kind: 'typeMismatch', at: 3, found: 'bool' },
@@ -119,6 +119,21 @@ describe('ComputedSettings', () => {
         'Formulas would read each other in a circle (at character 1)',
       ],
       [{ kind: 'cycle', at: 0 }, 'ko', '수식들이 서로를 돌아가며 읽게 됩니다 (1번째 글자)'],
+      [
+        { kind: 'futureKind' as FormulaErrorKind, at: 0 },
+        'en',
+        'The formula could not be checked. (at character 1)',
+      ],
+      [
+        {
+          kind: 'typeMismatch',
+          at: 0,
+          expected: 'futureType' as FormulaError['expected'],
+          found: 'text',
+        },
+        'en',
+        'Here text does not fit (at character 1)',
+      ],
     ];
     for (const [told, locale, words] of exact) {
       error = told;

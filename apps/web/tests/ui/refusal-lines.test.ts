@@ -136,8 +136,17 @@ describe('a page’s properties the server refused', () => {
     await saveRefused({ aliases: [], tags: ['a#b'], properties: [] }, refusedAt('/tags/0'));
     await alertSays(m.knowledge_refused_tag());
     cleanup();
-    await saveRefused({ aliases: ['A'], tags: [], properties: [] }, refusedAt('/aliases'));
+    await saveRefused(
+      { aliases: ['A'], tags: [], properties: [] },
+      refusedAt('/aliases', 'too_long'),
+    );
     await alertSays(m.knowledge_refused_too_many());
+    cleanup();
+    await saveRefused(
+      { aliases: [], tags: ['a b'], properties: [] },
+      refusedAt('/tags', 'invalid'),
+    );
+    await alertSays(m.knowledge_refused_tag());
   });
 });
 

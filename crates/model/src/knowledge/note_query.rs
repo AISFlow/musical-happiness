@@ -217,25 +217,31 @@ impl NoteQuery {
                 let at = format!("/propertyFilters/{index}/key");
                 return Err(refuse(&at, reason, "a name of 1 to 60 characters"));
             }
-            let value_ok = match &filter.value {
-                None | Some(PropertyScalar::Bool(_)) => true,
-                Some(PropertyScalar::Number(number)) => number.is_finite(),
-                Some(PropertyScalar::Text(text)) => {
-                    !text.contains('\0') && text.chars().count() <= PROPERTY_TEXT_MAX_CHARS
+            let value_refused = match (filter.op, &filter.value) {
+                (_, Some(PropertyScalar::Text(text))) if text.contains('\0') => {
+                    Some(InvalidCharacters)
                 }
+                (_, Some(PropertyScalar::Text(text)))
+                    if text.chars().count() > PROPERTY_TEXT_MAX_CHARS =>
+                {
+                    Some(TooLong)
+                }
+                (_, Some(PropertyScalar::Number(number))) if !number.is_finite() => Some(Invalid),
+                (FilterOp::Contains, Some(PropertyScalar::Text(text))) if text.is_empty() => {
+                    Some(Required)
+                }
+                (FilterOp::Exists, _)
+                | (FilterOp::Eq | FilterOp::Neq, Some(_))
+                | (FilterOp::Contains, Some(PropertyScalar::Text(_)))
+                | (
+                    FilterOp::Gte | FilterOp::Lte,
+                    Some(PropertyScalar::Number(_) | PropertyScalar::Text(_)),
+                ) => None,
+                _ => Some(Invalid),
             };
-            let fits = value_ok
-                && match (filter.op, &filter.value) {
-                    (FilterOp::Exists, _) | (FilterOp::Eq | FilterOp::Neq, Some(_)) => true,
-                    (FilterOp::Contains, Some(PropertyScalar::Text(text))) => !text.is_empty(),
-                    (FilterOp::Gte | FilterOp::Lte, Some(value)) => {
-                        !matches!(value, PropertyScalar::Bool(_))
-                    }
-                    _ => false,
-                };
-            if !fits {
+            if let Some(reason) = value_refused {
                 let at = format!("/propertyFilters/{index}/value");
-                return Err(refuse(&at, Invalid, "a value the rule compares with"));
+                return Err(refuse(&at, reason, "a value the rule compares with"));
             }
         }
         if let NoteSort::Property(key) = &self.sort_by

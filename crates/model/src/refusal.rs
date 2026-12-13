@@ -49,8 +49,8 @@ refusal_reasons! {
     /// The value is one another member of the request already has: a name or an
     /// identifier given twice where each is one of its own.
     Duplicate => "duplicate";
-    /// The value is a name the server keeps for itself: a property of front matter
-    /// named `tags`.
+    /// The value is a name the server keeps for itself, such as a reserved front matter
+    /// property name (`tags`, `aliases`, `title`, `created`, `updated`, `icon`).
     Reserved => "reserved";
     /// The value is one the member cannot have, for a cause no finer than that.
     Invalid => "invalid";

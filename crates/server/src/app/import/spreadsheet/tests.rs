@@ -325,6 +325,73 @@ fn files_a_body_names_are_left_out_with_a_warning() {
 }
 
 #[test]
+fn blank_header_collision_emits_only_header_missing_with_final_name() {
+    let grid = read_grid("t.csv", b"B,\nTask,Notes\n", None).expect("read");
+    assert_eq!(grid.headers, ["B", "B (2)"]);
+    let warnings = grid.warnings.into_list();
+    assert_eq!(
+        warnings,
+        [
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::HeaderMissing)
+                .at_row(1)
+                .at_column(Some(1))
+                .named("B (2)")
+        ],
+        "blank column emits a single headerMissing with its final unique name"
+    );
+}
+
+#[test]
+fn sheet_passed_over_and_body_dropped_emit_typed_warnings() {
+    use crate::file_text::xlsx_fixtures::{XlsxParts, XlsxSheet, build_xlsx};
+
+    let wide = r#"<row r="1"><c r="BM1" t="inlineStr"><is><t>x</t></is></c></row>"#;
+    let ok = r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Title</t></is></c></row>"#;
+    let book = build_xlsx(
+        &[XlsxSheet::new("Raw", wide), XlsxSheet::new("Summary", ok)],
+        XlsxParts::default(),
+    );
+    let grid = read_grid("wide.xlsx", &book, None).expect("second sheet read");
+    assert_eq!(grid.selected_sheet, "Summary");
+    assert_eq!(
+        grid.warnings.into_list(),
+        [
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::SheetPassedOver)
+                .named("Raw")
+        ]
+    );
+
+    let deep = format!("Task,Note\nA,\"{}deep\"\n", "> ".repeat(40));
+    let grid = read_grid("deep.csv", deep.as_bytes(), None).expect("read");
+    let columns = [
+        ColumnMapping {
+            column: 0,
+            target: ColumnTarget::Title,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+        ColumnMapping {
+            column: 1,
+            target: ColumnTarget::Body,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+    ];
+    let mapped = map_rows(grid, &columns, Destination::NewBoard).expect("mapped");
+    assert!(mapped.cards.rows[0].body.is_none());
+    assert_eq!(
+        mapped.warnings.into_list(),
+        [
+            fvoci_model::SpreadsheetWarning::new(SpreadsheetWarningCode::BodyDropped)
+                .at_row(2)
+                .at_column(Some(1))
+        ]
+    );
+}
+
+#[test]
 fn bodies_that_hold_too_much_together_are_refused_as_they_are_made() {
     // Markdown makes a body many times its size: some 1.2 MB of JSON of each cell here.
     let note = "*a* ".repeat(16_000);

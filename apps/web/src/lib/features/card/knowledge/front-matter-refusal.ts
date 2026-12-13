@@ -20,7 +20,10 @@ function nameRefused(name: string, reason: string): string {
 export function frontMatterRefusal(error: unknown, sent: PageFrontmatter): string | undefined {
   if (!isBackendError(error) || error.status !== 400) return undefined;
   for (const { pointer, reason } of error.errors) {
-    if (pointer === '/properties' || pointer === '/aliases' || pointer === '/tags') {
+    if (
+      reason === 'too_long' &&
+      (pointer === '/properties' || pointer === '/aliases' || pointer === '/tags')
+    ) {
       return m.knowledge_refused_too_many();
     }
     const property = /^\/properties\/(\d+)\/(key|value)$/.exec(pointer ?? '');
@@ -29,8 +32,10 @@ export function frontMatterRefusal(error: unknown, sent: PageFrontmatter): strin
       if (property[2] === 'key') return nameRefused(name, reason);
       return m.knowledge_refused_value({ name });
     }
-    if (pointer?.startsWith('/aliases/')) return m.knowledge_refused_alias();
-    if (pointer?.startsWith('/tags/')) return m.knowledge_refused_tag();
+    if (pointer === '/aliases' || pointer?.startsWith('/aliases/')) {
+      return m.knowledge_refused_alias();
+    }
+    if (pointer === '/tags' || pointer?.startsWith('/tags/')) return m.knowledge_refused_tag();
   }
   return undefined;
 }
