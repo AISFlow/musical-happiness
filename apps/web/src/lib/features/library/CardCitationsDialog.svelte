@@ -9,7 +9,11 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { LibraryItemView, PaperCitationView } from '$lib/state/library-types.ts';
+  import type {
+    CitationTargetKind,
+    LibraryItemView,
+    PaperCitationView,
+  } from '$lib/state/library-types.ts';
   import { describeError, triggerBlobDownload } from '$lib/state/library.svelte.ts';
   import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -22,10 +26,15 @@
     open?: boolean;
     workspace: Workspace;
     workspaceId: string;
-    cardId: string;
-    /** The board of the card: what the card's text cites is exported from it. */
+    cardId?: string | undefined;
+    /** Wiki page block ID when citing on a wiki page (`targetKind === 'wiki_page'`). */
+    blockId?: string | undefined;
+    /** The board or wiki container: used for citations on wiki pages and for exports. */
     containerId?: string | undefined;
+    targetKind?: CitationTargetKind | undefined;
     canEdit: boolean;
+    /** Runs citation mutations inside the container's join-on-write gate when supplied. */
+    writeJoined?: (<T>(write: () => Promise<T>) => Promise<T>) | undefined;
   }
 
   let {
@@ -33,9 +42,15 @@
     workspace,
     workspaceId,
     cardId,
+    blockId,
     containerId,
+    targetKind = 'card',
     canEdit,
+    writeJoined,
   }: Props = $props();
+
+  const isWikiPage = $derived(targetKind === 'wiki_page');
+  const targetId = $derived(isWikiPage ? (blockId ?? '') : (cardId ?? ''));
 
   let citations = $state.raw<PaperCitationView[]>([]);
   let libraryItems = $state.raw<LibraryItemView[]>([]);
@@ -53,7 +68,9 @@
   $effect(() => {
     const loader = workspace.backend.library;
     const activeWorkspaceId = workspaceId;
-    const activeCardId = cardId;
+    const activeContainerId = containerId;
+    const activeTargetId = targetId;
+    const wikiPage = isWikiPage;
     const allowPicker = canPickLibraryItems;
     const isOpen = open;
     const turn = ++seq;
@@ -66,7 +83,7 @@
       citations = [];
       libraryItems = [];
     });
-    if (!isOpen || !loader) {
+    if (!isOpen || !loader || !activeTargetId || (wikiPage && !activeContainerId)) {
       loading = false;
       return;
     }
@@ -76,7 +93,14 @@
       try {
         const api = await loader();
         const [cites, list] = await Promise.all([
-          api.listCardCitations(activeWorkspaceId, activeCardId, stop.signal),
+          wikiPage && activeContainerId
+            ? (api.listBlockCitations?.(
+                activeWorkspaceId,
+                activeContainerId,
+                activeTargetId,
+                stop.signal,
+              ) ?? Promise.resolve([]))
+            : api.listCardCitations(activeWorkspaceId, activeTargetId, stop.signal),
           allowPicker
             ? api.listItems(activeWorkspaceId, { scope: 'all', limit: 100 }, stop.signal)
             : Promise.resolve({ items: [], total: 0 }),
@@ -109,20 +133,35 @@
     const page = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
     const turn = seq;
     const activeWorkspaceId = workspaceId;
-    const activeCardId = cardId;
+    const activeContainerId = containerId;
+    const activeTargetId = targetId;
+    const wikiPage = isWikiPage;
+    if (!activeTargetId || (wikiPage && !activeContainerId)) return;
     saving = true;
     errorText = '';
     try {
       const api = await loader();
       if (turn !== seq) return;
-      const created = await api.createCardCitation(activeWorkspaceId, activeCardId, {
+      const body = {
         ownerId,
         libraryId,
         itemKey,
         page,
         quote: quoteInput.trim() || null,
-      });
-      if (turn !== seq) return;
+      };
+      const run = <T,>(write: () => Promise<T>): Promise<T> =>
+        writeJoined ? writeJoined(write) : write();
+      const created = await run(() =>
+        wikiPage && activeContainerId
+          ? (api.createBlockCitation?.(
+              activeWorkspaceId,
+              activeContainerId,
+              activeTargetId,
+              body,
+            ) ?? Promise.resolve(undefined))
+          : api.createCardCitation(activeWorkspaceId, activeTargetId, body),
+      );
+      if (turn !== seq || !created) return;
       citations = [...citations, created];
       pageInput = null;
       quoteInput = '';
@@ -133,17 +172,17 @@
     }
   }
 
-  /** Saves what the card's text cites (`[@key]`): a `.bib`, or the ZIP for Overleaf. */
+  /** Saves what the card or wiki page cites (`[@key]`): a `.bib`, or the ZIP for Overleaf. */
   async function exportCited(board: string, kind: 'bibtex' | 'overleaf'): Promise<void> {
     const loader = workspace.backend.library;
-    if (!loader) return;
+    if (!loader || !targetId) return;
     errorText = '';
     try {
       const api = await loader();
       const file =
         kind === 'overleaf'
-          ? await api.exportOverleaf(workspaceId, board, cardId)
-          : await api.exportCited(workspaceId, board, cardId, 'bibtex');
+          ? await api.exportOverleaf(workspaceId, board, targetId)
+          : await api.exportCited(workspaceId, board, targetId, 'bibtex');
       triggerBlobDownload(file.bytes, file.name);
     } catch (error: unknown) {
       errorText = describeError(error);
@@ -155,13 +194,27 @@
     if (!loader) return;
     const turn = seq;
     const activeWorkspaceId = workspaceId;
-    const activeCardId = cardId;
+    const activeContainerId = containerId;
+    const activeTargetId = targetId;
+    const wikiPage = isWikiPage;
+    if (!activeTargetId || (wikiPage && !activeContainerId)) return;
     saving = true;
     errorText = '';
     try {
       const api = await loader();
       if (turn !== seq) return;
-      await api.deleteCardCitation(activeWorkspaceId, activeCardId, citationId);
+      const run = <T,>(write: () => Promise<T>): Promise<T> =>
+        writeJoined ? writeJoined(write) : write();
+      await run(() =>
+        wikiPage && activeContainerId
+          ? (api.deleteBlockCitation?.(
+              activeWorkspaceId,
+              activeContainerId,
+              activeTargetId,
+              citationId,
+            ) ?? Promise.resolve())
+          : api.deleteCardCitation(activeWorkspaceId, activeTargetId, citationId),
+      );
       if (turn !== seq) return;
       citations = citations.filter((c) => c.id !== citationId);
     } catch (error: unknown) {
@@ -191,8 +244,14 @@
 <Dialog.Root bind:open>
   <Dialog.Content class="max-w-lg" data-testid="card-citations-dialog">
     <Dialog.Header>
-      <Dialog.Title>{m.library_card_citations_title()}</Dialog.Title>
-      <Dialog.Description>{m.library_card_citations_description()}</Dialog.Description>
+      <Dialog.Title>
+        {isWikiPage ? m.library_page_citations_title() : m.library_card_citations_title()}
+      </Dialog.Title>
+      <Dialog.Description>
+        {isWikiPage
+          ? m.library_page_citations_description()
+          : m.library_card_citations_description()}
+      </Dialog.Description>
     </Dialog.Header>
 
     <div class="flex max-h-80 flex-col gap-3 overflow-y-auto">
@@ -200,7 +259,7 @@
         <p class="text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
       {:else if citations.length === 0}
         <p class="text-sm text-muted-foreground" data-testid="card-citations-empty">
-          {m.library_card_citations_empty()}
+          {isWikiPage ? m.library_page_citations_empty() : m.library_card_citations_empty()}
         </p>
       {:else}
         <ul class="flex flex-col gap-2" data-testid="card-citations-list">

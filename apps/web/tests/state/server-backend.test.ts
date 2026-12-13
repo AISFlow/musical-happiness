@@ -974,7 +974,6 @@ describe('the sidebar on the server', () => {
     userId: 'me',
     workspaceId: 't',
     type: 'custom',
-    collapsed: true,
     sortOrder: 10,
     createdAt: 1,
     updatedAt: 2,
@@ -1003,15 +1002,7 @@ describe('the sidebar on the server', () => {
     const renamed = await serverBackend('').patchCategory('t', 'k1', { name: 'Home' });
     expect(sentLines(sent)).toEqual(['PATCH /api/v1/w/t/categories/k1']);
     expect(sent[0]?.body).toEqual({ name: 'Home' });
-    expect(renamed).toMatchObject({ name: 'Home', collapsed: true });
-  });
-
-  it('folds a category via PATCH /categories/{id}', async () => {
-    const sent = serveRoutes([
-      ['PATCH /api/v1/w/t/categories/k1', { ...CATEGORY, collapsed: false }],
-    ]);
-    await serverBackend('').patchCategory('t', 'k1', { collapsed: false });
-    expect(sent[0]?.body).toEqual({ collapsed: false });
+    expect(renamed).toMatchObject({ name: 'Home' });
   });
 
   it('propagates 404 from PATCH /categories/{id} when the category is missing', async () => {
@@ -1059,7 +1050,7 @@ describe('the sidebar on the server', () => {
     const backend = serverBackend('');
     await Promise.all([
       backend.moveContainerToCategory('t', 'b3', 'k1', 0),
-      backend.patchCategory('t', 'k1', { collapsed: false }),
+      backend.patchCategory('t', 'k1', { name: 'Next' }),
       backend.moveContainerToCategory('t', 'b2', 'k1', 0),
     ]);
     expect(sentLines(sent)).toEqual([

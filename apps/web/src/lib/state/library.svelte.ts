@@ -11,9 +11,11 @@ import type {
   CreateCitationRequest,
   ImportBibliographyResponse,
   IngestIdentifierResponse,
+  LibraryAnnotationsPage,
   LibraryApi,
   LibraryItemDetailView,
   LibraryItemView,
+  ListLibraryAnnotationsQuery,
   PaperBacklinkView,
   PaperCitationView,
   PaperPagesResponse,
@@ -429,6 +431,15 @@ export class LibraryStore {
     } catch (error: unknown) {
       if (!this.#isDisposed()) this.actionError = describeError(error);
     }
+  }
+
+  async listAnnotations(
+    query: ListLibraryAnnotationsQuery,
+    signal?: AbortSignal,
+  ): Promise<LibraryAnnotationsPage> {
+    const api = await this.#loadApi();
+    if (!api.listAnnotations) return { annotations: [], nextCursor: null };
+    return api.listAnnotations(this.workspaceId, query, signal);
   }
 
   async refreshCurrent(): Promise<void> {

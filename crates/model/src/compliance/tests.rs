@@ -63,7 +63,6 @@ fn compliance_enums_round_trip() {
         PrivacyDestructionKind::AccountErasedGrace,
         PrivacyDestructionKind::AccountErasedOperator,
         PrivacyDestructionKind::AccountErasedSelf,
-        PrivacyDestructionKind::OrganizationErased,
         PrivacyDestructionKind::WaitlistErased,
         PrivacyDestructionKind::ExpiredSignupPurged,
         PrivacyDestructionKind::OrgPurgedGrace,
@@ -71,13 +70,18 @@ fn compliance_enums_round_trip() {
     ] {
         assert_eq!(k.as_str().parse::<PrivacyDestructionKind>(), Ok(k));
     }
+    assert!(
+        "organization_erased"
+            .parse::<PrivacyDestructionKind>()
+            .is_err()
+    );
     for c in [
         PrivacyDestructionChannel::Housekeeping,
         PrivacyDestructionChannel::WebAdmin,
         PrivacyDestructionChannel::UnixSocket,
         PrivacyDestructionChannel::SelfService,
-        PrivacyDestructionChannel::OrgAdmin,
     ] {
         assert_eq!(c.as_str().parse::<PrivacyDestructionChannel>(), Ok(c));
     }
+    assert!("org_admin".parse::<PrivacyDestructionChannel>().is_err());
 }

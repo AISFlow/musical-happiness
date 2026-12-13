@@ -5,11 +5,10 @@
  */
 import type { FileDetails } from '../../editor/files.ts';
 import type { AccountPatch } from '../../logic/person-names.ts';
-import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
+import type { BoardView, Container, ContainerPatch } from '../../logic/wire.ts';
 import type { Assistant } from '../assistant.ts';
 import type { InlineCommentsApi } from '../inline-comments-types.ts';
 import type { WorkspaceGraphs } from '../graph-types.ts';
-import type { PublicSite } from '../public-site.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -18,12 +17,8 @@ import type {
   BoardDraft,
   BodyDoc,
   BodyDocHears,
-  Category,
-  CategoryDraft,
-  CategoryPatch,
   ChangeListener,
   ContainerPermissions,
-  ContainerRole,
   CopiedContainerOutput,
   CopyToWorkspaceInput,
   DavTrashScope,
@@ -38,8 +33,6 @@ import type {
   ImportSummary,
   Journals,
   Paging,
-  PublicLink,
-  PublicLinkChange,
   UploadedFile,
   UploadOptions,
   User,
@@ -51,12 +44,12 @@ import type {
 
 import { changeName, keepSettings, settingsOf } from './account.ts';
 import { MemoryAssistant } from './assistant.ts';
-import { MemoryBoardBackend, type MemoryMethodName } from './backend-board.ts';
+import type { MemoryMethodName } from './backend-board.ts';
+import { MemoryMemberBackend } from './backend-members.ts';
 import * as boardAuth from './board-authority.ts';
 import { openMemoryRoom } from './bodies.ts';
 import { MemoryBodyVersions } from './body-versions.ts';
 import { MemoryCardActivity } from './card-activity.ts';
-import { MemoryCategories } from './categories.ts';
 import { memberFileUrl, memoryPermissionsOf } from './container-access.ts';
 import * as containerOps from './container-ops.ts';
 import { MemoryContentSearch } from './content-search.ts';
@@ -69,7 +62,6 @@ import { MemoryMarkdowns } from './markdowns.ts';
 import { MemoryNotifications } from './notifications.ts';
 import { MemoryPresence } from './presence.ts';
 import { MemoryPrivacy } from './privacy.ts';
-import { memoryPublicSite, setMemoryPublicSite } from './public-sites.ts';
 import { MemoryReactions } from './reactions.ts';
 import { MemoryReferences } from './references.ts';
 import { fail } from './refuse.ts';
@@ -100,7 +92,7 @@ import type { MigrationHubApi } from '../migration-types.ts';
 
 export { LIMITS, memberOf };
 
-export class MemoryBackend extends MemoryBoardBackend implements Backend {
+export class MemoryBackend extends MemoryMemberBackend implements Backend {
   readonly presence: MemoryPresence;
   readonly wiki = new MemoryWikis(this);
   readonly diary = new MemoryDiaries(this);
@@ -184,9 +176,6 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly spreadsheets = new MemorySpreadsheetImports(this, () => this.gate('spreadsheets'));
   readonly privacy: MemoryPrivacy;
   readonly #assistant: MemoryAssistant;
-  readonly #categories = new MemoryCategories(this, (method, workspaceId) =>
-    this.gateWorkspace(method, workspaceId),
-  );
 
   constructor(world: World, userId: string) {
     super(world, userId);
@@ -411,65 +400,6 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     await this.gate('importArchive', options?.signal);
     options?.onHeld?.(true);
     return containerOps.importMemoryArchive(this, w, file, options);
-  }
-
-  async joinContainer(id: string): Promise<ContainerMember> {
-    await this.gate('joinContainer');
-    return containerOps.joinMemoryContainer(this, id);
-  }
-  async members(id: string): Promise<ContainerMember[]> {
-    await this.gate('members');
-    return containerOps.memoryMembers(this, id);
-  }
-  async addMember(id: string, userId: string, role: ContainerRole): Promise<ContainerMember> {
-    await this.gate('addMember');
-    return containerOps.addMemoryMember(this, id, userId, role);
-  }
-  async setMemberRole(id: string, userId: string, role: ContainerRole): Promise<ContainerMember> {
-    await this.gate('setMemberRole');
-    return containerOps.setMemoryMemberRole(this, id, userId, role);
-  }
-  async removeMember(id: string, userId: string): Promise<void> {
-    await this.gate('removeMember');
-    containerOps.removeMemoryMember(this, id, userId);
-  }
-  async publicLink(id: string): Promise<PublicLink> {
-    await this.gate('publicLink');
-    return containerOps.memoryPublicLink(this, id);
-  }
-  async setPublicLink(id: string, change: PublicLinkChange): Promise<PublicLink> {
-    await this.gate('setPublicLink');
-    return containerOps.setMemoryPublicLink(this, id, change);
-  }
-  async publicSite(id: string): Promise<PublicSite> {
-    await this.gate('publicSite');
-    return memoryPublicSite(this, id);
-  }
-  async setPublicSite(id: string, site: PublicSite): Promise<PublicSite> {
-    await this.gate('setPublicSite');
-    return setMemoryPublicSite(this, id, site);
-  }
-
-  categories(workspaceId: string): Promise<Category[]> {
-    return this.#categories.categories(workspaceId);
-  }
-  createCategory(workspaceId: string, draft: CategoryDraft): Promise<Category> {
-    return this.#categories.createCategory(workspaceId, draft);
-  }
-  patchCategory(workspaceId: string, categoryId: string, patch: CategoryPatch): Promise<Category> {
-    return this.#categories.patchCategory(workspaceId, categoryId, patch);
-  }
-  deleteCategory(workspaceId: string, categoryId: string): Promise<void> {
-    return this.#categories.deleteCategory(workspaceId, categoryId);
-  }
-  reorderCategories(workspaceId: string, categoryIds: string[]): Promise<void> {
-    return this.#categories.reorderCategories(workspaceId, categoryIds);
-  }
-  moveContainerToCategory(w: string, id: string, c: string, index: number): Promise<void> {
-    return this.#categories.moveContainerToCategory(w, id, c, index);
-  }
-  setContainerHidden(w: string, c: string, id: string, hidden: boolean): Promise<void> {
-    return this.#categories.setContainerHidden(w, c, id, hidden);
   }
 
   async upload(id: string, file: File, options: UploadOptions = {}): Promise<UploadedFile> {

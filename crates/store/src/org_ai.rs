@@ -13,7 +13,7 @@ pub use opencode_approval::OpencodeApprovalOutcome;
 pub use workspace_qa::{WorkspaceAiQuery, WorkspaceAiSnippet};
 
 use fvoci_model::ai::OpencodePlan;
-use fvoci_model::{AiProvider, AuditAction};
+use fvoci_model::{AiProvider, AuditAction, AuditSettingChange};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
@@ -280,7 +280,7 @@ impl Store {
                 .ok_or_else(|| StoreError::not_found("organization"))?;
             let org_id = scope.org_id().unwrap_or_default();
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgAiUpdated, &org_id)
-                .with_detail(&changed.join(","));
+                .with_changes(changed);
             audit::record_entry(scope, &entry).await?;
             Ok(OrgAiSave::Saved(stored))
         })
@@ -295,30 +295,31 @@ async fn read(scope: &mut Scope<'_>) -> Result<Option<OrgAiSettings>, StoreError
     scope.first(sql).await
 }
 
-/// The names of what `change` changes of `before`, in a fixed order, as the audit log
-/// records them: `enabled`, `provider`, `base_url`, `model`, and `key_set` or
-/// `key_cleared`. A key set anew is a change even when it is sealed from the same text:
+/// The settings `change` updates relative to `before`, in fixed order, as the audit log
+/// records them. A key set anew is a change even when it is sealed from the same text:
 /// the store cannot tell.
-fn changed_names(before: &OrgAiSettings, change: &OrgAiChange) -> Vec<&'static str> {
+fn changed_names(before: &OrgAiSettings, change: &OrgAiChange) -> Vec<AuditSettingChange> {
     let mut changed = Vec::new();
     if before.enabled != change.enabled {
-        changed.push("enabled");
+        changed.push(AuditSettingChange::Enabled);
     }
     if before.provider != change.provider {
-        changed.push("provider");
+        changed.push(AuditSettingChange::Provider);
     }
     if before.base_url != change.base_url {
-        changed.push("base_url");
+        changed.push(AuditSettingChange::BaseUrl);
     }
     if before.opencode_plan != change.opencode_plan {
-        changed.push("opencode_plan");
+        changed.push(AuditSettingChange::OpencodePlan);
     }
     if before.model != change.model {
-        changed.push("model");
+        changed.push(AuditSettingChange::Model);
     }
     match change.api_key {
-        ApiKeyChange::Set { .. } => changed.push("key_set"),
-        ApiKeyChange::Clear if before.sealed_api_key.is_some() => changed.push("key_cleared"),
+        ApiKeyChange::Set { .. } => changed.push(AuditSettingChange::KeySet),
+        ApiKeyChange::Clear if before.sealed_api_key.is_some() => {
+            changed.push(AuditSettingChange::KeyCleared);
+        }
         ApiKeyChange::Keep | ApiKeyChange::Clear => {}
     }
     changed
@@ -339,7 +340,7 @@ mod tests {
     #[test]
     fn what_a_change_changes_is_named_without_the_key() {
         let before = OrgAiSettings::default();
-        let none: [&str; 0] = [];
+        let none: [AuditSettingChange; 0] = [];
         assert_eq!(changed_names(&before, &off(ApiKeyChange::Keep)), none);
         assert_eq!(
             changed_names(&before, &off(ApiKeyChange::Clear)),
@@ -360,7 +361,13 @@ mod tests {
         };
         assert_eq!(
             changed_names(&before, &on),
-            ["enabled", "provider", "base_url", "model", "key_set"]
+            [
+                AuditSettingChange::Enabled,
+                AuditSettingChange::Provider,
+                AuditSettingChange::BaseUrl,
+                AuditSettingChange::Model,
+                AuditSettingChange::KeySet,
+            ]
         );
         let with_key = OrgAiSettings {
             sealed_api_key: Some("v1.sealed".to_owned()),
@@ -368,7 +375,7 @@ mod tests {
         };
         assert_eq!(
             changed_names(&with_key, &off(ApiKeyChange::Clear)),
-            ["key_cleared"]
+            [AuditSettingChange::KeyCleared]
         );
         let shown = format!("{with_key:?} {set:?}");
         assert!(!shown.contains("v1."), "{shown}");

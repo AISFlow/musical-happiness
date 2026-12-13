@@ -928,28 +928,58 @@ async fn suspended_user_excluded_from_background_notification_queries() {
     test.teardown().await;
 }
 
-/// `privacy_destruction_log.reason` is locked by a SQL `CHECK` constraint to the three
-/// canonical PII-free reason codes.
+/// `privacy_destruction_log` locks `kind`, `actor_channel`, and `reason` to canonical
+/// closed sets via SQL `CHECK` constraints.
 #[tokio::test]
 async fn privacy_destruction_log_reason_check_rejects_arbitrary_values() {
     let test = common::setup().await;
     let now = time_sql(wall_now_ms());
-
-    let invalid_id = new_id();
-    let rejected = test
-        .execute_unchecked(&format!(
-            "INSERT INTO privacy_destruction_log \
-             (id, subject_ref, kind, actor_channel, actor_user_id, reason, destroyed_items, created_at) \
-             VALUES ('{invalid_id}', 'sha256:bad', 'account_erased_operator', 'web_admin', NULL, \
-             'arbitrary freeform PII text', '{{}}', {now})"
-        ))
-        .await;
-    assert!(
-        rejected.is_err(),
-        "non-canonical privacy_destruction_log.reason must be rejected by SQL CHECK constraint"
-    );
-
-    for (kind, channel, reason) in [
+    let sql = |k: &str, c: &str, r: &str| {
+        format!(
+            "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
+             actor_user_id, reason, destroyed_items, created_at) \
+             VALUES ('{}', 'sha256:t', '{k}', '{c}', NULL, '{r}', '{{}}', {now})",
+            new_id()
+        )
+    };
+    for (suffix, k, c, r) in [
+        (
+            "reason",
+            "account_erased_operator",
+            "web_admin",
+            "freeform PII",
+        ),
+        (
+            "kind",
+            "organization_erased",
+            "web_admin",
+            "operator_erasure",
+        ),
+        (
+            "actor_channel",
+            "org_purged_operator",
+            "org_admin",
+            "operator_erasure",
+        ),
+        (
+            "reason",
+            "org_purged_operator",
+            "web_admin",
+            "organization_erasure",
+        ),
+    ] {
+        let want = format!("privacy_destruction_log_{suffix}_check");
+        let fvoci_store::StoreError::Database(sqlx::Error::Database(db)) = test
+            .execute_unchecked(&sql(k, c, r))
+            .await
+            .expect_err(&want)
+        else {
+            panic!("{want}: expected DB CHECK violation");
+        };
+        assert_eq!(db.code().as_deref(), Some("23514"), "{want}: {db}");
+        assert_eq!(db.constraint(), Some(want.as_str()), "{want}: {db}");
+    }
+    for (k, c, r) in [
         (
             "account_erased_grace",
             "housekeeping",
@@ -962,15 +992,9 @@ async fn privacy_destruction_log_reason_check_rejects_arbitrary_values() {
             "expired_signup_purged",
         ),
     ] {
-        let valid_id = new_id();
-        test.execute_unchecked(&format!(
-            "INSERT INTO privacy_destruction_log \
-             (id, subject_ref, kind, actor_channel, actor_user_id, reason, destroyed_items, created_at) \
-             VALUES ('{valid_id}', 'sha256:{reason}', '{kind}', '{channel}', NULL, '{reason}', '{{}}', {now})"
-        ))
-        .await
-        .unwrap_or_else(|error| panic!("canonical reason {reason} should succeed: {error}"));
+        test.execute_unchecked(&sql(k, c, r))
+            .await
+            .unwrap_or_else(|e| panic!("canonical {r} should succeed: {e}"));
     }
-
     test.teardown().await;
 }

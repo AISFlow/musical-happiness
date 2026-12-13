@@ -29,7 +29,6 @@ function entry(
       userId: 'reader',
       workspaceId: 'workspace',
       type: 'custom',
-      collapsed: false,
       sortOrder: 0,
       containerIds: boards.map((one) => one.id),
       hiddenContainerIds: [],
@@ -48,9 +47,11 @@ const untitled = board('untitled', '');
 
 const SIDEBAR: SidebarCategory[] = [
   entry('workspace', [plan, notes]),
-  entry('personal', [goals], { collapsed: true }),
+  entry('personal', [goals]),
   entry('boards', [untitled], { type: 'system' }),
 ];
+
+const folded = (id: string): boolean => id === 'personal';
 
 describe('moving a category a step', () => {
   const ids = ['a', 'b', 'c'];
@@ -75,14 +76,14 @@ describe('moving a category a step', () => {
 
 describe('what a board can be dragged over', () => {
   it('open categories are lists with their boards in order', () => {
-    expect(dragOrder(SIDEBAR)).toEqual([
+    expect(dragOrder(SIDEBAR, folded)).toEqual([
       { id: 'workspace', items: ['plan', 'notes'] },
       { id: 'boards', items: ['untitled'] },
     ]);
   });
 
   it('folded categories are targets without places', () => {
-    expect(dragZones(SIDEBAR)).toEqual(['personal']);
+    expect(dragZones(SIDEBAR, folded)).toEqual(['personal']);
   });
 });
 

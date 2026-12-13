@@ -7,6 +7,7 @@ import type {
   OperatorOpencodeApproval,
   OperatorOpencodeApprovalRequest,
 } from '../state/assistant.ts';
+import type { User } from '../state/backend-model.ts';
 import type {
   AdminPrivilegePage,
   FeedbackPage,
@@ -37,7 +38,7 @@ import type {
   OperatorSecretModulesRequest,
 } from '../state/plan-types.ts';
 
-import type { Schemas } from './convert.ts';
+import { userOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 
 export class ServerOperatorAdmin implements OperatorAdminApi {
@@ -311,5 +312,24 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       { feedbackId },
       { method: 'DELETE', json },
     );
+  }
+
+  async purgeOrganization(orgId: string, reason: string): Promise<void> {
+    const json: Schemas['OperatorReasonRequest'] = { reason };
+    await this.#http.request(
+      '/api/v1/operator/organizations/{orgId}/purge',
+      { orgId },
+      { method: 'POST', json },
+    );
+  }
+
+  async setUserAdmin(userId: string, isAdmin: boolean): Promise<User> {
+    const json: Schemas['AdminChange'] = { isAdmin };
+    const updated = await this.#http.request<Schemas['User']>(
+      '/api/v1/users/{userId}/admin',
+      { userId },
+      { method: 'PUT', json },
+    );
+    return userOf(updated);
   }
 }

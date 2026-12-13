@@ -22,7 +22,6 @@ fn default_category(user_id: &str, workspace_id: &str, existing: usize) -> Categ
         name: DEFAULT_CATEGORY_CONTAINERS.to_owned(),
         user_id: user_id.to_owned(),
         workspace_id: workspace_id.to_owned(),
-        collapsed: false,
         category_type: CategoryType::System,
         sort_order: i64::try_from(existing)
             .unwrap_or(i64::MAX)

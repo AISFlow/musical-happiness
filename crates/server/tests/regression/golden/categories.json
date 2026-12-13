@@ -57,7 +57,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -89,7 +88,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:7>",
@@ -113,7 +111,6 @@
     "status": 201,
     "content_type": "application/json",
     "body": {
-      "collapsed": false,
       "createdAt": "<ts>",
       "id": "<id:10>",
       "name": "Projects",
@@ -130,7 +127,6 @@
     "status": 201,
     "content_type": "application/json",
     "body": {
-      "collapsed": true,
       "createdAt": "<ts>",
       "id": "<id:11>",
       "name": "Archive",
@@ -245,7 +241,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -257,7 +252,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:10>",
@@ -269,7 +263,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -301,7 +294,6 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "collapsed": true,
       "createdAt": "<ts>",
       "id": "<id:10>",
       "name": "Projects 2",
@@ -346,7 +338,6 @@
     "status": 200,
     "content_type": "application/json",
     "body": {
-      "collapsed": false,
       "createdAt": "<ts>",
       "id": "<id:6>",
       "name": "Boards",
@@ -375,7 +366,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -387,7 +377,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": true,
         "containerMetadata": [
           {
             "containerId": "<id:3>",
@@ -408,7 +397,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -452,7 +440,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -464,7 +451,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": true,
         "containerMetadata": [
           {
             "containerId": "<id:3>",
@@ -485,7 +471,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -634,7 +619,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -646,7 +630,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": true,
         "containerMetadata": [
           {
             "containerId": "<id:4>",
@@ -667,7 +650,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -767,7 +749,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -779,7 +760,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -825,7 +805,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -837,7 +816,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",
@@ -883,7 +861,6 @@
     "status": 0,
     "body": [
       {
-        "collapsed": true,
         "containerMetadata": [],
         "createdAt": "<ts>",
         "id": "<id:11>",
@@ -895,7 +872,6 @@
         "workspaceId": "<id:1>"
       },
       {
-        "collapsed": false,
         "containerMetadata": [
           {
             "containerId": "<id:5>",

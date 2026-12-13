@@ -7367,8 +7367,8 @@ export interface paths {
         head?: never;
         /**
          * Partially update a category
-         * @description Updates the display `name` and/or `collapsed` state of one of the user's categories
-         *     in a single transaction. System categories ignore name changes.
+         * @description Updates the display `name` of one of the user's categories in a single transaction.
+         *     System categories ignore name changes.
          */
         patch: operations["patchCategory"];
         trace?: never;
@@ -14416,18 +14416,15 @@ export interface components {
             /** @description Who did it. */
             actor: components["schemas"]["AuditRecordActor"];
             /**
+             * @description Settings changed by `org_ai_updated`, `org_embeddings_updated`, or
+             *     `org_geo_updated`, in fixed order; empty for other actions. Never carries a key.
+             */
+            changes: components["schemas"]["AuditSettingChange"][];
+            /**
              * Format: int64
              * @description When, in milliseconds since the epoch.
              */
             createdAt: number;
-            /**
-             * @description The issuer a record of a provider's move names (`oidc_former_provider_…`,
-             *     `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
-             *     `model`, `key_set`, `key_cleared`, by commas, never a key) or of
-             *     `org_embeddings_updated` (`provider`, `model`, `endpoint`, `private_only`,
-             *     `key_set`, `key_cleared`); `null` for the others.
-             */
-            detail: string | null;
             /** @description The record's identifier. */
             id: string;
             /**
@@ -14438,6 +14435,11 @@ export interface components {
              *     alone.
              */
             identity: string | null;
+            /**
+             * @description The OIDC issuer named by `oidc_former_provider_*` or `oidc_identity_*`;
+             *     `null` for other actions.
+             */
+            issuer: string | null;
             subject: components["schemas"]["AuditPerson"] | null;
             /** @description What it was done to: a board, a workspace or the organization. */
             targetId: string;
@@ -14446,6 +14448,11 @@ export interface components {
              *     they see, the name of a workspace. `null` otherwise.
              */
             targetName: string | null;
+            /**
+             * @description The leading characters identifying the token revoked by `api_token_revoked`;
+             *     `null` for other actions.
+             */
+            tokenPrefix: string | null;
         };
         /**
          * @description Who did what a record of the audit log says: a person by their account, named as it
@@ -14463,6 +14470,12 @@ export interface components {
             /** @enum {string} */
             kind: "server";
         };
+        /**
+         * @description Which setting changed in an `org_ai_updated`, `org_embeddings_updated`, or
+         *     `org_geo_updated` audit record. Never carries a key or secret value.
+         * @enum {string}
+         */
+        AuditSettingChange: "enabled" | "provider" | "base_url" | "opencode_plan" | "model" | "endpoint" | "private_only" | "key_set" | "key_cleared" | "deleted";
         /** @description A rule as the admins of its board read it. */
         Automation: {
             /** @description What it does, in order; at least one. */
@@ -16160,8 +16173,6 @@ export interface components {
         };
         /** @description A sidebar category of one user in one workspace. */
         Category: {
-            /** @description Whether the category is collapsed in the sidebar. */
-            collapsed: boolean;
             /**
              * Format: int64
              * @description Creation time in milliseconds since the Unix epoch.
@@ -16217,8 +16228,6 @@ export interface components {
         };
         /** @description Partial update of a sidebar category (`PATCH /w/{ws}/categories/{categoryId}`). */
         CategoryPatch: {
-            /** @description Optional collapsed state in the sidebar. */
-            collapsed?: boolean | null;
             /** @description Optional new display name (non-blank). */
             name?: string | null;
         };
@@ -20737,8 +20746,6 @@ export interface components {
         };
         /** @description A sidebar category to make. */
         NewCategory: {
-            /** @description Whether the category is collapsed in the sidebar. */
-            collapsed?: boolean;
             /** @description The display name; not blank. */
             name: string;
             /**
@@ -23412,7 +23419,7 @@ export interface components {
          * @description Channel through which a personal data destruction event occurred.
          * @enum {string}
          */
-        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket" | "self_service" | "org_admin";
+        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket" | "self_service";
         /** @description Entry from the `privacy_destruction_log` legal register (3-year retention, 0% PII). */
         PrivacyDestructionEntry: {
             /** @description Channel through which destruction occurred. */
@@ -23439,7 +23446,7 @@ export interface components {
          * @description Kind of personal data destruction event recorded in `privacy_destruction_log`.
          * @enum {string}
          */
-        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "account_erased_self" | "organization_erased" | "waitlist_erased" | "expired_signup_purged" | "org_purged_grace" | "org_purged_operator";
+        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "account_erased_self" | "waitlist_erased" | "expired_signup_purged" | "org_purged_grace" | "org_purged_operator";
         /** @description One page of `privacy_destruction_log` entries, newest first. */
         PrivacyDestructionPage: {
             /** @description Entries in descending `(createdAt, id)` order. */

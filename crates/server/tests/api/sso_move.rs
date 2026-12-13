@@ -49,7 +49,7 @@ pub(crate) async fn records(client: &Client, org_id: &str) -> Vec<(String, Strin
             (
                 text(&record["action"]),
                 text(&record["actor"]["kind"]),
-                text(&record["detail"]),
+                text(&record["issuer"]),
             )
         })
         .collect()

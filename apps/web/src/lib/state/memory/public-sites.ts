@@ -71,3 +71,9 @@ export function setMemoryPublicSite(
   ctx.world.publicSites.set(id, kept);
   return copy(kept);
 }
+
+/** Takes the site down and frees its address; a board or wiki without one is left as it is. */
+export function deleteMemoryPublicSite(ctx: MemoryContainerContext, id: string): void {
+  publishable(ctx, id);
+  ctx.world.publicSites.delete(id);
+}

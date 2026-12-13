@@ -565,3 +565,62 @@ async fn a_token_is_made_by_a_session_in_use_and_an_account_holds_so_many() {
 
     test.teardown().await;
 }
+
+/// `api_tokens.token_prefix` rejects malformed or full-length placeholder credentials
+/// via SQL `CHECK` so only the canonical short prefix can ever be stored or copied to
+/// `audit_log`.
+#[tokio::test]
+async fn issue_api_token_rejects_malformed_or_full_length_token_prefix() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let alice = common::user(store, "alice").await;
+    let workspace = common::workspace_of(store, &[&alice]).await;
+    let session_id = session_of(store, &alice).await;
+    let org_id = &test.org_id;
+    let granted = [GrantedWorkspace {
+        workspace_id: &workspace,
+        org_id,
+    }];
+    let full_length = format!("fvoci_pat_{}", "a".repeat(43));
+
+    for bad_prefix in [
+        "fvoci_1234",
+        "fvoci_pat_abcde",
+        "fvoci_pat_abcdef7",
+        full_length.as_str(),
+    ] {
+        let id = new_id();
+        let error = store
+            .issue_api_token(&TokenToIssue {
+                id: &id,
+                user_id: &alice,
+                session_id: &session_id,
+                name: "agent",
+                token_prefix: bad_prefix,
+                token_digest: "digest-bad-prefix",
+                scope: ApiTokenScope::Read,
+                workspaces: &granted,
+                allow_personal_space: false,
+                notify_self: true,
+                created_at: T0,
+                expires_at: ENDS,
+            })
+            .await
+            .expect_err("malformed token_prefix must fail CHECK");
+        match error {
+            fvoci_store::StoreError::Database(sqlx::Error::Database(db)) => {
+                assert_eq!(db.code().as_deref(), Some("23514"), "{bad_prefix}: {db}");
+                assert_eq!(
+                    db.constraint(),
+                    Some("api_tokens_token_prefix_check"),
+                    "{bad_prefix}: {db}"
+                );
+            }
+            other => {
+                panic!("{bad_prefix}: expected 23514 api_tokens_token_prefix_check, got {other:?}")
+            }
+        }
+    }
+
+    test.teardown().await;
+}

@@ -22,7 +22,6 @@ const category = (id: string, containerIds: string[], hiddenContainerIds: string
     userId: 'me',
     workspaceId: 't',
     type: 'system',
-    collapsed: false,
     sortOrder: 0,
     containerIds,
     hiddenContainerIds,

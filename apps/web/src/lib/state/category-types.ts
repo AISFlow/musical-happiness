@@ -8,7 +8,6 @@ export interface Category {
   workspaceId: string;
   /** `system` is the one every reader has and cannot delete. */
   type: 'custom' | 'system';
-  collapsed: boolean;
   /** The reader's order of the categories; ties are the client's to break. */
   sortOrder: number;
   /** The boards in the reader's order. */
@@ -25,5 +24,4 @@ export interface CategoryDraft {
 
 export interface CategoryPatch {
   name?: string;
-  collapsed?: boolean;
 }

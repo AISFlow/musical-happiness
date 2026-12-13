@@ -160,6 +160,30 @@ export function wantsSnapshot(item: ReaderItem): boolean {
   return item.sourceKind === 'clip' && item.canonicalUrl === '';
 }
 
+/** What the reader lists: a view, narrowed to a feed, a tag or words. */
+export interface ReaderFilter {
+  view: ReaderView;
+  feedId?: string | undefined;
+  tag?: string | undefined;
+  q?: string | undefined;
+}
+
+export const NO_READER_COUNTS: ReaderCounts = {
+  inboxUnread: 0,
+  inbox: 0,
+  starred: 0,
+  archived: 0,
+  total: 0,
+};
+
+/** Whether `item` belongs in the list of `view`. */
+export function inView(item: ReaderItem, view: ReaderView): boolean {
+  if (view === 'inbox') return !item.isArchived;
+  if (view === 'starred') return item.isStarred;
+  if (view === 'archive') return item.isArchived;
+  return true;
+}
+
 export interface ReaderItemQuery {
   view?: ReaderView | undefined;
   feedId?: string | undefined;
