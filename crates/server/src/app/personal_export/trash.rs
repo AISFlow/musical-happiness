@@ -7,16 +7,13 @@
 //! own personal space.
 //!
 //! What another wrote is in no archive but theirs, in the trash too: the blocks are read
-//! by their writer. Of a live container its folder name and fresh title are resolved
-//! lazily when the first entry is about to start, from the same fresh frame check as the
-//! read ([`Run::holds`]); a container in the trash is read by nobody, so its frame (its
-//! title) goes only where the member made it and changed it last, and of the blocks in it
-//! only those they wrote last too, the others counted in the manifest
-//! ([`Run::left_out`]). A container the member did not make (or a live container) gets no
-//! `trashed.json` if every trashed block of theirs in it was left out or a template, so
-//! withheld items name no container. Before every page the run asks whether the container
-//! is still where it was: a container brought back or removed from the trash for good is
-//! read no further, and listed as held in part if anything of it was written.
+//! by their writer and only those they also changed last (`modified_by == user`) are
+//! written, regardless of whether the parent container is still readable; the rest are
+//! counted in the manifest (`leftOut.lastWrittenByOthers`). Of a live container its
+//! folder name and fresh title are resolved lazily when the first entry starts, from the
+//! same fresh frame check ([`Run::holds`]); a trashed container's title goes only where
+//! the member made and last changed it. Before every page the run checks the container is
+//! still held; one restored or purged mid-walk stops and is listed in `partial`.
 
 mod counts;
 mod format;
@@ -24,12 +21,14 @@ mod target;
 
 use fvoci_model::{BlockType, ContainerKind, OrgKind};
 use fvoci_store::personal_export::{
-    ExportedContainer, ExportedTrashedContainer, OWN_CONTAINER_PAGE_MAX, OwnBlocks, TrashedBlock,
+    ExportedContainer, ExportedTrashedContainer, OWN_CONTAINER_PAGE_MAX, OwnBlocks, TrashedAt,
+    TrashedBlock,
 };
 
 pub(super) use self::counts::TrashCounts;
 use self::format::{Line, begin_trashed, write_personal_trashed_trip_json};
-use self::target::{Maker, Place, ResolveOutcome, Target};
+pub(super) use self::target::TrashContext;
+use self::target::{EntryStart, Maker, Place, ResolveOutcome, Target, written_types};
 use super::Space;
 use super::frame::{Folders, Frame};
 use super::json::{ArrayEntry, write_item};
@@ -42,27 +41,6 @@ use crate::error::AppError;
 /// Page size for streaming trashed-block inline comments.
 const TRASHED_INLINE_PAGE_SIZE: i64 = 500;
 
-/// The types of the blocks of a container of `kind` that the download writes of their
-/// writer, live or in the trash, and the comments on them.
-const fn written_types(kind: ContainerKind) -> &'static [BlockType] {
-    match kind {
-        ContainerKind::Board => &[BlockType::Card, BlockType::Comment],
-        ContainerKind::Wiki | ContainerKind::Trip => &[BlockType::Page, BlockType::Comment],
-        ContainerKind::Diary => &[BlockType::Entry, BlockType::Comment],
-        ContainerKind::Journal => &[BlockType::JournalEntry, BlockType::Comment],
-        ContainerKind::Course => &[BlockType::Chapter, BlockType::Unit, BlockType::Comment],
-    }
-}
-
-/// When `trashed.json` starts being written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EntryStart {
-    /// Always emit `trashed.json` (the member made this trashed container itself).
-    Always,
-    /// Emit `trashed.json` only if at least one block passes ownership/template filters.
-    OnFirstBlock,
-}
-
 impl App {
     /// Writes the member's own records in the trash of the workspace `space` into
     /// `trash/`, and counts them: of the live containers that hold blocks or inline
@@ -72,6 +50,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
+        context: TrashContext<'_>,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
         let user_id = space.run.user_id();
@@ -88,7 +67,7 @@ impl App {
                 )
                 .await?;
             for container in &page {
-                self.export_live_trash(writer, space, container, &mut folders, counts)
+                self.export_live_trash(writer, space, (container, context), &mut folders, counts)
                     .await?;
             }
             live_after = next_after(&page, |container| &container.id);
@@ -107,8 +86,14 @@ impl App {
                 )
                 .await?;
             for container in &page {
-                self.export_trashed_container(writer, space, container, &mut folders, counts)
-                    .await?;
+                self.export_trashed_container(
+                    writer,
+                    space,
+                    (container, context),
+                    &mut folders,
+                    counts,
+                )
+                .await?;
             }
             trashed_after = next_after(&page, |container| &container.id);
             if trashed_after.is_none() {
@@ -124,7 +109,7 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &ExportedContainer,
+        (container, context): (&ExportedContainer, TrashContext<'_>),
         folders: &mut Folders,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
@@ -139,7 +124,7 @@ impl App {
             .write_trashed_entries(
                 writer,
                 space,
-                (&mut place, &mut target, EntryStart::OnFirstBlock),
+                (&mut place, &mut target, EntryStart::OnFirstBlock, context),
                 counts,
             )
             .await?;
@@ -149,15 +134,13 @@ impl App {
         Ok(())
     }
 
-    /// Writes the container in the trash `container`, its frame only where the member
-    /// made it and changed it last, the blocks they wrote in it and were the last to
-    /// write, any inline comments they wrote on its trashed blocks, and (in a personal
-    /// space) a trashed trip's snapshot; nothing once it is no longer in the trash.
+    /// Writes the trashed container `container` and its own records; marks it `partial`
+    /// if it left the trash before reading began or was already exported whole live.
     async fn export_trashed_container(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        container: &ExportedTrashedContainer,
+        (container, context): (&ExportedTrashedContainer, TrashContext<'_>),
         folders: &mut Folders,
         counts: &mut ExportCounts,
     ) -> Result<(), AppError> {
@@ -166,9 +149,6 @@ impl App {
         }
         let user_id = Some(space.run.user_id());
         let mut place = Place::Trash;
-        if place.held(self, space, &container.id).await?.is_none() {
-            return Ok(());
-        }
         let maker = Maker::of(container.created_by.as_deref(), space.run.user_id());
         let made = maker.is_member();
         let title = (made && container.modified_by.as_deref() == user_id)
@@ -181,13 +161,25 @@ impl App {
             title,
             folders,
         );
+        if place.held(self, space, &container.id).await?.is_none() {
+            target.resolve_withheld(space);
+            if let Some(folder) = target.into_folder() {
+                counts.add_partial(folder);
+            }
+            return Ok(());
+        }
         let start = if made {
             EntryStart::Always
         } else {
             EntryStart::OnFirstBlock
         };
         let mut written = self
-            .write_trashed_entries(writer, space, (&mut place, &mut target, start), counts)
+            .write_trashed_entries(
+                writer,
+                space,
+                (&mut place, &mut target, start, context),
+                counts,
+            )
             .await?;
         if written.whole
             && made
@@ -199,6 +191,9 @@ impl App {
                 .await?;
             written.count += trip.count;
             written.whole = trip.whole;
+        }
+        if context.live_whole.contains(&container.id) {
+            written.whole = false;
         }
         if made && written.whole {
             counts.trash.add_made_container(container.kind);
@@ -214,11 +209,16 @@ impl App {
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (place, target, start): (&mut Place<'_>, &mut Target<'_>, EntryStart),
+        (place, target, start, context): (
+            &mut Place<'_>,
+            &mut Target<'_>,
+            EntryStart,
+            TrashContext<'_>,
+        ),
         counts: &mut ExportCounts,
     ) -> Result<Written<u64>, AppError> {
         let mut written = self
-            .write_trashed(writer, space, (place, target, start), counts)
+            .write_trashed(writer, space, (place, target, start, context), counts)
             .await?;
         if written.whole {
             let inline = self
@@ -283,15 +283,18 @@ impl App {
         })
     }
 
-    /// Writes `trashed.json` of `target`: its container head, then the blocks in the
-    /// trash of each written type that the member wrote, paging with adaptive byte-cut
-    /// lookahead while the container is still where `place` says; of a frame withheld,
-    /// only those they wrote last too. Returns 0 or 1 file written and whether whole.
+    /// Writes `trashed.json` of `target`, paging in index order `(deleted_at DESC, id ASC)`
+    /// with adaptive byte-cut lookahead while `place` still holds the container.
     async fn write_trashed(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (place, target, start): (&mut Place<'_>, &mut Target<'_>, EntryStart),
+        (place, target, start, context): (
+            &mut Place<'_>,
+            &mut Target<'_>,
+            EntryStart,
+            TrashContext<'_>,
+        ),
         counts: &mut ExportCounts,
     ) -> Result<Written<u64>, AppError> {
         let run: &Run<'_> = space.run;
@@ -305,7 +308,7 @@ impl App {
         let mut items = 0_u64;
         let mut whole = true;
         'types: for &block_type in written_types(target.kind) {
-            let mut after: Option<String> = None;
+            let mut after: Option<TrashedAt> = None;
             let mut look = FIRST_LOOK;
             loop {
                 #[cfg(feature = "test-util")]
@@ -323,36 +326,31 @@ impl App {
                 };
                 let page = self
                     .store()
-                    .own_trashed_blocks_page(
-                        blocks,
-                        after.as_deref(),
-                        look,
-                        BLOCK_EXPORT_PAGE_BYTES,
-                    )
+                    .own_trashed_blocks_page(blocks, after.as_ref(), look, BLOCK_EXPORT_PAGE_BYTES)
                     .await?;
-                let weighed = if page.cut {
-                    Weighed::Cut {
-                        kept: page.blocks.len(),
-                    }
-                } else {
-                    Weighed::Fit
-                };
-                look = next_look(look, weighed);
+                look = next_look(
+                    look,
+                    Weighed::from_cut(page.cut.then_some(page.blocks.len())),
+                );
+                let mut crossed = false;
                 if !self
                     .write_trashed_page(
                         writer,
                         space,
-                        (place, target, &mut frame),
+                        (place, target, &mut frame, context),
                         (&page.blocks, block_type),
-                        (&mut begun, &mut items, counts),
+                        (&mut begun, &mut items, &mut crossed, counts),
                     )
                     .await?
                 {
                     whole = false;
                     break 'types;
                 }
+                if crossed {
+                    whole = false;
+                }
                 match page.blocks.last() {
-                    Some(last) if page.more => after = Some(last.block.id.clone()),
+                    Some(last) if page.more => after = Some(last.cursor()),
                     _ => break,
                 }
             }
@@ -366,15 +364,20 @@ impl App {
         })
     }
 
-    /// Writes qualifying blocks of one trashed page, lazily resolving `target` on the
-    /// first block. Returns `false` if the container stopped being held during resolution.
+    /// Writes qualifying blocks of one trashed page, requiring `modified_by == user` on
+    /// every trashed block and resolving `target` lazily on the first qualifying block.
     async fn write_trashed_page(
         &self,
         writer: &mut ArchiveWriter,
         space: Space<'_>,
-        (place, target, frame): (&mut Place<'_>, &mut Target<'_>, &mut Frame),
+        (place, target, frame, context): (
+            &mut Place<'_>,
+            &mut Target<'_>,
+            &mut Frame,
+            TrashContext<'_>,
+        ),
         (blocks, block_type): (&[TrashedBlock], BlockType),
-        (begun, items, counts): (&mut bool, &mut u64, &mut ExportCounts),
+        (begun, items, crossed, counts): (&mut bool, &mut u64, &mut bool, &mut ExportCounts),
     ) -> Result<bool, AppError> {
         let run = space.run;
         for trashed in blocks {
@@ -382,7 +385,7 @@ impl App {
             if block.is_template() {
                 continue;
             }
-            if *frame == Frame::Withheld && block.modified_by != run.user_id() {
+            if block.modified_by != run.user_id() {
                 run.leave_out(1);
                 continue;
             }
@@ -391,10 +394,6 @@ impl App {
                     ResolveOutcome::Ready => {}
                     ResolveOutcome::Narrowed => {
                         *frame = Frame::Withheld;
-                        if block.modified_by != run.user_id() {
-                            run.leave_out(1);
-                            continue;
-                        }
                         target.resolve_withheld(space);
                     }
                     ResolveOutcome::Stopped => return Ok(false),
@@ -402,6 +401,9 @@ impl App {
                 if let Some((folder, head)) = target.head() {
                     begin_trashed(writer, folder, &head, begun).await?;
                 }
+            }
+            if !target.in_trash && context.block_trashed_mid_run(target.container_id, trashed) {
+                *crossed = true;
             }
             write_item(writer, items, &Line::from(trashed), "trashed block").await?;
             counts.trash.add_block(target.kind, block_type);

@@ -27,35 +27,46 @@ export interface SignInLookupOptions {
   signal?: AbortSignal;
 }
 
-function withDeadline<T>(lookup: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) {
-    // dropped: the lookup was aborted before awaiting and is already counted as unread.
-    void lookup.then(
-      () => undefined,
-      () => undefined,
-    );
+function withDeadline<T>(
+  start: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  outerSignal?: AbortSignal,
+): Promise<T> {
+  if (outerSignal?.aborted) {
     return Promise.reject(new Error('sign-in lookup aborted'));
   }
+  const controller = new AbortController();
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     const finish = (settle: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
+      outerSignal?.removeEventListener('abort', onOuterAbort);
       settle();
     };
-    const onAbort = () => {
+    const onOuterAbort = () => {
+      controller.abort();
       finish(() => {
         reject(new Error('sign-in lookup aborted'));
       });
     };
     const timer = setTimeout(() => {
+      controller.abort();
       finish(() => {
         reject(new Error('sign-in lookup timed out'));
       });
     }, timeoutMs);
-    signal?.addEventListener('abort', onAbort, { once: true });
+    outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+    let lookup: Promise<T>;
+    try {
+      lookup = start(controller.signal);
+    } catch (error: unknown) {
+      finish(() => {
+        reject(error instanceof Error ? error : new Error('sign-in lookup failed'));
+      });
+      return;
+    }
     lookup.then(
       (value) => {
         finish(() => {
@@ -73,7 +84,7 @@ function withDeadline<T>(lookup: Promise<T>, timeoutMs: number, signal?: AbortSi
 
 export async function signInChoices(
   workspaces: readonly WorkspaceInfo[],
-  loginOptions: (orgId: string) => Promise<LoginOptions>,
+  loginOptions: (orgId: string, signal?: AbortSignal) => Promise<LoginOptions>,
   options?: SignInLookupOptions,
 ): Promise<SignInChoices> {
   // An organization once, by the workspaces of it the reader is in: those are the
@@ -91,7 +102,7 @@ export async function signInChoices(
     [...titles].map(async ([orgId, known]) => {
       if (signal?.aborted) throw new Error('sign-in lookup aborted');
       const result = await withDeadline(
-        Promise.resolve().then(() => loginOptions(orgId)),
+        (lookupSignal) => loginOptions(orgId, lookupSignal),
         timeoutMs,
         signal,
       );
@@ -117,7 +128,7 @@ export async function signInChoices(
  */
 export async function signInOrganizations(
   workspaces: readonly WorkspaceInfo[],
-  loginOptions: (orgId: string) => Promise<LoginOptions>,
+  loginOptions: (orgId: string, signal?: AbortSignal) => Promise<LoginOptions>,
 ): Promise<SignInOrganization[]> {
   // dropped: how many could not be read; those offer nothing either way.
   return (await signInChoices(workspaces, loginOptions)).organizations;

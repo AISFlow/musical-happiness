@@ -547,6 +547,49 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
     unmount();
     expect(seenSignal?.aborted).toBe(true);
   });
+
+  it('merges newly answered organizations on partial retry without dropping earlier answers', async () => {
+    const read = vi
+      .fn<(signal?: AbortSignal) => Promise<SignInChoices>>()
+      .mockResolvedValueOnce({
+        organizations: [{ orgId: 'org-acme', name: 'Acme' }],
+        unread: 1,
+      })
+      .mockResolvedValueOnce({
+        organizations: [{ orgId: 'org-beta', name: 'Beta' }],
+        unread: 1,
+      })
+      .mockResolvedValueOnce({
+        organizations: [{ orgId: 'org-beta', name: 'Beta' }],
+        unread: 0,
+      });
+    renderOld(read);
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    expect(await screen.findByTestId('export-archive-sign-in-again')).toHaveTextContent(
+      'Sign in again through Acme',
+    );
+
+    // Partial retry where Beta answers while Acme times out keeps BOTH buttons.
+    await fireEvent.click(screen.getByTestId('export-archive-providers-retry'));
+    await waitFor(() => {
+      const buttons = screen.getAllByTestId('export-archive-sign-in-again');
+      expect(buttons.map((b) => b.textContent.trim())).toEqual([
+        'Sign in again through Acme',
+        'Sign in again through Beta',
+      ]);
+    });
+    expect(screen.getByTestId('export-archive-providers-unread')).toBeInTheDocument();
+
+    // Authoritative full read (unread === 0) replaces with exact current providers.
+    await fireEvent.click(screen.getByTestId('export-archive-providers-retry'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('export-archive-providers-unread')).toBeNull();
+      expect(screen.getByTestId('export-archive-sign-in-again')).toHaveTextContent(
+        'Sign in through single sign-on again',
+      );
+    });
+  });
 });
 
 describe('PersonalPrivacySection asked for by name', () => {

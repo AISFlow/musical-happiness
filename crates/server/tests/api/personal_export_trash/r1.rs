@@ -348,3 +348,216 @@ async fn live_and_trashed_course_records_split_cleanly_in_one_pass() {
     }
     ts.teardown().await;
 }
+
+/// Even when the parent live board is still readable (`Frame::Shown`), a trashed card
+/// originally created by A but rewritten and trashed by B must NOT leak B's text into A's
+/// archive: every trashed block enforces `modified_by == user`, counting the skipped card
+/// under `leftOut.lastWrittenByOthers`.
+#[tokio::test]
+async fn trashed_block_edited_by_other_in_live_readable_board_is_withheld() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = &confirm_password(&ts, &ts.client).await;
+    let b = &confirm_password(&ts, &ts.client2).await;
+    let a_id = a.me().await.id;
+
+    let board = id_of(
+        &made(
+            b,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Open Live Board", "visibility": "open"}),
+        )
+        .await,
+    );
+    let_edit(b, &board, &a_id).await;
+    let card_json = made(
+        a,
+        &format!("{TEST_WS}/boards/{board}/cards"),
+        &json!({"title": "A original live card"}),
+    )
+    .await;
+    let card_id = id_of(&card_json);
+    b.patch(
+        &format!("{TEST_WS}/cards/{card_id}"),
+        &json!({
+            "title": "B rewritten title",
+            "body": doc("B private trashed rewrite"),
+            "readAt": card_json["updatedAt"],
+        }),
+    )
+    .await
+    .check_ok();
+    trash_cards(b, &board, &[&card_id]).await;
+
+    let of_a = archive(a).await;
+    holds_only(
+        &of_a,
+        "A",
+        &[],
+        &["B rewritten title", "B private trashed rewrite"],
+    );
+    assert!(
+        !of_a.keys().any(|path| path.starts_with("trash/")),
+        "withheld trashed card in live board must leave no empty trash folder: {:?}",
+        of_a.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        json_entry(&of_a, "manifest.json")["leftOut"]["lastWrittenByOthers"],
+        1,
+        "B-rewritten trashed card in live board must be counted as left out"
+    );
+    ts.teardown().await;
+}
+
+/// Restoring a trashed card (in a live board already exported live) and a trashed board
+/// mid-walk between the live walk and the trash walk cannot silently omit them: the
+/// workspace's trash watermark flags `partial` in `manifest.json`.
+#[tokio::test]
+async fn restoring_trashed_card_and_board_mid_walk_marks_partial() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = confirm_password(&ts, &ts.client).await;
+
+    let b1 = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Board One", "visibility": "open"}),
+        )
+        .await,
+    );
+    made(
+        &a,
+        &format!("{TEST_WS}/boards/{b1}/cards"),
+        &json!({"title": "Live keep"}),
+    )
+    .await;
+    let trashed_card = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards/{b1}/cards"),
+            &json!({"title": "Restored mid-walk card"}),
+        )
+        .await,
+    );
+    trash_cards(&a, &b1, &[&trashed_card]).await;
+
+    let b2 = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Board Two", "visibility": "open"}),
+        )
+        .await,
+    );
+    made(
+        &a,
+        &format!("{TEST_WS}/boards/{b2}/cards"),
+        &json!({"title": "Pause marker"}),
+    )
+    .await;
+
+    let trashed_board = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Restored mid-walk board", "visibility": "open"}),
+        )
+        .await,
+    );
+    made(
+        &a,
+        &format!("{TEST_WS}/boards/{trashed_board}/cards"),
+        &json!({"title": "Restored board card"}),
+    )
+    .await;
+    trash_at(&a, &format!("{TEST_WS}/containers/{trashed_board}")).await;
+
+    let (waiting, go) = ts.app.pause_personal_export(&b2, BlockType::Card, 1);
+    let client = a.clone();
+    let download = tokio::spawn(async move { archive(&client).await });
+    waiting.notified().await;
+    restore_cards(&a, &b1, &[&trashed_card]).await;
+    restore_container(&a, &trashed_board).await;
+    go.notify_one();
+
+    let of_a = download.await.expect("the download ends");
+    let all = everything(&of_a);
+    let partial: Vec<String> = json_entry(&of_a, "manifest.json")["partial"]
+        .as_array()
+        .expect("partial list")
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let exported_both =
+        all.contains("Restored mid-walk card") && all.contains("Restored mid-walk board");
+    assert!(
+        exported_both || partial.iter().any(|p| p.starts_with("trash/")),
+        "mid-walk restored records must be exported or mark trash partial: {partial:?}"
+    );
+    assert!(
+        partial.iter().any(|p| p.starts_with("trash/")),
+        "expected workspace trash partial mark when pre-existing trash left mid-walk: {partial:?}"
+    );
+    ts.teardown().await;
+}
+
+/// If a trashed board listed by `own_trashed_containers_page` is restored before
+/// `export_trashed_container` checks `holds_in_trash`, its trash folder is recorded in
+/// `manifest.json["partial"]` instead of silently returning.
+#[tokio::test]
+async fn restoring_trashed_board_before_holds_in_trash_marks_partial() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = confirm_password(&ts, &ts.client).await;
+
+    let first = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "First Trashed Board", "visibility": "open"}),
+        )
+        .await,
+    );
+    made(
+        &a,
+        &format!("{TEST_WS}/boards/{first}/cards"),
+        &json!({"title": "Card in first"}),
+    )
+    .await;
+    let second = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Second Trashed Board", "visibility": "open"}),
+        )
+        .await,
+    );
+    made(
+        &a,
+        &format!("{TEST_WS}/boards/{second}/cards"),
+        &json!({"title": "Card in second"}),
+    )
+    .await;
+    trash_at(&a, &format!("{TEST_WS}/containers/{first}")).await;
+    trash_at(&a, &format!("{TEST_WS}/containers/{second}")).await;
+
+    let (waiting, go) = ts.app.pause_personal_export(&first, BlockType::Card, 1);
+    let client = a.clone();
+    let download = tokio::spawn(async move { archive(&client).await });
+    waiting.notified().await;
+    restore_container(&a, &second).await;
+    go.notify_one();
+
+    let of_a = download.await.expect("the download ends");
+    let partial: Vec<String> = json_entry(&of_a, "manifest.json")["partial"]
+        .as_array()
+        .expect("partial list")
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        partial
+            .iter()
+            .any(|folder| folder.ends_with("/Second Trashed Board")),
+        "restored second board must be listed in partial: {partial:?}"
+    );
+    ts.teardown().await;
+}

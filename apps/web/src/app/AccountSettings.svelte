@@ -174,7 +174,7 @@
     if (!current) return Promise.resolve({ organizations: [], unread: 0 });
     return signInChoices(
       workspace.workspaces,
-      (orgId: string) => current.loginOptions(orgId),
+      (orgId: string, lookupSignal?: AbortSignal) => current.loginOptions(orgId, lookupSignal),
       signal ? { signal } : undefined,
     );
   }
@@ -186,8 +186,8 @@
   <LinkedSignIns
     read={() => signedIn(() => currentAccount.identities())}
     organizations={() =>
-      signInOrganizations(workspace.workspaces, (orgId: string) =>
-        currentAccount.loginOptions(orgId),
+      signInOrganizations(workspace.workspaces, (orgId: string, lookupSignal?: AbortSignal) =>
+        currentAccount.loginOptions(orgId, lookupSignal),
       )}
     {onLink}
     {onUnlink}

@@ -84,7 +84,7 @@ impl ExportCounts {
         self.inline_comments += comments.inline_comments;
         if !files.whole {
             if files.count > 0 {
-                self.partial.push(folder.to_owned());
+                self.add_partial(folder.to_owned());
             }
             return;
         }
@@ -106,9 +106,11 @@ impl ExportCounts {
         }
     }
 
-    /// Lists the folder `folder`, of which something was written, as held in part.
+    /// Lists the folder `folder` as held in part, without duplicates.
     pub(super) fn add_partial(&mut self, folder: String) {
-        self.partial.push(folder);
+        if !self.partial.contains(&folder) {
+            self.partial.push(folder);
+        }
     }
 
     /// Lists the folder `folder` of `trash/`, which holds `written` files, and as held in
@@ -118,7 +120,7 @@ impl ExportCounts {
             return;
         }
         if !written.whole {
-            self.partial.push(folder.clone());
+            self.add_partial(folder.clone());
         }
         self.trash.folders.push(folder);
     }

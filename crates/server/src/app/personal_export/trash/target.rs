@@ -1,6 +1,30 @@
 //! Lazy folder/title resolution and container-hold state for `trash/` export entries.
 
-use fvoci_model::ContainerKind;
+use std::collections::HashSet;
+
+use fvoci_model::{BlockType, ContainerKind};
+use fvoci_store::personal_export::{OwnTrashWatermark, TrashedBlock};
+
+/// The types of the blocks of a container of `kind` that the download writes of their
+/// writer, live or in the trash, and the comments on them.
+pub(super) const fn written_types(kind: ContainerKind) -> &'static [BlockType] {
+    match kind {
+        ContainerKind::Board => &[BlockType::Card, BlockType::Comment],
+        ContainerKind::Wiki | ContainerKind::Trip => &[BlockType::Page, BlockType::Comment],
+        ContainerKind::Diary => &[BlockType::Entry, BlockType::Comment],
+        ContainerKind::Journal => &[BlockType::JournalEntry, BlockType::Comment],
+        ContainerKind::Course => &[BlockType::Chapter, BlockType::Unit, BlockType::Comment],
+    }
+}
+
+/// When `trashed.json` starts being written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryStart {
+    /// Always emit `trashed.json` (the member made this trashed container itself).
+    Always,
+    /// Emit `trashed.json` only if at least one block passes ownership/template filters.
+    OnFirstBlock,
+}
 
 use super::super::Space;
 use super::super::frame::{Folders, Frame};
@@ -193,5 +217,23 @@ impl<'a> Target<'a> {
 
     pub(super) fn into_folder(self) -> Option<String> {
         self.resolved.map(|resolved| resolved.folder)
+    }
+}
+
+/// Per-workspace context shared across the trash walk to spot live-to-trash transitions
+/// that occurred after a container was already written whole during the live walk.
+#[derive(Clone, Copy)]
+pub(in super::super) struct TrashContext<'a> {
+    pub(in super::super) live_whole: &'a HashSet<String>,
+    pub(in super::super) before: OwnTrashWatermark,
+}
+
+impl TrashContext<'_> {
+    pub(super) fn block_trashed_mid_run(&self, container_id: &str, block: &TrashedBlock) -> bool {
+        self.live_whole.contains(container_id)
+            && self
+                .before
+                .block_max_deleted
+                .is_none_or(|max| block.deleted_exact() > max)
     }
 }

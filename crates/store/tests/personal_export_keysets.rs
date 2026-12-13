@@ -18,7 +18,7 @@ use fvoci_model::{
     Block, BlockType, Body, Container, ContainerKind, ContainerKinds, NewUnitNote, UnitNoteKind,
     new_id,
 };
-use fvoci_store::personal_export::{MadeAt, OwnBlocks};
+use fvoci_store::personal_export::{MadeAt, OwnBlocks, TrashedAt};
 
 /// When each of the six rows of a test is made: four in 2026 (two within one
 /// millisecond, a quarter and three quarters into it) and two in 2300 (past 2^53
@@ -290,13 +290,13 @@ async fn own_trashed_blocks_page_reports_byte_cuts_for_adaptive_lookahead() {
         written_by: &user,
     };
 
-    // Tight budget forces a byte cut on a 4-row lookahead window.
+    // Tight budget forces a byte cut on a 4-row lookahead window in (deleted_at DESC, id ASC) order.
     let mut collected = Vec::new();
-    let mut after: Option<String> = None;
+    let mut after: Option<TrashedAt> = None;
     let mut saw_cut = false;
     for _ in 0..10 {
         let page = test
-            .own_trashed_blocks_page(own, after.as_deref(), 4, 1_500)
+            .own_trashed_blocks_page(own, after.as_ref(), 4, 1_500)
             .await
             .expect("trashed page read");
         if page.cut {
@@ -304,7 +304,10 @@ async fn own_trashed_blocks_page_reports_byte_cuts_for_adaptive_lookahead() {
             assert!(page.more, "a cut page must report more");
             assert!(page.blocks.len() < 4, "cut page must hold fewer than limit");
         }
-        let last = page.blocks.last().map(|b| b.block.id.clone());
+        let last = page
+            .blocks
+            .last()
+            .map(fvoci_store::personal_export::TrashedBlock::cursor);
         collected.extend(page.blocks.into_iter().map(|b| b.block.id));
         if !page.more {
             break;
@@ -312,6 +315,7 @@ async fn own_trashed_blocks_page_reports_byte_cuts_for_adaptive_lookahead() {
         after = last;
     }
     assert!(saw_cut, "expected at least one byte-cut page");
+    collected.sort();
     assert_eq!(collected, expected, "every trashed block emitted once");
 
     // Unbounded budget fits all 4 rows without cutting.
@@ -323,5 +327,169 @@ async fn own_trashed_blocks_page_reports_byte_cuts_for_adaptive_lookahead() {
     assert!(!whole.more, "fitting page below limit must not report more");
     assert_eq!(whole.blocks.len(), 4);
 
+    test.teardown().await;
+}
+
+/// Counts `Rows Removed by Filter: N` lines in an `EXPLAIN (ANALYZE, BUFFERS)` plan.
+fn removed_by_filters(plan: &[String]) -> Vec<u64> {
+    plan.iter()
+        .filter_map(|line| line.split("Rows Removed by Filter: ").nth(1))
+        .map(|count| count.trim().parse().expect("a count of rows"))
+        .collect()
+}
+
+/// `own_trashed_blocks_page` keeps microsecond precision on `deleted_at` across 2026 and
+/// 2300 in `(deleted_at DESC, id ASC)` order for any page size.
+#[tokio::test]
+async fn trashed_blocks_made_finer_than_a_millisecond_come_once_in_index_order() {
+    let test = common::setup().await;
+    let user = common::user(&test, "trash.subms").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let mut wiki = Container {
+        id: new_id(),
+        workspace_id: workspace.clone(),
+        kind: ContainerKind::Wiki,
+        title: "Indexed Trash Wiki".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut wiki, &user)
+        .await
+        .expect("wiki created");
+
+    let mut sub_ms = Vec::new();
+    for (index, at) in MOMENTS.iter().enumerate() {
+        let mut page = Block {
+            id: new_id(),
+            container_id: wiki.id.clone(),
+            block_type: BlockType::Page,
+            title: format!("Trashed sub-ms {index}"),
+            ..Block::default()
+        };
+        test.insert_block(&mut page, &user)
+            .await
+            .expect("page inserted");
+        test.delete_block(&page.id, &user)
+            .await
+            .expect("page trashed");
+        test.system()
+            .execute_unchecked(&format!(
+                "UPDATE deleted_blocks SET deleted_at = {at} WHERE id = '{}'",
+                page.id
+            ))
+            .await
+            .expect("deleted_at updated");
+        sub_ms.push(page.id);
+    }
+    sub_ms.reverse();
+    let own = OwnBlocks {
+        container_id: &wiki.id,
+        block_type: BlockType::Page,
+        written_by: &user,
+    };
+    for limit in [1, 2, 500] {
+        let mut ids = Vec::new();
+        let mut after: Option<TrashedAt> = None;
+        for _ in 0..10 {
+            let page = test
+                .own_trashed_blocks_page(own, after.as_ref(), limit, i64::MAX)
+                .await
+                .expect("trashed page read");
+            let next = page
+                .blocks
+                .last()
+                .map(fvoci_store::personal_export::TrashedBlock::cursor);
+            ids.extend(page.blocks.into_iter().map(|b| b.block.id));
+            if !page.more {
+                break;
+            }
+            after = next;
+        }
+        assert_eq!(ids, sub_ms, "exact deleted_at DESC order for limit {limit}");
+    }
+    test.teardown().await;
+}
+
+/// Extracts the `actual ... rows=N` count from every plan line matching `needle`.
+fn actual_rows_for(plan: &[String], needle: &str) -> Vec<u64> {
+    plan.iter()
+        .filter(|line| line.contains(needle))
+        .filter_map(|line| {
+            let after_actual = line.split("actual ").nth(1)?;
+            let rows = after_actual.split("rows=").nth(1)?;
+            let num = rows.split([' ', ')']).next()?;
+            num.split('.').next()?.parse::<u64>().ok()
+        })
+        .collect()
+}
+
+/// EXPLAIN-as-server-role (`fvoci`) over 250 trashed rows sharing one `deleted_at`
+/// (matching `delete_container` batches) proves cursor pages seek directly through
+/// `deleted_blocks_container_type_deleted_at_idx`, bound every index scan to `limit`,
+/// perform no full-container sort, and scan/discard zero earlier rows.
+#[tokio::test]
+async fn trashed_blocks_page_scans_index_without_sorting_or_rescanning() {
+    let test = common::setup().await;
+    let user = common::user(&test, "trash.planner").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let mut batch_wiki = Container {
+        id: new_id(),
+        workspace_id: workspace.clone(),
+        kind: ContainerKind::Wiki,
+        title: "Batch Trash Wiki".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut batch_wiki, &user)
+        .await
+        .expect("batch wiki created");
+    for index in 0..250 {
+        let mut page = Block {
+            id: new_id(),
+            container_id: batch_wiki.id.clone(),
+            block_type: BlockType::Page,
+            title: format!("Batch page {index}"),
+            ..Block::default()
+        };
+        test.insert_block(&mut page, &user)
+            .await
+            .expect("batch page inserted");
+    }
+    test.delete_container(&batch_wiki.id, &user)
+        .await
+        .expect("batch wiki trashed");
+    let batch_own = OwnBlocks {
+        container_id: &batch_wiki.id,
+        block_type: BlockType::Page,
+        written_by: &user,
+    };
+    let first = test
+        .own_trashed_blocks_page(batch_own, None, 200, i64::MAX)
+        .await
+        .expect("first batch page");
+    let cursor = first.blocks.last().expect("200th block").cursor();
+    let plan = test
+        .plan_of_a_trashed_block_page(batch_own, &cursor, 16)
+        .await
+        .expect("trashed block page plan");
+    let scan_rows = actual_rows_for(&plan, "deleted_blocks_container_type_deleted_at_idx");
+    assert!(
+        !scan_rows.is_empty(),
+        "must scan through deleted_blocks_container_type_deleted_at_idx: {plan:#?}"
+    );
+    assert!(
+        scan_rows.iter().all(|rows| *rows <= 16),
+        "index scans must stop at limit (16), never scanning all 50 remaining or 250 total rows: {scan_rows:?}\n{plan:#?}"
+    );
+    assert!(
+        actual_rows_for(&plan, "->  Sort")
+            .iter()
+            .all(|rows| *rows <= 16),
+        "must never sort more than the limited page: {plan:#?}"
+    );
+    assert!(
+        removed_by_filters(&plan)
+            .iter()
+            .all(|removed| *removed == 0),
+        "must not scan and discard rows from earlier pages: {plan:#?}"
+    );
     test.teardown().await;
 }

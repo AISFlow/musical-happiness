@@ -232,7 +232,7 @@ export interface Account {
    * names, or the only one of a server that holds one), and whether an
    * account is made without an invitation.
    */
-  loginOptions(orgId: string | undefined): Promise<LoginOptions>;
+  loginOptions(orgId: string | undefined, signal?: AbortSignal): Promise<LoginOptions>;
   /**
    * The pages of the server's terms that the sign-in and registration forms and
    * the account settings link to; where there is one, a registration agrees to

@@ -227,13 +227,12 @@ pub(super) enum Weighed {
 }
 
 impl Weighed {
-    fn of(page: &BlockPage) -> Self {
-        if page.cut {
-            Self::Cut {
-                kept: page.blocks.len(),
-            }
-        } else {
-            Self::Fit
+    /// Builds a [`Weighed`] verdict from `kept_if_cut`: `Some(kept)` when the page's
+    /// byte budget cut it short after `kept` blocks, `None` when every looked-at block fit.
+    pub(super) const fn from_cut(kept_if_cut: Option<usize>) -> Self {
+        match kept_if_cut {
+            Some(kept) => Self::Cut { kept },
+            None => Self::Fit,
         }
     }
 }
@@ -389,7 +388,10 @@ impl<'a> BlockPages<'a> {
         if !page.more {
             self.reading = Reading::Read;
         }
-        self.look = next_look(self.look, Weighed::of(&page));
+        self.look = next_look(
+            self.look,
+            Weighed::from_cut(page.cut.then_some(page.blocks.len())),
+        );
         let Some(last) = page.blocks.last() else {
             return Ok(None);
         };

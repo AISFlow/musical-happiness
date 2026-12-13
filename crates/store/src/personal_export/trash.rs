@@ -11,7 +11,7 @@ use super::made::MadeAt;
 use super::own::{ExportedContainer, ExportedInlineComment, WRITTEN_TYPES};
 use crate::Store;
 use crate::container_kinds;
-use crate::db::{Id, Scope, Sql};
+use crate::db::{ExactTime, Id, Scope, Sql};
 use crate::error::StoreError;
 use crate::trash::block_from_json;
 use crate::trips::TripRawData;
@@ -36,6 +36,16 @@ pub struct ExportedTrashedContainer {
     pub deleted_at: i64,
 }
 
+/// Exact `(deleted_at, id)` cursor in the `deleted_blocks` index order
+/// `(deleted_at DESC, id ASC)` for [`Store::own_trashed_blocks_page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashedAt {
+    /// Raw PostgreSQL `timestamptz` binary value (microseconds since 2000-01-01 UTC).
+    pub(crate) instant: i64,
+    /// Block identifier breaking ties within the same microsecond.
+    pub(crate) id: String,
+}
+
 /// A block in the trash, as it was when it went there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrashedBlock {
@@ -43,13 +53,33 @@ pub struct TrashedBlock {
     pub block: Block,
     /// When it went to the trash, in milliseconds since the Unix epoch.
     pub deleted_at: i64,
+    /// Raw PostgreSQL `timestamptz` value (microseconds since 2000-01-01 UTC) for exact
+    /// keyset pagination and watermark comparisons.
+    deleted_exact: i64,
+}
+
+impl TrashedBlock {
+    /// Exact cursor for resuming [`Store::own_trashed_blocks_page`] after this block.
+    #[must_use]
+    pub fn cursor(&self) -> TrashedAt {
+        TrashedAt {
+            instant: self.deleted_exact,
+            id: self.block.id.clone(),
+        }
+    }
+
+    /// Raw microsecond `deleted_at` instant for watermark comparison.
+    #[must_use]
+    pub const fn deleted_exact(&self) -> i64 {
+        self.deleted_exact
+    }
 }
 
 /// A page of a container's blocks in the trash of one type by one writer
 /// ([`Store::own_trashed_blocks_page`]).
 #[derive(Debug, Default)]
 pub struct TrashedBlockPage {
-    /// The blocks, by identifier.
+    /// The blocks, ordered by `(deleted_at DESC, id ASC)`.
     pub blocks: Vec<TrashedBlock>,
     /// Whether there may be blocks after the last of them.
     pub more: bool,
@@ -60,7 +90,7 @@ pub struct TrashedBlockPage {
 /// What keeps the trash's containers (`d`) of a workspace to the download's: no
 /// template, and a diary only in the personal space of the user bound after it (the
 /// statement closes two brackets after the bound user).
-const TRASHED_OF_WORKSPACE: &str = " AND (d.container -> 'isTemplate')::text IS DISTINCT FROM 'true' \
+pub(super) const TRASHED_OF_WORKSPACE: &str = " AND (d.container -> 'isTemplate')::text IS DISTINCT FROM 'true' \
      AND (COALESCE(d.container ->> 'kind', 'board') <> 'diary' OR EXISTS \
      (SELECT 1 FROM organizations AS o \
       WHERE o.id = d.org_id AND o.kind = 'personal' AND o.owner_id = ";
@@ -68,7 +98,7 @@ const TRASHED_OF_WORKSPACE: &str = " AND (d.container -> 'isTemplate')::text IS 
 /// Pushes a predicate matching containers `(id_col, org_col)` that hold either a block
 /// in the trash of a written type that `user_id` wrote, or an inline comment message
 /// `user_id` wrote on a block in the trash.
-fn push_holds_own_trash(
+pub(super) fn push_holds_own_trash(
     sql: &mut Sql,
     (id_col, org_col): (&'static str, &'static str),
     user_id: &str,
@@ -259,9 +289,10 @@ impl Store {
     }
 
     /// Reads one page of the blocks in the trash `blocks` names (of one type, of one
-    /// container, by one writer), by identifier after `after_id`: at most `limit`
-    /// (`1..=500`), and past the first only as many as keep their stored JSON within
-    /// `budget` bytes together, as [`Store::blocks_for_container_page`] weighs them.
+    /// container, by one writer), in index order `(deleted_at DESC, id ASC)` after
+    /// `after`: at most `limit` (`1..=500`), and past the first only as many as keep
+    /// their stored JSON within `budget` bytes together, as
+    /// [`Store::blocks_for_container_page`] weighs them.
     ///
     /// # Errors
     ///
@@ -270,13 +301,13 @@ impl Store {
     pub async fn own_trashed_blocks_page(
         &self,
         blocks: OwnBlocks<'_>,
-        after_id: Option<&str>,
+        after: Option<&TrashedAt>,
         limit: i64,
         budget: i64,
     ) -> Result<TrashedBlockPage, StoreError> {
         let limit = limit.clamp(1, 500);
         self.with_conn(async |scope| {
-            let sql = trashed_page_sql(scope, blocks, after_id, limit, budget);
+            let sql = trashed_page_sql(scope, blocks, after, limit, budget);
             let rows = scope.fetch_all(sql).await?;
             let seen = rows.first().map(|row| row.int(2)).transpose()?;
             let mut page = TrashedBlockPage::default();
@@ -284,6 +315,7 @@ impl Store {
                 page.blocks.push(TrashedBlock {
                     block: block_from_json(row, 0)?,
                     deleted_at: row.time(1)?,
+                    deleted_exact: row.exact_time(1)?,
                 });
             }
             page.cut = seen.is_some_and(|seen| {
@@ -349,31 +381,68 @@ fn push_page(sql: &mut Sql, key: &'static str, after_id: Option<&str>, limit: i6
     sql.push_bind([" ORDER BY ", key, " LIMIT "], limit.clamp(1, 500));
 }
 
+/// Pushes one index-ordered scan branch of [`trashed_page_sql`] against
+/// `deleted_blocks_container_type_deleted_at_idx (container_id, block_type, deleted_at DESC, id)`.
+/// Keeping `ORDER BY deleted_at DESC, id ASC LIMIT $limit` inside each branch ensures
+/// PostgreSQL stops each index scan after at most `limit` matching rows instead of
+/// scanning and sorting the rest of the container.
+fn push_trashed_branch(
+    sql: &mut Sql,
+    blocks: OwnBlocks<'_>,
+    bound: Option<(&'static str, &TrashedAt)>,
+    limit: i64,
+) {
+    sql.push(
+        "SELECT id AS page_id, org_id AS page_org, deleted_at AS page_at, \
+         octet_length(block::text)::bigint AS page_size \
+         FROM deleted_blocks WHERE container_id = ",
+    )
+    .bind(Id(blocks.container_id))
+    .push_bind(" AND block_type = ", blocks.block_type.as_str());
+    match bound {
+        Some(("=", after)) => {
+            sql.push_bind(" AND deleted_at = ", ExactTime(after.instant))
+                .push_bind(" AND id > ", Id(&after.id));
+        }
+        Some(("<", after)) => {
+            sql.push_bind(" AND deleted_at < ", ExactTime(after.instant));
+        }
+        _ => {}
+    }
+    sql.push_bind(" AND block ->> 'createdBy' = ", blocks.written_by)
+        .push_bind(" ORDER BY deleted_at DESC, id ASC LIMIT ", limit);
+}
+
 /// The statement of [`Store::own_trashed_blocks_page`]: `block`, `deleted_at` and how
-/// many blocks the page looked at, a row a block.
-fn trashed_page_sql(
+/// many blocks the page looked at, ordered by `(deleted_at DESC, id ASC)` via
+/// `deleted_blocks_container_type_deleted_at_idx` without sorting the container's rows.
+/// Because the index has mixed sort directions (`deleted_at DESC, id ASC`), cursor pages
+/// use two index-sought `UNION ALL` branches merged lazily via `MergeAppend`.
+pub(crate) fn trashed_page_sql(
     scope: &Scope<'_>,
     blocks: OwnBlocks<'_>,
-    after_id: Option<&str>,
+    after: Option<&TrashedAt>,
     limit: i64,
     budget: i64,
 ) -> Sql {
-    let mut sql = scope.sql(
-        "WITH page AS (SELECT id AS page_id, org_id AS page_org, \
-         octet_length(block::text)::bigint AS page_size \
-         FROM deleted_blocks WHERE container_id = ",
-    );
-    sql.bind(Id(blocks.container_id))
-        .push_bind(" AND block_type = ", blocks.block_type.as_str())
-        .push_bind(" AND block ->> 'createdBy' = ", blocks.written_by);
-    push_page(&mut sql, "id", after_id, limit);
+    let mut sql = scope.sql("WITH page AS (");
+    if let Some(after) = after {
+        sql.push("(");
+        push_trashed_branch(&mut sql, blocks, Some(("=", after)), limit);
+        sql.push(") UNION ALL (");
+        push_trashed_branch(&mut sql, blocks, Some(("<", after)), limit);
+        sql.push_bind(") ORDER BY page_at DESC, page_id ASC LIMIT ", limit);
+    } else {
+        push_trashed_branch(&mut sql, blocks, None, limit);
+    }
     sql.push(
-        "), weighed AS (SELECT page_id, page_org, page_size, count(*) OVER () AS page_seen, \
-         sum(page_size) OVER (ORDER BY page_id) AS page_running FROM page) \
+        "), weighed AS (SELECT page_id, page_org, page_at, page_size, \
+         count(*) OVER () AS page_seen, \
+         sum(page_size) OVER (ORDER BY page_at DESC, page_id ASC) AS page_running FROM page) \
          SELECT d.block, d.deleted_at, page_seen FROM deleted_blocks AS d \
          JOIN weighed ON d.id = weighed.page_id AND d.org_id = weighed.page_org",
     )
     .push_bind(" WHERE page_running <= ", budget)
-    .push(" OR page_running = page_size ORDER BY d.id");
+    .push(" OR page_running = page_size ORDER BY weighed.page_at DESC, weighed.page_id ASC");
     sql
 }

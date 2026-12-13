@@ -175,7 +175,7 @@ pub(crate) async fn undelete_container(
     for file in Vec::<FileRecord>::from(files) {
         files::save_file_record(scope, &file).await?;
     }
-    take_blocks_out_of_trash(scope, &deletion_id, user_id, now, |_| {}).await?;
+    take_blocks_out_of_trash(scope, &deletion_id, now, |_| {}).await?;
     // After its cards: its forms are those of the cards sent through them again.
     published::link_consents_again(scope, container_id).await?;
     // After its blocks: those of them that embedded its synced blocks embed them again.

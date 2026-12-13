@@ -1365,13 +1365,7 @@ fn names(blocks: &[Block]) -> Vec<&str> {
 
 /// Asserts that the named blocks of a tree exist again as they were stored, parents and
 /// `modified_by` included, with `updated_at` at `restored_at`, and none in the trash.
-async fn assert_restored(
-    store: &Store,
-    tree: &[Block],
-    restored: &[&str],
-    _restorer_id: &str,
-    restored_at: i64,
-) {
+async fn assert_restored(store: &Store, tree: &[Block], restored: &[&str], restored_at: i64) {
     for name in restored {
         let stored = block_named(tree, name);
         let expected = Block {

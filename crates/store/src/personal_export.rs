@@ -6,6 +6,7 @@ mod course_records;
 mod made;
 mod own;
 mod trash;
+mod trash_watermark;
 
 use std::collections::HashMap;
 
@@ -18,7 +19,10 @@ pub use self::course_records::{
 };
 pub use self::made::MadeAt;
 pub use self::own::{ExportedContainer, ExportedInlineComment, OWN_CONTAINER_PAGE_MAX};
-pub use self::trash::{ExportedTrashedContainer, TrashedBlock, TrashedBlockPage};
+#[cfg(any(test, feature = "test-util"))]
+pub(crate) use self::trash::trashed_page_sql;
+pub use self::trash::{ExportedTrashedContainer, TrashedAt, TrashedBlock, TrashedBlockPage};
+pub use self::trash_watermark::{OwnTrashWatermark, WatermarkScope};
 pub use crate::trips::{TripRawData, TripRecords};
 
 use self::made::push_made_after;

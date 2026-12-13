@@ -25,6 +25,7 @@
     isPasswordConfirmationRequired,
     type CollectionNotice,
     type SignInChoices,
+    type SignInOrganization,
     type User,
   } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -170,6 +171,26 @@
     }
   }
 
+  /**
+   * Keeps organizations already confirmed on an earlier read if a retry still has
+   * unread lookups, while taking an authoritative full read (`unread === 0`) as-is.
+   */
+  function mergeSignInChoices(
+    previous: SignInChoices | undefined,
+    next: SignInChoices,
+  ): SignInChoices {
+    if (!previous || next.unread === 0) return next;
+    const merged: SignInOrganization[] = [];
+    for (const org of previous.organizations) {
+      const refreshed = next.organizations.find((item) => item.orgId === org.orgId);
+      merged.push(refreshed ?? org);
+    }
+    for (const org of next.organizations) {
+      if (!merged.some((item) => item.orgId === org.orgId)) merged.push(org);
+    }
+    return { organizations: merged, unread: next.unread };
+  }
+
   /** Reads the organizations to sign in again through, the archive not asked for again. */
   function readSignInChoices(): void {
     if (!signInOrganizations) return;
@@ -185,7 +206,7 @@
         if (token !== signInReadToken) return;
         signInAbort = undefined;
         signInLoading = false;
-        signInResult = choices;
+        signInResult = mergeSignInChoices(signInResult, choices);
       },
       () => {
         if (token !== signInReadToken) return;

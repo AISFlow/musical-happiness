@@ -125,13 +125,17 @@ impl Row {
     ///
     /// Returns [`StoreError::Corrupt`] if the column is `NULL`.
     pub(crate) fn exact_time(&self, index: usize) -> Result<i64, StoreError> {
-        let value: Option<PgExactTime> = self.0.try_get(index)?;
-        value
-            .map(|PgExactTime(raw)| raw)
+        self.opt_exact_time(index)?
             .ok_or_else(|| StoreError::Corrupt {
                 column: "(an exact time)",
                 reason: format!("column {index} is NULL"),
             })
+    }
+
+    /// Reads a nullable `timestamptz` column at PostgreSQL's full microsecond resolution.
+    pub(crate) fn opt_exact_time(&self, index: usize) -> Result<Option<i64>, StoreError> {
+        let value: Option<PgExactTime> = self.0.try_get(index)?;
+        Ok(value.map(|PgExactTime(raw)| raw))
     }
 
     /// Reads a 64-bit integer column. Narrower integer columns must be cast to `BIGINT`

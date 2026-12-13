@@ -95,17 +95,19 @@ describe('the organizations offered to connect', () => {
     expect(without).toEqual({ organizations: [], unread: 0 });
   });
 
-  it('bounds a hanging lookup by deadline so resolved organizations are still returned', async () => {
+  it('bounds a hanging lookup by deadline and aborts its per-request signal so resolved organizations are still returned', async () => {
     vi.useFakeTimers();
     try {
       let rejectLate: ((reason: Error) => void) | undefined;
+      const seenSignals = new Map<string, AbortSignal | undefined>();
       const workspaces = [
         { id: 'a1', title: 'Of A', orgId: 'a' },
         { id: 'b1', title: 'Of B', orgId: 'b' },
       ];
       const pending = signInChoices(
         workspaces,
-        (orgId) => {
+        (orgId, signal) => {
+          seenSignals.set(orgId, signal);
           if (orgId === 'a') {
             return Promise.resolve({
               organization: { id: 'a', name: 'Acme', oidc: true },
@@ -119,11 +121,13 @@ describe('the organizations offered to connect', () => {
         { timeoutMs: 250 },
       );
 
+      expect(seenSignals.get('b')?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(250);
       await expect(pending).resolves.toEqual({
         organizations: [{ orgId: 'a', name: 'Of A' }],
         unread: 1,
       });
+      expect(seenSignals.get('b')?.aborted).toBe(true);
       // A late rejection after the deadline must not become an unhandled rejection.
       rejectLate?.(new Error('late network error'));
       await Promise.resolve();
@@ -132,14 +136,24 @@ describe('the organizations offered to connect', () => {
     }
   });
 
-  it('cancels pending lookups promptly when its abort signal fires', async () => {
+  it('cancels pending lookups and forwards abort to their request signals when outer signal fires', async () => {
     const controller = new AbortController();
+    let requestSignal: AbortSignal | undefined;
     const workspaces = [{ id: 'a1', title: 'Of A', orgId: 'a' }];
-    const pending = signInChoices(workspaces, () => new Promise(() => undefined), {
-      timeoutMs: 60_000,
-      signal: controller.signal,
-    });
+    const pending = signInChoices(
+      workspaces,
+      (_orgId, signal) => {
+        requestSignal = signal;
+        return new Promise(() => undefined);
+      },
+      {
+        timeoutMs: 60_000,
+        signal: controller.signal,
+      },
+    );
+    expect(requestSignal?.aborted).toBe(false);
     controller.abort();
+    expect(requestSignal?.aborted).toBe(true);
     await expect(pending).resolves.toEqual({ organizations: [], unread: 1 });
   });
 });

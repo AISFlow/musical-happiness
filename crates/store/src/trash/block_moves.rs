@@ -118,7 +118,6 @@ pub(super) async fn put_blocks_in_trash(
 pub(crate) async fn take_blocks_out_of_trash(
     scope: &mut Scope<'_>,
     deletion_id: &str,
-    _user_id: &str,
     now: i64,
     adjust: impl FnMut(&mut Block),
 ) -> Result<Vec<Block>, StoreError> {
