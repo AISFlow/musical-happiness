@@ -53,6 +53,19 @@ export const AUDIT_ACTIONS = [
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
+/** Settings changed on `org_ai_updated`, `org_embeddings_updated`, or `org_geo_updated`. */
+export type AuditSettingChange =
+  | 'enabled'
+  | 'provider'
+  | 'base_url'
+  | 'opencode_plan'
+  | 'model'
+  | 'endpoint'
+  | 'private_only'
+  | 'key_set'
+  | 'key_cleared'
+  | 'deleted';
+
 export interface AuditPerson {
   id: string;
   /** Empty when the account is gone. */
@@ -78,11 +91,20 @@ export interface AuditRecord {
   targetName: string | null;
   createdAt: number;
   /**
-   * The issuer a record of a provider's move names, the characters a token taken out
-   * is shown by, what a change of the AI assistant changed (`enabled`, `model`,
-   * `key_set`, `key_cleared`, by commas); null for the others.
+   * Settings changed on `org_ai_updated`, `org_embeddings_updated`, or `org_geo_updated`,
+   * in fixed order; empty for other actions. Never carries a key.
    */
-  detail: string | null;
+  changes: AuditSettingChange[];
+  /**
+   * The OIDC provider issuer named by `oidc_former_provider_*` or `oidc_identity_*`;
+   * null for other actions.
+   */
+  issuer: string | null;
+  /**
+   * The leading characters identifying the token revoked by `api_token_revoked`;
+   * null for other actions.
+   */
+  tokenPrefix: string | null;
   /**
    * Who the identity a record of `oidc_identity_bound` or `oidc_identity_carried_over`
    * tied is: the address its provider gave, or its subject. Null for the others, and in

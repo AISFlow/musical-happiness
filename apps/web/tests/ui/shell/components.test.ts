@@ -9,6 +9,7 @@ import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { routePath } from '../../../src/app/router.svelte.ts';
+import { categoryFoldKey } from '$lib/features/shell/category-folds.svelte.ts';
 import ContainerIcon from '$lib/features/shell/ContainerIcon.svelte';
 import BoardTitle from '$lib/features/shell/BoardTitle.svelte';
 import SettingChoice from '$lib/features/shell/SettingChoice.svelte';
@@ -16,6 +17,7 @@ import SettingsDialog from '$lib/features/shell/SettingsDialog.svelte';
 import Sidebar from '$lib/features/shell/Sidebar.svelte';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
 import type { ImportSummary } from '$lib/state/import-types.ts';
+import { VIEW_READER } from '$lib/state/view-looks.ts';
 
 import { loadTemplates, settle, setup } from '../../state/support.ts';
 
@@ -359,8 +361,12 @@ describe('the sidebar over a workspace', () => {
     expect(onWarm).toHaveBeenCalledTimes(4);
   });
 
-  it('folding a category hides its boards, saves the fold, and makes its heading a place to drop on', async () => {
+  it('folding a category hides its boards, keeps the fold on this device, and makes its heading a place to drop on', async () => {
     const { workspace } = await mount();
+    const reader = workspace.me?.id ?? '';
+    const workspaceId = workspace.info?.id ?? '';
+    localStorage.setItem(VIEW_READER, reader);
+
     const toggle = screen.getByRole('button', { name: 'Operations' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
@@ -370,7 +376,10 @@ describe('the sidebar over a workspace', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getAllByRole('link')).toHaveLength(6);
     const operations = workspace.categories.find((category) => category.name === 'Operations');
-    expect(operations?.collapsed).toBe(true);
+    expect(operations).toBeDefined();
+    expect(localStorage.getItem(categoryFoldKey(reader, workspaceId, operations?.id ?? ''))).toBe(
+      '1',
+    );
     expect(document.querySelector('[data-drag-zone]')).toHaveAttribute(
       'data-drag-zone',
       operations?.id,

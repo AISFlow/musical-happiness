@@ -5456,7 +5456,6 @@
   "import_problem_failed": "Nothing was imported from it. Try again.",
   "import_problem_unanswered": "The server may still be importing it: its answer was lost. Look at what came in before you import it again.",
   "operator_destruction_kind_self": "Immediate self erasure",
-  "operator_destruction_kind_org": "Organization erasure",
   "operator_destruction_kind_waitlist": "Waitlist erasure",
   "shell_trash_tab_containers": "Items",
   "shell_trash_tab_files": "Files",

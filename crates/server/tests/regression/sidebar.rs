@@ -45,7 +45,7 @@ pub(crate) async fn categories(s: &mut Session) {
         .clone();
     let second = s
         .post("create second", &path)
-        .json(json!({"name": "Archive", "userId": alice_id, "workspaceId": ROOT_WORKSPACE_ID, "collapsed": true}))
+        .json(json!({"name": "Archive", "userId": alice_id, "workspaceId": ROOT_WORKSPACE_ID}))
         .user(&alice)
         .await
         .json()
@@ -80,7 +80,7 @@ pub(crate) async fn categories(s: &mut Session) {
         .expect("the default category exists");
 
     s.patch("change", &format!("{path}/{category}"))
-        .json(json!({"name": "Projects 2", "collapsed": true}))
+        .json(json!({"name": "Projects 2"}))
         .user(&alice)
         .await;
     s.patch("change: other user", &format!("{path}/{category}"))

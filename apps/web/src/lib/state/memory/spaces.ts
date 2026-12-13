@@ -32,7 +32,6 @@ export function ownSpaceOf(world: World, userId: string): WorkspaceInfo {
       userId,
       workspaceId: own.id,
       type: 'system',
-      collapsed: false,
       sortOrder: 0,
       containerIds: [],
       hiddenContainerIds: [],

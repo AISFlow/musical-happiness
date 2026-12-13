@@ -43,7 +43,6 @@ export class ServerSidebar {
     return this.#turn(workspaceId, async () => {
       const request: Schemas['CategoryPatch'] = {
         ...(patch.name === undefined ? {} : { name: patch.name }),
-        ...(patch.collapsed === undefined ? {} : { collapsed: patch.collapsed }),
       };
       const updated = await this.#http.request<Schemas['Category']>(
         underWorkspace('/categories/{categoryId}'),

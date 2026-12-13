@@ -77,14 +77,13 @@ impl App {
                 &session.user_id,
             )
             .await?;
-        // A copy out of a shared organization is recorded before it is made, in the
-        // organization it leaves: what cannot be recorded is not copied out, and a copy
-        // that fails afterwards stays recorded. An entry too many is the safer error, for
-        // the entry may be all that organization keeps of what left it.
+        // Record copies out of a shared org beforehand: failure stops the copy, and a
+        // later copy error leaves the entry (the safer error). The destination org or
+        // personal-space ID is intentionally omitted so cross-org targets stay private.
         if auth.source_org_id != auth.target_org_id && auth.source_kind == OrgKind::Shared {
             auth.source_org_app
                 .store()
-                .record_container_copied_out(&session.user_id, container_id, &auth.target_org_id)
+                .record_container_copied_out(&session.user_id, container_id)
                 .await?;
         }
         self.stage_and_commit_workspace_copy(

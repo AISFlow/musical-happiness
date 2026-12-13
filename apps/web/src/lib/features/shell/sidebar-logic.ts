@@ -27,9 +27,12 @@ export function categoryOrderAfterStep(
 }
 
 /** The lists a board can be dragged within and between: the categories that are open. */
-export function dragOrder(sidebar: readonly SidebarCategory[]): ListOrder[] {
+export function dragOrder(
+  sidebar: readonly SidebarCategory[],
+  isCollapsed: (categoryId: string) => boolean,
+): ListOrder[] {
   return sidebar
-    .filter((entry) => !entry.category.collapsed)
+    .filter((entry) => !isCollapsed(entry.category.id))
     .map((entry) => ({
       id: entry.category.id,
       items: entry.containers.map((container) => container.id),
@@ -37,8 +40,13 @@ export function dragOrder(sidebar: readonly SidebarCategory[]): ListOrder[] {
 }
 
 /** The categories a board can only be dropped onto, not placed in: the folded ones. */
-export function dragZones(sidebar: readonly SidebarCategory[]): string[] {
-  return sidebar.filter((entry) => entry.category.collapsed).map((entry) => entry.category.id);
+export function dragZones(
+  sidebar: readonly SidebarCategory[],
+  isCollapsed: (categoryId: string) => boolean,
+): string[] {
+  return sidebar
+    .filter((entry) => isCollapsed(entry.category.id))
+    .map((entry) => entry.category.id);
 }
 
 /**

@@ -931,7 +931,6 @@ async fn get_user_category_containers_user_had_no_default_category_but_had_no_bo
             "workspaceId": ROOT_WORKSPACE_ID,
             "createdAt": listed[0].category.created_at,
             "updatedAt": listed[0].category.created_at,
-            "collapsed": false,
             "type": "system",
             "containerMetadata": [],
             // Preserved quirk: a category created at the top is stored one place down.

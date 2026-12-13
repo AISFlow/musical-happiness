@@ -156,9 +156,6 @@ pub(crate) struct NewCategory {
     user_id: String,
     /// The workspace of the path.
     workspace_id: String,
-    /// Whether the category is collapsed in the sidebar.
-    #[schema(nullable = false)]
-    collapsed: Option<bool>,
     /// The position of the category among the user's categories. It is stored 10
     /// higher: see `createCategory`.
     #[schema(nullable = false)]
