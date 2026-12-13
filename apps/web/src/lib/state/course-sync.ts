@@ -5,13 +5,15 @@
  */
 import type { Container, ContainerMember } from '../logic/wire.ts';
 
-import type {
-  Change,
-  ContainerPermissions,
-  Courses,
-  CourseUnit,
-  CourseUnitDetail,
-  UnitDraft,
+import {
+  accessOf,
+  containerOnly,
+  type Change,
+  type ContainerRead,
+  type Courses,
+  type CourseUnit,
+  type CourseUnitDetail,
+  type UnitDraft,
 } from './backend.ts';
 import type { CourseStore, CourseStoreTab } from './course.svelte.ts';
 import type { HierarchyWriteQueue } from './hierarchy-writes.ts';
@@ -94,11 +96,10 @@ export async function refreshCourse(host: CourseSyncHost): Promise<void> {
   try {
     const courses = host.courses();
     const workspaceId = store.workspace.info?.id;
-    const [course, units, members, permissions, progress, summary, schedule]: [
-      Container,
+    const [courseLoaded, units, members, progress, summary, schedule]: [
+      ContainerRead,
       CourseUnit[],
       ContainerMember[],
-      ContainerPermissions,
       Awaited<ReturnType<Courses['myProgress']>>,
       Awaited<ReturnType<Courses['progressSummary']>>,
       Awaited<ReturnType<Courses['schedule']>>,
@@ -106,19 +107,18 @@ export async function refreshCourse(host: CourseSyncHost): Promise<void> {
       store.workspace.backend.container(store.courseId),
       courses.units(store.courseId),
       store.workspace.backend.members(store.courseId),
-      store.workspace.backend.myPermissions(store.courseId),
       courses.myProgress(store.courseId, workspaceId),
       courses.progressSummary(store.courseId, workspaceId),
       courses.schedule(store.courseId, workspaceId),
     ]);
     if (host.isClosed() || reading !== host.currentReading()) return;
-    host.permGate.take(permissions, permSeq);
+    host.permGate.take(accessOf(courseLoaded), permSeq);
     const pendingPermissions = host.permGate.pendingAfter(permSeq);
     if (pendingPermissions) {
       await pendingPermissions;
       if (host.isClosed() || reading !== host.currentReading()) return;
     }
-    host.takeCourse(course);
+    host.takeCourse(containerOnly(courseLoaded));
     if (membersTold === people.told) store.members = members;
     store.progress.take(progress, summary, progressMark);
     store.schedule.take(schedule, scheduleMark);

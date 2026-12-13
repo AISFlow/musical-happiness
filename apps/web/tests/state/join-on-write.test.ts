@@ -265,4 +265,28 @@ describe('a write off the body of an open board the reader is no member of', () 
     );
     expect(joined.map((member) => member.role)).toEqual(['editor']);
   });
+
+  it('clamps private tree-container permissions immediately on WS members eviction before refresh finishes', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const me = made.workspace.me?.id;
+    if (!me) throw new Error('expected reader');
+    const wiki = await made.other.wiki.createWiki(made.world.workspace.id, {
+      title: 'Private Handbook',
+      visibility: 'private',
+    });
+    await made.other.addMember(wiki.id, me, 'editor');
+
+    const store = new WikiStore(made.workspace, wiki.id);
+    await store.load();
+    expect(store.canEdit).toBe(true);
+
+    // Hold post-eviction `myPermissions` so only the synchronous WS clamp can revoke edit rights.
+    vi.spyOn(made.backend, 'myPermissions').mockReturnValueOnce(new Promise(() => undefined));
+    await made.other.removeMember(wiki.id, me);
+
+    expect(store.canEdit).toBe(false);
+    expect(store.canComment).toBe(false);
+    store.close();
+  });
 });

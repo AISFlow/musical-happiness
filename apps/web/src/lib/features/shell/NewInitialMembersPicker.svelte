@@ -5,8 +5,6 @@
   (`InitialContainerMembers`), capped at `INITIAL_MEMBERS_MAX` (200) each.
 -->
 <script lang="ts">
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-
   import UserPlusIcon from '@lucide/svelte/icons/user-plus';
   import XIcon from '@lucide/svelte/icons/x';
 
@@ -46,53 +44,65 @@
   };
 
   let query = $state('');
-  let searched = $state.raw<User[]>([]);
+  let searched = $state.raw<{ workspaceId: string; query: string; users: User[] } | undefined>(
+    undefined,
+  );
   let knownMembers = $state.raw<WorkspaceMember[]>([]);
+  let knownMembersLoaded = $state(false);
   let workspaceTeams = $state.raw<Team[]>([]);
+  let pickedLabels = $state.raw<Record<string, string>>({});
   let chosenTeamId = $state('');
   let chosenTeamRole = $state<TeamRole>('editor');
   let directoryGen = 0;
   let searchGen = 0;
+  let loadedWorkspaceId: string | undefined;
 
   const access = $derived(peopleOf(workspace));
+  const workspaceId = $derived(workspace.info?.id);
+  const canReadMembers = $derived(administers(workspace));
   const meId = $derived(workspace.me?.id);
   const creatorName = $derived(workspace.me ? userDisplayName(workspace.me) : '');
   const guestIds = $derived(
     new Set(knownMembers.filter((one) => one.role === 'guest').map((one) => one.userId)),
+  );
+  /** Only users confirmed non-guest via `people.members` may be offered the container `admin` role. */
+  const confirmedNonGuestIds = $derived(
+    knownMembersLoaded
+      ? new Set(knownMembers.filter((one) => one.role !== 'guest').map((one) => one.userId))
+      : new Set<string>(),
   );
   const selectedUserIds = $derived(new Set(users.map((entry) => entry.userId)));
   const selectedTeamIds = $derived(new Set(teams.map((entry) => entry.teamId)));
   const usersAtCap = $derived(users.length >= INITIAL_MEMBERS_MAX);
   const teamsAtCap = $derived(teams.length >= INITIAL_MEMBERS_MAX);
 
+  const activeSearchResults = $derived.by(() => {
+    const trimmed = query.trim();
+    if (!trimmed || !workspaceId) return [];
+    if (searched?.workspaceId !== workspaceId || searched.query !== trimmed) return [];
+    return searched.users;
+  });
+
+  const searching = $derived.by(() => {
+    const trimmed = query.trim();
+    return Boolean(
+      trimmed &&
+      workspaceId &&
+      (searched?.workspaceId !== workspaceId || searched.query !== trimmed),
+    );
+  });
+
   /** Known workspace people by ID (workers + any guests read via `People.members`). */
   const directoryById = $derived.by(() => {
-    const byId = new SvelteMap<string, { id: string; label: string; username: string }>();
-    for (const person of workspace.workspaceUsers) {
-      byId.set(person.id, {
-        id: person.id,
-        label: userDisplayName(person),
-        username: person.username,
-      });
-    }
-    for (const person of searched) {
-      if (!byId.has(person.id)) {
-        byId.set(person.id, {
-          id: person.id,
-          label: userDisplayName(person),
-          username: person.username,
-        });
-      }
-    }
-    for (const member of knownMembers) {
-      if (!byId.has(member.userId)) {
-        byId.set(member.userId, {
-          id: member.userId,
-          label: userDisplayName(member),
-          username: member.username,
-        });
-      }
-    }
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup map constructed once per derivation
+    const byId = new Map<string, { id: string; label: string; username: string }>();
+    const put = (id: string, person: { username: string; displayName: string }) => {
+      if (!byId.has(id))
+        byId.set(id, { id, label: userDisplayName(person), username: person.username });
+    };
+    for (const person of workspace.workspaceUsers) put(person.id, person);
+    for (const person of activeSearchResults) put(person.id, person);
+    for (const member of knownMembers) put(member.userId, member);
     return byId;
   });
 
@@ -100,8 +110,9 @@
     const trimmed = query.trim().toLowerCase();
     const base = trimmed === '' ? [...directoryById.values()] : [];
     if (trimmed !== '') {
-      const seen = new SvelteSet<string>();
-      for (const person of searched) {
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local dedupe set inside $derived.by
+      const seen = new Set<string>();
+      for (const person of activeSearchResults) {
         seen.add(person.id);
         base.push({ id: person.id, label: userDisplayName(person), username: person.username });
       }
@@ -127,20 +138,28 @@
   const teamById = $derived(new Map(workspaceTeams.map((team) => [team.id, team])));
 
   function rolesForUser(userId: string): readonly ContainerRole[] {
-    return guestIds.has(userId) ? TEAM_ROLES : USER_ROLES;
+    return confirmedNonGuestIds.has(userId) ? USER_ROLES : TEAM_ROLES;
   }
 
   function labelOfUser(userId: string): string {
-    return directoryById.get(userId)?.label ?? workspace.userName(userId) ?? userId;
+    return (
+      pickedLabels[userId] ??
+      directoryById.get(userId)?.label ??
+      workspace.userName(userId) ??
+      userId
+    );
   }
 
-  function addUser(userId: string): void {
+  function addUser(userId: string, label?: string): void {
     if (usersAtCap || userId === meId || selectedUserIds.has(userId)) return;
+    const resolved = label ?? directoryById.get(userId)?.label ?? workspace.userName(userId);
+    if (resolved) pickedLabels = { ...pickedLabels, [userId]: resolved };
     users = [...users, { userId, role: 'editor' }];
   }
 
   function setUserRole(userId: string, role: ContainerRole): void {
-    const safeRole: ContainerRole = guestIds.has(userId) && role === 'admin' ? 'editor' : role;
+    const safeRole: ContainerRole =
+      !confirmedNonGuestIds.has(userId) && role === 'admin' ? 'editor' : role;
     users = users.map((entry) => (entry.userId === userId ? { ...entry, role: safeRole } : entry));
   }
 
@@ -163,25 +182,33 @@
   }
 
   $effect(() => {
-    const workspaceId = workspace.info?.id;
+    const wsId = workspaceId;
     const peopleAccess = access;
-    const canReadMembers = administers(workspace);
+    const readsMembers = canReadMembers;
     const gen = ++directoryGen;
-    knownMembers = [];
-    workspaceTeams = [];
-    if (!workspaceId || !peopleAccess) return;
-    if (canReadMembers) {
-      void peopleAccess.people.members(workspaceId).then(
+    if (wsId !== loadedWorkspaceId) {
+      loadedWorkspaceId = wsId;
+      knownMembers = [];
+      knownMembersLoaded = false;
+      workspaceTeams = [];
+      pickedLabels = {};
+    } else if (!readsMembers) {
+      knownMembers = [];
+      knownMembersLoaded = false;
+    }
+    if (!wsId || !peopleAccess) return;
+    if (readsMembers) {
+      void peopleAccess.people.members(wsId).then(
         (members) => {
           if (gen !== directoryGen) return;
           knownMembers = members;
-          // Ensure any workspace guest picked before directory loaded cannot hold admin.
-          const guests = new Set(
-            members.filter((one) => one.role === 'guest').map((o) => o.userId),
+          knownMembersLoaded = true;
+          const nonGuests = new Set(
+            members.filter((one) => one.role !== 'guest').map((one) => one.userId),
           );
-          if (users.some((entry) => guests.has(entry.userId) && entry.role === 'admin')) {
+          if (users.some((entry) => !nonGuests.has(entry.userId) && entry.role === 'admin')) {
             users = users.map((entry) =>
-              guests.has(entry.userId) && entry.role === 'admin'
+              !nonGuests.has(entry.userId) && entry.role === 'admin'
                 ? { ...entry, role: 'editor' }
                 : entry,
             );
@@ -192,7 +219,7 @@
       );
     }
     if (peopleAccess.people.teams) {
-      void peopleAccess.people.teams.list(workspaceId).then(
+      void peopleAccess.people.teams.list(wsId).then(
         (list) => {
           if (gen === directoryGen) workspaceTeams = list;
         },
@@ -206,18 +233,22 @@
   });
 
   $effect(() => {
+    const wsId = workspaceId;
     const trimmed = query.trim();
     const gen = ++searchGen;
-    if (!trimmed) {
-      searched = [];
+    if (!trimmed || !wsId) {
+      searched = undefined;
       return;
     }
+    searched = undefined;
     void workspace.searchUsers(trimmed).then(
       (results) => {
-        if (gen === searchGen) searched = results;
+        if (gen === searchGen) searched = { workspaceId: wsId, query: trimmed, users: results };
       },
       // dropped: search failure falls back quietly to already-loaded directory entries
-      () => undefined,
+      () => {
+        if (gen === searchGen) searched = { workspaceId: wsId, query: trimmed, users: [] };
+      },
     );
     return () => {
       searchGen += 1;
@@ -296,7 +327,6 @@
       type="search"
       bind:value={query}
       placeholder={m.new_private_members_people_search()}
-      aria-label={m.new_private_members_people_search()}
       autocomplete="off"
       disabled={usersAtCap}
       data-testid="new-private-members-search"
@@ -328,7 +358,7 @@
               data-testid="new-private-member-add"
               data-user-id={person.id}
               onclick={() => {
-                addUser(person.id);
+                addUser(person.id, person.label);
               }}
             >
               <UserPlusIcon aria-hidden="true" />
@@ -337,7 +367,15 @@
           </li>
         {/each}
       </ul>
-    {:else if users.length === 0}
+    {:else if query.trim() !== '' && !searching}
+      <p
+        class="text-xs text-muted-foreground"
+        role="status"
+        data-testid="new-private-members-no-matches"
+      >
+        {m.new_private_members_people_no_matches()}
+      </p>
+    {:else if query.trim() === '' && users.length === 0}
       <p class="text-xs text-muted-foreground">{m.new_private_members_people_empty()}</p>
     {/if}
   </div>

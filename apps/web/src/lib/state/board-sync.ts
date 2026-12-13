@@ -9,10 +9,11 @@ import {
   isBackendError,
   isCardBlock,
   isViewBlock,
-  READ_ONLY_PERMISSIONS,
   type CardPatch,
   type CardSummary,
   type Change,
+  type ContainerPermissions,
+  type MyContainerPermissions,
 } from './backend.ts';
 import { handleBoardRefreshFailure, readBoard } from './board-load.ts';
 import type { BoardWrites, BlockWrites } from './board-writes.ts';
@@ -33,6 +34,10 @@ export interface BoardSyncInternals {
   nextRefresh(): number;
   currentRefresh(): number;
   evictionGen(): number;
+  nextPermSeq(): number;
+  applyPermissions(permissions: MyContainerPermissions, seq: number): void;
+  clampPermissions(): void;
+  promoteJoinPermissions(permissions: ContainerPermissions): void;
   takeBoard(board: Container): void;
   receiveCard(card: CardSummary): void;
   receiveCards(cards: readonly CardSummary[]): void;
@@ -52,9 +57,10 @@ export function applyBoardChange(internals: BoardSyncInternals, change: Change):
       const prev = store.board;
       if (boardWrites.receive(change.container)) internals.takeBoard(change.container);
       if (
-        prev?.visibility !== change.container.visibility ||
-        prev.minimumRole !== change.container.minimumRole ||
-        prev.isTemplate !== change.container.isTemplate
+        prev &&
+        (prev.visibility !== change.container.visibility ||
+          prev.minimumRole !== change.container.minimumRole ||
+          prev.isTemplate !== change.container.isTemplate)
       ) {
         void internals.refreshPermissions();
       }
@@ -66,22 +72,26 @@ export function applyBoardChange(internals: BoardSyncInternals, change: Change):
         void store.load();
         break;
       }
+      internals.clampPermissions();
       store.missing = true;
       store.status = 'failed';
       break;
-    case 'members':
+    case 'members': {
+      const wasJoinOnWrite = store.joinsOnWrite;
+      const promoted = store.permissions.joinPermissions;
       people.told += 1;
       store.members = change.members;
-      if (
-        store.workspace.me &&
-        !change.members.some((member) => member.userId === store.workspace.me?.id)
-      ) {
+      const meId = store.workspace.me?.id;
+      if (meId && !change.members.some((member) => member.userId === meId)) {
         store.workspace.evictContainer(store.boardId);
-        if (store.board?.visibility !== 'open') store.permissions = { ...READ_ONLY_PERMISSIONS };
+        if (store.board?.visibility !== 'open') internals.clampPermissions();
+      } else if (wasJoinOnWrite && promoted) {
+        internals.promoteJoinPermissions(promoted);
       }
       void store.workspace.learnUsers(change.members.map(memberId), { members: true });
       void internals.refreshPermissions();
       break;
+    }
     case 'workspaceRole':
       if (change.userId === store.workspace.me?.id) {
         void internals.refreshPermissions();
@@ -135,6 +145,7 @@ export async function refreshBoard(internals: BoardSyncInternals): Promise<void>
   const cardsBefore = store.cards.map((card) => card.id);
   const viewsBefore = store.views.map((view) => view.id);
   const membersTold = people.told;
+  const permSeq = internals.nextPermSeq();
   try {
     const [board, views, cards, members, permissions] = await readBoard(
       store.workspace,
@@ -142,7 +153,7 @@ export async function refreshBoard(internals: BoardSyncInternals): Promise<void>
     );
     if (reading !== internals.currentRefresh() || internals.isInactive()) return;
     if (boardWrites.receive(board)) internals.takeBoard(board);
-    store.permissions = permissions;
+    internals.applyPermissions(permissions, permSeq);
     store.views = reread(store.views, views, viewsBefore, (view) => viewWrites.receive(view));
     const shown = store.cards;
     const read = cards.map((card) => lastComments.settle(card, heard));

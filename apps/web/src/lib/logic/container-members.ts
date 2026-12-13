@@ -1,7 +1,7 @@
 /** Direct and inherited board roles and caller-scoped permissions as carried by responses. */
 export type MemberRole = 'viewer' | 'commenter' | 'editor' | 'admin' | '';
 
-/** Effective permissions of the current caller on a single container (`my-permissions`). */
+/** Effective permissions of the current caller on a single container. */
 export interface ContainerPermissions {
   canEdit: boolean;
   canComment: boolean;
@@ -11,14 +11,15 @@ export interface ContainerPermissions {
   canDelete: boolean;
   canShare: boolean;
   canManageOthersComments: boolean;
-  /** Present only for open containers the caller may join on write (`MyContainerPermissions`). */
-  joinPermissions?: ContainerPermissions;
-  /** Server-authoritative role granted on joining an open container (`MyContainerPermissions`). */
-  joinRole?: Exclude<MemberRole, ''>;
 }
 
-/** Caller-scoped effective permissions plus optional open-container join offer. */
-export type MyContainerPermissions = ContainerPermissions;
+/** Caller-scoped effective permissions plus optional open-container join offer (`my-permissions`). */
+export interface MyContainerPermissions extends ContainerPermissions {
+  /** Present only for open containers the caller may join on write. */
+  joinPermissions?: ContainerPermissions;
+  /** Server-authoritative role granted on joining an open container. */
+  joinRole?: Exclude<MemberRole, ''>;
+}
 
 export interface ContainerMember {
   containerId: string;

@@ -190,7 +190,7 @@ export async function explainBoardRefusal(
   try {
     const board = await containerOfWorkspace(workspace.backend, boardId, workspace.info?.id);
     if (board.visibility !== 'open' || board.isTemplate) return { kind: 'forbidden' };
-    return { kind: 'joinable', board };
+    return { kind: 'joinable', board: containerOnly(board) };
   } catch (error) {
     return isBackendError(error) && error.status === 404
       ? { kind: 'missing' }

@@ -174,6 +174,8 @@ export class World {
   readonly workspaceGuests = new Set<string>();
   /** Initial workspace team grants attached on atomic container creation (memory double). */
   readonly containerTeams = new Map<string, InitialContainerTeam[]>();
+  /** Workspace team membership rosters (`teamId -> Set<userId>`) for inherited team access tests. */
+  readonly teamMembers = new Map<string, Set<string>>();
   /** Each user's own space, by user, once it was asked for. */
   readonly ownSpaces = new Map<string, WorkspaceInfo>();
   /** Shared organizations each user belongs to, when seeded for tests (`spaces.ts`). */

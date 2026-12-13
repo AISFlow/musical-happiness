@@ -66,6 +66,12 @@
     ...newKinds(workspace, alone),
     ...(workspace.backend.trips ? (['trip'] as const) : []),
   ]);
+  const hasInitialMembers = $derived(
+    !alone && visibility === 'private' && (initialUsers.length > 0 || initialTeams.length > 0),
+  );
+  const visibleKinds = $derived<NewKind[]>(
+    hasInitialMembers ? kinds.filter((kind) => kind === 'board' || kind === 'wiki') : kinds,
+  );
 
   closeOnBack(
     () => open,
@@ -199,18 +205,27 @@
             bind:users={initialUsers}
             bind:teams={initialTeams}
           />
+          {#if hasInitialMembers}
+            <p
+              class="text-xs text-muted-foreground"
+              role="status"
+              data-testid="new-private-members-scope-note"
+            >
+              {m.new_private_members_board_wiki_only()}
+            </p>
+          {/if}
         {/if}
       {/if}
       <div bind:this={kindsArea} class="contents">
         <NewKindCards
-          {kinds}
+          kinds={visibleKinds}
           onPick={(kind: NewKind) => {
             const asked = draft();
             open = false;
             onCreate(kind, asked);
           }}
         />
-        {#if workspace.backend.trips}
+        {#if workspace.backend.trips && !hasInitialMembers}
           <input
             bind:this={xlsxInput}
             type="file"
@@ -235,20 +250,22 @@
           </button>
         {/if}
       </div>
-      <StarterTemplatesSection
-        {workspace}
-        {alone}
-        {visibility}
-        onCreated={(primary: Container) => {
-          open = false;
-          onEditTemplate(primary);
-        }}
-      />
+      {#if !hasInitialMembers}
+        <StarterTemplatesSection
+          {workspace}
+          {alone}
+          {visibility}
+          onCreated={(primary: Container) => {
+            open = false;
+            onEditTemplate(primary);
+          }}
+        />
+      {/if}
       {#if templates === undefined}
         <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
       {:else}
         <TemplateRows
-          {templates}
+          templates={hasInitialMembers ? [] : templates}
           {local}
           locale={workspace.locale}
           onUse={(template: Container) => {

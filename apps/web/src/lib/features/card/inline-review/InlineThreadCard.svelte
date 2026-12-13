@@ -140,8 +140,8 @@
 
   <div>
     {#each thread.messages as msg (msg.id)}
-      {@const canEditMsg = msg.canEdit}
-      {@const canDeleteMsg = msg.canDelete}
+      {@const canEditMsg = msg.canEdit && canComment}
+      {@const canDeleteMsg = msg.canDelete && (canComment || canAdmin)}
       <div class="ir-msg-item" data-testid="inline-thread-message">
         <div class="ir-meta-row">
           <span class="ir-author">{displayAuthor(msg.authorId)}</span>
@@ -152,7 +152,7 @@
             {/if}
           </span>
         </div>
-        {#if editingId === msg.id}
+        {#if editingId === msg.id && canEditMsg}
           <form onsubmit={(event) => void submitEdit(event, msg.id)}>
             <textarea
               class="ir-textarea"

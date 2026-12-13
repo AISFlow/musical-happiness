@@ -5,7 +5,13 @@
  */
 import type { Container, MemberRole } from '../logic/wire.ts';
 
-import type { CardSummary, Change, ContainerPermissions } from './backend.ts';
+import {
+  READ_ONLY_PERMISSIONS,
+  type CardSummary,
+  type Change,
+  type ContainerPermissions,
+  type MyContainerPermissions,
+} from './backend.ts';
 import { handleBoardLoadFailure, readBoard } from './board-load.ts';
 import {
   applyBoardChange,
@@ -55,6 +61,7 @@ export class BoardRuntime {
   #computed: ComputedValues | undefined;
   #refreshing = 0;
   #permSeq = 0;
+  #permAppliedSeq = 0;
   #stopWatching: (() => void) | undefined;
   #evictionGen = 0;
   readonly #joinOnWrite: JoinOnWrite;
@@ -70,7 +77,15 @@ export class BoardRuntime {
     this.viewWrites = viewWritesOf(store);
     this.people = new MemberWrites(store);
     this.propertyMoves = propertyMovesOf(store);
-    this.#joinOnWrite = new JoinOnWrite(store, () => this.refreshPermissions());
+    this.#joinOnWrite = new JoinOnWrite(store, () =>
+      this.refreshPermissions(
+        store.permissions.joinPermissions
+          ? { ...store.permissions.joinPermissions }
+          : store.role === ''
+            ? { ...READ_ONLY_PERMISSIONS }
+            : undefined,
+      ),
+    );
     this.#sync = {
       store,
       lastComments: this.lastComments,
@@ -82,6 +97,16 @@ export class BoardRuntime {
       nextRefresh: () => ++this.#refreshing,
       currentRefresh: () => this.#refreshing,
       evictionGen: () => this.#evictionGen,
+      nextPermSeq: () => this.nextPermSeq(),
+      applyPermissions: (permissions, seq) => {
+        this.applyPermissions(permissions, seq);
+      },
+      clampPermissions: () => {
+        this.clampPermissions();
+      },
+      promoteJoinPermissions: (permissions) => {
+        this.promoteJoinPermissions(permissions);
+      },
       takeBoard: (board) => {
         if (!store.board || board.updatedAt >= store.board.updatedAt) store.board = board;
       },
@@ -118,22 +143,44 @@ export class BoardRuntime {
     this.store.evicted = true;
   }
 
+  nextPermSeq(): number {
+    return ++this.#permSeq;
+  }
+
+  applyPermissions(permissions: MyContainerPermissions, seq: number): void {
+    if (seq <= this.#permAppliedSeq) return;
+    this.#permAppliedSeq = seq;
+    const store = this.store;
+    const before = store.permissions;
+    const commentsChanged =
+      before.canComment !== permissions.canComment ||
+      before.canManageOthersComments !== permissions.canManageOthersComments;
+    store.permissions = permissions;
+    if (commentsChanged) void store.openCard?.refreshComments();
+  }
+
+  clampPermissions(): void {
+    this.applyPermissions({ ...READ_ONLY_PERMISSIONS }, this.nextPermSeq());
+  }
+
+  promoteJoinPermissions(permissions: ContainerPermissions): void {
+    this.applyPermissions({ ...permissions }, this.nextPermSeq());
+  }
+
   /** Reads authoritative server permissions and optional join offer for the open board. */
-  async refreshPermissions(): Promise<void> {
+  async refreshPermissions(fallback?: MyContainerPermissions): Promise<void> {
     const store = this.store;
     const visit = store.visit;
-    const seq = ++this.#permSeq;
+    const seq = this.nextPermSeq();
     try {
       const permissions = await store.workspace.backend.myPermissions(store.boardId);
-      if (!this.isInactive() && store.visit === visit && seq === this.#permSeq) {
-        const before = store.permissions;
-        const commentsChanged =
-          before.canComment !== permissions.canComment ||
-          before.canManageOthersComments !== permissions.canManageOthersComments;
-        store.permissions = permissions;
-        if (commentsChanged) void store.openCard?.refreshComments();
+      if (!this.isInactive() && store.visit === visit) {
+        this.applyPermissions(permissions, seq);
       }
     } catch (error) {
+      if (fallback && !this.isInactive() && store.visit === visit) {
+        this.applyPermissions(fallback, seq);
+      }
       // A session or workspace that ended is left; a board no longer open is told on its next reading.
       store.workspace.ends(error, true);
     }
@@ -167,14 +214,14 @@ export class BoardRuntime {
     try {
       this.#listen();
       this.#computed?.resume();
-      const permSeq = ++this.#permSeq;
+      const permSeq = this.nextPermSeq();
       const [board, views, cards, members, permissions] = await readBoard(
         store.workspace,
         store.boardId,
       );
       if (this.isInactive()) return;
       [store.board, store.views, store.cards, store.members] = [board, views, cards, members];
-      if (permSeq === this.#permSeq) store.permissions = permissions;
+      this.applyPermissions(permissions, permSeq);
       store.status = 'ready';
     } catch (error) {
       if (this.isClosed()) return;

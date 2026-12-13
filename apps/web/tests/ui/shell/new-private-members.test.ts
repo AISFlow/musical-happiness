@@ -177,6 +177,61 @@ describe('5d initial container members contract, API, and memory double', () => 
       isBackendError(caught) && caught.status === 403 && caught.reason === 'guest_role_limit',
     ).toBe(true);
     expect(world.containers.size).toBe(beforeCount);
+
+    // Inherited team grants authorize members in `world.teamMembers` on private containers.
+    const teamMemberId = '01930000-0000-7000-8000-00000000u777';
+    world.users.set(teamMemberId, {
+      id: teamMemberId,
+      username: 'team-member',
+      displayName: 'Team Member',
+      email: '',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    world.workspaceMembers.add(teamMemberId);
+    world.teamMembers.set(TEAM_DESIGN.id, new Set([teamMemberId]));
+    const teamWiki = await backend.wiki.createWiki(world.workspace.id, {
+      title: 'Team Private Wiki',
+      visibility: 'private',
+      members: { teams: [{ teamId: TEAM_DESIGN.id, role: 'editor' }] },
+    });
+    const teamMemberBackend = new MemoryBackend(world, teamMemberId);
+    const inheritedRead = await teamMemberBackend.container(teamWiki.id);
+    expect(inheritedRead.permissions.canEdit).toBe(true);
+    expect((await teamMemberBackend.myPermissions(teamWiki.id)).canEdit).toBe(true);
+
+    // Teams cannot hold `admin`, and > 200 users or > 200 teams are refused with 400.
+    await expect(
+      backend.wiki.createWiki(world.workspace.id, {
+        title: 'Bad Team Role',
+        visibility: 'private',
+        members: { teams: [{ teamId: TEAM_DESIGN.id, role: 'admin' as never }] },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      backend.wiki.createWiki(world.workspace.id, {
+        title: 'Too Many Users',
+        visibility: 'private',
+        members: {
+          users: Array.from({ length: INITIAL_MEMBERS_MAX + 1 }, (_, i) => ({
+            userId: `u-${i}`,
+            role: 'viewer' as const,
+          })),
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      backend.wiki.createWiki(world.workspace.id, {
+        title: 'Too Many Teams',
+        visibility: 'private',
+        members: {
+          teams: Array.from({ length: INITIAL_MEMBERS_MAX + 1 }, (_, i) => ({
+            teamId: `t-${i}`,
+            role: 'viewer' as const,
+          })),
+        },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
   });
 });
 
@@ -278,7 +333,7 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       picker.querySelector(`[data-testid="new-private-member-add"][data-user-id="${readerId}"]`),
     ).toBeNull();
 
-    // Pick a regular workspace member and promote them to admin.
+    // Pick a regular workspace member and promote them to admin once non-guest status is confirmed.
     const addOther = picker.querySelector<HTMLButtonElement>(
       `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
     );
@@ -289,12 +344,22 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
     );
     if (!otherRow) throw new Error('expected selected row for regular teammate');
     const otherRoleSelect = within(otherRow).getByRole('combobox');
-    expect(
-      within(otherRoleSelect)
-        .getAllByRole('option')
-        .map((o) => (o as HTMLOptionElement).value),
-    ).toEqual(['admin', 'editor', 'commenter', 'viewer']);
+    await vi.waitFor(() => {
+      expect(
+        within(otherRoleSelect)
+          .getAllByRole('option')
+          .map((o) => (o as HTMLOptionElement).value),
+      ).toEqual(['admin', 'editor', 'commenter', 'viewer']);
+    });
     await fireEvent.change(otherRoleSelect, { target: { value: 'admin' } });
+
+    // Non-supporting creation targets (course, journal, trip, xlsx) are hidden while initial collaborators are picked.
+    expect(screen.getByTestId('new-private-members-scope-note')).toBeInTheDocument();
+    expect(screen.getByTestId('empty-board')).toBeInTheDocument();
+    expect(screen.getByTestId('new-wiki')).toBeInTheDocument();
+    expect(screen.queryByTestId('new-course')).toBeNull();
+    expect(screen.queryByTestId('new-trip')).toBeNull();
+    expect(screen.queryByTestId('new-trip-xlsx')).toBeNull();
 
     // Pick a workspace guest: guest tag is shown and `admin` option is never offered.
     await vi.waitFor(() => {
@@ -370,5 +435,68 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
     expect(screen.getByTestId('new-private-members-search')).toBeDisabled();
     expect(screen.getByText(/at most 200 people/i)).toBeInTheDocument();
     expect(await screen.findByText(/at most 200 groups/i)).toBeInTheDocument();
+  });
+
+  it('never offers admin role for non-admin creators, retains picked labels across query changes, and forwards members on R&R boards', async () => {
+    const { workspace, world, otherId } = await makeSharedWorkspace();
+    if (workspace.info) workspace.info = { ...workspace.info, role: 'member' };
+
+    // Simulate a user found only via `searchUsers`, plus a delayed second search query.
+    const remoteUser = {
+      id: '01930000-0000-7000-8000-00000000u901',
+      username: 'alice-remote',
+      displayName: 'Alice Remote',
+      email: '',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    let resolveSecondSearch: ((users: (typeof remoteUser)[]) => void) | undefined;
+    vi.spyOn(workspace, 'searchUsers').mockImplementation((q) => {
+      if (q === 'Alice') return Promise.resolve([remoteUser]);
+      return new Promise((resolve) => {
+        resolveSecondSearch = resolve;
+      });
+    });
+
+    render(NewInitialMembersPicker, {
+      props: { workspace, users: [], teams: [] },
+    });
+
+    const search = screen.getByTestId('new-private-members-search');
+    await fireEvent.input(search, { target: { value: 'Alice' } });
+    const addRemote = await screen.findByTestId('new-private-member-add');
+    await fireEvent.click(addRemote);
+
+    const row = screen.getByTestId('new-private-member-row');
+    expect(row).toHaveTextContent('Alice Remote');
+    // Non-admin creator cannot verify guest status via `people.members` -> never offered `admin`.
+    const select = within(row).getByRole('combobox');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(['editor', 'commenter', 'viewer']);
+
+    // Changing query clears stale results from "Alice" while "Zed" is in flight, keeps picked label, and shows no-matches once empty.
+    await fireEvent.input(search, { target: { value: 'Zed' } });
+    expect(row).toHaveTextContent('Alice Remote');
+    expect(screen.queryByTestId('new-private-members-candidates')).toBeNull();
+    resolveSecondSearch?.([]);
+    expect(await screen.findByTestId('new-private-members-no-matches')).toBeInTheDocument();
+
+    // `makeNew` with `academic-rnr` forwards `members` atomically through `newRnrBoard`.
+    const rnr = await makeNew(workspace, 'board', {
+      title: 'Private R&R',
+      visibility: 'private',
+      template: 'academic-rnr',
+      members: {
+        users: [{ userId: otherId, role: 'commenter' }],
+        teams: [{ teamId: TEAM_DESIGN.id, role: 'viewer' }],
+      },
+    });
+    if (!rnr) throw new Error('expected R&R board');
+    const rnrMembers = await workspace.backend.members(rnr.id);
+    expect(rnrMembers.find((m) => m.userId === otherId)?.role).toBe('commenter');
+    expect(world.containerTeams.get(rnr.id)).toEqual([{ teamId: TEAM_DESIGN.id, role: 'viewer' }]);
   });
 });

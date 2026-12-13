@@ -12,7 +12,6 @@
  * nothing more to do.
  */
 import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
-import { READ_ONLY_PERMISSIONS } from '$lib/state/authority-types.ts';
 import { versionRefusal } from '$lib/state/file-refusal.ts';
 import { FILE_BEING_EDITED } from '$lib/state/file-versions.ts';
 import { isBackendError } from '$lib/state/backend.ts';
@@ -69,9 +68,13 @@ export function studioVersions(
       },
     },
     async () => {
-      // dropped: failed post-join permissions refresh falls back to read-only until next open
-      const read = await backend.myPermissions(containerId).catch(() => READ_ONLY_PERMISSIONS);
-      access.joined(read.canEdit);
+      const fallback = access.joins();
+      // dropped: failed post-join permissions refresh keeps the join offer until next open
+      const canEdit = await backend
+        .myPermissions(containerId)
+        .then((read) => read.canEdit)
+        .catch(() => fallback);
+      access.joined(canEdit);
     },
   );
   const write = <T>(send: () => Promise<T>): Promise<T> => joining.run(containerId, send);

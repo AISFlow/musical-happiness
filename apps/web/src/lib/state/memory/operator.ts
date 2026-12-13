@@ -435,7 +435,7 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     return Promise.resolve({ ...this.#world.signupValve });
   }
 
-  listWaitlist(query: OperatorRegisterQuery = {}): Promise<WaitlistPage> {
+  async listWaitlist(query: OperatorRegisterQuery = {}): Promise<WaitlistPage> {
     this.#requireStepUp();
     return Promise.resolve({
       ...paginateByCursor(this.#world.signupWaitlist, query),
@@ -448,24 +448,26 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
       fail(404, 'no such waitlist entry');
     this.#recordAudit('erase_waitlist_entry', validReason, { detail: { entryId } });
   }
-  listFeedback(query: OperatorRegisterQuery = {}): Promise<FeedbackPage> {
+  async listFeedback(query: OperatorRegisterQuery = {}): Promise<FeedbackPage> {
     this.#requireStepUp();
     return Promise.resolve(paginateByCursor(this.#world.feedbackSubmissions, query));
   }
-  deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
+  async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
     const validReason = this.#stepUpReason(reason);
     if (!deleteMemoryFeedback(this.#world, feedbackId)) fail(404, 'no such feedback');
     this.#recordAudit('delete_feedback', validReason, { detail: { feedbackId } });
     return Promise.resolve();
   }
-  listPendingOrgDeletions(query: PendingOrgDeletionsQuery = {}): Promise<PendingOrgDeletionPage> {
+  async listPendingOrgDeletions(
+    query: PendingOrgDeletionsQuery = {},
+  ): Promise<PendingOrgDeletionPage> {
     this.#requireStepUp();
     return Promise.resolve(listMemoryPendingOrgDeletions(this.#world, query));
   }
   async purgeOrganization(orgId: string, reason: string): Promise<void> {
     await purgeMemoryOrganization(this.#world, this.#userId, orgId, this.#stepUpReason(reason));
   }
-  setUserAdmin(userId: string, isAdmin: boolean): Promise<User> {
+  async setUserAdmin(userId: string, isAdmin: boolean): Promise<User> {
     return Promise.resolve(setMemoryUserAdmin(this.#world, this.#userId, userId, isAdmin));
   }
 }

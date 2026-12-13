@@ -414,11 +414,7 @@ export function publicLinkOf(link: Schemas['PublicLink']): PublicLink {
   return { enabled: link.enabled, token: link.token ?? '' };
 }
 
-/**
- * A new board as `createBoard` takes it: with the default properties and
- * view of a scaffold, or with its properties and its first view, made with
- * it at once.
- */
+/** Serializes optional initial users/teams, omitting empty lists. */
 export function wireInitialMembers(
   members?: InitialContainerMembers,
 ): Schemas['InitialContainerMembers'] | undefined {
@@ -427,6 +423,11 @@ export function wireInitialMembers(
   return users || teams ? { ...(users ? { users } : {}), ...(teams ? { teams } : {}) } : undefined;
 }
 
+/**
+ * A new board as `createBoard` takes it: with the default properties and
+ * view of a scaffold, or with its properties and its first view, made with
+ * it at once.
+ */
 export function newBoardOf(draft: BoardDraft, firstView: ViewDraft): Schemas['NewBoard'] {
   const members = wireInitialMembers(draft.members);
   const board = {

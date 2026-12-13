@@ -8,6 +8,25 @@ import type { OperatorAdminApi, PendingOrgDeletion } from './backend.ts';
 
 const PAGE_SIZE = 50;
 
+function mergePendingDeletions(
+  existing: readonly PendingOrgDeletion[],
+  incoming: readonly PendingOrgDeletion[],
+): PendingOrgDeletion[] {
+  const merged = [...existing];
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local non-reactive dedupe index inside pure helper
+  const indexById = new Map(merged.map((entry, idx) => [entry.orgId, idx]));
+  for (const entry of incoming) {
+    const prev = indexById.get(entry.orgId);
+    if (prev === undefined) {
+      indexById.set(entry.orgId, merged.length);
+      merged.push(entry);
+    } else {
+      merged[prev] = entry;
+    }
+  }
+  return merged;
+}
+
 export interface OperatorPendingDeletionsHooks {
   /** True when `error` asked for step-up, sign-in, or the admin role and was handled. */
   intercept(error: unknown): boolean;
@@ -53,7 +72,7 @@ export class OperatorPendingDeletionsStore {
     try {
       const page = await this.#api.listPendingOrgDeletions({ limit: PAGE_SIZE, cursor });
       if (gen !== this.#listGen) return false;
-      this.entries = reset ? page.entries : [...this.entries, ...page.entries];
+      this.entries = mergePendingDeletions(reset ? [] : this.entries, page.entries);
       this.nextCursor = page.nextCursor ?? undefined;
       this.loaded = true;
       return true;
@@ -65,6 +84,39 @@ export class OperatorPendingDeletionsStore {
       return false;
     } finally {
       if (gen === this.#listGen) this.loading = false;
+    }
+  }
+
+  /**
+   * Re-reads live pending deletions before confirming a purge so a cancelled or
+   * rescheduled deletion cannot be purged from a stale dialog.
+   */
+  async verifyUnchanged(
+    selected: PendingOrgDeletion,
+  ): Promise<'unchanged' | 'changed' | 'intercepted'> {
+    if (!this.#api.listPendingOrgDeletions) return 'unchanged';
+    let cursor: string | undefined;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local loop guard, never reactive
+    const seenCursors = new Set<string>();
+    for (;;) {
+      let page;
+      try {
+        page = await this.#api.listPendingOrgDeletions({ limit: PAGE_SIZE, cursor });
+      } catch (error) {
+        if (this.#hooks.intercept(error)) return 'intercepted';
+        throw error;
+      }
+      const match = page.entries.find((entry) => entry.orgId === selected.orgId);
+      if (match) {
+        return match.requestedAt === selected.requestedAt &&
+          match.purgeDueAt === selected.purgeDueAt
+          ? 'unchanged'
+          : 'changed';
+      }
+      const next = page.nextCursor ?? undefined;
+      if (!next || seenCursors.has(next)) return 'changed';
+      seenCursors.add(next);
+      cursor = next;
     }
   }
 }

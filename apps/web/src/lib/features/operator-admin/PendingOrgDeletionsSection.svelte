@@ -37,9 +37,14 @@
   let reason = $state('');
   let working = $state(false);
   let dialogProblem = $state('');
+  let sectionProblem = $state('');
   let statusMessage = $state('');
   let dialogContent = $state<HTMLElement | null>(null);
+  let confirmGen = 0;
   let alive = true;
+  function isAlive(): boolean {
+    return alive;
+  }
 
   onDestroy(() => {
     alive = false;
@@ -57,8 +62,11 @@
 
   function closeConfirm(): void {
     if (working) return;
+    confirmGen += 1;
     confirmOpen = false;
+    target = undefined;
     dialogProblem = '';
+    reason = '';
   }
 
   closeOnBack(() => confirmOpen, closeConfirm);
@@ -68,9 +76,12 @@
   });
 
   function openConfirm(entry: PendingOrgDeletion): void {
+    if (working) return;
+    confirmGen += 1;
     target = entry;
     reason = '';
     dialogProblem = '';
+    sectionProblem = '';
     statusMessage = '';
     confirmOpen = true;
   }
@@ -88,23 +99,42 @@
     if (!canConfirm || !target) return;
     const selected = target;
     const trimmedReason = reason.trim();
+    const gen = confirmGen;
     working = true;
     dialogProblem = '';
+    sectionProblem = '';
     try {
+      const freshness = await pending.verifyUnchanged(selected);
+      if (!isAlive() || freshness === 'intercepted') return;
+      if (freshness === 'changed') {
+        await pending.load({ reset: true });
+        if (!isAlive()) return;
+        if (gen === confirmGen) {
+          confirmOpen = false;
+          target = undefined;
+          reason = '';
+        }
+        sectionProblem = m.operator_pending_deletions_schedule_changed();
+        return;
+      }
       const done = await store.purgeOrganization(selected.orgId, trimmedReason);
-      if (!alive || !done) return;
-      confirmOpen = false;
-      target = undefined;
-      reason = '';
+      if (!isAlive() || !done) return;
+      if (gen === confirmGen) {
+        confirmOpen = false;
+        target = undefined;
+        reason = '';
+      }
       statusMessage = m.operator_purge_org_done({ orgId: selected.orgId });
     } catch (error) {
-      if (!alive) return;
-      dialogProblem =
+      if (!isAlive()) return;
+      const message =
         isBackendError(error) && error.status === 404
           ? m.operator_purge_org_not_pending({ orgId: selected.orgId })
           : operatorErrorMessage(error);
+      if (gen === confirmGen && confirmOpen) dialogProblem = message;
+      else sectionProblem = message;
     } finally {
-      if (alive) working = false;
+      if (isAlive() && gen === confirmGen) working = false;
     }
   }
 </script>
@@ -149,6 +179,16 @@
       </p>
     {/if}
 
+    {#if sectionProblem}
+      <p
+        class="text-sm text-destructive"
+        role="alert"
+        data-testid="operator-pending-deletions-action-error"
+      >
+        {sectionProblem}
+      </p>
+    {/if}
+
     {#if problem}
       <div class="flex flex-wrap items-center gap-3" data-testid="operator-pending-deletions-error">
         <p class="text-sm text-destructive" role="alert">{problem}</p>
@@ -188,7 +228,7 @@
             {/if}
           {:else}
             {#each pending.entries as entry (entry.orgId)}
-              <tr class="align-top" data-org-id={entry.orgId}>
+              <tr data-org-id={entry.orgId}>
                 <td class="px-3 py-2 font-medium" translate="no">{entry.name}</td>
                 <td class="px-3 py-2 font-mono text-muted-foreground" translate="no">
                   {entry.orgId}
@@ -205,6 +245,7 @@
                     size="sm"
                     variant="destructive"
                     class="roomy:min-h-touch"
+                    disabled={working}
                     data-testid="operator-pending-deletion-purge"
                     data-org-id={entry.orgId}
                     onclick={() => {
@@ -240,16 +281,16 @@
   </section>
 
   <Dialog.Root
-    bind:open={confirmOpen}
+    open={confirmOpen}
     onOpenChange={(now: boolean) => {
-      if (!now && !working) {
-        dialogProblem = '';
-        reason = '';
-      }
+      if (!now) closeConfirm();
     }}
   >
     <Dialog.Content
       bind:ref={dialogContent}
+      showCloseButton={!working}
+      escapeKeydownBehavior={working ? 'ignore' : 'close'}
+      interactOutsideBehavior={working ? 'ignore' : 'close'}
       data-testid="operator-pending-deletion-confirm-dialog"
       class="w-[min(28rem,calc(100%-2rem))] max-w-none sm:max-w-none"
       onCloseAutoFocus={(event: Event) => {

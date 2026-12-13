@@ -73,7 +73,9 @@ export function canEditBlockComment(
   permissions: ContainerPermissions,
   readerId: string | undefined,
 ): boolean {
-  if (typeof target !== 'string' && target.canEdit !== undefined) return target.canEdit;
+  if (typeof target !== 'string' && target.canEdit !== undefined) {
+    return target.canEdit && (permissions.canComment || permissions.canManageOthersComments);
+  }
   const createdBy = typeof target === 'string' ? target : target.createdBy;
   return permissions.canManageOthersComments || (permissions.canComment && createdBy === readerId);
 }
@@ -88,7 +90,9 @@ export function canDeleteBlockComment(
   permissions: ContainerPermissions,
   readerId: string | undefined,
 ): boolean {
-  if (typeof target !== 'string' && target.canDelete !== undefined) return target.canDelete;
+  if (typeof target !== 'string' && target.canDelete !== undefined) {
+    return target.canDelete && (permissions.canComment || permissions.canManageOthersComments);
+  }
   const createdBy = typeof target === 'string' ? target : target.createdBy;
   return permissions.canManageOthersComments || (permissions.canComment && createdBy === readerId);
 }

@@ -56,7 +56,11 @@ export class MemberWrites {
     const of = this.#of;
     const told = this.told;
     const updated = await this.#write(
-      of.members.map((member) => (member.userId === userId ? { ...member, role } : member)),
+      of.members.map((member) => {
+        if (member.userId !== userId) return member;
+        const { effectiveRole: _stale, ...rest } = member;
+        return { ...rest, role };
+      }),
       () => of.workspace.backend.setMemberRole(of.containerId, userId, role),
     );
     if (updated && told === this.told) {

@@ -194,7 +194,7 @@ describe('InlineCommentsRail component', () => {
         },
       ],
     };
-    render(InlineCommentsRail, {
+    const { rerender } = render(InlineCommentsRail, {
       props: {
         presentation: 'docked',
         open: true,
@@ -242,6 +242,17 @@ describe('InlineCommentsRail component', () => {
     expect(screen.getByTestId('inline-thread-reply-input')).toHaveAttribute('maxlength', max);
     await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByTestId('inline-message-edit-input')).toHaveAttribute('maxlength', max);
+
+    // Clamping live container permissions to read-only hides Edit/Delete even if stale flags are true.
+    await rerender({ canComment: false, canEdit: false, canAdmin: false });
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(screen.queryByTestId('inline-message-edit-input')).toBeNull();
+
+    // Moderation right (`canAdmin`) keeps Delete while still hiding Edit when `canComment` is false.
+    await rerender({ canComment: false, canEdit: false, canAdmin: true });
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
     cleanup();
   });
 });

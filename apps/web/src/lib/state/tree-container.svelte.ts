@@ -1,9 +1,7 @@
 /**
- * Shared reactive state and lifecycle for tree-structured containers
- * (`WikiStore` and `CourseStore`): container metadata, members, permissions,
- * optional `JoinOnWrite` (`true` for wikis, `false` for courses so learners
- * enroll explicitly), `HierarchyWriteQueue` reconciliation, live change
- * handling, background resync, and container join/sharing mutations.
+ * Shared reactive state and lifecycle for `WikiStore` and `CourseStore`:
+ * metadata, members, permissions, optional `JoinOnWrite`, hierarchy write
+ * queue, live changes, background resync, and sharing mutations.
  */
 import type { PagePlace } from '../logic/page-moves.ts';
 import { pageTree } from '../logic/page-tree.ts';
@@ -170,7 +168,11 @@ export abstract class TreeContainer<
       },
     });
     this.#joinOnWrite = init.joinsByWrite
-      ? new JoinOnWrite(this, () => this.refreshPermissions())
+      ? new JoinOnWrite(this, async () => {
+          const fallback =
+            this.permissions.joinPermissions ?? (this.role !== '' ? this.permissions : undefined);
+          await this.permGate.refresh(fallback ? { ...fallback } : undefined);
+        })
       : undefined;
     this.writes = new HierarchyWriteQueue({
       workspace: init.workspace,
@@ -335,6 +337,7 @@ export abstract class TreeContainer<
 
   #markMissingContainer(): void {
     this.nextReading();
+    this.permGate.clamp();
     this.speculativeItemId = undefined;
     this.openItem?.close();
     this.openItem = undefined;
@@ -377,8 +380,8 @@ export abstract class TreeContainer<
         return true;
       case 'members': {
         if (change.containerId !== this.containerId) return true;
-        const previous = this.members;
-        const next = change.members;
+        const [previous, next] = [this.members, change.members];
+        const [wasJoinOnWrite, promoted] = [this.joinsOnWrite, this.permissions.joinPermissions];
         this.people.told += 1;
         this.members = next;
         const meId = this.workspace.me?.id;
@@ -386,9 +389,8 @@ export abstract class TreeContainer<
         if (removedMe && (options.evictOpenOnRemoval || this.container?.visibility !== 'open')) {
           this.workspace.evictContainer(this.containerId);
         }
-        if (removedMe && this.container?.visibility !== 'open') {
-          this.permissions = { ...READ_ONLY_PERMISSIONS };
-        }
+        if (removedMe && this.container?.visibility !== 'open') this.permGate.clamp();
+        else if (!removedMe && wasJoinOnWrite && promoted) this.permGate.setNow({ ...promoted });
         options.onMembersChanged?.(previous, next);
         void this.workspace.learnUsers(next.map(memberId), { members: true });
         void this.refreshPermissions();

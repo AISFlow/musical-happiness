@@ -11,6 +11,10 @@ import type {
 } from '../logic/container-members.ts';
 import type { Recurrence } from '../logic/recurrence.ts';
 import type { BoardView, Container, DeadlineTzMode, PropertyValue } from '../logic/wire.ts';
+
+import type { CardPatch, CardSummary, CardTelling, Comment, ViewDraft } from './backend.ts';
+import type { LearningTodayItem, TodayReviewItem } from './course-types.ts';
+
 export type { ContainerPermissions, MyContainerPermissions };
 
 /** Container returned by `GET /containers/{id}` with caller-scoped server permissions. */
@@ -19,9 +23,6 @@ export interface ContainerRead extends Container {
   joinPermissions?: ContainerPermissions;
   joinRole?: Exclude<MemberRole, ''>;
 }
-
-import type { CardPatch, CardSummary, CardTelling, Comment, ViewDraft } from './backend.ts';
-import type { LearningTodayItem, TodayReviewItem } from './course-types.ts';
 
 /** Maximum initial user or team grants accepted per container creation request (`InitialContainerMembers`). */
 export const INITIAL_MEMBERS_MAX = 200;

@@ -92,6 +92,29 @@ export function assignableWorkspaceRoles(
   return ['admin', 'member', 'guest'];
 }
 
+/** Highest container role inherited by `userId` through `world.containerTeams` / `world.teamMembers`. */
+export function inheritedTeamRoleOn(
+  world: World,
+  userId: string,
+  containerId: string,
+): Exclude<MemberRole, 'admin' | ''> | undefined {
+  const grants = world.containerTeams.get(containerId);
+  if (!grants || grants.length === 0) return undefined;
+  let best: Exclude<MemberRole, 'admin' | ''> | undefined;
+  for (const grant of grants) {
+    if (!world.teamMembers.get(grant.teamId)?.has(userId)) continue;
+    if (!best || MEMORY_ROLE_RANK[grant.role] > MEMORY_ROLE_RANK[best]) best = grant.role;
+  }
+  return best;
+}
+
+function effectiveContainerRole(world: World, userId: string, containerId: string): MemberRole {
+  const direct = roleOn(world.members.get(containerId) ?? [], userId);
+  const inherited = inheritedTeamRoleOn(world, userId, containerId);
+  if (direct === '') return inherited ?? '';
+  return effectiveRoleOf(direct, inherited);
+}
+
 /**
  * The reader's role on a board or a wiki of the `kind` (the server answers a wiki to an
  * operation of cards as a board that is not there); `any` for one of either.
@@ -104,7 +127,7 @@ export function memberRole(
 ): Exclude<Role, ''> {
   const container = world.containers.get(containerId);
   if (!container || (kind !== 'any' && container.kind !== kind)) fail(404, 'no such board');
-  const role = roleOn(world.members.get(containerId) ?? [], userId);
+  const role = effectiveContainerRole(world, userId, containerId);
   if (role !== '') return role;
   const works = readsOpenOnes(world, container.workspaceId, userId);
   if (
@@ -124,7 +147,7 @@ export function memberRole(
 export function reads(world: World, userId: string, containerId: string): boolean {
   const container = world.containers.get(containerId);
   if (!container) return false;
-  if (roleOn(world.members.get(containerId) ?? [], userId) !== '') return true;
+  if (effectiveContainerRole(world, userId, containerId) !== '') return true;
   if (container.isBuiltin) return true;
   return (
     (isOpenToRead(container) || (container.isTemplate && container.visibility === 'open')) &&
@@ -139,7 +162,7 @@ export function memoryPermissionsOf(
   containerId: string,
 ): MyContainerPermissions {
   const container = world.containers.get(containerId) ?? fail(404, 'no such board');
-  const role = roleOn(world.members.get(containerId) ?? [], userId);
+  const role = effectiveContainerRole(world, userId, containerId);
   const wsInfo = workspacesOf(world, userId).find((w) => w.id === container.workspaceId);
   const isWorkspaceAdmin = wsInfo?.role === 'admin';
   const isGuest = wsInfo?.role === 'guest';
@@ -258,9 +281,13 @@ export function checkInitialMemoryMembers(
   }
   const seenTeams = new Set<string>();
   const teams: InitialContainerTeam[] = [];
+  const allowedTeamRoles = new Set<string>(['editor', 'commenter', 'viewer']);
   for (const entry of teamsIn) {
     if (!isShared || !entry.teamId || seenTeams.has(entry.teamId)) {
       fail(400, 'invalid or duplicate initial team', { field: 'members/teams' });
+    }
+    if (!allowedTeamRoles.has(entry.role)) {
+      fail(400, 'teams cannot hold admin role', { field: 'members/teams' });
     }
     seenTeams.add(entry.teamId);
     teams.push({ teamId: entry.teamId, role: entry.role });
@@ -281,7 +308,12 @@ export function applyInitialMemoryMembers(
   ];
   world.members.set(container.id, members);
   for (const entry of checked.users) fileAsNew(world, entry.userId, container);
-  if (checked.teams.length > 0) world.containerTeams.set(container.id, checked.teams);
+  if (checked.teams.length > 0) {
+    world.containerTeams.set(container.id, checked.teams);
+    for (const grant of checked.teams) {
+      for (const uid of world.teamMembers.get(grant.teamId) ?? []) fileAsNew(world, uid, container);
+    }
+  }
 }
 
 /** A local blob URL grants direct access, so do not make or return it for a nonmember. */

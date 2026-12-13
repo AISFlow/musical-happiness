@@ -13,7 +13,13 @@ import { streakOf } from '../logic/diary-streak.ts';
 import { doneValue } from '../logic/done-rule.ts';
 import type { Container, DoneRule } from '../logic/wire.ts';
 
-import { isBackendError, isOwnSpace, type AccountToday } from './backend.ts';
+import {
+  accessOf,
+  containerOnly,
+  isBackendError,
+  isOwnSpace,
+  type AccountToday,
+} from './backend.ts';
 import type { TodayCardItem, TodayUnitEntry } from './authority-types.ts';
 import type { DiaryRun } from './diary-types.ts';
 import { isOpen } from './workspace-entry.ts';
@@ -317,12 +323,15 @@ export class TodayHubStore {
     const backend = this.workspace.backend;
     const read = await Promise.all(
       ids.map((id) =>
-        Promise.all([backend.container(id), backend.myPermissions(id)]).then(
-          ([board, may]): TodayBoard => ({
-            board,
-            canEdit: may.canEdit,
-            canChooseDone: may.canManageProperties,
-          }),
+        backend.container(id).then(
+          (loaded): TodayBoard => {
+            const may = accessOf(loaded);
+            return {
+              board: containerOnly(loaded),
+              canEdit: may.canEdit,
+              canChooseDone: may.canManageProperties,
+            };
+          },
           () => undefined,
         ),
       ),
