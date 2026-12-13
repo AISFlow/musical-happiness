@@ -29,9 +29,11 @@
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
   import type { PaperBacklinkView } from '$lib/state/library-types.ts';
   import { PAGE_WINDOW, type LibraryStore } from '$lib/state/library.svelte.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import PaperAnnotationsSection from './PaperAnnotationsSection.svelte';
   import { formatAuthors, pieceLabel } from './snippet.ts';
 
   interface Props {
@@ -423,6 +425,10 @@
           </ul>
         {/if}
       </div>
+
+      {#if item && !isGuest(workspace)}
+        <PaperAnnotationsSection {store} {item} />
+      {/if}
 
       {#if store.pagesStatus === 'loading'}
         <p class="text-xs text-muted-foreground" role="status">{m.library_pages_loading()}</p>

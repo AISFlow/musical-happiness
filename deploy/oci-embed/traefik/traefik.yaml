@@ -1,0 +1,38 @@
+# Standalone Traefik v3 static configuration for deploy/oci-embed (HTTPS :443 only).
+# Traefik static loaders (file vs CLI flags) are mutually exclusive, and static YAML
+# does not expand Go templates. compose.yaml (`--profile proxy`) passes the equivalent
+# flags via `command:` so EMBED_ACME_EMAIL from .env takes effect directly.
+# If you run Traefik with a static file instead, set `email` below and mount this file
+# at /etc/traefik/traefik.yaml without CLI static flags.
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: letsencrypt
+  ping:
+    address: "127.0.0.1:8082"
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: "ops@example.com"
+      storage: /acme/acme.json
+      tlsChallenge: {}
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+# No accessLog block: zero request body or header logging (PIPA).
+log:
+  level: ERROR
+
+ping:
+  entryPoint: ping

@@ -252,7 +252,7 @@ async fn a_session_made_just_now_binds_the_identity_and_applies_the_settings() {
         .filter(|record| record.action == AuditAction::OidcIdentityBound)
         .collect();
     assert_eq!(bound.len(), 1, "recorded once");
-    assert_eq!(bound[0].detail.as_deref(), Some(TWO));
+    assert_eq!(bound[0].issuer.as_deref(), Some(TWO));
     assert_eq!(
         bound[0].identity.as_deref(),
         Some("admin@two.example.test"),

@@ -10,6 +10,7 @@ import type {
   BoardFormPatch,
   BoardForms,
   BoardFormSettings,
+  FormConsentRecord,
 } from '../state/board-form-types.ts';
 
 import { boardFormOf, type Schemas } from './convert.ts';
@@ -70,6 +71,19 @@ export class ServerBoardForms implements BoardForms {
       underWorkspace('/boards/{boardId}/forms/{formId}'),
       { workspaceId, boardId, formId },
       { method: 'DELETE' },
+    );
+  }
+
+  consent(
+    workspaceId: string,
+    boardId: string,
+    cardId: string,
+    signal?: AbortSignal,
+  ): Promise<FormConsentRecord> {
+    return this.#http.request<Schemas['FormConsentRecord']>(
+      underWorkspace('/boards/{boardId}/cards/{cardId}/form-consent'),
+      { workspaceId, boardId, cardId },
+      signal ? { signal } : {},
     );
   }
 }

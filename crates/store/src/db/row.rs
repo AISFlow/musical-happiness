@@ -43,6 +43,12 @@ impl Row {
         Ok(self.0.try_get(index)?)
     }
 
+    /// Reads a `text[]` column. `NULL` reads as an empty list.
+    pub(crate) fn texts(&self, index: usize) -> Result<Vec<String>, StoreError> {
+        let value: Option<Vec<String>> = self.0.try_get(index)?;
+        Ok(value.unwrap_or_default())
+    }
+
     /// Reads a 64-bit integer column that may be `NULL`, as `None`.
     pub(crate) fn opt_int(&self, index: usize) -> Result<Option<i64>, StoreError> {
         Ok(self.0.try_get(index)?)

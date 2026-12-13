@@ -5,6 +5,7 @@
  * reader; its menu saves and prints it for every reader, and its settings and
  * deletion are for whoever manages it (`wikiBarTools`).
  */
+import type { VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import {
   registerContainerBarTools,
@@ -16,6 +17,14 @@ import type { WikiStore } from '$lib/state/wiki.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import type { Router } from './router.svelte.ts';
+
+/** The versions of a page, read anew each time their dialog opens; resets on navigation. */
+export type PageVersionsState = {
+  wikiId?: string;
+  pageId?: string;
+  reading?: VersionsReading;
+  open: boolean;
+};
 
 /** What the wiki page opens from the bar's tools. */
 export interface WikiPageOpenings {

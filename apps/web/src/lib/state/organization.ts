@@ -65,6 +65,7 @@ export {
   type AuditAction,
   type AuditPerson,
   type AuditRecord,
+  type AuditSettingChange,
 } from '../logic/audit.ts';
 import type { AuditRecord } from '../logic/audit.ts';
 import type { OrgApiTokens } from './api-tokens.ts';

@@ -280,6 +280,8 @@ export interface Backend
   setMemberRole(containerId: string, userId: string, role: ContainerRole): Promise<ContainerMember>;
   /** Takes a member off the board. Not its last admin (409, `last_admin`). */
   removeMember(containerId: string, userId: string): Promise<void>;
+  /** Ends the reader's own membership of the board. Not its last admin (409, `last_admin`). */
+  leaveContainer(containerId: string): Promise<void>;
   /** The board's public link. For the board's admins. */
   publicLink(containerId: string): Promise<PublicLink>;
   /** Turns the public link on or off, or makes it anew. */
@@ -288,6 +290,8 @@ export interface Backend
   publicSite(containerId: string): Promise<PublicSite>;
   /** Keeps the settings of the site; an address another site has is 409, `slug_taken`. */
   setPublicSite(containerId: string, site: PublicSite): Promise<PublicSite>;
+  /** Takes the site down and forgets its settings, freeing its address; none is left as it is. */
+  deletePublicSite(containerId: string): Promise<void>;
   /** People of the workspace whose name has `query` in it, whatever the case; ten at most. */
   searchUsers(workspaceId: string, query: string): Promise<User[]>;
   /**
@@ -308,6 +312,12 @@ export interface Backend
   deleteCategory(workspaceId: string, categoryId: string): Promise<void>;
   /** The reader's order of all their categories. */
   reorderCategories(workspaceId: string, categoryIds: string[]): Promise<void>;
+  /** The order of the boards a category files: every one of them once, or 400 and nothing moves. */
+  reorderCategoryContainers(
+    workspaceId: string,
+    categoryId: string,
+    containerIds: string[],
+  ): Promise<string[]>;
   /**
    * Files a board under a category, at `index` in the category's own list
    * (`Category.containerIds`, without the board).

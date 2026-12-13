@@ -74,8 +74,6 @@ pub struct Category {
     )]
     #[schema(nullable = false)]
     pub deleted_at: Option<i64>,
-    /// Whether the category is collapsed in the sidebar.
-    pub collapsed: bool,
     /// The position of the category among the user's categories.
     pub sort_order: i64,
     /// Whether this is a system or a custom category.

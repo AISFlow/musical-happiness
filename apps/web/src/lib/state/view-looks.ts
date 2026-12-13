@@ -1,7 +1,8 @@
 /**
  * How a reader looks at each view on this device, which is theirs and not
  * the view's: a calendar's month or week (features/views/calendar/period.svelte.ts),
- * where a canvas is looked at from (features/canvas/canvas-state.svelte.ts).
+ * where a canvas is looked at from (features/canvas/canvas-state.svelte.ts), and
+ * which sidebar categories are folded (features/shell/category-folds.svelte.ts).
  *
  * Kept under the reader and the view (`fvoci:view:<reader>:<what>:<view>`),
  * so that nobody else who signs in on this device reads any of it; and kept
@@ -17,7 +18,7 @@ import { readStored, writeStored } from '$lib/device-storage.ts';
 
 const LOOKS = 'fvoci:view:';
 /** Who this device is signed in as, for the ways of looking it keeps. */
-const READER = `${LOOKS}reader`;
+export const VIEW_READER = `${LOOKS}reader`;
 
 /** The account this page last noted: noted once, not again as it is read again. */
 let noted: string | undefined;
@@ -33,7 +34,7 @@ export function signedInHere(me: { readonly id: string } | undefined): void {
   if (!me || me.id === noted) return;
   noted = me.id;
   // Storage off or full: nothing is noted, and no way of looking is kept on this visit.
-  writeStored(READER, me.id);
+  writeStored(VIEW_READER, me.id);
 }
 
 /** The key of how `reader` looks at the view `viewId`, by `what` (a calendar's scale, a canvas's viewport). */
@@ -42,19 +43,26 @@ export function lookKey(reader: string, what: string, viewId: string): string {
 }
 
 /**
- * Keeps `text`, how `reader` looks at the view `viewId` by `what`, unless
- * the device holds it already: as it holds it now, which another tab may
- * have changed, never as this one last wrote it. False when nothing was
- * kept: no reader, this device signed in as another since (or signed out),
- * or storage that refused.
+ * Keeps `text` (or removes the entry when `text` is `null`), how `reader` looks at
+ * `viewId` by `what`, unless the device holds it already: as it holds it now, which
+ * another tab may have changed, never as this one last wrote it. Re-checks the reader
+ * marker after writing so a tab racing with sign-out or account erasure immediately
+ * rolls back instead of resurrecting a key. False when nothing was written: no reader,
+ * this device signed in as another since (or signed out), or storage that refused.
  */
 export function keepLook(
   reader: string | undefined,
   what: string,
   viewId: string,
-  text: string,
+  text: string | null,
 ): boolean {
-  if (!reader || readStored(READER) !== reader) return false;
+  if (!reader || readStored(VIEW_READER) !== reader) return false;
   const key = lookKey(reader, what, viewId);
-  return readStored(key) === text || writeStored(key, text);
+  if (readStored(key) === text) return true;
+  if (!writeStored(key, text)) return false;
+  if (text !== null && readStored(VIEW_READER) !== reader) {
+    writeStored(key, null);
+    return false;
+  }
+  return true;
 }

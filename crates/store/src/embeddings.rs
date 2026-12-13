@@ -26,8 +26,8 @@ pub use nearest::{MAX_SIMILAR_PAPERS, VectorFound, VectorQuery};
 pub use orgs::EmbeddingOrg;
 pub use upkeep::{EmbeddingProgress, PROGRESS_COUNT_CAP};
 
-use fvoci_model::AuditAction;
 use fvoci_model::search::embedding::{ModelId, ModelName, Provider};
+use fvoci_model::{AuditAction, AuditSettingChange};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
@@ -299,7 +299,7 @@ impl Store {
             revive.bind(scope.org()?).push(" AND dead_at IS NOT NULL");
             scope.execute(revive).await?;
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgEmbeddingsUpdated, &org_id)
-                .with_detail(&changed.join(","));
+                .with_changes(changed);
             audit::record_entry(scope, &entry).await?;
             Ok(stored)
         })
@@ -346,31 +346,30 @@ fn kept_key(before: &OrgEmbeddings, change: &OrgEmbeddingsChange) -> (Option<Str
     }
 }
 
-/// The names of what `change` changes of `before`, in a fixed order, as the audit log
-/// records them: `provider`, `model`, `endpoint`, `private_only`, and `key_set` or
-/// `key_cleared` (`kept` is the sealed key left after it, if one is).
+/// The settings `change` updates relative to `before`, in fixed order, as the audit log
+/// records them (`kept` is the sealed key left after it, if one is).
 fn changed_names(
     before: &OrgEmbeddings,
     change: &OrgEmbeddingsChange,
     kept: Option<&str>,
-) -> Vec<&'static str> {
+) -> Vec<AuditSettingChange> {
     let mut changed = Vec::new();
     if before.provider != change.provider {
-        changed.push("provider");
+        changed.push(AuditSettingChange::Provider);
     }
     if before.model != change.model {
-        changed.push("model");
+        changed.push(AuditSettingChange::Model);
     }
     if before.endpoint != change.endpoint {
-        changed.push("endpoint");
+        changed.push(AuditSettingChange::Endpoint);
     }
     if before.private_only != change.private_only {
-        changed.push("private_only");
+        changed.push(AuditSettingChange::PrivateOnly);
     }
     if matches!(change.api_key, ApiKeyChange::Set { .. }) {
-        changed.push("key_set");
+        changed.push(AuditSettingChange::KeySet);
     } else if before.sealed_api_key.is_some() && kept.is_none() {
-        changed.push("key_cleared");
+        changed.push(AuditSettingChange::KeyCleared);
     }
     changed
 }
@@ -408,7 +407,10 @@ mod tests {
             ApiKeyChange::Keep,
         );
         assert_eq!(kept_key(&before, &keep).0.as_deref(), Some("v1.sealed"));
-        assert_eq!(changed_names(&before, &keep, Some("v1.sealed")), [""; 0]);
+        assert_eq!(
+            changed_names(&before, &keep, Some("v1.sealed")),
+            Vec::<AuditSettingChange>::new()
+        );
         let moved = change(
             Provider::Custom,
             Some("https://elsewhere.example.com"),
@@ -417,13 +419,17 @@ mod tests {
         assert_eq!(kept_key(&before, &moved), (None, String::new()));
         assert_eq!(
             changed_names(&before, &moved, None),
-            ["endpoint", "key_cleared"]
+            [AuditSettingChange::Endpoint, AuditSettingChange::KeyCleared]
         );
         let other = change(Provider::OpenAi, None, ApiKeyChange::Keep);
         assert_eq!(kept_key(&before, &other).0, None);
         assert_eq!(
             changed_names(&before, &other, None),
-            ["provider", "endpoint", "key_cleared"]
+            [
+                AuditSettingChange::Provider,
+                AuditSettingChange::Endpoint,
+                AuditSettingChange::KeyCleared,
+            ]
         );
         let shown = format!("{before:?}");
         assert!(!shown.contains("v1.") && !shown.contains("wxyz"), "{shown}");

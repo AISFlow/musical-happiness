@@ -371,7 +371,6 @@ export function categoryOf(category: Schemas['CategoryContainers']): Category {
     userId: category.userId,
     workspaceId: category.workspaceId,
     type: category.type,
-    collapsed: category.collapsed,
     sortOrder: category.sortOrder,
     containerIds: metadata.map((entry) => entry.containerId),
     hiddenContainerIds: metadata.filter((entry) => entry.hidden).map((entry) => entry.containerId),
