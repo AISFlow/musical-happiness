@@ -11,11 +11,7 @@
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
-  import {
-    keepVersion,
-    pageVersions,
-    VersionsReading,
-  } from '$lib/features/card/body-versions.svelte.ts';
+  import { keepVersion, pageVersions } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
@@ -62,6 +58,7 @@
   import {
     deleteWiki,
     offerWikiTools,
+    type PageVersionsState,
     wikiDeleteCopy,
     wikiDeletePageCopy,
     wikiTrashCopy,
@@ -212,13 +209,6 @@
   let settingsOpen = $state(false);
   let sharing = $state(false);
   let deleteWikiOpen = $state(false);
-  /** The versions of a page, read anew each time their dialog opens; resets on navigation. */
-  type PageVersionsState = {
-    wikiId?: string;
-    pageId?: string;
-    reading?: VersionsReading;
-    open: boolean;
-  };
   let versions = $derived<PageVersionsState>({ wikiId, pageId, reading: undefined, open: false });
   /** The wiki's deleted pages, read anew each time they are opened. */
   let trash = $state.raw<Trash | undefined>(undefined);
