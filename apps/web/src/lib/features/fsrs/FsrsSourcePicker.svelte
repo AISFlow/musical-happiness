@@ -7,6 +7,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { FSRS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { FsrsSourceAnchor, FsrsSourceKind } from '$lib/state/fsrs-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -213,7 +214,7 @@
           <input
             type="text"
             value={source.sectionAnchor ?? ''}
-            maxlength="200"
+            maxlength={FSRS.sourceSectionAnchorMaxChars}
             data-testid="fsrs-source-section-input"
             class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             oninput={(event) => {
@@ -227,14 +228,16 @@
           <span>{m.fsrs_create_source_page()}</span>
           <input
             type="number"
-            min="1"
-            max="100000"
+            min={FSRS.sourcePageMin}
+            max={FSRS.sourcePageMax}
             value={source.pageNumber ?? ''}
             data-testid="fsrs-source-page-input"
             class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             oninput={(event) => {
               const num = Number.parseInt(event.currentTarget.value, 10);
-              update({ pageNumber: Number.isSafeInteger(num) && num >= 1 ? num : null });
+              update({
+                pageNumber: Number.isSafeInteger(num) && num >= FSRS.sourcePageMin ? num : null,
+              });
             }}
           />
         </label>
@@ -244,7 +247,7 @@
         <input
           type="text"
           value={source.quote ?? ''}
-          maxlength="500"
+          maxlength={FSRS.sourceQuoteMaxChars}
           data-testid="fsrs-source-quote-input"
           class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           oninput={(event) => {

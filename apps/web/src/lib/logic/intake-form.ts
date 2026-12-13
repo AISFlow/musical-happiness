@@ -4,6 +4,8 @@
  * it again (`PublicBoardForm::answers`); this is so that the visitor sees at once
  * which questions are there and which still need an answer.
  */
+import { FORMS } from '$lib/api/contract-bounds.ts';
+
 import type { PropertyType } from './wire.ts';
 
 /** The types of property a form asks for. */
@@ -22,7 +24,7 @@ export const ASKED_TYPES = [
 export type AskedType = (typeof ASKED_TYPES)[number];
 
 /** The most questions a form asks. */
-export const FORM_FIELDS_MAX = 50;
+export const FORM_FIELDS_MAX = FORMS.fieldsMax;
 
 /** Whether a form may ask for a property of this type. */
 export function isAskedType(type: PropertyType): type is AskedType {

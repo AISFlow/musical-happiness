@@ -4,6 +4,7 @@
   by the word for a diary.
 -->
 <script lang="ts">
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -40,7 +41,7 @@
         bind:value={name}
         aria-label={m.diary_name()}
         placeholder={m.diary_untitled()}
-        maxlength={255}
+        maxlength={CONTAINERS.titleMaxChars}
         autocomplete="off"
         enterkeyhint="done"
         class="roomy:h-touch roomy:text-base"

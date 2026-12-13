@@ -14,6 +14,8 @@
  * the server never decides what today is. It is what the entry is made with
  * and never changes.
  */
+import { DIARY } from '$lib/api/contract-bounds.ts';
+
 import type { DocNode } from '../editor/schema.ts';
 import type { CalendarDate } from '../logic/dates.ts';
 import type { MonthDay } from '../logic/diary-days.ts';
@@ -28,7 +30,7 @@ export type Mood = 'great' | 'good' | 'okay' | 'bad' | 'awful';
 export const MOODS: readonly Mood[] = ['great', 'good', 'okay', 'bad', 'awful'];
 
 /** The most characters of the weather and of the place of a day (`ENTRY_NOTE_MAX_CHARS`). */
-export const NOTE_MAX_CHARS = 100;
+export const NOTE_MAX_CHARS = DIARY.noteMaxChars;
 
 /** What a day carries besides its body: none of it is searched. */
 export interface DayNotes {

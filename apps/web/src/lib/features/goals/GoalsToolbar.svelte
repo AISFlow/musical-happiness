@@ -5,6 +5,7 @@
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
 
+  import { SEARCH } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { STATUS_PILLS, searchWords } from '$lib/logic/goal-view.ts';
   import type { CheckinStatus } from '$lib/state/goal-types.ts';
@@ -89,7 +90,7 @@
     <input
       type="search"
       class="search"
-      maxlength="200"
+      maxlength={SEARCH.goalQueryMaxChars}
       placeholder={m.goals_search()}
       aria-label={m.goals_search()}
       data-testid="goals-search"

@@ -12,12 +12,13 @@
  * not stored, until the card is moved. A slot is the card's own, so that no
  * card jumps when another one is placed, moved, made, or hidden by a filter.
  */
+import { CANVAS } from '$lib/api/contract-bounds.ts';
 import { parseRelationValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 import { clampZoom, type Point, type Viewport, type ZoomRange } from '$lib/logic/viewport.ts';
 
 /** The most cards a view keeps a place for, and how far from the middle a place may be. */
-export const CANVAS_POSITIONS_MAX = 5000;
-export const CANVAS_COORDINATE_MAX = 1_000_000;
+export const CANVAS_POSITIONS_MAX = CANVAS.positionsMax;
+export const CANVAS_COORDINATE_MAX = CANVAS.coordinateMax;
 export const CANVAS_ZOOM: ZoomRange = { min: 0.1, max: 4 };
 /**
  * How far the plane may be shifted on the screen (`Viewport.x`, `y`, in
@@ -44,7 +45,7 @@ function isCoordinate(value: unknown): value is number {
 /** A place as it may be stored: whole, finite and within bounds. */
 export function placeOf(point: Point): Point {
   const within = (value: number) =>
-    Math.round(Math.min(CANVAS_COORDINATE_MAX, Math.max(-CANVAS_COORDINATE_MAX, value)));
+    Math.round(Math.min(CANVAS.coordinateMax, Math.max(CANVAS.coordinateMin, value)));
   return { x: within(point.x), y: within(point.y) };
 }
 

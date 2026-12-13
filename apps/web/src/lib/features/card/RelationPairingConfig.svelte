@@ -130,6 +130,7 @@
         <span class="text-muted-foreground">{m.relation_reciprocal_name()}</span>
         <Input
           bind:value={reciprocalName}
+          maxlength={CONTAINERS.propertyNameMaxChars}
           data-testid="relation-reciprocal-name"
           placeholder={m.relation_reciprocal_name_placeholder()}
           autocomplete="off"

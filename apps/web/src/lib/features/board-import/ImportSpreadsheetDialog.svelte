@@ -11,6 +11,7 @@
   board page carries none of it.
 -->
 <script lang="ts">
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
@@ -339,7 +340,7 @@
                 id="{uid}-title"
                 type="text"
                 bind:value={boardTitle}
-                maxlength={255}
+                maxlength={CONTAINERS.titleMaxChars}
                 disabled={busy}
                 class="roomy:min-h-touch"
                 data-testid="import-spreadsheet-board-title"

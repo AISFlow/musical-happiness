@@ -6,6 +6,7 @@
   On a compact page it sits in a bottom sheet (`GoalDetailPane`).
 -->
 <script lang="ts">
+  import { GOALS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { CHECKIN_STATUSES, toneOf } from '$lib/logic/goal-view.ts';
   import type { CheckinStatus, CreateGoalCheckinRequest } from '$lib/state/goal-types.ts';
@@ -90,18 +91,27 @@
   {/if}
   <label class="line">
     <span>{m.goals_checkin_progress()}</span>
-    <textarea rows="2" maxlength="2000" bind:value={progressNote} data-testid="checkin-progress"
-    ></textarea>
+    <textarea
+      rows="2"
+      maxlength={GOALS.checkinNoteMaxChars}
+      bind:value={progressNote}
+      data-testid="checkin-progress"></textarea>
   </label>
   <label class="line">
     <span>{m.goals_checkin_blockers()}</span>
-    <textarea rows="2" maxlength="2000" bind:value={blockersNote} data-testid="checkin-blockers"
-    ></textarea>
+    <textarea
+      rows="2"
+      maxlength={GOALS.checkinNoteMaxChars}
+      bind:value={blockersNote}
+      data-testid="checkin-blockers"></textarea>
   </label>
   <label class="line">
     <span>{m.goals_checkin_next()}</span>
-    <textarea rows="2" maxlength="2000" bind:value={nextFocusNote} data-testid="checkin-next"
-    ></textarea>
+    <textarea
+      rows="2"
+      maxlength={GOALS.checkinNoteMaxChars}
+      bind:value={nextFocusNote}
+      data-testid="checkin-next"></textarea>
   </label>
   {#if failed}
     <p class="failed" role="alert">{m.goals_error_save()}</p>

@@ -6,6 +6,8 @@
  * against who owes. Integer minor units throughout; the backend in memory
  * answers with it, and the screens only show what they are given.
  */
+import { TRIP } from '$lib/api/contract-bounds.ts';
+
 import type {
   TripExpense,
   TripSettings,
@@ -15,7 +17,7 @@ import type {
   TripTravelerBalance,
 } from './trip-wire.ts';
 
-const MAX_AMOUNT_MINOR = 1e15;
+const MAX_AMOUNT_MINOR = TRIP.amountMinorMax;
 
 /** Decimal places of a currency's minor unit (`KRW` 0, `USD` 2, `KWD` 3). */
 export function currencyExponent(code: string): number {

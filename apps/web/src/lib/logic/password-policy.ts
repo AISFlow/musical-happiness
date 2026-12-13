@@ -4,11 +4,13 @@
  * `crates/model/src/auth.rs` identically.
  */
 
-export const MINIMUM_PASSWORD_LENGTH = 8;
-export const TWO_CLASS_MINIMUM_PASSWORD_LENGTH = 10;
-export const MAXIMUM_PASSWORD_BYTES = 1024;
-const EMAIL_LOCAL_PART_MIN_CHARS = 3;
-const MAX_CONSECUTIVE_IDENTICAL_CHARS = 3;
+import { HANDLE, PASSWORD } from '$lib/api/contract-bounds.ts';
+
+export const MINIMUM_PASSWORD_LENGTH = PASSWORD.minLength;
+export const TWO_CLASS_MINIMUM_PASSWORD_LENGTH = PASSWORD.twoClassMinLength;
+export const MAXIMUM_PASSWORD_BYTES = PASSWORD.maxBytes;
+const EMAIL_LOCAL_PART_MIN_CHARS = PASSWORD.emailLocalPartMinChars;
+const MAX_CONSECUTIVE_IDENTICAL_CHARS = PASSWORD.maxConsecutiveIdenticalChars;
 
 const UNICODE_SPACE =
   '[\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]';
@@ -54,9 +56,9 @@ function trimUnicode(text: string): string {
 }
 
 /** The handle base the server gives an account that chose none (`HANDLE_BASE_MAX_LENGTH`). */
-const HANDLE_BASE_MAX_LENGTH = 59;
+const HANDLE_BASE_MAX_LENGTH = HANDLE.baseMaxChars;
 /** The base of an address with nothing usable before its `@` (`FALLBACK_HANDLE`). */
-const FALLBACK_HANDLE = 'user';
+const FALLBACK_HANDLE = HANDLE.fallback;
 const HANDLE_SEPARATOR = /^[._-]$/;
 const HANDLE_LETTER = /^[A-Za-z0-9]$/;
 const SEPARATORS_AROUND = /^[._-]+|[._-]+$/g;

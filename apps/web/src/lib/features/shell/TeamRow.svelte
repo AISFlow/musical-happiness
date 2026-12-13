@@ -1,5 +1,6 @@
 <!-- A team stays one row until expanded, then shows its people. -->
 <script lang="ts">
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { userDisplayName } from '$lib/logic/users.ts';
   import type { WorkspaceMember } from '$lib/state/people-types.ts';
@@ -65,7 +66,7 @@
               aria-label={m.groups_new_name({ name: team.name })}
               aria-invalid={nameProblem !== undefined || undefined}
               aria-describedby={nameProblem}
-              maxlength={64}
+              maxlength={NAMES.teamNameMaxChars}
               bind:value={name}
               oninput={() => onNameEdit?.()}
               disabled={working}

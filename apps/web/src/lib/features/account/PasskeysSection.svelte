@@ -7,6 +7,7 @@
   the account's all the same.
 -->
 <script lang="ts">
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
@@ -136,7 +137,7 @@
         <Input
           id="{uid}-name"
           bind:value={label}
-          maxlength={64}
+          maxlength={NAMES.passkeyLabelMaxChars}
           required
           data-testid="passkey-name"
           class="roomy:h-touch roomy:text-base"
@@ -174,7 +175,7 @@
             >
               <Input
                 bind:value={renaming.label}
-                maxlength={64}
+                maxlength={NAMES.passkeyLabelMaxChars}
                 required
                 aria-label={m.passkeys_rename_label({ name: passkey.label })}
                 data-testid="passkey-rename-field"

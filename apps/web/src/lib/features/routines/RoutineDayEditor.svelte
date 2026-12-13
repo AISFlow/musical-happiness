@@ -6,6 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { ROUTINES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { RoutineView } from '$lib/state/routine-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -32,7 +33,9 @@
   let initializedFor: string | undefined;
 
   const kept = $derived(routine?.logs.find((log) => log.date === date));
-  const bounded = $derived(Math.min(1_000_000, Math.max(0, Number.isFinite(value) ? value : 0)));
+  const bounded = $derived(
+    Math.min(ROUTINES.valueMax, Math.max(ROUTINES.valueMin, Number.isFinite(value) ? value : 0)),
+  );
   const amount = $derived(routine?.kind === 'check' ? (done ? 1 : 0) : bounded);
   const noteDisabled = $derived(amount <= 0);
 
@@ -81,8 +84,8 @@
           <input
             type="number"
             bind:value
-            min="0"
-            max="1000000"
+            min={ROUTINES.valueMin}
+            max={ROUTINES.valueMax}
             step="any"
             inputmode="decimal"
             data-testid="routine-day-value"
@@ -94,7 +97,7 @@
         <textarea
           bind:value={note}
           disabled={noteDisabled}
-          maxlength="280"
+          maxlength={ROUTINES.noteMaxChars}
           rows="3"
           placeholder={m.routine_field_note_placeholder()}
           data-testid="routine-day-note"></textarea>

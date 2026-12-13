@@ -3,6 +3,7 @@
  * filters as the server reads them, the tags a field holds, what a form changed of an
  * entry, the map links of a place, and the bars of a recap.
  */
+import { CATALOG } from '$lib/api/contract-bounds.ts';
 import type {
   CatalogCategory,
   CatalogEntry,
@@ -32,12 +33,12 @@ export const CATEGORY_ICONS: Readonly<Record<CatalogCategory, string>> = {
 
 export type CatalogView = 'gallery' | 'list' | 'map';
 
-export const MAX_TAGS = 10;
-export const MAX_TAG_CHARS = 40;
-export const ONE_LINER_MAX = 300;
-export const NOTES_MAX = 10_000;
-export const TITLE_MAX = 200;
-export const COVER_MAX_BYTES = 10 * 1024 * 1024;
+export const MAX_TAGS = CATALOG.entryMaxTags;
+export const MAX_TAG_CHARS = CATALOG.entryTagMaxChars;
+export const ONE_LINER_MAX = CATALOG.entryOneLinerMaxChars;
+export const NOTES_MAX = CATALOG.entryNotesMaxChars;
+export const TITLE_MAX = CATALOG.entryTitleMaxChars;
+export const COVER_MAX_BYTES = CATALOG.coverMaxBytes;
 /** How many entries a page asks for; the map asks for as many as a page holds. */
 export const PAGE_SIZE = 48;
 export const MAP_PAGE_SIZE = 500;

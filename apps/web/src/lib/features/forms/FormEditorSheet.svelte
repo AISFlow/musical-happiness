@@ -16,6 +16,7 @@
   import XIcon from '@lucide/svelte/icons/x';
   import { onDestroy, untrack } from 'svelte';
 
+  import { FORMS } from '$lib/api/contract-bounds.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -168,13 +169,17 @@
             class="roomy:min-h-touch"
             bind:value={draft.title}
             required
-            maxlength={200}
+            maxlength={FORMS.titleMaxChars}
             data-testid="form-editor-title"
           />
         </label>
         <label class="grid gap-1 text-sm">
           {m.boardform_form_description()}
-          <Textarea bind:value={draft.description} maxlength={4000} class="min-h-16" />
+          <Textarea
+            bind:value={draft.description}
+            maxlength={FORMS.textMaxChars}
+            class="min-h-16"
+          />
         </label>
         <label class="grid gap-1 text-sm">
           {m.boardform_title_label()}
@@ -182,7 +187,7 @@
             class="roomy:min-h-touch"
             bind:value={draft.titleFieldLabel}
             placeholder={m.intake_title_default()}
-            maxlength={200}
+            maxlength={FORMS.labelMaxChars}
           />
         </label>
 
@@ -212,7 +217,7 @@
               {m.boardform_consent_text()}
               <Textarea
                 bind:value={draft.consentText}
-                maxlength={4000}
+                maxlength={FORMS.textMaxChars}
                 class="min-h-16"
                 aria-invalid={consentMissing ? 'true' : undefined}
                 aria-describedby={consentMissing ? `${uid}-consent-missing` : undefined}
@@ -233,14 +238,14 @@
             class="roomy:min-h-touch"
             bind:value={draft.submitLabel}
             placeholder={m.intake_submit()}
-            maxlength={200}
+            maxlength={FORMS.labelMaxChars}
           />
         </label>
         <label class="grid gap-1 text-sm">
           {m.boardform_thanks()}
           <Textarea
             bind:value={draft.thankYouMessage}
-            maxlength={4000}
+            maxlength={FORMS.textMaxChars}
             placeholder={m.intake_thanks()}
             class="min-h-16"
           />

@@ -8,6 +8,7 @@
 <script lang="ts">
   import StarIcon from '@lucide/svelte/icons/star';
 
+  import { SEARCH } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ReaderItem } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -69,7 +70,7 @@
       oninput={onSearchInput}
       aria-label={m.reader_search_label()}
       placeholder={m.reader_search_label()}
-      maxlength={200}
+      maxlength={SEARCH.readerQueryMaxChars}
       data-testid="reader-search"
     />
   </form>

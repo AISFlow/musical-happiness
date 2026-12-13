@@ -168,10 +168,10 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
-              // Merge tiny zero-import leaf modules (<150 B minified) so their combined chunk
+              // Merge tiny leaf constant modules (<150 B minified) so their combined chunk
               // shrinks under gzip as well as brotli/zstd (`fvoci:precompress` checks all three).
               name: 'leaf-constants',
-              test: /src[\\/](?:lib[\\/](?:state[\\/](?:assistant|file-versions|diary-types|course-types|presence|knowledge-types)|editor[\\/]body-editor)|viewer-frame[\\/]yield-thread)\.ts$/,
+              test: /src[\\/](?:lib[\\/](?:state[\\/](?:assistant|file-versions|diary-types|course-types|presence|knowledge-types|site-reader)|editor[\\/]body-editor)|viewer-frame[\\/]yield-thread)\.ts$/,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

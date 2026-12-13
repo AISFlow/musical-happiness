@@ -3,6 +3,7 @@
   is and holds the focus; Enter submits.
 -->
 <script lang="ts">
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -40,7 +41,11 @@
       <Dialog.Header>
         <Dialog.Title>{title}</Dialog.Title>
       </Dialog.Header>
-      <Input bind:value={name} aria-label={m.org_workspace_name()} maxlength={64} />
+      <Input
+        bind:value={name}
+        aria-label={m.org_workspace_name()}
+        maxlength={NAMES.workspaceNameMaxChars}
+      />
       <Dialog.Footer>
         <Button
           variant="outline"

@@ -5,6 +5,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -46,7 +47,7 @@
         bind:value={title}
         aria-label={m.course_chapter_name()}
         placeholder={m.course_chapter_name()}
-        maxlength={255}
+        maxlength={CONTAINERS.titleMaxChars}
         autocomplete="off"
         enterkeyhint="done"
         data-testid="chapter-name-input"

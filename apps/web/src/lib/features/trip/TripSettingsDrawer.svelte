@@ -15,6 +15,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { TRIP } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { currencyExponent, parseMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
@@ -127,12 +128,15 @@
       <label class="field">
         <span>{m.trip_home_currency()}</span><Input
           bind:value={homeCurrency}
-          maxlength={3}
+          maxlength={TRIP.currencyMaxChars}
           data-testid="trip-home-currency"
         />
       </label>
       <label class="field">
-        <span>{m.trip_trip_currency()}</span><Input bind:value={tripCurrency} maxlength={3} />
+        <span>{m.trip_trip_currency()}</span><Input
+          bind:value={tripCurrency}
+          maxlength={TRIP.currencyMaxChars}
+        />
       </label>
     </div>
     <label class="field">

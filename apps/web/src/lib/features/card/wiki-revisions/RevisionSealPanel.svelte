@@ -9,6 +9,7 @@
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import StampIcon from '@lucide/svelte/icons/stamp';
 
+  import { SEALS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { saveBlob } from '$lib/save.ts';
   import { isBackendError } from '$lib/state/backend.ts';
@@ -231,7 +232,7 @@
           <Input
             id="{uid}-seal-note"
             bind:value={sealNote}
-            maxlength={500}
+            maxlength={SEALS.noteMaxChars}
             placeholder={m.wiki_rev_seal_note_placeholder()}
             data-testid="wiki-seal-note-input"
             class="roomy:h-touch"
@@ -356,7 +357,7 @@
           <Input
             id="{uid}-signoff-note"
             bind:value={signOffNote}
-            maxlength={500}
+            maxlength={SEALS.noteMaxChars}
             placeholder={m.wiki_rev_signoff_note_placeholder()}
             data-testid="wiki-signoff-note-input"
             class="roomy:h-touch"

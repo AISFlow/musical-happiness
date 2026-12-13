@@ -16,6 +16,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import { ORG_SETTINGS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { isBackendError } from '$lib/state/backend.ts';
@@ -263,7 +264,7 @@
           <Input
             id="{uid}-model"
             bind:value={model}
-            maxlength={128}
+            maxlength={ORG_SETTINGS.embeddingsModelMaxChars}
             autocomplete="off"
             spellcheck={false}
             placeholder={m.org_embeddings_model_placeholder()}
@@ -281,7 +282,7 @@
             type="url"
             bind:value={endpoint}
             oninput={forgetKey}
-            maxlength={512}
+            maxlength={ORG_SETTINGS.embeddingsEndpointMaxChars}
             autocomplete="off"
             spellcheck={false}
             placeholder="https://"
@@ -303,7 +304,7 @@
             id="{uid}-key"
             type="password"
             bind:value={apiKey}
-            maxlength={512}
+            maxlength={ORG_SETTINGS.embeddingsApiKeyMaxChars}
             autocomplete="off"
             spellcheck={false}
             placeholder={m.org_ai_key_new()}

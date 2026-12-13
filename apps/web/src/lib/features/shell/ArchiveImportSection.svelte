@@ -158,8 +158,16 @@
     folderError = undefined;
     let packed: File | PackFolderError;
     try {
-      const { packFolderAsZip } = await import('./folder-zip.ts');
-      packed = await packFolderAsZip(files, packedAs === 'obsidian' ? 'leave-out' : 'keep');
+      const [{ packFolderAsZip }, maxBytes] = await Promise.all([
+        import('./folder-zip.ts'),
+        // dropped: fall back to DEFAULT_MAX_IMPORT_BYTES when client-config cannot be read; server enforces the exact cap
+        workspace.backend.maxImportBytes?.().catch(() => undefined),
+      ]);
+      packed = await packFolderAsZip(
+        files,
+        packedAs === 'obsidian' ? 'leave-out' : 'keep',
+        maxBytes,
+      );
     } catch {
       // The packer did not load, or a file of the folder could not be read.
       folderError = m.shell_import_folder_failed();

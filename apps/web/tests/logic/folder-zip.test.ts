@@ -6,7 +6,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { packFolderAsZip } from '$lib/features/shell/folder-zip.ts';
+import { IMPORTS } from '$lib/api/contract-bounds.ts';
+import {
+  DEFAULT_MAX_IMPORT_BYTES,
+  MAX_FOLDER_FILES,
+  packFolderAsZip,
+} from '$lib/features/shell/folder-zip.ts';
 
 function fakeFile(relativePath: string, content: string): File {
   const name = relativePath.split('/').at(-1) ?? relativePath;
@@ -85,7 +90,7 @@ describe('packFolderAsZip', () => {
   });
 
   it("leaves a vault's hidden folders and files out before it counts the bounds", async () => {
-    const git = Array.from({ length: 2100 }, (_, i) =>
+    const git = Array.from({ length: IMPORTS.maxEntries + 10 }, (_, i) =>
       fakeFile(`vault/.git/objects/${String(i)}`, 'object'),
     );
     const files = asFileList([
@@ -116,9 +121,19 @@ describe('packFolderAsZip', () => {
     expect([...entries.keys()]).toEqual(['.vault/Ledger.md']);
   });
 
-  it('enforces the hard file count bound', async () => {
-    const many = Array.from({ length: 2001 }, (_, i) => fakeFile(`dir/f${String(i)}.md`, 'x'));
+  it('enforces the hard file count bound from contract-bounds', async () => {
+    expect(MAX_FOLDER_FILES).toBe(IMPORTS.maxEntries);
+    const many = Array.from({ length: IMPORTS.maxEntries + 1 }, (_, i) =>
+      fakeFile(`dir/f${String(i)}.md`, 'x'),
+    );
     const packed = await packFolderAsZip(asFileList(many));
     expect(packed).toBe('too_large');
+  });
+
+  it('enforces runtime maxImportBytes and falls back to server default when omitted', async () => {
+    expect(DEFAULT_MAX_IMPORT_BYTES).toBe(256 * 1024 * 1024);
+    const files = asFileList([fakeFile('dir/a.md', '1234567890')]);
+    expect(await packFolderAsZip(files, 'keep', 5)).toBe('too_large');
+    expect(await packFolderAsZip(files, 'keep', 10)).toBeInstanceOf(File);
   });
 });

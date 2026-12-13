@@ -43,7 +43,7 @@
 
   let metricFilter = $state<'all' | ProductStatMetric>('all');
 
-  const threshold = $derived(plans.stats?.suppressionThreshold ?? 5);
+  const threshold = $derived(plans.stats?.suppressionThreshold);
   const problem = $derived(plans.statsError ? operatorErrorMessage(plans.statsError) : '');
 
   const visibleRows = $derived.by(() => {
@@ -84,9 +84,11 @@
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="grid gap-1">
         <h2 id="{uid}-title" class="text-base font-semibold">{m.operator_stats_title()}</h2>
-        <p class="text-xs text-muted-foreground">
-          {m.operator_stats_description({ k: String(threshold) })}
-        </p>
+        {#if threshold !== undefined}
+          <p class="text-xs text-muted-foreground">
+            {m.operator_stats_description({ k: String(threshold) })}
+          </p>
+        {/if}
       </div>
       <Button
         type="button"

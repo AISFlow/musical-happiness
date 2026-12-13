@@ -6,8 +6,11 @@
  * with hard client-side entry and byte caps matching the server's bounds.
  */
 
-const MAX_FOLDER_FILES = 2000;
-const MAX_FOLDER_BYTES = 128 * 1024 * 1024;
+import { IMPORTS } from '$lib/api/contract-bounds.ts';
+
+export const MAX_FOLDER_FILES = IMPORTS.maxEntries;
+/** Fallback matching server `DEFAULT_MAX_IMPORT_BYTES` when runtime `ClientConfig.maxImportBytes` is unavailable. */
+export const DEFAULT_MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 const UTF8_FLAG = 0x0800;
 
 const CRC_TABLE = (() => {
@@ -72,15 +75,17 @@ function packed(rel: string, hidden: HiddenEntries): boolean {
 export async function packFolderAsZip(
   files: FileList,
   hidden: HiddenEntries = 'keep',
+  maxBytes = DEFAULT_MAX_IMPORT_BYTES,
 ): Promise<File | PackFolderError> {
   const list = Array.from(files).filter((file) => packed(cleanRelativePath(file), hidden));
   if (list.length === 0) return 'empty';
   if (list.length > MAX_FOLDER_FILES) return 'too_large';
 
+  const byteLimit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : DEFAULT_MAX_IMPORT_BYTES;
   let totalBytes = 0;
   for (const file of list) {
     totalBytes += file.size;
-    if (totalBytes > MAX_FOLDER_BYTES) return 'too_large';
+    if (totalBytes > byteLimit) return 'too_large';
   }
 
   const encoder = new TextEncoder();

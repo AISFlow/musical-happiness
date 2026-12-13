@@ -4,11 +4,8 @@
  * the member `errors` points at, never from the server's detail.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { MAXIMUM_PASSWORD_BYTES, MINIMUM_PASSWORD_LENGTH } from '$lib/logic/password-policy.ts';
 import { isBackendError } from '$lib/state/backend.ts';
-
-/** The server's bounds of a password: characters at least, UTF-8 bytes at most. */
-export const PASSWORD_MIN_CHARACTERS = 8;
-export const PASSWORD_MAX_BYTES = 1024;
 
 export interface PasswordProblem {
   text: string;
@@ -38,12 +35,12 @@ export function passwordProblemOf(error: unknown, next: string): PasswordProblem
     if (refused.reason === 'invalid_format') {
       return { text: m.account_password_invalid_format(), field: 'next' };
     }
-    if (refused.reason === 'too_short' || characters(next) < PASSWORD_MIN_CHARACTERS) {
+    if (refused.reason === 'too_short' || characters(next) < MINIMUM_PASSWORD_LENGTH) {
       return { text: m.account_new_password_too_short(), field: 'next' };
     }
     if (
       refused.reason === 'too_long' ||
-      new TextEncoder().encode(next).length > PASSWORD_MAX_BYTES
+      new TextEncoder().encode(next).length > MAXIMUM_PASSWORD_BYTES
     ) {
       return { text: m.account_new_password_too_long(), field: 'next' };
     }

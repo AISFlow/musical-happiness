@@ -3,6 +3,8 @@
  * types for the lazy server/memory clients (`api/journals.ts`, `state/memory/journals.ts`)
  * and reactive store (`state/journal.svelte.ts`).
  */
+import { JOURNAL } from '$lib/api/contract-bounds.ts';
+
 import type { DocNode } from '../editor/schema.ts';
 import { calendarDate, startOfDay } from '../logic/dates.ts';
 import type { Container, ContainerVisibility } from '../logic/wire.ts';
@@ -14,13 +16,13 @@ import type { Paging } from './trash-reads.ts';
 import type { WikiRevisions } from './wiki-revisions-types.ts';
 
 /** Max tags per journal entry, matching `fvoci_model::journal::JOURNAL_ENTRY_MAX_TAGS`. */
-export const JOURNAL_MAX_TAGS = 10;
+export const JOURNAL_MAX_TAGS = JOURNAL.maxTags;
 
 /** Max Unicode scalar values per journal tag (`JOURNAL_ENTRY_TAG_MAX_CHARS`). */
-export const JOURNAL_TAG_MAX_CHARS = 40;
+export const JOURNAL_TAG_MAX_CHARS = JOURNAL.tagMaxChars;
 
 /** Max Unicode scalar values for a journal entry title (`JOURNAL_ENTRY_TITLE_MAX_CHARS`). */
-export const JOURNAL_TITLE_MAX_CHARS = 300;
+export const JOURNAL_TITLE_MAX_CHARS = JOURNAL.titleMaxChars;
 
 /** Default entries fetched per timeline page. */
 export const JOURNAL_PAGE_LIMIT = 50;

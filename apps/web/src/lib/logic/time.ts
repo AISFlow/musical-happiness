@@ -8,6 +8,8 @@
  */
 import { CalendarDateTime, toZoned } from '@internationalized/date';
 
+import { TIME_ENTRY } from '$lib/api/contract-bounds.ts';
+
 import {
   addDays,
   calendarDate,
@@ -25,10 +27,10 @@ export const TIME_ENTRY_KINDS = ['lecture', 'study', 'work', 'other'] as const;
 export type TimeEntryKind = (typeof TIME_ENTRY_KINDS)[number];
 
 /** Maximum Unicode scalar length of a time entry note (matches server). */
-export const TIME_NOTE_MAX_CHARS = 1000;
+export const TIME_NOTE_MAX_CHARS = TIME_ENTRY.noteMaxChars;
 
 /** Maximum valid epoch millisecond timestamp accepted by the server. */
-export const TIME_MAX_TIMESTAMP = 8_640_000_000_000_000;
+export const TIME_MAX_TIMESTAMP = TIME_ENTRY.timestampMaxMillis;
 
 /**
  * The longest duration the typed field takes: a day. A bare number is hours (`"1.5"`), so a
@@ -374,7 +376,9 @@ export function fromDateTimeInput(value: string, timeZone: string): number | und
   try {
     const dt = new CalendarDateTime(year, month, day, hour, minute, second);
     const ms = toZoned(dt, timeZone).toDate().getTime();
-    return Number.isFinite(ms) && ms >= 0 && ms <= TIME_MAX_TIMESTAMP ? ms : undefined;
+    return Number.isFinite(ms) && ms >= TIME_ENTRY.timestampMinMillis && ms <= TIME_MAX_TIMESTAMP
+      ? ms
+      : undefined;
   } catch {
     return undefined;
   }

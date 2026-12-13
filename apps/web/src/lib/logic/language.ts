@@ -6,11 +6,13 @@
  * the app's to decide (`src/app/locale.ts`).
  */
 
+import { NAMES } from '$lib/api/contract-bounds.ts';
+
 /** The setting that follows the browser. */
 export const AUTO_LANGUAGE = 'auto';
 
 /** The longest tag the server takes. */
-export const LANGUAGE_MAX_LENGTH = 64;
+export const LANGUAGE_MAX_LENGTH = NAMES.languageMaxChars;
 
 export interface LanguageSettings {
   /** `auto`, or a language tag such as `ko` or `pt-BR`. */
