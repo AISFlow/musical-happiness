@@ -20,10 +20,16 @@ const savedResizeObserver = globalThis.ResizeObserver;
 
 beforeEach(() => {
   globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
+    observe(): void {
+      /* jsdom stub */
+    }
+    unobserve(): void {
+      /* jsdom stub */
+    }
+    disconnect(): void {
+      /* jsdom stub */
+    }
+  };
 });
 
 afterEach(() => {
@@ -44,13 +50,15 @@ function makeTrip(options: { allowExternalGeo: boolean; externalGeoAllowed?: boo
       description: '',
       isTemplate: false,
       visibility: 'private',
-      minimumRole: 'none',
+      minimumRole: 'viewer',
       createdBy: 'u1',
+      modifiedBy: 'u1',
+      showDescription: false,
+      templateVersion: 0,
       createdAt: 1,
       updatedAt: 1,
       cardProperties: [],
       properties: {},
-      viewOrder: [],
     },
     notes: [
       {
@@ -151,7 +159,7 @@ function makeEditStore(api: Partial<Trips>): TripStore {
 }
 
 const FILES: TripFiles = {
-  upload: vi.fn(),
+  details: vi.fn(),
   open: vi.fn(),
 };
 

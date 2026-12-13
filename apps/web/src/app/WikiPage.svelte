@@ -11,7 +11,11 @@
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
-  import { keepVersion, pageVersions } from '$lib/features/card/body-versions.svelte.ts';
+  import {
+    keepVersion,
+    pageVersions,
+    VersionsReading,
+  } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';

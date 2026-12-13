@@ -11,6 +11,7 @@ import ReaderHighlights from '$lib/features/reader/ReaderHighlights.svelte';
 import { ReaderStore } from '$lib/features/reader/reader-store.svelte.ts';
 import { BackendError } from '$lib/state/backend.ts';
 import type {
+  HighlightColor,
   ReaderApi,
   ReaderFeed,
   ReaderHighlight,
@@ -69,8 +70,9 @@ const forbidden = () => new BackendError(403, { detail: 'not yours', reason: 'fo
 
 describe('a feed of the reader', () => {
   it('is renamed and filed under a folder in its place in the list', async () => {
-    const patchFeed = vi.fn((_ws: string, _id: string, patch: { title?: string; folder?: string }) =>
-      Promise.resolve({ ...feed, title: patch.title ?? feed.title, folder: patch.folder ?? '' }),
+    const patchFeed = vi.fn(
+      (_ws: string, _id: string, patch: { title?: string; folder?: string }) =>
+        Promise.resolve({ ...feed, title: patch.title ?? feed.title, folder: patch.folder ?? '' }),
     );
     const store = new ReaderStore('ws', () => Promise.resolve(apiWith({ patchFeed })));
     await store.loadFeeds();
@@ -123,9 +125,30 @@ describe('a highlight in the reader', () => {
   }
 
   const itemOf = (highlights: ReaderHighlight[]) =>
-    vi.fn(() =>
+    vi.fn((): Promise<ReaderItemDetail> =>
       Promise.resolve({
-        item: { id: 'art', title: 'Article', url: '', canonicalUrl: '', isRead: true },
+        item: {
+          id: 'art',
+          workspaceId: 'ws',
+          feedId: null,
+          savedBy: 'u1',
+          sourceKind: 'clip',
+          url: '',
+          canonicalUrl: '',
+          title: 'Article',
+          siteName: '',
+          author: '',
+          excerpt: '',
+          readingMinutes: 1,
+          publishedAt: null,
+          isRead: true,
+          isStarred: false,
+          isArchived: false,
+          tags: [],
+          highlightCount: highlights.length,
+          createdAt: 1,
+          updatedAt: 1,
+        },
         contentMarkdown: 'Body.',
         highlights,
       }),
@@ -133,13 +156,13 @@ describe('a highlight in the reader', () => {
 
   it('offers its change only to the one who marked it, and keeps the new note and colour', async () => {
     const patchHighlight = vi.fn(
-      (_ws: string, _place: unknown, change: { note?: string; color?: string }) =>
+      (_ws: string, _place: unknown, change: { note?: string; color?: HighlightColor }) =>
         Promise.resolve({ ...highlightOf('mine', true), ...change }),
     );
     const api = apiWith({
       item: itemOf([highlightOf('mine', true), highlightOf('theirs', false)]),
       patchHighlight,
-    } as Partial<ReaderApi>);
+    });
     const { store, detail } = await opened(api);
     render(ReaderHighlights, { props: { store, detail } });
 
@@ -167,7 +190,7 @@ describe('a highlight in the reader', () => {
     const api = apiWith({
       item: itemOf([highlightOf('mine', true)]),
       patchHighlight: vi.fn(() => Promise.reject(forbidden())),
-    } as Partial<ReaderApi>);
+    });
     const { store, detail } = await opened(api);
     render(ReaderHighlights, { props: { store, detail } });
 

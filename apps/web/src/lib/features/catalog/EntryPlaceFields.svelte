@@ -56,9 +56,8 @@
   );
 
   async function parseText(raw: string): Promise<void> {
-    const parser = hub.api.parseLocation;
     const text = raw.trim();
-    if (!parser || text === '') return;
+    if (!hub.api.parseLocation || text === '') return;
     const turn = ++parseSeq;
     controller?.abort();
     const stop = new AbortController();
@@ -66,7 +65,7 @@
     parsing = true;
     parseProblem = '';
     try {
-      const result = await parser(hub.workspaceId, text, stop.signal);
+      const result = await hub.api.parseLocation(hub.workspaceId, text, stop.signal);
       if (turn !== parseSeq) return;
       parsed = result;
       draft.clearPlace = false;

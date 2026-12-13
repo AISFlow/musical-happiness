@@ -220,11 +220,11 @@ export interface CatalogsApi {
     target: { catalogId?: string | undefined; category?: CatalogCategory | undefined },
   ): Promise<CatalogPlacesImported>;
   /** Reads coordinates and an optional label from a map link or coordinate text (offline). */
-  parseLocation?(
+  parseLocation?: (
     workspaceId: string,
     text: string,
     signal?: AbortSignal,
-  ): Promise<TripParsedLocation>;
+  ) => Promise<TripParsedLocation>;
 }
 
 export interface CatalogsOfBackend {

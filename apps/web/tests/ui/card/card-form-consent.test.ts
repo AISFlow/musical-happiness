@@ -29,7 +29,9 @@ const SAMPLE_CONSENT: FormConsentRecord = {
 function fakeCard(overrides: Partial<CardSummary> = {}): CardSummary {
   return {
     id: 'card-1',
-    boardId: 'board-1',
+    containerId: 'board-1',
+    parentId: 'board-1',
+    type: 'card',
     title: 'Intake submission',
     createdBy: '',
     modifiedBy: '',
@@ -37,6 +39,8 @@ function fakeCard(overrides: Partial<CardSummary> = {}): CardSummary {
     updatedAt: Date.UTC(2026, 9, 1, 9, 30),
     fields: { properties: {}, icon: '', isTemplate: false, contentOrder: [] },
     hasBody: false,
+    tasksTotal: 0,
+    tasksDone: 0,
     ...overrides,
   };
 }

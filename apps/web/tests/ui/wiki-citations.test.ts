@@ -119,8 +119,9 @@ describe('wiki page citations', () => {
       quote: 'New wiki quote',
     });
 
-    const deleteButtons = screen.getAllByTestId('card-citation-delete');
-    await fireEvent.click(deleteButtons[0] as HTMLElement);
+    const [firstDelete] = screen.getAllByTestId('card-citation-delete');
+    if (!firstDelete) throw new Error('expected delete button');
+    await fireEvent.click(firstDelete);
     await waitFor(() => {
       expect(deleteBlockCitation).toHaveBeenCalledWith(workspaceId, 'wiki-1', 'page-1', 'cite-1');
     });
