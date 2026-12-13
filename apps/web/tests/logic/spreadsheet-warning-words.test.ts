@@ -56,7 +56,10 @@ describe('warningLine', () => {
 
   it('names a cell by its row and its column letters, as the sheet does', async () => {
     expect(warningLine(EVERY.valueMismatch)).toBe(
-      'Row 6, column AB: The value doesn’t fit a Number property, and was left out',
+      'Row 6, column AB: The value doesn’t fit this property type (Number), and was left out',
+    );
+    expect(warningLine({ code: 'valueMismatch', row: 2, column: 0, propertyType: 'email' })).toBe(
+      'Row 2, column A: The value doesn’t fit this property type (Email), and was left out',
     );
     await setLocale('ko', { reload: false });
     expect(warningLine(EVERY.choicesDropped)).toBe(

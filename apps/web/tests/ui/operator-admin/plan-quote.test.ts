@@ -282,4 +282,68 @@ describe('Operator PlanForm server-owned quote and tier flags', () => {
     expect(screen.getByTestId('operator-plan-auto-snap')).toHaveTextContent('5');
     expect(quoteSpy).toHaveBeenLastCalledWith({ tier: 'team', billingMode: 'per_seat', seats: 5 });
   });
+
+  it('invalidates stale in-flight quote and re-quotes cleanly when toggling alphaEarlyAdopter switches tier', async () => {
+    const quoteSpy = vi.fn<(request: PlanQuoteRequest) => void>();
+    let resolveStaleTeamQuote!: () => void;
+    await openPlansTab((api) => {
+      const origEntitlements = api.orgEntitlements.bind(api);
+      api.orgEntitlements = async (orgId) => {
+        const view = await origEntitlements(orgId);
+        // Make `team` ineligible for alpha so toggling alpha switches to `edu_pro` (per-seat capable).
+        return {
+          ...view,
+          tiers: view.tiers.map((row) =>
+            row.tier === 'team' ? { ...row, allowsAlphaEarlyAdopter: false } : row,
+          ),
+        };
+      };
+      const origQuote = api.quotePlan?.bind(api);
+      if (!origQuote) throw new Error('quotePlan missing on MemoryOperatorAdmin');
+      api.quotePlan = (req) => {
+        quoteSpy(req);
+        if (req.tier === 'team' && req.seats === 2) {
+          return new Promise((resolve) => {
+            resolveStaleTeamQuote = () => {
+              void origQuote(req).then((base) => {
+                resolve({
+                  ...base,
+                  billingMode: 'flat',
+                  licensedSeats: null,
+                  snappedToFlat: true,
+                  breakEvenSeats: 2,
+                });
+              });
+            };
+          });
+        }
+        return origQuote(req);
+      };
+      return api;
+    });
+
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('operator-plan-billing-mode'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '2' },
+    });
+    await waitFor(() => {
+      expect(quoteSpy).toHaveBeenCalledWith({ tier: 'team', billingMode: 'per_seat', seats: 2 });
+    });
+
+    // Toggling alpha switches tier to `edu_pro`: must invalidate the pending `team` quote and re-quote `edu_pro`.
+    await fireEvent.click(screen.getByTestId('operator-plan-alpha'));
+    expect(screen.getByTestId('operator-plan-tier')).toHaveValue('edu_pro');
+    await waitFor(() => {
+      expect(quoteSpy).toHaveBeenCalledWith({ tier: 'edu_pro', billingMode: 'per_seat', seats: 2 });
+    });
+
+    // Late resolution of the superseded `team` quote must NOT snap `edu_pro` to flat.
+    resolveStaleTeamQuote();
+    await settle();
+    expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('per_seat');
+    expect(screen.queryByTestId('operator-plan-auto-snap')).toBeNull();
+  });
 });

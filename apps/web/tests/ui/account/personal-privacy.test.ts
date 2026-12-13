@@ -590,6 +590,63 @@ describe('PersonalPrivacySection’s sign-in choices', () => {
       );
     });
   });
+
+  it('removes an organization confirmed to have OIDC disabled during retry while preserving still-unread ones', async () => {
+    const workspaces = [
+      { id: 'w-a', title: 'Acme', orgId: 'org-acme' },
+      { id: 'w-b', title: 'Beta', orgId: 'org-beta' },
+      { id: 'w-c', title: 'Gamma', orgId: 'org-gamma' },
+    ];
+    let attempt = 0;
+    const read = (signal?: AbortSignal) => {
+      attempt += 1;
+      return signInChoices(
+        workspaces,
+        (orgId) => {
+          if (attempt === 1) {
+            if (orgId === 'org-acme') {
+              return Promise.resolve({
+                organization: { id: 'org-acme', name: 'Acme', oidc: true },
+                registrationOpen: true,
+              });
+            }
+            if (orgId === 'org-gamma') {
+              return Promise.resolve({
+                organization: { id: 'org-gamma', name: 'Gamma', oidc: true },
+                registrationOpen: true,
+              });
+            }
+            return Promise.reject(new Error('beta down'));
+          }
+          // Retry: Acme now has OIDC disabled, Gamma times out (still unread), Beta still fails.
+          if (orgId === 'org-acme') {
+            return Promise.resolve({
+              organization: { id: 'org-acme', name: 'Acme', oidc: false },
+              registrationOpen: true,
+            });
+          }
+          return Promise.reject(new Error('still failing'));
+        },
+        { signal },
+      );
+    };
+    renderOld(read);
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    await waitFor(() => {
+      expect(
+        screen.getAllByTestId('export-archive-sign-in-again').map((b) => b.textContent.trim()),
+      ).toEqual(['Sign in again through Acme', 'Sign in again through Gamma']);
+    });
+
+    await fireEvent.click(screen.getByTestId('export-archive-providers-retry'));
+    await waitFor(() => {
+      const buttons = screen.getAllByTestId('export-archive-sign-in-again');
+      // Acme confirmed `oidc: false` -> removed immediately; Gamma failed on retry -> preserved.
+      expect(buttons.map((b) => b.textContent.trim())).toEqual(['Sign in again through Gamma']);
+    });
+    expect(screen.getByTestId('export-archive-providers-unread')).toBeInTheDocument();
+  });
 });
 
 describe('PersonalPrivacySection asked for by name', () => {
