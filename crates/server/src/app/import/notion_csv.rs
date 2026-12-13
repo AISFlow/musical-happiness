@@ -7,10 +7,9 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
-    CardPropertyDefinition, JsonMap, PROPERTY_NAME_MAX_CHARS, PropertyColor, PropertyOption,
-    PropertyType, check_date_value, is_email_address, is_web_address, new_id,
-    parse_checkbox as parse_spreadsheet_checkbox, parse_day as parse_spreadsheet_day,
-    parse_number as parse_spreadsheet_number,
+    CardPropertyDefinition, JsonMap, PropertyColor, PropertyOption, PropertyType, check_date_value,
+    is_email_address, is_web_address, new_id, parse_checkbox as parse_spreadsheet_checkbox,
+    parse_day as parse_spreadsheet_day, parse_number as parse_spreadsheet_number,
 };
 use serde_json::{Map, Value};
 
@@ -186,7 +185,7 @@ fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvData
         if truncated {
             truncated_headers.push(truncate_chars(raw_name.trim(), 80));
         }
-        let kind = infer_column_kind(&col_name, &values);
+        let kind = infer_column_kind(&raw_name, &values);
         plans.push(build_column_plan(&col_name, kind, &values));
     }
 
@@ -267,11 +266,7 @@ fn build_column_plan(name: &str, kind: InferredKind, values: &[&str]) -> ColumnP
 
     let definition = CardPropertyDefinition {
         options: options_list,
-        ..CardPropertyDefinition::new(
-            prop_id.clone(),
-            truncate_chars(name.trim(), PROPERTY_NAME_MAX_CHARS),
-            kind.property_type(),
-        )
+        ..CardPropertyDefinition::new(prop_id.clone(), name.to_owned(), kind.property_type())
     };
     ColumnPlan {
         prop_id,
