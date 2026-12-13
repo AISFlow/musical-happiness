@@ -7,6 +7,8 @@ import type { PagePlace } from '../logic/page-moves.ts';
 import type { Container } from '../logic/wire.ts';
 
 import {
+  accessOf,
+  containerOnly,
   type Change,
   type DeletedItem,
   type ImportPageOptions,
@@ -136,23 +138,19 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
         this.#apply(change);
       });
       const backend = this.workspace.backend;
+      const permSeq = this.permGate.nextSeq();
       const wikiRead = containerOfWorkspace(backend, this.wikiId, this.workspace.info?.id, 'wiki');
       const membersRead = backend.members(this.wikiId);
-      const permSeq = this.permGate.nextSeq();
-      const permissionsRead = backend.myPermissions(this.wikiId);
       const pagesRead = this.#wikis.pages(this.wikiId);
       // dropped: `pagesRead` is awaited below, error and all; this keeps it from being unhandled until then
       pagesRead.catch(() => undefined);
       if (initialPageId) this.showPage(initialPageId, speculative);
       else this.speculativePageId = undefined;
 
-      const [wiki, members, permissions] = await Promise.all([
-        wikiRead,
-        membersRead,
-        permissionsRead,
-      ]);
+      const [wikiLoaded, members] = await Promise.all([wikiRead, membersRead]);
       if (this.isClosed() || reading !== this.currentReading()) return;
-      this.applyLoadedContainer(wiki, members, permissions, membersTold, permSeq);
+      const wiki = containerOnly(wikiLoaded);
+      this.applyLoadedContainer(wiki, members, accessOf(wikiLoaded), membersTold, permSeq);
       const earlyPending = this.permGate.pendingAfter(permSeq);
       if (earlyPending) {
         await earlyPending;
@@ -254,20 +252,19 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
     const membersTold = this.people.told;
     const permSeq = this.permGate.nextSeq();
     try {
-      const [wiki, pages, members, permissions] = await Promise.all([
+      const [wikiLoaded, pages, members] = await Promise.all([
         this.workspace.backend.container(this.wikiId),
         this.#wikis.pages(this.wikiId),
         this.workspace.backend.members(this.wikiId),
-        this.workspace.backend.myPermissions(this.wikiId),
       ]);
       if (this.isClosed() || reading !== this.currentReading()) return;
-      this.permGate.take(permissions, permSeq);
+      this.permGate.take(accessOf(wikiLoaded), permSeq);
       const pendingPermissions = this.permGate.pendingAfter(permSeq);
       if (pendingPermissions) {
         await pendingPermissions;
         if (this.isClosed() || reading !== this.currentReading()) return;
       }
-      this.takeWiki(wiki);
+      this.takeWiki(containerOnly(wikiLoaded));
       if (membersTold === this.people.told) this.members = members;
       this.applyRefreshedItems(pages, before, mark);
     } catch (error) {

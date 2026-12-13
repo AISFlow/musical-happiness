@@ -85,10 +85,11 @@
     guest: m.people_role_guest,
   };
 
-  /** What a member may be made by a change of role: what the server takes. */
+  /** What a member may be made by a change of role: server-authoritative `assignableRoles`. */
   function rolesFor(member: WorkspaceMember): WorkspaceRole[] {
-    if (member.role === 'guest') return ['guest'];
-    return member.role === 'admin' ? ['admin', 'member'] : ['admin', 'member', 'guest'];
+    const assignable = member.assignableRoles ?? [];
+    if (assignable.length === 0) return [member.role];
+    return assignable.includes(member.role) ? assignable : [member.role, ...assignable];
   }
 
   const context = $derived({
@@ -292,6 +293,7 @@
           {@const person = workspace.user(member.userId) ?? member}
           {@const name = userDisplayName(person)}
           {@const self = member.userId === workspace.me?.id}
+          {@const roleOptions = rolesFor(member)}
           <li
             class="flex min-h-8 flex-wrap items-center gap-2 roomy:min-h-touch"
             data-member={member.username}
@@ -311,12 +313,12 @@
                 class="h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
                 aria-label={m.people_role_of({ name })}
                 value={member.role}
-                disabled={working || self || member.role === 'guest'}
+                disabled={working || self || roleOptions.length <= 1}
                 onchange={(event) => {
                   chooseRole(member, event.currentTarget.value as WorkspaceRole);
                 }}
               >
-                {#each rolesFor(member) as role (role)}
+                {#each roleOptions as role (role)}
                   <option value={role}>{ROLE_LABELS[role]()}</option>
                 {/each}
               </select>

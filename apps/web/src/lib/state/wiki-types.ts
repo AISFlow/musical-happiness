@@ -13,7 +13,7 @@
 import type { DocNode } from '../editor/schema.ts';
 import type { Container, ContainerVisibility, MemberRole } from '../logic/wire.ts';
 
-import type { BodyWrite, Comment, CommentVersion } from './backend.ts';
+import type { BodyWrite, Comment, CommentVersion, InitialContainerMembers } from './backend.ts';
 import type { BodyVersions } from './body-versions.ts';
 import type { WithReactions } from './reaction-types.ts';
 import type { DeletedItem, Paging } from './trash-reads.ts';
@@ -52,6 +52,7 @@ export interface WikiDraft {
   /** `open`: for whoever works in the workspace to find and join; `private`: for whom it is shared with. */
   visibility: ContainerVisibility;
   minimumRole?: Exclude<MemberRole, '' | 'admin'>;
+  members?: InitialContainerMembers | undefined;
 }
 
 /** A page to make; the backend gives it its identifier, times and place (`order`). */

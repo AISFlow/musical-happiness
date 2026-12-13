@@ -43,13 +43,22 @@ export interface BoardSyncInternals {
 export function applyBoardChange(internals: BoardSyncInternals, change: Change): void {
   const { store, lastComments, boardWrites, people } = internals;
   switch (change.kind) {
-    case 'container':
+    case 'container': {
       if (store.missing) {
         void store.load();
         break;
       }
+      const prev = store.board;
       if (boardWrites.receive(change.container)) internals.takeBoard(change.container);
+      if (
+        prev?.visibility !== change.container.visibility ||
+        prev.minimumRole !== change.container.minimumRole ||
+        prev.isTemplate !== change.container.isTemplate
+      ) {
+        void internals.refreshPermissions();
+      }
       break;
+    }
     case 'containerDeleted':
       store.workspace.evictContainer(store.boardId);
       if (store.board?.visibility === 'open' && !store.board.isTemplate && !store.isClosed()) {
@@ -131,7 +140,7 @@ export async function refreshBoard(internals: BoardSyncInternals): Promise<void>
     );
     if (reading !== internals.currentRefresh() || internals.isInactive()) return;
     if (boardWrites.receive(board)) internals.takeBoard(board);
-    [store.permissions, store.permissionsRole] = [permissions, store.role];
+    store.permissions = permissions;
     store.views = reread(store.views, views, viewsBefore, (view) => viewWrites.receive(view));
     const shown = store.cards;
     const read = cards.map((card) => lastComments.settle(card, heard));

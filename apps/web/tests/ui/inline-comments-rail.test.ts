@@ -3,9 +3,10 @@
  * create/reply/edit/delete/resolve/reopen lifecycle, tab switching, bulk suggestions,
  * and responsive presentation (`docked` / `drawer` / `sheet`).
  */
-import { fireEvent, render, screen } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { INLINE_COMMENTS } from '$lib/api/contract-bounds.ts';
 import InlineCommentsRail from '$lib/features/card/inline-review/InlineCommentsRail.svelte';
 import { InlineCommentsStore } from '$lib/features/card/inline-review/store.svelte.ts';
 import type { InlineCommentThread } from '$lib/state/inline-comments-types.ts';
@@ -166,5 +167,83 @@ describe('InlineCommentsRail component', () => {
     expect(screen.getByTestId('inline-comments-rail').dataset.presentation).toBe('sheet');
     await fireEvent.click(screen.getByTestId('suggestions-accept-all'));
     expect(onAcceptAllSuggestions).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  it('trusts per-message server canEdit/canDelete flags and enforces contract bodyMaxChars', async () => {
+    const baseMessage = sampleOpen.messages[0];
+    if (!baseMessage) throw new Error('expected sample message');
+    const thread: InlineCommentThread = {
+      ...sampleOpen,
+      messages: [
+        {
+          ...baseMessage,
+          id: '01930000-0000-7000-8000-00000000m010',
+          authorId: '01930000-0000-7000-8000-00000000c001',
+          body: 'Author locked by server',
+          canEdit: false,
+          canDelete: false,
+        },
+        {
+          ...baseMessage,
+          id: '01930000-0000-7000-8000-00000000m011',
+          authorId: '01930000-0000-7000-8000-00000000c999',
+          body: 'Server granted delete',
+          canEdit: true,
+          canDelete: true,
+        },
+      ],
+    };
+    render(InlineCommentsRail, {
+      props: {
+        presentation: 'docked',
+        open: true,
+        tab: 'open',
+        openThreads: [thread],
+        resolvedThreads: [],
+        suggestions: [],
+        activeThreadId: undefined,
+        activeSuggestionId: undefined,
+        pendingSelection: { from: 1, to: 10, quote: 'selected text' },
+        loading: false,
+        failed: false,
+        busy: false,
+        error: undefined,
+        canComment: true,
+        canEdit: true,
+        canAdmin: false,
+        currentUserId: '01930000-0000-7000-8000-00000000c001',
+        resolveUser: () => 'Alice',
+        onTabChange: vi.fn(),
+        onClose: vi.fn(),
+        onRetry: vi.fn(),
+        onSubmitNewThread: vi.fn(async () => true),
+        onCancelNewThread: vi.fn(),
+        onSelectThread: vi.fn(),
+        onReplyThread: vi.fn(async () => true),
+        onEditMessage: vi.fn(async () => true),
+        onDeleteMessage: vi.fn(async () => true),
+        onResolveThread: vi.fn(async () => undefined),
+        onReopenThread: vi.fn(async () => undefined),
+        onSelectSuggestion: vi.fn(),
+        onAcceptSuggestion: vi.fn(),
+        onRejectSuggestion: vi.fn(),
+        onAcceptAllSuggestions: vi.fn(),
+        onRejectAllSuggestions: vi.fn(),
+      },
+    });
+
+    // Only message #2 (server canEdit/canDelete = true) gets Edit/Delete buttons,
+    // even though currentUserId is message #1's author and canAdmin is false.
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+    const max = String(INLINE_COMMENTS.bodyMaxChars);
+    expect(screen.getByTestId('inline-comment-composer-input')).toHaveAttribute('maxlength', max);
+    expect(screen.getByTestId('inline-thread-reply-input')).toHaveAttribute('maxlength', max);
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByTestId('inline-message-edit-input')).toHaveAttribute('maxlength', max);
+    cleanup();
   });
 });
+
+afterEach(cleanup);

@@ -723,8 +723,8 @@ describe('an open course', () => {
     });
     vi.spyOn(made.other, 'myPermissions').mockImplementation((id) => {
       myPermCalls += 1;
-      // Call #1 is `load()`'s `myPermissions`; call #2 is `refreshPermissions()` from the WS `members` event.
-      if (myPermCalls === 2) return refreshPermissionsGate;
+      // Call #1 is `refreshPermissions()` from the WS `members` event (`load()` reads permissions from `container()`).
+      if (myPermCalls === 1) return refreshPermissionsGate;
       return realMyPermissions(id);
     });
 
@@ -756,11 +756,11 @@ describe('an open course', () => {
       expect(store.status).toBe('loading');
       expect(heldMembersChange?.kind).toBe('members');
 
-      // Deliver the WS `members` event while `load()` is in flight; `refreshPermissions()` starts call #2.
+      // Deliver the WS `members` event while `load()` is in flight; `refreshPermissions()` starts call #1.
       if (!heldMembersChange || !activeListener) throw new Error('expected held members change');
       activeListener(heldMembersChange);
       await settle();
-      expect(myPermCalls).toBe(2);
+      expect(myPermCalls).toBe(1);
 
       // `units()` finishes BEFORE `refreshPermissions()` call #2 resolves:
       // `load()` applies its own fresh `canEdit: true` (`permSeq > appliedSeq`) and waits for pending `refreshPermissions()`
@@ -1036,7 +1036,7 @@ describe('an open course', () => {
       let calls = 0;
       const permSpy = vi.spyOn(made.other, 'myPermissions').mockImplementation((id) => {
         calls += 1;
-        if (calls === 2) {
+        if (calls === 1) {
           return new Promise<ContainerPermissions>((resolve) => {
             resolveSlowStaleA = resolve;
           });
@@ -1074,7 +1074,7 @@ describe('an open course', () => {
       let rejectLatestRefresh: ((err: Error) => void) | undefined;
       permSpy.mockImplementation((id) => {
         permCall2 += 1;
-        if (permCall2 === 2) {
+        if (permCall2 === 1) {
           return new Promise<ContainerPermissions>((_, reject) => {
             rejectLatestRefresh = reject;
           });
@@ -1117,14 +1117,14 @@ describe('an open course', () => {
       let rejectNewerB: ((err: Error) => void) | undefined;
       permSpy.mockImplementation((id) => {
         permCall3 += 1;
-        // Call 1: `loading3`'s `myPermissions` (`canEdit: true`).
-        if (permCall3 === 2) {
+        // `loading3` reads permissions from `container()`; WS refreshes start at call 1.
+        if (permCall3 === 1) {
           // Stalled older refresh A: never resolves before `loading3` finishes.
           return new Promise<ContainerPermissions>((resolve) => {
             resolveStalledA = resolve;
           });
         }
-        if (permCall3 === 3) {
+        if (permCall3 === 2) {
           // Newer refresh B: fails with 500, superseding stalled A.
           return new Promise<ContainerPermissions>((_, reject) => {
             rejectNewerB = reject;

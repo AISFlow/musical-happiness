@@ -230,7 +230,7 @@
       <WikiJoin
         kind="journal"
         joining={store.joining}
-        role={store.journal?.minimumRole}
+        role={store.joinRole}
         onJoin={() => void store.join()}
       />
     {/if}

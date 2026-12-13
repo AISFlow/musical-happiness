@@ -17,22 +17,23 @@ export function makeNew(
   kind: NewKind,
   draft: ContainerDraft,
 ): Promise<Container | undefined> {
+  const privateMembers = draft.visibility === 'private' ? draft.members : undefined;
   switch (kind) {
     case 'board': {
       if (draft.template === 'academic-rnr') {
         const into = workspace.info;
         return import('$lib/state/rnr-board.ts').then(({ newRnrBoard }) =>
-          newRnrBoard(workspace, draft, into),
+          newRnrBoard(workspace, { ...draft, members: privateMembers }, into),
         );
       }
       return workspace.createBoard(
-        { ...draft, scaffold: true },
+        { ...draft, members: privateMembers, scaffold: true },
         m['View.NewBoardTitle'](),
         m.shell_new_board_status(),
       );
     }
     case 'wiki':
-      return createWiki(workspace, draft);
+      return createWiki(workspace, { ...draft, members: privateMembers });
     case 'journal': {
       const into = workspace.info;
       return import('$lib/state/journal-create.ts').then(({ newJournal }) =>

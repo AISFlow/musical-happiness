@@ -21,7 +21,13 @@ import {
   type PropertyValue,
 } from '../logic/wire.ts';
 
-import type { Backend, CardSummary } from './backend.ts';
+import type {
+  Backend,
+  CardSummary,
+  Comment,
+  ContainerPermissions,
+  ContainerRead,
+} from './backend.ts';
 import { quickFilters } from './board-quick.svelte.ts';
 import { DeviceToday } from './device-today.svelte.ts';
 import { BackendError } from './problems.ts';
@@ -37,7 +43,7 @@ export async function containerOfWorkspace(
   containerId: string,
   workspaceId: string | undefined,
   kind: ContainerKind = 'board',
-): Promise<Container> {
+): Promise<ContainerRead> {
   const board = await backend.container(containerId);
   if (board.workspaceId !== workspaceId) {
     throw new BackendError(404, { detail: 'the board is of another workspace' });
@@ -48,34 +54,43 @@ export async function containerOfWorkspace(
   return board;
 }
 
-const ROLE_RANK: Record<Exclude<MemberRole, ''>, number> = {
-  viewer: 1,
-  commenter: 2,
-  editor: 3,
-  admin: 4,
-};
-
+/** Effective role of a container member, trusting the server-computed `effectiveRole`. */
 export function roleOf(member: ContainerMember | undefined): MemberRole {
   if (!member) return '';
-  if (!member.inheritedRole) return member.role;
-  return ROLE_RANK[member.inheritedRole] > ROLE_RANK[member.role]
-    ? member.inheritedRole
-    : member.role;
+  return member.effectiveRole ?? member.role;
+}
+
+/** A comment record from list reads (carrying server `canEdit`/`canDelete`) or raw author ID. */
+export type CommentRightsTarget = string | Pick<Comment, 'createdBy' | 'canEdit' | 'canDelete'>;
+
+/**
+ * Whether the caller may edit a block comment: uses server per-comment `canEdit` when present,
+ * falling back strictly to authoritative server `ContainerPermissions` for un-refetched `Block`
+ * echoes (`create`/`patch`/`restore` and WebSocket `blockChanged`).
+ */
+export function canEditBlockComment(
+  target: CommentRightsTarget,
+  permissions: ContainerPermissions,
+  readerId: string | undefined,
+): boolean {
+  if (typeof target !== 'string' && target.canEdit !== undefined) return target.canEdit;
+  const createdBy = typeof target === 'string' ? target : target.createdBy;
+  return permissions.canManageOthersComments || (permissions.canComment && createdBy === readerId);
 }
 
 /**
- * Whether a reader of `role` changes, deletes and brings back a comment that
- * `createdBy` wrote: their own when they may comment, anyone's when they are
- * an admin (the user's decision of 2026-11-11 22:13 KST; `patchPageComment`
- * in `contracts/openapi.json`), as `BoardStore.canEditComment` has it of a board.
+ * Whether the caller may delete a block comment: uses server per-comment `canDelete` when present,
+ * falling back strictly to authoritative server `ContainerPermissions` for un-refetched `Block`
+ * echoes (`create`/`patch`/`restore` and WebSocket `blockChanged`).
  */
-export function canChangeComment(
-  role: MemberRole,
-  createdBy: string,
+export function canDeleteBlockComment(
+  target: CommentRightsTarget,
+  permissions: ContainerPermissions,
   readerId: string | undefined,
 ): boolean {
-  if (role === 'admin') return true;
-  return (role === 'editor' || role === 'commenter') && createdBy === readerId;
+  if (typeof target !== 'string' && target.canDelete !== undefined) return target.canDelete;
+  const createdBy = typeof target === 'string' ? target : target.createdBy;
+  return permissions.canManageOthersComments || (permissions.canComment && createdBy === readerId);
 }
 
 /** A container with its workspace visibility set to `'open'` or `'private'`. */

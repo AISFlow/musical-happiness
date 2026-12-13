@@ -23,18 +23,36 @@ describe('the share dialog', () => {
     expect(roleOfMember(member('viewer'))).toBe('viewer');
   });
 
-  it('keeps direct role controls separate from the highest inherited access', () => {
-    const inherited = { ...member('viewer'), inheritedRole: 'editor' as const };
+  it('keeps direct role controls separate from server-authoritative effectiveRole', () => {
+    const inherited = {
+      ...member('viewer'),
+      inheritedRole: 'editor' as const,
+      effectiveRole: 'editor' as const,
+    };
     expect(roleOfMember(inherited)).toBe('viewer');
     expect(roleOf(inherited)).toBe('editor');
-    expect(roleOf({ ...inherited, role: 'admin' })).toBe('admin');
-    expect(roleOf({ ...member('editor'), inheritedRole: 'commenter' })).toBe('editor');
-    expect(roleOf({ ...member('viewer'), inheritedRole: 'viewer', synthetic: true })).toBe(
-      'viewer',
-    );
-    expect(roleOf({ ...member('editor'), inheritedRole: 'viewer', synthetic: true })).toBe(
-      'editor',
-    );
+    expect(roleOf({ ...inherited, role: 'admin', effectiveRole: 'admin' })).toBe('admin');
+    expect(
+      roleOf({ ...member('editor'), inheritedRole: 'commenter', effectiveRole: 'editor' }),
+    ).toBe('editor');
+    expect(
+      roleOf({
+        ...member('viewer'),
+        inheritedRole: 'viewer',
+        effectiveRole: 'viewer',
+        synthetic: true,
+      }),
+    ).toBe('viewer');
+    expect(
+      roleOf({
+        ...member('editor'),
+        inheritedRole: 'viewer',
+        effectiveRole: 'editor',
+        synthetic: true,
+      }),
+    ).toBe('editor');
+    // Without `effectiveRole`, falls back to the direct `role` without client-side ranking.
+    expect(roleOf({ ...member('viewer'), inheritedRole: 'editor' })).toBe('viewer');
   });
 
   it('makes the public link the reader’s address of the board, the read token in it', () => {

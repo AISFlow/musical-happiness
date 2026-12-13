@@ -14,6 +14,7 @@ import type {
   NewInlineCommentThreadRequest,
 } from '../inline-comments-types.ts';
 
+import { memoryInlineCommentRights } from './container-access.ts';
 import type { World } from './world.ts';
 
 const threadsByWorld = new WeakMap<World, Map<string, InlineCommentThread[]>>();
@@ -50,6 +51,22 @@ export class MemoryInlineComments implements InlineCommentsApi {
     return Promise.resolve(done);
   }
 
+  #withRights(thread: InlineCommentThread): InlineCommentThread {
+    const cloned = structuredClone(thread);
+    cloned.messages = cloned.messages.map((message) => ({
+      ...message,
+      ...memoryInlineCommentRights(this.#world, this.#userId, cloned.containerId, message.authorId),
+    }));
+    return cloned;
+  }
+
+  #messageWithRights(containerId: string, message: InlineCommentMessage): InlineCommentMessage {
+    return {
+      ...structuredClone(message),
+      ...memoryInlineCommentRights(this.#world, this.#userId, containerId, message.authorId),
+    };
+  }
+
   list(
     _workspaceId: string,
     blockId: string,
@@ -58,7 +75,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     const found = blockThreads(this.#world, blockId).filter(
       (thread) => status === 'all' || thread.status === status,
     );
-    return Promise.resolve(structuredClone(found));
+    return Promise.resolve(found.map((thread) => this.#withRights(thread)));
   }
 
   createThread(
@@ -106,8 +123,9 @@ export class MemoryInlineComments implements InlineCommentsApi {
     };
     list.push(thread);
     // No shared document here to mark the text in, as the server does.
-    if (request.anchor) return this.#told(blockId, { ...structuredClone(thread), anchored: false });
-    return this.#told(blockId, structuredClone(thread));
+    if (request.anchor)
+      return this.#told(blockId, { ...this.#withRights(thread), anchored: false });
+    return this.#told(blockId, this.#withRights(thread));
   }
 
   addMessage(
@@ -138,7 +156,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     };
     thread.messages.push(message);
     thread.updatedAt = now;
-    return this.#told(blockId, structuredClone(message));
+    return this.#told(blockId, this.#messageWithRights(thread.containerId, message));
   }
 
   patchMessage(
@@ -164,7 +182,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     message.body = body;
     message.editedAt = now;
     thread.updatedAt = now;
-    return this.#told(blockId, structuredClone(message));
+    return this.#told(blockId, this.#messageWithRights(thread.containerId, message));
   }
 
   deleteMessage(
@@ -200,7 +218,7 @@ export class MemoryInlineComments implements InlineCommentsApi {
     thread.resolvedBy = this.#userId;
     thread.resolvedAt = now;
     thread.updatedAt = now;
-    return this.#told(blockId, structuredClone(thread));
+    return this.#told(blockId, this.#withRights(thread));
   }
 
   reopenThread(
@@ -215,6 +233,6 @@ export class MemoryInlineComments implements InlineCommentsApi {
     thread.resolvedBy = null;
     thread.resolvedAt = null;
     thread.updatedAt = now;
-    return this.#told(blockId, structuredClone(thread));
+    return this.#told(blockId, this.#withRights(thread));
   }
 }

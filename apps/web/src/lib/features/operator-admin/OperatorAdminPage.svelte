@@ -76,6 +76,9 @@
           // dropped: the store keeps the error in `destructionError`, which the tab shows
           void store.loadDestructions({ reset: true }).catch(() => undefined);
         }
+        if (!store.pendingDeletions.loaded && !store.pendingDeletions.loading) {
+          void store.pendingDeletions.load({ reset: true });
+        }
       } else if (tab === 'mail') {
         if (!store.mail.loaded && !store.mail.loading) {
           void store.mail.load({ reset: true });

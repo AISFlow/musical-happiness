@@ -254,7 +254,11 @@ describe('a write off the body of an open board the reader is no member of', () 
     expect(made.workspace.problems).toHaveLength(0);
     expect(board.joinable).toBe(false);
     // What the reader may do was read again for the role the join gave, and is taken as read.
-    expect([board.role, board.permissionsRole]).toEqual(['editor', 'editor']);
+    expect([board.role, board.permissions.canEdit, board.permissions.joinPermissions]).toEqual([
+      'editor',
+      true,
+      undefined,
+    ]);
     expect(board.effectivePermissions).toBe(board.permissions);
     const joined = (made.world.members.get(board.boardId) ?? []).filter(
       (member) => member.userId === readerId,

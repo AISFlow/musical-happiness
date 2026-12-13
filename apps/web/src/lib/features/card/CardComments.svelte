@@ -266,7 +266,7 @@
               </span>
             {/if}
           </p>
-          {#if editing?.id === comment.id && board.canEditComment(comment.createdBy)}
+          {#if editing?.id === comment.id && board.canEditComment(comment)}
             <!-- Kept only while the reader may still change it (a role can be taken away meanwhile). -->
             <form
               class="mt-1 flex flex-col gap-2"
@@ -360,7 +360,7 @@
             <HistoryIcon aria-hidden="true" />
           </IconButton>
         {/if}
-        {#if text !== undefined && editing?.id !== comment.id && board.canEditComment(comment.createdBy)}
+        {#if text !== undefined && editing?.id !== comment.id && board.canEditComment(comment)}
           <IconButton
             label={m.card_comment_edit_from({
               when: displayDateTime(comment.createdAt, context),
@@ -374,7 +374,7 @@
             <PencilIcon aria-hidden="true" />
           </IconButton>
         {/if}
-        {#if board.canDeleteComment(comment.createdBy)}
+        {#if board.canDeleteComment(comment)}
           <IconButton
             label={m.card_comment_delete_from({
               when: displayDateTime(comment.createdAt, context),

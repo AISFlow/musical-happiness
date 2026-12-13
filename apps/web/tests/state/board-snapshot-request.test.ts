@@ -95,7 +95,7 @@ function snapshotOf(cards: readonly Record<string, unknown>[]): Record<string, u
       },
     ],
     cards,
-    members: [{ containerId: 'b1', userId: 'u1', role: 'admin' }],
+    members: [{ containerId: 'b1', userId: 'u1', role: 'admin', effectiveRole: 'admin' }],
     permissions: { canEdit: true },
     usersComplete: true,
     users: [
@@ -325,6 +325,7 @@ describe('the snapshot of a board from the server', () => {
         role: 'admin',
         synthetic: false,
         inheritedRole: undefined,
+        effectiveRole: 'admin',
       },
     ]);
     expect(read.users).toMatchObject([{ id: 'u1', username: 'ada', email: '' }]);
@@ -347,6 +348,38 @@ describe('the snapshot of a board from the server', () => {
     // A card read on two pages, as the list moved meanwhile, is kept once, where it came first.
     expect(read.cards).toHaveLength(MAX_PER_PAGE + 1);
     expect(read.cards.at(-1)?.id).toBe('late');
+  });
+
+  it('carries server joinPermissions, joinRole, and member effectiveRole from the snapshot', async () => {
+    serve(() => ({
+      ...snapshotOf([]),
+      members: [
+        {
+          containerId: 'b1',
+          userId: 'u2',
+          role: 'viewer',
+          inheritedRole: 'editor',
+          effectiveRole: 'editor',
+        },
+      ],
+      permissions: { canEdit: false, canComment: false },
+      joinRole: 'editor',
+      joinPermissions: {
+        canEdit: true,
+        canComment: true,
+        canManageProperties: true,
+        canManageVisibility: false,
+        canManageRoles: false,
+        canShare: false,
+        canManageOthersComments: false,
+        canDelete: false,
+      },
+    }));
+    const read = await serverBackend('/base').boardSnapshot('b1');
+    expect(read.members[0]?.effectiveRole).toBe('editor');
+    expect(read.permissions.canEdit).toBe(false);
+    expect(read.permissions.joinRole).toBe('editor');
+    expect(read.permissions.joinPermissions?.canEdit).toBe(true);
   });
 });
 

@@ -172,23 +172,30 @@
   }
 
   /**
-   * Keeps organizations already confirmed on an earlier read if a retry still has
-   * unread lookups, while taking an authoritative full read (`unread === 0`) as-is.
+   * Preserves previously confirmed organizations only when they failed again on
+   * retry (`next.unreadOrgIds`), removing any organization now confirmed without
+   * OIDC immediately and taking a full read (`unread === 0`) as-is.
    */
   function mergeSignInChoices(
     previous: SignInChoices | undefined,
     next: SignInChoices,
   ): SignInChoices {
     if (!previous || next.unread === 0) return next;
+    const unreadIds = next.unreadOrgIds;
     const merged: SignInOrganization[] = [];
     for (const org of previous.organizations) {
       const refreshed = next.organizations.find((item) => item.orgId === org.orgId);
-      merged.push(refreshed ?? org);
+      if (refreshed) merged.push(refreshed);
+      else if (!unreadIds || unreadIds.includes(org.orgId)) merged.push(org);
     }
     for (const org of next.organizations) {
       if (!merged.some((item) => item.orgId === org.orgId)) merged.push(org);
     }
-    return { organizations: merged, unread: next.unread };
+    return {
+      organizations: merged,
+      unread: next.unread,
+      ...(unreadIds ? { unreadOrgIds: unreadIds } : {}),
+    };
   }
 
   /** Reads the organizations to sign in again through, the archive not asked for again. */

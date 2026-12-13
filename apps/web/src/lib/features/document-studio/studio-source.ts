@@ -12,13 +12,12 @@
  * nothing more to do.
  */
 import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
-import { permissionsOfRole } from '$lib/state/authority-types.ts';
-import { roleOf } from '$lib/state/board-parts.ts';
+import { READ_ONLY_PERMISSIONS } from '$lib/state/authority-types.ts';
 import { versionRefusal } from '$lib/state/file-refusal.ts';
 import { FILE_BEING_EDITED } from '$lib/state/file-versions.ts';
 import { isBackendError } from '$lib/state/backend.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
-import { joinedPermissions, JoinOnWrite, joinsOnWrite } from '$lib/state/join-on-write.ts';
+import { JoinOnWrite } from '$lib/state/join-on-write.ts';
 
 export interface StudioFile {
   readonly containerId: string;
@@ -40,21 +39,11 @@ export interface StudioAccess {
  * they are no member of, whose least role edits. Not where it cannot be read.
  */
 export async function writesOnJoin(workspace: Workspace, containerId: string): Promise<boolean> {
-  const { backend } = workspace;
   try {
-    const [container, members] = await Promise.all([
-      backend.container(containerId),
-      backend.members(containerId),
-    ]);
+    const container = await workspace.backend.container(containerId);
     if (container.kind !== 'board' && container.kind !== 'wiki') return false;
     if (container.workspaceId !== workspace.info?.id || container.isTemplate) return false;
-    const me = workspace.me?.id;
-    const member = roleOf(members.find((one) => one.userId === me)) !== '';
-    const joinable = container.visibility === 'open' && !member;
-    return (
-      joinsOnWrite(joinable, workspace, container.minimumRole) &&
-      joinedPermissions(container.minimumRole, false).canEdit
-    );
+    return Boolean(container.joinPermissions?.canEdit);
   } catch {
     return false;
   }
@@ -79,8 +68,9 @@ export function studioVersions(
         return access.joins();
       },
     },
-    async (role) => {
-      const read = await backend.myPermissions(containerId).catch(() => permissionsOfRole(role));
+    async () => {
+      // dropped: failed post-join permissions refresh falls back to read-only until next open
+      const read = await backend.myPermissions(containerId).catch(() => READ_ONLY_PERMISSIONS);
       access.joined(read.canEdit);
     },
   );

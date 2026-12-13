@@ -5,10 +5,14 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { Http } from '$lib/api/http.ts';
+import { ServerOperatorAdmin } from '$lib/api/operator.ts';
 import DestructionsTab from '$lib/features/operator-admin/DestructionsTab.svelte';
+import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
 import SubjectActionPanel from '$lib/features/operator-admin/SubjectActionPanel.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
+import { BackendError, isBackendError, type OperatorAdminApi } from '$lib/state/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
@@ -19,6 +23,7 @@ afterEach(() => {
   cleanup();
   releaseOverlayEntries();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   void setLocale('en', { reload: false });
 });
 
@@ -227,5 +232,201 @@ describe('setUserAdmin in SubjectActionPanel', () => {
       );
     });
     expect(world.users.get(readerId)?.isAdmin).toBe(true);
+  });
+});
+
+async function openDestructionsTab(
+  setupWorld?: (world: ReturnType<typeof seedWorld>['world'], readerId: string) => void,
+  wrapApi?: (api: OperatorAdminApi) => OperatorAdminApi,
+) {
+  const { world, readerId } = seedWorld(await loadTemplates());
+  world.passwords.set(readerId, 'operator-pass-1234');
+  world.passwordConfirmedAt.set(readerId, world.now());
+  ensureSeedComplianceLogs(world, readerId);
+  setupWorld?.(world, readerId);
+  const baseApi: OperatorAdminApi = new MemoryOperatorAdmin(world, readerId);
+  const store = new OperatorAdminStore(wrapApi ? wrapApi(baseApi) : baseApi);
+  await store.load();
+  render(OperatorAdminPage, {
+    props: {
+      store,
+      username: 'hana',
+      hasPassword: true,
+      locale: 'en',
+      timeZone: 'UTC',
+      homeHref: '/',
+      onGoHome: () => undefined,
+      onConfirmPassword: () => Promise.resolve(),
+    },
+  });
+  await fireEvent.click(screen.getByTestId('operator-tab-destructions'));
+  await waitFor(() => {
+    expect(screen.getByTestId('operator-pending-deletions-section')).toBeInTheDocument();
+  });
+  return { world, readerId, store };
+}
+
+describe('operatorListPendingOrgDeletions in DestructionsTab', () => {
+  it('requests GET /api/v1/operator/organizations/pending-deletions with limit and cursor', async () => {
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      requested.push(url);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            entries: [
+              {
+                orgId: 'org-1',
+                name: 'Alpha Lab',
+                requestedAt: 1_700_000_000_000,
+                purgeDueAt: 1_702_592_000_000,
+                requestedBy: 'u-1',
+              },
+            ],
+            nextCursor: '1702592000000:org-1',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+    const api = new ServerOperatorAdmin(new Http(''));
+    const page = await api.listPendingOrgDeletions({ limit: 20, cursor: 'abc' });
+    expect(requested).toEqual([
+      '/api/v1/operator/organizations/pending-deletions?limit=20&cursor=abc',
+    ]);
+    expect(page.entries[0]?.name).toBe('Alpha Lab');
+    expect(page.nextCursor).toBe('1702592000000:org-1');
+  });
+
+  it('orders pending deletions by purgeDueAt ascending then orgId ascending and rejects bad cursors', async () => {
+    const { world, readerId } = seedWorld([]);
+    world.passwordConfirmedAt.set(readerId, world.now());
+    const api = new MemoryOperatorAdmin(world, readerId);
+    world.pendingOrgDeletions.add('org-b');
+    world.pendingOrgDeletions.add('org-a');
+    world.pendingOrgDeletions.add('org-early');
+    world.pendingOrgDeletionDetails.set('org-b', {
+      name: 'Beta',
+      requestedAt: 100,
+      purgeDueAt: 2000,
+    });
+    world.pendingOrgDeletionDetails.set('org-a', {
+      name: 'Alpha',
+      requestedAt: 100,
+      purgeDueAt: 2000,
+    });
+    world.pendingOrgDeletionDetails.set('org-early', {
+      name: 'Early',
+      requestedAt: 50,
+      purgeDueAt: 1000,
+    });
+
+    const page1 = await api.listPendingOrgDeletions({ limit: 2 });
+    expect(page1.entries.map((e) => e.orgId)).toEqual(['org-early', 'org-a']);
+    const page2 = await api.listPendingOrgDeletions({
+      limit: 2,
+      cursor: page1.nextCursor ?? undefined,
+    });
+    expect(page2.entries.map((e) => e.orgId)).toEqual(['org-b']);
+    expect(page2.nextCursor).toBeNull();
+
+    let caught: unknown;
+    try {
+      await api.listPendingOrgDeletions({ cursor: 'malformed' });
+    } catch (error) {
+      caught = error;
+    }
+    expect(isBackendError(caught) && caught.status === 400).toBe(true);
+  });
+
+  it('shows empty state, error/retry recovery, Load more, and one-click Purge confirmation dialog', async () => {
+    await openDestructionsTab();
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-pending-deletions-rows')).toHaveTextContent(
+        /No organizations are currently waiting to be deleted/i,
+      );
+    });
+    expect(screen.getByTestId('operator-purge-org-panel')).toBeInTheDocument();
+    cleanup();
+
+    // Error + retry + cursor Load more + one-click Purge dialog.
+    let attempts = 0;
+    const requestedAt = Date.UTC(2026, 10, 1, 9, 0, 0);
+    const due1 = Date.UTC(2026, 11, 1, 9, 0, 0);
+    const due2 = Date.UTC(2026, 11, 5, 9, 0, 0);
+    await openDestructionsTab(
+      (world) => {
+        world.pendingOrgDeletions.add('org-pending-1');
+        world.pendingOrgDeletionDetails.set('org-pending-1', {
+          name: 'Soonest Org',
+          requestedAt,
+          purgeDueAt: due1,
+        });
+        world.pendingOrgDeletions.add('org-pending-2');
+        world.pendingOrgDeletionDetails.set('org-pending-2', {
+          name: 'Later Org',
+          requestedAt,
+          purgeDueAt: due2,
+        });
+      },
+      (api) => {
+        const orig = api.listPendingOrgDeletions?.bind(api);
+        if (!orig) throw new Error('expected listPendingOrgDeletions');
+        api.listPendingOrgDeletions = (query) => {
+          attempts += 1;
+          if (attempts === 1) {
+            return Promise.reject(new BackendError(503, { detail: 'temporary outage' }));
+          }
+          return orig({ ...query, limit: 1 });
+        };
+        return api;
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-pending-deletions-error')).toBeInTheDocument();
+    });
+    await fireEvent.click(screen.getByTestId('operator-pending-deletions-retry'));
+
+    const rows = screen.getByTestId('operator-pending-deletions-rows');
+    await waitFor(() => {
+      expect(rows).toHaveTextContent('Soonest Org');
+      expect(rows).toHaveTextContent('org-pending-1');
+    });
+    expect(rows).not.toHaveTextContent('Later Org');
+
+    await fireEvent.click(screen.getByTestId('operator-pending-deletions-more'));
+    await waitFor(() => {
+      expect(rows).toHaveTextContent('Later Org');
+    });
+    expect(screen.queryByTestId('operator-pending-deletions-more')).toBeNull();
+
+    const purgeButton = rows.querySelector<HTMLButtonElement>(
+      '[data-testid="operator-pending-deletion-purge"][data-org-id="org-pending-1"]',
+    );
+    if (!purgeButton) throw new Error('expected purge button for org-pending-1');
+    await fireEvent.click(purgeButton);
+    const dialog = await screen.findByTestId('operator-pending-deletion-confirm-dialog');
+    expect(dialog).toHaveTextContent('Soonest Org');
+    expect(within(dialog).getByTestId('operator-pending-deletion-confirm-submit')).toBeDisabled();
+
+    await fireEvent.input(within(dialog).getByTestId('operator-pending-deletion-confirm-reason'), {
+      target: { value: 'Verified administrator immediate purge request #77' },
+    });
+    await fireEvent.click(within(dialog).getByTestId('operator-pending-deletion-confirm-submit'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('operator-pending-deletion-confirm-dialog')).toBeNull();
+    });
+    expect(screen.getByTestId('operator-pending-deletions-status')).toHaveTextContent(
+      'org-pending-1',
+    );
+    await waitFor(() => {
+      expect(rows).not.toHaveTextContent('org-pending-1');
+      expect(rows).toHaveTextContent('Later Org');
+    });
+    expect(screen.getByTestId('operator-destruction-rows')).toHaveTextContent(
+      'Verified administrator immediate purge request #77',
+    );
   });
 });

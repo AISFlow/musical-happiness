@@ -8,6 +8,7 @@
   import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
+  import { INLINE_COMMENTS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { InlineCommentThread } from '$lib/state/inline-comments-types.ts';
 
@@ -139,9 +140,8 @@
 
   <div>
     {#each thread.messages as msg (msg.id)}
-      {@const isAuthor = currentUserId !== undefined && msg.authorId === currentUserId}
-      {@const canEditMsg = canComment && isAuthor}
-      {@const canDeleteMsg = canAdmin || (canComment && isAuthor)}
+      {@const canEditMsg = msg.canEdit}
+      {@const canDeleteMsg = msg.canDelete}
       <div class="ir-msg-item" data-testid="inline-thread-message">
         <div class="ir-meta-row">
           <span class="ir-author">{displayAuthor(msg.authorId)}</span>
@@ -159,7 +159,7 @@
               bind:value={editDraft}
               aria-label={m.inline_review_edit()}
               data-testid="inline-message-edit-input"
-              maxlength="4000"></textarea>
+              maxlength={INLINE_COMMENTS.bodyMaxChars}></textarea>
             <div class="ir-actions">
               <button
                 type="submit"
@@ -226,7 +226,7 @@
         placeholder={m.inline_review_reply_placeholder()}
         aria-label={m.inline_review_reply_placeholder()}
         data-testid="inline-thread-reply-input"
-        maxlength="4000"></textarea>
+        maxlength={INLINE_COMMENTS.bodyMaxChars}></textarea>
       {#if replyDraft.trim() !== ''}
         <div class="ir-actions">
           <button

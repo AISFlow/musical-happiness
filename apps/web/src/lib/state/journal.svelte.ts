@@ -7,8 +7,9 @@
 import type { Container, ContainerMember, MemberRole } from '../logic/wire.ts';
 
 import {
+  accessOf,
+  containerOnly,
   isBackendError,
-  permissionsOfRole,
   READ_ONLY_PERMISSIONS,
   type Change,
   type ContainerPermissions,
@@ -19,6 +20,7 @@ import {
   type JournalEntrySummary,
   type Journals,
   type JournalTagCount,
+  type MyContainerPermissions,
   type NewJournalEntryDraft,
   type Paging,
 } from './backend.ts';
@@ -33,7 +35,7 @@ import {
 import { containerOfWorkspace, roleOf } from './board-parts.ts';
 import { ContainerPresence } from './board-presence.svelte.ts';
 import { JournalEntryStore } from './journal-entry.svelte.ts';
-import { joinedPermissions, JoinOnWrite, joinsOnWrite } from './join-on-write.ts';
+import { JoinOnWrite, joinsOnWrite } from './join-on-write.ts';
 import { MemberWrites, type Shareable } from './member-writes.ts';
 import { noteMembership } from './memberships.svelte.ts';
 import { orderMembers } from './order.ts';
@@ -61,7 +63,7 @@ export class JournalStore implements ActiveJournal, Shareable {
   tags = $state.raw<JournalTagCount[]>([]);
   openEntry = $state.raw<JournalEntryStore | undefined>(undefined);
   #members = $state.raw<ContainerMember[]>([]);
-  #permissions = $state.raw<ContainerPermissions>(READ_ONLY_PERMISSIONS);
+  #permissions = $state.raw<MyContainerPermissions>(READ_ONLY_PERMISSIONS);
   #awaitingJoin = $state(false);
 
   #nextBeforeRecordedAt: number | undefined;
@@ -89,8 +91,8 @@ export class JournalStore implements ActiveJournal, Shareable {
         this.#permissions = permissions;
       },
     });
-    this.#joiner = new JoinOnWrite(this, async (role) => {
-      await this.#refreshPermissions(role);
+    this.#joiner = new JoinOnWrite(this, async () => {
+      await this.#refreshPermissions();
     });
     this.#people = new MemberWrites(this);
   }
@@ -134,12 +136,15 @@ export class JournalStore implements ActiveJournal, Shareable {
       this.workspace.me !== undefined
     );
   }
+  get joinRole(): Exclude<MemberRole, ''> | undefined {
+    return this.#permissions.joinRole;
+  }
   get joinsOnWrite(): boolean {
-    return joinsOnWrite(this.joinable, this.workspace, this.journal?.minimumRole);
+    return joinsOnWrite(this.joinable, this.#permissions);
   }
   get shownPermissions(): ContainerPermissions {
-    return this.joinsOnWrite
-      ? joinedPermissions(this.journal?.minimumRole, this.workspace.info?.role === 'admin')
+    return this.joinsOnWrite && this.#permissions.joinPermissions
+      ? this.#permissions.joinPermissions
       : this.#permissions;
   }
 
@@ -152,7 +157,6 @@ export class JournalStore implements ActiveJournal, Shareable {
   get canDelete(): boolean {
     return this.#permissions.canDelete;
   }
-
   api(): Promise<Journals> {
     const loader = this.workspace.backend.journals;
     if (!loader) return Promise.reject(new Error('journals API unavailable'));
@@ -161,24 +165,20 @@ export class JournalStore implements ActiveJournal, Shareable {
       throw error;
     }));
   }
-
   writeJoined<T>(write: () => Promise<T>): Promise<T> {
     return this.#joiner.run(this.journalId, write);
   }
-
   #isClosed(): boolean {
     return this.#closed;
   }
 
-  /** Reads the permissions again after a join; if that fails, those of `fallbackRole`. */
-  async #refreshPermissions(fallbackRole: MemberRole): Promise<void> {
+  /** Reads authoritative permissions after a join, keeping the server join offer if refresh fails. */
+  async #refreshPermissions(): Promise<void> {
     const permSeq = this.#permGate.nextSeq();
-    const ofRole = (): ContainerPermissions =>
-      permissionsOfRole(fallbackRole, {
-        isGuest: this.workspace.info?.role === 'guest',
-        isWorkspaceAdmin: this.workspace.info?.role === 'admin',
-      });
-    const perms = await this.workspace.backend.myPermissions(this.journalId).catch(ofRole);
+    const fallback: MyContainerPermissions =
+      this.#permissions.joinPermissions ?? READ_ONLY_PERMISSIONS;
+    // dropped: post-join refresh falls back to server-provided joinPermissions until the next read
+    const perms = await this.workspace.backend.myPermissions(this.journalId).catch(() => fallback);
     if (!this.#isClosed()) this.#permGate.take(perms, permSeq);
   }
 
@@ -189,7 +189,6 @@ export class JournalStore implements ActiveJournal, Shareable {
     if (evict) this.workspace.evictContainer(this.journalId);
     [this.missing, this.status] = [true, 'failed'];
   }
-
   #applyEntries(page: JournalEntriesPage, tags: JournalTagCount[], tagsSeq: number): void {
     this.entries = [...page.entries];
     this.hasMore = page.hasMore;
@@ -200,7 +199,6 @@ export class JournalStore implements ActiveJournal, Shareable {
     const people = page.entries.flatMap((e) => [e.createdBy, e.modifiedBy]).filter(Boolean);
     if (people.length > 0) void this.workspace.learnUsers(people);
   }
-
   #query(cursor?: { beforeRecordedAt: number; beforeId: string }) {
     return journalEntriesQuery(
       this.tagFilter,
@@ -220,18 +218,18 @@ export class JournalStore implements ActiveJournal, Shareable {
       const backend = this.workspace.backend;
       const permSeq = this.#permGate.nextSeq();
       const api = await this.api();
-      const [journal, members, permissions, page, tags] = await Promise.all([
+      const [journalLoaded, members, page, tags] = await Promise.all([
         containerOfWorkspace(backend, this.journalId, this.workspace.info?.id, 'journal'),
         backend.members(this.journalId),
-        backend.myPermissions(this.journalId),
         api.listEntries(this.journalId, this.#query()),
         api.listTags(this.journalId),
       ]);
       if (this.#isClosed() || seq !== this.#loadSeq) return;
+      const journal = containerOnly(journalLoaded);
       this.journal = journal;
       this.workspace.receiveContainer(journal);
       this.members = members;
-      this.#permGate.take(permissions, permSeq);
+      this.#permGate.take(accessOf(journalLoaded), permSeq);
       void this.workspace.learnUsers(members.map((m) => m.userId));
       if (entriesSeq === this.#entriesSeq) this.#applyEntries(page, tags, tagsSeq);
       this.status = 'ready';

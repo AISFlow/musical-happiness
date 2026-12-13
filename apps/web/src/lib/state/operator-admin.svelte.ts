@@ -18,6 +18,7 @@ import {
   type PrivacyDestructionEntry,
   type User,
 } from './backend.ts';
+import { OperatorPendingDeletionsStore } from './operator-deletions.svelte.ts';
 import { OperatorGrowthStore } from './operator-growth.svelte.ts';
 import { OperatorMailStore } from './operator-mail.svelte.ts';
 import { OperatorPlansStore } from './operator-plans.svelte.ts';
@@ -78,12 +79,10 @@ export class OperatorAdminStore {
   destructionError = $state.raw<unknown>(undefined);
   destructionsLoaded = false;
 
-  /** The tab of the suppression list of outgoing mail. */
   readonly mail: OperatorMailStore;
-  /** The tab of the organizations' plans. */
   readonly plans: OperatorPlansStore;
-  /** The tab of the signup valve, waitlist, and native feedback inbox. */
   readonly growth: OperatorGrowthStore;
+  readonly pendingDeletions: OperatorPendingDeletionsStore;
 
   readonly selectedUser = $derived<OperatorUserSummary | undefined>(
     this.searchResults.find((user) => user.id === this.selectedUserId),
@@ -110,6 +109,7 @@ export class OperatorAdminStore {
     this.mail = new OperatorMailStore(api, hooks);
     this.plans = new OperatorPlansStore(api, hooks);
     this.growth = new OperatorGrowthStore(api, hooks);
+    this.pendingDeletions = new OperatorPendingDeletionsStore(api, hooks);
   }
 
   #intercept(error: unknown, initialLoad = false): boolean {
@@ -355,6 +355,7 @@ export class OperatorAdminStore {
       // dropped: the store keeps the error in `destructionError`, which the tab shows
       await this.loadDestructions({ reset: true }).catch(() => undefined);
     }
+    if (this.pendingDeletions.loaded) await this.pendingDeletions.load({ reset: true });
     return true;
   }
 
@@ -405,6 +406,7 @@ export class OperatorAdminStore {
       // dropped: the store keeps the error in `destructionError`, which the tab shows
       await this.loadDestructions({ reset: true }).catch(() => undefined);
     }
+    if (this.pendingDeletions.loaded) await this.pendingDeletions.load({ reset: true });
     return true;
   }
 

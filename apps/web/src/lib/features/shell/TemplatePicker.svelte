@@ -12,16 +12,19 @@
 
   import XIcon from '@lucide/svelte/icons/x';
 
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import type { Container, ContainerVisibility } from '$lib/logic/wire.ts';
+  import type { InitialContainerMember, InitialContainerTeam } from '$lib/state/backend.ts';
   import { newKinds, type ContainerDraft, type NewKind } from '$lib/state/new-container.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import * as Dialog from '$lib/ui/dialog/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
+  import NewInitialMembersPicker from './NewInitialMembersPicker.svelte';
   import NewKindCards from './NewKindCards.svelte';
   import NewVisibility from './NewVisibility.svelte';
   import StarterTemplatesSection from './StarterTemplatesSection.svelte';
@@ -53,6 +56,8 @@
   const uid = $props.id();
   let title = $state('');
   let visibility = $state<ContainerVisibility>('open');
+  let initialUsers = $state.raw<InitialContainerMember[]>([]);
+  let initialTeams = $state.raw<InitialContainerTeam[]>([]);
   let templates = $state.raw<Container[] | undefined>(undefined);
   /** Readings of the templates begun: only the latest is shown. */
   let readings = 0;
@@ -74,6 +79,8 @@
     untrack(() => {
       title = '';
       visibility = 'open';
+      initialUsers = [];
+      initialTeams = [];
       templates = undefined;
       readings += 1;
       const reading = readings;
@@ -99,7 +106,23 @@
   }
 
   function draft(): ContainerDraft {
-    return { title: title.trim(), visibility: alone ? 'private' : visibility };
+    const resolvedVisibility = alone ? 'private' : visibility;
+    const hasMembers =
+      !alone &&
+      resolvedVisibility === 'private' &&
+      (initialUsers.length > 0 || initialTeams.length > 0);
+    return {
+      title: title.trim(),
+      visibility: resolvedVisibility,
+      ...(hasMembers
+        ? {
+            members: {
+              ...(initialUsers.length > 0 ? { users: [...initialUsers] } : {}),
+              ...(initialTeams.length > 0 ? { teams: [...initialTeams] } : {}),
+            },
+          }
+        : {}),
+    };
   }
 
   /** The templates made in the browser: a journal's R&R board (`state/rnr-board.ts`). */
@@ -160,7 +183,7 @@
           id="{uid}-title"
           bind:value={title}
           placeholder={m.new_title_placeholder()}
-          maxlength={255}
+          maxlength={CONTAINERS.titleMaxChars}
           autocomplete="off"
           enterkeyhint="done"
           onkeydown={onTitleKey}
@@ -170,6 +193,13 @@
       </div>
       {#if !alone}
         <NewVisibility bind:visibility {workspaceName} />
+        {#if visibility === 'private'}
+          <NewInitialMembersPicker
+            {workspace}
+            bind:users={initialUsers}
+            bind:teams={initialTeams}
+          />
+        {/if}
       {/if}
       <div bind:this={kindsArea} class="contents">
         <NewKindCards

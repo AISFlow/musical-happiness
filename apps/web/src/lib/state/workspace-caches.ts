@@ -200,6 +200,24 @@ export class WorkspaceCaches<B extends CacheableBoard = CacheableBoard> {
   }
 }
 
+/**
+ * Category lists shown from a stale cached snapshot or an optimistic delete:
+ * `SidebarList` never prunes `CategoryFolds` from an unconfirmed list.
+ */
+const unconfirmedCategoryLists = new WeakSet<readonly Category[]>();
+
+/** Marks `categories` as unconfirmed (cached snapshot or optimistic delete). */
+export function markUnconfirmedCategories(categories: readonly Category[]): Category[] {
+  const marked = [...categories];
+  unconfirmedCategoryLists.add(marked);
+  return marked;
+}
+
+/** True only when `categories` came from a confirmed server/WS response without a pending delete. */
+export function isConfirmedCategories(categories: readonly Category[]): boolean {
+  return !unconfirmedCategoryLists.has(categories);
+}
+
 /** Host interface for background stale-while-revalidate and sidebar refreshes. */
 export interface CachedEntryHost<B extends CacheableBoard> {
   readonly backend: Backend;
@@ -318,7 +336,7 @@ export async function enterCachedWorkspace<B extends CacheableBoard>(
   host.users = cached.users;
   host.workspaceUsers = cached.workspaceUsers;
   host.containers = cached.containers;
-  host.categories = cached.categories;
+  host.categories = markUnconfirmedCategories(cached.categories);
   host.backend.enter?.(workspace.id);
   const before = host.containers.map((one) => one.id);
   const usersBefore = new Map(host.users.map((user) => [user.id, user]));

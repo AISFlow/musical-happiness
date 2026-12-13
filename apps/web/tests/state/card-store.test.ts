@@ -746,43 +746,49 @@ describe('deleted and brought back', () => {
 });
 
 describe('who deletes a comment', () => {
-  it('an admin anyone’s, an editor or a commenter their own, a viewer none', async () => {
+  it('trusts per-comment server canDelete first and falls back to authoritative permissions', async () => {
     const { board, workspace } = await openAlpha();
     const me = workspace.me?.id ?? '';
-    const as = (role: 'admin' | 'editor' | 'commenter' | 'viewer') => {
-      board.members = board.members.map((member) =>
-        member.userId === me ? { ...member, role } : member,
-      );
-    };
-    expect(board.role).toBe('admin');
     expect(board.canDeleteComment('someone')).toBe(true);
-    as('editor');
+    // Per-comment server `canDelete` overrides fallback permissions/author guesses.
+    expect(board.canDeleteComment({ createdBy: me, canDelete: false })).toBe(false);
+    expect(board.canDeleteComment({ createdBy: 'someone', canDelete: true })).toBe(true);
+    // Without per-comment flags (optimistic/WS echoes), fallback follows authoritative permissions only.
+    board.permissions = {
+      ...board.permissions,
+      canComment: true,
+      canManageOthersComments: false,
+    };
     expect([board.canDeleteComment(me), board.canDeleteComment('someone')]).toEqual([true, false]);
-    as('commenter');
-    expect([board.canDeleteComment(me), board.canDeleteComment('someone')]).toEqual([true, false]);
-    // A viewer, and who is no member, none.
-    as('viewer');
-    expect(board.role).toBe('viewer');
+    board.permissions = {
+      ...board.permissions,
+      canComment: false,
+      canManageOthersComments: false,
+    };
     expect(board.canDeleteComment(me)).toBe(false);
-    board.members = board.members.filter((member) => member.userId !== me);
-    expect(board.canDeleteComment(me)).toBe(false);
+    expect(board.canDeleteComment({ createdBy: 'someone', canDelete: true })).toBe(true);
   });
 });
 
 describe('who changes a comment', () => {
-  it('an admin anyone’s, an editor or a commenter their own, a viewer none', async () => {
+  it('trusts per-comment server canEdit first and falls back to authoritative permissions', async () => {
     const { board, workspace } = await openAlpha();
     const me = workspace.me?.id ?? '';
-    const as = (role: 'admin' | 'editor' | 'commenter' | 'viewer') => {
-      board.members = board.members.map((member) =>
-        member.userId === me ? { ...member, role } : member,
-      );
-      return [board.canEditComment(me), board.canEditComment('someone')];
+    expect([board.canEditComment(me), board.canEditComment('someone')]).toEqual([true, true]);
+    expect(board.canEditComment({ createdBy: me, canEdit: false })).toBe(false);
+    expect(board.canEditComment({ createdBy: 'someone', canEdit: true })).toBe(true);
+    board.permissions = {
+      ...board.permissions,
+      canComment: true,
+      canManageOthersComments: false,
     };
-    expect(as('admin')).toEqual([true, true]);
-    expect(as('editor')).toEqual([true, false]);
-    expect(as('commenter')).toEqual([true, false]);
-    expect(as('viewer')).toEqual([false, false]);
+    expect([board.canEditComment(me), board.canEditComment('someone')]).toEqual([true, false]);
+    board.permissions = {
+      ...board.permissions,
+      canComment: false,
+      canManageOthersComments: false,
+    };
+    expect([board.canEditComment(me), board.canEditComment('someone')]).toEqual([false, false]);
     // Any member reads what comments said before; whoever is none (a reader by the link) does not.
     expect(board.canReadCommentHistory).toBe(true);
     board.members = board.members.filter((member) => member.userId !== me);

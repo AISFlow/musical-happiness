@@ -5,12 +5,7 @@
  */
 import type { Container, MemberRole } from '../logic/wire.ts';
 
-import {
-  permissionsOfRole,
-  type CardSummary,
-  type Change,
-  type ContainerPermissions,
-} from './backend.ts';
+import type { CardSummary, Change, ContainerPermissions } from './backend.ts';
 import { handleBoardLoadFailure, readBoard } from './board-load.ts';
 import {
   applyBoardChange,
@@ -25,7 +20,7 @@ import type { BoardStore } from './board.svelte.ts';
 import { CardPreviews } from './card-previews.svelte.ts';
 import { ComputedValues } from './computed-values.svelte.ts';
 import { CardStore } from './card.svelte.ts';
-import { joinedPermissions, JoinOnWrite } from './join-on-write.ts';
+import { JoinOnWrite } from './join-on-write.ts';
 import { lastCommentsOf } from './last-comments.ts';
 import { MemberWrites } from './member-writes.ts';
 import { propertyMovesOf } from './property-moves.ts';
@@ -41,22 +36,10 @@ export function isBoardJoinable(
 }
 
 export function effectiveBoardPermissions(store: BoardStore): ContainerPermissions {
-  const workspaceAdmin = store.workspace.info?.role === 'admin';
-  if (store.joinsOnWrite) return joinedPermissions(store.board?.minimumRole, workspaceAdmin);
-  if (store.permissionsRole === store.role) return store.permissions;
-  return permissionsOfRole(store.role, {
-    isGuest: store.workspace.info?.role === 'guest',
-    isWorkspaceAdmin: workspaceAdmin,
-    isTemplate: store.board?.isTemplate,
-  });
-}
-
-export function canModifyBoardComment(
-  permissions: ContainerPermissions,
-  createdBy: string,
-  meId: string | undefined,
-): boolean {
-  return permissions.canManageOthersComments || (permissions.canComment && createdBy === meId);
+  if (store.joinsOnWrite && store.permissions.joinPermissions) {
+    return store.permissions.joinPermissions;
+  }
+  return store.permissions;
 }
 
 export class BoardRuntime {
@@ -71,6 +54,7 @@ export class BoardRuntime {
   #previews: CardPreviews | undefined;
   #computed: ComputedValues | undefined;
   #refreshing = 0;
+  #permSeq = 0;
   #stopWatching: (() => void) | undefined;
   #evictionGen = 0;
   readonly #joinOnWrite: JoinOnWrite;
@@ -86,7 +70,7 @@ export class BoardRuntime {
     this.viewWrites = viewWritesOf(store);
     this.people = new MemberWrites(store);
     this.propertyMoves = propertyMovesOf(store);
-    this.#joinOnWrite = new JoinOnWrite(store, (role) => this.refreshPermissions(role));
+    this.#joinOnWrite = new JoinOnWrite(store, () => this.refreshPermissions());
     this.#sync = {
       store,
       lastComments: this.lastComments,
@@ -134,14 +118,20 @@ export class BoardRuntime {
     this.store.evicted = true;
   }
 
-  /** Reads what the reader may do, as one of `role` (the role they have now, or the one a join gave). */
-  async refreshPermissions(role: MemberRole = this.store.role): Promise<void> {
+  /** Reads authoritative server permissions and optional join offer for the open board. */
+  async refreshPermissions(): Promise<void> {
     const store = this.store;
     const visit = store.visit;
+    const seq = ++this.#permSeq;
     try {
       const permissions = await store.workspace.backend.myPermissions(store.boardId);
-      if (!this.isInactive() && store.visit === visit) {
-        [store.permissions, store.permissionsRole] = [permissions, role];
+      if (!this.isInactive() && store.visit === visit && seq === this.#permSeq) {
+        const before = store.permissions;
+        const commentsChanged =
+          before.canComment !== permissions.canComment ||
+          before.canManageOthersComments !== permissions.canManageOthersComments;
+        store.permissions = permissions;
+        if (commentsChanged) void store.openCard?.refreshComments();
       }
     } catch (error) {
       // A session or workspace that ended is left; a board no longer open is told on its next reading.
@@ -177,19 +167,14 @@ export class BoardRuntime {
     try {
       this.#listen();
       this.#computed?.resume();
+      const permSeq = ++this.#permSeq;
       const [board, views, cards, members, permissions] = await readBoard(
         store.workspace,
         store.boardId,
       );
       if (this.isInactive()) return;
-      [store.board, store.views, store.cards, store.members, store.permissions] = [
-        board,
-        views,
-        cards,
-        members,
-        permissions,
-      ];
-      store.permissionsRole = store.role;
+      [store.board, store.views, store.cards, store.members] = [board, views, cards, members];
+      if (permSeq === this.#permSeq) store.permissions = permissions;
       store.status = 'ready';
     } catch (error) {
       if (this.isClosed()) return;

@@ -36,6 +36,7 @@
   import { readerOf } from '$lib/state/memberships.svelte.ts';
   import { openToJoinOf, type SidebarCategory } from '$lib/state/order.ts';
   import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
+  import { isConfirmedCategories } from '$lib/state/workspace-caches.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import { shownTitle } from './shown-title.ts';
@@ -112,6 +113,7 @@
     if (
       !reader ||
       !workspaceId ||
+      !isConfirmedCategories(categories) ||
       categories.length === 0 ||
       !categories.every((category) => category.workspaceId === workspaceId)
     ) {

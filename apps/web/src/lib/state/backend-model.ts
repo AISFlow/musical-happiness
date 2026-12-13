@@ -66,6 +66,24 @@ export type { AccountSettings, AccountSettingsPatch };
 /** A role on a board: one of them, the highest a member has. */
 export type ContainerRole = 'admin' | 'editor' | 'commenter' | 'viewer';
 
+/** An initial direct user grant requested atomically on container creation. */
+export interface InitialContainerMember {
+  userId: string;
+  role: ContainerRole;
+}
+
+/** An initial workspace team grant requested atomically on container creation (teams never hold admin). */
+export interface InitialContainerTeam {
+  teamId: string;
+  role: Exclude<ContainerRole, 'admin'>;
+}
+
+/** Optional initial direct user and workspace team grants created atomically with a board or wiki. */
+export interface InitialContainerMembers {
+  users?: InitialContainerMember[];
+  teams?: InitialContainerTeam[];
+}
+
 /**
  * A board's public link: whether it is on, and the token a reader without
  * an account reads the board with (empty while it is off and was never on).
@@ -104,6 +122,10 @@ export interface Comment extends Block {
   body: DocNode | null;
   /** When its text was last changed; absent while it never was. Who changed it is `modifiedBy`. */
   editedAt?: number;
+  /** Server-authoritative edit right on list reads (`CommentWithReactions`); absent on raw `Block` echoes. */
+  canEdit?: boolean;
+  /** Server-authoritative delete right on list reads (`CommentWithReactions`); absent on raw `Block` echoes. */
+  canDelete?: boolean;
 }
 
 /** A text a comment had before it was changed: the first is the one it was posted with. */
@@ -182,6 +204,7 @@ export interface BoardDraft {
   visibility?: Container['visibility'];
   cardProperties?: Container['cardProperties'];
   scaffold?: boolean;
+  members?: InitialContainerMembers | undefined;
 }
 
 /** A write of a body: the document and the version it was based on. */

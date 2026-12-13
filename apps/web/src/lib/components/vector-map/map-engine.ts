@@ -201,6 +201,7 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     pitch: options.pitch3d ? 45 : 0,
     attributionControl: false,
     validateStyle: true,
+    localIdeographFontFamily: "'Noto Sans KR', sans-serif",
     transformRequest: createSameOriginTransformRequest(
       options.origin,
       options.basemap.basePath,

@@ -12,7 +12,7 @@
  */
 import type { Container, ContainerMember } from '../logic/wire.ts';
 
-import type { ContainerPermissions } from './authority-types.ts';
+import { accessOf, type MyContainerPermissions } from './authority-types.ts';
 import type { Backend } from './backend.ts';
 import { BackendError, isBackendError } from './problems.ts';
 import type {
@@ -55,7 +55,7 @@ export class TripStore implements ActiveTrip {
   readonly #backend: Backend;
   snapshot = $state.raw<TripSnapshot | undefined>(undefined);
   status = $state<TripStatus>('loading');
-  permissions = $state.raw<ContainerPermissions | undefined>(undefined);
+  permissions = $state.raw<MyContainerPermissions | undefined>(undefined);
   /** The last refusal of a change, for the screen to say; cleared by the next change. */
   problem = $state.raw<unknown>(undefined);
   /** Writes on the way. */
@@ -147,7 +147,6 @@ export class TripStore implements ActiveTrip {
       }
     });
     void this.load();
-    this.#readPermissions();
     this.#readMembers();
   }
 
@@ -223,6 +222,7 @@ export class TripStore implements ActiveTrip {
     const reading = new AbortController();
     this.#reading = reading;
     const generation = this.#generation;
+    const permSeq = this.#askedPermissions;
     try {
       const api = await this.#api();
       const read = await api.snapshot(this.workspaceId, this.tripId, reading.signal);
@@ -234,6 +234,7 @@ export class TripStore implements ActiveTrip {
       }
       this.#confirmed = read;
       this.snapshot = read;
+      if (permSeq === this.#askedPermissions) this.permissions = accessOf(read);
       this.status = 'ready';
       this.#onNotes?.(read.notes);
     } catch (error) {

@@ -85,14 +85,18 @@ describe('the organizations offered to connect', () => {
       if (orgId === 'b') return of({ id: 'b', name: '', oidc: false });
       return Promise.reject(new Error('not read'));
     });
-    expect(partly).toEqual({ organizations: [{ orgId: 'a', name: 'Of A' }], unread: 1 });
+    expect(partly).toEqual({
+      organizations: [{ orgId: 'a', name: 'Of A' }],
+      unread: 1,
+      unreadOrgIds: ['c'],
+    });
 
     const none = await signInChoices(workspaces, () => Promise.reject(new Error('not read')));
-    expect(none).toEqual({ organizations: [], unread: 3 });
+    expect(none).toEqual({ organizations: [], unread: 3, unreadOrgIds: ['a', 'b', 'c'] });
     const without = await signInChoices(workspaces, (orgId) =>
       of({ id: orgId, name: '', oidc: false }),
     );
-    expect(without).toEqual({ organizations: [], unread: 0 });
+    expect(without).toEqual({ organizations: [], unread: 0, unreadOrgIds: [] });
   });
 
   it('bounds a hanging lookup by deadline and aborts its per-request signal so resolved organizations are still returned', async () => {
@@ -126,6 +130,7 @@ describe('the organizations offered to connect', () => {
       await expect(pending).resolves.toEqual({
         organizations: [{ orgId: 'a', name: 'Of A' }],
         unread: 1,
+        unreadOrgIds: ['b'],
       });
       expect(seenSignals.get('b')?.aborted).toBe(true);
       // A late rejection after the deadline must not become an unhandled rejection.
@@ -154,6 +159,10 @@ describe('the organizations offered to connect', () => {
     expect(requestSignal?.aborted).toBe(false);
     controller.abort();
     expect(requestSignal?.aborted).toBe(true);
-    await expect(pending).resolves.toEqual({ organizations: [], unread: 1 });
+    await expect(pending).resolves.toEqual({
+      organizations: [],
+      unread: 1,
+      unreadOrgIds: ['a'],
+    });
   });
 });
