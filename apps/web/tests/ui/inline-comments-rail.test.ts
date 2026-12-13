@@ -7,9 +7,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { INLINE_COMMENTS } from '$lib/api/contract-bounds.ts';
+import { InlineReviewBridge } from '$lib/features/card/inline-review-bridge.svelte.ts';
 import InlineCommentsRail from '$lib/features/card/inline-review/InlineCommentsRail.svelte';
+import InlineReviewHost from '$lib/features/card/inline-review/InlineReviewHost.svelte';
 import { InlineCommentsStore } from '$lib/features/card/inline-review/store.svelte.ts';
-import type { InlineCommentThread } from '$lib/state/inline-comments-types.ts';
+import type { InlineCommentsApi, InlineCommentThread } from '$lib/state/inline-comments-types.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 
@@ -253,6 +255,90 @@ describe('InlineCommentsRail component', () => {
     await rerender({ canComment: false, canEdit: false, canAdmin: true });
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+    cleanup();
+  });
+
+  it('reloads inline threads in InlineReviewHost when canComment or canAdmin is promoted so server flags update immediately', async () => {
+    const baseMessage = sampleOpen.messages[0];
+    if (!baseMessage) throw new Error('expected sample message');
+    let serverCanEdit = false;
+    let serverCanDelete = false;
+    const list = vi.fn(async (): Promise<InlineCommentThread[]> => [
+      {
+        ...sampleOpen,
+        messages: [
+          {
+            ...baseMessage,
+            canEdit: serverCanEdit,
+            canDelete: serverCanDelete,
+          },
+        ],
+      },
+    ]);
+    const api: InlineCommentsApi = {
+      list,
+      createThread: vi.fn(),
+      addMessage: vi.fn(),
+      patchMessage: vi.fn(),
+      deleteMessage: vi.fn(),
+      resolveThread: vi.fn(),
+      reopenThread: vi.fn(),
+    };
+
+    const { rerender } = render(InlineReviewHost, {
+      props: {
+        workspaceId: sampleOpen.workspaceId,
+        blockId: sampleOpen.blockId,
+        loadApi: () => Promise.resolve(api),
+        editor: undefined,
+        bridge: new InlineReviewBridge(),
+        of: 'card',
+        canEdit: false,
+        canComment: false,
+        canAdmin: false,
+        currentUserId: sampleOpen.createdBy ?? undefined,
+        resolveUser: () => 'Alice',
+        watch: undefined,
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+    await fireEvent.click(screen.getByTestId('inline-review-toggle'));
+    expect(await screen.findByText('Needs citation')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+
+    // Promoting `canComment: false -> true` triggers a fresh load and reveals updated server flags.
+    serverCanEdit = true;
+    serverCanDelete = true;
+    await rerender({ canComment: true });
+    await vi.waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+
+    // Demoting `canComment: true -> false` clears rights, then promoting `canAdmin: false -> true`
+    // triggers another fresh load so moderation delete updates immediately.
+    serverCanEdit = false;
+    serverCanDelete = false;
+    await rerender({ canComment: false, canAdmin: false });
+    await vi.waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(3);
+    });
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+
+    serverCanEdit = false;
+    serverCanDelete = true;
+    await rerender({ canComment: false, canAdmin: true });
+    await vi.waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(4);
+    });
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     cleanup();
   });
 });

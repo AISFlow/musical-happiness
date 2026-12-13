@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CONTAINERS } from '$lib/api/contract-bounds.ts';
@@ -419,6 +420,63 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
     expect(members.find((m) => m.userId === guestId)?.role).toBe('viewer');
   });
 
+  it('hides starter kits and saved workspace templates while initial collaborators are selected and restores them when cleared', async () => {
+    const { world, workspace, otherId } = await makeSharedWorkspace();
+    const { board } = await workspace.backend.createBoard(
+      world.workspace.id,
+      { title: 'Sprint', visibility: 'open', scaffold: true },
+      firstKanban([], 'Board'),
+    );
+    const savedTemplate = await workspace.backend.duplicateContainer(
+      board.id,
+      true,
+      world.workspace.id,
+    );
+    const savedTemplateTestId = `use-template-${savedTemplate.id}`;
+
+    render(TemplatePicker, {
+      props: {
+        open: true,
+        workspace,
+        alone: false,
+        workspaceName: 'Acme',
+        onCreate: vi.fn(),
+        onFromTemplate: vi.fn(),
+        onEditTemplate: vi.fn(),
+      },
+    });
+
+    // Both starter kits and saved workspace template rows show before any collaborator is chosen.
+    expect(await screen.findByTestId(savedTemplateTestId)).toBeInTheDocument();
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+
+    // Switching to private with zero selected collaborators still shows both sections.
+    await fireEvent.click(screen.getByTestId('new-visibility-private'));
+    const picker = await screen.findByTestId('new-private-members');
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    expect(screen.getByTestId(savedTemplateTestId)).toBeInTheDocument();
+
+    // Picking an initial collaborator hides both starter templates and saved workspace templates,
+    // while keeping the local R&R board template that forwards initial members.
+    const addOther = picker.querySelector<HTMLButtonElement>(
+      `[data-testid="new-private-member-add"][data-user-id="${otherId}"]`,
+    );
+    if (!addOther) throw new Error('expected add button for regular teammate');
+    await fireEvent.click(addOther);
+    expect(screen.queryByTestId('starter-templates')).toBeNull();
+    expect(screen.queryByTestId(savedTemplateTestId)).toBeNull();
+    expect(screen.getByTestId('use-template-academic-rnr')).toBeInTheDocument();
+
+    // Removing the last selected collaborator restores both starter kits and saved workspace templates.
+    const otherRow = picker.querySelector<HTMLElement>(
+      `[data-testid="new-private-member-row"][data-user-id="${otherId}"]`,
+    );
+    if (!otherRow) throw new Error('expected selected row for regular teammate');
+    await fireEvent.click(within(otherRow).getByRole('button'));
+    expect(screen.getByTestId('starter-templates')).toBeInTheDocument();
+    expect(screen.getByTestId(savedTemplateTestId)).toBeInTheDocument();
+  });
+
   it('enforces the 200-entry cap on initial users and teams in NewInitialMembersPicker', async () => {
     const { workspace } = await makeSharedWorkspace();
     const maxedUsers: InitialContainerMember[] = Array.from(
@@ -437,11 +495,11 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
     expect(await screen.findByText(/at most 200 groups/i)).toBeInTheDocument();
   });
 
-  it('never offers admin role for non-admin creators, retains picked labels across query changes, and forwards members on R&R boards', async () => {
+  it('clears stale search candidates immediately, ignores delayed responses, restricts non-admin creators, and forwards members on R&R boards', async () => {
     const { workspace, world, otherId } = await makeSharedWorkspace();
     if (workspace.info) workspace.info = { ...workspace.info, role: 'member' };
 
-    // Simulate a user found only via `searchUsers`, plus a delayed second search query.
+    // Simulate a user found only via `searchUsers`, with explicit control over each in-flight query.
     const remoteUser = {
       id: '01930000-0000-7000-8000-00000000u901',
       username: 'alice-remote',
@@ -450,26 +508,66 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
       createdAt: 1,
       updatedAt: 1,
     };
-    let resolveSecondSearch: ((users: (typeof remoteUser)[]) => void) | undefined;
-    vi.spyOn(workspace, 'searchUsers').mockImplementation((q) => {
-      if (q === 'Alice') return Promise.resolve([remoteUser]);
-      return new Promise((resolve) => {
-        resolveSecondSearch = resolve;
-      });
-    });
+    const pendingSearches = new Map<string, ((users: (typeof remoteUser)[]) => void)[]>();
+    vi.spyOn(workspace, 'searchUsers').mockImplementation(
+      (q) =>
+        new Promise((resolve) => {
+          const queue = pendingSearches.get(q) ?? [];
+          queue.push(resolve);
+          pendingSearches.set(q, queue);
+        }),
+    );
+    const resolveSearch = (q: string, users: (typeof remoteUser)[]) => {
+      const next = pendingSearches.get(q)?.shift();
+      if (!next) throw new Error(`expected pending searchUsers("${q}")`);
+      next(users);
+    };
 
     render(NewInitialMembersPicker, {
       props: { workspace, users: [], teams: [] },
     });
 
     const search = screen.getByTestId('new-private-members-search');
+
+    // Resolve "Alice" first without picking her, then switch to "Bob" whose search stays pending:
+    // "Alice Remote" must vanish immediately while "Bob" is in flight.
     await fireEvent.input(search, { target: { value: 'Alice' } });
+    resolveSearch('Alice', [remoteUser]);
+    expect(await screen.findByText(/Alice Remote/)).toBeInTheDocument();
+
+    await fireEvent.input(search, { target: { value: 'Bob' } });
+    expect(screen.queryByTestId('new-private-members-candidates')).toBeNull();
+    expect(screen.queryByText(/Alice Remote/)).toBeNull();
+    expect(screen.queryByTestId('new-private-members-no-matches')).toBeNull();
+
+    // Start a delayed "Alice" search, switch to "Bob", then settle the delayed "Alice" response
+    // after "Bob" starts: the out-of-order response must be ignored.
+    await fireEvent.input(search, { target: { value: 'Alice' } });
+    await fireEvent.input(search, { target: { value: 'Bob' } });
+    resolveSearch('Alice', [remoteUser]);
+    await Promise.resolve();
+    await tick();
+    expect(screen.queryByTestId('new-private-members-candidates')).toBeNull();
+    expect(screen.queryByText(/Alice Remote/)).toBeNull();
+    expect(screen.queryByTestId('new-private-members-no-matches')).toBeNull();
+
+    // Superseded first "Bob" settling empty is ignored; active second "Bob" settling empty shows no-matches.
+    resolveSearch('Bob', []);
+    await Promise.resolve();
+    await tick();
+    expect(screen.queryByTestId('new-private-members-no-matches')).toBeNull();
+    resolveSearch('Bob', []);
+    expect(await screen.findByTestId('new-private-members-no-matches')).toBeInTheDocument();
+
+    // Now search and pick "Alice": non-admin creator cannot verify guest status via `people.members`
+    // -> never offered `admin`, and the picked label survives subsequent query changes.
+    await fireEvent.input(search, { target: { value: 'Alice' } });
+    resolveSearch('Alice', [remoteUser]);
     const addRemote = await screen.findByTestId('new-private-member-add');
     await fireEvent.click(addRemote);
 
     const row = screen.getByTestId('new-private-member-row');
     expect(row).toHaveTextContent('Alice Remote');
-    // Non-admin creator cannot verify guest status via `people.members` -> never offered `admin`.
     const select = within(row).getByRole('combobox');
     expect(
       within(select)
@@ -477,11 +575,10 @@ describe('TemplatePicker + NewInitialMembersPicker UI', () => {
         .map((o) => (o as HTMLOptionElement).value),
     ).toEqual(['editor', 'commenter', 'viewer']);
 
-    // Changing query clears stale results from "Alice" while "Zed" is in flight, keeps picked label, and shows no-matches once empty.
     await fireEvent.input(search, { target: { value: 'Zed' } });
     expect(row).toHaveTextContent('Alice Remote');
     expect(screen.queryByTestId('new-private-members-candidates')).toBeNull();
-    resolveSecondSearch?.([]);
+    resolveSearch('Zed', []);
     expect(await screen.findByTestId('new-private-members-no-matches')).toBeInTheDocument();
 
     // `makeNew` with `academic-rnr` forwards `members` atomically through `newRnrBoard`.
