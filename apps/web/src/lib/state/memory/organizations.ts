@@ -24,7 +24,7 @@ import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
 import { MemoryOrgEmbeddings } from './org-embeddings.ts';
-import { pageMemoryOrgMembers } from './org-members.ts';
+import { pageMemoryOrgMembers, seedMemoryOrganization } from './org-members.ts';
 import { MemoryOrgWebhooks } from './org-webhooks.ts';
 import { quoteMemoryPlan, usageOf } from './plans.ts';
 import type { World } from './world.ts';
@@ -54,90 +54,19 @@ export class MemoryOrganizations implements Organizations {
     const ws = world.workspace;
     this.#orgId = ws.orgId ?? DEFAULT_ORG_ID;
     ws.orgId = this.#orgId;
-    const now = world.now();
-    this.#org = {
-      id: this.#orgId,
-      name: ws.title || 'Sample Organization',
-      publicLinks: true,
-      allowCopyOut: true,
-      allowApiTokens: true,
-      hideFormBadge: false,
-      canHideFormBadge: true,
-      defaultWorkspaceId: ws.id,
-    };
-    this.#workspaces = [
-      {
-        id: ws.id,
-        name: ws.title || 'Workspace',
-        memberCount: world.workspaceMembers.size,
-        isDefault: true,
-        role: 'admin',
-        joinedAsOrgAdmin: false,
-      },
-    ];
-    this.#members = [...world.users.values()].map((user) => ({
-      userId: user.id,
-      username: user.username,
-      displayName: user.displayName,
-      ...(user.name ? { name: user.name } : {}),
-      role: user.id === readerId ? 'admin' : 'member',
-    }));
-    this.#tokens = [
-      {
-        id: world.newId(),
-        userId: readerId,
-        name: 'CI automation token',
-        tokenPrefix: 'fvoci_pat_demo01',
-        scope: 'read',
-        workspaces: [{ workspaceId: ws.id, orgId: this.#orgId, name: ws.title || 'Workspace' }],
-        createdAt: now - 86_400_000,
-        expiresAt: now + 30 * 86_400_000,
-        lastUsedAt: now - 3_600_000,
-      },
-    ];
-    this.#aiSettings = {
-      enabled: false,
-      provider: 'anthropic',
-      opencodeAllowed: false,
-      model: '',
-      defaultModel: 'claude-sonnet-4-5',
-      hasOrgApiKey: false,
-      keyHint: '',
-      operatorKeyAvailable: false,
-      operatorProvider: 'anthropic',
-      effectiveSource: 'none',
-      updatedAt: now,
-    };
-    this.#records = this.#initialRecords(world, readerId, now);
+    const seed = seedMemoryOrganization(world, this.#orgId, readerId);
+    this.#org = seed.org;
+    this.#workspaces = seed.workspaces;
+    this.#members = seed.members;
+    this.#tokens = seed.tokens;
+    this.#aiSettings = seed.aiSettings;
+    this.#records = seed.records;
     this.apiTokens = this.#buildApiTokens();
     this.ai = this.#buildAi();
     this.geo = this.#buildGeo();
     this.webhooks = new MemoryOrgWebhooks(world);
     const embeddings = new MemoryOrgEmbeddings(() => world.now());
     this.embeddings = () => Promise.resolve(embeddings);
-  }
-
-  #initialRecords(world: World, readerId: string, now: number): AuditRecord[] {
-    const ws = world.workspace;
-    const reader = world.users.get(readerId);
-    return [
-      {
-        id: world.newId(),
-        action: 'workspace_created',
-        actor: {
-          kind: 'person',
-          id: readerId,
-          username: reader?.username ?? 'admin',
-          displayName: reader?.displayName ?? 'Admin',
-        },
-        subject: null,
-        targetId: ws.id,
-        targetName: ws.title || 'Workspace',
-        detail: null,
-        identity: null,
-        createdAt: now - 86_400_000,
-      },
-    ];
   }
 
   #buildApiTokens(): OrgApiTokens {
@@ -286,14 +215,17 @@ export class MemoryOrganizations implements Organizations {
     this.#requireOrg(orgId);
     return Promise.resolve();
   }
+
   endOidcFormer(orgId: string, _createdAt: number): Promise<void> {
     this.#requireOrg(orgId);
     return Promise.resolve();
   }
+
   startOidcTrial(orgId: string): Promise<string> {
     this.#requireOrg(orgId);
     return Promise.resolve(`${location.origin}/org/${orgId}`);
   }
+
   oidcDomains(orgId: string): Promise<OrgVerifiedDomain[]> {
     this.#requireOrg(orgId);
     return Promise.resolve([...this.#domains]);
@@ -354,23 +286,28 @@ export class MemoryOrganizations implements Organizations {
     this.#requireOrg(orgId);
     return Promise.resolve(usageOf(this.#world, orgId, this.#members.length));
   }
+
   quotePlan(orgId: string, request: PlanQuoteRequest): Promise<PlanQuote> {
     this.#requireOrg(orgId);
     return Promise.resolve(quoteMemoryPlan(request));
   }
+
   organization(orgId: string): Promise<Organization> {
     this.#requireOrg(orgId);
     return Promise.resolve({ ...this.#org });
   }
+
   changeOrganization(orgId: string, patch: OrganizationPatch): Promise<Organization> {
     this.#requireOrg(orgId);
     this.#org = { ...this.#org, ...patch };
     return Promise.resolve({ ...this.#org });
   }
+
   members(orgId: string, query?: OrgMembersQuery): Promise<OrgMembersPage> {
     this.#requireOrg(orgId);
     return Promise.resolve(pageMemoryOrgMembers(this.#members, query));
   }
+
   setRole(orgId: string, userId: string, role: OrgRole): Promise<void> {
     this.#requireOrg(orgId);
     this.#members = this.#members.map((member) =>
@@ -378,6 +315,7 @@ export class MemoryOrganizations implements Organizations {
     );
     return Promise.resolve();
   }
+
   removeMember(orgId: string, userId: string): Promise<void> {
     this.#requireOrg(orgId);
     this.#members = this.#members.filter((member) => member.userId !== userId);

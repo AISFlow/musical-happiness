@@ -184,13 +184,24 @@ fn refused_grant(invalid: InvalidGrant) -> AppError {
 
 /// The 400 of a plan quote billing selection that is refused, naming the member at fault.
 fn refused_quote_billing(invalid: InvalidBillingSelection) -> AppError {
-    let member = match invalid {
-        InvalidBillingSelection::UnsupportedTier(_) => "billingMode",
-        InvalidBillingSelection::SeatsRequired
-        | InvalidBillingSelection::SeatsWithoutPerSeat
-        | InvalidBillingSelection::SeatsOutOfRange => "seats",
+    let (member, detail) = match invalid {
+        InvalidBillingSelection::UnsupportedTier(tier) => (
+            "billingMode",
+            format!("per-seat billing is not available on the {tier} tier"),
+        ),
+        InvalidBillingSelection::SeatsRequired => (
+            "seats",
+            "seats is required when billingMode is per_seat".to_owned(),
+        ),
+        InvalidBillingSelection::SeatsWithoutPerSeat => (
+            "seats",
+            "seats requires billingMode to be per_seat".to_owned(),
+        ),
+        InvalidBillingSelection::SeatsOutOfRange => {
+            ("seats", "seats must be a positive integer".to_owned())
+        }
     };
-    AppError::bad_request(invalid.to_string()).with_field(member)
+    AppError::bad_request(detail).with_field(member)
 }
 
 fn not_found() -> AppError {

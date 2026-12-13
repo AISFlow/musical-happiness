@@ -2,6 +2,7 @@
  * Seeded 6-tier catalog and in-memory server simulator for plan quotes and usage meters
  * (used only by the memory backend for local preview, Storybook, and tests).
  */
+import { MAX_SEATS } from '../../logic/plan-billing.ts';
 import type {
   BillingMode,
   Capability,
@@ -227,7 +228,7 @@ export function quoteMemoryPlan(request: PlanQuoteRequest): PlanQuote {
   if (!row.supportsPerSeat || row.perSeatBreakEvenSeats === null) {
     fail(400, `per-seat billing is not available on ${request.tier}`, { field: 'billingMode' });
   }
-  if (seats === null || !Number.isSafeInteger(seats) || seats < 1) {
+  if (seats === null || !Number.isSafeInteger(seats) || seats < 1 || seats > MAX_SEATS) {
     fail(400, 'seats must be a positive integer', { field: 'seats' });
   }
   if (seats >= row.perSeatBreakEvenSeats) {
@@ -289,7 +290,7 @@ function computeMeter(
   if (limit === 0) {
     return { capability, used, limit: 0, percent: used > 0 ? 100 : 0, state: 'blocked' };
   }
-  const percent = Math.min(100, Math.round((used / limit) * 100));
+  const percent = Math.min(100, Math.floor((used * 100) / limit));
   const hardCap = limit + grace;
   let state: MeterState = 'ok';
   if (used > hardCap) state = 'blocked';

@@ -47,5 +47,5 @@ pub(in crate::api::contract) const OPERATOR: &[(&str, Members)] = &[
     ("OperatorSecretModulesRequest", Members::All),
     ("OperatorSecretModules", Members::All),
     ("PendingOrgDeletion", Members::AllBut(&["requestedBy"])),
-    ("PendingOrgDeletionPage", Members::AllBut(&["nextCursor"])),
+    ("PendingOrgDeletionPage", Members::All),
 ];

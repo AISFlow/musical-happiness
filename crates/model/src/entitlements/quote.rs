@@ -66,9 +66,8 @@ impl PlanQuote {
         ceilings: Ceilings,
     ) -> Result<Self, InvalidBillingSelection> {
         let break_even = per_seat
-            .map(|scaling| scaling.break_even_seats)
-            .or_else(|| request.tier.per_seat_break_even_seats())
-            .filter(|_| request.tier.supports_per_seat() && per_seat.is_some());
+            .filter(|_| request.tier.supports_per_seat())
+            .map(|scaling| scaling.break_even_seats);
         let billing = BillingSelection::normalize_with_break_even(
             request.tier,
             request.billing_mode,
@@ -184,8 +183,8 @@ impl UsageMeter {
                 state: MeterState::Blocked,
             };
         }
-        let rounded = ((u128::from(used) * 100) + (u128::from(cap) / 2)) / u128::from(cap);
-        let percent = u8::try_from(rounded.min(100)).unwrap_or(100);
+        let floored = (u128::from(used) * 100) / u128::from(cap);
+        let percent = u8::try_from(floored.min(100)).unwrap_or(100);
         let hard_cap = cap.saturating_add(grace);
         let state = if used > hard_cap {
             MeterState::Blocked
@@ -212,7 +211,9 @@ impl UsageMeter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EduStatus {
-    /// Not on EDU and not eligible to request EDU self-service verification.
+    /// Not eligible for EDU self-service verification and not self-verified on EDU
+    /// (including non-FREE tiers and operator-granted EDU organizations without a
+    /// self-service verification record).
     None,
     /// Eligible on FREE to start EDU self-service verification.
     Requestable,

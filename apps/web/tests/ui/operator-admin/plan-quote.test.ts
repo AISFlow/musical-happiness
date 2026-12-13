@@ -159,4 +159,87 @@ describe('Operator PlanForm server-owned quote and tier flags', () => {
       },
     ]);
   });
+
+  it('keeps quote failures separate from grant save errors, clears on input change, and rejects seats above i32::MAX', async () => {
+    let failQuoteOnce = true;
+    await openPlansTab((api) => {
+      const origQuote = api.quotePlan?.bind(api);
+      if (!origQuote) throw new Error('quotePlan missing on MemoryOperatorAdmin');
+      api.quotePlan = (req) => {
+        if (failQuoteOnce && req.seats === 2) {
+          failQuoteOnce = false;
+          return Promise.reject(new Error('quote service unreachable'));
+        }
+        return origQuote(req);
+      };
+      return api;
+    });
+
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('operator-plan-billing-mode'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '2' },
+    });
+
+    expect(await screen.findByTestId('operator-plan-quote-problem')).toBeInTheDocument();
+    expect(screen.queryByTestId('operator-plan-problem')).toBeNull();
+
+    // Changing input clears quoteProblem immediately; > i32::MAX is rejected on save.
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '2147483648' },
+    });
+    expect(screen.queryByTestId('operator-plan-quote-problem')).toBeNull();
+    await fireEvent.input(screen.getByTestId('operator-plan-reason'), {
+      target: { value: 'overflow check' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-plan-save'));
+    expect(await screen.findByTestId('operator-plan-problem')).toHaveTextContent(/seat/i);
+  });
+
+  it('invalidates an in-flight quote when a grant saves so stale quotes cannot overwrite saved billing', async () => {
+    let resolveStaleQuote!: () => void;
+    await openPlansTab((api) => {
+      const origQuote = api.quotePlan?.bind(api);
+      if (!origQuote) throw new Error('quotePlan missing on MemoryOperatorAdmin');
+      api.quotePlan = (req) => {
+        if (req.seats === 3) {
+          return new Promise((resolve) => {
+            resolveStaleQuote = () => {
+              resolve({
+                billingMode: 'flat',
+                licensedSeats: null,
+                snappedToFlat: true,
+                breakEvenSeats: 3,
+                entitlements: {} as never,
+              });
+            };
+          });
+        }
+        return origQuote(req);
+      };
+      return api;
+    });
+
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('operator-plan-billing-mode'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '3' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-reason'), {
+      target: { value: 'save before stale quote settles' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-plan-save'));
+    expect(await screen.findByTestId('operator-plan-saved')).toBeInTheDocument();
+    expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('per_seat');
+
+    // Late quote from before save resolves -> must NOT flip saved billingMode to flat.
+    resolveStaleQuote();
+    await settle();
+    expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('per_seat');
+    expect(screen.queryByTestId('operator-plan-auto-snap')).toBeNull();
+  });
 });

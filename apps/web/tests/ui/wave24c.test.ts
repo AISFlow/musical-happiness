@@ -345,13 +345,15 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     const formsMeter = await screen.findByTestId('org-usage-meter-forms');
     expect(formsMeter).toHaveTextContent('210 of 200');
     expect(formsMeter).toHaveAttribute('data-state', 'near');
+    expect(screen.getByTestId('org-usage-meter-forms-state')).toHaveTextContent('Near limit');
     const bar = screen.getByTestId('org-usage-meter-forms-bar');
     expect(bar).toHaveAttribute('data-state', 'near');
-    expect(bar.className).toContain('bg-ring');
+    expect(bar.className).toContain('bg-warning');
     expect(bar.className).not.toContain('bg-destructive');
+    expect(bar.parentElement).toHaveAttribute('aria-valuetext', '210 of 200 (Near limit)');
     cleanup();
 
-    // At cap + form_grace (220): server reports over -> destructive bar.
+    // At cap + form_grace (220): server reports over -> destructive bar and visible status text.
     const overUsage = { ...SAMPLE_METERS_INPUT, formSubmissions: 220 };
     render(OrgUsage, {
       props: {
@@ -367,6 +369,8 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     const overBar = await screen.findByTestId('org-usage-meter-forms-bar');
     expect(overBar).toHaveAttribute('data-state', 'over');
     expect(overBar.className).toContain('bg-destructive');
+    expect(screen.getByTestId('org-usage-meter-forms-state')).toHaveTextContent('At limit');
+    expect(overBar.parentElement).toHaveAttribute('aria-valuetext', '220 of 200 (At limit)');
   });
 
   it('delegates pool previews and Auto-Snap to the server quote endpoint in OrgPlanCalculator', async () => {
@@ -430,6 +434,49 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
       expect(screen.queryByTestId('plan-calc-error')).toBeNull();
       expect(screen.getByTestId('plan-calc-preview')).toBeInTheDocument();
     });
+
+    // Seats above i32::MAX show invalid-seats message without firing a server quote.
+    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
+      target: { value: 'per_seat' },
+    });
+    const callsBeforeOverflow = quoteSpy.mock.calls.length;
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), {
+      target: { value: '2147483648' },
+    });
+    expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+    expect(quoteSpy.mock.calls.length).toBe(callsBeforeOverflow);
+  });
+
+  it('clears previous-tier preview immediately while a new tier quote is in flight', async () => {
+    let resolvePending!: () => void;
+    const pendingQuote = vi.fn((request: PlanQuoteRequest) => {
+      if (request.tier === 'team_pro') {
+        return new Promise<ReturnType<typeof quoteMemoryPlan>>((resolve) => {
+          resolvePending = () => {
+            resolve(quoteMemoryPlan(request));
+          };
+        });
+      }
+      return Promise.resolve(quoteMemoryPlan(request));
+    });
+
+    render(OrgUsage, {
+      props: {
+        read: () => Promise.resolve(SAMPLE_USAGE),
+        quote: pendingQuote,
+      },
+    });
+    expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('Free');
+
+    await fireEvent.change(screen.getByTestId('plan-calc-tier'), {
+      target: { value: 'team_pro' },
+    });
+    // While the team_pro quote is pending, stale Free pools must NOT render under Team Pro.
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+
+    resolvePending();
+    expect(await screen.findByTestId('plan-calc-preview')).toHaveTextContent('Team Pro');
   });
 });
 

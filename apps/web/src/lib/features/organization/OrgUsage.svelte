@@ -118,18 +118,35 @@
 
   function meterBarClass(state: MeterState): string {
     if (state === 'over' || state === 'blocked') return 'bg-destructive';
-    if (state === 'near') return 'bg-ring';
+    if (state === 'near') return 'bg-warning';
     return 'bg-primary';
+  }
+
+  function meterStateLabel(state: MeterState): string {
+    if (state === 'near') return m.org_usage_state_near();
+    if (state === 'over') return m.org_usage_state_over();
+    if (state === 'blocked') return m.org_usage_state_blocked();
+    return '';
+  }
+
+  function meterStateClass(state: MeterState): string {
+    if (state === 'over' || state === 'blocked') return 'text-destructive';
+    if (state === 'near') return 'text-warning';
+    return 'text-muted-foreground';
   }
 
   const meters = $derived.by(() => {
     if (!usage) return [];
     return usage.meters.map((meter) => {
       const meta = meterMeta(meter.capability);
+      const stateLabel = meterStateLabel(meter.state);
+      const text = ofMost(meter.used, meter.limit, meta.format);
       return {
         key: meta.key,
         name: meta.name,
-        text: ofMost(meter.used, meter.limit, meta.format),
+        text,
+        valueText: stateLabel ? `${text} (${stateLabel})` : text,
+        stateLabel,
         percent: meter.percent,
         state: meter.state,
       };
@@ -280,7 +297,17 @@
         >
           <div class="flex items-baseline justify-between gap-2 text-sm">
             <span class="text-muted-foreground">{meter.name}</span>
-            <span class="tabular-nums">{meter.text}</span>
+            <span class="flex items-baseline gap-2 tabular-nums">
+              <span>{meter.text}</span>
+              {#if meter.stateLabel}
+                <span
+                  class={['text-xs font-medium', meterStateClass(meter.state)]}
+                  data-testid="org-usage-meter-{meter.key}-state"
+                >
+                  {meter.stateLabel}
+                </span>
+              {/if}
+            </span>
           </div>
           {#if meter.percent !== null}
             <div
@@ -289,7 +316,7 @@
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={meter.percent}
-              aria-valuetext={meter.text}
+              aria-valuetext={meter.valueText}
               class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
             >
               <div

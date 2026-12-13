@@ -6,16 +6,16 @@
  * the server (`POST /org/{orgId}/plan-quote`, `POST /operator/plan-quote`).
  */
 
-/** Orthogonal billing mode supported by the server's entitlement model. */
-export type PlanBillingMode = 'flat' | 'per_seat';
+/** Maximum seat count accepted by the server (`i32::MAX`). */
+export const MAX_SEATS = 2_147_483_647;
 
 /**
- * Parses a positive whole-number seat count from user input.
- * Returns `null` for blank, non-numeric, zero, negative, or unsafe integer inputs.
+ * Parses a positive whole-number seat count within `1..=MAX_SEATS` from user input.
+ * Returns `null` for blank, non-numeric, zero, negative, or out-of-range integer inputs.
  */
 export function parsePositiveSeats(raw: string): number | null {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) return null;
   const value = Number(trimmed);
-  return Number.isSafeInteger(value) && value >= 1 ? value : null;
+  return Number.isSafeInteger(value) && value >= 1 && value <= MAX_SEATS ? value : null;
 }

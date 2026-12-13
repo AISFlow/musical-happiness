@@ -129,10 +129,17 @@ async fn assert_quote_endpoint(client: &Client, path: &str) {
             json!({"tier": "team", "billingMode": "flat", "seats": 2}),
             "/seats",
         ),
+        (json!({"tier": "team", "billingMode": "per_seat"}), "/seats"),
     ] {
         let resp = client.post(path, &body).await;
         resp.check_status(StatusCode::BAD_REQUEST);
-        assert_eq!(resp.value()["errors"][0]["pointer"], pointer, "{path}");
+        let value = resp.value();
+        assert_eq!(value["errors"][0]["pointer"], pointer, "{path}");
+        let detail = value["detail"].as_str().unwrap_or("");
+        assert!(
+            !detail.contains("licensedSeats"),
+            "{path} detail must refer to seats, not licensedSeats: {detail:?}"
+        );
     }
 }
 
@@ -240,8 +247,9 @@ async fn assert_form_grace_meters(ts: &TestServer, org_id: &str, period: &str) {
     // FREE forms cap is 200 with form_grace(200) = 20 (hard cap = 220).
     // Usage inside grace (200, 210) MUST report state Near, NOT Over.
     for (count, expected_state, expected_pct) in [
-        (159_i64, MeterState::Ok, 80_u8),
+        (159_i64, MeterState::Ok, 79_u8),
         (160, MeterState::Near, 80),
+        (199, MeterState::Near, 99),
         (200, MeterState::Near, 100),
         (210, MeterState::Near, 100),
         (220, MeterState::Over, 100),
@@ -368,6 +376,30 @@ async fn org_usage_meters_respect_form_grace_and_edu_status_transitions() {
     smtp.stop().await;
 }
 
+async fn assert_org_members_validation(client: &Client, org_id: &str) {
+    let too_long_q = "a".repeat(201);
+    for (query, param) in [
+        ("perPage=0", "perPage"),
+        ("perPage=1001", "perPage"),
+        ("cursor=not-a-cursor", "cursor"),
+        ("page=0", "page"),
+        ("q=%00", "q"),
+    ] {
+        let resp = client.get(&format!("/org/{org_id}/members?{query}")).await;
+        resp.check_status(StatusCode::BAD_REQUEST);
+        assert_eq!(resp.value()["errors"][0]["parameter"], param, "{query}");
+    }
+    let long_resp = client
+        .get(&format!("/org/{org_id}/members?q={too_long_q}"))
+        .await;
+    long_resp.check_status(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        long_resp.value()["errors"][0]["parameter"],
+        "q",
+        "overlong q rejected"
+    );
+}
+
 #[tokio::test]
 async fn org_members_cursor_pagination_search_and_validation() {
     let ts = Setup::local_mode().start().await.init_basic().await;
@@ -434,10 +466,13 @@ async fn org_members_cursor_pagination_search_and_validation() {
     }
     assert_eq!(ids, vec![u1, larger, smaller], "microsecond cursor order");
 
-    // Search matches structured Korean/Latin names and literal `%_`, never email.
+    // Search matches structured Korean/Latin names (both orders) and literal `%_`, never email.
     for (q, expected) in [
         ("박지민", vec![u3.as_str()]),
+        ("박%20지민", vec![u3.as_str()]),
         ("jimin", vec![u3.as_str()]),
+        ("Park%20Jimin", vec![u3.as_str()]),
+        ("Jimin%20Park", vec![u3.as_str()]),
         ("50%25_", vec![u3.as_str()]),
         ("secret-three", vec![]),
     ] {
@@ -450,31 +485,7 @@ async fn org_members_cursor_pagination_search_and_validation() {
         assert_eq!(got, expected, "q={q}");
     }
 
-    // Parameter validation.
-    let too_long_q = "a".repeat(201);
-    for (query, param) in [
-        ("perPage=0", "perPage"),
-        ("perPage=1001", "perPage"),
-        ("cursor=not-a-cursor", "cursor"),
-        ("page=0", "page"),
-    ] {
-        let resp = ts
-            .client
-            .get(&format!("/org/{org_id}/members?{query}"))
-            .await;
-        resp.check_status(StatusCode::BAD_REQUEST);
-        assert_eq!(resp.value()["errors"][0]["parameter"], param, "{query}");
-    }
-    let long_resp = ts
-        .client
-        .get(&format!("/org/{org_id}/members?q={too_long_q}"))
-        .await;
-    long_resp.check_status(StatusCode::BAD_REQUEST);
-    assert_eq!(
-        long_resp.value()["errors"][0]["parameter"],
-        "q",
-        "overlong q rejected"
-    );
+    assert_org_members_validation(&ts.client, &org_id).await;
 
     ts.teardown().await;
 }
@@ -547,6 +558,48 @@ async fn seed_pending_org_deletions(
     (larger, smaller, org_cancelled)
 }
 
+async fn assert_erased_requester_omitted(ts: &TestServer, op: &Client) {
+    let doomed_requester = ts
+        .register_and_login("doomedreq", "doomedreq@example.test", PASSWORD)
+        .await;
+    let doomed_id = doomed_requester.me().await.id;
+    let doomed_stepped = with_password_step_up(ts, &doomed_requester).await;
+    let doomed_ws: UserWorkspace = doomed_stepped
+        .post("/org", &json!({"name": "Erased Requester Org"}))
+        .await
+        .created_json();
+    doomed_stepped
+        .post(
+            &format!("/org/{}/deletion", doomed_ws.org_id),
+            &json!({"organizationName": "Erased Requester Org"}),
+        )
+        .await
+        .check_ok();
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET deleted_at = now(), erase_started_at = now(), erased_at = now() \
+             WHERE id = '{doomed_id}'"
+        ))
+        .await
+        .expect("mark requester erased");
+    let raw_after: Value = op
+        .get("/operator/organizations/pending-deletions?limit=50")
+        .await
+        .ok_json();
+    let erased_entry = raw_after["entries"]
+        .as_array()
+        .expect("entries array")
+        .iter()
+        .find(|entry| entry["orgId"] == doomed_ws.org_id)
+        .expect("scheduled org still listed");
+    assert!(
+        erased_entry.get("requestedBy").is_none(),
+        "erased requester must omit requestedBy: {erased_entry}"
+    );
+}
+
 #[tokio::test]
 async fn operator_list_pending_org_deletions_pages_and_enforces_auth() {
     let ts = Setup::local_mode()
@@ -570,7 +623,14 @@ async fn operator_list_pending_org_deletions_pages_and_enforces_auth() {
             Some(c) => format!("/operator/organizations/pending-deletions?limit=1&cursor={c}"),
             None => "/operator/organizations/pending-deletions?limit=1".to_owned(),
         };
-        let page: PendingOrgDeletionPage = op.get(&url).await.ok_json();
+        let raw: Value = op.get(&url).await.ok_json();
+        assert!(
+            raw.as_object()
+                .expect("page object")
+                .contains_key("nextCursor"),
+            "nextCursor key is always serialized (string or null)"
+        );
+        let page: PendingOrgDeletionPage = serde_json::from_value(raw).expect("decode page");
         assert!(page.entries.len() <= 1, "limit=1 cap");
         for entry in page.entries {
             assert!(entry.requested_at > 0, "requestedAt positive");
@@ -627,6 +687,57 @@ async fn operator_list_pending_org_deletions_pages_and_enforces_auth() {
         pat_resp.error_reason(),
         "token_forbidden_endpoint",
         "PAT forbidden on pending-deletions"
+    );
+
+    assert_erased_requester_omitted(&ts, &op).await;
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn org_api_tokens_include_owner_identity_for_member_not_on_first_page() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let org_id = org_of(&ts).await;
+    let member_client = ts
+        .register_and_login("latejoiner", "latejoiner@example.test", PASSWORD)
+        .await;
+    let member_id = member_client.me().await.id;
+    member_client
+        .patch(
+            "/users/me",
+            &json!({"customName": "Late Joiner", "nameShown": "custom_name"}),
+        )
+        .await
+        .check_ok();
+
+    let _pat = issue_pat(&member_client, ROOT_WORKSPACE_ID).await;
+
+    // Even when the admin only loads page 1 of size 1 (excluding `latejoiner`), the org
+    // API-token payload carries `ownerUsername` and `ownerDisplayName` directly.
+    let first_page: OrgMembersPage = ts
+        .client
+        .get(&format!("/org/{org_id}/members?perPage=1"))
+        .await
+        .ok_json();
+    assert!(
+        first_page.members.iter().all(|m| m.user_id != member_id),
+        "latejoiner is not on page 1"
+    );
+
+    let tokens: Value = ts
+        .client
+        .get(&format!("/org/{org_id}/api-tokens"))
+        .await
+        .ok_json();
+    let list = tokens.as_array().expect("tokens array");
+    assert_eq!(list.len(), 1, "one member token listed");
+    assert_eq!(
+        list[0]["ownerUsername"], "latejoiner",
+        "ownerUsername present directly on token"
+    );
+    assert_eq!(
+        list[0]["ownerDisplayName"], "Late Joiner",
+        "ownerDisplayName present directly on token"
     );
 
     ts.teardown().await;

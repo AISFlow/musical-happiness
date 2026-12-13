@@ -260,13 +260,17 @@ describe('removing a member from the organization screen', () => {
     expect(screen.getByTestId('org-members')).toHaveTextContent('@ada');
     expect(screen.getByTestId('org-members')).not.toHaveTextContent('@bea');
 
-    // Load next cursor page.
-    await fireEvent.click(screen.getByTestId('org-members-load-more'));
+    // Load next cursor page with focus on the Load more button -> button disappears and focus moves to first appended row.
+    const loadMoreBtn = screen.getByTestId('org-members-load-more');
+    loadMoreBtn.focus();
+    await fireEvent.click(loadMoreBtn);
     await waitFor(() => {
       expect(screen.getByTestId('org-members')).toHaveTextContent('@bea');
       expect(screen.getByTestId('org-members')).toHaveTextContent('@cara');
+      expect(screen.queryByTestId('org-members-load-more')).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement?.closest('li')).toHaveAttribute('data-username', 'bea');
     });
-    expect(screen.queryByTestId('org-members-load-more')).toBeNull();
 
     // Server-side search via submit.
     const searchInput = screen.getByTestId('org-members-search');
@@ -279,19 +283,151 @@ describe('removing a member from the organization screen', () => {
       expect(screen.getByTestId('org-members')).not.toHaveTextContent('@ada');
     });
 
-    // Empty search result.
+    // Empty search result shows search-specific empty copy; clear returns focus to input.
     await fireEvent.input(searchInput, { target: { value: 'nobody' } });
     await fireEvent.submit(searchForm);
-    expect(await screen.findByTestId('org-members-empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('org-members-empty')).toHaveTextContent(
+      'No matching members.',
+    );
 
-    // Clear search restores page 1.
+    // Clear search restores page 1 and focuses the search input.
     await fireEvent.click(screen.getByTestId('org-members-search-clear'));
     await waitFor(() => {
       expect(screen.getByTestId('org-members')).toHaveTextContent('@ada');
     });
+    expect(document.activeElement).toBe(searchInput);
 
     // Usage was read only once — never remounted during search or load-more.
     expect(usageSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays token owner name beyond page 1 directly from token payload and in revoke dialog', async () => {
+    const revokeSpy = vi.fn(() => Promise.resolve());
+    const tokens = [
+      {
+        id: 'tok-late',
+        userId: 'u-page-2',
+        ownerUsername: 'latejoiner',
+        ownerDisplayName: 'Late Joiner',
+        name: 'Deploy Bot',
+        tokenPrefix: 'fvoci_pat_abc123',
+        scope: 'write' as const,
+        workspaces: [{ workspaceId: 'w1', orgId: 'o1', name: 'Core' }],
+        createdAt: Date.UTC(2026, 5, 1),
+        expiresAt: Date.UTC(2026, 8, 1),
+      },
+      {
+        id: 'tok-erased',
+        userId: 'u-erased',
+        ownerUsername: null,
+        ownerDisplayName: null,
+        name: 'Legacy Bot',
+        tokenPrefix: 'fvoci_pat_def456',
+        scope: 'read' as const,
+        workspaces: [{ workspaceId: 'w1', orgId: 'o1', name: 'Core' }],
+        createdAt: Date.UTC(2026, 5, 1),
+        expiresAt: Date.UTC(2026, 8, 1),
+      },
+    ];
+    const api = {
+      organization: () =>
+        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
+      workspaces: () => Promise.resolve([]),
+      // Only page 1 (ADA) is loaded — neither u-page-2 nor u-erased is in admin.members.
+      members: () => Promise.resolve({ members: [ADA], nextCursor: 'c1' }),
+      records: () => Promise.resolve([]),
+      oidcProvider: () => Promise.resolve(undefined),
+      oidcDomains: () => Promise.resolve([]),
+      usage: () => Promise.resolve(sampleUsage(51)),
+      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
+      apiTokens: {
+        list: () => Promise.resolve(tokens),
+        revoke: revokeSpy,
+      },
+    } as unknown as Organizations;
+    const admin = new OrgAdmin(api, 'o1');
+    await admin.load();
+    render(OrgPage, {
+      props: {
+        admin,
+        locale: 'en-US',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: () => Promise.resolve(),
+      },
+    });
+
+    const rows = await screen.findAllByTestId('org-api-token');
+    const [firstRow, secondRow] = rows;
+    if (!firstRow || !secondRow) throw new Error('expected token rows');
+    expect(firstRow).toHaveTextContent("Late Joiner (@latejoiner)'s token");
+    expect(secondRow).toHaveTextContent("Unknown user's token");
+
+    await fireEvent.click(
+      within(firstRow).getByRole('button', {
+        name: /Take out: Deploy Bot \(Late Joiner \(@latejoiner\)\)/,
+      }),
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Late Joiner (@latejoiner)');
+  });
+
+  it('hides empty-state message during a member search error and refreshes usage when reload sees member count change', async () => {
+    let roster: OrgMember[] = [ADA];
+    const membersSpy = vi.fn<Organizations['members']>((_orgId, query?: OrgMembersQuery) => {
+      if (query?.q === 'boom') return Promise.reject(new BackendError(500));
+      return Promise.resolve({ members: [...roster], nextCursor: null });
+    });
+    const usageSpy = vi.fn<Organizations['usage']>(() =>
+      Promise.resolve(sampleUsage(roster.length)),
+    );
+    const api = {
+      organization: () =>
+        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
+      workspaces: () => Promise.resolve([]),
+      members: membersSpy,
+      records: () => Promise.resolve([]),
+      oidcProvider: () => Promise.resolve(undefined),
+      oidcDomains: () => Promise.resolve([]),
+      usage: usageSpy,
+      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
+      apiTokens: { list: () => Promise.resolve([]), revoke: () => Promise.resolve() },
+    } as unknown as Organizations;
+    const admin = new OrgAdmin(api, 'o1');
+    await admin.load();
+    render(OrgPage, {
+      props: {
+        admin,
+        locale: 'en-US',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: () => Promise.resolve(),
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage')).toHaveTextContent('1 of 5');
+    });
+
+    // External member joins and a full reload runs -> OrgUsage refreshes member count.
+    roster = [ADA, BEA];
+    await admin.load();
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage')).toHaveTextContent('2 of 5');
+    });
+    expect(usageSpy).toHaveBeenCalledTimes(2);
+
+    // Search failure on empty roster shows error without misleading empty-state text.
+    roster = [];
+    await admin.load();
+    expect(await screen.findByTestId('org-members-empty')).toHaveTextContent(
+      'No members in this organization.',
+    );
+    await admin.searchMembers('boom');
+    expect(await screen.findByTestId('org-members-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('org-members-empty')).toBeNull();
   });
 });
 

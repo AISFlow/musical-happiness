@@ -56,8 +56,10 @@ impl Store {
                      u.username, u.display_name, u.custom_name, \
                      u.first_name, u.last_name, \
                      u.last_name || u.first_name, \
+                     u.last_name || ' ' || u.first_name, \
                      u.first_name || ' ' || u.last_name, \
                      u.latin_first_name, u.latin_last_name, \
+                     u.latin_last_name || ' ' || u.latin_first_name, \
                      u.latin_first_name || ' ' || u.latin_last_name\
                      ]) AS candidate WHERE strpos(lower(candidate), lower(",
                 )

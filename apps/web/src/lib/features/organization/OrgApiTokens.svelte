@@ -18,11 +18,9 @@
   interface Props {
     read: () => Promise<MemberApiToken[]>;
     revoke: (tokenId: string) => Promise<void>;
-    /** The name a member is shown by. */
-    nameOf: (userId: string) => string;
   }
 
-  let { read, revoke, nameOf }: Props = $props();
+  let { read, revoke }: Props = $props();
 
   let tokens = $state.raw<MemberApiToken[] | undefined>(undefined);
   let unread = $state(false);
@@ -32,6 +30,13 @@
   let heading: HTMLElement | null = null;
 
   const dates = $derived(new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }));
+
+  function ownerName(token: MemberApiToken): string {
+    if (token.ownerUsername === null) return m['centerPanel.unknown-user']();
+    return token.ownerDisplayName
+      ? `${token.ownerDisplayName} (@${token.ownerUsername})`
+      : `@${token.ownerUsername}`;
+  }
 
   async function load(): Promise<void> {
     unread = false;
@@ -93,7 +98,7 @@
           <span class="grid min-w-0 flex-1">
             <span class="truncate">{token.name}</span>
             <span class="truncate text-xs text-muted-foreground">
-              {m.org_api_tokens_owner({ name: nameOf(token.userId) })} · {scopeLabel(token.scope)} ·
+              {m.org_api_tokens_owner({ name: ownerName(token) })} · {scopeLabel(token.scope)} ·
               {token.workspaces.map((one) => one.name).join(', ')}
             </span>
             <span class="truncate text-xs text-muted-foreground">
@@ -106,7 +111,7 @@
             size="sm"
             class="roomy:min-h-touch"
             variant="outline"
-            aria-label="{m.org_api_tokens_revoke()}: {token.name}"
+            aria-label="{m.org_api_tokens_revoke()}: {token.name} ({ownerName(token)})"
             onclick={() => {
               ending = token;
               confirmOpen = true;
@@ -123,7 +128,7 @@
 <ConfirmDialog
   bind:open={confirmOpen}
   title={m.org_api_tokens_revoke_title({ name: ending?.name ?? '' })}
-  description={m.org_api_tokens_revoke_info()}
+  description={m.org_api_tokens_revoke_info({ owner: ending ? ownerName(ending) : '' })}
   confirmLabel={m.org_api_tokens_revoke()}
   destructive
   focusAfter={() => heading}

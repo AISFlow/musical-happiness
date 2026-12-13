@@ -372,18 +372,19 @@ impl App {
         let period = PeriodYm::of_millis(now)
             .map_err(|_| AppError::internal("the clock is past the months it counts"))?;
         let mode = self.store().entitlement_mode();
-        let plan = self.store().org_plan().await?;
+        let snapshot = self.store().org_plan_with_edu(now).await?;
+        let plan = snapshot.plan;
         let counted = self.store().counted_usage(period).await?;
         let storage = self.store().organization_storage_bytes().await?;
         let tiers = self.tier_catalog().await?;
-        let edu_verified_at = self.store().edu_verified_at().await?;
+        let edu_verified_at = snapshot.edu_verified_at;
         let can_request_edu = plan.grantable
             && plan.tier.can_self_verify_edu()
             && self.config().mail_enabled()
             && self.config().secret_key.is_some();
         let edu_request = if !can_request_edu {
             EduRequestState::Ineligible
-        } else if self.store().has_pending_edu_request(now).await? {
+        } else if snapshot.has_pending_edu_request {
             EduRequestState::Pending
         } else {
             EduRequestState::Requestable

@@ -5,7 +5,7 @@
   zero Auto-Snap or per-seat pool math runs in the browser.
 -->
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/file-size.ts';
@@ -49,6 +49,8 @@
     mode: initialBillingMode,
     seats: initialSeats,
   }));
+  const SEATS_DEBOUNCE_MS = 200;
+
   let selectedTier = $state<Tier>(init.tier);
   let billingMode = $state<BillingMode>(init.mode);
   let seatsInput = $state(init.seats?.toString() ?? '1');
@@ -56,8 +58,17 @@
   let activeQuote = $state.raw<PlanQuote | undefined>(undefined);
   let quoteFailed = $state(false);
   let quoteSeq = 0;
+  let seatsTimer: ReturnType<typeof setTimeout> | undefined = undefined;
 
-  $effect(() => () => {
+  function clearSeatsTimer(): void {
+    if (seatsTimer !== undefined) {
+      clearTimeout(seatsTimer);
+      seatsTimer = undefined;
+    }
+  }
+
+  onDestroy(() => {
+    clearSeatsTimer();
     quoteSeq += 1;
   });
 
@@ -69,18 +80,18 @@
   );
 
   function fetchQuote(tier: Tier, mode: BillingMode, rawSeats: string): void {
+    clearSeatsTimer();
     const row = tiers.find((each) => each.tier === tier);
     const effectiveMode: BillingMode = row?.supportsPerSeat ? mode : 'flat';
     const seats = effectiveMode === 'per_seat' ? parsePositiveSeats(rawSeats) : null;
+    activeQuote = undefined;
+    quoteFailed = false;
+    snappedNotice = '';
     if (effectiveMode === 'per_seat' && seats === null) {
       quoteSeq += 1;
-      activeQuote = undefined;
-      quoteFailed = false;
-      snappedNotice = '';
       return;
     }
     const seq = ++quoteSeq;
-    quoteFailed = false;
     const request: PlanQuoteRequest =
       effectiveMode === 'per_seat'
         ? { tier, billingMode: 'per_seat', seats }
@@ -147,9 +158,17 @@
 
   function onSeatsChange(value: string): void {
     seatsInput = value;
-    if (billingMode === 'per_seat') {
+    clearSeatsTimer();
+    quoteSeq += 1;
+    activeQuote = undefined;
+    quoteFailed = false;
+    snappedNotice = '';
+    if (billingMode !== 'per_seat') return;
+    if (parsePositiveSeats(value) === null) return;
+    seatsTimer = setTimeout(() => {
+      seatsTimer = undefined;
       fetchQuote(selectedTier, 'per_seat', value);
-    }
+    }, SEATS_DEBOUNCE_MS);
   }
 
   const previewRows = $derived.by(() => {

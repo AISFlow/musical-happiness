@@ -4,31 +4,29 @@
 //! [`OrgAdmin`]: for anybody but an administrator of the organization it is not there
 //! (404).
 
+mod members;
+
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::HeaderValue;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse as _;
 use futures_util::stream;
-use fvoci_model::org_members::{ORG_MEMBER_SEARCH_MAX_CHARS, OrgMemberCursor, OrgMembersPage};
 use fvoci_model::product_stats::UtcDay;
 use fvoci_model::{
     AuditRecord, CleanFilename, OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch,
     WorkspaceName,
 };
-use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::contract::params::{
-    OrgId, OrgMemberCursorParam, OrgMemberSearchParam, OrgWorkspaceId, Page, PerPage, UserId,
-};
+use super::contract::params::{OrgId, OrgWorkspaceId, Page, PerPage, UserId};
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::org::OrgAdmin;
-use super::query::{PagingQuery, QueryParams, count_param};
+use super::query::{PagingQuery, QueryParams};
 use super::{ApiResult, created, decode_object, json_response, no_content};
-use crate::app::{App, AuditExportCursor, DEFAULT_PER_PAGE, MAX_PER_PAGE};
+use crate::app::{App, AuditExportCursor};
 use crate::error::AppError;
 
 /// Bounded number of audit rows read into memory per cursor page during NDJSON export.
@@ -37,7 +35,7 @@ const AUDIT_EXPORT_PAGE_SIZE: i64 = 500;
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_organization, handle_patch_organization))
-        .routes(routes!(handle_get_org_members))
+        .merge(members::routes())
         .routes(routes!(handle_remove_org_member))
         .routes(routes!(handle_put_org_role))
         .routes(routes!(
@@ -95,63 +93,6 @@ async fn handle_patch_organization(org: OrgAdmin, body: Bytes) -> ApiResult {
         .update_organization(&patch, &org.session.user_id)
         .await?;
     Ok(json_response(&organization))
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct OrgMembersQuery {
-    cursor: String,
-    q: String,
-    per_page: String,
-}
-
-/// The members of an organization
-///
-/// One cursor-paged slice of them with their roles, the oldest member first (`createdAt`,
-/// then `userId`), optionally narrowed by case-insensitive substring search `q` against
-/// username, display name, or structured person name (email addresses are never matched).
-#[utoipa::path(
-    get,
-    path = "/org/{orgId}/members",
-    operation_id = "getOrgMembers",
-    tag = tag::ORGANIZATION,
-    params(OrgId, OrgMemberCursorParam, OrgMemberSearchParam, PerPage),
-    responses((status = 200, description = "One page of organization members and an optional nextCursor.", body = OrgMembersPage)),
-)]
-async fn handle_get_org_members(
-    org: OrgAdmin,
-    QueryParams(query): QueryParams<OrgMembersQuery>,
-) -> ApiResult {
-    let per_page: u32 = count_param(
-        &query.per_page,
-        "perPage",
-        DEFAULT_PER_PAGE.get(),
-        1..=MAX_PER_PAGE.get(),
-    )?;
-    let cursor = if query.cursor.trim().is_empty() {
-        None
-    } else {
-        Some(
-            query
-                .cursor
-                .trim()
-                .parse::<OrgMemberCursor>()
-                .map_err(|_| {
-                    AppError::bad_request("invalid `cursor` parameter").with_parameter("cursor")
-                })?,
-        )
-    };
-    let trimmed_q = query.q.trim();
-    if trimmed_q.contains('\0') || trimmed_q.chars().count() > ORG_MEMBER_SEARCH_MAX_CHARS {
-        return Err(AppError::bad_request(format!(
-            "`q` must be at most {ORG_MEMBER_SEARCH_MAX_CHARS} characters without NUL bytes"
-        ))
-        .with_parameter("q"));
-    }
-    let q = (!trimmed_q.is_empty()).then_some(trimmed_q);
-    Ok(json_response(
-        &org.app.org_members(cursor.as_ref(), q, per_page).await?,
-    ))
 }
 
 /// Change a member's role in an organization

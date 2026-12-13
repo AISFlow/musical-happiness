@@ -166,7 +166,6 @@
     return 'ok';
   }
 
-  // Each API token names its owner: looked up among every member seen so far.
   const named = (member: OrgMember): string =>
     member.displayName ? `${member.displayName} (@${member.username})` : `@${member.username}`;
 </script>
@@ -296,10 +295,6 @@
       <OrgApiTokens
         read={() => admin.apiTokens()}
         revoke={(tokenId: string) => admin.revokeApiToken(tokenId)}
-        nameOf={(userId: string) => {
-          const member = admin.knownMembers.get(userId);
-          return member ? named(member) : m['centerPanel.unknown-user']();
-        }}
       />
     {/key}
 

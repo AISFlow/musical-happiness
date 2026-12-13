@@ -112,8 +112,7 @@ pub struct PendingOrgDeletion {
 pub struct PendingOrgDeletionPage {
     /// Pending organization deletions in ascending `(purgeDueAt, orgId)` order.
     pub entries: Vec<PendingOrgDeletion>,
-    /// Cursor to pass as `cursor` for the next page, if more entries remain.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Cursor to pass as `cursor` for the next page; `null` after the last page.
     pub next_cursor: Option<String>,
 }
 
@@ -150,26 +149,15 @@ impl fmt::Display for PendingOrgDeletionCursor {
 #[error("{0:?} is no cursor of pending organization deletions")]
 pub struct ParsePendingOrgDeletionCursorError(String);
 
-/// Earliest finite `timestamptz` PostgreSQL holds, in Unix epoch microseconds (Julian day 0).
-const EARLIEST_CURSOR_MICROS: i64 = -210_866_803_200_000_000;
-/// Latest finite Unix epoch microsecond value (reserves `i64::MAX` for PostgreSQL `infinity`).
-const LATEST_CURSOR_MICROS: i64 = i64::MAX - 1;
-
 impl FromStr for PendingOrgDeletionCursor {
     type Err = ParsePendingOrgDeletionCursorError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let refused = || ParsePendingOrgDeletionCursorError(text.to_owned());
-        let (micros, org_id) = text.split_once('_').ok_or_else(refused)?;
-        let purge_after_micros = micros.parse::<i64>().map_err(|_| refused())?;
-        if !(EARLIEST_CURSOR_MICROS..=LATEST_CURSOR_MICROS).contains(&purge_after_micros)
-            || !crate::is_id(org_id)
-        {
-            return Err(refused());
-        }
+        let (purge_after_micros, org_id) = crate::org_members::parse_micros_id_cursor(text)
+            .ok_or_else(|| ParsePendingOrgDeletionCursorError(text.to_owned()))?;
         Ok(Self {
             purge_after_micros,
-            org_id: org_id.to_owned(),
+            org_id,
         })
     }
 }
@@ -191,7 +179,7 @@ mod tests {
             "123_bad".to_owned(),
             format!("{}_{id}", i64::MAX),
             format!("{}_{id}", i64::MIN),
-            format!("{}_{id}", EARLIEST_CURSOR_MICROS - 1),
+            format!("{}_{id}", crate::org_members::EARLIEST_CURSOR_MICROS - 1),
         ] {
             assert!(bad.parse::<PendingOrgDeletionCursor>().is_err(), "{bad:?}");
         }

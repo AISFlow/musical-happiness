@@ -251,18 +251,18 @@ impl Store {
         self.system()
             .with_conn(async |scope| {
                 let mut sql = scope.sql(
-                    "SELECT id, name, deleted_at, purge_after, deletion_requested_by \
-                     FROM organizations \
-                     WHERE purge_after IS NOT NULL AND deleted_at IS NOT NULL \
-                     AND kind = 'shared' AND NOT is_system",
+                    "SELECT o.id, o.name, o.deleted_at, o.purge_after, req.id FROM organizations \
+                     AS o LEFT JOIN users AS req ON req.id = o.deletion_requested_by AND \
+                     req.erased_at IS NULL WHERE o.purge_after IS NOT NULL AND o.deleted_at IS \
+                     NOT NULL AND o.kind = 'shared' AND NOT o.is_system",
                 );
                 if let Some(cursor) = cursor {
-                    sql.push(" AND (purge_after, id) > (")
+                    sql.push(" AND (o.purge_after, o.id) > (")
                         .bind(TimeMicros(cursor.purge_after_micros))
                         .push_bind(", ", Id(&cursor.org_id))
                         .push(")");
                 }
-                sql.push(" ORDER BY purge_after ASC, id ASC LIMIT ")
+                sql.push(" ORDER BY o.purge_after ASC, o.id ASC LIMIT ")
                     .bind(i64::from(limit).saturating_add(1));
                 let rows = scope.fetch_all(sql).await?;
                 let page_len = usize::try_from(limit).unwrap_or(usize::MAX);

@@ -448,7 +448,147 @@ describe('the organization screen', () => {
     await slow;
     expect(admin.members.map((m) => m.userId)).toEqual(['u2']);
     expect(admin.membersNextCursor).toBeNull();
-    // knownMembers still retains u1 from earlier load for API token display names.
-    expect(admin.knownMembers.get('u1')?.username).toBe('ada');
+  });
+
+  it('prevents cursor mixing after a failed search and retries append vs replace correctly', async () => {
+    const urls: string[] = [];
+    let failBobOnce = true;
+    let failAppendOnce = true;
+    const jsonResp = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: {
+          'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
+        },
+      });
+    vi.stubGlobal('fetch', (url: string) => {
+      urls.push(url);
+      if (url.endsWith('/org/o')) {
+        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+      }
+      if (url.includes('/org/o/members')) {
+        if (url.includes('q=bob') && !url.includes('cursor=')) {
+          if (failBobOnce) {
+            failBobOnce = false;
+            return Promise.resolve(jsonResp({ status: 500, detail: 'boom' }, 500));
+          }
+          return Promise.resolve(
+            jsonResp({
+              members: [{ userId: 'u2', username: 'bob1', displayName: 'Bob 1', role: 'member' }],
+              nextCursor: 'c-bob',
+            }),
+          );
+        }
+        if (url.includes('cursor=c-bob')) {
+          if (failAppendOnce) {
+            failAppendOnce = false;
+            return Promise.resolve(jsonResp({ status: 500, detail: 'append boom' }, 500));
+          }
+          return Promise.resolve(
+            jsonResp({
+              members: [{ userId: 'u3', username: 'bob2', displayName: 'Bob 2', role: 'member' }],
+              nextCursor: null,
+            }),
+          );
+        }
+        return Promise.resolve(
+          jsonResp({
+            members: [{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }],
+            nextCursor: 'c-unfiltered',
+          }),
+        );
+      }
+      return Promise.resolve(jsonResp([]));
+    });
+
+    const admin = new OrgAdmin(organizations(), 'o');
+    await admin.load();
+    expect(admin.membersNextCursor).toBe('c-unfiltered');
+
+    // Search for "bob" fails on page 1: old cursor is cleared and loadMoreMembers is a no-op.
+    await admin.searchMembers('bob');
+    expect(admin.membersError).toBe(true);
+    expect(admin.membersErrorKind).toBe('replace');
+    expect(admin.membersNextCursor).toBeNull();
+    const beforeLoadMore = urls.length;
+    await admin.loadMoreMembers();
+    expect(urls.length).toBe(beforeLoadMore);
+
+    // Retry re-runs page 1 for "bob" (no cursor), never mixing c-unfiltered with q=bob.
+    await admin.retryMembers();
+    expect(admin.membersError).toBe(false);
+    expect(admin.members.map((m) => m.userId)).toEqual(['u2']);
+    expect(admin.membersNextCursor).toBe('c-bob');
+    expect(urls.some((u) => u.includes('cursor=c-unfiltered') && u.includes('q=bob'))).toBe(false);
+
+    // Append fails -> retryMembers retries the append with cursor=c-bob and appends u3.
+    await admin.loadMoreMembers();
+    expect(admin.membersError).toBe(true);
+    expect(admin.membersErrorKind).toBe('append');
+    expect(admin.membersNextCursor).toBe('c-bob');
+    await admin.retryMembers();
+    expect(admin.membersError).toBe(false);
+    expect(admin.members.map((m) => m.userId)).toEqual(['u2', 'u3']);
+    expect(admin.membersNextCursor).toBeNull();
+  });
+
+  it('preserves loaded depth on role change/removal after load-more and clears membersLoading on failed load', async () => {
+    const roster = [
+      { userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' },
+      { userId: 'u2', username: 'bea', displayName: 'Bea', role: 'member' },
+      { userId: 'u3', username: 'cara', displayName: 'Cara', role: 'member' },
+    ];
+    const memberUrls: string[] = [];
+    const jsonResp = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: {
+          'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
+        },
+      });
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (method === 'PUT' && url.endsWith('/members/u2/role')) {
+        const target = roster.find((m) => m.userId === 'u2');
+        if (target) target.role = 'admin';
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.endsWith('/org/o')) {
+        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+      }
+      if (url.includes('/org/o/members')) {
+        memberUrls.push(url);
+        const parsed = new URL(url, 'http://localhost');
+        const perPage = Number(parsed.searchParams.get('perPage') ?? '1');
+        const cursor = parsed.searchParams.get('cursor');
+        const start = cursor ? roster.findIndex((m) => m.userId === cursor) + 1 : 0;
+        const slice = roster.slice(start, start + perPage);
+        const nextCursor = start + perPage < roster.length ? (slice.at(-1)?.userId ?? null) : null;
+        return Promise.resolve(jsonResp({ members: slice, nextCursor }));
+      }
+      return Promise.resolve(jsonResp([]));
+    });
+
+    const admin = new OrgAdmin(organizations(), 'o');
+    await admin.load();
+    expect(admin.members.map((m) => m.userId)).toEqual(['u1']);
+    await admin.loadMoreMembers();
+    expect(admin.members.map((m) => m.userId)).toEqual(['u1', 'u2']);
+
+    // Mutating a role reloads with perPage=2, keeping both loaded rows intact.
+    expect(await admin.setRole('u2', 'admin')).toBe(true);
+    expect(memberUrls.at(-1)).toContain('perPage=2');
+    expect(admin.members.map((m) => [m.userId, m.role])).toEqual([
+      ['u1', 'admin'],
+      ['u2', 'admin'],
+    ]);
+
+    // A failed full load must clear membersLoading (never stay stuck at true).
+    serve({ 'GET /api/v1/org/o': { status: 500, body: { status: 500 } } });
+    const failing = new OrgAdmin(organizations(), 'o');
+    await failing.load();
+    expect(failing.status).toBe('failed');
+    expect(failing.membersLoading).toBe(false);
+    expect(failing.membersSearching).toBe(false);
   });
 });

@@ -20451,6 +20451,10 @@ export interface components {
             lastUsedAt?: number | null;
             /** @description The name its owner gave it. */
             name: string;
+            /** @description The owner's display name (empty string if unset); `null` if their account has been erased. */
+            ownerDisplayName: string | null;
+            /** @description The owner's username; `null` if their account has been erased. */
+            ownerUsername: string | null;
             /** @description What it may do. */
             scope: components["schemas"]["ApiTokenScope"];
             /** @description The first characters of the token (`fvoci_pat_` and six more). */
@@ -23296,8 +23300,8 @@ export interface components {
         PendingOrgDeletionPage: {
             /** @description Pending organization deletions in ascending `(purgeDueAt, orgId)` order. */
             entries: components["schemas"]["PendingOrgDeletion"][];
-            /** @description Cursor to pass as `cursor` for the next page, if more entries remain. */
-            nextCursor?: string | null;
+            /** @description Cursor to pass as `cursor` for the next page; `null` after the last page. */
+            nextCursor: string | null;
         };
         /** @description A person's name, every part of which may be empty. */
         PersonName: {

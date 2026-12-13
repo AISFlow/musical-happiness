@@ -5,7 +5,7 @@
 <script lang="ts">
   import SearchIcon from '@lucide/svelte/icons/search';
   import XIcon from '@lucide/svelte/icons/x';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
 
   import PersonProfile from '$lib/components/person/PersonProfile.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -31,6 +31,14 @@
 
   let queryInput = $derived(admin.membersQuery);
   let debounceTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  let headingNode: HTMLElement | null = null;
+  let listNode: HTMLUListElement | null = null;
+
+  const canLoadMore = $derived(
+    admin.membersNextCursor !== null &&
+      admin.membersQuery.trim() === admin.membersLoadedQuery &&
+      !(admin.membersError && admin.membersErrorKind === 'replace'),
+  );
 
   function clearTimer(): void {
     if (debounceTimer !== undefined) {
@@ -62,6 +70,27 @@
     clearTimer();
     queryInput = '';
     void admin.searchMembers('');
+    document.getElementById(`${uid}-search`)?.focus();
+  }
+
+  async function loadMore(): Promise<void> {
+    const active = document.activeElement;
+    const wasOnButton =
+      active instanceof HTMLElement && active.dataset.testid === 'org-members-load-more';
+    const prevCount = admin.members.length;
+    await admin.loadMoreMembers();
+    if (wasOnButton && admin.membersNextCursor === null) {
+      await tick();
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === null ||
+        document.activeElement === active
+      ) {
+        const appended = listNode?.children.item(prevCount);
+        const target = appended?.querySelector<HTMLElement>('button, a, [tabindex]') ?? headingNode;
+        target?.focus();
+      }
+    }
   }
 
   const named = (member: OrgMember): string =>
@@ -74,8 +103,10 @@
     tabindex="-1"
     class="text-base font-semibold outline-none"
     {@attach (node: HTMLElement) => {
+      headingNode = node;
       onHeading?.(node);
       return () => {
+        headingNode = null;
         onHeading?.(null);
       };
     }}
@@ -126,7 +157,7 @@
         variant="outline"
         class="roomy:min-h-touch"
         onclick={() => {
-          void admin.searchMembers(queryInput);
+          void admin.retryMembers();
         }}
       >
         {m.app_retry()}
@@ -134,12 +165,21 @@
     </div>
   {/if}
 
-  {#if admin.members.length === 0 && !admin.membersLoading}
+  {#if !admin.membersError && admin.members.length === 0 && !admin.membersLoading}
     <p class="text-sm text-muted-foreground" data-testid="org-members-empty">
-      {m.org_members_empty()}
+      {admin.membersLoadedQuery !== '' ? m.org_members_search_empty() : m.org_members_empty()}
     </p>
-  {:else}
-    <ul class="flex flex-col gap-2" data-testid="org-members">
+  {:else if admin.members.length > 0}
+    <ul
+      class="flex flex-col gap-2"
+      data-testid="org-members"
+      {@attach (node: HTMLUListElement) => {
+        listNode = node;
+        return () => {
+          listNode = null;
+        };
+      }}
+    >
       {#each admin.members as member (member.userId)}
         <li
           class="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2"
@@ -197,17 +237,17 @@
     </ul>
   {/if}
 
-  {#if admin.membersNextCursor !== null}
+  {#if canLoadMore}
     <Button
       variant="outline"
       class="self-start roomy:min-h-touch"
       disabled={admin.membersLoading}
       data-testid="org-members-load-more"
       onclick={() => {
-        void admin.loadMoreMembers();
+        void loadMore();
       }}
     >
-      {admin.membersLoading ? m.app_loading() : m.org_members_load_more()}
+      {admin.membersLoadingMore ? m.app_loading() : m.org_members_load_more()}
     </Button>
   {/if}
 </section>

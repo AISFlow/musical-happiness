@@ -4,8 +4,6 @@
  * which the server answers for. A refusal is kept to be told (`refusal`); the
  * lists stay as they were.
  */
-import { SvelteMap } from 'svelte/reactivity';
-
 import type { OrgAiChange, OrgAiSettings, OrgAiTest, OrgAiTestInput } from './assistant.ts';
 import type { OrgUsage, PlanQuote, PlanQuoteRequest } from './plan-types.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
@@ -19,6 +17,8 @@ import type { OrgWebhooks } from './org-webhooks.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
 import { noteCopyOut } from './copy-out.svelte.ts';
 import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from './oidc.ts';
+import { OrgMembersRoster } from './org-members-roster.svelte.ts';
+import { refusalOf, type OrgRefusal } from './org-refusal.ts';
 import type {
   AuditRecord,
   Organization,
@@ -27,6 +27,8 @@ import type {
   OrgRole,
   OrgWorkspace,
 } from './organization.ts';
+
+export { refusalOf, type OrgRefusal } from './org-refusal.ts';
 
 /**
  * `sso`: the organization takes no password and the session was made another
@@ -47,40 +49,6 @@ interface Shell {
   renamedOrganization?(orgId: string, name: string): void;
 }
 
-/** Why a change was refused, as the screen tells it. */
-export type OrgRefusal =
-  | 'name_taken'
-  | 'default_workspace'
-  | 'last_org_admin'
-  | 'cannot_remove_self'
-  | 'last_instance_admin'
-  | 'sole_org_admin'
-  | 'alone_in_organization'
-  | 'not_found'
-  | 'failed';
-
-export function refusalOf(error: unknown): OrgRefusal {
-  if (!isBackendError(error)) return 'failed';
-  switch (error.reason) {
-    case 'workspace_name_taken':
-      return 'name_taken';
-    case 'default_workspace':
-      return 'default_workspace';
-    case 'last_org_admin':
-      return 'last_org_admin';
-    case 'cannot_remove_self':
-      return 'cannot_remove_self';
-    case 'last_instance_admin':
-      return 'last_instance_admin';
-    case 'sole_org_admin':
-      return 'sole_org_admin';
-    case 'alone_in_organization':
-      return 'alone_in_organization';
-    default:
-      return error.status === 404 ? 'not_found' : 'failed';
-  }
-}
-
 export class OrgAdmin {
   readonly orgId: string;
   readonly #api: Organizations;
@@ -88,15 +56,7 @@ export class OrgAdmin {
   status = $state<OrgStatus>('loading');
   organization = $state.raw<Organization | undefined>(undefined);
   workspaces = $state.raw<OrgWorkspace[]>([]);
-  members = $state.raw<OrgMember[]>([]);
-  membersNextCursor = $state<string | null>(null);
-  membersQuery = $state('');
-  membersLoading = $state(false);
-  membersError = $state(false);
-  /** Incremented only when membership mutates (removal) so usage refreshes without remounting on search/paging. */
-  membersRevision = $state(0);
-  /** Every member seen across loaded pages so API tokens keep owner display names during filtered searches. */
-  readonly knownMembers = new SvelteMap<string, OrgMember>();
+  readonly #roster: OrgMembersRoster;
   records = $state.raw<AuditRecord[]>([]);
   /** What the last change came to when it was refused; undefined after one that was not. */
   refusal = $state<OrgRefusal | undefined>(undefined);
@@ -116,7 +76,6 @@ export class OrgAdmin {
 
   readonly #shell: Shell | undefined;
   #loadSeq = 0;
-  #membersSeq = 0;
   #recordsSeq = 0;
   #usageSeq = 0;
 
@@ -129,6 +88,49 @@ export class OrgAdmin {
     this.#api = api;
     this.orgId = orgId;
     this.#shell = shell;
+    this.#roster = new OrgMembersRoster(api, orgId, (error) => {
+      this.#shell?.report('load', error);
+    });
+  }
+
+  get members(): OrgMember[] {
+    return this.#roster.members;
+  }
+
+  get membersNextCursor(): string | null {
+    return this.#roster.nextCursor;
+  }
+
+  get membersQuery(): string {
+    return this.#roster.query;
+  }
+
+  get membersLoadedQuery(): string {
+    return this.#roster.loadedQuery;
+  }
+
+  get membersSearching(): boolean {
+    return this.#roster.searching;
+  }
+
+  get membersLoadingMore(): boolean {
+    return this.#roster.loadingMore;
+  }
+
+  get membersLoading(): boolean {
+    return this.#roster.loading;
+  }
+
+  get membersError(): boolean {
+    return this.#roster.error;
+  }
+
+  get membersErrorKind(): 'replace' | 'append' | null {
+    return this.#roster.errorKind;
+  }
+
+  get membersRevision(): number {
+    return this.#roster.revision;
   }
 
   readonly inUse = $derived(
@@ -138,20 +140,15 @@ export class OrgAdmin {
     this.workspaces.filter((workspace) => workspace.deletedAt !== undefined),
   );
 
-  #rememberMembers(items: readonly OrgMember[]): void {
-    for (const member of items) this.knownMembers.set(member.userId, member);
-  }
-
   async load(): Promise<void> {
     const loadSeq = ++this.#loadSeq;
-    const membersSeq = ++this.#membersSeq;
     const recordsSeq = ++this.#recordsSeq;
-    const q = this.membersQuery.trim();
+    const memberLoad = this.#roster.beginFullLoad();
     try {
       const [organization, workspaces, memberPage, records] = await Promise.all([
         this.#api.organization(this.orgId),
         this.#api.workspaces(this.orgId),
-        this.#api.members(this.orgId, q ? { q } : undefined),
+        this.#api.members(this.orgId, memberLoad.request),
         this.#api.records(this.orgId),
       ]);
       if (loadSeq === this.#loadSeq) {
@@ -160,13 +157,7 @@ export class OrgAdmin {
         this.workspaces = workspaces;
         this.status = 'ready';
       }
-      if (membersSeq === this.#membersSeq) {
-        this.members = memberPage.members;
-        this.membersNextCursor = memberPage.nextCursor;
-        this.membersError = false;
-        this.membersLoading = false;
-        this.#rememberMembers(memberPage.members);
-      }
+      this.#roster.applyFullLoad(memberLoad.seq, memberLoad.q, memberPage);
       if (recordsSeq === this.#recordsSeq) [this.records, this.recordsStale] = [records, false];
     } catch (error) {
       if (loadSeq !== this.#loadSeq) return;
@@ -180,47 +171,24 @@ export class OrgAdmin {
       }
       this.status = isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
       if (this.status === 'failed' && isSignedOut(error)) this.#shell?.report('load', error);
-    }
-  }
-
-  async #readMembers(append: boolean, query?: { cursor?: string; q?: string }): Promise<void> {
-    const seq = ++this.#membersSeq;
-    this.membersLoading = true;
-    this.membersError = false;
-    try {
-      const page = await this.#api.members(this.orgId, query);
-      if (seq !== this.#membersSeq) return;
-      if (append) {
-        const seen: Record<string, true> = Object.create(null) as Record<string, true>;
-        for (const existing of this.members) seen[existing.userId] = true;
-        this.members = [...this.members, ...page.members.filter((m) => !seen[m.userId])];
-      } else {
-        this.members = page.members;
-      }
-      this.membersNextCursor = page.nextCursor;
-      this.#rememberMembers(page.members);
-    } catch (error) {
-      if (seq !== this.#membersSeq) return;
-      this.membersError = true;
-      if (isSignedOut(error)) this.#shell?.report('load', error);
     } finally {
-      if (seq === this.#membersSeq) this.membersLoading = false;
+      this.#roster.finishFullLoad(memberLoad.seq);
     }
   }
 
   /** Searches members on the server, resetting to the first cursor page. */
   searchMembers(query: string): Promise<void> {
-    this.membersQuery = query;
-    const q = query.trim();
-    return this.#readMembers(false, q ? { q } : undefined);
+    return this.#roster.search(query);
   }
 
   /** Loads the next cursor page of members and appends unique rows. */
   loadMoreMembers(): Promise<void> {
-    const cursor = this.membersNextCursor;
-    if (!cursor || this.membersLoading) return Promise.resolve();
-    const q = this.membersQuery.trim();
-    return this.#readMembers(true, { cursor, ...(q ? { q } : {}) });
+    return this.#roster.loadMore();
+  }
+
+  /** Retries whichever member read failed last (append page vs fresh search). */
+  retryMembers(): Promise<void> {
+    return this.#roster.retry();
   }
 
   /** Does `step`, then reads everything again however it ended: the records name what changed. */
@@ -358,7 +326,7 @@ export class OrgAdmin {
   removeMember(userId: string): Promise<boolean> {
     return this.#change(async () => {
       await this.#api.removeMember(this.orgId, userId);
-      this.membersRevision += 1;
+      this.#roster.noteRemoved();
       this.#shell?.evictOrg?.(this.orgId);
     });
   }

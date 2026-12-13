@@ -129,6 +129,7 @@
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.5 0.2 27);
+  --warning: oklch(0.5 0.14 60);
   /* Decorative separators. Not a boundary anyone has to find, so no ratio applies. */
   --border: oklch(0.922 0 0);
   /* Fill of a field (`bg-input/30`), not its outline. */
@@ -243,6 +244,7 @@
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.74 0.17 22);
+  --warning: oklch(0.81 0.14 65);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --input-border: oklch(0.6 0 0);
@@ -419,6 +421,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-input-border: var(--input-border);

@@ -13817,6 +13817,20 @@
             "description": "The name its owner gave it.",
             "type": "string"
           },
+          "ownerDisplayName": {
+            "description": "The owner's display name (empty string if unset); `null` if their account has been erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerUsername": {
+            "description": "The owner's username; `null` if their account has been erased.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scope": {
             "$ref": "#/components/schemas/ApiTokenScope",
             "description": "What it may do."
@@ -13842,6 +13856,8 @@
           "expiresAt",
           "id",
           "name",
+          "ownerDisplayName",
+          "ownerUsername",
           "scope",
           "tokenPrefix",
           "userId",
@@ -19770,7 +19786,7 @@
             "type": "array"
           },
           "nextCursor": {
-            "description": "Cursor to pass as `cursor` for the next page, if more entries remain.",
+            "description": "Cursor to pass as `cursor` for the next page; `null` after the last page.",
             "type": [
               "string",
               "null"
@@ -19778,7 +19794,8 @@
           }
         },
         "required": [
-          "entries"
+          "entries",
+          "nextCursor"
         ],
         "type": "object"
       },
@@ -35206,6 +35223,7 @@
             "name": "q",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },

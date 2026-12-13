@@ -56,25 +56,33 @@ impl fmt::Display for OrgMemberCursor {
 pub struct ParseOrgMemberCursorError(String);
 
 /// Earliest finite `timestamptz` PostgreSQL holds, in Unix epoch microseconds (Julian day 0).
-const EARLIEST_CURSOR_MICROS: i64 = -210_866_803_200_000_000;
+pub(crate) const EARLIEST_CURSOR_MICROS: i64 = -210_866_803_200_000_000;
 /// Latest finite Unix epoch microsecond value (reserves `i64::MAX` for PostgreSQL `infinity`).
 const LATEST_CURSOR_MICROS: i64 = i64::MAX - 1;
+
+/// Parses a `<unix_micros>_<uuid>` keyset cursor shared by exact microsecond pagination
+/// endpoints, validating both PostgreSQL's finite `timestamptz` microsecond range and
+/// canonical UUID format.
+pub(crate) fn parse_micros_id_cursor(text: &str) -> Option<(i64, String)> {
+    let (micros, id) = text.split_once('_')?;
+    let timestamp_micros = micros.parse::<i64>().ok()?;
+    if !(EARLIEST_CURSOR_MICROS..=LATEST_CURSOR_MICROS).contains(&timestamp_micros)
+        || !crate::is_id(id)
+    {
+        return None;
+    }
+    Some((timestamp_micros, id.to_owned()))
+}
 
 impl FromStr for OrgMemberCursor {
     type Err = ParseOrgMemberCursorError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let refused = || ParseOrgMemberCursorError(text.to_owned());
-        let (micros, user_id) = text.split_once('_').ok_or_else(refused)?;
-        let created_at_micros = micros.parse::<i64>().map_err(|_| refused())?;
-        if !(EARLIEST_CURSOR_MICROS..=LATEST_CURSOR_MICROS).contains(&created_at_micros)
-            || !crate::is_id(user_id)
-        {
-            return Err(refused());
-        }
+        let (created_at_micros, user_id) = parse_micros_id_cursor(text)
+            .ok_or_else(|| ParseOrgMemberCursorError(text.to_owned()))?;
         Ok(Self {
             created_at_micros,
-            user_id: user_id.to_owned(),
+            user_id,
         })
     }
 }

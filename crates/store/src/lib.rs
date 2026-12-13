@@ -61,7 +61,7 @@ mod edu;
 mod email_change;
 mod email_revert;
 pub mod embeddings;
-mod entitlements;
+pub mod entitlements;
 mod error;
 mod favorites;
 mod feedback;

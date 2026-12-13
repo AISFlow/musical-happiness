@@ -705,6 +705,19 @@ fn usage_meters_respect_form_grace_and_all_four_states() {
             state: MeterState::Blocked,
         }
     );
+}
+
+#[test]
+fn usage_meter_floors_percent_and_enforces_grace_thresholds() {
+    // Percent is floored so 199/200 reports 99% (never a full 100% bar before reaching cap).
+    let almost = UsageMeter::compute(
+        Capability::FormSubmissionsPerMonth,
+        199,
+        Limit::AtMost(200),
+        form_grace(200),
+    );
+    assert_eq!(almost.percent, Some(99), "199/200 floors to 99%");
+    assert_eq!(almost.state, MeterState::Near);
 
     // At nominal cap (200) forms are still inside grace (Near); at 220 they are Over; at 221 Blocked.
     assert_eq!(

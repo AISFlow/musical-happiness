@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { parsePositiveSeats } from '$lib/logic/plan-billing.ts';
+import { MAX_SEATS, parsePositiveSeats } from '$lib/logic/plan-billing.ts';
+import { pageMemoryOrgMembers } from '$lib/state/memory/org-members.ts';
 import {
   computeMemoryMeters,
   MEMORY_TIER_CATALOG,
   quoteMemoryPlan,
 } from '$lib/state/memory/plan-catalog.ts';
+import type { OrgMember } from '$lib/state/organization.ts';
 import type { Tier, TierEntitlements } from '$lib/state/plan-types.ts';
 
 const GIB = 1024 ** 3;
@@ -18,9 +20,11 @@ function rowOf(tier: Tier): TierEntitlements {
 }
 
 describe('parsePositiveSeats and memory plan quote simulator', () => {
-  it('parses only positive safe whole integers for seat counts', () => {
+  it('parses only positive whole integers within i32::MAX for seat counts', () => {
     expect(parsePositiveSeats('1')).toBe(1);
     expect(parsePositiveSeats(' 42 ')).toBe(42);
+    expect(parsePositiveSeats(String(MAX_SEATS))).toBe(2_147_483_647);
+    expect(parsePositiveSeats('2147483648')).toBeNull();
     expect(parsePositiveSeats('')).toBeNull();
     expect(parsePositiveSeats('   ')).toBeNull();
     expect(parsePositiveSeats('0')).toBeNull();
@@ -28,6 +32,9 @@ describe('parsePositiveSeats and memory plan quote simulator', () => {
     expect(parsePositiveSeats('2.5')).toBeNull();
     expect(parsePositiveSeats('3abc')).toBeNull();
     expect(parsePositiveSeats('999999999999999999999')).toBeNull();
+    expect(() =>
+      quoteMemoryPlan({ tier: 'team', billingMode: 'per_seat', seats: 2_147_483_648 }),
+    ).toThrow(/positive integer/);
   });
 
   it('exposes server-style per-seat and alpha flags on tier catalog rows', () => {
@@ -106,5 +113,42 @@ describe('parsePositiveSeats and memory plan quote simulator', () => {
       workspaceMail: 0,
     }).find((m) => m.capability === 'form_submissions_per_month');
     expect(atHardCap?.state).toBe('over');
+
+    const nearFloor = computeMemoryMeters(free, {
+      members: 1,
+      storageBytes: 0,
+      formSubmissions: 199,
+      workspaceMail: 0,
+    }).find((m) => m.capability === 'form_submissions_per_month');
+    expect(nearFloor?.percent).toBe(99);
+    expect(nearFloor?.state).toBe('near');
+  });
+
+  it('matches family-name-first searches and rejects invalid cursors in pageMemoryOrgMembers', () => {
+    const members: OrgMember[] = [
+      {
+        userId: 'u1',
+        username: 'yhkim',
+        displayName: 'Younghwan',
+        name: {
+          firstName: '영환',
+          lastName: '김',
+          latinFirstName: 'Younghwan',
+          latinLastName: 'Kim',
+          customName: '',
+          nameShown: 'name',
+          title: null,
+          credentials: [],
+        },
+        role: 'admin',
+      },
+    ];
+    expect(pageMemoryOrgMembers(members, { q: '김 영환' }).members.map((m) => m.userId)).toEqual([
+      'u1',
+    ]);
+    expect(
+      pageMemoryOrgMembers(members, { q: 'Kim Younghwan' }).members.map((m) => m.userId),
+    ).toEqual(['u1']);
+    expect(() => pageMemoryOrgMembers(members, { cursor: 'not-a-cursor' })).toThrow(/cursor/);
   });
 });

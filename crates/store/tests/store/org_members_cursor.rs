@@ -3,8 +3,15 @@
 
 use fvoci_model::org_deletion::PendingOrgDeletionCursor;
 use fvoci_model::org_members::OrgMemberCursor;
-use fvoci_model::{OrgRole, PersonName, PersonNameChange};
-use fvoci_store::OrgMembersFilter;
+use fvoci_model::{
+    ApiTokenScope, MailKind, MailLane, MailOutcome, OrgRole, PersonName, PersonNameChange, Session,
+    Tier, new_id,
+};
+use fvoci_store::{
+    EDU_LINK_LIFETIME_MILLIS, EduConfirmOutcome, EduRequestOutcome, EduVerificationRequest,
+    Erasing, ErasureEnd, ErasureStart, GrantedWorkspace, Issuance, MailClaim, MailPayload,
+    MailRenewal, NewMail, OrgMembersFilter, TokenToIssue,
+};
 
 use crate::common;
 
@@ -104,10 +111,13 @@ async fn org_members_cursor_pagination_handles_sub_millisecond_timestamps_and_se
         "exact microsecond order with zero skips/dupes"
     );
 
-    // Search matches structured Korean name, Latin name, and literal `%_`, never email.
+    // Search matches structured Korean name, Latin name (both orders), and literal `%_`, never email.
     for (query, want_id) in [
         ("김영환", Some(larger_id.as_str())),
+        ("김 영환", Some(larger_id.as_str())),
         ("YOUNGHWAN", Some(larger_id.as_str())),
+        ("Kim Younghwan", Some(larger_id.as_str())),
+        ("Younghwan Kim", Some(larger_id.as_str())),
         ("100%_", Some(id_c.as_str())),
         ("private-addr-only", None),
         ("%lead", None),
@@ -238,5 +248,328 @@ async fn pending_org_deletions_orders_by_purge_after_micros_and_excludes_non_pen
         seen,
         vec![larger_org, smaller_org],
         "exact microsecond purge_after order; live ({org_live}) and cancelled ({org_cancelled}) excluded"
+    );
+}
+
+#[tokio::test]
+async fn pending_org_deletions_omits_erased_requester_id() {
+    let test = common::setup().await;
+    let keeper = common::user(&test, "keeper-admin").await;
+    let requester = common::user(&test, "erased-requester").await;
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE org_id = '{}' AND user_id = '{keeper}'",
+            test.org_id
+        ))
+        .await
+        .expect("promote keeper");
+
+    let (target_org, _) = common::organization(&test.store, "Scheduled Then Erased").await;
+    let target_store = test.for_org(&target_org).expect("target org scope");
+    target_store
+        .add_organization_member(&requester, OrgRole::Admin)
+        .await
+        .expect("add requester");
+    let now = 1_765_584_000_000_i64;
+    let purge = now + 30 * 86_400_000;
+    target_store
+        .ask_org_deletion(&requester, "Scheduled Then Erased", now, purge)
+        .await
+        .expect("schedule org deletion");
+
+    assert!(
+        matches!(
+            test.begin_account_erasure(&requester, now + 1, Erasing::AtOnce)
+                .await
+                .expect("begin erasure"),
+            ErasureStart::Begun(_)
+        ),
+        "requester erasure begins"
+    );
+    let orgs = test
+        .organizations_of_account(&requester)
+        .await
+        .expect("list requester orgs");
+    for oid in orgs {
+        test.for_org(&oid)
+            .expect("org handle")
+            .erase_account_from_organization(&requester, Erasing::AtOnce)
+            .await
+            .expect("erase requester from org");
+    }
+    assert_eq!(
+        test.finish_account_erasure(&requester, now + 2)
+            .await
+            .expect("finish erasure"),
+        ErasureEnd::Erased,
+        "requester account erased"
+    );
+
+    let page = test
+        .pending_org_deletions(None, 50)
+        .await
+        .expect("list pending deletions");
+    let entry = page
+        .entries
+        .iter()
+        .find(|e| e.org_id == target_org)
+        .expect("scheduled org remains pending after requester erasure");
+    assert_eq!(
+        entry.requested_by, None,
+        "erased requester account ID must not leak via requestedBy"
+    );
+}
+
+async fn queue_and_send_edu_link(
+    test: &common::TestStore,
+    fence: &fvoci_store::ServerFence,
+    admin: &str,
+    now: i64,
+    digest_token: &str,
+) {
+    let digest = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    let payload = MailPayload::new(r#"{"language":"en"}"#.to_owned());
+    let outcome = test
+        .request_edu_verification(EduVerificationRequest {
+            org_id: &test.org_id,
+            user_id: admin,
+            address_digest: digest,
+            max_orgs: 2,
+            now,
+            mail: NewMail {
+                id: &new_id(),
+                kind: MailKind::EduVerification,
+                recipient: "prof@snu.ac.kr",
+                user_id: Some(admin),
+                org_id: Some(&test.org_id),
+                payload: &payload,
+                now,
+            },
+        })
+        .await
+        .expect("queue edu request");
+    assert_eq!(outcome, EduRequestOutcome::Queued, "request queued");
+    assert!(
+        test.has_pending_edu_request(now).await.expect("pending"),
+        "queued mail counts as pending before send"
+    );
+    assert!(
+        test.org_plan_with_edu(now)
+            .await
+            .expect("snapshot queued")
+            .has_pending_edu_request,
+        "snapshot reports pending while mail queued"
+    );
+
+    let claimed = test
+        .claim_mail(
+            fence,
+            &MailClaim {
+                now,
+                lease_until: now + 60_000,
+                lanes: &MailLane::ALL,
+                passing_orgs: &[],
+                passing: &[],
+            },
+        )
+        .await
+        .expect("claim")
+        .expect("edu mail");
+    assert!(
+        matches!(
+            test.renew_edu_verification_link_for(fence, &claimed, digest_token, now)
+                .await
+                .expect("renew"),
+            MailRenewal::Renewed(_)
+        ),
+        "link renewed"
+    );
+    assert!(
+        test.finish_mail(&claimed, MailOutcome::Sent, None, now)
+            .await
+            .expect("finish mail"),
+        "mail marked sent"
+    );
+}
+
+#[tokio::test]
+async fn edu_pending_snapshot_tracks_queued_live_expired_and_demoted_states() {
+    let test = common::setup().await;
+    let (_lock, fence) = crate::mail_outbox::server_lock(&test).await;
+    let admin = common::user(&test, "edu-admin").await;
+    let backup = common::user(&test, "edu-backup").await;
+    for uid in [&admin, &backup] {
+        test.system()
+            .execute_unchecked(&format!(
+                "UPDATE organization_members SET role = 'admin' WHERE org_id = '{}' AND user_id = '{uid}'",
+                test.org_id
+            ))
+            .await
+            .expect("promote admin");
+        test.system()
+            .execute_unchecked(&format!(
+                "UPDATE users SET email_verified_at = now(), is_admin = true WHERE id = '{uid}'"
+            ))
+            .await
+            .expect("mark verified instance admin");
+    }
+
+    let t0 = 1_765_584_000_000_i64;
+    let initial = test.org_plan_with_edu(t0).await.expect("initial snapshot");
+    assert_eq!(initial.plan.tier, Tier::Free, "starts on FREE");
+    assert_eq!(initial.edu_verified_at, None, "not verified");
+    assert!(!initial.has_pending_edu_request, "not pending");
+
+    queue_and_send_edu_link(&test, &fence, &admin, t0, "edu-tok-digest").await;
+
+    assert!(
+        test.has_pending_edu_request(t0 + 3_600_000)
+            .await
+            .expect("live link"),
+        "live 24h link is pending"
+    );
+    let after_25h = t0 + EDU_LINK_LIFETIME_MILLIS + 3_600_000;
+    assert!(
+        !test
+            .has_pending_edu_request(after_25h)
+            .await
+            .expect("expired link"),
+        "expired 25h link is no longer pending"
+    );
+    assert!(
+        !test
+            .org_plan_with_edu(after_25h)
+            .await
+            .expect("snapshot expired")
+            .has_pending_edu_request,
+        "snapshot reports not pending after 24h link expiry"
+    );
+
+    // Demoted requester is no longer pending even while the link is live.
+    test.set_org_role(&admin, OrgRole::Member, &backup)
+        .await
+        .expect("demote requester");
+    assert!(
+        !test
+            .has_pending_edu_request(t0 + 3_600_000)
+            .await
+            .expect("demoted requester"),
+        "demoted admin request is no longer pending"
+    );
+
+    // Re-promote and complete -> single snapshot sees EDU + verified_at + !pending.
+    test.set_org_role(&admin, OrgRole::Admin, &backup)
+        .await
+        .expect("re-promote requester");
+    assert_eq!(
+        test.complete_edu_verification("edu-tok-digest", 2, t0 + 7_200_000)
+            .await
+            .expect("complete edu"),
+        EduConfirmOutcome::Upgraded {
+            org_id: test.org_id.clone()
+        },
+        "edu verification completes"
+    );
+    let verified = test
+        .org_plan_with_edu(t0 + 7_200_000)
+        .await
+        .expect("verified snapshot");
+    assert_eq!(verified.plan.tier, Tier::Edu, "snapshot tier is EDU");
+    assert_eq!(
+        verified.edu_verified_at,
+        Some(t0 + 7_200_000),
+        "snapshot has verified_at"
+    );
+    assert!(
+        !verified.has_pending_edu_request,
+        "verified org has no pending request"
+    );
+}
+
+#[tokio::test]
+async fn api_tokens_of_organization_returns_owner_identity_and_hides_erased_owner() {
+    let test = common::setup().await;
+    let owner = common::user(&test, "token-owner").await;
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET display_name = 'Token Owner Name' WHERE id = '{owner}'"
+        ))
+        .await
+        .expect("set display name");
+
+    let now = 1_765_584_000_000_i64;
+    let session = Session {
+        id: new_id(),
+        user_id: owner.clone(),
+        created_at: now,
+        last_used_at: now,
+        expires_at: now + 86_400_000,
+        ..Session::default()
+    };
+    assert!(
+        test.create_session(&session, &new_id(), "")
+            .await
+            .expect("create session"),
+        "session stored"
+    );
+    let token_id = new_id();
+    let granted = [GrantedWorkspace {
+        workspace_id: &test.workspace_id,
+        org_id: &test.org_id,
+    }];
+    let issued = test
+        .issue_api_token(&TokenToIssue {
+            id: &token_id,
+            user_id: &owner,
+            session_id: &session.id,
+            name: "Page Two Bot",
+            token_prefix: "fvoci_pat_123456",
+            token_digest: "1111111111111111111111111111111111111111111111111111111111111111",
+            scope: ApiTokenScope::Read,
+            workspaces: &granted,
+            allow_personal_space: false,
+            notify_self: false,
+            created_at: now,
+            expires_at: now + 86_400_000,
+        })
+        .await
+        .expect("issue token");
+    assert!(matches!(issued, Issuance::Issued(_)), "token issued");
+
+    let listed = test
+        .api_tokens_of_organization(now + 1)
+        .await
+        .expect("list");
+    assert_eq!(listed.len(), 1, "one token listed");
+    assert_eq!(
+        listed[0].owner_username.as_deref(),
+        Some("token-owner"),
+        "username"
+    );
+    assert_eq!(
+        listed[0].owner_display_name.as_deref(),
+        Some("Token Owner Name"),
+        "display name"
+    );
+
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET deleted_at = now(), erase_started_at = now(), erased_at = now() \
+             WHERE id = '{owner}'"
+        ))
+        .await
+        .expect("mark owner erased");
+    let after = test
+        .api_tokens_of_organization(now + 1)
+        .await
+        .expect("after erase");
+    assert_eq!(after.len(), 1, "token row still returned");
+    assert_eq!(
+        after[0].owner_username, None,
+        "erased owner username hidden"
+    );
+    assert_eq!(
+        after[0].owner_display_name, None,
+        "erased owner display name hidden"
     );
 }

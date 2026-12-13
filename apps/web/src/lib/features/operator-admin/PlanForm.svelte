@@ -5,30 +5,35 @@
   capability overrides, and required audit reason.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { parsePositiveSeats } from '$lib/logic/plan-billing.ts';
-  import { isBackendError } from '$lib/state/backend.ts';
   import {
     BILLING_MODES,
-    NO_OVERRIDES,
     TIERS,
     type BillingMode,
     type EntitlementGrantRequest,
-    type EntitlementOverrides,
     type OperatorOrgEntitlements,
     type PlanQuote,
     type PlanQuoteRequest,
     type Tier,
   } from '$lib/state/plan-types.ts';
-  import { billingModeName, CAPABILITY_NAMES, tierName } from '$lib/state/plan-words.ts';
+  import { billingModeName, tierName } from '$lib/state/plan-words.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
-  import { operatorErrorMessage } from './operator-export.ts';
+  import {
+    parsePlanOverrides,
+    PLAN_FLAG_OVERRIDES as FLAGS,
+    PLAN_NUMBER_OVERRIDES as NUMBERS,
+    planFormProblemOf as problemOf,
+    type PlanFlagChoice as FlagChoice,
+    type PlanFlagKey as FlagKey,
+    type PlanNumberKey as NumberKey,
+  } from './plan-form-fields.ts';
 
   interface Props {
     plan: OperatorOrgEntitlements;
@@ -42,45 +47,7 @@
 
   /** The most characters of a reason, as the server takes them. */
   const REASON_MAX = 500;
-
-  const NUMBERS = [
-    ['maxMembers', CAPABILITY_NAMES.maxMembers],
-    ['maxStorageBytes', m.operator_plans_cap_storage],
-    ['maxFileBytes', m.operator_plans_cap_file],
-    ['formSubmissionsPerMonth', m.operator_plans_cap_forms],
-    ['workspaceMailPerMonth', m.operator_plans_cap_mail],
-    ['trashRetentionDays', m.operator_plans_cap_trash_retention],
-    ['maxApiTokensPerMember', CAPABILITY_NAMES.maxApiTokensPerMember],
-    ['maxOrgWebhooks', CAPABILITY_NAMES.maxOrgWebhooks],
-  ] as const;
-  type NumberKey = (typeof NUMBERS)[number][0];
-  type FlagChoice = 'tier' | 'yes' | 'no';
-
-  const FLAGS = [
-    ['canRequireSso', 'sso', CAPABILITY_NAMES.canRequireSso],
-    ['canHideFormBadge', 'hideFormBadge', CAPABILITY_NAMES.canHideFormBadge],
-    ['canExportAuditLog', 'exportAuditLog', CAPABILITY_NAMES.canExportAuditLog],
-    ['canUseBoardAutomations', 'boardAutomations', CAPABILITY_NAMES.canUseBoardAutomations],
-    ['canUseOrgWebhooks', 'orgWebhooksFlag', CAPABILITY_NAMES.canUseOrgWebhooks],
-    [
-      'canManageEnterprisePolicies',
-      'enterprisePolicies',
-      CAPABILITY_NAMES.canManageEnterprisePolicies,
-    ],
-    ['canUseByokEmbeddings', 'byokEmbeddings', CAPABILITY_NAMES.canUseByokEmbeddings],
-    ['canUseHostedEmbeddings', 'hostedEmbeddings', CAPABILITY_NAMES.canUseHostedEmbeddings],
-    [
-      'canEnforcePrivateEmbeddings',
-      'privateEmbeddings',
-      CAPABILITY_NAMES.canEnforcePrivateEmbeddings,
-    ],
-    ['canUseHwpRag', 'hwpRag', CAPABILITY_NAMES.canUseHwpRag],
-    ['canEditHwpStudio', 'hwpStudio', CAPABILITY_NAMES.canEditHwpStudio],
-    ['canIngestDoiArxiv', 'doiArxiv', CAPABILITY_NAMES.canIngestDoiArxiv],
-    ['canUseFsrs', 'fsrs', CAPABILITY_NAMES.canUseFsrs],
-    ['canSealRevisions', 'sealRevisions', CAPABILITY_NAMES.canSealRevisions],
-  ] as const;
-  type FlagKey = (typeof FLAGS)[number][0];
+  const SEATS_DEBOUNCE_MS = 200;
 
   const choiceOf = (value: boolean | null): FlagChoice =>
     value === null ? 'tier' : value ? 'yes' : 'no';
@@ -105,10 +72,21 @@
   let reason = $state('');
   let working = $state(false);
   let problem = $state('');
+  let quoteProblem = $state('');
   let saved = $state(false);
   let quoteSeq = 0;
+  let seatsTimer: ReturnType<typeof setTimeout> | undefined = undefined;
+  let lastSeatQuoteAt = 0;
 
-  $effect(() => () => {
+  function clearSeatsTimer(): void {
+    if (seatsTimer !== undefined) {
+      clearTimeout(seatsTimer);
+      seatsTimer = undefined;
+    }
+  }
+
+  onDestroy(() => {
+    clearSeatsTimer();
     quoteSeq += 1;
   });
 
@@ -116,6 +94,8 @@
   const perSeatAllowed = $derived(tierRow?.supportsPerSeat ?? false);
 
   function applyServerQuote(targetTier: Tier, mode: BillingMode, seatsRaw: string): void {
+    clearSeatsTimer();
+    quoteProblem = '';
     const row = plan.tiers.find((each) => each.tier === targetTier);
     if (!row?.supportsPerSeat || mode === 'flat') {
       quoteSeq += 1;
@@ -135,6 +115,7 @@
     void quote({ tier: targetTier, billingMode: 'per_seat', seats: parsed }).then(
       (quoted) => {
         if (seq !== quoteSeq || !quoted) return;
+        quoteProblem = '';
         if (quoted.snappedToFlat && quoted.breakEvenSeats !== null) {
           billingMode = 'flat';
           licensedSeatsText = '';
@@ -149,13 +130,16 @@
       },
       (error: unknown) => {
         if (seq !== quoteSeq) return;
-        problem = problemOf(error);
+        quoteProblem = problemOf(error);
       },
     );
   }
 
   function onTierChange(nextTier: Tier): void {
     tier = nextTier;
+    clearSeatsTimer();
+    lastSeatQuoteAt = 0;
+    quoteProblem = '';
     const row = plan.tiers.find((each) => each.tier === nextTier);
     if (alpha && !row?.allowsAlphaEarlyAdopter) {
       alpha = false;
@@ -182,10 +166,14 @@
         plan.tiers.find((row) => row.allowsAlphaEarlyAdopter)?.tier;
       if (preferred) tier = preferred;
       snappedNotice = '';
+      quoteProblem = '';
     }
   }
 
   function onBillingModeChange(nextMode: BillingMode): void {
+    clearSeatsTimer();
+    lastSeatQuoteAt = 0;
+    quoteProblem = '';
     if (!perSeatAllowed) {
       quoteSeq += 1;
       billingMode = 'flat';
@@ -207,52 +195,30 @@
 
   function onSeatsInput(value: string): void {
     licensedSeatsText = value;
-    if (billingMode === 'per_seat') {
+    clearSeatsTimer();
+    quoteProblem = '';
+    snappedNotice = '';
+    quoteSeq += 1;
+    if (billingMode !== 'per_seat') return;
+    if (parsePositiveSeats(value) === null) return;
+    const now = Date.now();
+    if (now - lastSeatQuoteAt >= SEATS_DEBOUNCE_MS) {
+      lastSeatQuoteAt = now;
       applyServerQuote(tier, 'per_seat', value);
+      return;
     }
-  }
-
-  /** The overrides the form holds; undefined if one is no whole number it may be. */
-  function overridesOf(): EntitlementOverrides | undefined {
-    const overrides: EntitlementOverrides = { ...NO_OVERRIDES };
-    for (const [key] of NUMBERS) {
-      const text = numbers[key].trim();
-      if (text === '') continue;
-      const value = Number(text);
-      if (!/^\d+$/.test(text) || !Number.isSafeInteger(value)) return undefined;
-      if ((key === 'maxMembers' || key === 'trashRetentionDays') && value < 1) return undefined;
-      overrides[key] = value;
-    }
-    for (const [key] of FLAGS) {
-      const choice = flags[key];
-      overrides[key] = choice === 'tier' ? null : choice === 'yes';
-    }
-    return overrides;
-  }
-
-  function problemOf(error: unknown): string {
-    if (isBackendError(error) && error.status === 400) {
-      if (error.refusalAt('/alphaEarlyAdopter')) return m.operator_plans_alpha_team();
-      if (error.refusalAt('/licensedSeats') || error.refusalAt('/seats')) {
-        return m.operator_plans_seats_invalid();
-      }
-      if (error.refusalAt('/billingMode')) return m.operator_plans_invalid();
-      const refusal = error.refusalAt('/reason');
-      if (refusal) {
-        return refusal.reason === 'required'
-          ? m.operator_reason_required()
-          : m.operator_err_validation();
-      }
-      return m.operator_plans_invalid();
-    }
-    return operatorErrorMessage(error);
+    seatsTimer = setTimeout(() => {
+      seatsTimer = undefined;
+      lastSeatQuoteAt = Date.now();
+      applyServerQuote(tier, 'per_seat', value);
+    }, SEATS_DEBOUNCE_MS);
   }
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (working) return;
     saved = false;
-    const overrides = overridesOf();
+    const overrides = parsePlanOverrides(numbers, flags);
     if (!overrides) {
       problem = m.operator_plans_invalid();
       return;
@@ -272,8 +238,12 @@
       document.getElementById(`${uid}-reason`)?.focus();
       return;
     }
+    clearSeatsTimer();
+    quoteSeq += 1;
+    lastSeatQuoteAt = 0;
     working = true;
     problem = '';
+    quoteProblem = '';
     try {
       const request: EntitlementGrantRequest = {
         tier,
@@ -390,6 +360,12 @@
       <p class="text-xs text-muted-foreground">{m.plan_billing_flat_only()}</p>
     {/if}
   </div>
+
+  {#if quoteProblem}
+    <p class="text-xs text-destructive" role="alert" data-testid="operator-plan-quote-problem">
+      {quoteProblem}
+    </p>
+  {/if}
 
   {#if snappedNotice}
     <p
