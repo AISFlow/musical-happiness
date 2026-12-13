@@ -147,33 +147,46 @@ impl fmt::Debug for LoginRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct RegisterRequest {
-    /// Handle @mentioned by (`patchMe` rules); blank derives one from `email`.
+    /// The handle the account is @mentioned by, read as `patchMe` reads it; left out or
+    /// blank, the server makes one of the email address: the part before the `@`
+    /// without a `+tag`, in lower case, numbered (`young-2`) where somebody has it.
     #[schema(max_length = 64)]
     pub username: String,
-    /// The email address.
-    #[schema(max_length = 254)]
+    /// The email address (at most 254 UTF-8 bytes).
     pub email: String,
-    /// New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
-    #[schema(min_length = 8, max_length = 1024)]
+    /// The password the account is to have: at least 8 characters and at most 1024
+    /// UTF-8 bytes without control characters, combining at least 3 character types with
+    /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+    /// consecutive characters and distinct from the account's handle and email.
+    #[schema(min_length = 8)]
     pub password: String,
-    /// Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`.
+    /// The name to be shown by; may be left out or empty for none, not `null`. Checked
+    /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
     #[serde(rename = "displayName")]
     #[schema(max_length = 64)]
     pub display_name: String,
-    /// Organization (and first workspace) name; blank starts with personal space alone.
+    /// The name of the organization the account starts, and of that organization's
+    /// first workspace, read as [`organization_name`] reads it (at most 64 UTF-16 code
+    /// units). Left out or blank for none: the account starts with its own space alone,
+    /// and may start an organization later (`createOrganization`).
     #[serde(rename = "organizationName")]
     #[schema(max_length = 64)]
     pub organization_name: String,
-    /// Screen language tag (`ko`, `en-GB`) for confirmation mail; English for others.
-    #[schema(max_length = 64)]
+    /// The language tag of the screen the request comes from (`ko`, `en-GB`): the
+    /// language of the mail that confirms the address, where the server asks for that
+    /// (English, Korean); unknown or longer tags are safely ignored and fall back to
+    /// English.
     pub language: String,
-    /// Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured).
+    /// Whether the registrant agreed to the terms of service (required when `termsUrl`
+    /// or `termsVersion` is configured).
     #[serde(rename = "acceptedTerms")]
     pub accepted_terms: bool,
-    /// Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured).
+    /// Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+    /// or `privacyVersion` is configured).
     #[serde(rename = "acceptedPrivacy")]
     pub accepted_privacy: bool,
-    /// Confirmed being at least 14 years old (required when policy consent is configured).
+    /// Whether the registrant confirmed being at least 14 years old (required when policy
+    /// consent is configured).
     #[serde(rename = "confirmedAge")]
     pub confirmed_age: bool,
 }
@@ -349,26 +362,33 @@ impl Registration {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct NewAccount {
-    /// Handle @mentioned by; blank derives one from `email` ([`crate::derive_handle_base`]).
+    /// The handle the account is @mentioned by; left out or blank for one made of the
+    /// email address ([`crate::derive_handle_base`]), as `register` makes it.
     #[schema(max_length = 64)]
     pub username: String,
-    /// The email address.
-    #[schema(max_length = 254)]
+    /// The email address (at most 254 UTF-8 bytes).
     pub email: String,
-    /// New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
-    #[schema(min_length = 8, max_length = 1024)]
+    /// The password the account is to have: at least 8 characters and at most 1024
+    /// UTF-8 bytes without control characters, combining at least 3 character types with
+    /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+    /// consecutive characters and distinct from the account's handle and email.
+    #[schema(min_length = 8)]
     pub password: String,
-    /// Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`.
+    /// The name to be shown by; may be left out or empty for none, not `null`. Checked
+    /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
     #[serde(rename = "displayName")]
     #[schema(max_length = 64)]
     pub display_name: String,
-    /// Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured).
+    /// Whether the registrant agreed to the terms of service (required when `termsUrl`
+    /// or `termsVersion` is configured).
     #[serde(rename = "acceptedTerms")]
     pub accepted_terms: bool,
-    /// Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured).
+    /// Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+    /// or `privacyVersion` is configured).
     #[serde(rename = "acceptedPrivacy")]
     pub accepted_privacy: bool,
-    /// Confirmed being at least 14 years old (required when policy consent is configured).
+    /// Whether the registrant confirmed being at least 14 years old (required when policy
+    /// consent is configured).
     #[serde(rename = "confirmedAge")]
     pub confirmed_age: bool,
 }
@@ -564,8 +584,11 @@ impl fmt::Debug for RegisterRequest {
 pub struct ChangePasswordRequest {
     /// The current password.
     pub old_password: String,
-    /// New password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
-    #[schema(min_length = 8, max_length = 1024)]
+    /// The password to change to: checked against the Korean PIPA password creation
+    /// rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
+    /// most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
+    /// characters, and distinct from the account's handle and email).
+    #[schema(min_length = 8)]
     pub new_password: String,
 }
 
@@ -612,8 +635,11 @@ impl fmt::Debug for ChangePasswordRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SetPasswordRequest {
-    /// First password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).
-    #[schema(min_length = 8, max_length = 1024)]
+    /// The password to sign in with from now on: checked against the Korean PIPA password
+    /// creation rules (8+ characters with 3+ character types or 10+ characters with 2+
+    /// types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
+    /// consecutive characters, and distinct from the account's handle and email).
+    #[schema(min_length = 8)]
     pub password: String,
 }
 
@@ -662,7 +688,8 @@ impl fmt::Debug for ConfirmPasswordRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewOrganization {
-    /// Organization and first workspace name (`register` rules, 1..=64 characters).
+    /// The name of the organization, and of its first workspace: read as
+    /// `organizationName` of `register` is (1 to 64 UTF-16 code units).
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
 }
@@ -679,13 +706,15 @@ impl NewOrganization {
     }
 }
 
-/// Minimum length of a password combining two character classes under PIPA Article 5.
+/// Minimum length of a password combining two character classes under the Korean PIPA
+/// technical and managerial safeguards notice (Article 5).
 pub const TWO_CLASS_MINIMUM_PASSWORD_LENGTH: usize = 10;
 
 /// Minimum length of an email local-part before `@` checked against a new password.
 pub const EMAIL_LOCAL_PART_MIN_CHARS: usize = 3;
 
-/// Maximum consecutive run of identical characters (`eq_ignore_ascii_case`) allowed.
+/// Maximum allowed consecutive run of the same character (`eq_ignore_ascii_case`) before
+/// a password is refused (`4` or more identical characters in a row are refused).
 pub const MAX_CONSECUTIVE_IDENTICAL_CHARS: usize = 3;
 
 /// Checks a password that is about to be set without account identity context.
@@ -720,77 +749,62 @@ pub fn check_new_password_for(
     username: Option<&str>,
     email: Option<&str>,
 ) -> Result<(), AuthParamError> {
+    let refuse = |reason, msg: String| Err(AuthParamError::new("password", reason, msg));
     if password.is_empty() {
-        return Err(AuthParamError::new(
-            "password",
-            RefusalReason::Required,
-            "password is required",
-        ));
+        return refuse(RefusalReason::Required, "password is required".to_owned());
     }
     if password.chars().any(char::is_control) {
-        return Err(AuthParamError::new(
-            "password",
+        return refuse(
             RefusalReason::InvalidCharacters,
-            "password must not contain control characters",
-        ));
+            "password must not contain control characters".to_owned(),
+        );
     }
     let char_count = password.chars().count();
     if char_count < MINIMUM_PASSWORD_LENGTH {
-        return Err(AuthParamError::new(
-            "password",
+        return refuse(
             RefusalReason::TooShort,
             format!("password must be at least {MINIMUM_PASSWORD_LENGTH} characters"),
-        ));
+        );
     }
     if password.len() > MAXIMUM_PASSWORD_BYTES {
-        return Err(AuthParamError::new(
-            "password",
+        return refuse(
             RefusalReason::TooLong,
             format!("password must be at most {MAXIMUM_PASSWORD_BYTES} bytes"),
-        ));
+        );
     }
     let classes = password_character_classes(password);
     let has_length_and_classes = (classes >= 3 && char_count >= MINIMUM_PASSWORD_LENGTH)
         || (classes >= 2 && char_count >= TWO_CLASS_MINIMUM_PASSWORD_LENGTH);
     if !has_length_and_classes {
-        return Err(AuthParamError::new(
-            "password",
+        return refuse(
             RefusalReason::InvalidFormat,
             "password must combine at least 3 character types with 8+ characters, or at least 2 \
-             types with 10+ characters",
-        ));
+             types with 10+ characters"
+                .to_owned(),
+        );
     }
     if has_four_consecutive_repeats(password) {
-        return Err(AuthParamError::new(
-            "password",
+        return refuse(
             RefusalReason::InvalidFormat,
-            "password must not contain 4 or more identical consecutive characters",
-        ));
+            "password must not contain 4 or more identical consecutive characters".to_owned(),
+        );
     }
     if matches_account_identity(password, username, email) {
-        return Err(AuthParamError::new(
-            "password",
+        return refuse(
             RefusalReason::InvalidFormat,
-            "password must not match username or email",
-        ));
+            "password must not match username or email".to_owned(),
+        );
     }
     Ok(())
 }
 
 fn password_character_classes(password: &str) -> usize {
-    let mut has_alpha = false;
-    let mut has_digit = false;
-    let mut has_other = false;
-    for c in password.chars() {
-        if c.is_ascii_alphabetic() {
-            has_alpha = true;
-        } else if c.is_ascii_digit() {
-            has_digit = true;
-        } else if !c.is_control() {
-            has_other = true;
-        }
-    }
-    usize::from(has_alpha) + usize::from(has_digit) + usize::from(has_other)
+    let alpha = password.chars().any(|c| c.is_ascii_alphabetic());
+    let digit = password.chars().any(|c| c.is_ascii_digit());
+    let other = password
+        .chars()
+        .any(|c| !c.is_ascii_alphanumeric() && !c.is_control());
+    usize::from(alpha) + usize::from(digit) + usize::from(other)
 }
 
 fn has_four_consecutive_repeats(password: &str) -> bool {

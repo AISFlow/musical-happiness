@@ -3,7 +3,8 @@
 
 use fvoci_model::{
     AuthParamError, BlockError, CardError, CardPropertyError, CategoryError, ContainerError,
-    RELATION_LIMIT, Refusal, Refusals, RelationError, RelationProblem, SubscriptionError,
+    RELATION_LIMIT, Refusal, RefusalReason, Refusals, RelationError, RelationProblem,
+    SubscriptionError,
 };
 
 use fvoci_store::StoreError;
@@ -18,6 +19,13 @@ impl AppError {
             | ContainerError::PropertyNamedTwice { .. }
             | ContainerError::PropertyUnknown { .. }
             | ContainerError::PropertiesLeftOut { .. } => Self::refused_card_properties(refused),
+            ContainerError::TooLong { member, .. } => {
+                let mut refused_list = Refusals::new();
+                refused_list.refuse(member, RefusalReason::TooLong, refused.to_string());
+                let mut error = Self::from(refused_list);
+                error.subject = Some(Subject::Board);
+                error
+            }
             ContainerError::InvalidDueDateProperty
             | ContainerError::InvalidDoneWhen
             | ContainerError::InvalidCardIdPrefix

@@ -29,7 +29,7 @@ const FOUND_AT_MOST: usize = 20;
 /// The longest term a search for what a reference may name takes, in characters: far
 /// past a title typed after `[[`, and short enough that a term that finds nothing does
 /// not make the reading of every title the work of many words.
-const MAX_TITLE_TERM_CHARS: usize = 200;
+pub(crate) const MAX_TITLE_TERM_CHARS: usize = 200;
 
 impl App {
     /// What the references to `ids` show the user: the cards and pages among them that

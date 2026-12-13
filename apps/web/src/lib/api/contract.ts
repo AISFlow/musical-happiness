@@ -13889,18 +13889,24 @@ export interface components {
              *     in the order they are written. `null` or empty for none.
              */
             credentials?: components["schemas"]["Credential"][] | null;
-            /** @description The name the person wrote to be shown by; as `firstName`. */
+            /**
+             * @description The name the person wrote to be shown by (at most 64 UTF-16 code units; as
+             *     `firstName`).
+             */
             customName?: string | null;
             /**
              * @description The given name, in the letters the person writes it in: at most 64 UTF-16 code
              *     units without control characters. Empty or `null` for none.
              */
             firstName?: string | null;
-            /** @description The family name, in the letters the person writes it in; as `firstName`. */
+            /**
+             * @description The family name, in the letters the person writes it in (at most 64 UTF-16 code
+             *     units; as `firstName`).
+             */
             lastName?: string | null;
-            /** @description The given name in Latin letters; as `firstName`. */
+            /** @description The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`). */
             latinFirstName?: string | null;
-            /** @description The family name in Latin letters; as `firstName`. */
+            /** @description The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`). */
             latinLastName?: string | null;
             nameShown?: components["schemas"]["NameShown"] | null;
             title?: components["schemas"]["Title"] | null;
@@ -14826,12 +14832,18 @@ export interface components {
             number?: number | null;
             /** @description The identifier of the parent block; empty for root blocks. */
             parentId: string;
-            /** @description The display title (at most 16,383 characters; U+0000 is refused). */
+            /**
+             * @description The display title (at most 16,383 characters). A title with U+0000 is refused
+             *     (400 naming `title`).
+             */
             title: string;
             /**
-             * @description Block type (`card`, `view`, `comment`, `attachment`, `page`, `entry`, `chapter`,
-             *     `unit`). Requests cannot change a block's type; dedicated endpoints create pages,
-             *     entries, chapters, units, and their comments.
+             * @description The block type: `card`, `view`, `comment` or `attachment` on a board, `page`
+             *     and `comment` (on a page) on a wiki, `entry` on a diary, and `chapter`, `unit`
+             *     and `comment` (on a unit) on a course. No request of blocks makes a block of
+             *     another type or patches one into it (400 naming `type`), nor a page, an entry,
+             *     a unit or a chapter: `createPage` makes pages, `createPageComment` the comments
+             *     of a wiki, `createDiaryEntry` entries, and `createUnit` chapters and units.
              */
             type: components["schemas"]["BlockType"];
             /**
@@ -14899,7 +14911,7 @@ export interface components {
         BoardCardTemplate: {
             /** @description Board identifier. */
             boardId: string;
-            /** @description Default Markdown body parsed when instantiating cards (`<= 64 KiB`). */
+            /** @description Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes). */
             bodyMarkdown: string;
             /**
              * Format: int64
@@ -14947,7 +14959,7 @@ export interface components {
         };
         /** @description Partial update payload for a board card template. */
         BoardCardTemplatePatch: {
-            /** @description Replacement Markdown body (`<= 64 KiB`). */
+            /** @description Replacement Markdown body (at most 65,536 UTF-8 bytes). */
             bodyMarkdown?: string | null;
             /** @description Replacement default property map. */
             defaultProperties?: {
@@ -15514,7 +15526,7 @@ export interface components {
              */
             y: number;
         };
-        /** @description Map of card identifiers to 2D canvas positions on a board view. */
+        /** @description Bound-reference component for the map of card identifiers to 2D canvas positions on a board view. */
         CanvasPositions: {
             [key: string]: components["schemas"]["CanvasPoint"];
         };
@@ -15591,8 +15603,12 @@ export interface components {
              */
             number: number | null;
             /**
-             * @description Card manual order string (compared by code unit, then `id`; empty for templates
-             *     or unordered cards, at most 255 characters stored).
+             * @description The card's place in its board's manual order (at most 255 characters stored): a
+             *     view without sort options lists the cards by it as strings compare (by code unit,
+             *     not by a locale), and by `id` where two have the same; the cards without one (`""`)
+             *     come after them, oldest first. The server gives it: a new card that comes without
+             *     one goes last, a copy right after the card it copies, and `moveViewCards` moves
+             *     cards. Empty for a template.
              */
             order: string;
             /**
@@ -16178,7 +16194,7 @@ export interface components {
             deletedAt?: number;
             /** @description The category's identifier. */
             id: string;
-            /** @description The display name. */
+            /** @description The display name (at most 100 characters). */
             name: string;
             /**
              * Format: int64
@@ -16223,7 +16239,7 @@ export interface components {
         CategoryPatch: {
             /** @description Optional collapsed state in the sidebar. */
             collapsed?: boolean | null;
-            /** @description Optional new display name (non-blank). */
+            /** @description Optional new display name (non-blank, at most 100 characters). */
             name?: string | null;
         };
         /**
@@ -16233,7 +16249,12 @@ export interface components {
         CategoryType: "system" | "custom";
         /** @description A request to change a user's password. */
         ChangePasswordRequest: {
-            /** @description New password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email). */
+            /**
+             * @description The password to change to: checked against the Korean PIPA password creation
+             *     rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
+             *     most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
+             *     characters, and distinct from the account's handle and email).
+             */
             newPassword: string;
             /** @description The current password. */
             oldPassword: string;
@@ -16350,6 +16371,8 @@ export interface components {
             automationsPerBoard: number;
             /** @description Maximum characters in a newly generated fractional card order string. */
             cardOrderMaxChars: number;
+            /** @description Maximum UTF-8 byte length of a database card template Markdown body. */
+            cardTemplateBodyMarkdownMaxBytes: number;
             /** @description Maximum database card templates allowed on one board. */
             cardTemplatesPerBoard: number;
             /**
@@ -16363,6 +16386,8 @@ export interface components {
             containerDescriptionMaxChars: number;
             /** @description Maximum characters in a container title. */
             containerTitleMaxChars: number;
+            /** @description Maximum UTF-8 byte length of an email address (RFC 5321). */
+            emailMaxBytes: number;
             /** @description Fallback handle used when no valid ASCII characters remain. */
             fallbackHandle: string;
             /** @description Maximum characters in one text answer on a public intake form. */
@@ -16375,7 +16400,7 @@ export interface components {
             graphLocalMaxNodes: number;
             /** @description Maximum base length of a handle derived from an email address. */
             handleBaseMaxLength: number;
-            /** @description Maximum characters allowed in an inline or display LaTeX expression. */
+            /** @description Maximum UTF-16 code units allowed in an inline or display LaTeX expression. */
             latexMaxChars: number;
             /**
              * Format: int32
@@ -16389,6 +16414,8 @@ export interface components {
             maxImportEntries: number;
             /** @description Shortest email local-part rejected as a password substring. */
             passwordEmailLocalPartMinChars: number;
+            /** @description Maximum UTF-8 byte length of a password. */
+            passwordMaxBytes: number;
             /** @description Maximum consecutive identical characters allowed in a password. */
             passwordMaxConsecutiveIdenticalChars: number;
             /** @description Minimum password length when using only two character classes. */
@@ -18230,7 +18257,7 @@ export interface components {
         FeedbackSubmissionRequest: {
             /** @description Feedback category (`bug`, `feature`, `usability`, `other`). */
             category: components["schemas"]["FeedbackCategory"];
-            /** @description Optional reply email address explicitly entered by the caller. */
+            /** @description Optional reply email address explicitly entered by the caller (at most 254 UTF-8 bytes). */
             contactEmail?: string;
             /** @description Detailed message (1-4000 characters). */
             message: string;
@@ -19586,7 +19613,7 @@ export interface components {
         JoinWaitlistRequest: {
             /** @description Explicit PIPA notice consent required to record the email address. */
             acceptedPrivacy: boolean;
-            /** @description Contact email address (at most 254 bytes). */
+            /** @description Contact email address (at most 254 UTF-8 bytes). */
             email: string;
             /** @description Optional UI language tag (at most 32 characters). */
             language?: string;
@@ -20555,19 +20582,39 @@ export interface components {
          *     without having one.
          */
         NewAccount: {
-            /** @description Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured). */
+            /**
+             * @description Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+             *     or `privacyVersion` is configured).
+             */
             acceptedPrivacy?: boolean;
-            /** @description Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured). */
+            /**
+             * @description Whether the registrant agreed to the terms of service (required when `termsUrl`
+             *     or `termsVersion` is configured).
+             */
             acceptedTerms?: boolean;
-            /** @description Confirmed being at least 14 years old (required when policy consent is configured). */
+            /**
+             * @description Whether the registrant confirmed being at least 14 years old (required when policy
+             *     consent is configured).
+             */
             confirmedAge?: boolean;
-            /** @description Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`. */
+            /**
+             * @description The name to be shown by; may be left out or empty for none, not `null`. Checked
+             *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
+             */
             displayName?: string;
-            /** @description The email address. */
+            /** @description The email address (at most 254 UTF-8 bytes). */
             email: string;
-            /** @description New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email). */
+            /**
+             * @description The password the account is to have: at least 8 characters and at most 1024
+             *     UTF-8 bytes without control characters, combining at least 3 character types with
+             *     8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+             *     consecutive characters and distinct from the account's handle and email.
+             */
             password: string;
-            /** @description Handle @mentioned by; blank derives one from `email` (`crate::derive_handle_base`). */
+            /**
+             * @description The handle the account is @mentioned by; left out or blank for one made of the
+             *     email address (`crate::derive_handle_base`), as `register` makes it.
+             */
             username?: string;
         };
         /** @description What the owner of an account asks a new token to be (`createApiToken`). */
@@ -20672,7 +20719,7 @@ export interface components {
         };
         /** @description Request payload for creating a board card template. */
         NewBoardCardTemplate: {
-            /** @description Default Markdown body (`<= 64 KiB`). */
+            /** @description Default Markdown body (at most 65,536 UTF-8 bytes). */
             bodyMarkdown?: string;
             /** @description Default property values keyed by board property ID. */
             defaultProperties?: {
@@ -20989,16 +21036,25 @@ export interface components {
         };
         /** @description A request of an account to start an organization. */
         NewOrganization: {
-            /** @description Organization and first workspace name (`register` rules, 1..=64 characters). */
+            /**
+             * @description The name of the organization, and of its first workspace: read as
+             *     `organizationName` of `register` is (1 to 64 UTF-16 code units).
+             */
             name: string;
         };
         /** @description A page to make. */
         NewPage: {
-            /** @description Sibling page ID it goes right after; empty for first, omitted or `null` for last. */
+            /**
+             * @description The identifier of the page it goes right after: a page of the same parent. Empty
+             *     for the first place; left out or `null`, the last place.
+             */
             after?: string | null;
             /** @description The page's icon, at most one grapheme. Left out, none. */
             icon?: string;
-            /** @description Parent page ID in the same wiki; empty places the page at the top level. */
+            /**
+             * @description The identifier of the page it goes below: a page of the same wiki. Left out or
+             *     empty, the page is at the top of the wiki.
+             */
             parentId?: string;
             /** @description The page's title (at most 16,383 characters). Left out, empty. */
             title?: string;
@@ -21125,7 +21181,10 @@ export interface components {
         };
         /** @description A unit or chapter to make in a course. */
         NewUnit: {
-            /** @description Sibling ID to place right after; empty for first, omitted or `null` for last. */
+            /**
+             * @description The identifier of the sibling it goes right after: a sibling of the same parent.
+             *     Empty for the first place; left out or `null`, the last place.
+             */
             after?: string | null;
             /**
              * Format: int32
@@ -21136,7 +21195,11 @@ export interface components {
             amountUnit?: components["schemas"]["AmountUnit"] | null;
             /** @description Whether to make a `unit` or a `chapter`. Left out, `unit`. */
             kind?: components["schemas"]["UnitKind"];
-            /** @description Parent chapter ID in the same course; empty for top-level (chapters must omit). */
+            /**
+             * @description The identifier of the chapter the unit goes below: a chapter of the same course.
+             *     Left out or empty, it goes at the top of the course. A chapter must leave this
+             *     empty (400 at `/parentId` otherwise).
+             */
             parentId?: string;
             /**
              * @description Optional shared scheduled date (`YYYY-MM-DD`) for a unit; refused on a chapter
@@ -22342,7 +22405,7 @@ export interface components {
              *     on requires `can_hide_form_badge`; turning it off is always allowed.
              */
             hideFormBadge?: boolean | null;
-            /** @description The new name, at most 64 characters; may be empty. */
+            /** @description The new name, at most 64 UTF-16 code units; may be empty. */
             name?: string | null;
             /** @description Whether boards may be read by a public link. */
             publicLinks?: boolean | null;
@@ -22497,7 +22560,10 @@ export interface components {
          *     of the page asked for alone (the pages below it keep theirs).
          */
         PageDuplicate: {
-            /** @description Copy title (at most 16,383 characters); omitted or `null` keeps the page's own. */
+            /**
+             * @description The copy's title (at most 16,383 characters); left out or `null`, the page's own.
+             *     A client names the copy in its reader's language (" (copy)"): the server does not.
+             */
             title?: string | null;
         };
         /** @description The front matter of a page. */
@@ -24266,23 +24332,54 @@ export interface components {
         ReferenceIds: string[];
         /** @description A request to register a new user. */
         RegisterRequest: {
-            /** @description Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured). */
+            /**
+             * @description Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+             *     or `privacyVersion` is configured).
+             */
             acceptedPrivacy?: boolean;
-            /** @description Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured). */
+            /**
+             * @description Whether the registrant agreed to the terms of service (required when `termsUrl`
+             *     or `termsVersion` is configured).
+             */
             acceptedTerms?: boolean;
-            /** @description Confirmed being at least 14 years old (required when policy consent is configured). */
+            /**
+             * @description Whether the registrant confirmed being at least 14 years old (required when policy
+             *     consent is configured).
+             */
             confirmedAge?: boolean;
-            /** @description Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`. */
+            /**
+             * @description The name to be shown by; may be left out or empty for none, not `null`. Checked
+             *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
+             */
             displayName?: string;
-            /** @description The email address. */
+            /** @description The email address (at most 254 UTF-8 bytes). */
             email: string;
-            /** @description Screen language tag (`ko`, `en-GB`) for confirmation mail; English for others. */
+            /**
+             * @description The language tag of the screen the request comes from (`ko`, `en-GB`): the
+             *     language of the mail that confirms the address, where the server asks for that
+             *     (English, Korean); unknown or longer tags are safely ignored and fall back to
+             *     English.
+             */
             language?: string;
-            /** @description Organization (and first workspace) name; blank starts with personal space alone. */
+            /**
+             * @description The name of the organization the account starts, and of that organization's
+             *     first workspace, read as `organization_name` reads it (at most 64 UTF-16 code
+             *     units). Left out or blank for none: the account starts with its own space alone,
+             *     and may start an organization later (`createOrganization`).
+             */
             organizationName?: string;
-            /** @description New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email). */
+            /**
+             * @description The password the account is to have: at least 8 characters and at most 1024
+             *     UTF-8 bytes without control characters, combining at least 3 character types with
+             *     8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+             *     consecutive characters and distinct from the account's handle and email.
+             */
             password: string;
-            /** @description Handle @mentioned by (`patchMe` rules); blank derives one from `email`. */
+            /**
+             * @description The handle the account is @mentioned by, read as `patchMe` reads it; left out or
+             *     blank, the server makes one of the email address: the part before the `@`
+             *     without a `+tag`, in lower case, numbered (`young-2`) where somebody has it.
+             */
             username?: string;
         };
         /** @description An item shared under a new citation key, and the key it had. */
@@ -24301,19 +24398,25 @@ export interface components {
          * @enum {string}
          */
         RelationKind: "fs" | "ss" | "ff" | "sf";
-        /** @description One entry in a card relation property value (`kind` defaults to `fs`, `lagDays` to `0`). */
+        /**
+         * @description One entry in a card relation property value.
+         *
+         *     Requests may omit `kind` (defaults to `RelationKind::Fs`) or `lagDays` (defaults
+         *     to `0`). Stored values are always normalized with all three fields present. Construct
+         *     validated instances from JSON via `parse_relation_link`.
+         */
         RelationLink: {
             /** @description Identifier of the related card on the same board. */
             card: string;
             /** @description Dependency kind (`fs`, `ss`, `ff`, `sf`). */
-            kind: components["schemas"]["RelationKind"];
+            kind?: components["schemas"]["RelationKind"];
             /**
              * Format: int32
              * @description Lag in whole calendar days (`-3650..=3650`).
              */
             lagDays?: number;
         };
-        /** @description Ordered list of relation links stored on one card property. */
+        /** @description Bound-reference component for the ordered list of relation links stored on one card property. */
         RelationLinks: components["schemas"]["RelationLink"][];
         /** @description An event a relay signed with `mail_events_secret`. */
         RelayEvent: {
@@ -24835,7 +24938,12 @@ export interface components {
         };
         /** @description A request to give an account that has no password its first one. */
         SetPasswordRequest: {
-            /** @description First password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email). */
+            /**
+             * @description The password to sign in with from now on: checked against the Korean PIPA password
+             *     creation rules (8+ characters with 3+ character types or 10+ characters with 2+
+             *     types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
+             *     consecutive characters, and distinct from the account's handle and email).
+             */
             password: string;
         };
         /**
@@ -27696,7 +27804,10 @@ export interface components {
         };
         /** @description The name of a workspace: the body of making one and of renaming one. */
         WorkspaceName: {
-            /** @description The name, 1 to 64 characters, not only spaces. Spaces around it are dropped. */
+            /**
+             * @description The name, 1 to 64 UTF-16 code units, not only spaces. Spaces around it are
+             *     dropped. One workspace in use of the organization has it.
+             */
             name: string;
         };
         /** @description A workspace, its containers and who reads them, as an agent finds its way by. */

@@ -52,7 +52,7 @@ const fn default_true() -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OrganizationPatch {
-    /// The new name, at most 64 characters; may be empty.
+    /// The new name, at most 64 UTF-16 code units; may be empty.
     #[serde(default)]
     #[schema(max_length = 64)]
     pub name: Option<String>,
@@ -72,9 +72,6 @@ pub struct OrganizationPatch {
     #[serde(default)]
     pub hide_form_badge: Option<bool>,
 }
-
-/// The most characters a name of an organization or a workspace has.
-pub const MAX_NAME_CHARS: usize = 100;
 
 /// A member of an organization, as its administrators list them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -135,7 +132,8 @@ pub struct OrgWorkspace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceName {
-    /// The name, 1 to 64 characters, not only spaces. Spaces around it are dropped.
+    /// The name, 1 to 64 UTF-16 code units, not only spaces. Spaces around it are
+    /// dropped. One workspace in use of the organization has it.
     #[schema(min_length = 1, max_length = 64)]
     pub name: String,
 }

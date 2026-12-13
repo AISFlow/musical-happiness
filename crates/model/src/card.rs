@@ -92,8 +92,12 @@ pub struct Card {
     pub icon: String,
     /// Whether the card is a template.
     pub is_template: bool,
-    /// Card manual order string (compared by code unit, then `id`; empty for templates
-    /// or unordered cards, at most 255 characters stored).
+    /// The card's place in its board's manual order (at most 255 characters stored): a
+    /// view without sort options lists the cards by it as strings compare (by code unit,
+    /// not by a locale), and by `id` where two have the same; the cards without one (`""`)
+    /// come after them, oldest first. The server gives it: a new card that comes without
+    /// one goes last, a copy right after the card it copies, and `moveViewCards` moves
+    /// cards. Empty for a template.
     #[schema(max_length = 255)]
     pub order: String,
     /// Property values keyed by property identifier: a string, a list of strings, or
@@ -617,23 +621,17 @@ impl CardPatch {
 }
 
 /// Deserializes a nullable string where `null` means the empty string.
-fn deserialize_nullable_string<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+fn deserialize_nullable_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// Deserializes a nullable `parentId` in a patch: absent leaves the parent unchanged
 /// (`None`, via `#[serde(default)]`), while `null` or `""` moves the card to the top
 /// level (`Some("")`), and a string moves it below that parent.
-fn deserialize_parent_id_patch<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Some(
-        Option::<String>::deserialize(deserializer)?.unwrap_or_default(),
-    ))
+fn deserialize_parent_id_patch<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Some(Option::<String>::deserialize(d)?.unwrap_or_default()))
 }
 
 /// What an icon of more than one grapheme cluster is refused with.
@@ -679,8 +677,6 @@ fn refuse_icon_and_values<'v>(
         refused.refuse("icon", RefusalReason::Invalid, error.to_string());
     }
     if let Err(of_values) = check_card_property_values(values, values_member) {
-        for refusal in of_values {
-            refused.push(refusal);
-        }
+        refused.extend(of_values);
     }
 }

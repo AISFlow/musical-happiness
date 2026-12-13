@@ -27,7 +27,7 @@
     "test:once": "pnpm run i18n && vitest run && pnpm run test:zotero",
     "look": "pnpm run build && pnpm run build-storybook && node tools/serve.ts --host 0.0.0.0 --port 18410 app:app=dist storybook=storybook-static",
     "api:bounds": "node tools/contract/generate-bounds.ts ../../contracts/openapi.json -o src/lib/api/contract-bounds.ts",
-    "api:types": "openapi-typescript ../../contracts/openapi.json -o src/lib/api/contract.ts && node tools/contract/generate-bounds.ts ../../contracts/openapi.json -o src/lib/api/contract-bounds.ts",
+    "api:types": "openapi-typescript ../../contracts/openapi.json -o src/lib/api/contract.ts && pnpm run api:bounds",
     "contract": "pnpm run api:types",
     "e2e:live": "playwright test --config playwright.live.config.ts",
     "e2e:live:apple": "playwright test --config playwright.live.apple.config.ts",

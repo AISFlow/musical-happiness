@@ -304,9 +304,12 @@ pub struct NewUnit {
     /// The title (at most 16,383 characters). Left out, empty.
     #[schema(max_length = 16_383)]
     pub title: String,
-    /// Parent chapter ID in the same course; empty for top-level (chapters must omit).
+    /// The identifier of the chapter the unit goes below: a chapter of the same course.
+    /// Left out or empty, it goes at the top of the course. A chapter must leave this
+    /// empty (400 at `/parentId` otherwise).
     pub parent_id: String,
-    /// Sibling ID to place right after; empty for first, omitted or `null` for last.
+    /// The identifier of the sibling it goes right after: a sibling of the same parent.
+    /// Empty for the first place; left out or `null`, the last place.
     pub after: Option<String>,
     /// Optional study amount (`1..=100_000`) for a unit; refused on a chapter (400 at
     /// `/amount`).
@@ -634,21 +637,17 @@ mod tests {
         );
 
         let long = "t".repeat(BLOCK_TITLE_MAX_CHARS + 1);
-        let refused = UnitPatch {
+        let patch = UnitPatch {
             title: Some(long.clone()),
             body: BodyChange::Clear,
             ..UnitPatch::default()
-        }
-        .check_request()
-        .expect_err("refused");
-        assert_eq!(refused.len(), 2, "{refused}");
-        let refused = NewUnit {
+        };
+        assert_eq!(patch.check_request().expect_err("refused").len(), 2);
+        let new = NewUnit {
             title: long,
             ..NewUnit::default()
-        }
-        .check_request()
-        .expect_err("refused");
-        assert_eq!(refused.len(), 1, "{refused}");
+        };
+        assert_eq!(new.check_request().expect_err("refused").len(), 1);
 
         let node = |id: &str, order: &str| UnitNode {
             id: id.to_owned(),

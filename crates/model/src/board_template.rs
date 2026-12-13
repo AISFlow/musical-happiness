@@ -48,8 +48,7 @@ pub struct BoardCardTemplate {
     /// Default property values copied to instantiated cards.
     #[schema(value_type = Object)]
     pub default_properties: JsonMap,
-    /// Default Markdown body parsed when instantiating cards (`<= 64 KiB`).
-    #[schema(max_length = 65_536)]
+    /// Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes).
     pub body_markdown: String,
     /// Whether this template is the board's default card template.
     pub is_default: bool,
@@ -102,8 +101,7 @@ pub struct NewBoardCardTemplate {
     /// Default property values keyed by board property ID.
     #[schema(value_type = Object)]
     pub default_properties: JsonMap,
-    /// Default Markdown body (`<= 64 KiB`).
-    #[schema(max_length = 65_536)]
+    /// Default Markdown body (at most 65,536 UTF-8 bytes).
     pub body_markdown: String,
     /// Whether this template becomes the board's default template.
     pub is_default: bool,
@@ -156,9 +154,8 @@ pub struct BoardCardTemplatePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     pub default_properties: Option<JsonMap>,
-    /// Replacement Markdown body (`<= 64 KiB`).
+    /// Replacement Markdown body (at most 65,536 UTF-8 bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(max_length = 65_536)]
     pub body_markdown: Option<String>,
     /// Toggle whether this template is the board's default.
     #[serde(skip_serializing_if = "Option::is_none")]

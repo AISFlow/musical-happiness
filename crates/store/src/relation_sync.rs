@@ -19,8 +19,8 @@ pub(crate) const MAX_LOCK_ATTEMPTS: usize = 3;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{
-    Block, CardPropertyDefinition, Container, ContainerError, ContainerKind, ContainerPatch,
-    PropertyType, RefusalReason, Refusals, is_id,
+    Block, CardPropertyDefinition, Container, ContainerKind, ContainerPatch, PropertyType,
+    RefusalReason, Refusals, is_id,
 };
 
 use crate::Store;
@@ -63,7 +63,7 @@ impl Store {
         user_id: &str,
         checked: Option<&Container>,
     ) -> Result<(Container, Vec<Container>, Vec<Block>), StoreError> {
-        patch.validate().map_err(ContainerError::from)?;
+        patch.validate()?;
         let mut extra_boards: BTreeSet<String> = BTreeSet::new();
         for _ in 0..MAX_LOCK_ATTEMPTS {
             let extra = extra_boards.clone();

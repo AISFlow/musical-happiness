@@ -170,9 +170,14 @@ export function runGenerateBounds(argv: readonly string[], cwd = process.cwd()):
     let actual: string;
     try {
       actual = readFileSync(outputPath, 'utf8');
-    } catch {
-      console.error(`contract-bounds: missing ${output}; run \`pnpm --filter web run api:bounds\``);
-      return 1;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+        console.error(
+          `contract-bounds: missing ${output}; run \`pnpm --filter web run api:bounds\``,
+        );
+        return 1;
+      }
+      throw error;
     }
     if (actual !== expected) {
       console.error(

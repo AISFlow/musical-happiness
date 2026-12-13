@@ -116,7 +116,7 @@ mod reactions;
 mod reader;
 mod readiness;
 mod reconcile;
-mod references;
+pub(crate) mod references;
 mod relation_sync;
 mod request_wall;
 mod routines;

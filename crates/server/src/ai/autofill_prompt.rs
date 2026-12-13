@@ -171,6 +171,8 @@ impl AutofillAsk<'_> {
     }
 
     /// The property as JSON: its name, and the labels of its options for a choice.
+    /// Property names are bounded to [`PROPERTY_NAME_MAX_CHARS`] at write time; defensive
+    /// truncation here guards any legacy stored definitions or direct prompt callers.
     fn property_json(&self) -> String {
         let name = first_chars(self.property_name.trim(), PROPERTY_NAME_MAX_CHARS);
         let described = match self.target {

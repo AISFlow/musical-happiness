@@ -8,11 +8,12 @@ use crate::ai::AI_AUTOFILL_OFFERED_OPTIONS_MAX;
 use crate::allowlist::LATEX_MAX_CHARS;
 use crate::archive::ARCHIVE_MAX_ENTRIES;
 use crate::auth::{
-    EMAIL_LOCAL_PART_MIN_CHARS, MAX_CONSECUTIVE_IDENTICAL_CHARS, TWO_CLASS_MINIMUM_PASSWORD_LENGTH,
+    EMAIL_LOCAL_PART_MIN_CHARS, MAX_CONSECUTIVE_IDENTICAL_CHARS, MAXIMUM_EMAIL_BYTES,
+    MAXIMUM_PASSWORD_BYTES, TWO_CLASS_MINIMUM_PASSWORD_LENGTH,
 };
 use crate::automation::AUTOMATIONS_PER_BOARD;
 use crate::board_form::{FORM_ANSWER_MAX_CHARS, FORMS_PER_BOARD};
-use crate::board_template::CARD_TEMPLATES_PER_BOARD;
+use crate::board_template::{CARD_TEMPLATE_BODY_MARKDOWN_MAX_BYTES, CARD_TEMPLATES_PER_BOARD};
 use crate::card::MAX_CARD_DEPTH;
 use crate::card_order::CARD_ORDER_MAX_CHARS;
 use crate::card_property::PROPERTY_NAME_MAX_CHARS;
@@ -34,6 +35,10 @@ pub struct ClientLimits {
     pub ai_autofill_offered_options_max: usize,
     /// Minimum password length when using only two character classes.
     pub password_two_class_min_length: usize,
+    /// Maximum UTF-8 byte length of a password.
+    pub password_max_bytes: usize,
+    /// Maximum UTF-8 byte length of an email address (RFC 5321).
+    pub email_max_bytes: usize,
     /// Shortest email local-part rejected as a password substring.
     pub password_email_local_part_min_chars: usize,
     /// Maximum consecutive identical characters allowed in a password.
@@ -56,12 +61,14 @@ pub struct ClientLimits {
     pub graph_default_limit: usize,
     /// Maximum nodes returned by a local neighborhood graph query.
     pub graph_local_max_nodes: usize,
-    /// Maximum characters allowed in an inline or display LaTeX expression.
+    /// Maximum UTF-16 code units allowed in an inline or display LaTeX expression.
     pub latex_max_chars: usize,
     /// Minimum active-user cohort size before aggregate product stats are shown.
     pub product_stats_suppression_threshold: u32,
     /// Maximum database card templates allowed on one board.
     pub card_templates_per_board: usize,
+    /// Maximum UTF-8 byte length of a database card template Markdown body.
+    pub card_template_body_markdown_max_bytes: usize,
     /// Maximum characters in a container title.
     pub container_title_max_chars: usize,
     /// Maximum characters in a container description.
@@ -80,6 +87,8 @@ impl Default for ClientLimits {
             automations_per_board: AUTOMATIONS_PER_BOARD,
             ai_autofill_offered_options_max: AI_AUTOFILL_OFFERED_OPTIONS_MAX,
             password_two_class_min_length: TWO_CLASS_MINIMUM_PASSWORD_LENGTH,
+            password_max_bytes: MAXIMUM_PASSWORD_BYTES,
+            email_max_bytes: MAXIMUM_EMAIL_BYTES,
             password_email_local_part_min_chars: EMAIL_LOCAL_PART_MIN_CHARS,
             password_max_consecutive_identical_chars: MAX_CONSECUTIVE_IDENTICAL_CHARS,
             handle_base_max_length: HANDLE_BASE_MAX_LENGTH,
@@ -94,6 +103,7 @@ impl Default for ClientLimits {
             latex_max_chars: LATEX_MAX_CHARS,
             product_stats_suppression_threshold: PRODUCT_STATS_SUPPRESSION_THRESHOLD,
             card_templates_per_board: CARD_TEMPLATES_PER_BOARD,
+            card_template_body_markdown_max_bytes: CARD_TEMPLATE_BODY_MARKDOWN_MAX_BYTES,
             container_title_max_chars: CONTAINER_TITLE_MAX_CHARS,
             container_description_max_chars: CONTAINER_DESCRIPTION_MAX_CHARS,
             category_name_max_chars: CATEGORY_NAME_MAX_CHARS,

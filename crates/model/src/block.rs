@@ -72,12 +72,16 @@ pub struct Block {
     /// The identifier of the user who last modified the block.
     #[serde(default)]
     pub modified_by: String,
-    /// Block type (`card`, `view`, `comment`, `attachment`, `page`, `entry`, `chapter`,
-    /// `unit`). Requests cannot change a block's type; dedicated endpoints create pages,
-    /// entries, chapters, units, and their comments.
+    /// The block type: `card`, `view`, `comment` or `attachment` on a board, `page`
+    /// and `comment` (on a page) on a wiki, `entry` on a diary, and `chapter`, `unit`
+    /// and `comment` (on a unit) on a course. No request of blocks makes a block of
+    /// another type or patches one into it (400 naming `type`), nor a page, an entry,
+    /// a unit or a chapter: `createPage` makes pages, `createPageComment` the comments
+    /// of a wiki, `createDiaryEntry` entries, and `createUnit` chapters and units.
     #[serde(rename = "type")]
     pub block_type: BlockType,
-    /// The display title (at most 16,383 characters; U+0000 is refused).
+    /// The display title (at most 16,383 characters). A title with U+0000 is refused
+    /// (400 naming `title`).
     #[serde(default)]
     #[schema(max_length = 16_383)]
     pub title: String,
@@ -344,10 +348,7 @@ impl Block {
     #[must_use]
     pub fn is_well_formed(&self) -> bool {
         self.block_type != BlockType::View
-            && !self
-                .fields
-                .iter()
-                .any(|(field, value)| self.is_malformed(field, value))
+            && !self.fields.iter().any(|(f, v)| self.is_malformed(f, v))
     }
 
     /// Whether `field` of a block that is no view is one it can no longer be stored with.
@@ -398,8 +399,8 @@ impl Block {
         if self.block_type == BlockType::Attachment {
             return self
                 .attachment_file()
-                .map(str::to_owned)
                 .into_iter()
+                .map(str::to_owned)
                 .collect();
         }
         self.body
@@ -467,13 +468,13 @@ impl PropertyChanges {
         if self.updated.is_empty() && fields.card_values().is_none() {
             return;
         }
-        let properties = fields
+        let props = fields
             .entry(CARD_VALUES_FIELD)
             .or_insert_with(|| Value::Object(JsonMap::new()));
-        if !properties.is_object() {
-            *properties = Value::Object(JsonMap::new());
+        if !props.is_object() {
+            *props = Value::Object(JsonMap::new());
         }
-        if let Value::Object(values) = properties {
+        if let Value::Object(values) = props {
             self.apply_to(values);
         }
     }

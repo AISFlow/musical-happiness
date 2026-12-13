@@ -26,7 +26,7 @@ const p = (name: string, prop: string, bound: BoundKey): Spec => ({
   prop,
   bound,
 });
-const it = (name: string, prop: string, bound: BoundKey): Spec => ({
+const item = (name: string, prop: string, bound: BoundKey): Spec => ({
   kind: 'item',
   name,
   prop,
@@ -77,7 +77,7 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
   PASSWORD: {
     minLength: p('RegisterRequest', 'password', 'minLength'),
     twoClassMinLength: lim('passwordTwoClassMinLength'),
-    maxBytes: p('RegisterRequest', 'password', 'maxLength'),
+    maxBytes: lim('passwordMaxBytes'),
     emailLocalPartMinChars: lim('passwordEmailLocalPartMinChars'),
     maxConsecutiveIdenticalChars: lim('passwordMaxConsecutiveIdenticalChars'),
   },
@@ -104,7 +104,7 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
     entryOneLinerMaxChars: p('CreateCatalogEntry', 'oneLiner', 'maxLength'),
     entryNotesMaxChars: p('CreateCatalogEntry', 'notes', 'maxLength'),
     entryMaxTags: p('CreateCatalogEntry', 'tags', 'maxItems'),
-    entryTagMaxChars: it('CreateCatalogEntry', 'tags', 'maxLength'),
+    entryTagMaxChars: item('CreateCatalogEntry', 'tags', 'maxLength'),
     entryPlaceNameMaxChars: p('CreateCatalogEntry', 'placeName', 'maxLength'),
     entryRegionMaxChars: p('CreateCatalogEntry', 'region', 'maxLength'),
     entryAddressMaxChars: p('CreateCatalogEntry', 'formattedAddress', 'maxLength'),
@@ -164,7 +164,7 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
   JOURNAL: {
     titleMaxChars: p('NewJournalEntry', 'title', 'maxLength'),
     maxTags: p('NewJournalEntry', 'tags', 'maxItems'),
-    tagMaxChars: it('NewJournalEntry', 'tags', 'maxLength'),
+    tagMaxChars: item('NewJournalEntry', 'tags', 'maxLength'),
     listLimitMax: q('listJournalEntries', 'limit', 'maximum'),
   },
   DIARY: {
@@ -186,7 +186,7 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
     clozeIndexMin: p('FsrsCard', 'clozeIndex', 'minimum'),
     clozeIndexMax: p('FsrsCard', 'clozeIndex', 'maximum'),
     maxTags: p('FsrsCard', 'tags', 'maxItems'),
-    tagMaxChars: it('FsrsCard', 'tags', 'maxLength'),
+    tagMaxChars: item('FsrsCard', 'tags', 'maxLength'),
     sourceTargetIdMaxChars: p('FsrsSourceAnchor', 'targetId', 'maxLength'),
     sourcePageMin: p('FsrsSourceAnchor', 'pageNumber', 'minimum'),
     sourcePageMax: p('FsrsSourceAnchor', 'pageNumber', 'maximum'),
@@ -254,7 +254,7 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
     nameMaxChars: p('NewBoardCardTemplate', 'name', 'maxLength'),
     iconMaxChars: p('NewBoardCardTemplate', 'icon', 'maxLength'),
     titlePatternMaxChars: p('NewBoardCardTemplate', 'titlePattern', 'maxLength'),
-    bodyMarkdownMaxBytes: p('NewBoardCardTemplate', 'bodyMarkdown', 'maxLength'),
+    bodyMarkdownMaxBytes: lim('cardTemplateBodyMarkdownMaxBytes'),
   },
   INLINE_COMMENTS: {
     anchorQuoteMaxChars: p('NewInlineCommentThread', 'anchorQuote', 'maxLength'),
@@ -264,12 +264,12 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
   FEEDBACK: {
     summaryMaxChars: p('FeedbackSubmissionRequest', 'summary', 'maxLength'),
     messageMaxChars: p('FeedbackSubmissionRequest', 'message', 'maxLength'),
-    contactEmailMaxChars: p('FeedbackSubmissionRequest', 'contactEmail', 'maxLength'),
+    contactEmailMaxBytes: lim('emailMaxBytes'),
   },
   READER: {
     urlMaxChars: p('ClipReaderUrl', 'url', 'maxLength'),
     maxTags: p('ClipReaderUrl', 'tags', 'maxItems'),
-    tagMaxChars: it('ClipReaderUrl', 'tags', 'maxLength'),
+    tagMaxChars: item('ClipReaderUrl', 'tags', 'maxLength'),
     folderMaxChars: p('CreateReaderFeed', 'folder', 'maxLength'),
     feedTitleMaxChars: p('PatchReaderFeed', 'title', 'maxLength'),
     highlightQuoteMaxChars: p('CreateReaderHighlight', 'quoteText', 'maxLength'),
@@ -298,7 +298,7 @@ export const BOUND_SPECS: Readonly<Record<string, Readonly<Record<string, Spec>>
     listLimitMax: q('listPageRevisionSeals', 'limit', 'maximum'),
   },
   WAITLIST: {
-    emailMaxChars: p('JoinWaitlistRequest', 'email', 'maxLength'),
+    emailMaxBytes: lim('emailMaxBytes'),
     noteMaxChars: p('JoinWaitlistRequest', 'note', 'maxLength'),
     languageMaxChars: p('JoinWaitlistRequest', 'language', 'maxLength'),
     valveReasonMaxChars: p('UpdateSignupValveRequest', 'reason', 'maxLength'),

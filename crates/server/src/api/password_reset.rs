@@ -20,7 +20,7 @@ struct FinishPasswordReset {
     /// The new password: at least 8 characters with 3+ character types or 10+ characters
     /// with 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical
     /// consecutive characters, and distinct from the account's handle and email.
-    #[schema(min_length = 8, max_length = 1024)]
+    #[schema(min_length = 8)]
     password: String,
 }
 

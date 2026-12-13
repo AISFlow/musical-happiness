@@ -58,6 +58,6 @@ const CONTRACT_BOUNDS: &[(&str, Members)] = &[
     ("ClientLimits", Members::All),
     ("CanvasPoint", Members::All),
     ("CanvasPositions", Members::AsWritten),
-    ("RelationLink", Members::AllBut(&["lagDays"])),
+    ("RelationLink", Members::AllBut(&["kind", "lagDays"])),
     ("RelationLinks", Members::AsWritten),
 ];

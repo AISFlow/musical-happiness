@@ -83,8 +83,7 @@ pub struct UpdateSignupValveRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct JoinWaitlistRequest {
-    /// Contact email address (at most 254 bytes).
-    #[schema(max_length = 254)]
+    /// Contact email address (at most 254 UTF-8 bytes).
     pub email: String,
     /// Optional affiliation or short note (at most 500 characters).
     #[schema(max_length = 500)]

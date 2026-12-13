@@ -292,16 +292,18 @@ pub(crate) struct AccountChange {
     /// units without control characters. Empty or `null` for none.
     #[schema(max_length = 64)]
     first_name: Option<String>,
-    /// The family name, in the letters the person writes it in; as `firstName`.
+    /// The family name, in the letters the person writes it in (at most 64 UTF-16 code
+    /// units; as `firstName`).
     #[schema(max_length = 64)]
     last_name: Option<String>,
-    /// The given name in Latin letters; as `firstName`.
+    /// The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`).
     #[schema(max_length = 64)]
     latin_first_name: Option<String>,
-    /// The family name in Latin letters; as `firstName`.
+    /// The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`).
     #[schema(max_length = 64)]
     latin_last_name: Option<String>,
-    /// The name the person wrote to be shown by; as `firstName`.
+    /// The name the person wrote to be shown by (at most 64 UTF-16 code units; as
+    /// `firstName`).
     #[schema(max_length = 64)]
     custom_name: Option<String>,
     /// Which name the person is shown by; `null` leaves it as it is.

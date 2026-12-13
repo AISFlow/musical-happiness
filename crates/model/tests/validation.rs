@@ -1,10 +1,14 @@
 //! Validation rules for blocks, boards, card properties, and authentication requests.
 
+use fvoci_model::container::{
+    CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS,
+};
 use fvoci_model::{
     BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body,
-    CARD_FIELDS_MAX_CHARS, CardPropertyDefinition, ChangePasswordRequest, Container,
-    ContainerError, ContainerSearchField, NewAccount, PropertyType, RefusalReason, RegisterRequest,
-    is_email_valid, is_invisible_or_control,
+    CARD_FIELDS_MAX_CHARS, CardPropertyDefinition, CardPropertyError, Category,
+    ChangePasswordRequest, Container, ContainerError, ContainerPatch, ContainerSearchField,
+    NewAccount, PROPERTY_NAME_MAX_CHARS, PropertyType, RefusalReason, RegisterRequest,
+    is_email_valid, is_invisible_or_control, validate_card_property_shapes,
 };
 use serde_json::json;
 
@@ -798,4 +802,122 @@ fn what_shows_nothing_is_told_from_what_does_and_a_name_may_hold_a_flag() {
     let flag = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
     assert_eq!(fvoci_model::display_name(flag), Ok(flag.to_owned()));
     assert!(fvoci_model::display_name("\u{3164}").is_err());
+}
+
+#[test]
+fn container_title_and_description_bounds_reject_over_limit_chars() {
+    let at_title = "가".repeat(CONTAINER_TITLE_MAX_CHARS);
+    let over_title = "가".repeat(CONTAINER_TITLE_MAX_CHARS + 1);
+    let at_desc = "한".repeat(CONTAINER_DESCRIPTION_MAX_CHARS);
+    let over_desc = "한".repeat(CONTAINER_DESCRIPTION_MAX_CHARS + 1);
+    let at_prop = "속".repeat(PROPERTY_NAME_MAX_CHARS);
+
+    // Exact limits are accepted (character count, not UTF-8 byte length).
+    let ok_board = Container {
+        title: at_title.clone(),
+        description: at_desc.clone(),
+        card_properties: vec![CardPropertyDefinition::new(
+            "p1",
+            &at_prop,
+            PropertyType::Text,
+        )],
+        ..Container::default()
+    };
+    assert_eq!(ok_board.check_storable(), Ok(()));
+
+    let ok_patch = ContainerPatch {
+        title: Some(at_title),
+        description: Some(at_desc),
+        updated_card_properties: vec![CardPropertyDefinition::new(
+            "p1",
+            &at_prop,
+            PropertyType::Text,
+        )],
+        ..ContainerPatch::default()
+    };
+    assert!(ok_patch.validate().is_ok());
+
+    // N + 1 characters are refused on create and patch paths.
+    assert_eq!(
+        Container {
+            title: over_title.clone(),
+            ..Container::default()
+        }
+        .check_storable(),
+        Err(ContainerError::TooLong {
+            member: "title",
+            limit: CONTAINER_TITLE_MAX_CHARS,
+        })
+    );
+    assert_eq!(
+        Container {
+            description: over_desc.clone(),
+            ..Container::default()
+        }
+        .check_storable(),
+        Err(ContainerError::TooLong {
+            member: "description",
+            limit: CONTAINER_DESCRIPTION_MAX_CHARS,
+        })
+    );
+    assert_eq!(
+        ContainerPatch {
+            title: Some(over_title),
+            ..ContainerPatch::default()
+        }
+        .validate(),
+        Err(ContainerError::TooLong {
+            member: "title",
+            limit: CONTAINER_TITLE_MAX_CHARS,
+        })
+    );
+    assert_eq!(
+        ContainerPatch {
+            description: Some(over_desc),
+            ..ContainerPatch::default()
+        }
+        .validate(),
+        Err(ContainerError::TooLong {
+            member: "description",
+            limit: CONTAINER_DESCRIPTION_MAX_CHARS,
+        })
+    );
+}
+
+#[test]
+fn category_and_property_name_bounds_reject_over_limit_chars() {
+    let at_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS);
+    let over_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS + 1);
+    let over_prop = "속".repeat(PROPERTY_NAME_MAX_CHARS + 1);
+
+    let ok_category = Category {
+        id: "c1".to_owned(),
+        name: at_cat,
+        user_id: "u1".to_owned(),
+        workspace_id: "w1".to_owned(),
+        ..Category::default()
+    };
+    assert_eq!(ok_category.validate(), Ok(()));
+
+    let cat_err = Category {
+        name: over_cat,
+        ..ok_category
+    }
+    .validate()
+    .expect_err("overlong category name");
+    let refusals: Vec<_> = cat_err.into_refusals().into_iter().collect();
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].pointer, "/name");
+    assert_eq!(refusals[0].reason, RefusalReason::TooLong);
+    assert_eq!(
+        validate_card_property_shapes(&[CardPropertyDefinition::new(
+            "p1",
+            &over_prop,
+            PropertyType::Text,
+        )]),
+        Err(CardPropertyError::NameTooLong {
+            id: "p1".to_owned(),
+            limit: PROPERTY_NAME_MAX_CHARS,
+        })
+    );
 }

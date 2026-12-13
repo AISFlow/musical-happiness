@@ -301,9 +301,11 @@ pub struct NewPage {
     pub title: String,
     /// The page's icon, at most one grapheme. Left out, none.
     pub icon: String,
-    /// Parent page ID in the same wiki; empty places the page at the top level.
+    /// The identifier of the page it goes below: a page of the same wiki. Left out or
+    /// empty, the page is at the top of the wiki.
     pub parent_id: String,
-    /// Sibling page ID it goes right after; empty for first, omitted or `null` for last.
+    /// The identifier of the page it goes right after: a page of the same parent. Empty
+    /// for the first place; left out or `null`, the last place.
     pub after: Option<String>,
 }
 
@@ -340,7 +342,8 @@ pub struct PageMove {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PageDuplicate {
-    /// Copy title (at most 16,383 characters); omitted or `null` keeps the page's own.
+    /// The copy's title (at most 16,383 characters); left out or `null`, the page's own.
+    /// A client names the copy in its reader's language (" (copy)"): the server does not.
     #[schema(max_length = 16_383)]
     pub title: Option<String>,
 }
@@ -676,25 +679,20 @@ mod tests {
         assert!(of_block.parent_id.is_none());
 
         let long = "t".repeat(BLOCK_TITLE_MAX_CHARS + 1);
-        assert!(
-            TITLE_TOO_LONG.contains(&BLOCK_TITLE_MAX_CHARS.to_string()),
-            "the refusal says the limit there is"
-        );
-        let refused = PagePatch {
+        assert!(TITLE_TOO_LONG.contains(&BLOCK_TITLE_MAX_CHARS.to_string()));
+        let patch_err = PagePatch {
             title: Some(long.clone()),
             icon: Some("ab".to_owned()),
             body: BodyChange::Clear,
             ..PagePatch::default()
         };
-        let refused = refused.check_request().expect_err("refused");
-        assert_eq!(refused.len(), 3, "{refused}");
-        let new = NewPage {
+        assert_eq!(patch_err.check_request().expect_err("refused").len(), 3);
+        let new_err = NewPage {
             title: long,
             icon: "ab".to_owned(),
             ..NewPage::default()
         };
-        let refused = new.check_request().expect_err("refused");
-        assert_eq!(refused.len(), 2, "{refused}");
+        assert_eq!(new_err.check_request().expect_err("refused").len(), 2);
         let moved: Result<PagePatch, _> = serde_json::from_value(json!({"parentId": "p"}));
         assert!(moved.is_err(), "a patch has no place to move the page to");
     }

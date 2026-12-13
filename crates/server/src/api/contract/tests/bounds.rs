@@ -1,341 +1,436 @@
+mod pins;
+
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 use super::document;
+
+const BOUND_KEYS: [&str; 10] = [
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "maxProperties",
+    "minimum",
+    "maximum",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "pattern",
+];
 
 fn parsed_document() -> Value {
     serde_json::from_str(&document().expect("contract document")).expect("valid JSON")
 }
 
-fn query_param<'a>(doc: &'a Value, op_id: &str, name: &str) -> &'a Value {
+fn values_match(actual: &Value, expected: &Value) -> bool {
+    actual == expected
+        || matches!(
+            (actual.as_f64(), expected.as_f64()),
+            (Some(a), Some(b)) if a.total_cmp(&b).is_eq()
+        )
+}
+
+/// Collects every non-trivial OpenAPI bound under `/components/schemas`.
+///
+/// Only bare `minimum = 0` without `maximum`/`exclusiveMaximum` is skipped, because `utoipa`
+/// emits that automatically for unsigned Rust integers (`u16`/`u32`/`u64`/`usize`).
+fn collect_schema_bounds(node: &Value, ptr: &str, out: &mut BTreeMap<String, Value>) {
+    match node {
+        Value::Object(map) => {
+            let is_props = ptr.ends_with("/properties");
+            let has_upper = map.contains_key("maximum") || map.contains_key("exclusiveMaximum");
+            for (k, v) in map {
+                if !is_props && BOUND_KEYS.contains(&k.as_str()) {
+                    if k == "minimum" && v.as_f64() == Some(0.0) && !has_upper {
+                        continue;
+                    }
+                    out.insert(format!("{ptr}/{k}"), v.clone());
+                } else {
+                    collect_schema_bounds(v, &format!("{ptr}/{k}"), out);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                collect_schema_bounds(item, &format!("{ptr}/{i}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Collects every non-trivial parameter bound across `/paths`.
+fn collect_param_bounds(doc: &Value) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
     for item in doc["paths"].as_object().expect("paths").values() {
         for op in item.as_object().expect("path item").values() {
-            if op["operationId"].as_str() == Some(op_id) {
-                return op["parameters"]
-                    .as_array()
-                    .expect("parameters")
-                    .iter()
-                    .find(|p| p["in"] == "query" && p["name"] == name)
-                    .unwrap_or_else(|| panic!("missing query param {op_id}?{name}"));
+            let op_id = op["operationId"].as_str().expect("operationId");
+            for param in op["parameters"].as_array().into_iter().flatten() {
+                let loc = param["in"].as_str().expect("param.in");
+                let name = param["name"].as_str().expect("param.name");
+                let Some(schema) = param["schema"].as_object() else {
+                    continue;
+                };
+                let has_upper =
+                    schema.contains_key("maximum") || schema.contains_key("exclusiveMaximum");
+                for (k, v) in schema {
+                    if !BOUND_KEYS.contains(&k.as_str())
+                        || (k == "minimum" && v.as_f64() == Some(0.0) && !has_upper)
+                    {
+                        continue;
+                    }
+                    out.insert(format!("{op_id} [{loc}] {name}/{k}"), v.clone());
+                }
             }
         }
     }
-    panic!("missing operationId {op_id}");
+    out
+}
+
+#[derive(Default)]
+pub(super) struct Pins(pub(super) BTreeMap<String, Value>);
+
+impl Pins {
+    pub(super) fn exact(&mut self, ptr: impl Into<String>, val: Value) {
+        let ptr = ptr.into();
+        assert!(self.0.insert(ptr.clone(), val).is_none(), "dup {ptr}");
+    }
+
+    pub(super) fn prop(&mut self, schemas: &str, fields: &str, bound: &str, val: &Value) {
+        for s in schemas.split_whitespace() {
+            for f in fields.split_whitespace() {
+                let ptr = format!("/components/schemas/{s}/properties/{f}/{bound}");
+                self.exact(ptr, val.clone());
+            }
+        }
+    }
+
+    pub(super) fn max_lens(&mut self, rows: &[(&str, &str, usize)]) {
+        for &(s, f, n) in rows {
+            self.prop(s, f, "maxLength", &json!(n));
+        }
+    }
+
+    pub(super) fn str1s(&mut self, rows: &[(&str, &str, usize)]) {
+        for &(s, f, n) in rows {
+            self.prop(s, f, "minLength", &json!(1));
+            self.prop(s, f, "maxLength", &json!(n));
+        }
+    }
+
+    pub(super) fn max_items(&mut self, rows: &[(&str, &str, usize)]) {
+        for &(s, f, n) in rows {
+            self.prop(s, f, "maxItems", &json!(n));
+        }
+    }
+
+    pub(super) fn items1(&mut self, rows: &[(&str, &str, usize)]) {
+        for &(s, f, n) in rows {
+            self.prop(s, f, "minItems", &json!(1));
+            self.prop(s, f, "maxItems", &json!(n));
+        }
+    }
+
+    pub(super) fn item_max(&mut self, schemas: &str, field: &str, n: usize) {
+        for s in schemas.split_whitespace() {
+            let ptr = format!("/components/schemas/{s}/properties/{field}/items/maxLength");
+            self.exact(ptr, json!(n));
+        }
+    }
+
+    pub(super) fn range(
+        &mut self,
+        schemas: &str,
+        fields: &str,
+        min: impl Into<Value>,
+        max: impl Into<Value>,
+    ) {
+        self.prop(schemas, fields, "minimum", &min.into());
+        self.prop(schemas, fields, "maximum", &max.into());
+    }
+
+    pub(super) fn pos_max(&mut self, schemas: &str, field: &str, max: f64) {
+        self.prop(schemas, field, "exclusiveMinimum", &json!(0));
+        self.prop(schemas, field, "maximum", &json!(max));
+    }
 }
 
 #[test]
 fn client_limits_x_values_match_rust_constants() {
-    let doc = parsed_document();
-    let x_values = &doc["components"]["schemas"]["ClientLimits"]["x-values"];
-    let expected = serde_json::to_value(fvoci_model::ClientLimits::default()).expect("limits");
-    assert_eq!(x_values, &expected);
+    use fvoci_model::{
+        AUTOMATIONS_PER_BOARD, CARD_ORDER_MAX_CHARS, ClientLimits, FALLBACK_HANDLE,
+        FORM_ANSWER_MAX_CHARS, FORMS_PER_BOARD, GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES,
+        HANDLE_BASE_MAX_LENGTH, MAX_CARD_DEPTH, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
+        PROPERTY_NAME_MAX_CHARS, ai, allowlist, archive, auth, board_template as bt, catalog,
+        container, product_stats as ps,
+    };
 
-    assert_eq!(
-        x_values["automationsPerBoard"],
-        json!(fvoci_model::AUTOMATIONS_PER_BOARD)
-    );
-    assert_eq!(
-        x_values["aiAutofillOfferedOptionsMax"],
-        json!(fvoci_model::ai::AI_AUTOFILL_OFFERED_OPTIONS_MAX)
-    );
-    assert_eq!(
-        x_values["passwordTwoClassMinLength"],
-        json!(fvoci_model::TWO_CLASS_MINIMUM_PASSWORD_LENGTH)
-    );
-    assert_eq!(
-        x_values["passwordEmailLocalPartMinChars"],
-        json!(fvoci_model::EMAIL_LOCAL_PART_MIN_CHARS)
-    );
-    assert_eq!(
-        x_values["passwordMaxConsecutiveIdenticalChars"],
-        json!(fvoci_model::MAX_CONSECUTIVE_IDENTICAL_CHARS)
-    );
-    assert_eq!(
-        x_values["handleBaseMaxLength"],
-        json!(fvoci_model::HANDLE_BASE_MAX_LENGTH)
-    );
-    assert_eq!(
-        x_values["fallbackHandle"],
-        json!(fvoci_model::FALLBACK_HANDLE)
-    );
-    assert_eq!(
-        x_values["catalogCoverMaxBytes"],
-        json!(fvoci_model::catalog::CATALOG_COVER_MAX_BYTES)
-    );
-    assert_eq!(
-        x_values["formsPerBoard"],
-        json!(fvoci_model::FORMS_PER_BOARD)
-    );
-    assert_eq!(
-        x_values["formAnswerMaxChars"],
-        json!(fvoci_model::FORM_ANSWER_MAX_CHARS)
-    );
-    assert_eq!(x_values["maxCardDepth"], json!(fvoci_model::MAX_CARD_DEPTH));
-    assert_eq!(
-        x_values["cardOrderMaxChars"],
-        json!(fvoci_model::CARD_ORDER_MAX_CHARS)
-    );
-    assert_eq!(
-        x_values["graphDefaultLimit"],
-        json!(fvoci_model::GRAPH_DEFAULT_LIMIT)
-    );
-    assert_eq!(
-        x_values["graphLocalMaxNodes"],
-        json!(fvoci_model::GRAPH_LOCAL_MAX_NODES)
-    );
-    assert_eq!(
-        x_values["latexMaxChars"],
-        json!(fvoci_model::LATEX_MAX_CHARS)
-    );
-    assert_eq!(
-        x_values["productStatsSuppressionThreshold"],
-        json!(fvoci_model::product_stats::PRODUCT_STATS_SUPPRESSION_THRESHOLD)
-    );
-    assert_eq!(
-        x_values["cardTemplatesPerBoard"],
-        json!(fvoci_model::board_template::CARD_TEMPLATES_PER_BOARD)
-    );
-    assert_eq!(
-        x_values["containerTitleMaxChars"],
-        json!(fvoci_model::CONTAINER_TITLE_MAX_CHARS)
-    );
-    assert_eq!(
-        x_values["containerDescriptionMaxChars"],
-        json!(fvoci_model::CONTAINER_DESCRIPTION_MAX_CHARS)
-    );
-    assert_eq!(
-        x_values["categoryNameMaxChars"],
-        json!(fvoci_model::CATEGORY_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        x_values["propertyNameMaxChars"],
-        json!(fvoci_model::PROPERTY_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        x_values["maxImportEntries"],
-        json!(fvoci_model::ARCHIVE_MAX_ENTRIES)
-    );
+    let doc = parsed_document();
+    let x = &doc["components"]["schemas"]["ClientLimits"]["x-values"];
+    let expected = serde_json::to_value(ClientLimits::default()).expect("limits");
+    assert_eq!(x, &expected);
+
+    let checks: [(&str, Value); 25] = [
+        ("automationsPerBoard", json!(AUTOMATIONS_PER_BOARD)),
+        (
+            "aiAutofillOfferedOptionsMax",
+            json!(ai::AI_AUTOFILL_OFFERED_OPTIONS_MAX),
+        ),
+        (
+            "passwordTwoClassMinLength",
+            json!(auth::TWO_CLASS_MINIMUM_PASSWORD_LENGTH),
+        ),
+        ("passwordMaxBytes", json!(MAXIMUM_PASSWORD_BYTES)),
+        ("emailMaxBytes", json!(MAXIMUM_EMAIL_BYTES)),
+        (
+            "passwordEmailLocalPartMinChars",
+            json!(auth::EMAIL_LOCAL_PART_MIN_CHARS),
+        ),
+        (
+            "passwordMaxConsecutiveIdenticalChars",
+            json!(auth::MAX_CONSECUTIVE_IDENTICAL_CHARS),
+        ),
+        ("handleBaseMaxLength", json!(HANDLE_BASE_MAX_LENGTH)),
+        ("fallbackHandle", json!(FALLBACK_HANDLE)),
+        (
+            "catalogCoverMaxBytes",
+            json!(catalog::CATALOG_COVER_MAX_BYTES),
+        ),
+        ("formsPerBoard", json!(FORMS_PER_BOARD)),
+        ("formAnswerMaxChars", json!(FORM_ANSWER_MAX_CHARS)),
+        ("maxCardDepth", json!(MAX_CARD_DEPTH)),
+        ("cardOrderMaxChars", json!(CARD_ORDER_MAX_CHARS)),
+        ("graphDefaultLimit", json!(GRAPH_DEFAULT_LIMIT)),
+        ("graphLocalMaxNodes", json!(GRAPH_LOCAL_MAX_NODES)),
+        ("latexMaxChars", json!(allowlist::LATEX_MAX_CHARS)),
+        (
+            "productStatsSuppressionThreshold",
+            json!(ps::PRODUCT_STATS_SUPPRESSION_THRESHOLD),
+        ),
+        ("cardTemplatesPerBoard", json!(bt::CARD_TEMPLATES_PER_BOARD)),
+        (
+            "cardTemplateBodyMarkdownMaxBytes",
+            json!(bt::CARD_TEMPLATE_BODY_MARKDOWN_MAX_BYTES),
+        ),
+        (
+            "containerTitleMaxChars",
+            json!(container::CONTAINER_TITLE_MAX_CHARS),
+        ),
+        (
+            "containerDescriptionMaxChars",
+            json!(container::CONTAINER_DESCRIPTION_MAX_CHARS),
+        ),
+        (
+            "categoryNameMaxChars",
+            json!(container::CATEGORY_NAME_MAX_CHARS),
+        ),
+        ("propertyNameMaxChars", json!(PROPERTY_NAME_MAX_CHARS)),
+        ("maxImportEntries", json!(archive::ARCHIVE_MAX_ENTRIES)),
+    ];
+    assert_eq!(x.as_object().expect("x-values").len(), checks.len());
+    for (k, want) in checks {
+        assert_eq!(x[k], want, "ClientLimits.x-values.{k}");
+    }
 }
 
 #[test]
-fn published_schema_bounds_match_core_and_workspace_constants() {
+fn every_published_schema_bound_is_pinned_to_its_rust_constant() {
     let doc = parsed_document();
-    let s = &doc["components"]["schemas"];
-
-    // B3, B4, B5: person name, passwords, names
-    assert_eq!(
-        s["AccountChange"]["properties"]["credentials"]["maxItems"],
-        json!(fvoci_model::MAX_CREDENTIALS)
-    );
-    assert_eq!(
-        s["AccountChange"]["properties"]["firstName"]["maxLength"],
-        json!(fvoci_model::NAME_PART_MAX_LENGTH)
-    );
-    assert_eq!(
-        s["RegisterRequest"]["properties"]["password"]["minLength"],
-        json!(fvoci_model::MINIMUM_PASSWORD_LENGTH)
-    );
-    assert_eq!(
-        s["RegisterRequest"]["properties"]["password"]["maxLength"],
-        json!(fvoci_model::MAXIMUM_PASSWORD_BYTES)
-    );
-    assert_eq!(
-        s["FinishPasswordReset"]["properties"]["password"]["minLength"],
-        json!(fvoci_model::MINIMUM_PASSWORD_LENGTH)
-    );
-    assert_eq!(
-        s["NewOrganization"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::ORGANIZATION_NAME_MAX_LENGTH)
-    );
-    assert_eq!(
-        s["WorkspaceName"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::ORGANIZATION_NAME_MAX_LENGTH)
-    );
-    assert_eq!(
-        s["TeamName"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::ORGANIZATION_NAME_MAX_LENGTH)
-    );
-    assert_eq!(
-        s["NewPasskey"]["properties"]["label"]["maxLength"],
-        json!(fvoci_model::passkey::PASSKEY_LABEL_MAX_CHARS)
+    let mut actual = BTreeMap::new();
+    collect_schema_bounds(
+        &doc["components"]["schemas"],
+        "/components/schemas",
+        &mut actual,
     );
 
-    // B6: catalog
-    assert_eq!(
-        s["CreateCatalog"]["properties"]["title"]["maxLength"],
-        json!(fvoci_model::catalog::CATALOG_TITLE_MAX_CHARS)
+    let mut pins = Pins::default();
+    pins::pin_all(&mut pins);
+
+    let unpinned: Vec<&String> = actual.keys().filter(|k| !pins.0.contains_key(*k)).collect();
+    assert!(
+        unpinned.is_empty(),
+        "unpinned OpenAPI schema bounds ({}):\n{}",
+        unpinned.len(),
+        unpinned
+            .iter()
+            .map(|s| format!("  {s} = {}", actual[*s]))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
-    assert_eq!(
-        s["CreateCatalogEntry"]["properties"]["tags"]["maxItems"],
-        json!(fvoci_model::catalog::ENTRY_MAX_TAGS)
+    let stale: Vec<&String> = pins.0.keys().filter(|k| !actual.contains_key(*k)).collect();
+    assert!(stale.is_empty(), "stale schema bound pins: {stale:?}");
+    for (ptr, expected) in &pins.0 {
+        assert!(
+            values_match(&actual[ptr], expected),
+            "{ptr}: {} != {expected}",
+            actual[ptr]
+        );
+    }
+}
+
+fn pin_param(
+    expected: &mut BTreeMap<String, Value>,
+    ops: &str,
+    name: &str,
+    bound: &str,
+    value: &Value,
+) {
+    for op in ops.split_whitespace() {
+        let key = format!("{op} [query] {name}/{bound}");
+        assert!(
+            expected.insert(key.clone(), value.clone()).is_none(),
+            "dup {key}"
+        );
+    }
+}
+
+fn pin_query_string_and_page_bounds(expected: &mut BTreeMap<String, Value>) {
+    use fvoci_model::{goal, journal as jrn, paper, reader};
+
+    let paged = "getCardActivity getCards getDeletedCards getDeletedContainers \
+                 getDeletedDavNodes getDeletedDiaryEntries getDeletedJournalEntries \
+                 getDeletedPages getDeletedUnits getNotifications getOrgAudit getOrgMembers \
+                 getReferencesTo getSharedBlocks getSharedCards getWorkspaceAudit \
+                 listTimeEntries listWebhookDeliveries";
+    pin_param(expected, paged, "perPage", "minimum", &json!(1));
+    pin_param(
+        expected,
+        paged,
+        "perPage",
+        "maximum",
+        &json!(crate::app::MAX_PER_PAGE.get()),
     );
-    assert_eq!(
-        s["CreateCatalogEntry"]["properties"]["tags"]["items"]["maxLength"],
-        json!(fvoci_model::catalog::ENTRY_TAG_MAX_CHARS)
-    );
+    let q_max: [(&str, &str, usize); 7] = [
+        ("searchPublicSite", "q", crate::app::SITE_SEARCH_MAX_CHARS),
+        (
+            "searchReferences",
+            "q",
+            crate::app::references::MAX_TITLE_TERM_CHARS,
+        ),
+        (
+            "searchLibrarySyncCards searchWorkspaceContent",
+            "q",
+            crate::search::MAX_TEXT_CHARS,
+        ),
+        ("listGoals", "q", goal::GOAL_SEARCH_MAX_CHARS),
+        (
+            "getSharedJournalEntries listJournalEntries",
+            "tag",
+            jrn::JOURNAL_ENTRY_TAG_MAX_CHARS,
+        ),
+        (
+            "searchLibraryPapers",
+            "q",
+            paper::PAPER_SEARCH_MAX_QUERY_CHARS,
+        ),
+        ("listReaderItems", "q", reader::SEARCH_MAX_CHARS),
+    ];
+    for (ops, name, max) in q_max {
+        pin_param(expected, ops, name, "maxLength", &json!(max));
+    }
+    pin_param(expected, "searchLibraryPapers", "q", "minLength", &json!(1));
+}
+
+fn pin_query_limit_bounds(expected: &mut BTreeMap<String, Value>) {
+    use fvoci_model::{
+        GRAPH_MAX_LIMIT, GraphDepth, catalog, goal, journal as jrn, reader, wiki_seal,
+    };
+
+    let lims: [(&str, &str, Value, Value); 10] = [
+        (
+            "searchPublicSite",
+            "limit",
+            json!(1),
+            json!(crate::app::SITE_SEARCH_MAX_HITS),
+        ),
+        (
+            "searchWorkspaceContent",
+            "limit",
+            json!(1),
+            json!(crate::search::MAX_LIMIT),
+        ),
+        (
+            "listWorkspaceCatalogEntries",
+            "limit",
+            json!(1),
+            json!(catalog::MAX_ENTRY_PAGE),
+        ),
+        (
+            "listGoalCheckins",
+            "limit",
+            json!(1),
+            json!(goal::CHECKIN_PAGE_MAX),
+        ),
+        (
+            "getWorkspaceGraph",
+            "depth",
+            json!(GraphDepth::One.hops()),
+            json!(GraphDepth::Two.hops()),
+        ),
+        (
+            "getWorkspaceGraph",
+            "limit",
+            json!(1),
+            json!(GRAPH_MAX_LIMIT),
+        ),
+        (
+            "getSharedJournalEntries listJournalEntries",
+            "limit",
+            json!(1),
+            json!(jrn::JOURNAL_ENTRIES_MAX_LIMIT),
+        ),
+        (
+            "listJournalEntryRevisionSeals listPageRevisionSeals",
+            "limit",
+            json!(1),
+            json!(wiki_seal::SEAL_LIST_MAX),
+        ),
+        (
+            "listFsrsCards",
+            "limit",
+            json!(1),
+            json!(crate::api::fsrs::FSRS_LIST_MAX_LIMIT),
+        ),
+        (
+            "listReaderItems",
+            "limit",
+            json!(1),
+            json!(reader::MAX_PAGE_ITEMS),
+        ),
+    ];
+    for (ops, name, min, max) in lims {
+        pin_param(expected, ops, name, "minimum", &min);
+        pin_param(expected, ops, name, "maximum", &max);
+    }
 }
 
 #[test]
-fn published_schema_bounds_match_board_and_container_constants() {
+fn every_published_query_parameter_bound_is_pinned_to_its_rust_constant() {
     let doc = parsed_document();
-    let s = &doc["components"]["schemas"];
+    let actual = collect_param_bounds(&doc);
+    let mut expected = BTreeMap::new();
+    pin_query_string_and_page_bounds(&mut expected);
+    pin_query_limit_bounds(&mut expected);
 
-    // B7, B8, B9, B11, B12, B27: titles, forms, canvas, cards, relations, containers
-    assert_eq!(
-        s["Block"]["properties"]["title"]["maxLength"],
-        json!(fvoci_model::BLOCK_TITLE_MAX_CHARS)
+    let unpinned: Vec<&String> = actual
+        .keys()
+        .filter(|k| !expected.contains_key(*k))
+        .collect();
+    assert!(
+        unpinned.is_empty(),
+        "unpinned query param bounds: {unpinned:#?}"
     );
-    assert_eq!(
-        s["Container"]["properties"]["title"]["maxLength"],
-        json!(fvoci_model::CONTAINER_TITLE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["Container"]["properties"]["description"]["maxLength"],
-        json!(fvoci_model::CONTAINER_DESCRIPTION_MAX_CHARS)
-    );
-    assert_eq!(
-        s["Container"]["properties"]["cardIdPrefix"]["pattern"],
-        json!("^[A-Z][A-Z0-9]{1,7}$")
-    );
-    assert_eq!(
-        s["NewCategory"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::CATEGORY_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        s["CardPropertyDefinition"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::PROPERTY_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        s["BoardFormSettings"]["properties"]["fields"]["maxItems"],
-        json!(fvoci_model::FORM_FIELDS_MAX)
-    );
-    assert_eq!(
-        s["CanvasPositions"]["maxProperties"],
-        json!(fvoci_model::CANVAS_POSITIONS_MAX)
-    );
-    assert_eq!(
-        s["CanvasPoint"]["properties"]["x"]["maximum"].as_f64(),
-        Some(fvoci_model::CANVAS_COORDINATE_MAX)
-    );
-    assert_eq!(
-        s["RelationLinks"]["maxItems"],
-        json!(fvoci_model::RELATION_LIMIT)
-    );
-    assert_eq!(
-        s["RelationLink"]["properties"]["lagDays"]["maximum"],
-        json!(fvoci_model::RELATION_LAG_MAX)
-    );
-}
-
-#[test]
-fn published_schema_and_query_bounds_match_feature_constants() {
-    let doc = parsed_document();
-    let s = &doc["components"]["schemas"];
-
-    // B10, B15: query parameter bounds
-    assert_eq!(
-        query_param(&doc, "searchPublicSite", "q")["schema"]["maxLength"],
-        json!(crate::app::SITE_SEARCH_MAX_CHARS)
-    );
-    assert_eq!(
-        query_param(&doc, "listReaderItems", "q")["schema"]["maxLength"],
-        json!(fvoci_model::reader::SEARCH_MAX_CHARS)
-    );
-    assert_eq!(
-        query_param(&doc, "listGoals", "q")["schema"]["maxLength"],
-        json!(fvoci_model::goal::GOAL_SEARCH_MAX_CHARS)
-    );
-    assert_eq!(
-        query_param(&doc, "getWorkspaceGraph", "limit")["schema"]["maximum"],
-        json!(fvoci_model::GRAPH_MAX_LIMIT)
-    );
-
-    // B13, B14, B16, B18, B20
-    assert_eq!(
-        s["CreateTimeEntryRequest"]["properties"]["note"]["maxLength"],
-        json!(fvoci_model::TIME_ENTRY_NOTE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["NewJournalEntry"]["properties"]["tags"]["maxItems"],
-        json!(fvoci_model::journal::JOURNAL_ENTRY_MAX_TAGS)
-    );
-    assert_eq!(
-        s["NewDiaryEntry"]["properties"]["weather"]["maxLength"],
-        json!(fvoci_model::ENTRY_NOTE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["FsrsCard"]["properties"]["front"]["maxLength"],
-        json!(fvoci_model::fsrs::FSRS_CARD_TEXT_MAX_CHARS)
-    );
-    assert_eq!(
-        s["FsrsSourceAnchor"]["properties"]["sectionAnchor"]["maxLength"],
-        json!(fvoci_model::fsrs::FSRS_SECTION_ANCHOR_MAX_CHARS)
-    );
-    assert_eq!(
-        s["NewTripExpense"]["properties"]["amountMinor"]["maximum"],
-        json!(fvoci_model::TRIP_MAX_AMOUNT_MINOR)
-    );
-    assert_eq!(
-        s["NewTripExpense"]["properties"]["currency"]["maxLength"],
-        json!(fvoci_model::TRIP_MAX_CURRENCY_CHARS)
-    );
-    assert_eq!(
-        s["OrgEmbeddingsChange"]["properties"]["model"]["maxLength"],
-        json!(fvoci_model::search::embedding::MAX_MODEL_CHARS)
-    );
-    assert_eq!(
-        s["OrgEmbeddingsChange"]["properties"]["endpoint"]["maxLength"],
-        json!(fvoci_model::search::embedding::MAX_ENDPOINT_CHARS)
-    );
-}
-
-#[test]
-fn published_schema_bounds_match_remaining_feature_constants() {
-    let doc = parsed_document();
-    let s = &doc["components"]["schemas"];
-
-    // B21–B26
-    assert_eq!(
-        s["CreateGoal"]["properties"]["description"]["maxLength"],
-        json!(fvoci_model::goal::GOAL_DESCRIPTION_MAX_CHARS)
-    );
-    assert_eq!(
-        s["CreateRoutine"]["properties"]["title"]["maxLength"],
-        json!(fvoci_model::routine::ROUTINE_TITLE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["NewBoardCardTemplate"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::board_template::CARD_TEMPLATE_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        s["NewInlineCommentThread"]["properties"]["body"]["maxLength"],
-        json!(fvoci_model::inline_comment::INLINE_COMMENT_BODY_MAX_CHARS)
-    );
-    assert_eq!(
-        s["FeedbackSubmissionRequest"]["properties"]["message"]["maxLength"],
-        json!(fvoci_model::feedback::FEEDBACK_MESSAGE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["CreateReaderHighlight"]["properties"]["note"]["maxLength"],
-        json!(fvoci_model::reader::NOTE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["CreateCitationRequest"]["properties"]["quote"]["maxLength"],
-        json!(fvoci_model::paper::CITATION_QUOTE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["NewApiToken"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::API_TOKEN_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        s["NewDavToken"]["properties"]["name"]["maxLength"],
-        json!(fvoci_model::dav::DAV_TOKEN_NAME_MAX_CHARS)
-    );
-    assert_eq!(
-        s["CreateRevisionSealRequest"]["properties"]["note"]["maxLength"],
-        json!(fvoci_model::wiki_seal::SEAL_NOTE_MAX_CHARS)
-    );
-    assert_eq!(
-        s["JoinWaitlistRequest"]["properties"]["note"]["maxLength"],
-        json!(fvoci_model::signup_valve::WAITLIST_NOTE_MAX_CHARS)
-    );
+    let stale: Vec<&String> = expected
+        .keys()
+        .filter(|k| !actual.contains_key(*k))
+        .collect();
+    assert!(stale.is_empty(), "stale query param bound pins: {stale:#?}");
+    for (k, want) in &expected {
+        assert!(
+            values_match(&actual[k], want),
+            "{k}: {} != {want}",
+            actual[k]
+        );
+    }
 }

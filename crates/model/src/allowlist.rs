@@ -129,7 +129,7 @@ pub fn body_node_types() -> impl Iterator<Item = &'static str> {
         .copied()
 }
 
-/// The longest source of a formula, in characters.
+/// The longest source of a formula, in UTF-16 code units.
 pub const LATEX_MAX_CHARS: usize = 4000;
 
 /// The longest heading a transclusion shows the part of its page below.

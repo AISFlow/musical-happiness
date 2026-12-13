@@ -75,7 +75,7 @@
             ]
           },
           "customName": {
-            "description": "The name the person wrote to be shown by; as `firstName`.",
+            "description": "The name the person wrote to be shown by (at most 64 UTF-16 code units; as\n`firstName`).",
             "maxLength": 64,
             "type": [
               "string",
@@ -91,7 +91,7 @@
             ]
           },
           "lastName": {
-            "description": "The family name, in the letters the person writes it in; as `firstName`.",
+            "description": "The family name, in the letters the person writes it in (at most 64 UTF-16 code\nunits; as `firstName`).",
             "maxLength": 64,
             "type": [
               "string",
@@ -99,7 +99,7 @@
             ]
           },
           "latinFirstName": {
-            "description": "The given name in Latin letters; as `firstName`.",
+            "description": "The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`).",
             "maxLength": 64,
             "type": [
               "string",
@@ -107,7 +107,7 @@
             ]
           },
           "latinLastName": {
-            "description": "The family name in Latin letters; as `firstName`.",
+            "description": "The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`).",
             "maxLength": 64,
             "type": [
               "string",
@@ -2420,13 +2420,13 @@
             "type": "string"
           },
           "title": {
-            "description": "The display title (at most 16,383 characters; U+0000 is refused).",
+            "description": "The display title (at most 16,383 characters). A title with U+0000 is refused\n(400 naming `title`).",
             "maxLength": 16383,
             "type": "string"
           },
           "type": {
             "$ref": "#/components/schemas/BlockType",
-            "description": "Block type (`card`, `view`, `comment`, `attachment`, `page`, `entry`, `chapter`,\n`unit`). Requests cannot change a block's type; dedicated endpoints create pages,\nentries, chapters, units, and their comments."
+            "description": "The block type: `card`, `view`, `comment` or `attachment` on a board, `page`\nand `comment` (on a page) on a wiki, `entry` on a diary, and `chapter`, `unit`\nand `comment` (on a unit) on a course. No request of blocks makes a block of\nanother type or patches one into it (400 naming `type`), nor a page, an entry,\na unit or a chapter: `createPage` makes pages, `createPageComment` the comments\nof a wiki, `createDiaryEntry` entries, and `createUnit` chapters and units."
           },
           "updatedAt": {
             "description": "Last modification time in milliseconds since the Unix epoch.",
@@ -2616,8 +2616,7 @@
             "type": "string"
           },
           "bodyMarkdown": {
-            "description": "Default Markdown body parsed when instantiating cards (`<= 64 KiB`).",
-            "maxLength": 65536,
+            "description": "Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes).",
             "type": "string"
           },
           "createdAt": {
@@ -2702,8 +2701,7 @@
         "description": "Partial update payload for a board card template.",
         "properties": {
           "bodyMarkdown": {
-            "description": "Replacement Markdown body (`<= 64 KiB`).",
-            "maxLength": 65536,
+            "description": "Replacement Markdown body (at most 65,536 UTF-8 bytes).",
             "type": [
               "string",
               "null"
@@ -3849,9 +3847,10 @@
         "additionalProperties": {
           "$ref": "#/components/schemas/CanvasPoint"
         },
-        "description": "Map of card identifiers to 2D canvas positions on a board view.",
+        "description": "Bound-reference component for the map of card identifiers to 2D canvas positions on a board view.",
         "maxProperties": 5000,
-        "type": "object"
+        "type": "object",
+        "x-bounds-only": true
       },
       "Capability": {
         "description": "What a plan grants: a number of something, or a thing it lets an organization do.",
@@ -3967,7 +3966,7 @@
             ]
           },
           "order": {
-            "description": "Card manual order string (compared by code unit, then `id`; empty for templates\nor unordered cards, at most 255 characters stored).",
+            "description": "The card's place in its board's manual order (at most 255 characters stored): a\nview without sort options lists the cards by it as strings compare (by code unit,\nnot by a locale), and by `id` where two have the same; the cards without one (`\"\"`)\ncome after them, oldest first. The server gives it: a new card that comes without\none goes last, a copy right after the card it copies, and `moveViewCards` moves\ncards. Empty for a template.",
             "maxLength": 255,
             "type": "string"
           },
@@ -5082,7 +5081,8 @@
             "type": "string"
           },
           "name": {
-            "description": "The display name.",
+            "description": "The display name (at most 100 characters).",
+            "maxLength": 100,
             "type": "string"
           },
           "sortOrder": {
@@ -5197,7 +5197,8 @@
             ]
           },
           "name": {
-            "description": "Optional new display name (non-blank).",
+            "description": "Optional new display name (non-blank, at most 100 characters).",
+            "maxLength": 100,
             "type": [
               "string",
               "null"
@@ -5218,8 +5219,7 @@
         "description": "A request to change a user's password.",
         "properties": {
           "newPassword": {
-            "description": "New password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).",
-            "maxLength": 1024,
+            "description": "The password to change to: checked against the Korean PIPA password creation\nrules (8+ characters with 3+ character types or 10+ characters with 2+ types, at\nmost 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive\ncharacters, and distinct from the account's handle and email).",
             "minLength": 8,
             "type": "string"
           },
@@ -5431,6 +5431,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "cardTemplateBodyMarkdownMaxBytes": {
+            "description": "Maximum UTF-8 byte length of a database card template Markdown body.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "cardTemplatesPerBoard": {
             "description": "Maximum database card templates allowed on one board.",
             "minimum": 0,
@@ -5454,6 +5459,11 @@
           },
           "containerTitleMaxChars": {
             "description": "Maximum characters in a container title.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "emailMaxBytes": {
+            "description": "Maximum UTF-8 byte length of an email address (RFC 5321).",
             "minimum": 0,
             "type": "integer"
           },
@@ -5487,7 +5497,7 @@
             "type": "integer"
           },
           "latexMaxChars": {
-            "description": "Maximum characters allowed in an inline or display LaTeX expression.",
+            "description": "Maximum UTF-16 code units allowed in an inline or display LaTeX expression.",
             "minimum": 0,
             "type": "integer"
           },
@@ -5505,6 +5515,11 @@
           },
           "passwordEmailLocalPartMinChars": {
             "description": "Shortest email local-part rejected as a password substring.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "passwordMaxBytes": {
+            "description": "Maximum UTF-8 byte length of a password.",
             "minimum": 0,
             "type": "integer"
           },
@@ -5534,11 +5549,13 @@
           "aiAutofillOfferedOptionsMax",
           "automationsPerBoard",
           "cardOrderMaxChars",
+          "cardTemplateBodyMarkdownMaxBytes",
           "cardTemplatesPerBoard",
           "catalogCoverMaxBytes",
           "categoryNameMaxChars",
           "containerDescriptionMaxChars",
           "containerTitleMaxChars",
+          "emailMaxBytes",
           "fallbackHandle",
           "formAnswerMaxChars",
           "formsPerBoard",
@@ -5549,6 +5566,7 @@
           "maxCardDepth",
           "maxImportEntries",
           "passwordEmailLocalPartMinChars",
+          "passwordMaxBytes",
           "passwordMaxConsecutiveIdenticalChars",
           "passwordTwoClassMinLength",
           "productStatsSuppressionThreshold",
@@ -5559,11 +5577,13 @@
           "aiAutofillOfferedOptionsMax": 200,
           "automationsPerBoard": 50,
           "cardOrderMaxChars": 32,
+          "cardTemplateBodyMarkdownMaxBytes": 65536,
           "cardTemplatesPerBoard": 30,
           "catalogCoverMaxBytes": 10485760,
           "categoryNameMaxChars": 100,
           "containerDescriptionMaxChars": 2000,
           "containerTitleMaxChars": 255,
+          "emailMaxBytes": 254,
           "fallbackHandle": "user",
           "formAnswerMaxChars": 5000,
           "formsPerBoard": 20,
@@ -5574,6 +5594,7 @@
           "maxCardDepth": 3,
           "maxImportEntries": 10000,
           "passwordEmailLocalPartMinChars": 3,
+          "passwordMaxBytes": 1024,
           "passwordMaxConsecutiveIdenticalChars": 3,
           "passwordTwoClassMinLength": 10,
           "productStatsSuppressionThreshold": 5,
@@ -9660,8 +9681,7 @@
             "description": "Feedback category (`bug`, `feature`, `usability`, `other`)."
           },
           "contactEmail": {
-            "description": "Optional reply email address explicitly entered by the caller.",
-            "maxLength": 254,
+            "description": "Optional reply email address explicitly entered by the caller (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "message": {
@@ -10025,7 +10045,6 @@
         "properties": {
           "password": {
             "description": "The new password: at least 8 characters with 3+ character types or 10+ characters\nwith 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical\nconsecutive characters, and distinct from the account's handle and email.",
-            "maxLength": 1024,
             "minLength": 8,
             "type": "string"
           },
@@ -12405,8 +12424,7 @@
             "type": "boolean"
           },
           "email": {
-            "description": "Contact email address (at most 254 bytes).",
-            "maxLength": 254,
+            "description": "Contact email address (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "language": {
@@ -14425,35 +14443,33 @@
         "description": "The account somebody asks for: who registers, and who accepts an invitation\nwithout having one.",
         "properties": {
           "acceptedPrivacy": {
-            "description": "Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured).",
+            "description": "Whether the registrant agreed to the privacy policy (required when `privacyUrl`\nor `privacyVersion` is configured).",
             "type": "boolean"
           },
           "acceptedTerms": {
-            "description": "Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured).",
+            "description": "Whether the registrant agreed to the terms of service (required when `termsUrl`\nor `termsVersion` is configured).",
             "type": "boolean"
           },
           "confirmedAge": {
-            "description": "Confirmed being at least 14 years old (required when policy consent is configured).",
+            "description": "Whether the registrant confirmed being at least 14 years old (required when policy\nconsent is configured).",
             "type": "boolean"
           },
           "displayName": {
-            "description": "Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`.",
+            "description": "The name to be shown by; may be left out or empty for none, not `null`. Checked\nas `patchMe` checks it: at most 64 UTF-16 code units without control characters.",
             "maxLength": 64,
             "type": "string"
           },
           "email": {
-            "description": "The email address.",
-            "maxLength": 254,
+            "description": "The email address (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "password": {
-            "description": "New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).",
-            "maxLength": 1024,
+            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's handle and email.",
             "minLength": 8,
             "type": "string"
           },
           "username": {
-            "description": "Handle @mentioned by; blank derives one from `email` (`crate::derive_handle_base`).",
+            "description": "The handle the account is @mentioned by; left out or blank for one made of the\nemail address (`crate::derive_handle_base`), as `register` makes it.",
             "maxLength": 64,
             "type": "string"
           }
@@ -14656,8 +14672,7 @@
         "description": "Request payload for creating a board card template.",
         "properties": {
           "bodyMarkdown": {
-            "description": "Default Markdown body (`<= 64 KiB`).",
-            "maxLength": 65536,
+            "description": "Default Markdown body (at most 65,536 UTF-8 bytes).",
             "type": "string"
           },
           "defaultProperties": {
@@ -15398,7 +15413,7 @@
         "description": "A request of an account to start an organization.",
         "properties": {
           "name": {
-            "description": "Organization and first workspace name (`register` rules, 1..=64 characters).",
+            "description": "The name of the organization, and of its first workspace: read as\n`organizationName` of `register` is (1 to 64 UTF-16 code units).",
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
@@ -15414,7 +15429,7 @@
         "description": "A page to make.",
         "properties": {
           "after": {
-            "description": "Sibling page ID it goes right after; empty for first, omitted or `null` for last.",
+            "description": "The identifier of the page it goes right after: a page of the same parent. Empty\nfor the first place; left out or `null`, the last place.",
             "type": [
               "string",
               "null"
@@ -15425,7 +15440,7 @@
             "type": "string"
           },
           "parentId": {
-            "description": "Parent page ID in the same wiki; empty places the page at the top level.",
+            "description": "The identifier of the page it goes below: a page of the same wiki. Left out or\nempty, the page is at the top of the wiki.",
             "type": "string"
           },
           "title": {
@@ -15746,7 +15761,7 @@
         "description": "A unit or chapter to make in a course.",
         "properties": {
           "after": {
-            "description": "Sibling ID to place right after; empty for first, omitted or `null` for last.",
+            "description": "The identifier of the sibling it goes right after: a sibling of the same parent.\nEmpty for the first place; left out or `null`, the last place.",
             "type": [
               "string",
               "null"
@@ -15778,7 +15793,7 @@
             "description": "Whether to make a `unit` or a `chapter`. Left out, `unit`."
           },
           "parentId": {
-            "description": "Parent chapter ID in the same course; empty for top-level (chapters must omit).",
+            "description": "The identifier of the chapter the unit goes below: a chapter of the same course.\nLeft out or empty, it goes at the top of the course. A chapter must leave this\nempty (400 at `/parentId` otherwise).",
             "type": "string"
           },
           "scheduledDate": {
@@ -18146,7 +18161,7 @@
             ]
           },
           "name": {
-            "description": "The new name, at most 64 characters; may be empty.",
+            "description": "The new name, at most 64 UTF-16 code units; may be empty.",
             "maxLength": 64,
             "type": [
               "string",
@@ -18473,7 +18488,7 @@
         "description": "What a copy of a page, with every page below it, is given: its title, for the copy\nof the page asked for alone (the pages below it keep theirs).",
         "properties": {
           "title": {
-            "description": "Copy title (at most 16,383 characters); omitted or `null` keeps the page's own.",
+            "description": "The copy's title (at most 16,383 characters); left out or `null`, the page's own.\nA client names the copy in its reader's language (\" (copy)\"): the server does not.",
             "maxLength": 16383,
             "type": [
               "string",
@@ -23250,45 +23265,42 @@
         "description": "A request to register a new user.",
         "properties": {
           "acceptedPrivacy": {
-            "description": "Agreed to privacy policy (required when `privacyUrl` or `privacyVersion` is configured).",
+            "description": "Whether the registrant agreed to the privacy policy (required when `privacyUrl`\nor `privacyVersion` is configured).",
             "type": "boolean"
           },
           "acceptedTerms": {
-            "description": "Agreed to terms of service (required when `termsUrl` or `termsVersion` is configured).",
+            "description": "Whether the registrant agreed to the terms of service (required when `termsUrl`\nor `termsVersion` is configured).",
             "type": "boolean"
           },
           "confirmedAge": {
-            "description": "Confirmed being at least 14 years old (required when policy consent is configured).",
+            "description": "Whether the registrant confirmed being at least 14 years old (required when policy\nconsent is configured).",
             "type": "boolean"
           },
           "displayName": {
-            "description": "Display name (<= 64 UTF-16 code units, no control chars); empty for none, not `null`.",
+            "description": "The name to be shown by; may be left out or empty for none, not `null`. Checked\nas `patchMe` checks it: at most 64 UTF-16 code units without control characters.",
             "maxLength": 64,
             "type": "string"
           },
           "email": {
-            "description": "The email address.",
-            "maxLength": 254,
+            "description": "The email address (at most 254 UTF-8 bytes).",
             "type": "string"
           },
           "language": {
-            "description": "Screen language tag (`ko`, `en-GB`) for confirmation mail; English for others.",
-            "maxLength": 64,
+            "description": "The language tag of the screen the request comes from (`ko`, `en-GB`): the\nlanguage of the mail that confirms the address, where the server asks for that\n(English, Korean); unknown or longer tags are safely ignored and fall back to\nEnglish.",
             "type": "string"
           },
           "organizationName": {
-            "description": "Organization (and first workspace) name; blank starts with personal space alone.",
+            "description": "The name of the organization the account starts, and of that organization's\nfirst workspace, read as `organization_name` reads it (at most 64 UTF-16 code\nunits). Left out or blank for none: the account starts with its own space alone,\nand may start an organization later (`createOrganization`).",
             "maxLength": 64,
             "type": "string"
           },
           "password": {
-            "description": "New password (8+ chars with 3+ types or 10+ chars with 2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).",
-            "maxLength": 1024,
+            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's handle and email.",
             "minLength": 8,
             "type": "string"
           },
           "username": {
-            "description": "Handle @mentioned by (`patchMe` rules); blank derives one from `email`.",
+            "description": "The handle the account is @mentioned by, read as `patchMe` reads it; left out or\nblank, the server makes one of the email address: the part before the `@`\nwithout a `+tag`, in lower case, numbered (`young-2`) where somebody has it.",
             "maxLength": 64,
             "type": "string"
           }
@@ -23338,7 +23350,7 @@
         "type": "string"
       },
       "RelationLink": {
-        "description": "One entry in a card relation property value (`kind` defaults to `fs`, `lagDays` to `0`).",
+        "description": "One entry in a card relation property value.\n\nRequests may omit `kind` (defaults to `RelationKind::Fs`) or `lagDays` (defaults\nto `0`). Stored values are always normalized with all three fields present. Construct\nvalidated instances from JSON via `parse_relation_link`.",
         "properties": {
           "card": {
             "description": "Identifier of the related card on the same board.",
@@ -23357,18 +23369,18 @@
           }
         },
         "required": [
-          "card",
-          "kind"
+          "card"
         ],
         "type": "object"
       },
       "RelationLinks": {
-        "description": "Ordered list of relation links stored on one card property.",
+        "description": "Bound-reference component for the ordered list of relation links stored on one card property.",
         "items": {
           "$ref": "#/components/schemas/RelationLink"
         },
         "maxItems": 50,
-        "type": "array"
+        "type": "array",
+        "x-bounds-only": true
       },
       "RelayEvent": {
         "additionalProperties": false,
@@ -24425,8 +24437,7 @@
         "description": "A request to give an account that has no password its first one.",
         "properties": {
           "password": {
-            "description": "First password under Korean PIPA creation rules (8+ chars/3+ types or 10+ chars/2+ types, <= 1024 UTF-8 bytes, no control chars or 4+ repeats, distinct from handle/email).",
-            "maxLength": 1024,
+            "description": "The password to sign in with from now on: checked against the Korean PIPA password\ncreation rules (8+ characters with 3+ character types or 10+ characters with 2+\ntypes, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical\nconsecutive characters, and distinct from the account's handle and email).",
             "minLength": 8,
             "type": "string"
           }
@@ -30560,7 +30571,7 @@
         "description": "The name of a workspace: the body of making one and of renaming one.",
         "properties": {
           "name": {
-            "description": "The name, 1 to 64 characters, not only spaces. Spaces around it are dropped.",
+            "description": "The name, 1 to 64 UTF-16 code units, not only spaces. Spaces around it are\ndropped. One workspace in use of the organization has it.",
             "maxLength": 64,
             "minLength": 1,
             "type": "string"

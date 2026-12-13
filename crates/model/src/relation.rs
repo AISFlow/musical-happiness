@@ -86,7 +86,11 @@ impl FromStr for RelationKind {
     }
 }
 
-/// One entry in a card relation property value (`kind` defaults to `fs`, `lagDays` to `0`).
+/// One entry in a card relation property value.
+///
+/// Requests may omit `kind` (defaults to [`RelationKind::Fs`]) or `lagDays` (defaults
+/// to `0`). Stored values are always normalized with all three fields present. Construct
+/// validated instances from JSON via [`parse_relation_link`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RelationLink {
@@ -706,10 +710,6 @@ mod tests {
         );
         let mut values = object(json!({ "rel": many }));
         tidy_copied_relations(&mut values, "me", &definitions);
-        assert_eq!(
-            values["rel"].as_array().map(Vec::len),
-            Some(60),
-            "what is past the limit is for the copy to cut, once it dropped what it cannot name"
-        );
+        assert_eq!(values["rel"].as_array().map(Vec::len), Some(60));
     }
 }

@@ -15,6 +15,7 @@
 //! guard refuses) is no reason to send its text to the platform's instead.
 
 use fvoci_model::Entitlements;
+pub(crate) use fvoci_model::search::embedding::MAX_ENDPOINT_CHARS;
 use fvoci_model::search::embedding::{ModelId, ModelName, Provider};
 use fvoci_store::embeddings::EmbeddingOrg;
 use reqwest::Url;
@@ -23,9 +24,6 @@ use crate::app::App;
 use crate::config::search::{EmbedKey, EmbedService};
 use crate::egress::{Addresses, check_target};
 use crate::error::AppError;
-
-/// The most characters of an organization's own endpoint.
-pub(crate) use fvoci_model::search::embedding::MAX_ENDPOINT_CHARS;
 
 /// Where an organization's text goes.
 #[derive(Debug, Clone, PartialEq, Eq)]

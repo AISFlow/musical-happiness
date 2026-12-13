@@ -712,7 +712,7 @@ pub(crate) async fn patch_container(
 ) -> Result<Container, StoreError> {
     // Before the board is looked at: applying the patch would drop a definition without
     // an identifier silently.
-    patch.validate().map_err(ContainerError::from)?;
+    patch.validate()?;
     // Held before the board is read: of two patches at once, the second is applied to
     // what the first left.
     hold_container(scope, container_id).await?;

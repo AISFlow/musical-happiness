@@ -74,8 +74,7 @@ pub struct FeedbackSubmissionRequest {
     /// Detailed message (1-4000 characters).
     #[schema(min_length = 1, max_length = 4000)]
     pub message: String,
-    /// Optional reply email address explicitly entered by the caller.
-    #[schema(max_length = 254)]
+    /// Optional reply email address explicitly entered by the caller (at most 254 UTF-8 bytes).
     pub contact_email: String,
 }
 

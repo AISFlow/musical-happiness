@@ -22,7 +22,8 @@ pub(super) fn attach_bound_schemas(schemas: &mut Map<String, Value>) -> Result<(
         "CanvasPositions".to_owned(),
         json!({
             "type": "object",
-            "description": "Map of card identifiers to 2D canvas positions on a board view.",
+            "description": "Bound-reference component for the map of card identifiers to 2D canvas positions on a board view.",
+            "x-bounds-only": true,
             "maxProperties": CANVAS_POSITIONS_MAX,
             "additionalProperties": { "$ref": "#/components/schemas/CanvasPoint" }
         }),
@@ -32,7 +33,8 @@ pub(super) fn attach_bound_schemas(schemas: &mut Map<String, Value>) -> Result<(
         "RelationLinks".to_owned(),
         json!({
             "type": "array",
-            "description": "Ordered list of relation links stored on one card property.",
+            "description": "Bound-reference component for the ordered list of relation links stored on one card property.",
+            "x-bounds-only": true,
             "maxItems": RELATION_LIMIT,
             "items": { "$ref": "#/components/schemas/RelationLink" }
         }),

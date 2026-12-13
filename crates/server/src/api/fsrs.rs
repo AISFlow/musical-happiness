@@ -36,6 +36,8 @@ use crate::auth::now_millis;
 use crate::error::AppError;
 
 const TSV_CONTENT_TYPE: &str = "text/tab-separated-values; charset=utf-8";
+/// Maximum number of personal FSRS flashcards returned per `listFsrsCards` request.
+pub(crate) const FSRS_LIST_MAX_LIMIT: u32 = 500;
 const FSRS_EXPORT_PAGE_SIZE: i64 = 500;
 
 #[derive(Debug, Default, Deserialize)]
@@ -101,12 +103,14 @@ fn parse_list_filter(query: &ListFsrsQuery) -> Result<FsrsCardFilter, AppError> 
         100
     } else {
         let parsed = query.limit.parse::<u32>().map_err(|_| {
-            AppError::bad_request("limit must be between 1 and 500").with_parameter("limit")
+            AppError::bad_request(format!("limit must be between 1 and {FSRS_LIST_MAX_LIMIT}"))
+                .with_parameter("limit")
         })?;
-        if !(1..=500).contains(&parsed) {
-            return Err(
-                AppError::bad_request("limit must be between 1 and 500").with_parameter("limit")
-            );
+        if !(1..=FSRS_LIST_MAX_LIMIT).contains(&parsed) {
+            return Err(AppError::bad_request(format!(
+                "limit must be between 1 and {FSRS_LIST_MAX_LIMIT}"
+            ))
+            .with_parameter("limit"));
         }
         parsed
     };

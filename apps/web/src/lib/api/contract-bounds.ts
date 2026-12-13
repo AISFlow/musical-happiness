@@ -242,7 +242,7 @@ export const INLINE_COMMENTS = {
 export const FEEDBACK = {
   summaryMaxChars: 200,
   messageMaxChars: 4000,
-  contactEmailMaxChars: 254,
+  contactEmailMaxBytes: 254,
 } as const;
 
 export const READER = {
@@ -281,7 +281,7 @@ export const SEALS = {
 } as const;
 
 export const WAITLIST = {
-  emailMaxChars: 254,
+  emailMaxBytes: 254,
   noteMaxChars: 500,
   languageMaxChars: 32,
   valveReasonMaxChars: 500,

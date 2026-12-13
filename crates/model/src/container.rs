@@ -268,11 +268,24 @@ impl Container {
     ///
     /// # Errors
     ///
-    /// Returns [`ContainerError::InvalidCardProperty`], [`ContainerError::NulCharacter`],
-    /// or what the kind refuses: [`ContainerError::WikiIsTemplate`],
-    /// [`ContainerError::WikiHasCardProperties`], [`ContainerError::DiaryIsTemplate`],
-    /// [`ContainerError::DiaryHasCardProperties`] or [`ContainerError::DiaryNotPrivate`].
+    /// Returns [`ContainerError::InvalidCardProperty`], [`ContainerError::TooLong`],
+    /// [`ContainerError::NulCharacter`], or what the kind refuses:
+    /// [`ContainerError::WikiIsTemplate`], [`ContainerError::WikiHasCardProperties`],
+    /// [`ContainerError::DiaryIsTemplate`], [`ContainerError::DiaryHasCardProperties`] or
+    /// [`ContainerError::DiaryNotPrivate`].
     pub fn check_storable(&self) -> Result<(), ContainerError> {
+        if self.title.chars().count() > CONTAINER_TITLE_MAX_CHARS {
+            return Err(ContainerError::TooLong {
+                member: "title",
+                limit: CONTAINER_TITLE_MAX_CHARS,
+            });
+        }
+        if self.description.chars().count() > CONTAINER_DESCRIPTION_MAX_CHARS {
+            return Err(ContainerError::TooLong {
+                member: "description",
+                limit: CONTAINER_DESCRIPTION_MAX_CHARS,
+            });
+        }
         self.validate_card_properties()?;
         let (is_template, has_card_properties) = match self.kind {
             ContainerKind::Board => (None, None),

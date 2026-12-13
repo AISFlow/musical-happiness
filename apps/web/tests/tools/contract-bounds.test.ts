@@ -58,34 +58,21 @@ describe('contract-bounds generator', () => {
     expect(Object.keys(bounds.CONTRACT_BOUNDS)).toEqual([...EXPECTED_GROUPS]);
     for (const group of EXPECTED_GROUPS) {
       const section = bounds.CONTRACT_BOUNDS[group];
-      expect(Object.keys(section).length, `${group} is non-empty`).toBeGreaterThan(0);
+      const entries = Object.entries(section);
+      expect(entries.length, `${group} is non-empty`).toBeGreaterThan(0);
+      for (const [key, value] of entries) {
+        if (typeof value === 'number') {
+          expect(Number.isFinite(value), `${group}.${key} is finite`).toBe(true);
+        } else if (typeof value === 'string') {
+          expect(value.length, `${group}.${key} is non-empty`).toBeGreaterThan(0);
+        } else {
+          expect.unreachable(`${group}.${key} must be a number or string`);
+        }
+      }
     }
-
-    // Spot-check key values across code-wins divergences and ClientLimits exports.
-    expect(bounds.AUTOMATIONS.perBoard).toBe(50);
-    expect(bounds.AI.autofillOfferedOptionsMax).toBe(200);
-    expect(bounds.PERSON_NAME.maxCredentials).toBe(3);
-    expect(bounds.PASSWORD.minLength).toBe(8);
-    expect(bounds.PASSWORD.twoClassMinLength).toBe(10);
-    expect(bounds.PASSWORD.maxBytes).toBe(1024);
-    expect(bounds.HANDLE.baseMaxChars).toBe(59);
-    expect(bounds.NAMES.organizationNameMaxChars).toBe(64);
-    expect(bounds.TITLES.blockTitleMaxChars).toBe(16383);
-    expect(bounds.TITLES.containerTitleMaxChars).toBe(255);
-    expect(bounds.CANVAS.positionsMax).toBe(5000);
-    expect(bounds.CANVAS.coordinateMax).toBe(1_000_000);
-    expect(bounds.CARDS.idPrefixPattern).toBe('^[A-Z][A-Z0-9]{1,7}$');
-    expect(bounds.CARDS.maxDepth).toBe(3);
-    expect(bounds.FSRS.sourceSectionAnchorMaxChars).toBe(256);
-    expect(bounds.LATEX.maxChars).toBe(4000);
-    expect(bounds.TRIP.currencyMaxChars).toBe(8);
-    expect(bounds.TRIP.currencyPattern).toBe('^[A-Za-z]{1,8}$');
-    expect(bounds.ORG_SETTINGS.embeddingsModelMaxChars).toBe(128);
-    expect(bounds.ORG_SETTINGS.embeddingsEndpointMaxChars).toBe(512);
-    expect(bounds.IMPORTS.maxEntries).toBe(10_000);
   });
 
-  it('passes --check on fresh output and fails on stale or missing output', () => {
+  it('passes --check on fresh output, fails on stale or missing output, and rethrows non-ENOENT errors', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'fvoci-contract-bounds-'));
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
@@ -97,6 +84,9 @@ describe('contract-bounds generator', () => {
 
       writeFileSync(target, `${readFileSync(target, 'utf8')}\n// stale drift\n`, 'utf8');
       expect(runGenerateBounds([OPENAPI_PATH, '-o', target, '--check'], WEB_ROOT)).toBe(1);
+
+      // Reading a directory triggers EISDIR (non-ENOENT) and must rethrow instead of reporting missing.
+      expect(() => runGenerateBounds([OPENAPI_PATH, '-o', dir, '--check'], WEB_ROOT)).toThrow();
     } finally {
       errorSpy.mockRestore();
       rmSync(dir, { recursive: true, force: true });

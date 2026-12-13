@@ -1,12 +1,14 @@
 //! A check of a request's own shape tells of everything it refuses at once: every
 //! entry of `errors` with where it is, what is wrong and why.
 
-use fvoci_model::ContainerVisibility;
+use fvoci_model::container::{
+    CATEGORY_NAME_MAX_CHARS, CONTAINER_DESCRIPTION_MAX_CHARS, CONTAINER_TITLE_MAX_CHARS,
+};
+use fvoci_model::{ContainerVisibility, PROPERTY_NAME_MAX_CHARS};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::common::TEST_WS;
-use crate::common::{ApiResponse, Setup, TEST_WORKSPACE_ID};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use fvoci_store::testing::time_sql;
 
 /// The entries of `errors` as `(place, reason)`, in their order.
@@ -442,5 +444,138 @@ async fn the_first_user_is_told_the_organizations_name_is_another_workspaces() {
         "nobody is made"
     );
     register("Design studio").await.check_created();
+    th.teardown().await;
+}
+
+async fn check_category_name_bounds(client: &Client, user_id: &str) {
+    let at_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS);
+    let over_cat = "분".repeat(CATEGORY_NAME_MAX_CHARS + 1);
+
+    let bad_cat = client
+        .post(
+            &format!("{TEST_WS}/categories"),
+            &json!({ "name": over_cat, "userId": user_id, "workspaceId": TEST_WORKSPACE_ID }),
+        )
+        .await;
+    bad_cat.check_bad_request();
+    assert_eq!(
+        refused(&bad_cat),
+        pairs(&[("/name", "too_long")]),
+        "overlong category create names /name with too_long"
+    );
+
+    let created_cat: Value = client
+        .post(
+            &format!("{TEST_WS}/categories"),
+            &json!({ "name": at_cat, "userId": user_id, "workspaceId": TEST_WORKSPACE_ID }),
+        )
+        .await
+        .created_json();
+    let cat_id = created_cat["id"].as_str().expect("category id");
+
+    let bad_cat_patch = client
+        .patch(
+            &format!("{TEST_WS}/categories/{cat_id}"),
+            &json!({ "name": over_cat }),
+        )
+        .await;
+    bad_cat_patch.check_bad_request();
+    assert_eq!(
+        refused(&bad_cat_patch),
+        pairs(&[("/name", "too_long")]),
+        "overlong category patch names /name with too_long"
+    );
+}
+
+/// Container title/description (create + patch), category name (create + patch), and card
+/// property name (create + patch) refuse `N + 1` characters with 400 and accept `N`.
+#[tokio::test]
+async fn container_category_and_property_name_bounds_refuse_over_limit_with_400() {
+    let th = Setup::native().start().await.init_basic().await;
+    let me = th.client.me().await;
+
+    let at_title = "가".repeat(CONTAINER_TITLE_MAX_CHARS);
+    let over_title = "가".repeat(CONTAINER_TITLE_MAX_CHARS + 1);
+    let at_desc = "한".repeat(CONTAINER_DESCRIPTION_MAX_CHARS);
+    let over_desc = "한".repeat(CONTAINER_DESCRIPTION_MAX_CHARS + 1);
+    let at_prop = "속".repeat(PROPERTY_NAME_MAX_CHARS);
+    let over_prop = "속".repeat(PROPERTY_NAME_MAX_CHARS + 1);
+
+    let bad_title = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({ "visibility": "open", "title": over_title }),
+        )
+        .await;
+    bad_title.check_bad_request();
+    assert_eq!(refused(&bad_title), pairs(&[("/title", "too_long")]));
+
+    let bad_desc = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({ "visibility": "open", "title": "ok", "description": over_desc }),
+        )
+        .await;
+    bad_desc.check_bad_request();
+    assert_eq!(refused(&bad_desc), pairs(&[("/description", "too_long")]));
+
+    th.client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "visibility": "open",
+                "title": "ok",
+                "cardProperties": [{ "id": "p1", "name": over_prop, "type": "text" }],
+            }),
+        )
+        .await
+        .check_bad_request();
+
+    let created: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "visibility": "open",
+                "title": at_title,
+                "description": at_desc,
+                "cardProperties": [{ "id": "p1", "name": at_prop, "type": "text" }],
+            }),
+        )
+        .await
+        .created_json();
+    let board_id = created["id"].as_str().expect("board id");
+    let patch_path = format!("{TEST_WS}/containers/{board_id}");
+
+    let bad_patch_title = th
+        .client
+        .patch(&patch_path, &json!({ "title": over_title }))
+        .await;
+    bad_patch_title.check_bad_request();
+    assert_eq!(refused(&bad_patch_title), pairs(&[("/title", "too_long")]));
+
+    let bad_patch_desc = th
+        .client
+        .patch(&patch_path, &json!({ "description": over_desc }))
+        .await;
+    bad_patch_desc.check_bad_request();
+    assert_eq!(
+        refused(&bad_patch_desc),
+        pairs(&[("/description", "too_long")])
+    );
+
+    th.client
+        .patch(
+            &patch_path,
+            &json!({
+                "updatedCardProperties": [{ "id": "p2", "name": over_prop, "type": "text" }],
+            }),
+        )
+        .await
+        .check_bad_request();
+
+    check_category_name_bounds(&th.client, &me.id).await;
     th.teardown().await;
 }

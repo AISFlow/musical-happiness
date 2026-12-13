@@ -1,8 +1,18 @@
-//! The contract of the API: the OpenAPI document generated from `#[utoipa::path]` routes.
-//! [`document`] finishes the head, error responses, and required members; committed as
-//! `contracts/openapi.json` and checked by `cargo xtask openapi`.
+//! The contract of the API: the OpenAPI document of what the server takes and answers.
 //!
-//! Public doc comments on contract types become API descriptions; internal notes use `//`.
+//! The document is made from the routes themselves. Every handler carries a
+//! `#[utoipa::path]` that names its path, its parameters, its bodies and its answers,
+//! and the same attribute puts the handler on the router, so that a route cannot be
+//! served without being in the document. [`document`] collects them and finishes what
+//! the attributes cannot say: the head of the document, the answer every operation
+//! gives when it refuses, and which members of an answer are always there.
+//!
+//! The document is committed as `contracts/openapi.json`; `cargo xtask openapi` fails
+//! when the file is not what [`document`] makes.
+//!
+//! The doc comment of a type or a member the contract shows is its description there,
+//! read by whoever calls the API. What only the code's readers need of such a type goes
+//! in a plain `//` comment, which the contract leaves out.
 
 pub(crate) mod bodies;
 mod bounds;
@@ -528,28 +538,26 @@ fn require_members(name: &str, schema: &mut Value, members: Members) -> Result<(
         .get("properties")
         .and_then(Value::as_object)
         .map_or_default(|properties| properties.keys().cloned().collect());
-    let unknown = |listed: &[&str]| {
-        listed
-            .iter()
-            .find(|member| !names.iter().any(|name| name == *member))
-            .map(|member| ContractError(format!("the schema {name} has no member {member}")))
+    let check_known = |listed: &[&str]| {
+        let missing = listed.iter().find(|m| !names.iter().any(|n| n == *m));
+        missing.map_or(Ok(()), |m| {
+            Err(ContractError(format!(
+                "the schema {name} has no member {m}"
+            )))
+        })
     };
     let required: Vec<String> = match members {
         Members::AsWritten => return Ok(()),
         Members::All => names,
         Members::AllBut(optional) => {
-            if let Some(error) = unknown(optional) {
-                return Err(error);
-            }
+            check_known(optional)?;
             names
                 .into_iter()
                 .filter(|name| !optional.contains(&name.as_str()))
                 .collect()
         }
         Members::Only(required) => {
-            if let Some(error) = unknown(required) {
-                return Err(error);
-            }
+            check_known(required)?;
             required.iter().map(|&member| member.to_owned()).collect()
         }
     };
