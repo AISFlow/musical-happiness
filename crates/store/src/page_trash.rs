@@ -96,7 +96,7 @@ impl Store {
         wiki_id: &str,
         page_id: &str,
         limits: PageLimits,
-        user_id: &str,
+        _user_id: &str,
     ) -> Result<Written, StoreError> {
         self.transaction(async |scope| {
             // The wiki first, then the trash read under its lock: a page restored
@@ -105,7 +105,7 @@ impl Store {
                 .await?
                 .ok_or_else(block_not_in_trash)?;
             let deletion = deletion_of(scope, wiki_id, page_id, &[BlockType::Page]).await?;
-            undelete(scope, wiki_id, page_id, deletion, limits, user_id).await
+            undelete(scope, wiki_id, page_id, deletion, limits).await
         })
         .await
     }
@@ -180,7 +180,6 @@ async fn undelete(
     page_id: &str,
     deletion: Deletion,
     limits: PageLimits,
-    user_id: &str,
 ) -> Result<Written, StoreError> {
     let invalid = |source| StoreError::InvalidBlock {
         id: page_id.to_owned(),
@@ -219,7 +218,7 @@ async fn undelete(
         }
     }
     let now = scope.now_millis();
-    let mut pages = take_blocks_out_of_trash(scope, &deletion.id, user_id, now, |block| {
+    let mut pages = take_blocks_out_of_trash(scope, &deletion.id, now, |block| {
         if let Some(top) = tops.iter().find(|top| top.id == block.id) {
             block.parent_id.clone_from(&top.parent_id);
             block.fields.clone_from(&top.fields);

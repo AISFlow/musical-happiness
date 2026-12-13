@@ -176,8 +176,7 @@ pub(crate) async fn undelete_block(
             block.parent_id.clear();
         }
     };
-    let restored =
-        take_out_keeping_reactions(scope, &deletion_id, user_id, now, unroot, reactions).await?;
+    let restored = take_out_keeping_reactions(scope, &deletion_id, now, unroot, reactions).await?;
     if !restored.iter().any(|block| block.id == block_id) {
         return Err(block_not_in_trash());
     }

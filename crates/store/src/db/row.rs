@@ -8,7 +8,7 @@ use sqlx::postgres::{PgRow, Postgres};
 use sqlx::types::{Json, Uuid};
 use sqlx::{Column as _, Row as _};
 
-use super::time::{PgDate, PgTime};
+use super::time::{PgDate, PgExactTime, PgTime};
 use crate::error::StoreError;
 
 /// A result row, read by column position.
@@ -122,6 +122,26 @@ impl Row {
     pub(crate) fn opt_time(&self, index: usize) -> Result<Option<i64>, StoreError> {
         let value: Option<PgTime> = self.0.try_get(index)?;
         Ok(value.map(|PgTime(millis)| millis))
+    }
+
+    /// Reads a `timestamptz` column at PostgreSQL's full microsecond resolution (raw
+    /// microseconds since 2000-01-01 UTC), for exact keyset cursors.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] if the column is `NULL`.
+    pub(crate) fn exact_time(&self, index: usize) -> Result<i64, StoreError> {
+        self.opt_exact_time(index)?
+            .ok_or_else(|| StoreError::Corrupt {
+                column: "(an exact time)",
+                reason: format!("column {index} is NULL"),
+            })
+    }
+
+    /// Reads a nullable `timestamptz` column at PostgreSQL's full microsecond resolution.
+    pub(crate) fn opt_exact_time(&self, index: usize) -> Result<Option<i64>, StoreError> {
+        let value: Option<PgExactTime> = self.0.try_get(index)?;
+        Ok(value.map(|PgExactTime(raw)| raw))
     }
 
     /// Reads a 64-bit integer column. Narrower integer columns must be cast to `BIGINT`

@@ -297,7 +297,7 @@ impl Store {
         diary_id: &str,
         entry_id: &str,
         limit: u32,
-        user_id: &str,
+        _user_id: &str,
     ) -> Result<Block, StoreError> {
         self.transaction(async |scope| {
             // The diary first, then the trash read under its lock.
@@ -331,7 +331,7 @@ impl Store {
             }
             check_room(scope, &entry, limit).await?;
             let now = scope.now_millis();
-            let restored = take_blocks_out_of_trash(scope, &row.id(0)?, user_id, now, |block| {
+            let restored = take_blocks_out_of_trash(scope, &row.id(0)?, now, |block| {
                 if block.block_type == BlockType::Entry {
                     block
                         .fields

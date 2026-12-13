@@ -683,8 +683,8 @@ async fn another_members_records_are_left_out_whatever_the_member_reads() {
     ts.teardown().await;
 }
 
-/// What is in the Trash is not in the archive, a container or a block of one, and it is
-/// in the next archive once it is restored.
+/// What is in the Trash is in the archive's `trash/` alone, a container or a block of
+/// one, and back in its place in the next archive once it is restored.
 #[tokio::test]
 async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
     let ts = crate::common::Setup::native()
@@ -733,10 +733,28 @@ async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
         paths.iter().any(|path| path.contains("Kept entry")),
         "{paths:?}"
     );
+    let (in_trash, live): (Vec<&String>, Vec<&String>) =
+        paths.iter().partition(|path| path.starts_with("trash/"));
     for trashed in ["Trashed entry", "Trashed unit", "Trashed Log", "Seoul Walk"] {
         assert!(
-            !paths.iter().any(|path| path.contains(trashed)),
+            !live.iter().any(|path| path.contains(trashed)),
             "{trashed}: {paths:?}"
+        );
+    }
+    let trash_text: String = in_trash
+        .iter()
+        .map(|path| entries[*path].as_str())
+        .collect();
+    for trashed in ["Trashed entry", "Trashed unit", "Gone a while"] {
+        assert!(
+            trash_text.contains(trashed),
+            "{trashed} in trash/: {in_trash:?}"
+        );
+    }
+    for container in ["Trashed Log", "Seoul Walk"] {
+        assert!(
+            in_trash.iter().any(|path| path.contains(container)),
+            "{container} in trash/: {in_trash:?}"
         );
     }
 
@@ -753,10 +771,16 @@ async fn what_is_in_the_trash_is_left_out_until_it_is_restored() {
     let paths: Vec<&String> = entries.keys().collect();
     for restored in ["Trashed entry", "Trashed unit", "Trashed Log", "Seoul Walk"] {
         assert!(
-            paths.iter().any(|path| path.contains(restored)),
+            paths
+                .iter()
+                .any(|path| !path.starts_with("trash/") && path.contains(restored)),
             "{restored}: {paths:?}"
         );
     }
+    assert!(
+        !paths.iter().any(|path| path.starts_with("trash/")),
+        "nothing left in the trash: {paths:?}"
+    );
     ts.teardown().await;
 }
 

@@ -92,7 +92,7 @@ async fn undelete_block_of_a_card_brings_back_everything_deleted_with_it() {
         "the card is returned as it is stored"
     );
     assert_within_a_second(now_millis(), card.updated_at, "the time of the restore");
-    assert_restored(store, &tree, &CARD_AND_BELOW, &restorer_id, card.updated_at).await;
+    assert_restored(store, &tree, &CARD_AND_BELOW, card.updated_at).await;
 
     let blocks = board_blocks(store, &board_id).await;
     assert_eq!(
@@ -140,14 +140,7 @@ async fn undelete_block_of_a_child_brings_back_the_whole_deletion() {
         existing_block(store, deepest_id).await,
         "the block is returned as it is stored"
     );
-    assert_restored(
-        store,
-        &tree,
-        &CARD_AND_BELOW,
-        &restorer_id,
-        deepest.updated_at,
-    )
-    .await;
+    assert_restored(store, &tree, &CARD_AND_BELOW, deepest.updated_at).await;
     let blocks = board_blocks(store, &board_id).await;
     assert_eq!(
         sorted_names(&blocks),
@@ -212,7 +205,6 @@ async fn a_child_deleted_before_its_card_comes_back_only_after_the_card() {
         store,
         &tree,
         &["card", "text", "comment", "below"],
-        &restorer_id,
         card.updated_at,
     )
     .await;
@@ -231,14 +223,7 @@ async fn a_child_deleted_before_its_card_comes_back_only_after_the_card() {
         restored_deepest.parent_id, below_id,
         "the attachment is back on its card"
     );
-    assert_restored(
-        store,
-        &tree,
-        &["deepest"],
-        &restorer_id,
-        restored_deepest.updated_at,
-    )
-    .await;
+    assert_restored(store, &tree, &["deepest"], restored_deepest.updated_at).await;
     let blocks = board_blocks(store, &board_id).await;
     assert_eq!(
         sorted_names(&blocks),

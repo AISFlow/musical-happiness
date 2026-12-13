@@ -5,9 +5,10 @@
 use fvoci_model::{BlockType, ContainerKind, ContainerKinds};
 use serde::Serialize;
 
+use super::made::{MadeAt, push_made_after};
 use crate::Store;
 use crate::container_kinds;
-use crate::db::{Id, Time};
+use crate::db::Id;
 use crate::error::StoreError;
 
 /// How many containers a page of [`Store::own_record_containers_page`] holds at most.
@@ -15,7 +16,7 @@ pub const OWN_CONTAINER_PAGE_MAX: i64 = 500;
 
 /// The types of the blocks the download writes of their writer: a block of another type
 /// (a view, an attachment) is no reason to walk its container.
-const WRITTEN_TYPES: [BlockType; 7] = [
+pub(super) const WRITTEN_TYPES: [BlockType; 7] = [
     BlockType::Card,
     BlockType::Page,
     BlockType::Entry,
@@ -43,6 +44,9 @@ pub struct ExportedInlineComment {
     /// When it was last changed, if it was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edited_at: Option<i64>,
+    /// Whether the commented block is in the trash; written only where it is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_trash: bool,
 }
 
 /// A container the download walks, as much of it as the walk needs: what a board's
@@ -57,9 +61,8 @@ pub struct ExportedContainer {
     pub title: String,
     /// Who made it, if anybody is named.
     pub created_by: Option<String>,
-    /// When it was made, in milliseconds since the Unix epoch: with `id`, where the
-    /// next page starts.
-    pub created_at: i64,
+    /// When it was made, to the microsecond: where the next page starts.
+    pub made: MadeAt,
 }
 
 impl Store {
@@ -69,7 +72,7 @@ impl Store {
     /// the download writes, or an inline comment message, that they wrote. Whether they
     /// may still read the container is not asked here. A diary is theirs only in the
     /// personal space they own. Templates are left out. Oldest first (`created_at`, then
-    /// `id`), after `after`.
+    /// `id`), after `after`, which keeps every digit of the time it names.
     ///
     /// # Errors
     ///
@@ -78,7 +81,7 @@ impl Store {
         &self,
         (user_id, workspace_id): (&str, &str),
         kinds: ContainerKinds,
-        after: Option<(i64, &str)>,
+        after: Option<&MadeAt>,
         limit: i64,
     ) -> Result<Vec<ExportedContainer>, StoreError> {
         self.with_conn(async |scope| {
@@ -89,10 +92,8 @@ impl Store {
             sql.bind(Id(workspace_id))
                 .push_bind(" AND b.is_template = ", false);
             container_kinds::push_kinds(&mut sql, "b.kind", kinds);
-            if let Some((created_at, container_id)) = after {
-                sql.push_bind(" AND (b.created_at, b.id) > (", Time(created_at))
-                    .push_bind(", ", Id(container_id))
-                    .push(")");
+            if let Some(after) = after {
+                push_made_after(&mut sql, "(b.created_at, b.id) > (", after);
             }
             // A diary is its owner's alone: a membership of another in a personal space
             // makes nothing of its diaries theirs.
@@ -125,12 +126,16 @@ impl Store {
             let rows = scope.fetch_all(sql).await?;
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
+                let id = row.id(0)?;
                 out.push(ExportedContainer {
-                    id: row.id(0)?,
                     kind: container_kinds::kind_from_text(&row.text(1)?)?,
                     title: row.text(2)?,
                     created_by: row.opt_id(3)?,
-                    created_at: row.time(4)?,
+                    made: MadeAt {
+                        instant: row.exact_time(4)?,
+                        id: id.clone(),
+                    },
+                    id,
                 });
             }
             Ok(out)
@@ -196,6 +201,7 @@ impl Store {
                     body: row.text(3)?,
                     created_at: row.time(4)?,
                     edited_at: row.opt_time(5)?,
+                    in_trash: false,
                 });
             }
             Ok(out)
