@@ -65,12 +65,14 @@ async function setupWiki(api: Partial<LibraryApi>, canEdit = true) {
   if (!shared) throw new Error('no shared workspace');
   await made.workspace.load(shared.id);
   Object.assign(made.backend, { library: () => Promise.resolve(api as unknown as LibraryApi) });
+  const writeJoined = vi.fn(<T>(write: () => Promise<T>) => write());
   const wiki = {
     wikiId: 'wiki-1',
     canEdit,
     container: { id: 'wiki-1', workspaceId: shared.id, isTemplate: false },
+    writeJoined,
   } as unknown as WikiStore;
-  return { workspace: made.workspace, workspaceId: shared.id, wiki };
+  return { workspace: made.workspace, workspaceId: shared.id, wiki, writeJoined };
 }
 
 describe('wiki page citations', () => {
@@ -166,5 +168,55 @@ describe('wiki page citations', () => {
     await screen.findByText('“Visible”');
     expect(screen.queryByTestId('card-citation-add-form')).toBeNull();
     expect(screen.queryByTestId('card-citation-delete')).toBeNull();
+  });
+
+  it('auto-joins an unjoined open wiki via wiki.writeJoined before creating or deleting a citation', async () => {
+    const events: string[] = [];
+    let joined = false;
+    const listBlockCitations = vi.fn().mockResolvedValue([]);
+    const createBlockCitation = vi.fn(() => {
+      events.push(`create:joined=${String(joined)}`);
+      if (!joined) return Promise.reject(new BackendError(403, { detail: 'not a member yet' }));
+      return Promise.resolve(makeCitation('cite-joined', 'Joined quote'));
+    });
+    const deleteBlockCitation = vi.fn(() => {
+      events.push(`delete:joined=${String(joined)}`);
+      return Promise.resolve();
+    });
+    const listItems = vi.fn().mockResolvedValue({ items: [PAPER], total: 1 });
+
+    const { workspace, wiki } = await setupWiki({
+      listBlockCitations,
+      createBlockCitation,
+      deleteBlockCitation,
+      listItems,
+    });
+    wiki.writeJoined = async <T>(write: () => Promise<T>): Promise<T> => {
+      if (!joined) {
+        events.push('join');
+        joined = true;
+      }
+      return write();
+    };
+
+    render(WikiCitationsButton, {
+      props: { workspace, wiki, pageId: 'page-1' },
+    });
+
+    await fireEvent.click(screen.getByTestId('wiki-citations-open'));
+    await screen.findByTestId('card-citation-add-form');
+    await fireEvent.input(screen.getByTestId('card-citation-quote-input'), {
+      target: { value: 'Joined quote' },
+    });
+    await fireEvent.submit(screen.getByTestId('card-citation-add-form'));
+
+    await screen.findByText('“Joined quote”');
+    const [del] = screen.getAllByTestId('card-citation-delete');
+    if (!del) throw new Error('expected delete button');
+    await fireEvent.click(del);
+    await waitFor(() => {
+      expect(deleteBlockCitation).toHaveBeenCalledTimes(1);
+    });
+    expect(events).toEqual(['join', 'create:joined=true', 'delete:joined=true']);
   });
 });

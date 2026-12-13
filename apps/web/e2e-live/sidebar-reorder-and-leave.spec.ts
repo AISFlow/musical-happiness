@@ -73,16 +73,29 @@ test('reordering boards inside a category calls reorderCategoryContainers and pe
   await signInOnPage(page, reader);
   await expect(boardLink(page, 'Reorder Gamma')).toBeVisible();
 
-  // Put all three boards in one category, in a known starting order.
+  // Put all three boards in one category sequentially so each server write settles in order.
   await createCategory(page, 'Sprint');
   const sprint = (await categoryByName(api, workspaceId, 'Sprint'))?.id ?? '';
   expect(sprint).not.toBe('');
-  await chooseFromMenu(page, boardMenu(page, 'Reorder Alpha'), `move-to-${sprint}`);
-  await chooseFromMenu(page, boardMenu(page, 'Reorder Beta'), `move-to-${sprint}`);
-  await chooseFromMenu(page, boardMenu(page, 'Reorder Gamma'), `move-to-${sprint}`);
-  await expect
-    .poll(() => boardsIn(page, 'Sprint'))
-    .toEqual(['Reorder Alpha', 'Reorder Beta', 'Reorder Gamma']);
+  const fileBoard = async (title: string, boardId: string, expected: string[]): Promise<void> => {
+    const moved = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response
+          .url()
+          .endsWith(`/api/v1/w/${workspaceId}/categories/${sprint}/containers/${boardId}`),
+    );
+    await chooseFromMenu(page, boardMenu(page, title), `move-to-${sprint}`);
+    expect((await moved).ok()).toBe(true);
+    await expect.poll(() => boardsIn(page, 'Sprint')).toEqual(expected);
+  };
+  await fileBoard('Reorder Alpha', alpha.boardId, ['Reorder Alpha']);
+  await fileBoard('Reorder Beta', beta.boardId, ['Reorder Alpha', 'Reorder Beta']);
+  await fileBoard('Reorder Gamma', gamma.boardId, [
+    'Reorder Alpha',
+    'Reorder Beta',
+    'Reorder Gamma',
+  ]);
 
   // Move Gamma to the top by keyboard and verify the PUT container-order request.
   const reorderResponse = page.waitForResponse(

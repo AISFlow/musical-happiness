@@ -27,6 +27,8 @@
   let { store, highlight, onDone }: Props = $props();
 
   const uid = $props.id();
+  const initialNote = untrack(() => highlight.note.trim());
+  const initialColor = untrack(() => highlight.color);
   let note = $state(untrack(() => highlight.note));
   let color = $state<HighlightColor>(untrack(() => highlight.color));
   let problem = $state('');
@@ -41,8 +43,16 @@
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (store.busy) return;
+    const nextNote = note.trim();
+    const change: { note?: string; color?: HighlightColor } = {};
+    if (nextNote !== initialNote) change.note = nextNote;
+    if (color !== initialColor) change.color = color;
+    if (change.note === undefined && change.color === undefined) {
+      onDone();
+      return;
+    }
     problem = '';
-    if (await store.editHighlight(highlight, { note: note.trim(), color })) onDone();
+    if (await store.editHighlight(highlight, change)) onDone();
     else problem = store.notice;
   }
 </script>

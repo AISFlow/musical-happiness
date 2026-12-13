@@ -9,8 +9,10 @@ import DestructionsTab from '$lib/features/operator-admin/DestructionsTab.svelte
 import SubjectActionPanel from '$lib/features/operator-admin/SubjectActionPanel.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
+import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
+import { MEMORY_SHARED_ORG_ID } from '$lib/state/memory/spaces.ts';
 import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
 
 afterEach(() => {
@@ -116,6 +118,40 @@ describe('operatorPurgeOrganization in DestructionsTab', () => {
     });
     expect(screen.getByTestId('operator-purge-org-id')).toHaveValue('org-stepup-1');
     expect(screen.getByTestId('operator-purge-org-reason')).toHaveValue('Emergency purge');
+  });
+
+  it('removes the purged seeded organization workspaces and memberships so it can no longer be opened', async () => {
+    const { world, readerId, store } = await setupOperator();
+    const backend = new MemoryBackend(world, readerId);
+    const sharedOrgId = world.workspace.orgId ?? MEMORY_SHARED_ORG_ID;
+    const sharedWorkspaceId = world.workspace.id;
+    world.pendingOrgDeletions.add(sharedOrgId);
+
+    // Before purge, the shared workspace is listed and opens cleanly.
+    expect((await backend.workspaces()).some((w) => w.id === sharedWorkspaceId)).toBe(true);
+    await expect(backend.boards(sharedWorkspaceId)).resolves.toBeTruthy();
+
+    render(DestructionsTab, {
+      props: { store, locale: 'en', timeZone: 'UTC' },
+    });
+
+    await fireEvent.input(screen.getByTestId('operator-purge-org-id'), {
+      target: { value: sharedOrgId },
+    });
+    await fireEvent.input(screen.getByTestId('operator-purge-org-confirm-id'), {
+      target: { value: sharedOrgId },
+    });
+    await fireEvent.input(screen.getByTestId('operator-purge-org-reason'), {
+      target: { value: 'Org shutdown complete' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-purge-org-submit'));
+
+    await screen.findByTestId('operator-purge-org-status');
+    // After purge, the shared workspace is unreachable and no longer listed.
+    expect((await backend.workspaces()).some((w) => w.id === sharedWorkspaceId)).toBe(false);
+    await expect(backend.boards(sharedWorkspaceId)).rejects.toMatchObject({ status: 404 });
+    await expect(backend.categories(sharedWorkspaceId)).rejects.toMatchObject({ status: 404 });
+    expect(world.workspaceMembers.size).toBe(0);
   });
 });
 

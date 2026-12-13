@@ -25,6 +25,7 @@ import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
 import { isOwnSpace, type Category } from '$lib/state/backend.ts';
 import { copyPlaces } from '$lib/state/copy-out.svelte.ts';
+import { isInheritedOnlyMember } from '$lib/state/memberships.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { exportActions } from './container-export.ts';
@@ -173,7 +174,16 @@ function leaveActions(menus: SidebarMenus, container: Container, unjoined: boole
   const { workspace, onLeaveContainer } = menus;
   const leavable = container.kind === 'board' || container.kind === 'wiki';
   const mine = container.createdBy !== '' && container.createdBy === workspace.me?.id;
-  if (!onLeaveContainer || !leavable || unjoined || mine || isOwnSpace(workspace.info)) return [];
+  if (
+    !onLeaveContainer ||
+    !leavable ||
+    unjoined ||
+    mine ||
+    isOwnSpace(workspace.info) ||
+    isInheritedOnlyMember(workspace, container.id)
+  ) {
+    return [];
+  }
   return [
     {
       id: 'leave',

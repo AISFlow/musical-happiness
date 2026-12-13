@@ -16,6 +16,7 @@ import {
 
 import { sharedOrgsOf } from './privacy.ts';
 import { copy } from './shapes.ts';
+import { MEMORY_SHARED_ORG_ID } from './spaces.ts';
 import type { World } from './world.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -376,11 +377,39 @@ export async function purgeMemoryOrganization(
     throw new BackendError(404, { detail: 'no such organization waiting to be deleted' });
   }
   world.pendingOrgDeletions.delete(trimmed);
+  world.purgedOrgIds.add(trimmed);
+  world.orgSsoRequired.delete(trimmed);
+  world.secretAccountingOrgs.delete(trimmed);
   for (const [uid, list] of world.organizations) {
     world.organizations.set(
       uid,
       list.filter((org) => org.id !== trimmed),
     );
+  }
+  const sharedOrgId = world.workspace.orgId ?? MEMORY_SHARED_ORG_ID;
+  if (world.workspace.id !== '' && sharedOrgId === trimmed) {
+    const purgedWorkspaceId = world.workspace.id;
+    world.workspaceMembers.clear();
+    world.workspaceGuests.clear();
+    for (const [cid, container] of [...world.containers.entries()]) {
+      if (container.workspaceId !== purgedWorkspaceId) continue;
+      world.containers.delete(cid);
+      world.members.delete(cid);
+      world.publicLinks.delete(cid);
+      world.publicSites.delete(cid);
+      for (const [bid, block] of [...world.blocks.entries()]) {
+        if (block.containerId === cid) world.blocks.delete(bid);
+      }
+      for (const [fid, file] of [...world.files.entries()]) {
+        if (file.containerId === cid) world.files.delete(fid);
+      }
+    }
+    for (const [uid, categories] of world.categories) {
+      world.categories.set(
+        uid,
+        categories.filter((category) => category.workspaceId !== purgedWorkspaceId),
+      );
+    }
   }
   const subjectRef = await digestRef(`org:${trimmed}`);
   world.privacyDestructionLog.push({

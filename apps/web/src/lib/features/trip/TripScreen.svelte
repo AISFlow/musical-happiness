@@ -272,10 +272,12 @@
         {/if}
       </section>
       {#if geoToolsAllowed && edit}
-        {#if routePlaces.length >= 2}
-          <TripRouteCalc {edit} places={routePlaces} />
-        {/if}
-        <TripPlaceTools {edit} geoStatus={trip.geoStatus} {onInsertPlace} />
+        <div class="trip-geo" data-testid="trip-geo-tools">
+          {#if routePlaces.length >= 2}
+            <TripRouteCalc {edit} places={routePlaces} />
+          {/if}
+          <TripPlaceTools {edit} geoStatus={trip.geoStatus} {onInsertPlace} />
+        </div>
       {/if}
       <section class="trip-money" data-testid="trip-money-pane">
         <ExpensesTab {trip} {edit} {files} {locale} />
@@ -319,8 +321,13 @@
   [data-pane='map'] .trip-notes,
   [data-pane='map'] .trip-money,
   [data-pane='money'] .trip-notes,
-  [data-pane='money'] .trip-map {
+  [data-pane='money'] .trip-map,
+  [data-pane='money'] .trip-geo {
     display: none;
+  }
+  .trip-geo {
+    display: grid;
+    gap: 0.75rem;
   }
   .trip-side {
     display: grid;
@@ -381,7 +388,8 @@
       overscroll-behavior: contain;
       border-inline-start: 1px solid var(--border);
     }
-    [data-pane] .trip-map {
+    [data-pane] .trip-map,
+    [data-pane] .trip-geo {
       display: grid;
     }
     [data-pane] .trip-money {

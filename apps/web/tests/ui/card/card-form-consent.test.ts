@@ -65,7 +65,7 @@ function fakeBoard(options: {
     workspace: {
       locale: 'en',
       regional: { timeZone: 'UTC', hourCycle: 'h23' },
-      info: { id: 'ws-1', kind: options.personal ? 'personal' : 'team' },
+      info: { id: 'ws-1', kind: options.personal ? 'personal' : 'shared' },
       backend: {
         boardForms: () => Promise.resolve(forms),
       },

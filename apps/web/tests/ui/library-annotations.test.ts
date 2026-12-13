@@ -154,4 +154,34 @@ describe('PaperAnnotationsSection in PaperDetailPanel', () => {
     expect(guestSpy).not.toHaveBeenCalled();
     second.store.dispose();
   });
+
+  it('keeps Load more reachable when page 1 only has another owner annotations and a nextCursor', async () => {
+    const listAnnotations = vi
+      .fn()
+      .mockResolvedValueOnce({
+        annotations: [makeAnnotation('OTHER_ONLY', { ownerId: 'someone-else' })],
+        nextCursor: 'cursor-page-2',
+      })
+      .mockResolvedValueOnce({
+        annotations: [makeAnnotation('TARGET_ON_P2', { ownerId: ITEM.ownerId })],
+        nextCursor: null,
+      });
+
+    const { store, workspaceId } = await openPanel(listAnnotations);
+
+    const more = await screen.findByTestId('library-annotations-more');
+    expect(more).toBeTruthy();
+    expect(screen.queryByTestId('library-annotations-empty')).toBeNull();
+    expect(screen.queryByText('Highlighted passage OTHER_ONLY')).toBeNull();
+
+    await fireEvent.click(more);
+    await screen.findByText('Highlighted passage TARGET_ON_P2');
+    expect(listAnnotations).toHaveBeenLastCalledWith(
+      workspaceId,
+      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 50, after: 'cursor-page-2' },
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryByTestId('library-annotations-more')).toBeNull();
+    store.dispose();
+  });
 });

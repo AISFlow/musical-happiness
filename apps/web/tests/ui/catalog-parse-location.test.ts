@@ -38,7 +38,7 @@ const SAMPLE_CATALOG: Catalog = {
 function fakeWorkspace(): Workspace {
   return {
     me: { id: 'u1' },
-    info: { id: 'w1', role: 'admin', kind: 'team' },
+    info: { id: 'w1', role: 'admin', kind: 'shared' },
   } as unknown as Workspace;
 }
 
@@ -115,5 +115,70 @@ describe('parseCatalogLocation in EntryDrawer', () => {
       expect(screen.getByTestId('catalog-entry-location-error')).toBeTruthy();
     });
     expect(input.value).toBe('https://maps.app.goo.gl/short');
+  });
+
+  it('discards a late parse after the input changes and never overwrites a user-edited placeName', async () => {
+    let finishFirst!: (value: { lat: number; lng: number; label: string; source: string }) => void;
+    let firstSignal: AbortSignal | undefined;
+    const parseLocation = vi
+      .fn()
+      .mockImplementationOnce(
+        (_ws: string, _text: string, signal?: AbortSignal) =>
+          new Promise((resolve) => {
+            firstSignal = signal;
+            finishFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        lat: 37.5665,
+        lng: 126.978,
+        label: 'Server Suggested Name',
+        source: 'coordinates',
+      });
+
+    const hub = new CatalogHub(makeApi(parseLocation), 'w1');
+    hub.catalogs = [SAMPLE_CATALOG];
+
+    render(EntryDrawer, {
+      props: {
+        open: true,
+        hub,
+        workspace: fakeWorkspace(),
+        entry: undefined,
+        catalogId: 'c1',
+        returnFocus: () => null,
+        onChanged: vi.fn(),
+      },
+    });
+
+    const input = screen.getByTestId<HTMLInputElement>('catalog-entry-location');
+    const nameInput = screen.getByTestId<HTMLInputElement>('catalog-entry-place-name');
+    const parseBtn = screen.getByTestId('catalog-entry-location-parse');
+
+    await fireEvent.input(input, { target: { value: '37.5776, 126.9866' } });
+    await fireEvent.click(parseBtn);
+    expect(parseLocation).toHaveBeenCalledTimes(1);
+
+    // User changes the location text before the first parse settles.
+    await fireEvent.input(input, { target: { value: '37.5665, 126.9780' } });
+    expect(firstSignal?.aborted).toBe(true);
+
+    // Even if the first promise resolves late, its coordinates and label are ignored.
+    finishFirst({ lat: 37.5776, lng: 126.9866, label: 'Stale Place', source: 'coordinates' });
+    await Promise.resolve();
+    expect(screen.queryByTestId('catalog-entry-location-parsed')).toBeNull();
+    expect(nameInput.value).toBe('');
+
+    // User explicitly edits placeName (even clearing it after typing): late auto-fill stays out.
+    await fireEvent.input(nameInput, { target: { value: 'My Cafe' } });
+    await fireEvent.input(nameInput, { target: { value: '' } });
+    await fireEvent.click(parseBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('catalog-entry-location-parsed')).toHaveTextContent(
+        'Coordinates: 37.5665, 126.9780 · Server Suggested Name',
+      );
+    });
+    expect(nameInput.value).toBe('');
   });
 });

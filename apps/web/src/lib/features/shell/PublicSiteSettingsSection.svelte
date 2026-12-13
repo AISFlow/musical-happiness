@@ -63,6 +63,9 @@
   );
   let readings = 0;
 
+  const takingDown = $derived(removal === 'asking' || removal === 'removing');
+  const busy = $derived(saving || takingDown);
+  const locked = $derived(!kept || busy);
   const problem = $derived(slugProblem(draft.slug));
   const changed = $derived(kept !== undefined && JSON.stringify(shown) !== JSON.stringify(draft));
   const address = $derived(new URL(buildUrl(`/s/${draft.slug}`, base), location.origin).href);
@@ -78,6 +81,7 @@
     const reading = ++readings;
     kept = undefined;
     refused = undefined;
+    saving = false;
     saved = false;
     removal = undefined;
     try {
@@ -109,7 +113,7 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (saving || problem !== undefined) return;
+    if (!kept || busy || problem !== undefined) return;
     const id = container.id;
     const reading = ++readings;
     saving = true;
@@ -133,7 +137,7 @@
       refusedText = textRefusalOf(error);
       if (refused === undefined && refusedText === undefined) workspace.report('save', error);
     } finally {
-      saving = false;
+      if (reading === readings) saving = false;
     }
   }
 
@@ -153,7 +157,7 @@
   }
 
   async function takeDown(): Promise<void> {
-    if (removal === 'removing') return;
+    if (!kept || saving || removal === 'removing') return;
     const id = container.id;
     const reading = ++readings;
     removal = 'removing';
@@ -170,10 +174,13 @@
     } catch (error) {
       if (reading !== readings) return;
       removal = isBackendError(error) && error.status === 403 ? 'forbidden' : 'refused';
+    } finally {
+      if (reading === readings && removal === 'removing') removal = undefined;
     }
   }
 
   function edited(): void {
+    if (busy) return;
     saved = false;
     refusedText = undefined;
     if (refused === 'taken' || refused === 'format') refused = undefined;
@@ -196,7 +203,7 @@
         <span class="min-w-0 flex-1 text-muted-foreground">{m.share_site_description()}</span>
         <Switch
           bind:checked={draft.enabled}
-          disabled={!kept || saving}
+          disabled={locked}
           aria-label={m.share_site_enabled()}
           data-testid="share-site-enabled"
           onCheckedChange={edited}
@@ -216,6 +223,7 @@
           <Input
             id="{uid}-slug"
             bind:value={draft.slug}
+            disabled={locked}
             maxlength={SLUG_MAX}
             autocomplete="off"
             spellcheck="false"
@@ -235,6 +243,7 @@
           <Input
             id="{uid}-title"
             bind:value={draft.siteTitle}
+            disabled={locked}
             maxlength={SITE_TITLE_MAX}
             placeholder={container.title || m.share_site_title_placeholder()}
             aria-invalid={refusedText === 'siteTitle' ? true : undefined}
@@ -250,6 +259,7 @@
           <Textarea
             id="{uid}-about"
             bind:value={draft.siteDescription}
+            disabled={locked}
             maxlength={SITE_DESCRIPTION_MAX}
             aria-invalid={refusedText === 'siteDescription' ? true : undefined}
             aria-errormessage={refusedText === 'siteDescription'
@@ -268,7 +278,7 @@
         <Button
           type="submit"
           class="roomy:min-h-touch"
-          disabled={!changed || saving || problem !== undefined}
+          disabled={!changed || busy || problem !== undefined}
           data-testid="share-site-save"
         >
           {saving ? m.share_site_saving() : m.share_site_save()}
@@ -309,7 +319,7 @@
           type="button"
           variant="destructive"
           class="roomy:min-h-touch"
-          disabled={removal === 'removing'}
+          disabled={saving || removal === 'removing'}
           aria-describedby="{uid}-remove-what"
           data-testid="share-site-remove-confirm"
           onclick={() => void takeDown()}
@@ -320,7 +330,7 @@
           type="button"
           variant="ghost"
           class="roomy:min-h-touch"
-          disabled={removal === 'removing'}
+          disabled={saving || removal === 'removing'}
           onclick={() => (removal = undefined)}
         >
           {m.shared_cancel()}
@@ -334,7 +344,9 @@
           class="roomy:min-h-touch"
           disabled={saving}
           data-testid="share-site-remove-ask"
-          onclick={() => (removal = 'asking')}
+          onclick={() => {
+            if (!saving) removal = 'asking';
+          }}
         >
           {m.share_site_remove()}
         </Button>
@@ -360,21 +372,21 @@
     {#if which === 'search'}
       <Switch
         bind:checked={draft.allowSearch}
-        disabled={saving}
+        disabled={locked}
         data-testid="share-site-search"
         onCheckedChange={edited}
       />
     {:else if which === 'clone'}
       <Switch
         bind:checked={draft.allowTemplateClone}
-        disabled={saving}
+        disabled={locked}
         data-testid="share-site-clone"
         onCheckedChange={edited}
       />
     {:else}
       <Switch
         bind:checked={draft.allowIndexing}
-        disabled={saving}
+        disabled={locked}
         data-testid="share-site-indexing"
         onCheckedChange={edited}
       />

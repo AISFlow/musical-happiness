@@ -21,15 +21,26 @@
 
   let { store, feed, onDone }: Props = $props();
 
+  const initialTitle = untrack(() => feed.title.trim());
+  const initialFolder = untrack(() => feed.folder.trim());
   let title = $state(untrack(() => feed.title));
   let folder = $state(untrack(() => feed.folder));
   let problem = $state('');
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!title.trim() || store.busy) return;
+    const nextTitle = title.trim();
+    const nextFolder = folder.trim();
+    if (!nextTitle || store.busy) return;
+    const patch: { title?: string; folder?: string } = {};
+    if (nextTitle !== initialTitle) patch.title = nextTitle;
+    if (nextFolder !== initialFolder) patch.folder = nextFolder;
+    if (patch.title === undefined && patch.folder === undefined) {
+      onDone();
+      return;
+    }
     problem = '';
-    if (await store.editFeed(feed, { title: title.trim(), folder: folder.trim() })) onDone();
+    if (await store.editFeed(feed, patch)) onDone();
     else problem = store.notice;
   }
 </script>

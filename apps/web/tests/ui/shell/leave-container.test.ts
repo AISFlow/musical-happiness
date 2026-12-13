@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import LeaveContainerDialog from '$lib/features/shell/LeaveContainerDialog.svelte';
 import { containerActions, type SidebarMenus } from '$lib/features/shell/sidebar-actions.ts';
 import type { Container } from '$lib/logic/wire.ts';
+import { noteMembership, readerOf } from '$lib/state/memberships.svelte.ts';
+import { openToJoinOf } from '$lib/state/order.ts';
 import { BackendError } from '$lib/state/problems.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
 
@@ -66,6 +68,63 @@ describe('the sidebar menu of a board', () => {
     );
     const own = containerActions(menusOf(workspace), mine, home);
     expect(own.some((action) => action.id === 'leave')).toBe(false);
+  });
+
+  it('does not offer Leave when membership is known to be inherited-only', async () => {
+    const { workspace, backend, board } = await sharedBoard();
+    const home = workspace.categories[0];
+    if (!home) throw new Error('no category');
+    noteMembership(workspace, board.id, [
+      {
+        containerId: board.id,
+        userId: backend.userId,
+        role: 'editor',
+        inheritedRole: 'editor',
+        synthetic: true,
+      },
+    ]);
+    const actions = containerActions(menusOf(workspace), board, home);
+    expect(actions.some((action) => action.id === 'leave')).toBe(false);
+  });
+});
+
+describe('leaving an open board in MemoryBackend', () => {
+  it('unfiles the board from categories, clears cached membership, and returns it to open-to-join', async () => {
+    const made = setup();
+    const shared = (await made.backend.workspaces()).find((one) => one.kind !== 'personal');
+    if (!shared) throw new Error('no shared workspace');
+    await made.workspace.load(shared.id);
+    const { board } = await made.other.createBoard(
+      shared.id,
+      { title: 'Open Commons', visibility: 'open' },
+      firstKanban([], 'Board'),
+    );
+    await made.backend.joinContainer(board.id);
+    const joinedMembers = await made.backend.members(board.id);
+    noteMembership(made.workspace, board.id, joinedMembers);
+    await made.workspace.load(shared.id);
+
+    expect(
+      made.workspace.sidebar.some((entry) => entry.containers.some((c) => c.id === board.id)),
+    ).toBe(true);
+
+    await made.workspace.leaveContainer(board.id);
+
+    // Unfiled from user's categories in MemoryBackend and evicted from cached membership.
+    expect(made.workspace.categories.some((cat) => cat.containerIds.includes(board.id))).toBe(
+      false,
+    );
+    expect(readerOf(made.workspace).memberOf.has(board.id)).toBe(false);
+    expect(
+      made.workspace.sidebar.some((entry) => entry.containers.some((c) => c.id === board.id)),
+    ).toBe(false);
+    const waiting = openToJoinOf(
+      made.workspace.categories,
+      made.workspace.containers,
+      made.workspace.locale,
+      readerOf(made.workspace),
+    );
+    expect(waiting.some((c) => c.id === board.id)).toBe(true);
   });
 });
 

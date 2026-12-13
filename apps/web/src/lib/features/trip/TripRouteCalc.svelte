@@ -5,7 +5,7 @@
 -->
 <script lang="ts">
   import RouteIcon from '@lucide/svelte/icons/route';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { TripComputeRouteResponse, TripTransitMode } from '$lib/state/trip-types.ts';
@@ -39,8 +39,9 @@
   let destId = $derived(defaultDest);
   let transitMode = $state<TripTransitMode>('transit');
   let computing = $state(false);
-  let result = $state.raw<TripComputeRouteResponse | undefined>(undefined);
-  let errorText = $state('');
+  let pendingKey = $state('');
+  let result = $state.raw<{ key: string; route: TripComputeRouteResponse } | undefined>(undefined);
+  let errorState = $state.raw<{ key: string; message: string } | undefined>(undefined);
   let seq = 0;
   let alive = true;
 
@@ -51,30 +52,56 @@
 
   const origin = $derived(places.find((one) => one.id === originId));
   const destination = $derived(places.find((one) => one.id === destId));
+  const routeKey = $derived(
+    origin && destination
+      ? `${origin.id}:${origin.lat},${origin.lng}->${destination.id}:${destination.lat},${destination.lng}|${transitMode}`
+      : '',
+  );
   const canCompute = $derived(
     !computing && origin !== undefined && destination !== undefined && origin.id !== destination.id,
   );
+  const shownResult = $derived(result?.key === routeKey ? result.route : undefined);
+  const shownError = $derived(errorState?.key === routeKey ? errorState.message : '');
+
+  $effect(() => {
+    const key = routeKey;
+    untrack(() => {
+      if (pendingKey !== '' && pendingKey !== key) {
+        seq += 1;
+        computing = false;
+        pendingKey = '';
+      }
+      if (result && result.key !== key) result = undefined;
+      if (errorState && errorState.key !== key) errorState = undefined;
+    });
+  });
 
   async function compute(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!canCompute || !origin || !destination) return;
+    const key = routeKey;
     const from = { lat: origin.lat, lng: origin.lng };
     const to = { lat: destination.lat, lng: destination.lng };
     const mode = transitMode;
     const turn = ++seq;
     computing = true;
-    errorText = '';
+    pendingKey = key;
+    result = undefined;
+    errorState = undefined;
     try {
       const api = await edit.api();
       const computed = await api.computeRoute(edit.workspaceId, edit.tripId, from, to, mode);
-      if (!alive || turn !== seq) return;
-      result = computed;
+      if (!alive || turn !== seq || routeKey !== key) return;
+      result = { key, route: computed };
     } catch (error: unknown) {
-      if (!alive || turn !== seq) return;
+      if (!alive || turn !== seq || routeKey !== key) return;
       result = undefined;
-      errorText = tripGeoProblem(error, m.trip_geo_route_failed);
+      errorState = { key, message: tripGeoProblem(error, m.trip_geo_route_failed) };
     } finally {
-      if (alive && turn === seq) computing = false;
+      if (alive && turn === seq) {
+        computing = false;
+        pendingKey = '';
+      }
     }
   }
 </script>
@@ -91,10 +118,6 @@
       bind:value={originId}
       data-testid="trip-geo-route-from"
       class="min-h-9 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
-      onchange={() => {
-        result = undefined;
-        errorText = '';
-      }}
     >
       {#each places as place (place.id)}
         <option value={place.id}>{place.label}</option>
@@ -105,10 +128,6 @@
       bind:value={destId}
       data-testid="trip-geo-route-to"
       class="min-h-9 rounded-md border border-input-border bg-background px-2 text-xs text-foreground roomy:min-h-touch"
-      onchange={() => {
-        result = undefined;
-        errorText = '';
-      }}
     >
       {#each places as place (place.id)}
         <option value={place.id}>{place.label}</option>
@@ -139,21 +158,21 @@
       <span>{computing ? m.app_loading() : m.trip_geo_route_submit()}</span>
     </Button>
   </div>
-  {#if result}
+  {#if shownResult}
     <p
       class="text-xs text-foreground tabular-nums"
       role="status"
       data-testid="trip-geo-route-result"
     >
-      {km(result.distanceKm)} · {duration(result.transitMinutes)} · {result.source ===
+      {km(shownResult.distanceKm)} · {duration(shownResult.transitMinutes)} · {shownResult.source ===
       'google_routes'
         ? m.trip_geo_route_source_map()
         : m.trip_geo_route_source_estimate()}
     </p>
   {/if}
-  {#if errorText}
+  {#if shownError}
     <p class="text-xs text-destructive" role="alert" data-testid="trip-geo-route-error">
-      {errorText}
+      {shownError}
     </p>
   {/if}
 </form>

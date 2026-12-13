@@ -353,24 +353,26 @@ export class ReaderStore {
     return made;
   }
 
+  #place(h: ReaderHighlight): { itemId: string; highlightId: string } {
+    return { itemId: h.itemId, highlightId: h.id };
+  }
+
   async deleteHighlight(highlight: ReaderHighlight): Promise<void> {
-    const place = { itemId: highlight.itemId, highlightId: highlight.id };
     const done = await this.#doing(
-      (api) => api.deleteHighlight(this.workspaceId, place).then(() => true),
+      (api) => api.deleteHighlight(this.workspaceId, this.#place(highlight)).then(() => true),
       () => m.reader_notice_unhighlighted(),
     );
     if (!done || this.#isLeft()) return;
     this.#withHighlights(highlight.itemId, (all) => all.filter((one) => one.id !== highlight.id));
   }
 
-  /** Changes the note or the colour of the reader's own highlight; whether it was kept. */
+  /** Changes the note or colour of the reader's own highlight; whether it was kept. */
   async editHighlight(
     highlight: ReaderHighlight,
-    change: { note: string; color: HighlightColor },
+    change: { note?: string; color?: HighlightColor },
   ): Promise<boolean> {
-    const place = { itemId: highlight.itemId, highlightId: highlight.id };
     const kept = await this.#doing(
-      (api) => api.patchHighlight(this.workspaceId, place, change),
+      (api) => api.patchHighlight(this.workspaceId, this.#place(highlight), change),
       () => m.reader_notice_highlight_saved(),
     );
     if (!kept || this.#isLeft()) return false;
@@ -381,20 +383,21 @@ export class ReaderStore {
   }
 
   /** Renames a feed or files it under another folder (empty for none); whether it was kept. */
-  async editFeed(feed: ReaderFeed, patch: { title: string; folder: string }): Promise<boolean> {
+  async editFeed(feed: ReaderFeed, patch: { title?: string; folder?: string }): Promise<boolean> {
     const kept = await this.#doing(
       (api) => api.patchFeed(this.workspaceId, feed.id, patch),
       (saved) => m.reader_notice_feed_saved({ title: saved.title }),
     );
     if (!kept || this.#isLeft()) return false;
+    this.#feedsAsked += 1;
+    this.#feeding?.abort();
     this.feeds = this.feeds.map((one) => (one.id === kept.id ? kept : one));
     return true;
   }
 
   async makeCard(highlight: ReaderHighlight, kind: FsrsCardKind = 'qa'): Promise<void> {
-    const place = { itemId: highlight.itemId, highlightId: highlight.id };
     const made = await this.#doing(
-      (api) => api.makeCard(this.workspaceId, place, kind),
+      (api) => api.makeCard(this.workspaceId, this.#place(highlight), kind),
       (card) => (card.created ? m.reader_notice_card_made() : m.reader_notice_card_kept()),
     );
     if (!made || this.#isLeft()) return;
@@ -403,10 +406,7 @@ export class ReaderStore {
     );
   }
 
-  /**
-   * Imports the feeds of an OPML file, or the bookmarks of an export, nothing of them
-   * fetched: what it did is said, and the feeds and the inbox are read again.
-   */
+  /** Imports OPML feeds or exported bookmarks (nothing fetched) and refreshes feeds and inbox. */
   async importFile(kind: 'opml' | 'bookmarks', file: File): Promise<ReaderImported | undefined> {
     const done = await this.#doing(
       (api) =>
@@ -428,10 +428,7 @@ export class ReaderStore {
     return done;
   }
 
-  /**
-   * The items listed that an import kept with no page read yet, as many as one request
-   * reads: those whose page could not be read are passed over.
-   */
+  /** Imported items still without a fetched page, capped at one batch (`SNAPSHOTS_AT_ONCE`). */
   get withoutPages(): ReaderItem[] {
     const unfetched = this.unfetched.map((item) => item.id);
     return this.items
@@ -439,12 +436,7 @@ export class ReaderStore {
       .slice(0, SNAPSHOTS_AT_ONCE);
   }
 
-  /**
-   * Fetches the pages of `items` an import kept without one (at most five), each kept
-   * after what the import noted of it. Whether every page was read. A page that could
-   * not be read is named in `unfetched`, and its item left as it is: what was asked of
-   * it meanwhile (a star) stays. One past the fetches a user may ask for was not tried.
-   */
+  /** Fetches up to `SNAPSHOTS_AT_ONCE` unfetched imported pages, tracking misses in `unfetched`. */
   async snapshot(items: readonly ReaderItem[]): Promise<boolean> {
     const ids = items
       .filter(wantsSnapshot)

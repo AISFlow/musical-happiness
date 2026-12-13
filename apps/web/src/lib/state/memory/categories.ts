@@ -41,6 +41,26 @@ export function fileAsNew(world: World, userId: string, container: Container): v
   tellCategories(world, userId, container.workspaceId);
 }
 
+/** Removes `container` from `userId`'s categories in its workspace and notifies that user. */
+export function withoutContainer(world: World, userId: string, container: Container): void {
+  let changed = false;
+  for (const category of categoriesIn(world, userId, container.workspaceId)) {
+    const idsBefore = category.containerIds.length;
+    const hiddenBefore = category.hiddenContainerIds.length;
+    category.containerIds = category.containerIds.filter((other) => other !== container.id);
+    category.hiddenContainerIds = category.hiddenContainerIds.filter(
+      (other) => other !== container.id,
+    );
+    if (
+      category.containerIds.length !== idsBefore ||
+      category.hiddenContainerIds.length !== hiddenBefore
+    ) {
+      changed = true;
+    }
+  }
+  if (changed) tellCategories(world, userId, container.workspaceId);
+}
+
 /** The calls of categories, each of which enters the workspace it names first. */
 export type CategoryMethod =
   | 'categories'

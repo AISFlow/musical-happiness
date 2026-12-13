@@ -36,6 +36,7 @@
   let searchQuery = $state('');
   let searching = $state(false);
   let searchRan = $state(false);
+  let searchedFor = $state('');
   let searchResults = $state.raw<TripPlaceCandidate[]>([]);
   let searchError = $state('');
   let searchSeq = 0;
@@ -44,11 +45,40 @@
   let parseInput = $state('');
   let parsing = $state(false);
   let parsed = $state.raw<TripParsedLocation | undefined>(undefined);
+  let parsedFor = $state('');
   let parseError = $state('');
   let parseSeq = 0;
 
   let insertedNotice = $state('');
   let alive = true;
+
+  const searchMatchesInput = $derived(
+    !searching && !searchError && searchedFor !== '' && searchedFor === searchQuery.trim(),
+  );
+  const activeParsed = $derived(
+    !parsing && !parseError && parsed && parsedFor === parseInput.trim() ? parsed : undefined,
+  );
+
+  function resetSearch(): void {
+    searchSeq += 1;
+    searchAbort?.abort();
+    searchAbort = undefined;
+    searching = false;
+    searchRan = false;
+    searchedFor = '';
+    searchResults = [];
+    searchError = '';
+    insertedNotice = '';
+  }
+
+  function resetParse(): void {
+    parseSeq += 1;
+    parsing = false;
+    parsed = undefined;
+    parsedFor = '';
+    parseError = '';
+    insertedNotice = '';
+  }
 
   onDestroy(() => {
     alive = false;
@@ -65,16 +95,25 @@
     searchAbort?.abort();
     const stop = (searchAbort = new AbortController());
     searching = true;
+    searchRan = false;
+    searchedFor = '';
+    searchResults = [];
     searchError = '';
     insertedNotice = '';
     try {
       const api = await edit.api();
       const found = await api.searchPlaces(edit.workspaceId, edit.tripId, query, stop.signal);
-      if (!alive || turn !== searchSeq) return;
+      if (!alive || turn !== searchSeq || searchQuery.trim() !== query) return;
       searchResults = found;
+      searchedFor = query;
       searchRan = true;
     } catch (error: unknown) {
-      if (!alive || turn !== searchSeq || stop.signal.aborted) return;
+      if (!alive || turn !== searchSeq || stop.signal.aborted || searchQuery.trim() !== query) {
+        return;
+      }
+      searchResults = [];
+      searchedFor = '';
+      searchRan = false;
       searchError = tripGeoProblem(error, m.trip_geo_search_failed);
     } finally {
       if (alive && turn === searchSeq) {
@@ -90,16 +129,20 @@
     if (parsing || text === '') return;
     const turn = ++parseSeq;
     parsing = true;
+    parsed = undefined;
+    parsedFor = '';
     parseError = '';
     insertedNotice = '';
     try {
       const api = await edit.api();
       const found = await api.parseLocation(edit.workspaceId, edit.tripId, text);
-      if (!alive || turn !== parseSeq) return;
+      if (!alive || turn !== parseSeq || parseInput.trim() !== text) return;
       parsed = found;
+      parsedFor = text;
     } catch (error: unknown) {
-      if (!alive || turn !== parseSeq) return;
+      if (!alive || turn !== parseSeq || parseInput.trim() !== text) return;
       parsed = undefined;
+      parsedFor = '';
       parseError = tripGeoProblem(error, m.trip_geo_parse_invalid);
     } finally {
       if (alive && turn === parseSeq) parsing = false;
@@ -130,6 +173,7 @@
         disabled={!searchAllowed}
         data-testid="trip-geo-search-input"
         class="roomy:h-touch roomy:text-base"
+        oninput={resetSearch}
       />
       <Button
         type="submit"
@@ -153,11 +197,11 @@
         {searchError}
       </p>
     {/if}
-    {#if searchRan && searchResults.length === 0 && !searchError}
+    {#if searchMatchesInput && searchRan && searchResults.length === 0}
       <p class="text-xs text-muted-foreground" data-testid="trip-geo-search-empty">
         {m.trip_geo_search_empty()}
       </p>
-    {:else if searchResults.length > 0}
+    {:else if searchMatchesInput && searchResults.length > 0}
       <ul class="grid gap-1.5" data-testid="trip-geo-search-results">
         {#each searchResults as place (place.googlePlaceId)}
           <li class="flex items-start justify-between gap-2 rounded-md border bg-background p-2">
@@ -201,9 +245,7 @@
         placeholder="https://maps.google.com/… · 35.6586, 139.7454"
         data-testid="trip-geo-parse-input"
         class="roomy:h-touch roomy:text-base"
-        oninput={() => {
-          parseError = '';
-        }}
+        oninput={resetParse}
       />
       <Button
         type="submit"
@@ -222,8 +264,8 @@
         {parseError}
       </p>
     {/if}
-    {#if parsed}
-      {@const found = parsed}
+    {#if activeParsed}
+      {@const found = activeParsed}
       <div
         class="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background p-2 text-xs"
         data-testid="trip-geo-parse-result"

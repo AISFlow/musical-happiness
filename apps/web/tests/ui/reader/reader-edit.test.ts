@@ -114,6 +114,59 @@ describe('a feed of the reader', () => {
     expect(title.value).toBe('Mine now');
     expect(store.feeds[0]?.title).toBe('Example news');
   });
+
+  it('sends only changed feed fields and ignores a stale in-flight loadFeeds after editFeed commits', async () => {
+    let finishStaleRead!: (value: Awaited<ReturnType<ReaderApi['feeds']>>) => void;
+    let feedReadSignal: AbortSignal | undefined;
+    const feeds = vi
+      .fn<ReaderApi['feeds']>()
+      .mockResolvedValueOnce({
+        feeds: [feed],
+        counts: { inboxUnread: 0, inbox: 0, starred: 0, archived: 0, total: 0 },
+        feedLimit: 200,
+        itemLimit: 20000,
+      })
+      .mockImplementationOnce(
+        (_ws, signal) =>
+          new Promise((resolve) => {
+            feedReadSignal = signal;
+            finishStaleRead = resolve;
+          }),
+      );
+    const patchFeed = vi.fn(
+      (_ws: string, _id: string, patch: { title?: string; folder?: string }) =>
+        Promise.resolve({ ...feed, ...patch }),
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(apiWith({ feeds, patchFeed })));
+    await store.loadFeeds();
+    render(ReaderFeeds, { props: { store } });
+
+    // Start a background feed refresh that will settle AFTER editFeed commits.
+    const staleLoad = store.loadFeeds();
+
+    await fireEvent.click(screen.getByTestId('reader-feed-edit-open'));
+    // Change ONLY folder; unchanged title must be omitted from the PATCH payload.
+    await fireEvent.input(screen.getByTestId('reader-feed-edit-folder'), {
+      target: { value: 'Daily' },
+    });
+    await fireEvent.submit(screen.getByTestId('reader-feed-edit'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-feed-edit')).toBeNull();
+    });
+    expect(patchFeed).toHaveBeenCalledWith('ws', 'feed-1', { folder: 'Daily' });
+    expect(feedReadSignal?.aborted).toBe(true);
+
+    // Resolving the stale pre-mutation loadFeeds must NOT overwrite the committed folder.
+    finishStaleRead({
+      feeds: [feed],
+      counts: { inboxUnread: 0, inbox: 0, starred: 0, archived: 0, total: 0 },
+      feedLimit: 200,
+      itemLimit: 20000,
+    });
+    await staleLoad;
+    expect(store.feeds[0]?.folder).toBe('Daily');
+  });
 });
 
 describe('a highlight in the reader', () => {
@@ -203,5 +256,31 @@ describe('a highlight in the reader', () => {
       'Only its creator or an admin can do this.',
     );
     expect(note.value).toBe('kept here');
+  });
+
+  it('sends only changed highlight fields when only colour is updated', async () => {
+    const patchHighlight = vi.fn(
+      (_ws: string, _place: unknown, change: { note?: string; color?: HighlightColor }) =>
+        Promise.resolve({ ...highlightOf('mine', true), ...change }),
+    );
+    const api = apiWith({
+      item: itemOf([highlightOf('mine', true)]),
+      patchHighlight,
+    });
+    const { store, detail } = await opened(api);
+    render(ReaderHighlights, { props: { store, detail } });
+
+    await fireEvent.click(screen.getByTestId('reader-highlight-edit-open'));
+    await fireEvent.click(screen.getByLabelText('Green'));
+    await fireEvent.submit(screen.getByTestId('reader-highlight-edit'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
+    });
+    expect(patchHighlight).toHaveBeenCalledWith(
+      'ws',
+      { itemId: 'art', highlightId: 'mine' },
+      { color: 'green' },
+    );
   });
 });

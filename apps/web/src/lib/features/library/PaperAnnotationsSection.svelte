@@ -127,32 +127,34 @@
         {m.app_retry()}
       </Button>
     </div>
-  {:else if annotations.length === 0}
+  {:else if annotations.length === 0 && !nextCursor}
     <p class="text-xs text-muted-foreground" data-testid="library-annotations-empty">
       {m.library_annotations_empty()}
     </p>
   {:else}
-    <ul class="flex flex-col gap-2" data-testid="library-annotations-list">
-      {#each annotations as annotation (`${annotation.ownerId}:${annotation.libraryId}:${annotation.annotationKey}`)}
-        <li
-          class="flex flex-col gap-1 rounded-md border bg-card p-3"
-          data-testid="library-annotation-item"
-        >
-          <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <Badge variant="outline">{TYPE_LABELS[annotation.annotationType]()}</Badge>
-            <span>{pageText(annotation)}</span>
-          </div>
-          {#if annotation.text}
-            <blockquote class="border-l-2 border-border pl-2.5 text-xs text-foreground">
-              {annotation.text}
-            </blockquote>
-          {/if}
-          {#if annotation.comment}
-            <p class="text-xs text-muted-foreground">{annotation.comment}</p>
-          {/if}
-        </li>
-      {/each}
-    </ul>
+    {#if annotations.length > 0}
+      <ul class="flex flex-col gap-2" data-testid="library-annotations-list">
+        {#each annotations as annotation (`${annotation.ownerId}:${annotation.libraryId}:${annotation.annotationKey}`)}
+          <li
+            class="flex flex-col gap-1 rounded-md border bg-card p-3"
+            data-testid="library-annotation-item"
+          >
+            <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              <Badge variant="outline">{TYPE_LABELS[annotation.annotationType]()}</Badge>
+              <span>{pageText(annotation)}</span>
+            </div>
+            {#if annotation.text}
+              <blockquote class="border-l-2 border-border pl-2.5 text-xs text-foreground">
+                {annotation.text}
+              </blockquote>
+            {/if}
+            {#if annotation.comment}
+              <p class="text-xs text-muted-foreground">{annotation.comment}</p>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if loadMoreFailed}
       <p class="text-xs text-destructive" role="alert">{m.library_annotations_failed()}</p>
     {/if}

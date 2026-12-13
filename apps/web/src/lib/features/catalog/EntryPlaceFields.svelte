@@ -29,22 +29,33 @@
 
   let parsing = $state(false);
   let parsed = $state.raw<TripParsedLocation | undefined>(undefined);
+  let parsedFor = $state('');
   let parseProblem = $state('');
+  let placeNameEdited = $state(false);
+  let parseAfterPaste = false;
   let parseSeq = 0;
   let controller: AbortController | undefined;
+
+  function cancelParse(): void {
+    parseSeq += 1;
+    controller?.abort();
+    controller = undefined;
+    parsing = false;
+    parsed = undefined;
+    parsedFor = '';
+    parseProblem = '';
+  }
 
   $effect(() => {
     const key = resetKey;
     untrack(() => {
       if (key === '') return;
-      parseSeq += 1;
-      controller?.abort();
-      controller = undefined;
-      parsing = false;
-      parsed = undefined;
-      parseProblem = '';
+      parseAfterPaste = false;
+      placeNameEdited = false;
+      cancelParse();
     });
     return () => {
+      parseAfterPaste = false;
       parseSeq += 1;
       controller?.abort();
       controller = undefined;
@@ -53,6 +64,9 @@
 
   const canParse = $derived(
     Boolean(hub.api.parseLocation) && !parsing && draft.locationText.trim() !== '',
+  );
+  const activeParsed = $derived(
+    parsed && parsedFor === draft.locationText.trim() ? parsed : undefined,
   );
 
   async function parseText(raw: string): Promise<void> {
@@ -63,18 +77,22 @@
     const stop = new AbortController();
     controller = stop;
     parsing = true;
+    parsed = undefined;
+    parsedFor = '';
     parseProblem = '';
     try {
       const result = await hub.api.parseLocation(hub.workspaceId, text, stop.signal);
-      if (turn !== parseSeq) return;
+      if (turn !== parseSeq || stop.signal.aborted || draft.locationText.trim() !== text) return;
       parsed = result;
+      parsedFor = text;
       draft.clearPlace = false;
-      if (result.label && draft.placeName.trim() === '') {
+      if (result.label && !placeNameEdited && draft.placeName.trim() === '') {
         draft.placeName = result.label;
       }
     } catch (failure: unknown) {
-      if (turn !== parseSeq || stop.signal.aborted) return;
+      if (turn !== parseSeq || stop.signal.aborted || draft.locationText.trim() !== text) return;
       parsed = undefined;
+      parsedFor = '';
       parseProblem =
         isBackendError(failure) && failure.status === 400
           ? m.catalog_location_unread()
@@ -89,8 +107,15 @@
 
   function handlePaste(event: ClipboardEvent): void {
     if (!hub.api.parseLocation) return;
-    const pasted = event.clipboardData?.getData('text').trim() ?? '';
-    if (pasted !== '') void parseText(pasted);
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (pasted === '') return;
+    parseAfterPaste = true;
+    queueMicrotask(() => {
+      if (!parseAfterPaste) return;
+      parseAfterPaste = false;
+      const currentText = draft.locationText.trim();
+      if (currentText !== '') void parseText(currentText);
+    });
   }
 </script>
 
@@ -101,7 +126,14 @@
       {m.catalog_entry_placed_at({
         place: current.placeName || `${current.lat.toFixed(4)}, ${current.lng.toFixed(4)}`,
       })}
-      <button type="button" class="link" onclick={() => (draft.clearPlace = true)}>
+      <button
+        type="button"
+        class="link"
+        onclick={() => {
+          draft.clearPlace = true;
+          cancelParse();
+        }}
+      >
         {m.catalog_entry_clear_place()}
       </button>
     </p>
@@ -118,8 +150,11 @@
         aria-invalid={parseProblem ? true : undefined}
         bind:value={draft.locationText}
         oninput={() => {
-          parsed = undefined;
-          parseProblem = '';
+          cancelParse();
+          if (parseAfterPaste) {
+            parseAfterPaste = false;
+            if (draft.locationText.trim() !== '') void parseText(draft.locationText);
+          }
         }}
         onpaste={handlePaste}
       />
@@ -138,11 +173,11 @@
       {/if}
     </div>
   </div>
-  {#if parsed}
+  {#if activeParsed}
     <p class="parsed" role="status" data-testid="catalog-entry-location-parsed">
       {m.catalog_location_parsed({
-        coords: `${parsed.lat.toFixed(4)}, ${parsed.lng.toFixed(4)}`,
-      })}{parsed.label ? ` · ${parsed.label}` : ''}
+        coords: `${activeParsed.lat.toFixed(4)}, ${activeParsed.lng.toFixed(4)}`,
+      })}{activeParsed.label ? ` · ${activeParsed.label}` : ''}
     </p>
   {/if}
   {#if parseProblem}
@@ -154,7 +189,14 @@
   <div class="pair">
     <label class="field">
       <span>{m.catalog_entry_place_name()}</span>
-      <Input data-testid="catalog-entry-place-name" maxlength={200} bind:value={draft.placeName} />
+      <Input
+        data-testid="catalog-entry-place-name"
+        maxlength={200}
+        bind:value={draft.placeName}
+        oninput={() => {
+          placeNameEdited = true;
+        }}
+      />
     </label>
     <label class="field">
       <span>{m.catalog_entry_region()}</span>

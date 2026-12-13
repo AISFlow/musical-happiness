@@ -32,7 +32,7 @@ import type { DiaryStore } from './diary.svelte.ts';
 import { reactiveBrowserTimeZone } from './device-time-zone.svelte.ts';
 import type { EmbeddedBoards } from './embedded-board.svelte.ts';
 import { KeptSaves } from './kept-saves.svelte.ts';
-import { readerOf } from './memberships.svelte.ts';
+import { noteMembership, readerOf } from './memberships.svelte.ts';
 import { hiddenContainersOf, sidebarOf, type SidebarCategory } from './order.ts';
 import { SidebarWrites } from './sidebar-writes.ts';
 import { Transfers, type RunWatch } from './transfers.svelte.ts';
@@ -387,6 +387,7 @@ export class Workspace {
    */
   async leaveContainer(containerId: string): Promise<void> {
     await this.backend.leaveContainer(containerId);
+    noteMembership(this, containerId, []);
     this.evictContainer(containerId);
     await this.#refresh();
   }

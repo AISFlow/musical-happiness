@@ -341,4 +341,135 @@ describe('trip geo tools in TripScreen', () => {
     expect(screen.getByTestId('trip-geo-search-submit')).toBeDisabled();
     expect(screen.getByTestId('trip-geo-search-unset')).toBeTruthy();
   });
+
+  it('invalidates pending and displayed route results when destination or mode changes', async () => {
+    const trip = makeTrip({ allowExternalGeo: true });
+    trip.extractedPlaces.push({
+      noteId: 'note-1',
+      sectionKind: 'day',
+      dayDate: '2027-05-01',
+      ordinal: 3,
+      line: 3,
+      label: 'Ueno Park',
+      lat: 35.7148,
+      lng: 139.7731,
+      source: 'google_maps_url',
+    });
+
+    let finishFirst!: (value: {
+      distanceKm: number;
+      transitMinutes: number;
+      source: 'google_routes';
+    }) => void;
+    const computeRoute = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        distanceKm: 11.4,
+        transitMinutes: 32,
+        source: 'google_routes' as const,
+      });
+
+    render(TripScreen, {
+      props: {
+        trip,
+        edit: makeEditStore({ computeRoute }),
+        noteId: 'note-1',
+        onNote: vi.fn(),
+        files: FILES,
+        locale: 'en',
+        tab: 'map',
+        onTab: vi.fn(),
+      },
+    });
+
+    const destSelect = screen.getByTestId<HTMLSelectElement>('trip-geo-route-to');
+    const modeSelect = screen.getByTestId<HTMLSelectElement>('trip-geo-route-mode');
+    const submitBtn = screen.getByTestId<HTMLButtonElement>('trip-geo-route-submit');
+
+    // Start computing route 1 (Shibuya -> Tokyo Tower), then switch destination while pending.
+    await fireEvent.click(submitBtn);
+    expect(computeRoute).toHaveBeenCalledTimes(1);
+
+    const thirdOption = destSelect.options[2]?.value ?? '';
+    await fireEvent.change(destSelect, { target: { value: thirdOption } });
+    // Late response for the old destination must be discarded and submit is immediately usable.
+    finishFirst({ distanceKm: 5.2, transitMinutes: 18, source: 'google_routes' });
+    await Promise.resolve();
+    expect(screen.queryByTestId('trip-geo-route-result')).toBeNull();
+    expect(submitBtn.disabled).toBe(false);
+
+    // Compute route 2 for the new destination, then switch travel mode -> result clears.
+    await fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId('trip-geo-route-result')).toHaveTextContent(
+        '11 km · 32 min · Map directions',
+      );
+    });
+    await fireEvent.change(modeSelect, { target: { value: 'drive' } });
+    expect(screen.queryByTestId('trip-geo-route-result')).toBeNull();
+  });
+
+  it('clears stale place search and parsed results when input changes or a newer search fails', async () => {
+    const searchPlaces = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          googlePlaceId: 'gp-1',
+          title: 'Senso-ji',
+          formattedAddress: 'Asakusa',
+          lat: 35.7148,
+          lng: 139.7967,
+        },
+      ])
+      .mockRejectedValueOnce(new BackendError(503, { detail: 'upstream down' }));
+    const parseLocation = vi.fn().mockResolvedValueOnce({
+      lat: 35.6762,
+      lng: 139.6503,
+      label: 'Meiji Shrine',
+      source: 'coordinates',
+    });
+
+    render(TripScreen, {
+      props: {
+        trip: makeTrip({ allowExternalGeo: true }),
+        edit: makeEditStore({ searchPlaces, parseLocation }),
+        noteId: 'note-1',
+        onNote: vi.fn(),
+        onInsertPlace: vi.fn().mockResolvedValue(true),
+        files: FILES,
+        locale: 'en',
+        tab: 'map',
+        onTab: vi.fn(),
+      },
+    });
+
+    const searchInput = screen.getByTestId<HTMLInputElement>('trip-geo-search-input');
+    await fireEvent.input(searchInput, { target: { value: 'Senso-ji' } });
+    await fireEvent.click(screen.getByTestId('trip-geo-search-submit'));
+    await screen.findByText('Senso-ji');
+
+    // Editing search input clears stale actionable results immediately.
+    await fireEvent.input(searchInput, { target: { value: 'Kyoto' } });
+    expect(screen.queryByTestId('trip-geo-search-results')).toBeNull();
+
+    // Failing search keeps stale results cleared and shows error.
+    await fireEvent.click(screen.getByTestId('trip-geo-search-submit'));
+    await screen.findByTestId('trip-geo-search-error');
+    expect(screen.queryByTestId('trip-geo-search-results')).toBeNull();
+
+    // Editing parse input clears stale parsed result immediately.
+    const parseInput = screen.getByTestId<HTMLInputElement>('trip-geo-parse-input');
+    await fireEvent.input(parseInput, { target: { value: '35.6762, 139.6503' } });
+    await fireEvent.click(screen.getByTestId('trip-geo-parse-submit'));
+    await screen.findByTestId('trip-geo-parse-result');
+
+    await fireEvent.input(parseInput, { target: { value: '35.0, 139.0' } });
+    expect(screen.queryByTestId('trip-geo-parse-result')).toBeNull();
+  });
 });

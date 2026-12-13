@@ -33,6 +33,8 @@
     containerId?: string | undefined;
     targetKind?: CitationTargetKind | undefined;
     canEdit: boolean;
+    /** Runs citation mutations inside the container's join-on-write gate when supplied. */
+    writeJoined?: (<T>(write: () => Promise<T>) => Promise<T>) | undefined;
   }
 
   let {
@@ -44,6 +46,7 @@
     containerId,
     targetKind = 'card',
     canEdit,
+    writeJoined,
   }: Props = $props();
 
   const isWikiPage = $derived(targetKind === 'wiki_page');
@@ -146,15 +149,18 @@
         page,
         quote: quoteInput.trim() || null,
       };
-      const created =
+      const run = <T,>(write: () => Promise<T>): Promise<T> =>
+        writeJoined ? writeJoined(write) : write();
+      const created = await run(() =>
         wikiPage && activeContainerId
-          ? await api.createBlockCitation?.(
+          ? (api.createBlockCitation?.(
               activeWorkspaceId,
               activeContainerId,
               activeTargetId,
               body,
-            )
-          : await api.createCardCitation(activeWorkspaceId, activeTargetId, body);
+            ) ?? Promise.resolve(undefined))
+          : api.createCardCitation(activeWorkspaceId, activeTargetId, body),
+      );
       if (turn !== seq || !created) return;
       citations = [...citations, created];
       pageInput = null;
@@ -197,16 +203,18 @@
     try {
       const api = await loader();
       if (turn !== seq) return;
-      if (wikiPage && activeContainerId) {
-        await api.deleteBlockCitation?.(
-          activeWorkspaceId,
-          activeContainerId,
-          activeTargetId,
-          citationId,
-        );
-      } else {
-        await api.deleteCardCitation(activeWorkspaceId, activeTargetId, citationId);
-      }
+      const run = <T,>(write: () => Promise<T>): Promise<T> =>
+        writeJoined ? writeJoined(write) : write();
+      await run(() =>
+        wikiPage && activeContainerId
+          ? (api.deleteBlockCitation?.(
+              activeWorkspaceId,
+              activeContainerId,
+              activeTargetId,
+              citationId,
+            ) ?? Promise.resolve())
+          : api.deleteCardCitation(activeWorkspaceId, activeTargetId, citationId),
+      );
       if (turn !== seq) return;
       citations = citations.filter((c) => c.id !== citationId);
     } catch (error: unknown) {

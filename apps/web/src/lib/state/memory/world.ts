@@ -197,6 +197,8 @@ export class World {
   readonly orgSsoRequired = new Map<string, boolean>();
   /** Shared organizations scheduled for deletion and eligible for operator purge. */
   readonly pendingOrgDeletions = new Set<string>();
+  /** Shared organizations already purged by an operator: their workspaces are no longer reachable. */
+  readonly purgedOrgIds = new Set<string>();
   /** Shared organizations the operator turned the secret accounting data module on for. */
   readonly secretAccountingOrgs = new Set<string>();
   /** Email verification timestamps by user ID. */

@@ -37,6 +37,10 @@
   const targetKey = $derived(`${wiki.wikiId}\u0000${pageId}`);
   const closedFor = (_key: string): boolean => false;
   let open = $derived(closedFor(targetKey));
+
+  function writeJoined<T>(write: () => Promise<T>): Promise<T> {
+    return wiki.writeJoined(write);
+  }
 </script>
 
 {#if shown && workspaceId}
@@ -61,6 +65,7 @@
         blockId={pageId}
         targetKind="wiki_page"
         canEdit={wiki.canEdit}
+        {writeJoined}
       />
     {/snippet}
   </LazyDialog>
