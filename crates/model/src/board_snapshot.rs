@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Block, Card, Container, ContainerMember, ContainerPermissions, User};
+use crate::{Block, Card, Container, ContainerMember, ContainerPermissions, ContainerRole, User};
 
 /// The most people a board's snapshot tells of by name ([`BoardSnapshot::users`]): those
 /// its first page of cards names first (who made the board, who made and last changed
@@ -32,6 +32,16 @@ pub struct BoardSnapshot {
     pub members: Vec<ContainerMember>,
     /// What the reader may do there, as `getMyContainerPermissions` answers it.
     pub permissions: ContainerPermissions,
+    /// What joining this open board would grant the reader; omitted when already a member
+    /// or when joining is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub join_permissions: Option<ContainerPermissions>,
+    /// The role joining this open board would grant the reader; omitted when already a
+    /// member or when joining is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub join_role: Option<ContainerRole>,
     /// The people the board, its cards and its members name that the reader sees in the
     /// workspace, as `getWorkspaceUsersById` answers for them: who made the board, who
     /// made and last changed each card, whom the cards are given to, and the members,

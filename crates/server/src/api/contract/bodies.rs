@@ -12,6 +12,7 @@
     reason = "these types describe request bodies; nothing is decoded into them"
 )]
 
+use fvoci_model::container::InitialContainerMembers;
 use fvoci_model::{
     AutomationAction, AutomationCondition, AutomationTrigger, BlockType, Body, CardOpen,
     CardPropertyDefinition, CategoryType, ContainerRole, ContainerVisibility, Credential, Density,
@@ -109,6 +110,10 @@ pub(crate) struct NewBoard {
     /// view: an `after` that names one is 400. Not with `scaffold`.
     #[schema(nullable = false)]
     first_view: Option<NewBoardView>,
+    /// Optional initial direct user and team grants created atomically with the board in
+    /// the same database transaction.
+    #[schema(nullable = false)]
+    members: Option<InitialContainerMembers>,
 }
 
 /// A card to make.

@@ -1,0 +1,449 @@
+//! API integration tests for atomic initial `members` on `createBoard` and `createWiki` (`5d`):
+//! - Happy path: private board (with `firstView` and with `scaffold`) and private wiki
+//!   created with initial direct user grants and workspace team grants in one transaction.
+//! - Atomic rollback: invalid UUID, unknown user, cross-workspace user, cross-organization
+//!   user, cross-workspace/cross-org team, workspace guest assigned `admin`
+//!   (`guest_role_limit`), duplicate user/team, and creator with non-admin role leave zero
+//!   containers, views, `container_members`, or `container_teams` rows in the database.
+
+use fvoci_model::{Container, ContainerMember, ContainerRole, WorkspaceRole, new_id};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+use crate::board_snapshot::make_guest;
+use crate::boards::another_workspace;
+use crate::common::{ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer};
+
+#[derive(Debug, PartialEq, Eq)]
+struct DbCounts {
+    containers: i64,
+    blocks: i64,
+    container_members: i64,
+    container_teams: i64,
+}
+
+async fn count_rows(th: &TestServer) -> DbCounts {
+    let scalar = async |table: &str| -> i64 {
+        let query = format!("SELECT COUNT(*)::text FROM {table}");
+        th.app
+            .store()
+            .system()
+            .texts_unchecked(&query)
+            .await
+            .expect("count query")
+            .into_iter()
+            .next()
+            .expect("count row")
+            .parse()
+            .expect("integer count")
+    };
+    DbCounts {
+        containers: scalar("containers").await,
+        blocks: scalar("blocks").await,
+        container_members: scalar("container_members").await,
+        container_teams: scalar("container_teams").await,
+    }
+}
+
+#[tokio::test]
+async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
+    let th = Setup::native().start().await.init_basic().await;
+    let admin = &th.client;
+    let admin_id = admin.me().await.id;
+    let editor = &th.client2;
+    let editor_id = editor.me().await.id;
+    let viewer = th.add_user("init-viewer").await;
+    let viewer_id = viewer.me().await.id;
+    let team_user = th.add_user("init-team-user").await;
+    let team_user_id = team_user.me().await.id;
+    let outsider = th.add_user("init-outsider").await;
+
+    let team: Value = admin
+        .post(&format!("{ROOT_WS}/teams"), &json!({"name": "Reviewers"}))
+        .await
+        .ok_json();
+    let team_id = team["id"].as_str().expect("team id");
+    admin
+        .put(
+            &format!("{ROOT_WS}/teams/{team_id}/members/{team_user_id}"),
+            &json!({}),
+        )
+        .await
+        .check_no_content();
+
+    // 1. Private board with firstView + initial users (including creator as admin) + team.
+    let board: Container = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({
+                "visibility": "private",
+                "title": "Secret Roadmap",
+                "firstView": {"title": "Kanban", "viewType": "board"},
+                "members": {
+                    "users": [
+                        {"userId": admin_id, "role": "admin"},
+                        {"userId": editor_id, "role": "editor"},
+                        {"userId": viewer_id, "role": "viewer"},
+                    ],
+                    "teams": [
+                        {"teamId": team_id, "role": "commenter"},
+                    ],
+                },
+            }),
+        )
+        .await
+        .created_json();
+
+    let views: Vec<Value> = admin
+        .get(&format!("{ROOT_WS}/boards/{}/views", board.id))
+        .await
+        .ok_json();
+    assert_eq!(views.len(), 1, "firstView created in the same transaction");
+    assert_eq!(views[0]["title"], json!("Kanban"));
+
+    let members: Vec<ContainerMember> = admin
+        .get(&format!("{ROOT_WS}/containers/{}/members", board.id))
+        .await
+        .ok_json();
+    let role_of = |uid: &str| {
+        members
+            .iter()
+            .find(|m| m.user_id == uid)
+            .map(ContainerMember::effective_role)
+    };
+    assert_eq!(role_of(&admin_id), Some(ContainerRole::Admin));
+    assert_eq!(role_of(&editor_id), Some(ContainerRole::Editor));
+    assert_eq!(role_of(&viewer_id), Some(ContainerRole::Viewer));
+    assert_eq!(role_of(&team_user_id), Some(ContainerRole::Commenter));
+
+    // Verify real permissions on the created private board.
+    editor
+        .post(
+            &format!("{ROOT_WS}/boards/{}/cards", board.id),
+            &json!({"title": "Editor Card"}),
+        )
+        .await
+        .check_created();
+    viewer
+        .get(&format!("{ROOT_WS}/containers/{}", board.id))
+        .await
+        .check_ok();
+    viewer
+        .post(
+            &format!("{ROOT_WS}/boards/{}/cards", board.id),
+            &json!({"title": "Viewer Denied"}),
+        )
+        .await
+        .check_forbidden();
+    let team_perms: Value = team_user
+        .get(&format!("{ROOT_WS}/containers/{}/my-permissions", board.id))
+        .await
+        .ok_json();
+    assert_eq!(team_perms["canComment"], json!(true));
+    assert_eq!(team_perms["canEdit"], json!(false));
+    outsider
+        .get(&format!("{ROOT_WS}/containers/{}", board.id))
+        .await
+        .check_not_found();
+
+    assert_scaffolded_board_and_wiki_initial_members(
+        admin, editor, &editor_id, &team_user, team_id, &outsider,
+    )
+    .await;
+
+    th.teardown().await;
+}
+
+async fn assert_scaffolded_board_and_wiki_initial_members(
+    admin: &crate::common::Client,
+    editor: &crate::common::Client,
+    editor_id: &str,
+    team_user: &crate::common::Client,
+    team_id: &str,
+    outsider: &crate::common::Client,
+) {
+    let scaffolded: Container = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({
+                "visibility": "private",
+                "title": "Scaffolded Secret",
+                "scaffold": true,
+                "members": {"users": [{"userId": editor_id, "role": "editor"}]},
+            }),
+        )
+        .await
+        .created_json();
+    assert_ne!(
+        scaffolded.card_properties.len(),
+        0,
+        "scaffolded board has default properties"
+    );
+    editor
+        .get(&format!("{ROOT_WS}/containers/{}", scaffolded.id))
+        .await
+        .check_ok();
+
+    let wiki: Container = admin
+        .post(
+            &format!("{ROOT_WS}/wikis"),
+            &json!({
+                "visibility": "private",
+                "title": "Private Knowledge",
+                "members": {
+                    "users": [{"userId": editor_id, "role": "editor"}],
+                    "teams": [{"teamId": team_id, "role": "viewer"}],
+                },
+            }),
+        )
+        .await
+        .created_json();
+    editor
+        .post(
+            &format!("{ROOT_WS}/wikis/{}/pages", wiki.id),
+            &json!({"title": "Design Doc"}),
+        )
+        .await
+        .check_created();
+    team_user
+        .get(&format!("{ROOT_WS}/containers/{}", wiki.id))
+        .await
+        .check_ok();
+    outsider
+        .get(&format!("{ROOT_WS}/containers/{}", wiki.id))
+        .await
+        .check_not_found();
+}
+
+struct RollbackIds {
+    admin_id: String,
+    valid_user_id: String,
+    guest_id: String,
+    other_ws_user_id: String,
+    other_ws_team: String,
+    foreign_user_id: String,
+    foreign_team_id: String,
+}
+
+async fn seed_rollback_ids(th: &TestServer) -> RollbackIds {
+    let admin_id = th.client.me().await.id;
+    let valid_user_id = th.client2.me().await.id;
+    let guest_id = th.add_user("init-guest").await.me().await.id;
+    make_guest(th, &guest_id).await;
+
+    let other_ws_user_id = th.add_user("other-ws-user").await.me().await.id;
+    let other_ws_id = another_workspace(th, &admin_id).await;
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE workspace_members SET role = 'admin' WHERE workspace_id = '{other_ws_id}' \
+             AND user_id = '{admin_id}'"
+        ))
+        .await
+        .expect("promote admin in other workspace");
+    th.app
+        .store()
+        .add_workspace_member(&other_ws_id, &other_ws_user_id, WorkspaceRole::Member)
+        .await
+        .expect("join other workspace");
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "DELETE FROM workspace_members WHERE workspace_id = '{ROOT_WORKSPACE_ID}' \
+             AND user_id = '{other_ws_user_id}'"
+        ))
+        .await
+        .expect("remove from root workspace");
+    let other_ws_team = th
+        .app
+        .store()
+        .create_team(&other_ws_id, "Other Workspace Team", &admin_id)
+        .await
+        .expect("create team in other workspace");
+
+    let ws = fvoci_model::Workspace {
+        id: new_id(),
+        ..fvoci_model::Workspace::default()
+    };
+    let other_org_id = th
+        .app
+        .store()
+        .system()
+        .create_organization("Foreign Org", &ws)
+        .await
+        .expect("foreign org");
+    let foreign_store = th
+        .app
+        .store()
+        .system()
+        .for_org(&other_org_id)
+        .expect("foreign scoped store");
+    let mut foreign_user = fvoci_model::User {
+        id: new_id(),
+        username: "foreign_user".to_owned(),
+        email: "foreign_user@sample.com".to_owned(),
+        ..fvoci_model::User::default()
+    };
+    foreign_store
+        .create_user(&mut foreign_user)
+        .await
+        .expect("foreign user");
+    foreign_store
+        .execute_unchecked(&format!(
+            "UPDATE workspace_members SET role = 'admin' WHERE workspace_id = '{}' AND user_id = '{}'",
+            ws.id, foreign_user.id
+        ))
+        .await
+        .expect("foreign ws admin");
+    let foreign_team_id = foreign_store
+        .create_team(&ws.id, "Foreign Team", &foreign_user.id)
+        .await
+        .expect("foreign team");
+
+    RollbackIds {
+        admin_id,
+        valid_user_id,
+        guest_id,
+        other_ws_user_id,
+        other_ws_team,
+        foreign_user_id: foreign_user.id,
+        foreign_team_id,
+    }
+}
+
+async fn assert_board_and_wiki_rollback(
+    th: &TestServer,
+    label: &str,
+    members: &Value,
+    expected_status: StatusCode,
+    expected_pointer: &str,
+    before: &DbCounts,
+) {
+    for (kind, path, payload) in [
+        (
+            "board",
+            format!("{ROOT_WS}/boards"),
+            json!({
+                "visibility": "private",
+                "title": format!("Aborted Board {label}"),
+                "firstView": {"title": "Aborted View", "viewType": "board"},
+                "members": members,
+            }),
+        ),
+        (
+            "wiki",
+            format!("{ROOT_WS}/wikis"),
+            json!({
+                "visibility": "private",
+                "title": format!("Aborted Wiki {label}"),
+                "members": members,
+            }),
+        ),
+    ] {
+        let resp = th.client.post(&path, &payload).await;
+        assert_eq!(
+            resp.status,
+            expected_status,
+            "{kind} ({label}): {}",
+            resp.text()
+        );
+        let body: Value = resp.value();
+        let pointer = body["pointer"]
+            .as_str()
+            .or_else(|| body["errors"][0]["pointer"].as_str());
+        assert_eq!(pointer, Some(expected_pointer), "{kind} ({label}): {body}");
+        if expected_status == StatusCode::FORBIDDEN {
+            assert_eq!(
+                body["reason"],
+                json!("guest_role_limit"),
+                "{kind} ({label})"
+            );
+        }
+        assert_eq!(
+            &count_rows(th).await,
+            before,
+            "{kind} ({label}) rolled back"
+        );
+    }
+}
+
+#[tokio::test]
+async fn create_board_and_wiki_roll_back_atomically_on_invalid_or_cross_org_members() {
+    let th = Setup::native().start().await.init_basic().await;
+    let ids = seed_rollback_ids(&th).await;
+    let before = count_rows(&th).await;
+
+    let bad_user_cases = [
+        (
+            "unknown uuid",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}, {"userId": new_id(), "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/users/1/userId",
+        ),
+        (
+            "cross-workspace user",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}, {"userId": ids.other_ws_user_id, "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/users/1/userId",
+        ),
+        (
+            "cross-org user",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}, {"userId": ids.foreign_user_id, "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/users/1/userId",
+        ),
+        (
+            "cross-workspace team",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}], "teams": [{"teamId": ids.other_ws_team, "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/teams/0/teamId",
+        ),
+        (
+            "cross-org team",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}], "teams": [{"teamId": ids.foreign_team_id, "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/teams/0/teamId",
+        ),
+        (
+            "guest as admin",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}, {"userId": ids.guest_id, "role": "admin"}]}),
+            StatusCode::FORBIDDEN,
+            "/members/users/1/role",
+        ),
+        (
+            "duplicate user",
+            json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}, {"userId": ids.valid_user_id, "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/users/1/userId",
+        ),
+        (
+            "creator non-admin",
+            json!({"users": [{"userId": ids.admin_id, "role": "viewer"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/users/0/role",
+        ),
+    ];
+
+    for (label, members, status, ptr) in &bad_user_cases {
+        assert_board_and_wiki_rollback(&th, label, members, *status, ptr, &before).await;
+    }
+
+    for path in [format!("{ROOT_WS}/boards"), format!("{ROOT_WS}/wikis")] {
+        let resp = th
+            .client
+            .post(
+                &path,
+                &json!({"visibility": "private", "title": "Null Members", "members": null}),
+            )
+            .await;
+        assert_eq!(
+            resp.status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {}",
+            resp.text()
+        );
+        assert_eq!(count_rows(&th).await, before);
+    }
+
+    th.teardown().await;
+}

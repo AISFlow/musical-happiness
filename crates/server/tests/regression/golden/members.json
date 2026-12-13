@@ -59,6 +59,7 @@
     "body": [
       {
         "containerId": "<id:3>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:2>"
       }
@@ -99,6 +100,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:5>"
     }
@@ -166,6 +168,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "viewer",
       "role": "viewer",
       "userId": "<id:6>"
     }
@@ -177,6 +180,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "viewer",
       "role": "viewer",
       "userId": "<id:6>"
     }
@@ -189,16 +193,19 @@
     "body": [
       {
         "containerId": "<id:3>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:2>"
       },
       {
         "containerId": "<id:3>",
+        "effectiveRole": "editor",
         "role": "editor",
         "userId": "<id:5>"
       },
       {
         "containerId": "<id:3>",
+        "effectiveRole": "viewer",
         "role": "viewer",
         "userId": "<id:6>"
       }
@@ -211,6 +218,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "commenter",
       "role": "commenter",
       "userId": "<id:6>"
     }
@@ -320,6 +328,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:4>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:6>"
     }
@@ -331,6 +340,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:4>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:6>"
     }
@@ -384,11 +394,13 @@
     "body": [
       {
         "containerId": "<id:3>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:2>"
       },
       {
         "containerId": "<id:3>",
+        "effectiveRole": "editor",
         "role": "editor",
         "userId": "<id:5>"
       }
@@ -516,6 +528,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "viewer",
       "role": "viewer",
       "userId": "<id:5>"
     }
@@ -567,6 +580,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "commenter",
       "role": "commenter",
       "userId": "<id:5>"
     }
@@ -578,6 +592,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "commenter",
       "role": "commenter",
       "userId": "<id:5>"
     }
@@ -589,6 +604,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "commenter",
       "role": "commenter",
       "userId": "<id:6>"
     }
@@ -600,6 +616,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:6>"
     }
@@ -611,6 +628,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "editor",
       "role": "editor",
       "userId": "<id:6>"
     }
@@ -622,6 +640,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:7>",
+      "effectiveRole": "admin",
       "role": "admin",
       "userId": "<id:2>"
     }
@@ -634,16 +653,19 @@
     "body": [
       {
         "containerId": "<id:7>",
+        "effectiveRole": "admin",
         "role": "admin",
         "userId": "<id:2>"
       },
       {
         "containerId": "<id:7>",
+        "effectiveRole": "commenter",
         "role": "commenter",
         "userId": "<id:5>"
       },
       {
         "containerId": "<id:7>",
+        "effectiveRole": "editor",
         "role": "editor",
         "userId": "<id:6>"
       }

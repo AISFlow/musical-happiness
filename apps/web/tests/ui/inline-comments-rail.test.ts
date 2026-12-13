@@ -81,6 +81,8 @@ describe('InlineCommentsRail component', () => {
         threadId: '01930000-0000-7000-8000-00000000e010',
         authorId: '01930000-0000-7000-8000-00000000c001',
         body: 'Needs citation',
+        canEdit: true,
+        canDelete: true,
         editedAt: null,
         createdAt: 1_700_000_000_000,
       },

@@ -1,9 +1,11 @@
 //! Boards and board membership.
 
 mod error;
+mod initial_members;
 mod kind;
 mod member;
 mod patch;
+mod read;
 mod role;
 mod search;
 
@@ -14,9 +16,14 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use error::ContainerError;
+pub use initial_members::{
+    CheckedInitialMembers, CheckedInitialTeam, CheckedInitialUser, INITIAL_MEMBERS_MAX,
+    InitialContainerMember, InitialContainerMembers, InitialContainerTeam,
+};
 pub use kind::{ContainerKind, ContainerKinds, ParseContainerKindError};
 pub use member::{ContainerMember, ContainerMemberPatch, MemberRef};
 pub use patch::ContainerPatch;
+pub use read::{ContainerRead, MyContainerPermissions};
 pub use role::{ContainerRole, MinimumRole};
 pub use search::{ContainerSearchField, ParseContainerSearchFieldError};
 

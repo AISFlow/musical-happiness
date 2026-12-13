@@ -119,6 +119,9 @@ impl App {
     ) -> Result<TripSnapshot, AppError> {
         let on = self.reach(user_id, container_id).await?;
         let container = on.require(ContainerPermission::View, READ_DENIED)?.clone();
+        let my_permissions = on
+            .access()
+            .map_or_default(super::ContainerAccess::my_permissions);
         let read = self.store().read_trip(container_id).await?;
         let (notes, plan) = places_off_thread(read.notes).await?;
         let settlement = compute_trip_settlement(&read.settings, &read.travelers, &read.expenses);
@@ -133,6 +136,9 @@ impl App {
             expenses: read.expenses,
             settlement,
             geo_status,
+            permissions: my_permissions.permissions,
+            join_permissions: my_permissions.join_permissions,
+            join_role: my_permissions.join_role,
         })
     }
 

@@ -80,9 +80,13 @@ struct MemberPlace {
 )]
 async fn handle_get_workspace_members(ws: InWorkspace) -> ApiResult {
     let ws = managing(ws)?;
-    Ok(json_response(
-        &ws.app.workspace_members(&ws.workspace_id).await?,
-    ))
+    let actor = ws.actor();
+    let mut members = ws.app.workspace_members(&ws.workspace_id).await?;
+    for member in &mut members {
+        member.assignable_roles =
+            permissions::assignable_workspace_roles(actor, ws.kind, member.role);
+    }
+    Ok(json_response(&members))
 }
 
 /// Change what a member is in a workspace
@@ -119,7 +123,7 @@ async fn handle_set_workspace_role(
 ) -> ApiResult {
     let ws = managing_people(ws)?;
     let change: WorkspaceRoleChange = decode_object(&body)?;
-    let member = ws
+    let mut member = ws
         .app
         .change_workspace_role(
             &ws.workspace_id,
@@ -128,6 +132,11 @@ async fn handle_set_workspace_role(
             &ws.caller.user_id,
         )
         .await?;
+    let mut actor = ws.actor();
+    if place.user_id == ws.caller.user_id {
+        actor.workspace = Some(member.role);
+    }
+    member.assignable_roles = permissions::assignable_workspace_roles(actor, ws.kind, member.role);
     Ok(json_response(&member))
 }
 

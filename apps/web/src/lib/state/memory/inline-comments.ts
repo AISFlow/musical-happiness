@@ -85,6 +85,8 @@ export class MemoryInlineComments implements InlineCommentsApi {
       threadId,
       authorId: this.#userId,
       body,
+      canEdit: true,
+      canDelete: true,
       editedAt: null,
       createdAt: now,
     };
@@ -129,6 +131,8 @@ export class MemoryInlineComments implements InlineCommentsApi {
       threadId,
       authorId: this.#userId,
       body,
+      canEdit: true,
+      canDelete: true,
       editedAt: null,
       createdAt: now,
     };

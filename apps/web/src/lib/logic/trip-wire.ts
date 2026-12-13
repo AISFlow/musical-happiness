@@ -8,6 +8,7 @@
  * Dates are `YYYY-MM-DD` and clocks `HH:MM`: wall-clock text of the place, never
  * instants.
  */
+import type { MemberRole } from './container-members.ts';
 import type { Container } from './wire.ts';
 
 export type TripTransitMode = 'drive' | 'walk' | 'transit' | 'flight' | 'ferry' | 'none';
@@ -192,13 +193,27 @@ export interface TripGeoStatus {
   operatorKeyAvailable: boolean;
 }
 
+export interface TripPermissions {
+  canComment: boolean;
+  canDelete: boolean;
+  canEdit: boolean;
+  canManageOthersComments: boolean;
+  canManageProperties: boolean;
+  canManageRoles: boolean;
+  canManageVisibility: boolean;
+  canShare: boolean;
+}
+
 export interface TripSnapshot {
   container: Container;
   daySummaries: TripDaySummary[];
   expenses: TripExpense[];
   extractedPlaces: TripNotePlace[];
   geoStatus: TripGeoStatus;
+  joinPermissions?: TripPermissions;
+  joinRole?: Exclude<MemberRole, ''>;
   notes: TripNote[];
+  permissions: TripPermissions;
   settings: TripSettings;
   settlement: TripSettlementSummary;
   travelers: TripTraveler[];

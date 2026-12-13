@@ -189,7 +189,7 @@ pub use calendar_feed::{
 };
 pub use category_containers::ContainerPlace;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use container_membership::Standing;
+pub use container_membership::{CreatedWithMembers, InitialMembersError, Standing};
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
 pub use course_exams::{

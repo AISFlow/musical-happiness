@@ -1,0 +1,266 @@
+//! Derived caller-scoped capability helpers built on top of [`super::grant`],
+//! [`super::comment_permission`], and [`super::may_become`].
+
+use fvoci_model::{
+    ContainerMember, ContainerPermissions, ContainerRole, MinimumRole, OrgKind, WorkspaceRole,
+};
+
+use super::{
+    Actor, CommentAction, ContainerFacts, ContainerPermission, ContainerScope, Grant,
+    WorkspacePermission, allows_in_workspace, comment_permission, grant, may_become,
+};
+
+/// What joining an open container would grant `actor`: the role joining grants
+/// (`minimum_role`) and the resulting [`ContainerPermissions`], or `None` when the caller
+/// is already a member (direct or team-inherited) or cannot join (private container,
+/// template, diary, guest, or non-member of the workspace).
+#[must_use]
+pub fn join_offer(
+    actor: Actor,
+    facts: ContainerFacts,
+    minimum_role: MinimumRole,
+) -> Option<(ContainerRole, ContainerPermissions)> {
+    if facts.scope != ContainerScope::OpenToRead || !actor.works_there() {
+        return None;
+    }
+    if facts.role.is_some() || facts.team_role.is_some() {
+        return None;
+    }
+    let join_role = ContainerRole::from(minimum_role);
+    let joined = grant(
+        actor,
+        ContainerFacts {
+            scope: facts.scope,
+            role: Some(join_role),
+            team_role: facts.team_role,
+        },
+    );
+    Some((join_role, joined.to_container_permissions()))
+}
+
+/// Whether a caller holding `grant` as `user_id` may edit a block comment authored by
+/// `author_id`, matching [`crate::app::Reached::require_on_comment`].
+#[must_use]
+pub fn can_edit_comment(grant: Grant, user_id: &str, author_id: &str) -> bool {
+    grant.allows(ContainerPermission::CommentCards)
+        && grant.allows(comment_permission(
+            user_id,
+            author_id,
+            CommentAction::Change,
+        ))
+}
+
+/// Whether a caller holding `grant` as `user_id` may delete a block comment authored by
+/// `author_id`, matching [`crate::app::Reached::require_on_comment`].
+#[must_use]
+pub fn can_delete_comment(grant: Grant, user_id: &str, author_id: &str) -> bool {
+    grant.allows(ContainerPermission::CommentCards)
+        && grant.allows(comment_permission(
+            user_id,
+            author_id,
+            CommentAction::Delete,
+        ))
+}
+
+/// Whether a caller holding `grant` as `user_id` may edit an inline comment message
+/// authored by `author_id`: only the author, while they hold comment permission.
+#[must_use]
+pub fn can_edit_inline_comment(grant: Grant, user_id: &str, author_id: Option<&str>) -> bool {
+    grant.allows(ContainerPermission::CommentCards) && author_id == Some(user_id)
+}
+
+/// Whether a caller holding `grant` as `user_id` may delete an inline comment message
+/// authored by `author_id`: the author (with comment permission) or a container admin.
+#[must_use]
+pub fn can_delete_inline_comment(grant: Grant, user_id: &str, author_id: Option<&str>) -> bool {
+    grant.allows(ContainerPermission::CommentCards)
+        && (author_id == Some(user_id) || grant.allows(ContainerPermission::ManageOthersComments))
+}
+
+/// Workspace roles `actor` may assign to a workspace member who currently holds `current`
+/// in an organization of `org_kind`, in display order (`admin`, `member`, `guest`).
+///
+/// Empty when the caller does not manage workspace members or in a personal space.
+#[must_use]
+pub fn assignable_workspace_roles(
+    actor: Actor,
+    org_kind: OrgKind,
+    current: WorkspaceRole,
+) -> Vec<WorkspaceRole> {
+    if org_kind == OrgKind::Personal
+        || !allows_in_workspace(actor, WorkspacePermission::ManageMembers)
+    {
+        return Vec::new();
+    }
+    WorkspaceRole::ALL
+        .into_iter()
+        .filter(|&to| may_become(current, to))
+        .collect()
+}
+
+/// The membership with `role` as its direct role.
+#[must_use]
+pub fn with_role(member: ContainerMember, role: ContainerRole) -> ContainerMember {
+    member.with_role(role)
+}
+
+/// The effective role a membership grants: the higher of its direct `role` and any
+/// `inherited_role`.
+#[must_use]
+pub fn role_of(member: &ContainerMember) -> ContainerRole {
+    member.effective_role()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::permissions::table::{GUEST, MEMBER, REMOVED, WORKSPACE_ADMIN};
+
+    #[test]
+    fn join_offer_matches_open_non_member_workers_only() {
+        let open = |role, team_role| ContainerFacts {
+            scope: ContainerScope::OpenToRead,
+            role,
+            team_role,
+        };
+
+        // Regular workspace worker on open container: gets minimum_role and its permissions.
+        let (role, perms) = join_offer(MEMBER, open(None, None), MinimumRole::Editor)
+            .expect("open container offers join to non-member worker");
+        assert_eq!(role, ContainerRole::Editor);
+        assert!(perms.can_edit && perms.can_comment && perms.can_manage_properties);
+        assert!(!perms.can_manage_roles && !perms.can_delete && !perms.can_manage_visibility);
+
+        let (role, perms) = join_offer(MEMBER, open(None, None), MinimumRole::Commenter)
+            .expect("commenter join offer");
+        assert_eq!(role, ContainerRole::Commenter);
+        assert!(!perms.can_edit && perms.can_comment);
+
+        let (role, perms) =
+            join_offer(MEMBER, open(None, None), MinimumRole::Viewer).expect("viewer join offer");
+        assert_eq!(role, ContainerRole::Viewer);
+        assert!(!perms.can_edit && !perms.can_comment);
+
+        // Workspace admin keeps manager permissions upon joining.
+        let (role, perms) = join_offer(WORKSPACE_ADMIN, open(None, None), MinimumRole::Editor)
+            .expect("workspace admin join offer");
+        assert_eq!(role, ContainerRole::Editor);
+        assert!(perms.can_edit && perms.can_manage_roles && perms.can_delete);
+        assert!(!perms.can_manage_visibility && !perms.can_share);
+
+        // Already a direct or team-inherited member -> None.
+        assert_eq!(
+            join_offer(
+                MEMBER,
+                open(Some(ContainerRole::Viewer), None),
+                MinimumRole::Editor
+            ),
+            None
+        );
+        assert_eq!(
+            join_offer(
+                MEMBER,
+                open(None, Some(ContainerRole::Viewer)),
+                MinimumRole::Editor
+            ),
+            None
+        );
+
+        // Guests, non-members, private containers, templates -> None.
+        assert_eq!(
+            join_offer(GUEST, open(None, None), MinimumRole::Editor),
+            None
+        );
+        assert_eq!(
+            join_offer(REMOVED, open(None, None), MinimumRole::Editor),
+            None
+        );
+        for scope in [
+            ContainerScope::InvitedOnly,
+            ContainerScope::OpenTemplate,
+            ContainerScope::InvitedOnlyTemplate,
+            ContainerScope::BuiltIn,
+        ] {
+            let facts = ContainerFacts {
+                scope,
+                role: None,
+                team_role: None,
+            };
+            assert_eq!(
+                join_offer(MEMBER, facts, MinimumRole::Editor),
+                None,
+                "{scope:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn comment_and_inline_comment_rights_match_handler_rules() {
+        let role_grant = |role| {
+            grant(
+                MEMBER,
+                ContainerFacts {
+                    scope: ContainerScope::InvitedOnly,
+                    role: Some(role),
+                    team_role: None,
+                },
+            )
+        };
+        let viewer = role_grant(ContainerRole::Viewer);
+        let commenter = role_grant(ContainerRole::Commenter);
+        let editor = role_grant(ContainerRole::Editor);
+        let admin = role_grant(ContainerRole::Admin);
+
+        // Viewer cannot edit or delete even their own historical comment.
+        assert!(!can_edit_comment(viewer, "u1", "u1"));
+        assert!(!can_delete_comment(viewer, "u1", "u1"));
+        assert!(!can_edit_inline_comment(viewer, "u1", Some("u1")));
+        assert!(!can_delete_inline_comment(viewer, "u1", Some("u1")));
+
+        // Commenter & editor: own yes, others no.
+        for g in [commenter, editor] {
+            assert!(can_edit_comment(g, "u1", "u1"));
+            assert!(can_delete_comment(g, "u1", "u1"));
+            assert!(!can_edit_comment(g, "u1", "u2"));
+            assert!(!can_delete_comment(g, "u1", "u2"));
+            assert!(can_edit_inline_comment(g, "u1", Some("u1")));
+            assert!(can_delete_inline_comment(g, "u1", Some("u1")));
+            assert!(!can_edit_inline_comment(g, "u1", Some("u2")));
+            assert!(!can_delete_inline_comment(g, "u1", Some("u2")));
+        }
+
+        // Container admin: block comments yes/yes for others; inline comments edit=no, delete=yes.
+        assert!(can_edit_comment(admin, "u1", "u2"));
+        assert!(can_delete_comment(admin, "u1", "u2"));
+        assert!(can_edit_inline_comment(admin, "u1", Some("u1")));
+        assert!(!can_edit_inline_comment(admin, "u1", Some("u2")));
+        assert!(can_delete_inline_comment(admin, "u1", Some("u2")));
+        assert!(!can_edit_inline_comment(admin, "u1", None));
+        assert!(can_delete_inline_comment(admin, "u1", None));
+    }
+
+    #[test]
+    fn assignable_workspace_roles_follow_may_become_and_space_kind() {
+        use WorkspaceRole::{Admin, Guest, Member};
+        assert_eq!(
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Admin),
+            vec![Admin, Member]
+        );
+        assert_eq!(
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Member),
+            vec![Admin, Member, Guest]
+        );
+        assert_eq!(
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Guest),
+            vec![Guest]
+        );
+        assert_eq!(
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Personal, Admin),
+            Vec::<WorkspaceRole>::new()
+        );
+        assert_eq!(
+            assignable_workspace_roles(MEMBER, OrgKind::Shared, Member),
+            Vec::<WorkspaceRole>::new()
+        );
+    }
+}

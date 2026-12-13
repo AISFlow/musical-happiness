@@ -72,7 +72,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("RestoredCards", Members::All),
     ("CopiedContainerResult", Members::All),
     ("WorkspaceEntry", Members::All),
-    ("BoardSnapshot", Members::All),
     (
         "ContainerMember",
         Members::AllBut(&["synthetic", "inheritedRole"]),
@@ -301,7 +300,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         "TripSettlementSummary",
         Members::AllBut(&["budgetHomeMinor", "remainingBudgetHomeMinor"]),
     ),
-    ("TripSnapshot", Members::All),
     ("SharedTripSnapshot", Members::AllBut(&["settlement"])),
     ("TripImportCounts", Members::All),
     ("TripImportResult", Members::All),

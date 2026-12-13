@@ -212,14 +212,38 @@ pub(crate) fn named_by(board: &Value, cards: &[Value], members: &[Value]) -> Vec
 /// what the reader may do there, and the people these name.
 pub(crate) async fn read_one_by_one(client: &Client, board: &str) -> Value {
     let read = async |path: String| -> Value { client.get(&path).await.ok_json() };
-    let board_value = read(format!("{ROOT_WS}/containers/{board}")).await;
+    let mut board_value = read(format!("{ROOT_WS}/containers/{board}")).await;
     let views = read(format!("{ROOT_WS}/boards/{board}/views")).await;
     let cards = read(format!(
         "{ROOT_WS}/boards/{board}/cards?page=0&perPage=1000"
     ))
     .await;
     let members = read(format!("{ROOT_WS}/containers/{board}/members")).await;
-    let permissions = read(format!("{ROOT_WS}/containers/{board}/my-permissions")).await;
+    let mut permissions = read(format!("{ROOT_WS}/containers/{board}/my-permissions")).await;
+    let join_permissions = permissions
+        .as_object_mut()
+        .expect("permissions object")
+        .remove("joinPermissions");
+    let join_role = permissions
+        .as_object_mut()
+        .expect("permissions object")
+        .remove("joinRole");
+    let board_obj = board_value.as_object_mut().expect("board object");
+    assert_eq!(
+        board_obj.remove("permissions").as_ref(),
+        Some(&permissions),
+        "getContainer.permissions matches getMyContainerPermissions"
+    );
+    assert_eq!(
+        board_obj.remove("joinPermissions"),
+        join_permissions,
+        "getContainer.joinPermissions matches getMyContainerPermissions"
+    );
+    assert_eq!(
+        board_obj.remove("joinRole"),
+        join_role,
+        "getContainer.joinRole matches getMyContainerPermissions"
+    );
     let named = named_by(
         &board_value,
         cards.as_array().expect("cards"),
@@ -234,7 +258,7 @@ pub(crate) async fn read_one_by_one(client: &Client, board: &str) -> Value {
             .await
             .ok_json()
     };
-    json!({
+    let mut assembled = json!({
         "board": board_value,
         "views": views,
         "cards": cards,
@@ -242,7 +266,14 @@ pub(crate) async fn read_one_by_one(client: &Client, board: &str) -> Value {
         "permissions": permissions,
         "users": users,
         "usersComplete": true,
-    })
+    });
+    if let Some(join_permissions) = join_permissions {
+        assembled["joinPermissions"] = join_permissions;
+    }
+    if let Some(join_role) = join_role {
+        assembled["joinRole"] = join_role;
+    }
+    assembled
 }
 
 /// Checks that `snapshot` holds `one_by_one`'s parts, and nothing else, as `who` reads

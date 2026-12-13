@@ -78,6 +78,8 @@ impl Store {
                     body: new.body.clone(),
                     edited_at: None,
                     created_at: now,
+                    can_edit: false,
+                    can_delete: false,
                 }],
                 anchored: None,
             })
@@ -137,6 +139,8 @@ impl Store {
                 body: new.body.clone(),
                 edited_at: None,
                 created_at: now,
+                can_edit: false,
+                can_delete: false,
             })
         })
         .await

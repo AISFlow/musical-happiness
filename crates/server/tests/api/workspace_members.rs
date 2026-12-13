@@ -165,6 +165,7 @@ async fn the_administrators_of_a_workspace_list_its_members() {
     assert_eq!(
         keys,
         [
+            "assignableRoles",
             "createdAt",
             "credentials",
             "customName",

@@ -413,18 +413,27 @@ fn container_member_json_members() {
         synthetic: true,
         inherited_role: Some(MinimumRole::Editor),
     };
-    // Direct role and inherited role remain distinguishable on the wire.
+    // Direct role, inherited role, and computed effectiveRole appear on the wire.
     assert_eq!(
         to_json(&member),
         json!({
             "containerId": "b",
             "userId": "u",
             "role": "viewer",
+            "effectiveRole": "editor",
             "synthetic": true,
             "inheritedRole": "editor",
         })
     );
     assert_eq!(member.effective_role(), ContainerRole::Editor);
+    let direct_admin = ContainerMember {
+        container_id: "b".to_owned(),
+        user_id: "u".to_owned(),
+        role: ContainerRole::Admin,
+        synthetic: false,
+        inherited_role: Some(MinimumRole::Viewer),
+    };
+    assert_eq!(to_json(&direct_admin)["effectiveRole"], json!("admin"));
 
     // Every closed-set role decodes and serializes identically, and invalid or missing
     // roles are refused.

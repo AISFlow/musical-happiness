@@ -15,7 +15,11 @@ pub(crate) fn is_zero(value: &i64) -> bool {
 }
 
 /// Deserializes a present field as `Some(T)`, refusing explicit JSON `null`.
-pub(crate) fn non_null<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+///
+/// # Errors
+///
+/// Returns the underlying deserialization error, including when the field value is `null`.
+pub fn non_null<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     T: Deserialize<'de>,
     D: Deserializer<'de>,

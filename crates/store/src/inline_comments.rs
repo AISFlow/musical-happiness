@@ -280,5 +280,7 @@ fn decode_message(row: &Row) -> Result<InlineCommentMessage, StoreError> {
         body: row.text(3)?,
         edited_at: row.opt_time(4)?,
         created_at: row.time(5)?,
+        can_edit: false,
+        can_delete: false,
     })
 }

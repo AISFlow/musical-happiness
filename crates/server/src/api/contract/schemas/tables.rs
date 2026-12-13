@@ -30,7 +30,31 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(synced_blocks::SYNCED_BLOCKS)
         .chain(SIGNED_UPLOADS)
         .chain(SEARCH_TRIP_DAY)
+        .chain(PERMISSIONS_AND_MEMBERS)
 }
+
+/// Caller-scoped container reads and atomic initial container member grants.
+const PERMISSIONS_AND_MEMBERS: &[(&str, Members)] = &[
+    (
+        "BoardSnapshot",
+        Members::AllBut(&["joinPermissions", "joinRole"]),
+    ),
+    (
+        "ContainerRead",
+        Members::AllBut(&["joinPermissions", "joinRole"]),
+    ),
+    (
+        "MyContainerPermissions",
+        Members::AllBut(&["joinPermissions", "joinRole"]),
+    ),
+    (
+        "TripSnapshot",
+        Members::AllBut(&["joinPermissions", "joinRole"]),
+    ),
+    ("InitialContainerMember", Members::All),
+    ("InitialContainerTeam", Members::All),
+    ("InitialContainerMembers", Members::Only(&[])),
+];
 
 /// The day of a trip that a search hit of a trip's day note carries (`SearchHit.tripDay`).
 const SEARCH_TRIP_DAY: &[(&str, Members)] =

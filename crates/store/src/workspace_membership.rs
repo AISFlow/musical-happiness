@@ -28,8 +28,7 @@ use crate::error::StoreError;
 use crate::trash::{self, TrashedRoles};
 use crate::{members, org_admin, person_names};
 
-/// How often a change is made anew because the user came onto another board while its
-/// locks were waited for.
+/// Retries when the user joins another board while locks are waited for.
 const ATTEMPTS: usize = 4;
 
 /// What became of a change to who is in a workspace.
@@ -348,6 +347,7 @@ impl FromRow for WorkspaceMember {
             role: role_from(&row.text(3)?)?,
             created_at: row.time(4)?,
             joined_as_org_admin: row.bool(5)?,
+            assignable_roles: Vec::new(),
         })
     }
 }

@@ -7472,9 +7472,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A board
-         * @description For a user who may see the board: a member of it, or for an open board anyone in
-         *     its workspace.
+         * A container (board, wiki, course, journal, trip, or diary) with caller permissions.
+         * @description For a user who may see the container: a member of it, or for an open container anyone
+         *     in its workspace. Includes caller-scoped `permissions` plus `joinPermissions` and
+         *     `joinRole` when the container is open and the caller is not yet a member.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -8195,8 +8196,9 @@ export interface paths {
         };
         /**
          * Caller's effective permissions on a container
-         * @description Returns the caller-scoped `ContainerPermissions` on `containerId` without embedding
-         *     caller permissions inside `Container` or WebSocket broadcasts.
+         * @description Returns caller-scoped `MyContainerPermissions` on `containerId` (current effective
+         *     permissions plus optional `joinPermissions`/`joinRole`) without embedding caller
+         *     permissions inside `Container` or WebSocket broadcasts.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -15111,6 +15113,16 @@ export interface components {
              *     which `getCards` reads from its second page on.
              */
             cards: components["schemas"]["Card"][];
+            /**
+             * @description What joining this open board would grant the reader; omitted when already a member
+             *     or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open board would grant the reader; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
             /** @description Its members, as `getMembers` lists them. */
             members: components["schemas"]["ContainerMember"][];
             /** @description What the reader may do there, as `getMyContainerPermissions` answers it. */
@@ -16448,10 +16460,14 @@ export interface components {
             writtenBy: string;
         };
         /**
-         * @description A comment as the comments of a card, a page or a unit list it: the block, and the
-         *     reactions to it.
+         * @description A comment as the comments of a card, a page, a unit, or a trip note list it: the
+         *     block, the reactions to it, and whether the caller may edit or delete it.
          */
         CommentWithReactions: components["schemas"]["Block"] & {
+            /** @description Whether the caller may delete this comment. */
+            canDelete: boolean;
+            /** @description Whether the caller may edit this comment. */
+            canEdit: boolean;
             /**
              * @description The reactions to it, the emoji it was first answered with first; left out
              *     where there are none.
@@ -16769,9 +16785,11 @@ export interface components {
         ContainerMember: {
             /** @description The identifier of the board. */
             containerId: string;
+            /** @description The user's effective role on the board: the higher of `role` and any `inheritedRole`. */
+            effectiveRole: components["schemas"]["ContainerRole"];
             /** @description The highest role inherited from teams; the direct `role` remains unchanged. */
             inheritedRole?: components["schemas"]["MinimumRole"];
-            /** @description The user's role on the board. */
+            /** @description The user's direct role on the board. */
             role: components["schemas"]["ContainerRole"];
             /** @description The membership has no directly stored role record. */
             synthetic?: boolean;
@@ -16841,6 +16859,25 @@ export interface components {
             canManageVisibility: boolean;
             /** @description Whether the caller may manage public read-token sharing links on the container. */
             canShare: boolean;
+        };
+        /**
+         * @description A container as its reader opens it (`getContainer`): the container with the caller's
+         *     current effective permissions and, for an open container the caller has not joined,
+         *     the role and permissions joining would grant.
+         */
+        ContainerRead: components["schemas"]["Container"] & {
+            /**
+             * @description What joining this open container would grant the caller; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open container would grant the caller; omitted when already
+             *     a member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
+            /** @description What the caller may currently do on this container. */
+            permissions: components["schemas"]["ContainerPermissions"];
         };
         /**
          * @description A role on a board, from least to most privileged.
@@ -19200,6 +19237,36 @@ export interface components {
          * @enum {string}
          */
         IngestStatus: "none" | "pending" | "running" | "done" | "skipped" | "dead_letter";
+        /** @description An initial direct user grant requested when creating a container. */
+        InitialContainerMember: {
+            /**
+             * @description Direct role on the new container (`viewer`, `commenter`, `editor`, or `admin`).
+             *     Workspace guests cannot be granted `admin`.
+             */
+            role: components["schemas"]["ContainerRole"];
+            /** @description Identifier of a member of the target workspace (including guests). */
+            userId: string;
+        };
+        /**
+         * @description Optional initial direct member and team grants written atomically when creating a
+         *     container (`NewBoard.members`, `NewWiki.members`).
+         */
+        InitialContainerMembers: {
+            /** @description Workspace team grants to create alongside the container (at most 200). */
+            teams?: components["schemas"]["InitialContainerTeam"][];
+            /** @description Direct user grants to create alongside the container creator (at most 200). */
+            users?: components["schemas"]["InitialContainerMember"][];
+        };
+        /** @description An initial workspace team grant requested when creating a container. */
+        InitialContainerTeam: {
+            /**
+             * @description Inherited role granted to current non-guest members of the team (`viewer`,
+             *     `commenter`, or `editor`; teams never hold `admin`).
+             */
+            role: components["schemas"]["MinimumRole"];
+            /** @description Identifier of a team belonging to the target workspace. */
+            teamId: string;
+        };
         /**
          * @description Where a new thread's text is, for who may comment on a body but not write in it: the
          *     start and end of the chosen text as relative positions of the Y library
@@ -19218,6 +19285,10 @@ export interface components {
             authorId?: string | null;
             /** @description Message text (`1..=4,000` characters). */
             body: string;
+            /** @description Whether the caller may delete this message. */
+            canDelete: boolean;
+            /** @description Whether the caller may edit this message. */
+            canEdit: boolean;
             /**
              * Format: int64
              * @description When the message was created, in Unix milliseconds.
@@ -20455,6 +20526,22 @@ export interface components {
          */
         Mood: "great" | "good" | "okay" | "bad" | "awful";
         /**
+         * @description Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus
+         *     what joining would grant when the container is open and the caller is not yet a member.
+         */
+        MyContainerPermissions: components["schemas"]["ContainerPermissions"] & {
+            /**
+             * @description What joining this open container would grant the caller; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open container would grant the caller; omitted when already
+             *     a member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
+        };
+        /**
          * @description The calling learner's own personal score on an exam.
          *
          *     Intentionally carries no user identifier and is never embedded for any user other than
@@ -20607,6 +20694,11 @@ export interface components {
             icon?: string;
             /** @description Whether the board is a template. */
             isTemplate?: boolean;
+            /**
+             * @description Optional initial direct user and team grants created atomically with the board in
+             *     the same database transaction.
+             */
+            members?: components["schemas"]["InitialContainerMembers"];
             /** @description The role a user gets who joins the board. Left out, `editor`. */
             minimumRole?: components["schemas"]["MinimumRole"];
             /** @description Free-form properties of the board itself. */
@@ -21152,14 +21244,13 @@ export interface components {
             description?: string;
             /** @description The wiki's icon, usually one emoji. Left out, none. */
             icon?: string;
+            /** @description Optional initial direct user and team grants created atomically with the wiki. */
+            members?: components["schemas"]["InitialContainerMembers"];
             /** @description The role a user gets who joins the wiki. Left out, `editor`. */
             minimumRole?: components["schemas"]["MinimumRole"];
             /** @description The wiki's title. Left out, empty. */
             title?: string;
-            /**
-             * @description Whether the wiki is `open`, for whoever works in the workspace to read, and to
-             *     join to write in it, or `private`, for whom it is shared with.
-             */
+            /** @description Whether the wiki is `open` (workspace workers read & join) or `private` (invited). */
             visibility: components["schemas"]["ContainerVisibility"];
         };
         /**
@@ -26499,8 +26590,20 @@ export interface components {
             extractedPlaces: components["schemas"]["TripNotePlace"][];
             /** @description Whether this trip may ask the server's map proxy, and with which key. */
             geoStatus: components["schemas"]["TripGeoStatus"];
+            /**
+             * @description What joining this open trip would grant the caller; omitted when already a member
+             *     or when joining is unavailable.
+             */
+            joinPermissions?: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The role joining this open trip would grant the caller; omitted when already a
+             *     member or when joining is unavailable.
+             */
+            joinRole?: components["schemas"]["ContainerRole"];
             /** @description The notes, in their order, with their bodies as last stored. */
             notes: components["schemas"]["TripNote"][];
+            /** @description What the caller may currently do on this trip. */
+            permissions: components["schemas"]["ContainerPermissions"];
             /** @description The trip's dates, currencies, rates, budget and privacy toggles. */
             settings: components["schemas"]["TripSettings"];
             /**
@@ -27678,6 +27781,11 @@ export interface components {
         };
         /** @description A member of a workspace, as its administrators list them. */
         WorkspaceMember: components["schemas"]["PersonName"] & {
+            /**
+             * @description Workspace roles the caller may assign to this member (empty when the caller cannot
+             *     change their role, e.g. in a personal space).
+             */
+            assignableRoles: components["schemas"]["WorkspaceRole"][];
             /**
              * Format: int64
              * @description When the user became a member, in milliseconds since the Unix epoch.
@@ -39720,13 +39828,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The board. */
+            /** @description The container with caller permissions. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Container"];
+                    "application/json": components["schemas"]["ContainerRead"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -41092,7 +41200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContainerPermissions"];
+                    "application/json": components["schemas"]["MyContainerPermissions"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

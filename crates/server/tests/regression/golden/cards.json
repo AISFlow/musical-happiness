@@ -45,6 +45,7 @@
     "content_type": "application/json",
     "body": {
       "containerId": "<id:3>",
+      "effectiveRole": "viewer",
       "role": "viewer",
       "userId": "<id:4>"
     }

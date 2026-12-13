@@ -6,7 +6,10 @@
 //! Every check of a route that names a board asks [`App::container_access`], and decides by
 //! the [`Grant`] it gives; nothing else reads a membership to decide what a user may do.
 
-use fvoci_model::{Container, ContainerMember, ContainerRole, Upload, UploadPurpose};
+use fvoci_model::container::{ContainerRead, MyContainerPermissions};
+use fvoci_model::{
+    Container, ContainerMember, ContainerPermissions, ContainerRole, Upload, UploadPurpose,
+};
 use fvoci_store::DeletedContainer;
 
 use super::App;
@@ -37,6 +40,53 @@ impl ContainerAccess {
         let direct = self.member.is_some();
         let inherited = self.actor.works_there() && self.team_role.is_some();
         self.actor.workspace.is_some() && (direct || inherited)
+    }
+
+    /// What joining this open container would grant the caller, or `None` when already a
+    /// member or when joining is unavailable.
+    #[must_use]
+    pub fn join_offer(&self) -> Option<(ContainerRole, ContainerPermissions)> {
+        if !self.grant.allows(permissions::ContainerPermission::Join) {
+            return None;
+        }
+        permissions::join_offer(
+            self.actor,
+            ContainerFacts {
+                scope: ContainerScope::of(&self.container),
+                role: self.member.as_ref().map(|member| member.role),
+                team_role: self.team_role,
+            },
+            self.container.minimum_role,
+        )
+    }
+
+    /// Caller-scoped effective permissions and optional open-container join offer.
+    #[must_use]
+    pub fn my_permissions(&self) -> MyContainerPermissions {
+        let offer = self.join_offer();
+        MyContainerPermissions {
+            permissions: self.grant.to_container_permissions(),
+            join_permissions: offer.map(|(_, permissions)| permissions),
+            join_role: offer.map(|(role, _)| role),
+        }
+    }
+
+    /// Turns this access decision into a [`ContainerRead`], redacting content fields when
+    /// the caller only manages the container ([`Grant::manages_only`]).
+    #[must_use]
+    pub fn into_read(self) -> ContainerRead {
+        let my = self.my_permissions();
+        let container = if self.grant.manages_only() {
+            as_managed(self.container)
+        } else {
+            self.container
+        };
+        ContainerRead {
+            container,
+            permissions: my.permissions,
+            join_permissions: my.join_permissions,
+            join_role: my.join_role,
+        }
     }
 }
 

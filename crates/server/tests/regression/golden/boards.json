@@ -180,6 +180,16 @@
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": true,
+        "canDelete": true,
+        "canEdit": true,
+        "canManageOthersComments": true,
+        "canManageProperties": true,
+        "canManageRoles": true,
+        "canManageVisibility": true,
+        "canShare": true
+      },
       "properties": {
         "color": "blue"
       },
@@ -219,9 +229,30 @@
       "id": "<id:5>",
       "isBuiltin": false,
       "isTemplate": false,
+      "joinPermissions": {
+        "canComment": true,
+        "canDelete": false,
+        "canEdit": true,
+        "canManageOthersComments": false,
+        "canManageProperties": true,
+        "canManageRoles": false,
+        "canManageVisibility": false,
+        "canShare": false
+      },
+      "joinRole": "editor",
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": false,
+        "canDelete": false,
+        "canEdit": false,
+        "canManageOthersComments": false,
+        "canManageProperties": false,
+        "canManageRoles": false,
+        "canManageVisibility": false,
+        "canShare": false
+      },
       "properties": {},
       "showDescription": false,
       "templateVersion": 0,
@@ -838,6 +869,16 @@
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": true,
+        "canDelete": true,
+        "canEdit": true,
+        "canManageOthersComments": true,
+        "canManageProperties": true,
+        "canManageRoles": true,
+        "canManageVisibility": true,
+        "canShare": true
+      },
       "properties": {
         "color": "red"
       },
@@ -1172,6 +1213,16 @@
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": true,
+        "canDelete": true,
+        "canEdit": true,
+        "canManageOthersComments": true,
+        "canManageProperties": true,
+        "canManageRoles": true,
+        "canManageVisibility": true,
+        "canShare": true
+      },
       "properties": {
         "color": "red"
       },
