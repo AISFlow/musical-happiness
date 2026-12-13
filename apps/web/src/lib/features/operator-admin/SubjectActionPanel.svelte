@@ -11,12 +11,13 @@
   import KeyRoundIcon from '@lucide/svelte/icons/key-round';
   import MailCheckIcon from '@lucide/svelte/icons/mail-check';
   import PauseCircleIcon from '@lucide/svelte/icons/pause-circle';
+  import ShieldIcon from '@lucide/svelte/icons/shield';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import { onDestroy } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { OperatorUserSummary } from '$lib/state/backend.ts';
+  import { isBackendError, type OperatorUserSummary } from '$lib/state/backend.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
@@ -51,6 +52,7 @@
 
   let suspendConfirmOpen = $state(false);
   let verifyConfirmOpen = $state(false);
+  let adminConfirmOpen = $state(false);
   let eraseDialogOpen = $state(false);
   let ssoConfirmOpen = $state(false);
   const emptyEraseProblem = (_key: string): string => '';
@@ -179,6 +181,32 @@
       if (!done || !alive || user.id !== targetId) return;
       actionReason = '';
       statusMessage = m.operator_action_sso_done({ orgId });
+    });
+  }
+
+  async function confirmAdminChange(): Promise<void> {
+    const targetId = user.id;
+    const targetUsername = user.username;
+    const nextAdmin = !user.isAdmin;
+    await runAction(targetId, async () => {
+      try {
+        const updated = await store.setUserAdmin(targetId, nextAdmin);
+        if (!updated || !alive || user.id !== targetId) return;
+        statusMessage = updated.isAdmin
+          ? m.operator_action_grant_admin_done({ username: targetUsername })
+          : m.operator_action_revoke_admin_done({ username: targetUsername });
+      } catch (error) {
+        if (
+          alive &&
+          user.id === targetId &&
+          isBackendError(error) &&
+          error.reason === 'last_admin'
+        ) {
+          problemMessage = m.operator_action_revoke_admin_last();
+          return;
+        }
+        throw error;
+      }
     });
   }
 </script>
@@ -339,6 +367,23 @@
 
       <Button
         type="button"
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={working}
+        data-testid="operator-action-admin"
+        onclick={() => {
+          problemMessage = '';
+          adminConfirmOpen = true;
+        }}
+      >
+        <ShieldIcon class="size-4" aria-hidden="true" />
+        <span>
+          {user.isAdmin ? m.operator_action_revoke_admin() : m.operator_action_grant_admin()}
+        </span>
+      </Button>
+
+      <Button
+        type="button"
         variant="destructive"
         class="roomy:min-h-touch"
         disabled={working}
@@ -422,6 +467,19 @@
   confirmLabel={m.operator_action_release_sso()}
   destructive
   onConfirm={() => void confirmReleaseSso()}
+/>
+
+<ConfirmDialog
+  bind:open={adminConfirmOpen}
+  title={user.isAdmin
+    ? m.operator_confirm_revoke_admin_title({ username: user.username })
+    : m.operator_confirm_grant_admin_title({ username: user.username })}
+  description={user.isAdmin
+    ? m.operator_confirm_revoke_admin_desc({ username: user.username })
+    : m.operator_confirm_grant_admin_desc({ username: user.username })}
+  confirmLabel={user.isAdmin ? m.operator_action_revoke_admin() : m.operator_action_grant_admin()}
+  destructive={user.isAdmin}
+  onConfirm={() => void confirmAdminChange()}
 />
 
 <EraseUserDialog

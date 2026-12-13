@@ -363,3 +363,83 @@ export function deleteMemoryFeedback(world: World, feedbackId: string): boolean 
   world.feedbackSubmissions.splice(idx, 1);
   return true;
 }
+
+/** Permanently purges a pending-deletion organization and records destruction and audit rows. */
+export async function purgeMemoryOrganization(
+  world: World,
+  actorUserId: string,
+  orgId: string,
+  reason: string,
+): Promise<void> {
+  const trimmed = orgId.trim();
+  if (!world.pendingOrgDeletions.has(trimmed)) {
+    throw new BackendError(404, { detail: 'no such organization waiting to be deleted' });
+  }
+  world.pendingOrgDeletions.delete(trimmed);
+  for (const [uid, list] of world.organizations) {
+    world.organizations.set(
+      uid,
+      list.filter((org) => org.id !== trimmed),
+    );
+  }
+  const subjectRef = await digestRef(`org:${trimmed}`);
+  world.privacyDestructionLog.push({
+    id: world.newId(),
+    subjectRef,
+    kind: 'org_purged_operator',
+    actorChannel: 'web_admin',
+    actorUserId,
+    reason,
+    destroyedItems: { organization: 1 },
+    createdAt: world.now(),
+  });
+  recordMemoryAudit(world, actorUserId, 'org_purged', reason, {
+    targetOrgId: trimmed,
+    detail: { subjectRef },
+  });
+}
+
+/** Grants or revokes instance admin on `targetUserId`, enforcing the `last_admin` invariant. */
+export function setMemoryUserAdmin(
+  world: World,
+  actorUserId: string,
+  targetUserId: string,
+  isAdmin: boolean,
+): User {
+  const actor = world.users.get(actorUserId);
+  if (!actor || isGone(actor)) throw new BackendError(401, { detail: 'no session' });
+  if (actor.isAdmin !== true) {
+    throw new BackendError(403, {
+      reason: 'admin_required',
+      detail: 'only an administrator of the instance may do this',
+    });
+  }
+  const target = world.users.get(targetUserId);
+  if (!target || isGone(target)) throw new BackendError(404, { detail: 'no such user' });
+  const otherAdmins = [...world.users.values()].filter(
+    (u) =>
+      u.id !== targetUserId &&
+      !isGone(u) &&
+      u.deletedAt === undefined &&
+      u.processingSuspendedAt === undefined &&
+      u.isAdmin === true,
+  ).length;
+  if (!isAdmin && target.isAdmin === true && otherAdmins === 0) {
+    throw new BackendError(409, {
+      reason: 'last_admin',
+      detail: 'the instance must keep an administrator',
+    });
+  }
+  target.isAdmin = isAdmin;
+  world.adminPrivilegeLog.push({
+    id: world.newId(),
+    actorUserId,
+    actorChannel: 'web_admin',
+    targetUserId,
+    granted: isAdmin,
+    reason: 'instance admin role updated',
+    clientIp: '127.0.0.1',
+    createdAt: world.now(),
+  });
+  return copy(target);
+}
