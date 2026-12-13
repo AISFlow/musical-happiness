@@ -48,6 +48,7 @@
   import CardBacklinks from './CardBacklinks.svelte';
   import CardBody from './CardBody.svelte';
   import CardComments from './CardComments.svelte';
+  import CardFormConsent from './CardFormConsent.svelte';
   import CommentReactions from './CommentReactions.svelte';
   import CardHeader from './CardHeader.svelte';
   import CardParentBar from './CardParentBar.svelte';
@@ -274,6 +275,7 @@
         {/snippet}
       </CardTitle>
       <CardProperties {board} {view} card={summary} {onOpenCard} />
+      <CardFormConsent {board} card={summary} />
       {#if cardLocations.length > 0}
         <section
           class="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3"

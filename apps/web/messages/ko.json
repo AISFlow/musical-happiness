@@ -5911,5 +5911,13 @@
   "operator_confirm_grant_admin_title": "{username} 계정에 인스턴스 관리자 권한을 부여할까요?",
   "operator_confirm_grant_admin_desc": "{username} 계정이 이 운영자 콘솔을 포함한 인스턴스 관리 권한을 갖게 됩니다.",
   "operator_confirm_revoke_admin_title": "{username} 계정의 인스턴스 관리자 권한을 회수할까요?",
-  "operator_confirm_revoke_admin_desc": "{username} 계정의 인스턴스 관리자 권한과 운영자 콘솔 접근 권한이 해제됩니다."
+  "operator_confirm_revoke_admin_desc": "{username} 계정의 인스턴스 관리자 권한과 운영자 콘솔 접근 권한이 해제됩니다.",
+  "card_form_consent_title": "접수 폼 동의 기록",
+  "card_form_consent_accepted": "동의 시각: {when}",
+  "card_form_consent_digest": "다이제스트: {digest}",
+  "card_form_consent_failed": "접수 폼 동의 기록을 불러오지 못했습니다.",
+  "catalog_location_parse": "위치 읽기",
+  "catalog_location_parsing": "읽는 중…",
+  "catalog_location_parsed": "좌표: {coords}",
+  "catalog_location_parse_failed": "지금은 위치를 읽지 못했습니다. 다시 시도해 주세요."
 }

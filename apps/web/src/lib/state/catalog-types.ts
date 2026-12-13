@@ -4,6 +4,7 @@
  * rating, a one-line review, a day, tags, an optional place and an optional cover photo.
  * The API is fetched on demand (`Backend.catalogs`), with the catalog screen.
  */
+import type { TripParsedLocation } from '../logic/trip-wire.ts';
 import type { ColdStartWarning } from './reader-types.ts';
 
 export type CatalogCategory = 'dining' | 'cafe_drink' | 'book' | 'film' | 'exhibition' | 'other';
@@ -218,6 +219,12 @@ export interface CatalogsApi {
     file: File,
     target: { catalogId?: string | undefined; category?: CatalogCategory | undefined },
   ): Promise<CatalogPlacesImported>;
+  /** Reads coordinates and an optional label from a map link or coordinate text (offline). */
+  parseLocation?(
+    workspaceId: string,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<TripParsedLocation>;
 }
 
 export interface CatalogsOfBackend {

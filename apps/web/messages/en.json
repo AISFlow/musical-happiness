@@ -5911,5 +5911,13 @@
   "operator_confirm_grant_admin_title": "Grant instance admin to {username}?",
   "operator_confirm_grant_admin_desc": "Gives {username} instance administrator access, including this operator console and instance administration.",
   "operator_confirm_revoke_admin_title": "Revoke instance admin from {username}?",
-  "operator_confirm_revoke_admin_desc": "Removes {username}'s instance administrator privileges and access to this operator console."
+  "operator_confirm_revoke_admin_desc": "Removes {username}'s instance administrator privileges and access to this operator console.",
+  "card_form_consent_title": "Intake form consent",
+  "card_form_consent_accepted": "Agreed {when}",
+  "card_form_consent_digest": "Digest: {digest}",
+  "card_form_consent_failed": "Could not load the intake form consent record.",
+  "catalog_location_parse": "Read place",
+  "catalog_location_parsing": "Reading…",
+  "catalog_location_parsed": "Coordinates: {coords}",
+  "catalog_location_parse_failed": "Could not read that location right now. Try again."
 }
