@@ -3,8 +3,10 @@
   server refuses is said under the fields, and what was typed stays there.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { on } from 'svelte/events';
 
+  import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ReaderFeed } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -26,6 +28,20 @@
   let title = $state(untrack(() => feed.title));
   let folder = $state(untrack(() => feed.folder));
   let problem = $state('');
+  let titleInput = $state<HTMLInputElement | null>(null);
+
+  onMount(() => {
+    focusRevealed(titleInput);
+  });
+
+  function handleEscape(node: HTMLFormElement): () => void {
+    return on(node, 'keydown', (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || store.busy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onDone();
+    });
+  }
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -45,8 +61,9 @@
   }
 </script>
 
-<form class="edit" onsubmit={save} data-testid="reader-feed-edit">
+<form class="edit" onsubmit={save} {@attach handleEscape} data-testid="reader-feed-edit">
   <Input
+    bind:ref={titleInput}
     bind:value={title}
     aria-label={m.reader_feed_title_label()}
     maxlength={300}

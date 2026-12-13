@@ -50,6 +50,8 @@
   let parseSeq = 0;
 
   let insertedNotice = $state('');
+  let insertError = $state('');
+  let insertSeq = 0;
   let alive = true;
 
   const searchMatchesInput = $derived(
@@ -69,6 +71,7 @@
     searchResults = [];
     searchError = '';
     insertedNotice = '';
+    insertError = '';
   }
 
   function resetParse(): void {
@@ -78,12 +81,14 @@
     parsedFor = '';
     parseError = '';
     insertedNotice = '';
+    insertError = '';
   }
 
   onDestroy(() => {
     alive = false;
     searchSeq += 1;
     parseSeq += 1;
+    insertSeq += 1;
     searchAbort?.abort();
   });
 
@@ -100,6 +105,7 @@
     searchResults = [];
     searchError = '';
     insertedNotice = '';
+    insertError = '';
     try {
       const api = await edit.api();
       const found = await api.searchPlaces(edit.workspaceId, edit.tripId, query, stop.signal);
@@ -133,6 +139,7 @@
     parsedFor = '';
     parseError = '';
     insertedNotice = '';
+    insertError = '';
     try {
       const api = await edit.api();
       const found = await api.parseLocation(edit.workspaceId, edit.tripId, text);
@@ -151,11 +158,22 @@
 
   async function insertPlace(label: string, lat: number, lng: number): Promise<void> {
     if (!onInsertPlace) return;
-    const ok = await onInsertPlace(placeMarkdown(label, lat, lng));
-    if (alive && ok) {
-      insertedNotice = m.trip_geo_inserted({
-        place: label || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
-      });
+    const turn = ++insertSeq;
+    insertedNotice = '';
+    insertError = '';
+    try {
+      const ok = await onInsertPlace(placeMarkdown(label, lat, lng));
+      if (!alive || turn !== insertSeq) return;
+      if (ok) {
+        insertedNotice = m.trip_geo_inserted({
+          place: label || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+        });
+      } else {
+        insertError = m.trip_geo_insert_failed();
+      }
+    } catch {
+      if (!alive || turn !== insertSeq) return;
+      insertError = m.trip_geo_insert_failed();
     }
   }
 </script>
@@ -169,6 +187,7 @@
       <Input
         id={`${uid}-search`}
         bind:value={searchQuery}
+        maxlength={500}
         placeholder={m.trip_geo_search_placeholder()}
         disabled={!searchAllowed}
         data-testid="trip-geo-search-input"
@@ -203,7 +222,7 @@
       </p>
     {:else if searchMatchesInput && searchResults.length > 0}
       <ul class="grid gap-1.5" data-testid="trip-geo-search-results">
-        {#each searchResults as place (place.googlePlaceId)}
+        {#each searchResults as place, index (`${place.googlePlaceId}:${index}`)}
           <li class="flex items-start justify-between gap-2 rounded-md border bg-background p-2">
             <div class="min-w-0 flex-1">
               <p class="truncate text-xs font-medium text-foreground">{place.title}</p>
@@ -241,6 +260,7 @@
       <Input
         id={`${uid}-parse`}
         inputmode="url"
+        maxlength={500}
         bind:value={parseInput}
         placeholder="https://maps.google.com/… · 35.6586, 139.7454"
         data-testid="trip-geo-parse-input"
@@ -293,6 +313,11 @@
   {#if insertedNotice}
     <p class="text-xs text-muted-foreground" role="status" data-testid="trip-geo-inserted">
       {insertedNotice}
+    </p>
+  {/if}
+  {#if insertError}
+    <p class="text-xs text-destructive" role="alert" data-testid="trip-geo-insert-error">
+      {insertError}
     </p>
   {/if}
 </div>

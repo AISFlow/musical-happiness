@@ -8,11 +8,12 @@
   for another site to take.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 
   import { readBasePath } from '$lib/chunk-reload.svelte.ts';
+  import { focusAdrift, focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { buildUrl } from '$lib/logic/urls.ts';
   import type { Container } from '$lib/logic/wire.ts';
@@ -62,6 +63,25 @@
     undefined,
   );
   let readings = 0;
+  /** In-flight Save or Takedown promise, kept outside `readings` so dialog reopens serialize behind it. */
+  let writing: Promise<void> | undefined;
+  let enabledSwitch = $state<HTMLElement | null>(null);
+  let removeAskButton = $state<HTMLElement | null>(null);
+  let removeCancelButton = $state<HTMLElement | null>(null);
+
+  function serializeWrite<T>(task: () => Promise<T>): Promise<T> {
+    const previous = writing ?? Promise.resolve();
+    const result = previous.then(task);
+    const settled = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    writing = settled;
+    void settled.then(() => {
+      if (writing === settled) writing = undefined;
+    });
+    return result;
+  }
 
   const takingDown = $derived(removal === 'asking' || removal === 'removing');
   const busy = $derived(saving || takingDown);
@@ -81,10 +101,17 @@
     const reading = ++readings;
     kept = undefined;
     refused = undefined;
+    refusedText = undefined;
     saving = false;
     saved = false;
     removal = undefined;
     try {
+      while (writing) {
+        const pending = writing;
+        await pending;
+        if (reading !== readings) return;
+        if (writing === pending) break;
+      }
       const site = await workspace.backend.publicSite(id);
       if (reading !== readings) return;
       kept = site;
@@ -125,7 +152,7 @@
     asked.siteTitle = siteText(asked.siteTitle);
     asked.siteDescription = siteText(asked.siteDescription);
     try {
-      const site = await workspace.backend.setPublicSite(id, asked);
+      const site = await serializeWrite(() => workspace.backend.setPublicSite(id, asked));
       if (reading !== readings) return;
       kept = site;
       shown = site;
@@ -156,13 +183,29 @@
     return members.find((member) => error.errors.some((one) => one.pointer === `/${member}`));
   }
 
+  async function askTakeDown(): Promise<void> {
+    if (saving) return;
+    const reading = readings;
+    removal = 'asking';
+    await tick();
+    if (reading === readings) focusRevealed(removeCancelButton);
+  }
+
+  async function cancelTakeDown(): Promise<void> {
+    if (saving || removal === 'removing') return;
+    const reading = readings;
+    removal = undefined;
+    await tick();
+    if (reading === readings) focusRevealed(removeAskButton);
+  }
+
   async function takeDown(): Promise<void> {
     if (!kept || saving || removal === 'removing') return;
     const id = container.id;
     const reading = ++readings;
     removal = 'removing';
     try {
-      await workspace.backend.deletePublicSite(id);
+      await serializeWrite(() => workspace.backend.deletePublicSite(id));
       if (reading !== readings) return;
       kept = NO_SITE;
       shown = { ...NO_SITE, slug: slugFrom(container.title) };
@@ -171,9 +214,13 @@
       refused = undefined;
       refusedText = undefined;
       removal = 'removed';
+      await tick();
+      if (reading === readings && focusAdrift(enabledSwitch)) focusRevealed(enabledSwitch);
     } catch (error) {
       if (reading !== readings) return;
       removal = isBackendError(error) && error.status === 403 ? 'forbidden' : 'refused';
+      await tick();
+      if (reading === readings && focusAdrift(removeAskButton)) focusRevealed(removeAskButton);
     } finally {
       if (reading === readings && removal === 'removing') removal = undefined;
     }
@@ -202,6 +249,7 @@
       <label class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
         <span class="min-w-0 flex-1 text-muted-foreground">{m.share_site_description()}</span>
         <Switch
+          bind:ref={enabledSwitch}
           bind:checked={draft.enabled}
           disabled={locked}
           aria-label={m.share_site_enabled()}
@@ -327,11 +375,13 @@
           {m.share_site_remove_confirm()}
         </Button>
         <Button
+          bind:ref={removeCancelButton}
           type="button"
           variant="ghost"
           class="roomy:min-h-touch"
           disabled={saving || removal === 'removing'}
-          onclick={() => (removal = undefined)}
+          data-testid="share-site-remove-cancel"
+          onclick={() => void cancelTakeDown()}
         >
           {m.shared_cancel()}
         </Button>
@@ -339,14 +389,13 @@
     {:else}
       <div>
         <Button
+          bind:ref={removeAskButton}
           type="button"
           variant="outline"
           class="roomy:min-h-touch"
           disabled={saving}
           data-testid="share-site-remove-ask"
-          onclick={() => {
-            if (!saving) removal = 'asking';
-          }}
+          onclick={() => void askTakeDown()}
         >
           {m.share_site_remove()}
         </Button>

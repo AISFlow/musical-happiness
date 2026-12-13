@@ -5924,6 +5924,7 @@
   "library_page_citations_title": "페이지 인용",
   "library_page_citations_description": "이 위키 페이지에 연결된 논문 인용입니다.",
   "library_page_citations_empty": "아직 이 페이지에 연결된 인용이 없습니다.",
+  "library_annotations_heading": "PDF 주석",
   "library_annotations_title": "PDF 주석 ({count})",
   "library_annotations_empty": "이 항목에 동기화된 PDF 주석이 없습니다.",
   "library_annotations_failed": "PDF 주석을 불러오지 못했습니다.",
@@ -5944,6 +5945,7 @@
   "trip_geo_parse_invalid": "좌표를 읽지 못했습니다. Google 지도·Apple 지도 링크나 좌표를 붙여 넣어 주세요.",
   "trip_geo_add_to_note": "노트에 추가",
   "trip_geo_inserted": "{place}을(를) 노트에 추가했습니다.",
+  "trip_geo_insert_failed": "지금은 이 장소를 노트에 추가하지 못했습니다. 다시 시도해 주세요.",
   "trip_geo_route_title": "장소 간 경로 계산",
   "trip_geo_route_origin": "출발지",
   "trip_geo_route_destination": "도착지",
@@ -5953,7 +5955,7 @@
   "trip_geo_route_source_map": "지도 경로",
   "trip_geo_route_source_estimate": "직선거리 추정",
   "trip_geo_err_disabled": "이 여행 또는 조직에서 외부 지도 조회가 꺼져 있습니다.",
-  "trip_geo_err_not_configured": "이 조직에 지도 서비스 키가 아직 설정되지 않았습니다.",
+  "trip_geo_err_not_configured": "이 조직은 아직 지도 검색을 쓸 수 없습니다.",
   "trip_geo_err_rate_limited": "지도 조회 요청이 많습니다. 잠시 후 다시 시도해 주세요.",
   "trip_geo_err_unavailable": "지금은 지도 서비스에서 응답하지 않습니다. 잠시 후 다시 시도해 주세요."
 }

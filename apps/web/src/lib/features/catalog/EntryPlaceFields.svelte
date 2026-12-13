@@ -31,7 +31,8 @@
   let parsed = $state.raw<TripParsedLocation | undefined>(undefined);
   let parsedFor = $state('');
   let parseProblem = $state('');
-  let placeNameEdited = $state(false);
+  let placeNameEdited = false;
+  let autoName: string | undefined;
   let parseAfterPaste = false;
   let parseSeq = 0;
   let controller: AbortController | undefined;
@@ -46,12 +47,16 @@
     parseProblem = '';
   }
 
+  let appliedReset: string | undefined;
+
   $effect(() => {
-    const key = resetKey;
+    const nextReset = resetKey;
     untrack(() => {
-      if (key === '') return;
+      if (nextReset === appliedReset) return;
+      appliedReset = nextReset;
       parseAfterPaste = false;
       placeNameEdited = false;
+      autoName = undefined;
       cancelParse();
     });
     return () => {
@@ -88,6 +93,7 @@
       draft.clearPlace = false;
       if (result.label && !placeNameEdited && draft.placeName.trim() === '') {
         draft.placeName = result.label;
+        autoName = result.label;
       }
     } catch (failure: unknown) {
       if (turn !== parseSeq || stop.signal.aborted || draft.locationText.trim() !== text) return;
@@ -108,14 +114,23 @@
   function handlePaste(event: ClipboardEvent): void {
     if (!hub.api.parseLocation) return;
     const pasted = event.clipboardData?.getData('text') ?? '';
-    if (pasted === '') return;
-    parseAfterPaste = true;
-    queueMicrotask(() => {
-      if (!parseAfterPaste) return;
-      parseAfterPaste = false;
-      const currentText = draft.locationText.trim();
-      if (currentText !== '') void parseText(currentText);
-    });
+    if (pasted !== '') parseAfterPaste = true;
+  }
+
+  function handleLocationInput(event: Event): void {
+    cancelParse();
+    if (autoName !== undefined && draft.placeName === autoName) {
+      draft.placeName = '';
+      autoName = undefined;
+    }
+    const inputType = 'inputType' in event ? event.inputType : undefined;
+    const fromPaste =
+      inputType === 'insertFromPaste' ||
+      (parseAfterPaste && (!inputType || inputType === 'insertFromPaste'));
+    parseAfterPaste = false;
+    if (fromPaste && draft.locationText.trim() !== '') {
+      void parseText(draft.locationText);
+    }
   }
 </script>
 
@@ -131,6 +146,10 @@
         class="link"
         onclick={() => {
           draft.clearPlace = true;
+          if (autoName !== undefined && draft.placeName === autoName) {
+            draft.placeName = '';
+            autoName = undefined;
+          }
           cancelParse();
         }}
       >
@@ -145,17 +164,12 @@
         id={`${uid}-location`}
         data-testid="catalog-entry-location"
         inputmode="url"
+        maxlength={2048}
         placeholder="https://maps.google.com/… · 37.5665, 126.9780"
         aria-describedby={`${uid}-location-hint`}
         aria-invalid={parseProblem ? true : undefined}
         bind:value={draft.locationText}
-        oninput={() => {
-          cancelParse();
-          if (parseAfterPaste) {
-            parseAfterPaste = false;
-            if (draft.locationText.trim() !== '') void parseText(draft.locationText);
-          }
-        }}
+        oninput={handleLocationInput}
         onpaste={handlePaste}
       />
       {#if hub.api.parseLocation}
@@ -195,6 +209,7 @@
         bind:value={draft.placeName}
         oninput={() => {
           placeNameEdited = true;
+          autoName = undefined;
         }}
       />
     </label>

@@ -49,9 +49,10 @@ describe('operatorPurgeOrganization in DestructionsTab', () => {
 
     const idInput = screen.getByTestId('operator-purge-org-id');
     const confirmInput = screen.getByTestId('operator-purge-org-confirm-id');
-    const reasonInput = screen.getByTestId('operator-purge-org-reason');
+    const reasonInput = screen.getByTestId<HTMLInputElement>('operator-purge-org-reason');
     const submit = screen.getByTestId('operator-purge-org-submit');
 
+    expect(reasonInput.maxLength).toBe(500);
     expect(submit).toBeDisabled();
 
     // Non-matching confirmation ID keeps submit disabled.

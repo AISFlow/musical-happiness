@@ -27,10 +27,10 @@ async function published() {
     firstKanban([], 'Board'),
   );
   await made.backend.setPublicSite(board.id, { ...NO_SITE, enabled: true, slug: 'handbook' });
-  render(PublicSiteSettingsSection, {
+  const view = render(PublicSiteSettingsSection, {
     props: { workspace: made.workspace, container: board, openVersion: 0 },
   });
-  return { ...made, board, shared };
+  return { ...made, board, shared, rerender: view.rerender };
 }
 
 describe('taking a site down', () => {
@@ -138,5 +138,92 @@ describe('taking a site down', () => {
       expect(screen.getByTestId<HTMLButtonElement>('share-site-remove-ask').disabled).toBe(false);
     });
     expect(deleteSpy).not.toHaveBeenCalled();
+  });
+
+  it('serializes reopen reload and takedown behind an in-flight Save', async () => {
+    const { workspace, backend, board, rerender } = await published();
+    const titleInput = await screen.findByTestId<HTMLInputElement>('share-site-title');
+    await fireEvent.input(titleInput, { target: { value: 'Serialized title' } });
+
+    const order: string[] = [];
+    let finishSave!: () => void;
+    const origSet = backend.setPublicSite.bind(backend);
+    vi.spyOn(backend, 'setPublicSite').mockImplementation(
+      (id, site) =>
+        new Promise((resolve, reject) => {
+          order.push('set:start');
+          finishSave = () => {
+            void origSet(id, site).then((saved) => {
+              order.push('set:done');
+              resolve(saved);
+            }, reject);
+          };
+        }),
+    );
+    const origRead = backend.publicSite.bind(backend);
+    const readSpy = vi.spyOn(backend, 'publicSite').mockImplementation(async (id) => {
+      order.push('read');
+      return origRead(id);
+    });
+    const origDelete = backend.deletePublicSite.bind(backend);
+    vi.spyOn(backend, 'deletePublicSite').mockImplementation(async (id) => {
+      order.push('delete');
+      return origDelete(id);
+    });
+
+    await fireEvent.submit(screen.getByTestId('share-site-section'));
+    expect(order).toEqual(['set:start']);
+
+    // Reopen the dialog while Save is still in flight: reload waits for the write to settle.
+    await rerender({ workspace, container: board, openVersion: 1 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('share-site-remove-ask')).toBeNull();
+
+    finishSave();
+    const askButton = await screen.findByTestId('share-site-remove-ask');
+    expect(screen.getByTestId<HTMLInputElement>('share-site-title').value).toBe('Serialized title');
+
+    await fireEvent.click(askButton);
+    await fireEvent.click(screen.getByTestId('share-site-remove-confirm'));
+    expect(await screen.findByTestId('share-site-removed')).toBeTruthy();
+    expect(order).toEqual(['set:start', 'set:done', 'read', 'delete']);
+  });
+
+  it('restores keyboard focus across takedown confirmation, cancel, refusal, and completion', async () => {
+    const { backend } = await published();
+
+    const askButton = await screen.findByTestId('share-site-remove-ask');
+    await fireEvent.click(askButton);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('share-site-remove-cancel'));
+    });
+
+    await fireEvent.click(screen.getByTestId('share-site-remove-cancel'));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('share-site-remove-ask'));
+    });
+
+    // Refused takedown returns focus to the ask button once it remounts.
+    backend.failNext('deletePublicSite', new BackendError(403, { detail: 'admins only' }));
+    await fireEvent.click(screen.getByTestId('share-site-remove-ask'));
+    const confirmButton = screen.getByTestId('share-site-remove-confirm');
+    confirmButton.focus();
+    await fireEvent.click(confirmButton);
+    await screen.findByTestId('share-site-remove-refused');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('share-site-remove-ask'));
+    });
+
+    // Completed takedown moves focus to the site toggle when the removal block unmounts.
+    await fireEvent.click(screen.getByTestId('share-site-remove-ask'));
+    const confirmAgain = screen.getByTestId('share-site-remove-confirm');
+    confirmAgain.focus();
+    await fireEvent.click(confirmAgain);
+    await screen.findByTestId('share-site-removed');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByTestId('share-site-enabled'));
+    });
   });
 });

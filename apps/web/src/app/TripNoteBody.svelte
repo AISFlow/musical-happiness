@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
+  import { onDestroy } from 'svelte';
 
   import { keepVersion, noteVersions } from '$lib/features/card/body-versions.svelte.ts';
   import CardBody from '$lib/features/card/CardBody.svelte';
@@ -18,10 +19,14 @@
   interface Props {
     note: TripNoteStore;
     trip: TripStore;
-    onEditor?: ((editor: TiptapEditor) => void) | undefined;
+    onEditor?: ((editor: TiptapEditor | undefined) => void) | undefined;
   }
 
   let { note, trip, onEditor }: Props = $props();
+
+  onDestroy(() => {
+    onEditor?.(undefined);
+  });
 
   const host = $derived.by(() => {
     const workspace = note.workspace;

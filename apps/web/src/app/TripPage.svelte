@@ -66,6 +66,7 @@
       });
     });
     return () => {
+      if (noteEditor?.noteId === note.noteId) noteEditor = undefined;
       trip.listenNotes(undefined);
       note.close();
     };
@@ -117,11 +118,13 @@
   );
 
   let noteEditor: { noteId: string; editor: TiptapEditor } | undefined;
+  const currentNoteEditor = () => noteEditor;
 
   async function insertPlace(targetNoteId: string, markdown: string): Promise<boolean> {
-    const held = noteEditor;
-    if (held?.noteId !== targetNoteId) return false;
+    const held = currentNoteEditor();
+    if (held?.noteId !== targetNoteId || held.editor.isDestroyed) return false;
     const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
+    if (currentNoteEditor()?.editor !== held.editor) return false;
     return appendMarkdown(held.editor, markdown);
   }
 
@@ -216,11 +219,13 @@
   >
     {#snippet noteBody()}
       {#if opened}
+        {@const currentNoteId = opened.noteId}
         <TripNoteBody
           note={opened}
           trip={store}
-          onEditor={(editor: TiptapEditor) => {
-            noteEditor = { noteId: opened.noteId, editor };
+          onEditor={(editor: TiptapEditor | undefined) => {
+            if (editor) noteEditor = { noteId: currentNoteId, editor };
+            else if (noteEditor?.noteId === currentNoteId) noteEditor = undefined;
           }}
         />
       {/if}

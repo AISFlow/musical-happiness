@@ -389,9 +389,8 @@ export class ReaderStore {
       (saved) => m.reader_notice_feed_saved({ title: saved.title }),
     );
     if (!kept || this.#isLeft()) return false;
-    this.#feedsAsked += 1;
-    this.#feeding?.abort();
     this.feeds = this.feeds.map((one) => (one.id === kept.id ? kept : one));
+    void this.loadFeeds();
     return true;
   }
 
@@ -436,7 +435,12 @@ export class ReaderStore {
       .slice(0, SNAPSHOTS_AT_ONCE);
   }
 
-  /** Fetches up to `SNAPSHOTS_AT_ONCE` unfetched imported pages, tracking misses in `unfetched`. */
+  /**
+   * Fetches the pages of `items` an import kept without one (at most five), each kept
+   * after what the import noted of it. Whether every page was read. A page that could
+   * not be read is named in `unfetched`, and its item left as it is: what was asked of
+   * it meanwhile (a star) stays. One past the fetches a user may ask for was not tried.
+   */
   async snapshot(items: readonly ReaderItem[]): Promise<boolean> {
     const ids = items
       .filter(wantsSnapshot)

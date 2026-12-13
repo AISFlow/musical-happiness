@@ -70,16 +70,33 @@ const forbidden = () => new BackendError(403, { detail: 'not yours', reason: 'fo
 
 describe('a feed of the reader', () => {
   it('is renamed and filed under a folder in its place in the list', async () => {
-    const patchFeed = vi.fn(
-      (_ws: string, _id: string, patch: { title?: string; folder?: string }) =>
-        Promise.resolve({ ...feed, title: patch.title ?? feed.title, folder: patch.folder ?? '' }),
+    let currentFeed = { ...feed };
+    const feeds = vi.fn(() =>
+      Promise.resolve({
+        feeds: [currentFeed],
+        counts: { inboxUnread: 0, inbox: 0, starred: 0, archived: 0, total: 0 },
+        feedLimit: 200,
+        itemLimit: 20000,
+      }),
     );
-    const store = new ReaderStore('ws', () => Promise.resolve(apiWith({ patchFeed })));
+    const patchFeed = vi.fn(
+      (_ws: string, _id: string, patch: { title?: string; folder?: string }) => {
+        currentFeed = {
+          ...currentFeed,
+          title: patch.title ?? currentFeed.title,
+          folder: patch.folder ?? currentFeed.folder,
+        };
+        return Promise.resolve(currentFeed);
+      },
+    );
+    const store = new ReaderStore('ws', () => Promise.resolve(apiWith({ feeds, patchFeed })));
     await store.loadFeeds();
     render(ReaderFeeds, { props: { store } });
 
     await fireEvent.click(screen.getByTestId('reader-feed-edit-open'));
-    await fireEvent.input(screen.getByTestId('reader-feed-edit-title'), {
+    const titleInput = screen.getByTestId('reader-feed-edit-title');
+    expect(document.activeElement).toBe(titleInput);
+    await fireEvent.input(titleInput, {
       target: { value: '  Morning news ' },
     });
     await fireEvent.input(screen.getByTestId('reader-feed-edit-folder'), {
@@ -93,9 +110,26 @@ describe('a feed of the reader', () => {
     });
     await waitFor(() => {
       expect(screen.queryByTestId('reader-feed-edit')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId('reader-feed-edit-open'));
     });
     expect(screen.getByTestId('reader-feed').textContent).toContain('Morning news');
     expect(screen.getByTestId('reader-feed').textContent).toContain('Daily');
+  });
+
+  it('cancels inline feed edit on Escape and restores focus to the edit trigger', async () => {
+    const store = new ReaderStore('ws', () => Promise.resolve(apiWith({})));
+    await store.loadFeeds();
+    render(ReaderFeeds, { props: { store } });
+
+    await fireEvent.click(screen.getByTestId('reader-feed-edit-open'));
+    const titleInput = screen.getByTestId('reader-feed-edit-title');
+    expect(document.activeElement).toBe(titleInput);
+
+    await fireEvent.keyDown(titleInput, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-feed-edit')).toBeNull();
+    });
+    expect(document.activeElement).toBe(screen.getByTestId('reader-feed-edit-open'));
   });
 
   it('keeps what was typed and says why when the change is refused', async () => {
@@ -115,7 +149,7 @@ describe('a feed of the reader', () => {
     expect(store.feeds[0]?.title).toBe('Example news');
   });
 
-  it('sends only changed feed fields and ignores a stale in-flight loadFeeds after editFeed commits', async () => {
+  it('sends only changed feed fields, aborts stale loadFeeds, and refreshes unread counts after editFeed commits', async () => {
     let finishStaleRead!: (value: Awaited<ReturnType<ReaderApi['feeds']>>) => void;
     let feedReadSignal: AbortSignal | undefined;
     const feeds = vi
@@ -132,7 +166,13 @@ describe('a feed of the reader', () => {
             feedReadSignal = signal;
             finishStaleRead = resolve;
           }),
-      );
+      )
+      .mockResolvedValueOnce({
+        feeds: [{ ...feed, folder: 'Daily', unreadCount: 3 }],
+        counts: { inboxUnread: 3, inbox: 3, starred: 0, archived: 0, total: 3 },
+        feedLimit: 200,
+        itemLimit: 20000,
+      });
     const patchFeed = vi.fn(
       (_ws: string, _id: string, patch: { title?: string; folder?: string }) =>
         Promise.resolve({ ...feed, ...patch }),
@@ -165,7 +205,11 @@ describe('a feed of the reader', () => {
       itemLimit: 20000,
     });
     await staleLoad;
+    await waitFor(() => {
+      expect(store.counts.inboxUnread).toBe(3);
+    });
     expect(store.feeds[0]?.folder).toBe('Daily');
+    expect(store.feeds[0]?.unreadCount).toBe(3);
   });
 });
 
@@ -276,11 +320,29 @@ describe('a highlight in the reader', () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByTestId('reader-highlight-edit-open'));
     });
     expect(patchHighlight).toHaveBeenCalledWith(
       'ws',
       { itemId: 'art', highlightId: 'mine' },
       { color: 'green' },
     );
+  });
+
+  it('autofocuses the highlight note input on open, cancels on Escape, and restores trigger focus', async () => {
+    const api = apiWith({ item: itemOf([highlightOf('mine', true)]) });
+    const { store, detail } = await opened(api);
+    render(ReaderHighlights, { props: { store, detail } });
+
+    const trigger = screen.getByTestId('reader-highlight-edit-open');
+    await fireEvent.click(trigger);
+    const note = screen.getByTestId('reader-highlight-edit-note');
+    expect(document.activeElement).toBe(note);
+
+    await fireEvent.keyDown(note, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByTestId('reader-highlight-edit')).toBeNull();
+    });
+    expect(document.activeElement).toBe(trigger);
   });
 });

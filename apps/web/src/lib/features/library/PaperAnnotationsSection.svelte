@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import HighlighterIcon from '@lucide/svelte/icons/highlighter';
+  import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type {
@@ -21,9 +22,11 @@
     item: LibraryItemView;
   }
 
-  const PAGE_LIMIT = 50;
+  const PAGE_LIMIT = 200;
 
   let { store, item }: Props = $props();
+
+  const itemIdentity = $derived(`${item.ownerId}\0${item.libraryId}\0${item.itemKey}`);
 
   let annotations = $state.raw<LibraryAnnotation[]>([]);
   let nextCursor = $state<string | null>(null);
@@ -41,7 +44,11 @@
     ink: m.library_annotation_type_ink,
   };
 
-  function loadPage(target: LibraryItemView, after?: string): void {
+  function loadPage(
+    targetStore: LibraryStore,
+    target: Pick<LibraryItemView, 'ownerId' | 'libraryId' | 'itemKey'>,
+    after?: string,
+  ): void {
     asking?.abort();
     const stop = (asking = new AbortController());
     const turn = ++seq;
@@ -54,7 +61,7 @@
       nextCursor = null;
       loadMoreFailed = false;
     }
-    store
+    targetStore
       .listAnnotations(
         {
           libraryId: target.libraryId,
@@ -86,13 +93,24 @@
   }
 
   $effect(() => {
-    const current = item;
-    loadPage(current);
+    const [ownerId = '', libraryId = '', itemKey = ''] = itemIdentity.split('\0');
+    const currentStore = store;
+    untrack(() => {
+      loadPage(currentStore, { ownerId, libraryId, itemKey });
+    });
     return () => {
       ++seq;
       asking?.abort();
     };
   });
+
+  const heading = $derived(
+    status !== 'ready' || (annotations.length === 0 && nextCursor !== null)
+      ? m.library_annotations_heading()
+      : m.library_annotations_title({
+          count: nextCursor !== null ? `${annotations.length}+` : String(annotations.length),
+        }),
+  );
 
   function pageText(annotation: LibraryAnnotation): string {
     const label = annotation.pageLabel?.trim();
@@ -104,7 +122,7 @@
 <div class="flex flex-col gap-2" data-testid="library-annotations-section">
   <h3 class="flex items-center gap-1.5 text-sm font-semibold text-foreground">
     <HighlighterIcon class="size-4" aria-hidden="true" />
-    <span>{m.library_annotations_title({ count: String(annotations.length) })}</span>
+    <span>{heading}</span>
   </h3>
 
   {#if status === 'loading'}
@@ -121,7 +139,7 @@
         class="roomy:min-h-touch"
         data-testid="library-annotations-retry"
         onclick={() => {
-          loadPage(item);
+          loadPage(store, item);
         }}
       >
         {m.app_retry()}
@@ -169,7 +187,7 @@
           disabled={loadingMore}
           data-testid="library-annotations-more"
           onclick={() => {
-            loadPage(item, cursor);
+            loadPage(store, item, cursor);
           }}
         >
           {loadingMore ? m.app_loading() : m.library_annotations_more()}

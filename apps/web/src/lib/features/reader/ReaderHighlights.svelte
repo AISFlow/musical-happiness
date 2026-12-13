@@ -9,8 +9,10 @@
   import CopyIcon from '@lucide/svelte/icons/copy';
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import { tick } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ReaderHighlight, ReaderItemDetail } from '$lib/state/reader-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -23,6 +25,19 @@
 
   /** The highlight whose note and colour are being changed. */
   let editing = $state<string | undefined>(undefined);
+  let list = $state<HTMLUListElement | null>(null);
+  let editTurn = 0;
+
+  async function finishEdit(highlightId: string): Promise<void> {
+    const turn = ++editTurn;
+    editing = undefined;
+    await tick();
+    if (turn !== editTurn) return;
+    const trigger = Array.from(
+      list?.querySelectorAll<HTMLElement>('[data-highlight-edit]') ?? [],
+    ).find((button) => button.dataset.highlightEdit === highlightId);
+    focusRevealed(trigger);
+  }
 
   const highlights = $derived([...detail.highlights].sort((a, b) => a.startOffset - b.startOffset));
 
@@ -50,7 +65,7 @@
   {#if highlights.length === 0}
     <p class="empty">{m.reader_highlights_empty()}</p>
   {:else}
-    <ul class="list">
+    <ul class="list" bind:this={list}>
       {#each highlights as highlight (highlight.id)}
         <li class="one" data-color={highlight.color} data-testid="reader-highlight">
           <button
@@ -64,7 +79,7 @@
             {highlight.quoteText}
           </button>
           {#if editing === highlight.id}
-            <ReaderHighlightEdit {store} {highlight} onDone={() => (editing = undefined)} />
+            <ReaderHighlightEdit {store} {highlight} onDone={() => void finishEdit(highlight.id)} />
           {:else if highlight.note}
             <p class="note">{highlight.note}</p>
           {/if}
@@ -92,8 +107,12 @@
               <IconButton
                 label={m.reader_highlight_edit()}
                 disabled={store.busy || editing === highlight.id}
+                data-highlight-edit={highlight.id}
                 data-testid="reader-highlight-edit-open"
-                onclick={() => (editing = highlight.id)}
+                onclick={() => {
+                  editTurn += 1;
+                  editing = highlight.id;
+                }}
               >
                 <PencilIcon />
               </IconButton>

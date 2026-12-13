@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import TripScreen from '$lib/features/trip/TripScreen.svelte';
+import { placeMarkdown, tripGeoProblem } from '$lib/features/trip/trip-geo-words.ts';
 import type { TripFiles } from '$lib/features/trip/trip-files.ts';
 import type { TripShown } from '$lib/features/trip/trip-format.ts';
 import { BackendError } from '$lib/state/problems.ts';
@@ -471,5 +472,80 @@ describe('trip geo tools in TripScreen', () => {
 
     await fireEvent.input(parseInput, { target: { value: '35.0, 139.0' } });
     expect(screen.queryByTestId('trip-geo-parse-result')).toBeNull();
+  });
+
+  it('escapes backslashes and newlines in placeMarkdown and omits internal wording in not-configured copy', () => {
+    expect(placeMarkdown('Cafe [Main]\nWing\\', 35.6586, 139.7454)).toBe(
+      '[Cafe Main Wing](https://www.google.com/maps/search/?api=1&query=35.6586,139.7454)',
+    );
+    expect(placeMarkdown('  [\\]\n ', 35.6586, 139.7454)).toBe(
+      '[35.6586, 139.7454](https://www.google.com/maps/search/?api=1&query=35.6586,139.7454)',
+    );
+    const notConfigured = tripGeoProblem(
+      new BackendError(503, { detail: 'missing', reason: 'geo_not_configured' }),
+      () => 'fallback',
+    );
+    expect(notConfigured).toBe("Map search isn't set up for this organization yet.");
+    expect(notConfigured.toLowerCase()).not.toContain('key');
+  });
+
+  it('handles duplicate googlePlaceId, enforces maxlength, and shows feedback when onInsertPlace fails or throws', async () => {
+    const searchPlaces = vi.fn().mockResolvedValueOnce([
+      {
+        googlePlaceId: 'dup-id',
+        title: 'Shinjuku South',
+        formattedAddress: 'Shinjuku',
+        lat: 35.6896,
+        lng: 139.7006,
+      },
+      {
+        googlePlaceId: 'dup-id',
+        title: 'Shinjuku West',
+        formattedAddress: 'Shinjuku',
+        lat: 35.6909,
+        lng: 139.6989,
+      },
+    ]);
+    const onInsertPlace = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('editor unavailable'));
+
+    render(TripScreen, {
+      props: {
+        trip: makeTrip({ allowExternalGeo: true }),
+        edit: makeEditStore({ searchPlaces }),
+        noteId: 'note-1',
+        onNote: vi.fn(),
+        onInsertPlace,
+        files: FILES,
+        locale: 'en',
+        tab: 'map',
+        onTab: vi.fn(),
+      },
+    });
+
+    const searchInput = screen.getByTestId<HTMLInputElement>('trip-geo-search-input');
+    const parseInput = screen.getByTestId<HTMLInputElement>('trip-geo-parse-input');
+    expect(searchInput.maxLength).toBe(500);
+    expect(parseInput.maxLength).toBe(500);
+
+    await fireEvent.input(searchInput, { target: { value: 'Shinjuku' } });
+    await fireEvent.click(screen.getByTestId('trip-geo-search-submit'));
+
+    await screen.findByText('Shinjuku South');
+    expect(screen.getByText('Shinjuku West')).toBeTruthy();
+
+    const [firstInsert, secondInsert] = screen.getAllByTestId('trip-geo-search-insert');
+    if (!firstInsert || !secondInsert) throw new Error('expected two insert buttons');
+
+    // Returning false shows an alert instead of failing silently.
+    await fireEvent.click(firstInsert);
+    expect(await screen.findByTestId('trip-geo-insert-error')).toBeTruthy();
+    expect(screen.queryByTestId('trip-geo-inserted')).toBeNull();
+
+    // Throwing/rejecting also shows the alert without unhandled rejection.
+    await fireEvent.click(secondInsert);
+    expect(await screen.findByTestId('trip-geo-insert-error')).toBeTruthy();
   });
 });

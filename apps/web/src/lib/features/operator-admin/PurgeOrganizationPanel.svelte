@@ -25,6 +25,7 @@
 
   let { store }: Props = $props();
 
+  const REASON_MAX = 500;
   const uid = $props.id();
 
   let orgId = $state('');
@@ -123,6 +124,7 @@
       <Input
         id="{uid}-reason"
         bind:value={reason}
+        maxlength={REASON_MAX}
         placeholder={m.operator_purge_org_reason_placeholder()}
         data-testid="operator-purge-org-reason"
         class="roomy:h-touch roomy:text-base"

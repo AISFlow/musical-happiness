@@ -10,8 +10,10 @@
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import XIcon from '@lucide/svelte/icons/x';
+  import { tick } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { relativeTime } from '$lib/logic/format.ts';
@@ -29,6 +31,19 @@
   let problem = $state('');
   /** The feed whose name and folder are being changed. */
   let editing = $state<string | undefined>(undefined);
+  let list = $state<HTMLUListElement | null>(null);
+  let editTurn = 0;
+
+  async function finishEdit(feedId: string): Promise<void> {
+    const turn = ++editTurn;
+    editing = undefined;
+    await tick();
+    if (turn !== editTurn) return;
+    const trigger = Array.from(list?.querySelectorAll<HTMLElement>('[data-feed-edit]') ?? []).find(
+      (button) => button.dataset.feedEdit === feedId,
+    );
+    focusRevealed(trigger);
+  }
 
   function statusOf(feed: ReaderFeed): string {
     const status = feed.lastError
@@ -72,11 +87,11 @@
   {#if store.feeds.length === 0}
     <p class="empty">{m.reader_feeds_empty()}</p>
   {:else}
-    <ul class="feed-list">
+    <ul class="feed-list" bind:this={list}>
       {#each store.feeds as feed (feed.id)}
         <li class="feed" data-testid="reader-feed">
           {#if editing === feed.id}
-            <ReaderFeedEdit {store} {feed} onDone={() => (editing = undefined)} />
+            <ReaderFeedEdit {store} {feed} onDone={() => void finishEdit(feed.id)} />
           {:else}
             <button
               type="button"
@@ -110,9 +125,11 @@
             <IconButton
               label={m.reader_feed_edit({ title: feed.title })}
               disabled={store.busy}
+              data-feed-edit={feed.id}
               data-testid="reader-feed-edit-open"
               onclick={() => {
                 problem = '';
+                editTurn += 1;
                 editing = feed.id;
               }}
             >

@@ -7,7 +7,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import LeaveContainerDialog from '$lib/features/shell/LeaveContainerDialog.svelte';
+import Sidebar from '$lib/features/shell/Sidebar.svelte';
 import { containerActions, type SidebarMenus } from '$lib/features/shell/sidebar-actions.ts';
+import type { ContainerPlace } from '$lib/logic/urls.ts';
 import type { Container } from '$lib/logic/wire.ts';
 import { noteMembership, readerOf } from '$lib/state/memberships.svelte.ts';
 import { openToJoinOf } from '$lib/state/order.ts';
@@ -172,5 +174,47 @@ describe('a container that is not a board or a wiki', () => {
     const course: Container = { ...board, kind: 'course' };
     const actions = containerActions(menusOf(workspace), course, home);
     expect(actions.some((action) => action.id === 'leave')).toBe(false);
+  });
+});
+
+describe('leaving the only remaining container in Sidebar', () => {
+  it('navigates to the workspace home route instead of staying stranded on the left container', async () => {
+    const { workspace, backend, board, workspaceId } = await sharedBoard();
+    // Remove every other container so `board` is the sole container in the sidebar.
+    for (const existing of [...workspace.containers]) {
+      if (existing.id !== board.id) await backend.deleteContainer(existing.id);
+    }
+    await workspace.load(workspaceId);
+    expect(workspace.sidebar.flatMap((entry) => entry.containers).map((c) => c.id)).toEqual([
+      board.id,
+    ]);
+
+    const onOpenContainer = vi.fn();
+    const onSwitchWorkspace = vi.fn();
+    render(Sidebar, {
+      props: {
+        workspace,
+        containerId: board.id,
+        containerHref: (place: ContainerPlace) => `/w/${place.workspaceId}/boards/${place.id}`,
+        beside: true,
+        onOpenContainer,
+        onClose: vi.fn(),
+        onAddBoard: vi.fn(),
+        onOpenSettings: vi.fn(),
+        onSwitchWorkspace,
+      },
+    });
+
+    const row = document.querySelector(`[data-board="${board.id}"]`);
+    const menuTrigger = row?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (!menuTrigger) throw new Error('no container menu trigger');
+    await fireEvent.click(menuTrigger);
+    await fireEvent.click(await screen.findByRole('menuitem', { name: 'Leave board' }));
+    await fireEvent.click(await screen.findByTestId('leave-container-confirm'));
+
+    await waitFor(() => {
+      expect(onSwitchWorkspace).toHaveBeenCalledExactlyOnceWith(workspaceId);
+    });
+    expect(onOpenContainer).not.toHaveBeenCalled();
   });
 });

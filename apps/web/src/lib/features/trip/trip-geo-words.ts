@@ -29,7 +29,11 @@ export function tripGeoProblem(error: unknown, fallback: () => string): string {
 
 /** Formats a place as a Markdown Google Maps link that `notePlaces` extracts onto the map. */
 export function placeMarkdown(label: string, lat: number, lng: number): string {
-  const safeLabel = (label.trim() || `${lat.toFixed(4)}, ${lng.toFixed(4)}`).replace(/[[\]]/g, '');
+  const cleaned = label
+    .replace(/[[\]\\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const safeLabel = cleaned || `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
   const coords = `${Number(lat.toFixed(6))},${Number(lng.toFixed(6))}`;
   return `[${safeLabel}](https://www.google.com/maps/search/?api=1&query=${coords})`;
 }

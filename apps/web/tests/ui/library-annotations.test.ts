@@ -116,7 +116,7 @@ describe('PaperAnnotationsSection in PaperDetailPanel', () => {
     expect(screen.queryByText('Highlighted passage ANN_OTHER')).toBeNull();
     expect(listAnnotations).toHaveBeenCalledWith(
       workspaceId,
-      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 50 },
+      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 200 },
       expect.any(AbortSignal),
     );
 
@@ -124,7 +124,7 @@ describe('PaperAnnotationsSection in PaperDetailPanel', () => {
     await screen.findByText('Second page note');
     expect(listAnnotations).toHaveBeenLastCalledWith(
       workspaceId,
-      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 50, after: 'cursor-2' },
+      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 200, after: 'cursor-2' },
       expect.any(AbortSignal),
     );
     expect(screen.queryByTestId('library-annotations-more')).toBeNull();
@@ -173,15 +173,39 @@ describe('PaperAnnotationsSection in PaperDetailPanel', () => {
     expect(more).toBeTruthy();
     expect(screen.queryByTestId('library-annotations-empty')).toBeNull();
     expect(screen.queryByText('Highlighted passage OTHER_ONLY')).toBeNull();
+    expect(screen.getByTestId('library-annotations-section').textContent).not.toContain('(0)');
 
     await fireEvent.click(more);
     await screen.findByText('Highlighted passage TARGET_ON_P2');
     expect(listAnnotations).toHaveBeenLastCalledWith(
       workspaceId,
-      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 50, after: 'cursor-page-2' },
+      { libraryId: ITEM.libraryId, itemKey: ITEM.itemKey, limit: 200, after: 'cursor-page-2' },
       expect.any(AbortSignal),
     );
+    expect(screen.getByTestId('library-annotations-section').textContent).toContain('(1)');
     expect(screen.queryByTestId('library-annotations-more')).toBeNull();
+    store.dispose();
+  });
+
+  it('does not refetch annotations when unrelated item metadata changes for the same item identity', async () => {
+    const listAnnotations = vi.fn().mockResolvedValue({
+      annotations: [makeAnnotation('ANN_STABLE')],
+      nextCursor: null,
+    });
+
+    const { store } = await openPanel(listAnnotations);
+    await screen.findByText('Highlighted passage ANN_STABLE');
+    expect(listAnnotations).toHaveBeenCalledTimes(1);
+
+    // Replace detail with a fresh item object carrying the same ownerId/libraryId/itemKey.
+    store.detail = {
+      item: { ...ITEM, title: 'Updated title', backlinkCount: 5 },
+      backlinks: [],
+    };
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listAnnotations).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Highlighted passage ANN_STABLE')).toBeTruthy();
     store.dispose();
   });
 });

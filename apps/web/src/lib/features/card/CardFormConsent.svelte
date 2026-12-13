@@ -25,6 +25,8 @@
   const uid = $props.id();
   const workspace = $derived(board.workspace);
   const workspaceId = $derived(board.board?.workspaceId);
+  const boardId = $derived(board.boardId);
+  const cardId = $derived(card.id);
   const eligible = $derived(
     board.canShare &&
       !isOwnSpace(workspace.info) &&
@@ -41,16 +43,16 @@
   let seq = 0;
 
   $effect(() => {
-    const loader = workspace.backend.boardForms;
     const wsId = workspaceId;
-    const boardId = board.boardId;
-    const cardId = card.id;
+    const currentBoardId = boardId;
+    const currentCardId = cardId;
     const shouldRead = eligible;
     const retryTurn = attempt;
     const turn = ++seq;
-    untrack(() => {
+    const loader = untrack(() => {
       record = undefined;
       failed = false;
+      return workspace.backend.boardForms;
     });
     if (!shouldRead || !loader || !wsId || retryTurn < 0) return;
     const stop = new AbortController();
@@ -58,7 +60,7 @@
       try {
         const forms = await loader();
         if (!forms.consent || turn !== seq) return;
-        const found = await forms.consent(wsId, boardId, cardId, stop.signal);
+        const found = await forms.consent(wsId, currentBoardId, currentCardId, stop.signal);
         if (turn !== seq) return;
         record = found;
       } catch (error: unknown) {

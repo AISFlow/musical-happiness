@@ -181,4 +181,116 @@ describe('parseCatalogLocation in EntryDrawer', () => {
     });
     expect(nameInput.value).toBe('');
   });
+
+  it('auto-parses when paste and insertFromPaste input arrive in separate tasks and enforces maxlength', async () => {
+    const mapUrl = 'https://www.google.com/maps/place/Cafe+B/@37.5512,126.9882,17z';
+    const parseLocation = vi.fn().mockResolvedValueOnce({
+      lat: 37.5512,
+      lng: 126.9882,
+      label: 'Cafe B',
+      source: 'google_maps_url',
+    });
+
+    const hub = new CatalogHub(makeApi(parseLocation), 'w1');
+    hub.catalogs = [SAMPLE_CATALOG];
+
+    render(EntryDrawer, {
+      props: {
+        open: true,
+        hub,
+        workspace: fakeWorkspace(),
+        entry: undefined,
+        catalogId: 'c1',
+        returnFocus: () => null,
+        onChanged: vi.fn(),
+      },
+    });
+
+    const input = screen.getByTestId<HTMLInputElement>('catalog-entry-location');
+    expect(input.maxLength).toBe(2048);
+
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', {
+      value: { getData: () => mapUrl },
+    });
+    input.dispatchEvent(paste);
+
+    // Yield a macrotask so any microtask queued in handlePaste has already flushed before input fires.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(parseLocation).not.toHaveBeenCalled();
+
+    input.value = mapUrl;
+    input.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertFromPaste',
+        data: mapUrl,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('catalog-entry-location-parsed')).toHaveTextContent(
+        'Coordinates: 37.5512, 126.9882 · Cafe B',
+      );
+    });
+    expect(parseLocation).toHaveBeenCalledTimes(1);
+    expect(parseLocation).toHaveBeenCalledWith('w1', mapUrl, expect.any(AbortSignal));
+  });
+
+  it('clears an auto-filled placeName when location text changes so a second link fills its own label', async () => {
+    const parseLocation = vi
+      .fn()
+      .mockResolvedValueOnce({
+        lat: 37.5776,
+        lng: 126.9866,
+        label: 'Place A',
+        source: 'google_maps_url',
+      })
+      .mockResolvedValueOnce({
+        lat: 35.6586,
+        lng: 139.7454,
+        label: 'Place B',
+        source: 'google_maps_url',
+      });
+
+    const hub = new CatalogHub(makeApi(parseLocation), 'w1');
+    hub.catalogs = [SAMPLE_CATALOG];
+
+    render(EntryDrawer, {
+      props: {
+        open: true,
+        hub,
+        workspace: fakeWorkspace(),
+        entry: undefined,
+        catalogId: 'c1',
+        returnFocus: () => null,
+        onChanged: vi.fn(),
+      },
+    });
+
+    const input = screen.getByTestId<HTMLInputElement>('catalog-entry-location');
+    const nameInput = screen.getByTestId<HTMLInputElement>('catalog-entry-place-name');
+    const parseBtn = screen.getByTestId('catalog-entry-location-parse');
+
+    await fireEvent.input(input, {
+      target: { value: 'https://www.google.com/maps/place/Place+A/@37.5776,126.9866,17z' },
+    });
+    await fireEvent.click(parseBtn);
+    await waitFor(() => {
+      expect(nameInput.value).toBe('Place A');
+    });
+
+    // Replacing the location text clears the auto-filled name so Place B's label takes over.
+    await fireEvent.input(input, {
+      target: { value: 'https://www.google.com/maps/place/Place+B/@35.6586,139.7454,17z' },
+    });
+    expect(nameInput.value).toBe('');
+
+    await fireEvent.click(parseBtn);
+    await waitFor(() => {
+      expect(nameInput.value).toBe('Place B');
+    });
+  });
 });

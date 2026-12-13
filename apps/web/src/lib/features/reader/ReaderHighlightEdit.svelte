@@ -4,8 +4,10 @@
   what was typed stays there.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { on } from 'svelte/events';
 
+  import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     HIGHLIGHT_COLORS,
@@ -32,6 +34,20 @@
   let note = $state(untrack(() => highlight.note));
   let color = $state<HighlightColor>(untrack(() => highlight.color));
   let problem = $state('');
+  let noteInput = $state<HTMLTextAreaElement | null>(null);
+
+  onMount(() => {
+    focusRevealed(noteInput);
+  });
+
+  function handleEscape(node: HTMLFormElement): () => void {
+    return on(node, 'keydown', (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || store.busy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onDone();
+    });
+  }
 
   const names: Record<HighlightColor, () => string> = {
     yellow: m.reader_color_yellow,
@@ -57,7 +73,7 @@
   }
 </script>
 
-<form class="edit" onsubmit={save} data-testid="reader-highlight-edit">
+<form class="edit" onsubmit={save} {@attach handleEscape} data-testid="reader-highlight-edit">
   <fieldset class="colors">
     <legend class="legend">{m.reader_highlight_color()}</legend>
     {#each HIGHLIGHT_COLORS as one (one)}
@@ -68,6 +84,7 @@
     {/each}
   </fieldset>
   <Textarea
+    bind:ref={noteInput}
     bind:value={note}
     aria-label={m.reader_highlight_note()}
     placeholder={m.reader_highlight_note()}

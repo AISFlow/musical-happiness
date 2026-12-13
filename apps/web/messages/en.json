@@ -5924,6 +5924,7 @@
   "library_page_citations_title": "Page citations",
   "library_page_citations_description": "Papers attached to this wiki page.",
   "library_page_citations_empty": "No citations attached to this page yet.",
+  "library_annotations_heading": "PDF annotations",
   "library_annotations_title": "PDF annotations ({count})",
   "library_annotations_empty": "No synced PDF annotations for this item.",
   "library_annotations_failed": "Could not load PDF annotations.",
@@ -5944,6 +5945,7 @@
   "trip_geo_parse_invalid": "Could not read coordinates from that text. Paste a Google Maps or Apple Maps link, or coordinates.",
   "trip_geo_add_to_note": "Add to note",
   "trip_geo_inserted": "Added {place} to the note.",
+  "trip_geo_insert_failed": "Could not add that place to the note right now. Try again.",
   "trip_geo_route_title": "Route between stops",
   "trip_geo_route_origin": "Start stop",
   "trip_geo_route_destination": "Destination stop",
@@ -5953,7 +5955,7 @@
   "trip_geo_route_source_map": "Map directions",
   "trip_geo_route_source_estimate": "Direct estimate",
   "trip_geo_err_disabled": "External map lookup is turned off for this trip or organization.",
-  "trip_geo_err_not_configured": "No map service key is configured for this organization yet.",
+  "trip_geo_err_not_configured": "Map search isn't set up for this organization yet.",
   "trip_geo_err_rate_limited": "Too many map lookups recently. Wait a moment and try again.",
   "trip_geo_err_unavailable": "The map service did not answer right now. Try again shortly."
 }

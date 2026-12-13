@@ -137,4 +137,25 @@ describe('CardFormConsent', () => {
     });
     expect(flaky).toHaveBeenCalledTimes(2);
   });
+
+  it('does not refetch consent when unrelated card fields update for the same card id', async () => {
+    const consent = vi.fn().mockResolvedValue(SAMPLE_CONSENT);
+    const board = fakeBoard({ consent });
+    const { rerender } = render(CardFormConsent, {
+      props: { board, card: fakeCard({ title: 'First title' }) },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('card-form-consent')).toBeTruthy();
+    });
+    expect(consent).toHaveBeenCalledTimes(1);
+
+    await rerender({
+      board,
+      card: fakeCard({ title: 'Edited title', updatedAt: Date.UTC(2026, 9, 2, 10, 0) }),
+    });
+    await Promise.resolve();
+    expect(consent).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('card-form-consent')).toBeTruthy();
+  });
 });
