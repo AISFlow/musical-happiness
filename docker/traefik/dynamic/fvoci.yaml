@@ -1,0 +1,43 @@
+# Traefik v3 dynamic routing for `docker compose -f docker/compose.yaml --profile proxy`
+# (HTTPS :443 only -> http://fvoci:8000).
+# No buffering middleware is attached so SSE (`text/event-stream`) and streaming
+# uploads/downloads flow unbuffered.
+
+http:
+  routers:
+    fvoci:
+      entryPoints:
+        - websecure
+      rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`)'
+      # Behind CloudFront, require an exact custom origin header value (never presence-only)
+      # so distributions from other AWS accounts cannot bypass your WAF:
+      # rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && Header(`X-Origin-Verify`, `<exact-secret>`)'
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - fvoci-compress
+      service: fvoci
+
+  middlewares:
+    fvoci-compress:
+      compress:
+        encodings:
+          - zstd
+          - br
+          - gzip
+        minResponseBodyBytes: 256
+        excludedContentTypes:
+          - text/event-stream
+          - application/zip
+          - application/octet-stream
+          - application/pdf
+          - image/png
+          - image/jpeg
+          - image/webp
+          - video/mp4
+
+  services:
+    fvoci:
+      loadBalancer:
+        servers:
+          - url: "http://fvoci:8000"

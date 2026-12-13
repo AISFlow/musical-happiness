@@ -6,6 +6,7 @@
 #   (an image built so does not know its commit: ping's commit is empty; build it as
 #   docker/fvoci/Dockerfile says, or with `cargo xtask docker`, to have it)
 #   docker compose -f docker/compose.yaml --profile s3 --profile mail up -d ...
+#   docker compose -f docker/compose.yaml --profile proxy up -d --wait
 #   docker compose -f docker/compose.yaml --profile tunnel up -d --wait
 #
 # Only fvoci is reachable from outside, on FVOCI_BIND:FVOCI_HOST_PORT (127.0.0.1:8080
@@ -56,6 +57,15 @@
 # FVOCI_FILE_STORAGE=s3 and the S3 lines of .env); `mail` is Mailpit, a mail relay
 # that keeps what it gets (set FVOCI_SMTP_HOST=mailpit and the mail lines of .env), read
 # with `docker compose exec mailpit wget -qO- localhost:8025/api/v1/messages`.
+#
+# Profile `proxy` runs a digest-pinned Traefik v3 reverse proxy on TCP :443 only
+# (Let's Encrypt TLS-ALPN-01; no port 80 needed), forwarding to http://fvoci:8000 on
+# `edge` with a 630s readTimeout and `zstd`/`br`/`gzip` compression (`text/event-stream`
+# excluded, no buffering). Set FVOCI_PROXY_HOST, FVOCI_ACME_EMAIL, and (behind a CDN)
+# FVOCI_PROXY_TRUSTED_IPS in docker/.env, and trust the `edge` subnet in
+# FVOCI_TRUSTED_PROXIES while keeping FVOCI_BIND=127.0.0.1. On a host that already runs
+# a shared Traefik on :443, keep the default profile (fvoci on 127.0.0.1:8080) and drop
+# docker/traefik/host-dynamic/fvoci.yaml into your host Traefik's dynamic directory.
 #
 # Profile `tunnel` is cloudflared, a Cloudflare Tunnel that dials out to Cloudflare from
 # the network `edge` and brings people's requests to fvoci: nothing of the host need be
@@ -423,6 +433,62 @@ services:
     restart: unless-stopped
     networks: [backend]
 
+  proxy:
+    profiles: [proxy]
+    image: traefik:v3.6.25@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
+    logging: *logging
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${FVOCI_PROXY_BIND:-0.0.0.0}:443:443"
+    networks: [edge]
+    depends_on:
+      fvoci:
+        condition: service_healthy
+    # Traefik static loaders (file vs CLI flags) are mutually exclusive; compose passes
+    # static flags here so FVOCI_ACME_EMAIL and FVOCI_PROXY_TRUSTED_IPS from docker/.env
+    # take effect without editing YAML. For a file-based static config, see
+    # ./traefik/traefik.yaml.
+    command:
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+      - --log.level=ERROR
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=630s
+      - --entrypoints.websecure.http.tls.certresolver=letsencrypt
+      - --entrypoints.websecure.forwardedheaders.trustedips=${FVOCI_PROXY_TRUSTED_IPS:-}
+      - --entrypoints.ping.address=127.0.0.1:8082
+      - --ping=true
+      - --ping.entrypoint=ping
+      - --certificatesresolvers.letsencrypt.acme.email=${FVOCI_ACME_EMAIL:-ops@example.com}
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --providers.file.watch=true
+    environment:
+      FVOCI_PROXY_HOST: ${FVOCI_PROXY_HOST:-localhost}
+    volumes:
+      - ./traefik/dynamic:/etc/traefik/dynamic:ro
+      - traefik-acme:/acme
+    healthcheck:
+      test:
+        - CMD
+        - traefik
+        - healthcheck
+        - --ping
+        - --ping.entrypoint=ping
+        - --entrypoints.ping.address=127.0.0.1:8082
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 15s
+
   cloudflared:
     profiles: [tunnel]
     image: cloudflare/cloudflared:2026.11.2
@@ -536,6 +602,7 @@ volumes:
   postgres-data:
   s3-data:
   prometheus-data:
+  traefik-acme:
 
 secrets:
   postgres_password:

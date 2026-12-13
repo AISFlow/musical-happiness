@@ -1,0 +1,50 @@
+# Standalone Traefik v3 static configuration for fvoci-server (HTTPS :443 only).
+# Traefik static loaders (file vs CLI flags) are mutually exclusive, and static YAML
+# does not expand Go templates. docker/compose.yaml (`--profile proxy`) passes the
+# equivalent static flags via `command:` so FVOCI_ACME_EMAIL and FVOCI_PROXY_TRUSTED_IPS
+# from docker/.env take effect directly.
+# If you run Traefik with a static file instead, set `email` (and `trustedIPs` when
+# behind CloudFront or Cloudflare) below and mount this file at /etc/traefik/traefik.yaml
+# without CLI static flags.
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  websecure:
+    address: ":443"
+    transport:
+      respondingTimeouts:
+        # Must stay >= 120s (CloudFront origin read timeout) and > 10m (AI SSE ceiling)
+        # so Traefik v3's 60s default never cuts archive imports or long AI streams.
+        readTimeout: "630s"
+    http:
+      tls:
+        certResolver: letsencrypt
+    # When running behind CloudFront (CLOUDFRONT_ORIGIN_FACING) or Cloudflare CIDRs,
+    # trust those edge ranges here and pair them with FVOCI_TRUSTED_PROXIES:
+    # forwardedHeaders:
+    #   trustedIPs:
+    #     - "127.0.0.1/32"
+    #     - "10.0.0.0/8"
+  ping:
+    address: "127.0.0.1:8082"
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: "ops@example.com"
+      storage: /acme/acme.json
+      tlsChallenge: {}
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+log:
+  level: ERROR
+
+ping:
+  entryPoint: ping

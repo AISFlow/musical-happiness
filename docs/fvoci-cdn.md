@@ -1,9 +1,9 @@
-# fvoci-server를 CDN 뒤에 두기: CloudFront와 Cloudflare
+# fvoci-server를 CDN과 Traefik 뒤에 두기: CloudFront와 Cloudflare
 
 `fvoci-server`에는 CDN 전용 코드가 없습니다.
 서버는 표준 HTTP 헤더(`Cache-Control`, `ETag`, `Last-Modified`, `Vary`, `Content-Encoding`)만 보냅니다.
-따라서 CDN이 오리진 헤더를 그대로 따르도록 구성하면 됩니다.
-이 문서는 서버의 응답 규칙과 이에 맞춘 Amazon CloudFront 및 Cloudflare 설정을 안내합니다.
+따라서 리버스 프록시(Traefik v3, HTTPS `:443` 단일 포트)와 CDN이 오리진 헤더를 그대로 따르도록 구성하면 됩니다.
+이 문서는 서버의 응답 규칙과 이에 맞춘 Traefik v3, Amazon CloudFront, Cloudflare 설정을 안내합니다.
 
 CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 공식 문서에서 확인했으며 출처를 함께 적었습니다.
 공식 문서에서 확인하지 못한 값은 미확인으로 표기했습니다.
@@ -17,6 +17,7 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | `/static/*`, 그 밖의 파일 | `Cache-Control: no-cache`, `ETag`, `Last-Modified` | 저장하더라도 매번 오리진에 재검증합니다. | 위와 같으며 조건부 요청 헤더(`If-None-Match`, `If-Modified-Since`)를 함께 전달합니다. |
 | `/api/v1/*` | `Cache-Control: no-store` | 캐시하지 않습니다. | 메서드 `GET`, `HEAD`, `OPTIONS`, `PUT`, `POST`, `PATCH`, `DELETE`. 뷰어 헤더 전부(최소 `Cookie`, `Origin`, `X-Requested-With`, `Content-Type`, 비브라우저 클라이언트용 `Authorization`). 쿼리 문자열 전부(공유 링크 `readToken` 포함). 쿠키 `__Host-fvoci_session`(HTTP 환경은 `fvoci_session`). 응답의 `Set-Cookie`와 `Retry-After`를 그대로 반환합니다. |
 | `/api/v1/w/{workspace}/containers/{container}/files/{file}`, `/api/v1/shared/{container}/files/{file}` | `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; frame-ancestors 'none'`, `Range` 지원 | 캐시하지 않습니다. | 위와 같으며 `Range`와 `If-Range`를 함께 전달합니다. |
+| `/dav/**` (WebDAV 및 TUS v1.0.0 재개 업로드) | `Cache-Control: no-store`, RFC 4918/4331/5689 WebDAV + TUS 응답 | 캐시하지 않습니다. | 메서드 `GET`, `HEAD`, `OPTIONS`, `PUT`, `POST`, `PATCH`, `DELETE`, `PROPFIND`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`. 헤더 `Authorization`(HTTP Basic `fvoci_dav_…`), `Depth`, `Destination`, `Overwrite`, `Lock-Token`, `If`, `Tus-Resumable`, `Upload-Length`, `Upload-Offset`, `Upload-Metadata`. CloudFront `AllowedMethods`는 WebDAV 확장 메서드를 지원하지 않으므로 WebDAV 사용 환경에서는 Cloudflare 또는 직접 연결된 Traefik `:443` 경로로 라우팅하십시오. |
 | `/api/geo/*` | `Accept-Ranges: bytes`, `ETag`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=3600`(`map_tiles_public=true`이면 `public, max-age=86400`). `.pmtiles`는 `<= 4 MiB` 범위만 `206 Partial Content` | `map_tiles_public=true`일 때만 오리진 헤더에 따라 캐시합니다. 기본값(`private`)은 캐시하지 않습니다. | 메서드 `GET`, `HEAD`. 헤더 `Range`, `If-None-Match`, `If-Match`, 쿠키와 쿼리(`share`, `readToken`). |
 | `/tiles/*` (Cloudflare → 전용 `fvoci-maps` R2 버킷, 선택) | `fvoci-server` 오리진 대신 Cloudflare 엣지가 전용 `fvoci-maps` R2 버킷에서 직접 `206 Partial Content` 응답(`FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none`) | 엣지 바이트 범위 캐시(`Cache-Control: public, max-age=86400`). OCI 오리진 트래픽은 0입니다. | 오리진 전달 없음(동일 출처에서 R2 직접 서빙, `connect-src 'self'`). |
 | `/ws` | WebSocket(`101 Switching Protocols`) | 캐시하지 않습니다. | 메서드 `GET`. 헤더 `Upgrade`, `Connection`, `Sec-WebSocket-*`, `Origin`, `Cookie`. 서버는 핸드셰이크에서 세션 쿠키와 `Origin`을 확인하고, `server_url`이나 `allowed_origins`가 아니면 403으로 거절합니다. |
@@ -24,12 +25,12 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 
 경로별 공통 주의 사항은 다음과 같습니다:
 
-- 정적 파일 옆에 `<file>.br`이나 `<file>.gz`가 있고 클라이언트가 해당 인코딩을 지원하면 서버가 사전 압축 파일을 `Content-Encoding`과 `Vary: Accept-Encoding` 헤더와 함께 보냅니다. 따라서 CDN 캐시 키에 `Accept-Encoding`을 반영하십시오.
+- **HTTP 압축(`zstd`, `br`, `gzip` 3종 표준)**: `apps/web` 빌드(`fvoci:precompress`)는 정적 파일 옆에 `.zst`(zstd 19), `.br`(Brotli 11), `.gz`(Gzip 9) 세 가지 사전 압축 파일을 함께 생성하며, `fvoci-server`는 `/static/*`와 `/api/v1/*` JSON 응답 모두에서 `Accept-Encoding` 동률 시 `zstd` → `br` → `gzip` 순서로 선택해 `Content-Encoding`과 `Vary: Accept-Encoding` 헤더를 보냅니다. 따라서 CDN 캐시 키에 `Accept-Encoding`을 반영하십시오.
 - 상태를 바꾸는 API 요청(`GET`, `HEAD`, `OPTIONS` 제외)에는 `X-Requested-With: XMLHttpRequest` 헤더가 필요합니다. 이 헤더가 없으면 서버는 403(`csrf`)으로 답합니다. `Origin` 헤더가 있으면 `server_url` 또는 `allowed_origins`와 일치해야 하며, 일치하지 않으면 403(`foreign_origin`)으로 답합니다. `Authorization: Bearer` 요청은 `X-Requested-With` 없이도 허용합니다.
 - 세션은 로그인 응답의 `Set-Cookie`로 전달하며 응답 본문에는 토큰을 싣지 않습니다. 쿠키 속성은 `HttpOnly`, `SameSite=Lax`, `Path=/`이며, `server_url`이 `https`이면 이름 `__Host-fvoci_session`과 `Secure` 속성을 붙입니다(`http`이면 `fvoci_session`). 브라우저가 아닌 클라이언트는 같은 토큰을 `Authorization: Bearer <token>` 헤더로 보낼 수 있습니다.
 - `__Host-` 쿠키는 `Secure`, `Path=/`, `Domain` 미지정 조건을 모두 만족해야 브라우저가 저장합니다. CDN이나 프록시에서 `Set-Cookie`에 `Domain`을 추가하거나 `Path`를 바꾸지 마십시오.
 - 메일 이벤트 수신 경로(`POST /api/v1/mail-events/sns`, `POST /api/v1/mail-events/signed`)는 쿠키나 CSRF 검사 대신 서명으로 검증합니다. CDN은 본문(최대 256 KiB)과 서명 헤더(`x-amz-sns-message-type`, `Fvoci-Mail-Event-Timestamp`, `Fvoci-Mail-Event-Signature`)를 변경하지 말고 그대로 넘겨야 합니다. 또한 봇 챌린지(Cloudflare JS challenge, AWS WAF CAPTCHA/Bot Control)와 국가 차단 규칙에서 이 두 경로를 제외하십시오. Cloudflare의 Bot Fight Mode는 경로별 예외를 지원하지 않으므로 끄거나 Skip 규칙을 지원하는 Super Bot Fight Mode를 사용하십시오.
-- 첨부 파일 경로는 `.png`, `.pdf` 같은 확장자로 끝날 수 있습니다. 확장자 기준으로 캐시하는 CDN에서는 `/api/*`를 명시적으로 캐시에서 제외하십시오.
+- 첨부 파일 경로는 `.png`, `.pdf` 같은 확장자로 끝날 수 있습니다. 확장자 기준으로 캐시하는 CDN에서는 `/api/*`와 `/dav/*`를 명시적으로 캐시에서 제외하십시오.
 - 경로 접두사(`FVOCI_BASE_PATH`) 아래에서 서비스하면 이 문서의 모든 경로 패턴 앞에 접두사를 붙이십시오(예: `/boards/static/*`, `/boards/api/*`, `/boards/ws`).
 
 ## 2. 서버 설정
@@ -38,8 +39,8 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | --- | --- |
 | `server_url` | 공개 URL(예: `https://boards.example.com`)을 적습니다. 오리진 주소가 아니라 CDN에 연결한 도메인을 입력하십시오. 서버는 이 값을 `index.html`에 채워 보냅니다. |
 | `FVOCI_BASE_PATH` (환경 변수) | 경로 접두사 아래에서 서비스할 때 설정합니다. |
-| `port`, `listen_loopback_only` | 수신 포트와 루프백 전용 여부입니다. 같은 호스트의 프록시나 터널 뒤에 둘 때는 `listen_loopback_only`를 `true`로 설정하십시오. |
-| `serve_https` | TLS를 보통 CDN에서 종료합니다. 오리진을 사설망 내부 HTTP로 두거나 `serve_https`를 켜서 HTTPS로 운영합니다. `serve_https`가 `true`일 때 `./cert/cert.pem`이나 `./cert/key.pem`이 없으면 서버는 평문으로 떨어지지 않고 시작을 거절합니다. |
+| `port`, `listen_loopback_only` | 수신 포트와 루프백 전용 여부입니다. 같은 호스트의 Traefik이나 터널 뒤에 둘 때는 `listen_loopback_only`를 `true`로 설정하십시오. |
+| `serve_https` | TLS는 보통 CDN과 앞단 Traefik v3(`:443`)에서 종료합니다. 오리진을 사설망 내부 HTTP(`127.0.0.1:8080` 또는 `edge` 네트워크 `fvoci:8000`)로 두거나 `serve_https`를 켜서 HTTPS로 운영합니다. `serve_https`가 `true`일 때 `./cert/cert.pem`이나 `./cert/key.pem`이 없으면 서버는 평문으로 떨어지지 않고 시작을 거절합니다. |
 | `trusted_proxies` | 서버 앞단 프록시의 주소와 CIDR 대역(예: `10.0.0.0/8`) 목록입니다. 등록된 주소에서 온 요청만 `X-Forwarded-For`를 신뢰하며, 오른쪽에서부터 신뢰 프록시가 아닌 첫 주소를 클라이언트로 읽습니다. |
 | `allowed_origins` | `server_url` 외에 쓰기 요청과 WebSocket 핸드셰이크를 허용할 출처(`https://host[:port]`) 목록입니다. |
 | `session_idle_days`, `session_max_days` | 기본값은 각각 14일과 90일입니다. 쿠키 `Max-Age`는 유휴 만료 기간(`session_idle_days`)과 같습니다. |
@@ -54,7 +55,7 @@ CDN 뒤에서 `trusted_proxies`를 비워 두면 모든 요청이 CDN 주소 하
 
 클라이언트가 `X-Forwarded-For`를 직접 보내면 CloudFront([출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html))와 Cloudflare([출처](https://developers.cloudflare.com/fundamentals/reference/http-headers/)) 모두 뷰어 주소를 값의 끝에 덧붙입니다.
 따라서 왼쪽 끝 값은 위조일 수 있으므로 서버는 오른쪽 끝에서부터 `trusted_proxies` 대역을 건너뛴 첫 주소를 실제 클라이언트로 씁니다.
-CDN 주소 대역이 바뀌면 `trusted_proxies` 목록도 함께 갱신하십시오.
+CDN 주소 대역이 바뀌면 `trusted_proxies` 목록과 Traefik `forwardedHeaders.trustedIPs`도 함께 갱신하십시오.
 또한 WAF 우회를 막기 위해 오리진에는 CDN만 접근하도록 방화벽을 제한하십시오.
 
 ## 3. Amazon CloudFront
@@ -72,7 +73,8 @@ CloudFront는 동작 목록의 위에서부터 경로 패턴을 비교해 처음
 | 3 | `/static/*` | 사용자 정의 정책(권장) 또는 `UseOriginCacheControlHeaders` | 없음 | GET, HEAD |
 | 4 | `*` (기본 동작) | 3번과 같은 정책 또는 `CachingDisabled` | 없음 | GET, HEAD |
 
-CloudFront의 Allowed HTTP methods 선택지는 `GET, HEAD`, `GET, HEAD, OPTIONS`, 전체 메서드 세 가지입니다.
+CloudFront의 Allowed HTTP methods 선택지는 `GET, HEAD`, `GET, HEAD, OPTIONS`, 전체 메서드(`GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`) 세 가지뿐입니다.
+WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없으므로, `/dav/**` WebDAV 동기화를 사용하는 환경에서는 Cloudflare 또는 직접 연결된 Traefik `:443` 같은 WebDAV 호환 보호 경로로 라우팅하십시오.
 CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 `/api/*`와 `/ws`의 Viewer protocol policy는 `HTTPS only`로 설정하십시오.
 
@@ -83,7 +85,7 @@ CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 | 정책 | ID | 내용 |
 | --- | --- | --- |
 | `CachingDisabled` | `4135ea2d-6df8-44a3-9df3-4b5a84be39ad` | Minimum, Default, Maximum TTL이 모두 0초입니다. 캐시 키에 헤더, 쿠키, 쿼리 문자열을 넣지 않습니다. |
-| `UseOriginCacheControlHeaders` | `83da9c7e-98b4-4e11-a168-04f0df8e2c65` | Minimum TTL 0초, Default TTL 0초, Maximum TTL 31,536,000초입니다. 캐시 키에 `Host`, `Origin`, `X-HTTP-Method-*`, 모든 쿠키, 정규화된 `Accept-Encoding`을 포함합니다. |
+| `UseOriginCacheControlHeaders` | `83da9c7e-98b4-4e11-a168-04f0df8e2c65` | Minimum TTL 0초, Default TTL 0초, Maximum TTL 31,536,000초입니다. 캐시 키에 `Host`, `Origin`, `X-HTTP-Method`, `X-HTTP-Method-Override`, `X-Method-Override`, 모든 쿠키, 정규화된 `Accept-Encoding`을 포함합니다. |
 | `CachingOptimized` | `658327ea-f89d-4fab-a63d-7e88639e58f6` | Minimum TTL 1초, Default TTL 86,400초, Maximum TTL 31,536,000초입니다. 캐시 키에 정규화된 `Accept-Encoding`만 포함합니다. |
 | `AllViewer` | `216adef6-5c7f-47e4-b989-5492eafa07d3` | 뷰어 요청의 헤더, 쿠키, 쿼리 문자열을 모두 오리진에 전달합니다. |
 | `AllViewerExceptHostHeader` | `b689b0a8-53d0-40ab-baf2-68738e2966ac` | `Host`를 제외한 모든 값을 전달하고, `Host`는 오리진 도메인 이름으로 채웁니다. |
@@ -94,8 +96,8 @@ CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 - **`UseOriginCacheControlHeaders`**: 모든 쿠키가 캐시 키에 들어가므로 사용자마다 캐시가 갈라져 적중률이 떨어집니다.
 - **`CachingOptimized`**: Minimum TTL이 1초이므로 `no-cache` 파일도 최소 1초 동안 캐시합니다.
 
-압축 설정(Gzip, Brotli)을 켠 정책은 정규화된 `Accept-Encoding`을 캐시 키와 오리진 요청에 넣습니다.
-오리진 응답에 `Content-Encoding`이 있으면 CloudFront는 다시 압축하지 않고 사전 압축된 `.br`이나 `.gz` 응답을 그대로 캐시해 보냅니다([출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/ServingCompressedFiles.html)).
+`fvoci-server`와 Traefik v3는 `zstd`, `br`, `gzip` 세 인코딩을 모두 지원하지만, CloudFront의 관리형 cache policy 압축 토글은 엣지에서 `Accept-Encoding`을 Gzip과 Brotli로 정규화합니다.
+오리진 응답에 `Content-Encoding`이 있으면 CloudFront는 다시 압축하지 않고 오리진의 사전 압축 응답(`.br`·`.gz`, 또는 직접 요청 시 `.zst`)을 그대로 캐시해 보냅니다([출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/ServingCompressedFiles.html), 2026-11-10 확인).
 
 기본 동작 `*`에는 `index.html`이 `no-cache`이므로 Minimum TTL이 0인 정책이나 `CachingDisabled`를 연결하십시오.
 403이나 404를 `/index.html`로 바꾸는 Custom error response는 설정하지 마십시오.
@@ -129,7 +131,7 @@ CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 Response timeout은 CloudFront가 요청을 오리진에 넘긴 뒤 첫 응답이나 다음 패킷을 기다리는 최대 시간입니다.
 `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` 요청이 이 시간을 넘기면 CloudFront는 재시도하지 않고 504로 끊습니다.
 아카이브 가져오기(`POST /api/v1/w/{workspaceId}/archive/import`)나 큰 업로드 완료처럼 30초를 넘길 수 있는 요청을 처리하려면 response timeout을 늘리십시오.
-업로드 전송 시간이 response timeout에 포함되는지는 공식 문서에서 확인하지 못했으므로 큰 파일로 직접 시험하십시오.
+업로드 본문을 전송하는 시간이 response timeout에 포함되는지는 공식 문서에서 확인하지 못했습니다(미확인). 큰 파일로 직접 시험하십시오.
 
 ### 3.5 AWS WAF rate-based rule 예시
 
@@ -165,16 +167,16 @@ Response timeout은 CloudFront가 요청을 오리진에 넘긴 뒤 첫 응답�
 - 초과 감지와 차단 적용 사이에는 보통 30초 미만(드물게 수 분)의 지연이 생깁니다([출처](https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based-caveats.html)).
 - `AWSManagedRulesCommonRuleSet`의 `SizeRestrictions_BODY` 규칙은 8 KB(8,192바이트) 초과 요청 본문을 차단합니다([출처](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-baseline.html)). 제외 방법은 3.6절 5번에 적었습니다.
 
-### 3.6 상용 조합: OCI ARM A1 오리진, CloudFront, R2
+### 3.6 상용 조합: OCI ARM A1 오리진, Traefik v3(`:443`), CloudFront, R2
 
-상용 경로는 뷰어 → CloudFront(TLS, AWS WAF) → OCI ARM A1 리버스 프록시(TLS) → `127.0.0.1:8080`의 `fvoci`(`docker/compose.yaml`) → Cloudflare R2 순서입니다.
+상용 경로는 뷰어 → CloudFront(TLS, AWS WAF) → OCI ARM A1 Traefik v3(`:443` 단일 포트, `docker/compose.yaml --profile proxy` 또는 호스트 공용 Traefik + `docker/traefik/host-dynamic/fvoci.yaml`) → `fvoci`(`127.0.0.1:8080` 또는 `edge` 네트워크 `fvoci:8000`) → Cloudflare R2 순서입니다.
 `fvoci`가 파일 권한을 검사한 뒤 R2에서 읽어 반환하므로 R2 버킷은 공개하지 않습니다.
 OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 확인했습니다.
 
 배포 전 아래 다섯 단계를 차례대로 구성하십시오:
 
-1. **Response timeout을 `120`초로 설정하십시오.** 할당량 상향 없이 지정할 수 있는 최댓값이며, 오리진 앞단 리버스 프록시도 120초 이상으로 맞추십시오. 예를 들어 nginx는 `proxy_read_timeout` 기본값이 60초이므로 그대로 두면 CloudFront보다 먼저 504를 냅니다([출처](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_read_timeout)).
-2. **`FVOCI_TRUSTED_PROXIES`에 CloudFront 범위와 로컬 프록시 게이트웨이를 모두 적으십시오.** AWS [`ip-ranges.json`](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)의 `CLOUDFRONT_ORIGIN_FACING` 대역(2026-11-29 기준 IPv4 52개, IPv6 37개)과 `docker/compose.yaml`의 `edge` 네트워크 게이트웨이 대역을 함께 넣습니다. 프록시는 `X-Forwarded-For`를 덮어쓰지 말고 덧붙여야 합니다(nginx는 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy는 `trusted_proxies` 설정 필요, [출처](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)). AWS SNS 주제 `arn:aws:sns:us-east-1:806199016981:AmazonIpSpaceChanged`를 구독해 대역 변경 시 `FVOCI_TRUSTED_PROXIES`와 3번 방화벽 규칙을 함께 갱신하십시오([출처](https://docs.aws.amazon.com/vpc/latest/userguide/subscribe-notifications.html)).
+1. **CloudFront Response timeout을 `120`초로, 앞단 Traefik v3의 `readTimeout`을 `630s`로 설정하십시오.** CloudFront `120`초는 할당량 상향 없이 지정할 수 있는 최댓값입니다. Traefik v3의 기본 `readTimeout`은 `60s`이므로 그대로 두면 CloudFront보다 먼저 끊기거나 10분 AI SSE 스트림이 중단됩니다. `docker/traefik/traefik.yaml`과 `docker/compose.yaml --profile proxy`처럼 `entryPoints.websecure.transport.respondingTimeouts.readTimeout: "630s"`를 두고, `/api/v1/*`에는 `buffering` 미들웨어를 붙이지 마십시오. 압축은 `compress` 미들웨어(`encodings: [zstd, br, gzip]`, `excludedContentTypes: ["text/event-stream", "application/zip", "application/octet-stream", ...]`)로 구성합니다.
+2. **Traefik `forwardedHeaders.trustedIPs`와 `FVOCI_TRUSTED_PROXIES`를 함께 맞추십시오.** AWS [`ip-ranges.json`](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)의 `CLOUDFRONT_ORIGIN_FACING` 대역(2026-11-29 기준 IPv4 52개, IPv6 37개)을 Traefik `entryPoints.websecure.forwardedHeaders.trustedIPs`(`FVOCI_PROXY_TRUSTED_IPS`)에 등록하고, `FVOCI_TRUSTED_PROXIES`에는 `CLOUDFRONT_ORIGIN_FACING`과 `docker/compose.yaml`의 `edge` 네트워크 대역(또는 호스트 Traefik 루프백 주소)을 함께 적으십시오. AWS SNS 주제 `arn:aws:sns:us-east-1:806199016981:AmazonIpSpaceChanged`를 구독해 대역 변경 시 `FVOCI_PROXY_TRUSTED_IPS`, `FVOCI_TRUSTED_PROXIES`, 3번 방화벽 규칙을 함께 갱신하십시오([출처](https://docs.aws.amazon.com/vpc/latest/userguide/subscribe-notifications.html)).
 
    ```sh
    curl -s https://ip-ranges.amazonaws.com/ip-ranges.json | jq -r '
@@ -182,8 +184,8 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
       (.ipv6_prefixes[] | select(.service == "CLOUDFRONT_ORIGIN_FACING") | .ipv6_prefix)] | join(",")'
    ```
 
-3. **OCI NSG 또는 Security List로 오리진 직접 접근을 차단하십시오.** 인스턴스 VNIC 수신 규칙에는 2번의 `CLOUDFRONT_ORIGIN_FACING` 대역 TCP 443만 여십시오. SSH는 관리 주소나 OCI Bastion에서만 허용하고 `0.0.0.0/0`의 80·443 포트는 열지 마십시오. NSG 한도(수신+송신 120개)를 넘지 않으려면 CloudFront Origin protocol policy를 `HTTPS only`로 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm)). 타 계정 배포의 WAF 우회를 막으려면 CloudFront 사용자 정의 헤더(예: `X-Origin-Verify`)를 넣고 리버스 프록시가 헤더 없는 요청을 거절하게 하십시오([출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html)).
-4. **R2 버킷을 비공개로 두고 오프사이트 백업과 7일 멀티파트 중단 규칙을 확인하십시오.** `fvoci`는 `FVOCI_FILE_STORAGE=s3`, `FVOCI_FILE_STORAGE_S3_ENDPOINT=<ACCOUNT_ID>.r2.cloudflarestorage.com`, `FVOCI_FILE_STORAGE_S3_HTTPS=true`, `FVOCI_FILE_STORAGE_S3_REGION=auto`와 단일 버킷 전용 R2 API 토큰으로 접속합니다. R2는 S3 버저닝을 지원하지 않으며([출처](https://developers.cloudflare.com/r2/api/s3/api/)) 접두어 전체 bucket lock은 `.fvoci-ready` 점검과 영구 삭제 정리를 막습니다([출처](https://developers.cloudflare.com/r2/buckets/bucket-locks/)). 따라서 시점 복구용 객체 사본은 `docker/backup.sh --offsite`(`docker/offsite.sh files`)로 버전 관리와 35일 이상 수명 주기 규칙이 켜진 다른 저장소(예: 다른 리전의 OCI Object Storage, [출처](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usinglifecyclepolicies.htm))에 남기십시오. 또한 서버의 24시간 청소 뒤 안전망으로 버킷에 7일 미완료 멀티파트 업로드 중단 규칙이 걸려 있는지 읽기 전용 명령 한 번으로 확인하십시오(`wrangler r2 bucket lifecycle list <bucket>` 또는 `cf r2 buckets lifecycle get <bucket>`). 규칙을 확인할 때 수명 주기 갱신(update) 명령은 절대 실행하지 마십시오. 갱신 명령은 버킷의 기존 수명 주기 규칙 전체를 덮어씁니다.
+3. **OCI NSG 또는 Security List로 오리진 직접 접근을 차단하고 정확한 헤더 비밀값으로 검증하십시오.** 인스턴스 VNIC 수신 규칙에는 2번의 `CLOUDFRONT_ORIGIN_FACING` 대역 TCP `443`만 여십시오. SSH는 관리 주소나 OCI Bastion에서만 허용하고 `0.0.0.0/0`의 80·443 포트는 열지 마십시오. NSG 한도(수신+송신 120개)를 넘지 않으려면 CloudFront Origin protocol policy를 `HTTPS only`로 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm)). 타 계정 배포의 WAF 우회를 막으려면 CloudFront 사용자 정의 헤더(예: `X-Origin-Verify`)에 32바이트 이상 비밀값을 넣고, Traefik 라우터 규칙에서 헤더 존재 여부가 아니라 **정확한 비밀값 일치**(`Header("X-Origin-Verify", "<exact-secret>")`)를 검사하게 하십시오(`docker/traefik/dynamic/fvoci.yaml` 참고, [출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html)).
+4. **R2 버킷을 비공개로 두고 오프사이트 백업과 7일 멀티파트 중단 규칙을 확인하십시오.** `fvoci`는 `FVOCI_FILE_STORAGE=s3`, `FVOCI_FILE_STORAGE_S3_ENDPOINT=<ACCOUNT_ID>.r2.cloudflarestorage.com`, `FVOCI_FILE_STORAGE_S3_HTTPS=true`, `FVOCI_FILE_STORAGE_S3_REGION=auto`와 단일 버킷 전용 R2 API 토큰으로 접속합니다. R2는 S3 버저닝을 지원하지 않으며([출처](https://developers.cloudflare.com/r2/api/s3/api/)) 접두어 전체 bucket lock은 `.fvoci-ready` 점검과 영구 삭제 정리를 막습니다([출처](https://developers.cloudflare.com/r2/buckets/bucket-locks/)). 따라서 시점 복구용 객체 사본은 `docker/backup.sh --offsite`(`docker/offsite.sh files`)로 버전 관리가 켜진 다른 저장소(예: 다른 리전의 OCI Object Storage)에 남기십시오. 오프사이트 버킷에서 `files/` 아래 현재 객체는 만료하거나 덮어쓰지 않고, 이전 판(`previous-object-versions`)과 `backups/`만 DB 백업보다 오래(35일 이상) 보관하도록 수명 주기 규칙을 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usinglifecyclepolicies.htm)). 또한 서버가 시작 24시간이 지난 주인 없는 멀티파트 업로드를 중단하는 안전망 뒤에, R2 버킷의 7일 미완료 멀티파트 업로드 중단 규칙이 켜져 있는지 읽기 전용 명령 한 번으로 확인하십시오(`wrangler r2 bucket lifecycle list "$BUCKET"`, 2026-12-08 확인). 규칙을 확인할 때 수명 주기 갱신(update/set) 명령은 절대 실행하지 마십시오. 갱신 명령은 버킷의 기존 수명 주기 규칙 전체를 덮어씁니다.
 5. **AWS WAF의 `SizeRestrictions_BODY`에서 `/api/` 경로를 제외하십시오.** 청크 업로드(`upload_part_bytes`, 기본 8 MiB)뿐 아니라 카드·위키 본문 저장 요청(`max_request_bytes`, 기본 12 MiB)도 8 KB를 자주 넘습니다. Core rule set의 `SizeRestrictions_BODY` 동작을 `Count`로 재정의한 뒤, 그보다 큰 `Priority`에 아래 label 차단 규칙을 추가해 `/api/` 밖의 요청만 차단하십시오([출처](https://repost.aws/knowledge-center/waf-http-request-body-inspection)).
 
    ```json
@@ -217,21 +219,21 @@ Cloudflare의 기본 캐시 동작은 다음과 같습니다([Default Cache Beha
 
 | 규칙 | 식(expression) | 설정 |
 | --- | --- | --- |
-| API와 WebSocket 우회 | `starts_with(http.request.uri.path, "/api/") or http.request.uri.path eq "/ws"` | Cache eligibility: **Bypass cache** (Cloudflare Cache Rules는 마지막에 일치한 규칙이 우선합니다. `map_tiles_public=true`로 `/api/geo/*`를 캐시하려면 `/api/geo/` Eligible 규칙을 이 우회 규칙 **뒤에** 두십시오.) |
+| API·WebDAV·WebSocket 우회 | `starts_with(http.request.uri.path, "/api/") or starts_with(http.request.uri.path, "/dav/") or http.request.uri.path eq "/ws"` | Cache eligibility: **Bypass cache** (Cloudflare Cache Rules는 마지막에 일치한 규칙이 우선합니다. `map_tiles_public=true`로 `/api/geo/*`를 캐시하려면 `/api/geo/` Eligible 규칙을 이 우회 규칙 **뒤에** 두십시오.) |
 | 정적 파일 | `starts_with(http.request.uri.path, "/static/")` | Cache eligibility: **Eligible for cache**. Edge TTL: **Use cache-control header if present, bypass cache if not**. Browser TTL: **Respect origin** |
 | 벡터 지도 타일(`/tiles/*`, R2 직접 서빙 시) | `starts_with(http.request.uri.path, "/tiles/")` | Cloudflare Worker/R2 바인딩으로 전용 **`fvoci-maps`** R2 버킷(`planet.pmtiles`, `fonts/`, `sprites/`)을 동일 출처로 서빙합니다. Cache eligibility: **Eligible for cache**, `Range` 바이트 캐시 유지. `FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none` |
 
 - Edge TTL과 Browser TTL에는 "Ignore cache-control header and use this TTL"이나 override를 쓰지 마십시오. `no-cache` 파일이 오래 남을 수 있습니다.
-- 모든 경로를 캐시 대상으로 만드는 규칙을 추가할 때는 `/api/*`와 `/ws` 우회 규칙이 계속 적용되는지 확인하십시오.
-- Cloudflare는 오리진에 `accept-encoding: br, gzip`으로 요청하며, 오리진이 보낸 압축 응답을 그대로 유지합니다([출처](https://developers.cloudflare.com/speed/optimization/content/compression/)).
-- 요청 헤더를 지우는 Transform Rule을 쓰면 `Origin`, `X-Requested-With`, `Authorization`, 쿠키, 쿼리 문자열이 그대로 오리진에 전달되는지 5장의 4번 점검으로 확인하십시오.
+- 모든 경로를 캐시 대상으로 만드는 규칙을 추가할 때는 `/api/*`, `/dav/*`, `/ws` 우회 규칙이 계속 적용되는지 확인하십시오.
+- **압축(Zstd, Brotli, Gzip)**: Cloudflare **Compression Rules**는 Zstandard(`zstd`), Brotli(`br`), Gzip(`gzip`) 세 방식을 모두 지원합니다. 오리진(`fvoci-server`·Traefik v3)이 `Content-Encoding`과 함께 압축 응답을 반환하면, 방문자가 해당 방식을 지원하고 응답을 바꾸는 기능이 꺼져 있을 때 Cloudflare는 오리진의 압축을 그대로 유지합니다([출처](https://developers.cloudflare.com/speed/optimization/content/compression/), 2026-11-10 확인).
+- Cloudflare에는 CloudFront의 origin request policy에 해당하는 전달 설정이 없어 `Origin`, `X-Requested-With`, `Authorization`, 쿠키, 쿼리 문자열 전달을 위한 별도 규칙을 적지 않았습니다. 이 전달 동작은 벤더 문서에서 따로 확인하지 않았으므로(미확인) 5장의 4번 점검으로 확인하십시오. 요청 헤더를 지우는 Transform Rule을 쓰면 이 헤더들이 남는지 함께 확인하십시오.
 
 ### 4.2 WebSocket
 
 출처는 Cloudflare [WebSockets](https://developers.cloudflare.com/network/websockets/) 문서(2026-11-10 확인)입니다.
 
-- WebSocket은 모든 플랜에서 지원합니다. 대시보드 Network 페이지에서 **WebSockets** 토글이 켜져 있는지 확인하십시오.
-- 양방향 데이터가 일정 시간 없으면 Cloudflare가 연결을 닫습니다. 유휴 시간 상한은 공개 문서에 명시돼 있지 않으므로 서버의 `websocket_ping_seconds`(기본 30초)가 유지되도록 두십시오.
+- WebSocket은 모든 플랜에서 지원합니다. 대시보드 Network 페이지에서 **WebSockets** 토글이 켜져 있는지 확인하십시오(토글 기본값은 공식 문서에 명시되지 않음, 미확인).
+- 양방향 데이터가 일정 시간 없으면 Cloudflare가 연결을 닫습니다. 유휴 시간 상한은 공개 문서에 적혀 있지 않아 확인하지 못했습니다(미확인). Enterprise는 담당 팀을 통해 값을 바꿀 수 있습니다. 서버의 `websocket_ping_seconds`(기본 30초)가 유지되도록 두십시오.
 - Cloudflare 엣지 배포 시 가끔 생기는 WebSocket 재연결은 정상 동작입니다.
 
 ### 4.3 업로드 크기와 타임아웃
@@ -242,11 +244,12 @@ Cloudflare의 기본 캐시 동작은 다음과 같습니다([Default Cache Beha
 | Proxy Read Timeout | 125초. 초과 시 `524`. Enterprise만 최대 6,000초까지 조정 가능 | [Connection limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/), [Error 524](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/) |
 | Proxy Write Timeout | 30초. 초과 시 `524`. 조정 불가 | 위 두 문서 |
 
-파일과 아카이브 업로드는 부분(`upload_part_bytes`, 기본 8 MiB / S3 멀티파트 10 MiB)으로 나누어 보내므로 Cloudflare의 본문 한도는 부분 하나에만 적용됩니다.
+서버 경유 파일·아카이브 업로드는 부분(`upload_part_bytes`, 기본 8 MiB)으로 나누어 보내므로 Cloudflare의 본문 한도는 부분 하나에만 적용됩니다.
+`file_storage_s3.public_url`을 설정한 서명 직접 업로드(S3/R2 10 MiB 멀티파트)는 브라우저가 버킷으로 직접 전송하므로 CDN 본문 한도를 거치지 않습니다.
 `upload_part_bytes`를 플랜 한도보다 작게 두면 `max_file_bytes`와 `max_import_bytes`가 100 MB를 넘어도 업로드할 수 있습니다.
 업로드 완료나 아카이브 가져오기 처리가 125초를 넘기면 `524` 오류가 발생합니다.
 `__Host-fvoci_session` 쿠키와 `Origin` 검사는 `server_url` 호스트에 묶이므로 특정 요청만 DNS-only 호스트로 분리할 수 없습니다.
-125초 이상 처리가 필요하면 `server_url` 호스트 자체를 DNS-only로 두거나 Enterprise에서 Proxy Read Timeout을 올리십시오.
+125초 이상 처리가 필요하면 `server_url` 호스트 자체를 DNS-only(또는 앞단 Traefik `:443` 직접 연결)로 두거나 Enterprise에서 Proxy Read Timeout을 올리십시오.
 
 ### 4.4 Rate limiting rule 예시
 
@@ -270,7 +273,7 @@ Cloudflare의 기본 캐시 동작은 다음과 같습니다([Default Cache Beha
 | 식에 쓸 수 있는 필드 | Path, Verified Bot | Host, URI, Path, Full URI, Query, Verified Bot | 앞의 항목 + Method, Source IP, User Agent |
 
 - Free 플랜은 규칙이 하나뿐이며 10초 단위로만 집계하므로 느린 대입 공격은 서버의 로그인 제한으로 막습니다.
-- Free 플랜 대시보드가 `http.request.method` 필드를 거절하면 `and http.request.method eq "POST"`를 빼십시오. 두 경로는 `POST`만 받습니다.
+- 위 표로는 `http.request.method`를 Business 이상에서만 쓸 수 있으나, Cloudflare의 다른 [안내 문서](https://developers.cloudflare.com/use-cases/solutions/stop-account-takeover-attacks/)는 같은 식을 Free·Pro 플랜 절차에 적고 있습니다. 어느 쪽이 맞는지 확인하지 못했습니다(미확인). 대시보드가 식을 거절하면 `and http.request.method eq "POST"`를 빼십시오. 두 경로는 `POST`만 받습니다.
 - Enterprise 한도는 계약에 따라 다르므로 표에서 뺐습니다.
 
 ## 5. 배포 확인
@@ -282,11 +285,14 @@ Cloudflare의 기본 캐시 동작은 다음과 같습니다([Default Cache Beha
 BASE=https://boards.example.com
 JAR=$(mktemp)
 
-# 1. 해시가 있는 정적 파일. 두 번 실행합니다.
+# 1. 해시가 있는 정적 파일(zstd, br, gzip 3종 압축 확인). 첫 명령은 두 번 실행합니다.
+curl -sI -H 'Accept-Encoding: zstd, br, gzip' "$BASE/static/<해시가-있는-파일>.js"
 curl -sI -H 'Accept-Encoding: br' "$BASE/static/<해시가-있는-파일>.js"
-#    기대값: 200, Cache-Control: public, max-age=31536000, immutable
-#    .br 파일이 있으면 Content-Encoding: br, Vary: Accept-Encoding
+curl -sI -H 'Accept-Encoding: gzip' "$BASE/static/<해시가-있는-파일>.js"
+#    기대값: 200, Cache-Control: public, max-age=31536000, immutable, Vary: Accept-Encoding
+#    직접 Traefik/Cloudflare 엣지에서는 각각 Content-Encoding: zstd / br / gzip (CloudFront는 br / gzip)
 #    두 번째 응답에 캐시 적중 헤더(CloudFront X-Cache, Cloudflare CF-Cache-Status) 확인
+#    (헤더 이름과 값은 이번 벤더 문서 확인에서 미확인)
 
 # 2. 해시가 없는 정적 파일
 curl -sI "$BASE/static/<해시가-없는-파일>"
@@ -324,33 +330,36 @@ curl -si --http1.1 --max-time 5 -H 'Connection: Upgrade' -H 'Upgrade: websocket'
 - 웹 앱을 열어 둔 채 CDN 유휴 타임아웃보다 오래 기다린 뒤 다른 브라우저에서 보드를 수정해 실시간 반영을 확인하십시오.
 - 한도에 가까운 파일을 UI에서 업로드해 실패 시 응답 헤더로 CDN 오류와 서버 오류를 구분하십시오.
 - `POST /api/v1/login`을 임계값 이상 보내 rate limiting 동작을 확인하십시오. 서버 제한이 먼저 걸리면 `requestId`가 담긴 JSON 429와 `Retry-After`가 옵니다.
-- 서버 요청 로그의 클라이언트 주소가 CDN 주소가 아니라 실제 클라이언트 주소인지 확인하십시오. CDN 주소로 보이면 `trusted_proxies`를 수정하십시오.
+- 서버 요청 로그의 클라이언트 주소가 CDN 주소가 아니라 실제 클라이언트 주소인지 확인하십시오. CDN 주소로 보이면 `trusted_proxies`와 Traefik `forwardedHeaders.trustedIPs`를 수정하십시오.
 
 CloudFront 뒤의 OCI 오리진(3.6절)과 Cloudflare R2를 쓰면 아래 점검도 실행하십시오.
-`ORIGIN`은 CloudFront 오리진 도메인, `ORIGIN_IP`는 인스턴스 공인 IP, `BUCKET`은 R2 버킷 이름입니다.
+`ORIGIN`은 CloudFront 오리진 도메인, `ORIGIN_IP`는 인스턴스 공인 IP, `ORIGIN_SECRET`은 `X-Origin-Verify` 비밀값, `BUCKET`은 R2 버킷 이름입니다.
 
 ```sh
 # 8. 오리진 직접 접근 차단 확인 (CloudFront 밖 기기에서 실행, 기대값: 000 시간 초과)
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 -k "https://$ORIGIN_IP/api/v1/ping"
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 "http://$ORIGIN_IP/"
 
-# 9. 사용자 정의 헤더 없는 오리진 접근 차단 (인스턴스 내부에서 실행, 기대값: 403 / 헤더 포함 시 200)
+# 9. 사용자 정의 헤더 정확 일치 검증 (인스턴스 내부에서 실행: 헤더 누락·오값은 403/404, 정확한 비밀값만 200)
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 --resolve "$ORIGIN:443:127.0.0.1" "https://$ORIGIN/api/v1/ping"
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 --resolve "$ORIGIN:443:127.0.0.1" \
+  -H 'X-Origin-Verify: wrong-value' "https://$ORIGIN/api/v1/ping"
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 --resolve "$ORIGIN:443:127.0.0.1" \
+  -H "X-Origin-Verify: $ORIGIN_SECRET" "https://$ORIGIN/api/v1/ping"
 
-# 10. 장시간 요청 타임아웃 확인: 큰 아카이브 가져오기를 실행해 30초(CloudFront) 또는 60초(프록시) 504가 나지 않는지 확인
+# 10. 장시간 요청 타임아웃 확인: 큰 아카이브 가져오기를 실행해 30초(CloudFront) 또는 60초(Traefik 기본) 504가 나지 않는지 확인
 
-# 11. R2 버킷 비공개 확인 (기대값: 400, 401 또는 403; 200이면 공개 상태)
-curl -s -o /dev/null -w '%{http_code}\n' "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>/"
+# 11. R2 버킷 비공개 확인 (대시보드에서 r2.dev 공개 주소와 사용자 지정 도메인이 모두 꺼져 있는지 확인하고,
+#     S3 엔드포인트 및 설정된 공개 호스트명이 있다면 알려진 객체에 익명 요청 시 400·401·403인지 확인; 200이면 공개 상태)
+curl -s -o /dev/null -w '%{http_code}\n' "https://<ACCOUNT_ID>.r2.cloudflarestorage.com/$BUCKET/"
 
-# 12. R2 7일 미완료 멀티파트 업로드 중단 규칙 확인 (도구별 읽기 명령 1회만 실행, update 명령 금지)
+# 12. R2 7일 미완료 멀티파트 업로드 중단 규칙 확인 (읽기 전용 명령 1회만 실행, update 명령 절대 금지)
 wrangler r2 bucket lifecycle list "$BUCKET"
-# 또는 Cloudflare CLI(cf) 사용 시:
-cf r2 buckets lifecycle get "$BUCKET"
 ```
 
-- 로그인 요청 로그 주소가 CloudFront 대역(`CLOUDFRONT_ORIGIN_FACING`)이나 `edge` 게이트웨이로 찍히면 `FVOCI_TRUSTED_PROXIES` 또는 리버스 프록시의 `X-Forwarded-For` 덧붙이기 설정을 고치십시오.
+- 로그인 요청 로그 주소가 CloudFront 대역(`CLOUDFRONT_ORIGIN_FACING`)이나 `edge` 게이트웨이로 찍히면 `FVOCI_TRUSTED_PROXIES` 또는 Traefik `forwardedHeaders.trustedIPs` 설정을 고치십시오.
 - 8 KB를 넘는 카드 본문을 `PATCH /api/v1/w/{workspaceId}/cards/{cardId}`로 저장했을 때 서버 JSON이 아닌 403이 오면 AWS WAF `SizeRestrictions_BODY` 예외 규칙을 확인하십시오.
-- `docker/backup.sh --offsite` 실행 뒤 다른 기기의 빈 설치에 `docker/restore.sh`로 복원하고, 누락 파일이 있으면 `docker/offsite.sh restore-files` 후 관리 소켓 `files/reconcile`로 대조하십시오.
+- `docker/backup.sh --offsite` 실행 뒤 `docker/offsite.sh fetch <이름>`으로 내려받아 다른 기기의 빈 설치에 `docker/restore.sh`로 복원하십시오. 누락 파일이 보고되면 `docker/offsite.sh restore-files` 실행 뒤 관리 소켓 `files/reconcile`로 대조하십시오.
 
 ## 6. 자주 생기는 문제
 
@@ -368,6 +377,7 @@ cf r2 buckets lifecycle get "$BUCKET"
 ## 7. 검증 범위
 
 이 문서의 CDN 구성은 실제 CloudFront 배포나 Cloudflare zone을 종단 간 통과시켜 시험한 것은 아닙니다.
-3.6절의 OCI 오리진·NSG·R2 구성도 실제 상용 계정에서 전수 검증하지 않았으며, `docker/offsite.sh`는 SeaweedFS 두 대 사이에서 시험했습니다.
-서버 자동 테스트가 검증한 대상은 서버의 HTTP 헤더 동작입니다.
+3.6절의 OCI 오리진·NSG·R2 구성도 실제 계정에서 시험하지 않았으며, `docker/offsite.sh`는 SeaweedFS 두 대 사이에서만 시험했습니다.
+WAF와 rate limiting 규칙도 실제 계정에서 실행해 보지 않은 예시입니다.
+서버 자동 테스트가 검증한 대상은 서버의 HTTP 헤더 동작뿐입니다.
 벤더의 한도·기본값·정책은 바뀔 수 있으므로 적용 전에 각 출처 문서를 다시 확인하고 5장의 배포 확인 절차를 실제 환경에서 실행하십시오.

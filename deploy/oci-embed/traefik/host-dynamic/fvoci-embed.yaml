@@ -1,0 +1,61 @@
+# Traefik v3 dynamic routing for an existing host-level shared Traefik on HTTPS :443.
+# Drop this file into your host Traefik's dynamic configuration directory alongside
+# default `docker compose up -d --wait` (loopback 127.0.0.1:18081 and 127.0.0.1:18082).
+# Set EMBED_QUERY_HOST and EMBED_INDEX_HOST in the host Traefik environment, or replace
+# the `{{ env "..." }}` expressions below with your literal hostnames.
+
+http:
+  routers:
+    fvoci-embed-query:
+      entryPoints:
+        - websecure
+      rule: 'Host(`{{ env "EMBED_QUERY_HOST" }}`) && ((Path(`/v1/embeddings`) && Method(`POST`)) || (Path(`/health`) && Method(`GET`)))'
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - fvoci-embed-body
+        - fvoci-embed-rate
+        # - fvoci-embed-from
+      service: fvoci-embed-query
+
+    fvoci-embed-index:
+      entryPoints:
+        - websecure
+      rule: 'Host(`{{ env "EMBED_INDEX_HOST" }}`) && ((Path(`/v1/embeddings`) && Method(`POST`)) || (Path(`/health`) && Method(`GET`)))'
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - fvoci-embed-body
+        - fvoci-embed-rate
+        # - fvoci-embed-from
+      service: fvoci-embed-index
+
+  middlewares:
+    fvoci-embed-body:
+      buffering:
+        maxRequestBodyBytes: 262144
+    fvoci-embed-rate:
+      rateLimit:
+        average: 200
+        burst: 400
+    # Restrict caller IPs to your fvoci-server egress addresses when applicable:
+    # fvoci-embed-from:
+    #   ipAllowList:
+    #     sourceRange:
+    #       - "203.0.113.10/32"
+
+  serversTransports:
+    fvoci-embed-index-transport:
+      forwardingTimeouts:
+        responseHeaderTimeout: 60s
+
+  services:
+    fvoci-embed-query:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:18081"
+    fvoci-embed-index:
+      loadBalancer:
+        serversTransport: fvoci-embed-index-transport
+        servers:
+          - url: "http://127.0.0.1:18082"

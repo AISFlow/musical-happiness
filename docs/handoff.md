@@ -19,15 +19,15 @@
 외부 서비스 없이 정적 검사를 돌리거나 컨테이너 통합 시험을 실행하려면 아래 명령을 사용하십시오:
 
 ```bash
-cargo xtask check    # 포맷, clippy, 단위 테스트, 문서, 이름, 층, 길이, 계약, 라이선스·권고 (외부 서비스 없음)
+cargo xtask check    # 포맷, clippy, 단위 테스트, 문서, 이름, 비밀, 층, 길이, 길이 래칫, 계약, Zotero 플러그인 번들, 라이선스·권고 (외부 서비스 없음)
 cargo xtask test     # 컨테이너 준비 → 워크스페이스 전체(PostgreSQL 18) → S3 저장소 테스트 (--s3은 S3만 실행)
 cargo xtask openapi  # contracts/openapi.json 일치 확인 (--write로 갱신)
 cargo xtask guards   # 꺼 둔 가드까지 포함해 check 가드 전체 출력
 ```
 
-- `cargo xtask check`는 아홉 단계 모두 통과해야 합니다. 예외 목록은 두지 않으며, 규칙에 걸린 코드는 나누거나 옮겨서 해결하십시오.
+- `cargo xtask check`는 열두 단계(포맷, clippy, 단위 테스트, 문서, 이름, 비밀, 층, 길이, 길이 래칫, 계약, Zotero 플러그인 번들, 라이선스·권고) 모두 통과해야 합니다. 예외 목록은 두지 않으며, 규칙에 걸린 코드는 나누거나 옮겨서 해결하십시오.
 - 요약에 `SKIP`이 뜨는 실행(`--skip-licenses`, `--s3`)과 `--part`·`--unit` 분할 실행은 전체 검증이 아닙니다.
-- PostgreSQL·S3 컨테이너 이름과 포트를 바꾸는 방법은 `xtask/src/test.rs`와 `xtask/src/containers.rs` 머리 주석을 확인하십시오. 시험은 서버와 같은 비권한 역할(`fvoci`)로 붙습니다.
+- PostgreSQL·S3 컨테이너 이름과 포트를 바꾸는 방법은 `xtask/src/test.rs`와 `xtask/src/containers.rs` 머리 주석을 확인하십시오. 시험은 서버와 같은 비권한 역할(`fvoci`)로 붙습니다. `FVOCI_STORE_TEST_SUPERUSER_CONN_STRING`(슈퍼유저 또는 `BYPASSRLS`)은 그런 역할을 거절하는 시험과 표를 바꾸거나 지워 실패를 만드는 시험의 해당 문장만 사용합니다.
 - 단계·빌드·단위별 소요 시간은 `target/xtask-times.jsonl`에 남습니다(`jq -s . target/xtask-times.jsonl`).
 
 ### 회귀 스냅샷 갱신 절차
@@ -36,7 +36,7 @@ cargo xtask guards   # 꺼 둔 가드까지 포함해 check 가드 전체 출력
 2절의 PostgreSQL 컨테이너(`docker start fvoci-test-postgres`)와 `FVOCI_STORE_TEST_CONN_STRING`, `FVOCI_STORE_TEST_SUPERUSER_CONN_STRING`을 준비한 뒤 아래 순서대로 진행하십시오:
 
 1. 먼저 비교 실행으로 차이를 확인하십시오: `cargo test -p fvoci-server --test regression`.
-2. 변경을 의도한 경우에만 스냅샷을 기록하십시오: `FVOCI_REGRESSION_UPDATE=1 cargo test -p fvoci-server --test regression`.
+2. 변경을 의도한 경우에만 스냅샷을 기록하십시오: `FVOCI_REGRESSION_UPDATE=1 cargo test -p fvoci-server --test regression`(차이 유무와 관계없이 항상 통과하므로 검증이 아닙니다).
 3. `git diff -- crates/server/tests/regression/golden`으로 바뀐 내용을 검토하십시오.
 4. 환경 변수 없이 다시 실행해 결정성을 검증하십시오: `cargo xtask test --unit regression`.
 5. 코드와 같은 커밋에 포함하고 변경 이유를 커밋 메시지에 적으십시오.
@@ -102,4 +102,4 @@ cargo xtask docker   # 서버+웹앱 이미지 빌드 후 docker/compose.yaml �
 
 - 웹앱 타입 파일 `apps/web/src/lib/api/contract.ts`는 `contracts/openapi.json`에서 생성하며 `pnpm --filter web run check`가 최신 여부를 검사합니다. WebSocket 계약은 `contracts/websocket.md`와 `contracts/websocket.json`에 있습니다.
 - 상태를 바꾸는 요청은 기본 `fetch` 방식(`cors`)으로 보내십시오. 페이지가 `Referrer-Policy: no-referrer`이므로 `same-origin`, `no-cors`, 브라우저 폼 전송은 `Origin: null`이 되어 403으로 거절됩니다.
-- API 경로 밖의 주소는 `/ws`, `/static/…`, 웹앱 화면뿐입니다. `/ready`와 `/ping`도 `/api/v1` 아래에 있습니다.
+- API 경로 밖의 주소는 `/ws`, `/static/…`, 웹앱 화면뿐입니다. 준비 상태와 버전 확인도 `/api/v1/ready`, `/api/v1/ping` 경로에 있습니다.

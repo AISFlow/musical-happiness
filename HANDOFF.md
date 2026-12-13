@@ -34,7 +34,8 @@ Read package versions in `Cargo.toml` and `apps/web/package.json`.
 - Pre-auth routes (`/login`, `/register`, `/shared/...`, `/forms/...`) stay small through chunk isolation (`tools/build/chunk-isolation.ts`, `LAZY_FEATURES`).
 - Studios, charts, viewers, and the signed-in workspace load on demand.
 - Feature modules live in `src/lib/features/`, and layer rules live in `src/lib/README.md`.
-- The browser-local studios (`document-studio`, `rhwp-studio`, `academic-rnr`) keep files in browser memory until you explicitly save.
+- The vendored HWP/HWPX editor lives separately in `vendor/rhwp-studio/` (`@fvoci/rhwp-studio` and `@rhwp/core`).
+- Explicit Save publishes a new file or body version. `DocumentStudio` keeps bounded browser-local drafts (`localStorage`) for eligible shared-workspace documents and excludes Personal Space and Diary.
 
 ---
 
@@ -71,7 +72,7 @@ until docker exec fvoci-pg-clean pg_isready -h 127.0.0.1 -U postgres -d fvoci; d
 docker exec -i fvoci-pg-clean psql -U postgres -d fvoci -v ON_ERROR_STOP=1 < crates/store/schema/postgres/0001_baseline.sql
 docker rm -f fvoci-pg-clean
 
-# 2. Rust static gate (9/9 steps: fmt, clippy -D warnings, unit tests, doc, names/banned, layers, lengths, OpenAPI, cargo-deny)
+# 2. Rust static gate (12/12 steps: fmt, clippy -D warnings, unit tests, doc, names, secrets, layers, lengths, ratchet, OpenAPI, zotero, cargo-deny)
 cargo xtask check
 
 # 3. Full Rust + PostgreSQL 18 + S3 integration suite (auto-manages fvoci-test-postgres :15434 and fvoci-test-s3 :18333)
@@ -130,9 +131,10 @@ cp docker/.env.example docker/.env
 # 2. Build & smoke-test full stack (server + web + PG18 with pgvector; search runs in PostgreSQL)
 cargo xtask docker
 
-# 3. Production boot with machine-sized Postgres override (see docs/configuration.md "PostgreSQL 컨테이너의 튜닝")
+# 3. Production boot with machine-sized Postgres override (see docs/configuration.md "PostgreSQL 컨테이너 튜닝")
 docker compose -f docker/compose.yaml -f override.yaml up -d --wait
-# Optional profiles: --profile s3 (SeaweedFS), --profile mail (Mailpit),
+# Optional profiles: --profile proxy (Traefik v3 on HTTPS :443 only),
+#                    --profile s3 (SeaweedFS), --profile mail (Mailpit),
 #                    --profile tunnel (cloudflared), --profile observability (Prometheus on 127.0.0.1:9090)
 
 # 4. Safe backup, offsite mirror (rclone), and zero-leak update
@@ -175,7 +177,7 @@ Unit tests in `crates/server/src/config/tests.rs` verify that table against `cra
 - **In-Database Search, Hybrid RAG (`oci-embed`), and OCR Lane**:
   - Full-text search runs inside PostgreSQL 17–19 with the Rust Korean morphological analyzer (`crates/analyzer`), `pg_trgm` fallback, and `pgvector` `halfvec(1024)` semantic vectors.
   - Optional semantic search uses the OCI Ampere A1 arm64 `BAAI/bge-m3` two-lane service (`deploy/oci-embed/README.md`), organization BYOK embeddings (OpenAI, Gemini, Voyage), or a private OpenAI-compatible endpoint.
-  - `fvoci-ocr-lane` (`crates/ocr-lane`, `docker/ocr-lane/Dockerfile`) provides a standalone internal-network CJK OCR service for scanned paper pages (not called by the main server yet).
+  - `fvoci-ocr-lane` (`crates/ocr-lane`, `docker/ocr-lane/Dockerfile`) is a standalone CJK OCR service meant to run on an internal Docker network without an outside route (`docker network create --internal`). The main server does not call this lane yet.
 - **Boards, Real-Time Collaboration, and Analytics**:
   - Boards offer 6 views (Kanban, Table, Gallery, Calendar with time-grid, Gantt with auto-shift and milestones, Canvas) plus self-hosted `PMTiles` vector maps.
   - Cards support hierarchies, `PREFIX-123` unique IDs, card templates, recurring generation, two-way relations, inline comments, Suggest Edits, activity logs, bulk edits, and CSV/Markdown/archive exports.
@@ -196,7 +198,7 @@ Unit tests in `crates/server/src/config/tests.rs` verify that table against `cra
   - Wikis support up to depth 10 and 5,000 pages, YAML frontmatter properties, `#hierarchical/tags`, stub `[[Uncreated Note]]` links, and Unlinked Mentions.
   - Wiki editors also provide `/노트 쿼리`, `![[문서]]` transclusion, split panes, local graph, Source Mode, line diff/restore, and SHA-256 ELN revision sealing with counter-sign.
   - Multi-column `/2단`/`/3단` layouts, page icons/covers, SSRF-safe `/북마크` previews, bi-directional Synced Blocks, and 1-click `/버튼` workflow blocks work across rich-text editors.
-  - Wikis and boards support lossless Obsidian Vault `.zip` and JSON Canvas 1.0 `.canvas` round-trip export/import.
+  - Wikis export to and import from Obsidian Vault `.zip`. A board Canvas view exports to JSON Canvas 1.0 `.canvas` with card text, positions, and relation edges. Card properties do not round-trip.
   - `/s/{slug}` Public Sites publish boards and wikis with scoped search, SEO metadata, and 1-click template cloning.
   - `/w/{ws}/migrate` provides the Soft-Landing Migration Hub with auto-detection, dry-run preview, author mapping, and duplicate skip.
   - Supported migration sources cover Notion, Obsidian, Confluence, Jira, Linear, GitHub Issues, Asana, Trello, Evernote, Google Keep, Bear, Apple Notes, Logseq, and Roam.
@@ -208,27 +210,29 @@ Unit tests in `crates/server/src/config/tests.rs` verify that table against `cra
   - **Goals and Reader**: Goals provide OKR alignment trees, automatic KR rollups, and weekly check-ins. Reader provides an SSRF-safe web clipper, RSS/Atom feeds, and 1-click FSRS highlights.
   - **Routines and Catalog**: Routines track habits and lifelogs with 53-week heatmaps. Catalog keeps photo and place archives with taste maps and annual recaps.
   - **Diary versus Journal**: Personal `Diary` stays in Personal Space with no external egress. `Journal` (`ContainerKind::Journal`) works in Personal Space and shared workspaces as a chronological logbook.
-  - Journal entries support tags, search, `[[references]]`, AI, MCP, optional `/shared/{token}` links, and SHA-256 ELN revision sealing.
+  - Shared-workspace journals support tags, search, `[[references]]`, AI, MCP, optional `/shared/{token}` links, and SHA-256 ELN revision sealing. Personal Space journals return `403 ai_disabled` for AI and do not support public links.
 - **Organization Entitlements (`entitlements = off | on`)**:
   - Six data-driven tiers (`free`, `edu`, `edu_pro`, `team`, `team_pro`, `enterprise`) plus `flat`/`per_seat` billing enforce quotas and capability flags under `FVOCI_ENTITLEMENTS=on`.
   - Features include EDU self-verification, usage meters, signup valve and waitlist, streaming JSONL audit export, and k-anonymous (`k >= 5`) `product_daily_stats`.
 - **File Viewers, Lazy `rhwp-studio`, and Browser-Local Studios**:
   - Sandboxed in-browser viewers render HWP, HWPX (`FVOCI_ALLOW_HWP_VIEWER`), DOCX, PPTX, PDF, and images with up to 50 file versions and text diffs.
   - Lazy `vendor/rhwp-studio` edits HWP and HWPX inside an opaque-origin `sandbox="allow-scripts"` iframe gated by `can_edit_hwp_studio` under `entitlements = on`.
-  - Browser-local `DocumentStudio` and `AcademicRnrStudio` run in browser memory until you save to a board or wiki.
+  - `DocumentStudio` and `AcademicRnrStudio` publish versions only on explicit Save. `DocumentStudio` keeps bounded browser-local drafts (`localStorage`) for eligible shared-workspace documents and excludes Personal Space and Diary.
 - **Built-in AI Assistant and OpenCode Rule**:
   - Organizations can enable `anthropic`, `openai`, `gemini`, `openrouter`, `openai_compatible`, or `opencode` with operator defaults or AES-256-GCM sealed BYOK keys.
   - Features cover card, wiki, course unit, and journal assist, `⌘J` workspace-wide cited Q&A, and board database AI autofill (`Diary` excluded).
   - The server refuses `opencode.ai` as the server default. Only the instance organization or an organization with an active written approval recorded in `/admin` can select `opencode`.
 - **Mail Outbox and Bounce/Complaint Suppression**:
-  - Durable `mail_outbox` drains under the PostgreSQL server lock with `FOR UPDATE SKIP LOCKED`, exponential backoff, AES-256-GCM sealed bearer links (`FVOCI_SECRET_KEY`), and 7-day outcome retention.
+  - Durable `mail_outbox` drains under the PostgreSQL server lock with `FOR UPDATE SKIP LOCKED`, exponential backoff, AES-256-GCM sealed bearer links (`FVOCI_SECRET_KEY`), and `mail_outbox_retention_days` (default 7 days after outcome).
+  - Rotating `FVOCI_SECRET_KEY` marks prior sealed outbox entries `given_up` (`unreadable`) and stops suppression-list digests from matching. It also leaves webhooks `secret_unreadable` and makes sealed organization AI keys return `503 ai_key_unreadable` without operator-key fallback.
+  - Metrics and alerts track `fvoci_mail_outcomes_total`, `fvoci_mail_outbox_waiting`, `fvoci_mail_outbox_oldest_due_seconds`, `fvoci_mail_path_down`, and `fvoci_mail_suppression_unread_total`.
   - Amazon SES via SNS (`POST /api/v1/mail-events/sns`) and signed relays (`POST /api/v1/mail-events/signed`) feed a keyed-digest suppression list with `/admin` Step-Up management.
 - **WebDAV and Unified TUS over WebDAV**:
-  - `crates/webdav` serves RFC 4918, 4331, and 5689 WebDAV plus TUS v1.0.0 resumable uploads over `/dav/personal/**` and `/dav/w/{workspaceId}/**`.
+  - `crates/server` serves RFC 4918, 4331, and 5689 WebDAV plus TUS v1.0.0 resumable uploads over `/dav/personal/**` and `/dav/w/{workspaceId}/**` using `crates/webdav` codecs.
   - WebDAV uses per-device HTTP Basic tokens (`fvoci_dav_...`) and refcounted `blobs`.
   - `docker/litmus/run-litmus.sh` verifies official `litmus 0.18` compliance.
 - **Container Logs**:
-  - `docker/compose.yaml` caps every service log (`driver: local`, `20m` × `5` = `100 MB`) except `offsite` (`driver: none`), defaults to `FVOCI_LOG_FORMAT=json`, and controls client IP display with `log_client_address` (`full`, `hmac`, `off`).
+  - `docker/compose.yaml` caps every service log (`driver: local`, `FVOCI_LOG_MAX_SIZE=20m` × `FVOCI_LOG_MAX_FILE=5` = `100 MB`) except `offsite` (`driver: none`), defaults to `FVOCI_LOG_FORMAT=json`, and controls client IP display with `log_client_address` (`full`, `hmac`, `off`).
 
 ---
 
@@ -236,12 +240,12 @@ Unit tests in `crates/server/src/config/tests.rs` verify that table against `cra
 
 1. **Single-process writer per database**: Do not run multiple `fvoci-server` replicas against one PostgreSQL database. WebSocket state, rate limiters, mail pacing, upload tracking, and collab worker routing stay in server memory under the session advisory lock. Stop the old container before you start the new container (`docker/update.sh`).
 2. **PostgreSQL 17–19 only**: The server rejects SQLite and PostgreSQL 16 or older. Schema migrations are forward-only. Roll back schema upgrades with `docker/restore.sh` from a pre-update `pg_dump -Fc` backup.
-3. **At-least-once mail delivery**: A crash or lock loss between provider acceptance and database commit can cause one duplicate send. Every mail type is safe to receive twice. OCI Email Delivery and Cloudflare Email Service need an operator relay to post signed bounce/complaint events.
+3. **Mail delivery crash and duplicate caveats**: A crash before the request commits a row to `mail_outbox` loses that unsaved mail. A crash or lock loss between provider acceptance and outcome commit can cause one duplicate send. Every mail type is safe to receive twice. OCI Email Delivery and Cloudflare Email Service need an operator relay to post signed bounce/complaint events.
 4. **Stripped release binary symbols**: `[profile.release]` compiles with `lto = "thin"`, `codegen-units = 1`, and `strip = "symbols"`. Panic logs keep message, file, and line number, while backtraces show addresses only.
 5. **Public Intake Form boundaries**: Anonymous submissions cap at `64 KiB` JSON and `30` attempts per 10 minutes per IPv6 `/64`. Forms reject file uploads, user pickers, cross-board relations, personal organizations, diaries, and templates.
 6. **Office-hours booking boundaries**: Availability checks only the host bookings inside fvoci. Each guest address can hold at most 3 upcoming slots per page, and each host can create at most 10 pages.
-7. **Object storage and Cloudflare R2 lifecycle**: Permanently deleted attachments purge from object storage within 1 hour. For point-in-time recovery on non-versioned buckets such as Cloudflare R2, run `docker/backup.sh --offsite` into a versioned secondary bucket with a 35-day or longer lifecycle. Make sure that each R2 bucket keeps the 7-day incomplete-multipart-abort lifecycle rule behind the server 1-day sweep: check it with one read command (`wrangler r2 bucket lifecycle list <bucket>` or `cf r2 buckets lifecycle get <bucket>`), and do not run a lifecycle update command to examine rules because an update replaces every rule.
-8. **CDN and reverse-proxy rules (`docs/fvoci-cdn.md`)**: Disable caching on `/api/*` and `/ws` and forward `Cookie`, `Origin`, `X-Requested-With`, and `Authorization`. Set origin read timeout to at least `120s`, exempt `/api/` from WAF 8 KB body limits, and firewall direct origin access.
+7. **Object storage and Cloudflare R2 lifecycle**: Permanently deleted attachments purge from object storage within 1 hour. For point-in-time recovery on non-versioned buckets such as Cloudflare R2, run `docker/backup.sh --offsite` into a versioned secondary bucket. Never expire or overwrite current objects under `files/`, and keep previous versions and `backups/` for at least 35 days (longer than database backups). Make sure that each R2 bucket keeps the 7-day incomplete-multipart-abort lifecycle rule behind the server's abort of unowned multipart uploads older than 24 h. Examine the rule with `wrangler r2 bucket lifecycle list <bucket>` (Cloudflare R2 docs, verified `2026-12-08`), and do not run a lifecycle update command to examine rules because an update replaces every rule.
+8. **CDN and reverse-proxy rules (`docs/fvoci-cdn.md`)**: Production HTTPS runs on TCP `:443` only behind Traefik v3 (`readTimeout: 630s`, `zstd`/`br`/`gzip` compression with `text/event-stream` excluded, no buffering on `/api/v1/*`). Disable caching on `/api/*` and `/ws` and forward `Cookie`, `Origin`, `X-Requested-With`, and `Authorization`. Set CloudFront origin read timeout to at least `120s`, exempt `/api/` from WAF 8 KB body limits, and firewall direct origin access.
 9. **Automated browser test matrix**: Automated E2E runs on headless Chromium (desktop and mobile) and WebKit (Safari, iPhone, iPad). Physical mobile hardware, Firefox, screen readers, and native Apple apps stay outside automated CI.
 10. **At-least-once webhook delivery**: Receivers must deduplicate on `fvoci-event-id` and check the `t` timestamp in `fvoci-signature`. Event order is not guaranteed, and webhooks have no MCP tools.
 11. **Pre-commercial sign-offs**: Before paid public registration opens, populate corporate entity and CPO fields in legal pages and complete legal counsel review. Also verify `@rhwp/core` font-metric redistribution rights for commercial HWP edits and add billing integration.
