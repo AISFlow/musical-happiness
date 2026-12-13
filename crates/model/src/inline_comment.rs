@@ -157,10 +157,12 @@ pub struct InlineCommentMessage {
     pub edited_at: Option<i64>,
     /// When the message was created, in Unix milliseconds.
     pub created_at: i64,
-    /// Whether the caller may edit this message.
+    /// Whether the caller's account grant allows editing this message (API-token route
+    /// scopes remain enforced per endpoint).
     #[serde(default)]
     pub can_edit: bool,
-    /// Whether the caller may delete this message.
+    /// Whether the caller's account grant allows deleting this message (API-token route
+    /// scopes remain enforced per endpoint).
     #[serde(default)]
     pub can_delete: bool,
 }

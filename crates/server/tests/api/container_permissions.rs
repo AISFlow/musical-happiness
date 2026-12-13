@@ -8,21 +8,30 @@
 //!   trip note) and inline comments, verified against actual `PATCH`/`DELETE` handlers.
 //! - `S9`: `WorkspaceMember.assignableRoles` across roles, self-demotion, and personal space.
 
+mod comments;
+
 use fvoci_model::Container;
 use serde_json::{Value, json};
 
+use crate::board_broadcasts::WorkspaceSocket;
 use crate::board_snapshot::make_guest;
-use crate::common::{Client, ROOT_WS, Setup, TEST_WS};
+use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup};
 use crate::diaries::a_diary;
 use crate::own_space::own_workspace;
 
-fn doc(text: &str) -> Value {
+pub(super) fn doc(text: &str) -> Value {
     json!({"type": "doc", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": text}]}
     ]})
 }
 
-async fn put_member(client: &Client, ws: &str, container_id: &str, user_id: &str, role: &str) {
+pub(super) async fn put_member(
+    client: &Client,
+    ws: &str,
+    container_id: &str,
+    user_id: &str,
+    role: &str,
+) {
     client
         .post(
             &format!("{ws}/containers/{container_id}/members"),
@@ -32,20 +41,25 @@ async fn put_member(client: &Client, ws: &str, container_id: &str, user_id: &str
         .check_ok();
 }
 
-async fn post_container(client: &Client, ws: &str, kind: &str, body: Value) -> Container {
+pub(super) async fn post_container(
+    client: &Client,
+    ws: &str,
+    kind: &str,
+    body: Value,
+) -> Container {
     client
         .post(&format!("{ws}/{kind}"), &body)
         .await
         .created_json()
 }
 
-fn find_by_key(list: &Value, key: &str, want: &str) -> Value {
+pub(super) fn find_by_key(list: &Value, key: &str, want: &str) -> Value {
     list.as_array()
         .expect("json array")
         .iter()
         .find(|item| item[key] == json!(want))
         .cloned()
-        .unwrap_or_else(|| panic!("entry {key}={want} missing"))
+        .expect("expected entry missing")
 }
 
 async fn assert_joined_board_clears_offer_and_rotates_etag(
@@ -474,15 +488,135 @@ async fn container_member_effective_role_resolves_direct_and_team_inheritance() 
     assert!(g_boosted.get("inheritedRole").is_none());
     assert!(g_boosted.get("synthetic").is_none());
 
+    assert_member_write_and_ws_parity(
+        &th,
+        &board.id,
+        &admin_id,
+        (&boosted, &boosted_id),
+        &team_only_id,
+        &guest_id,
+    )
+    .await;
+    th.teardown().await;
+}
+
+async fn assert_member_write_and_ws_parity(
+    th: &crate::common::TestServer,
+    board_id: &str,
+    admin_id: &str,
+    (boosted, boosted_id): (&Client, &str),
+    team_only_id: &str,
+    guest_id: &str,
+) {
+    let admin = &th.client;
+    let mut admin_ws = WorkspaceSocket::subscribe(th, admin, ROOT_WORKSPACE_ID, admin_id).await;
+    let mut guest_ws =
+        WorkspaceSocket::subscribe(th, &th.client2, ROOT_WORKSPACE_ID, guest_id).await;
+
     let updated: Value = admin
         .put(
-            &format!("{ROOT_WS}/containers/{}/members/{boosted_id}", board.id),
+            &format!("{ROOT_WS}/containers/{board_id}/members/{boosted_id}"),
             &json!({"role": "commenter"}),
         )
         .await
         .ok_json();
-    assert_eq!(updated["effectiveRole"], json!("commenter"));
+    assert_eq!(updated["role"], json!("commenter"), "updated direct role");
+    assert_eq!(
+        updated["inheritedRole"],
+        json!("editor"),
+        "updated inheritedRole"
+    );
+    assert_eq!(
+        updated["effectiveRole"],
+        json!("editor"),
+        "updated effectiveRole"
+    );
 
+    let after_update: Value = admin
+        .get(&format!("{ROOT_WS}/containers/{board_id}/members"))
+        .await
+        .ok_json();
+    assert_eq!(
+        find_by_key(&after_update, "userId", boosted_id),
+        updated,
+        "updateMember response must match getMembers"
+    );
+    let admin_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", boosted_id)
+        .await;
+    assert_eq!(
+        admin_ev["member"], updated,
+        "worker WS containerMemberChanged must match updateMember and getMembers"
+    );
+    let guest_ev = guest_ws
+        .expect("containerMemberChanged", "/member/userId", boosted_id)
+        .await;
+    assert_eq!(
+        guest_ev["member"]["role"],
+        json!("editor"),
+        "guest WS redacted role"
+    );
+    assert_eq!(
+        guest_ev["member"]["effectiveRole"],
+        json!("editor"),
+        "guest WS effectiveRole"
+    );
+    assert!(
+        guest_ev["member"].get("inheritedRole").is_none(),
+        "guest WS event must not leak inheritedRole"
+    );
+    assert!(
+        guest_ev["member"].get("synthetic").is_none(),
+        "guest WS event must not leak synthetic flag"
+    );
+
+    let added_team_user: Value = admin
+        .post(
+            &format!("{ROOT_WS}/containers/{board_id}/members"),
+            &json!({"userId": team_only_id, "role": "viewer"}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        added_team_user["role"],
+        json!("viewer"),
+        "addMember direct role"
+    );
+    assert_eq!(
+        added_team_user["inheritedRole"],
+        json!("commenter"),
+        "addMember inheritedRole"
+    );
+    assert_eq!(
+        added_team_user["effectiveRole"],
+        json!("commenter"),
+        "addMember effectiveRole"
+    );
+    let after_add: Value = admin
+        .get(&format!("{ROOT_WS}/containers/{board_id}/members"))
+        .await
+        .ok_json();
+    assert_eq!(
+        find_by_key(&after_add, "userId", team_only_id),
+        added_team_user,
+        "addMember response must match getMembers"
+    );
+    let add_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", team_only_id)
+        .await;
+    assert_eq!(
+        add_ev["member"], added_team_user,
+        "WS addMember event must match response"
+    );
+
+    assert_join_member_and_ws_parity(admin, (boosted, boosted_id), &mut admin_ws).await;
+}
+
+async fn assert_join_member_and_ws_parity(
+    admin: &Client,
+    (boosted, boosted_id): (&Client, &str),
+    admin_ws: &mut WorkspaceSocket,
+) {
     let open = post_container(
         admin,
         ROOT_WS,
@@ -490,357 +624,48 @@ async fn container_member_effective_role_resolves_direct_and_team_inheritance() 
         json!({"visibility": "open", "minimumRole": "commenter", "title": "Join Check"}),
     )
     .await;
+    attach_team_role(admin, "OpenEditors", &[boosted_id], &open.id, "editor").await;
+    admin_ws.drain().await;
     let joined: Value = boosted
         .post_empty(&format!("{ROOT_WS}/containers/{}/join", open.id))
         .await
         .ok_json();
-    assert_eq!(joined["role"], json!("commenter"));
-    assert_eq!(joined["effectiveRole"], json!("commenter"));
-
-    th.teardown().await;
-}
-
-#[derive(Clone, Copy)]
-enum CommentRights {
-    None,
-    EditAndDelete,
-}
-
-fn assert_comment_flags(list: &Value, id: &str, rights: CommentRights) {
-    let (can_edit, can_delete) = match rights {
-        CommentRights::None => (false, false),
-        CommentRights::EditAndDelete => (true, true),
-    };
-    let item = find_by_key(list, "id", id);
-    assert_eq!(item["canEdit"], json!(can_edit), "comment {id} canEdit");
     assert_eq!(
-        item["canDelete"],
-        json!(can_delete),
-        "comment {id} canDelete"
-    );
-}
-
-async fn assert_wiki_page_comment_flags(admin: &Client, commenter: &Client, commenter_id: &str) {
-    let wiki = post_container(
-        admin,
-        TEST_WS,
-        "wikis",
-        json!({"visibility": "private", "title": "Comment Wiki"}),
-    )
-    .await;
-    put_member(admin, TEST_WS, &wiki.id, commenter_id, "commenter").await;
-    let page: Value = admin
-        .post(
-            &format!("{TEST_WS}/wikis/{}/pages", wiki.id),
-            &json!({"title": "Spec"}),
-        )
-        .await
-        .created_json();
-    let page_path = format!(
-        "{TEST_WS}/wikis/{}/pages/{}/comments",
-        wiki.id,
-        page["id"].as_str().expect("id")
-    );
-    let page_c: Value = commenter
-        .post(&page_path, &json!({"body": doc("page note")}))
-        .await
-        .created_json();
-    let page_list: Value = admin.get(&page_path).await.ok_json();
-    assert_comment_flags(
-        &page_list,
-        page_c["id"].as_str().expect("id"),
-        CommentRights::EditAndDelete,
-    );
-}
-
-/// S8: Block comment lists on cards and wiki pages return `canEdit` and `canDelete`
-/// matching the exact write/delete handlers.
-#[tokio::test]
-async fn card_and_page_comments_can_edit_and_can_delete_match_handlers() {
-    let th = Setup::native().start().await.init_basic().await;
-    let (admin, commenter) = (&th.client, &th.client2);
-    let commenter_id = commenter.me().await.id;
-    let editor = th.add_user("editor-user").await;
-    let viewer = th.add_user("viewer-user").await;
-
-    let board = post_container(
-        admin,
-        TEST_WS,
-        "boards",
-        json!({"visibility": "private", "title": "Comment Board"}),
-    )
-    .await;
-    put_member(admin, TEST_WS, &board.id, &commenter_id, "commenter").await;
-    put_member(admin, TEST_WS, &board.id, &editor.me().await.id, "editor").await;
-    put_member(admin, TEST_WS, &board.id, &viewer.me().await.id, "viewer").await;
-
-    let card: Value = admin
-        .post(
-            &format!("{TEST_WS}/boards/{}/cards", board.id),
-            &json!({"title": "Card 1"}),
-        )
-        .await
-        .created_json();
-    let path = format!(
-        "{TEST_WS}/boards/{}/cards/{}/comments",
-        board.id,
-        card["id"].as_str().expect("id")
-    );
-    let admin_c: Value = admin
-        .post(&path, &json!({"body": doc("admin says")}))
-        .await
-        .created_json();
-    let com_c: Value = commenter
-        .post(&path, &json!({"body": doc("commenter says")}))
-        .await
-        .created_json();
-    let (admin_c_id, com_c_id) = (
-        admin_c["id"].as_str().expect("id"),
-        com_c["id"].as_str().expect("id"),
-    );
-
-    let v_list: Value = viewer.get(&path).await.ok_json();
-    assert_comment_flags(&v_list, admin_c_id, CommentRights::None);
-    assert_comment_flags(&v_list, com_c_id, CommentRights::None);
-
-    let c_list: Value = commenter.get(&path).await.ok_json();
-    assert_comment_flags(&c_list, com_c_id, CommentRights::EditAndDelete);
-    assert_comment_flags(&c_list, admin_c_id, CommentRights::None);
-    commenter
-        .patch(
-            &format!("{path}/{admin_c_id}"),
-            &json!({"body": doc("hijack"), "readAt": admin_c["updatedAt"]}),
-        )
-        .await
-        .check_forbidden();
-    commenter
-        .delete(&format!("{path}/{admin_c_id}"))
-        .await
-        .check_forbidden();
-
-    let e_list: Value = editor.get(&path).await.ok_json();
-    assert_comment_flags(&e_list, com_c_id, CommentRights::None);
-
-    let a_list: Value = admin.get(&path).await.ok_json();
-    assert_comment_flags(&a_list, com_c_id, CommentRights::EditAndDelete);
-    admin
-        .patch(
-            &format!("{path}/{com_c_id}"),
-            &json!({"body": doc("moderated"), "readAt": com_c["updatedAt"]}),
-        )
-        .await
-        .check_ok();
-
-    admin
-        .put(
-            &format!("{TEST_WS}/containers/{}/members/{commenter_id}", board.id),
-            &json!({"role": "viewer"}),
-        )
-        .await
-        .check_ok();
-    let demoted: Value = commenter.get(&path).await.ok_json();
-    assert_comment_flags(&demoted, com_c_id, CommentRights::None);
-    admin
-        .delete(&format!("{path}/{com_c_id}"))
-        .await
-        .check_no_content();
-
-    assert_wiki_page_comment_flags(admin, commenter, &commenter_id).await;
-    th.teardown().await;
-}
-
-/// S8: Course unit and trip note comment lists carry caller-scoped `canEdit` and `canDelete`.
-#[tokio::test]
-async fn course_unit_and_trip_note_comments_carry_can_edit_and_can_delete() {
-    let th = Setup::native().start().await.init_basic().await;
-    let admin = &th.client;
-    let commenter = &th.client2;
-    let commenter_id = commenter.me().await.id;
-    let by_id = |items: &Value, id: &str| -> Value {
-        items
-            .as_array()
-            .expect("comments array")
-            .iter()
-            .find(|c| c["id"] == json!(id))
-            .cloned()
-            .unwrap_or_else(|| panic!("comment {id} missing"))
-    };
-
-    let course: Container = admin
-        .post(
-            &format!("{TEST_WS}/courses"),
-            &json!({"visibility": "private", "title": "Comment Course"}),
-        )
-        .await
-        .created_json();
-    put_member(admin, TEST_WS, &course.id, &commenter_id, "commenter").await;
-    let chapter: Value = admin
-        .post(
-            &format!("{TEST_WS}/courses/{}/units", course.id),
-            &json!({"kind": "chapter", "title": "Ch1"}),
-        )
-        .await
-        .created_json();
-    let unit: Value = admin
-        .post(
-            &format!("{TEST_WS}/courses/{}/units", course.id),
-            &json!({"parentId": chapter["id"], "title": "U1"}),
-        )
-        .await
-        .created_json();
-    let unit_path = format!(
-        "{TEST_WS}/courses/{}/units/{}/comments",
-        course.id,
-        unit["id"].as_str().expect("unit id")
-    );
-    let unit_c: Value = admin
-        .post(&unit_path, &json!({"body": doc("unit comment")}))
-        .await
-        .created_json();
-    let unit_c_list: Value = commenter.get(&unit_path).await.ok_json();
-    assert_eq!(
-        by_id(&unit_c_list, unit_c["id"].as_str().expect("uc id"))["canEdit"],
-        json!(false)
+        joined["role"],
+        json!("commenter"),
+        "joinContainer direct role"
     );
     assert_eq!(
-        by_id(&unit_c_list, unit_c["id"].as_str().expect("uc id"))["canDelete"],
-        json!(false)
+        joined["inheritedRole"],
+        json!("editor"),
+        "joinContainer inheritedRole"
     );
-
-    let trip: Container = admin
-        .post(
-            &format!("{TEST_WS}/trips"),
-            &json!({"visibility": "private", "title": "Comment Trip"}),
-        )
-        .await
-        .created_json();
-    put_member(admin, TEST_WS, &trip.id, &commenter_id, "commenter").await;
-    let note: Value = admin
-        .post(
-            &format!("{TEST_WS}/trips/{}/notes", trip.id),
-            &json!({"sectionKind": "overview", "title": "Overview"}),
-        )
-        .await
-        .created_json();
-    let trip_c_path = format!(
-        "{TEST_WS}/trips/{}/notes/{}/comments",
-        trip.id,
-        note["id"].as_str().expect("note id")
+    assert_eq!(
+        joined["effectiveRole"],
+        json!("editor"),
+        "joinContainer effectiveRole"
     );
-    let trip_c: Value = commenter
-        .post(&trip_c_path, &json!({"body": doc("trip comment")}))
+    let open_members: Value = admin
+        .get(&format!("{ROOT_WS}/containers/{}/members", open.id))
         .await
-        .created_json();
-    let trip_c_id = trip_c["id"].as_str().expect("tc id");
-    let trip_c_list: Value = commenter.get(&trip_c_path).await.ok_json();
-    assert_eq!(by_id(&trip_c_list, trip_c_id)["canEdit"], json!(true));
-    assert_eq!(by_id(&trip_c_list, trip_c_id)["canDelete"], json!(true));
-
-    th.teardown().await;
+        .ok_json();
+    assert_eq!(
+        find_by_key(&open_members, "userId", boosted_id),
+        joined,
+        "joinContainer response must match getMembers"
+    );
+    let join_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", boosted_id)
+        .await;
+    assert_eq!(
+        join_ev["member"], joined,
+        "WS joinContainer event must match response"
+    );
 }
 
-/// S8: Inline comment threads and messages stamp `canEdit` (author-only) and `canDelete`
-/// (author or container admin) matching `PATCH` (403 for admin on other's message) and
-/// `DELETE` (204 for admin on other's message).
-#[tokio::test]
-async fn inline_comment_can_edit_and_can_delete_match_handlers() {
-    let th = Setup::native().start().await.init_basic().await;
-    let admin = &th.client;
-    let commenter = &th.client2;
-    let commenter_id = commenter.me().await.id;
-    let viewer = th.add_user("inline-viewer").await;
-    let viewer_id = viewer.me().await.id;
-
-    let wiki: Container = admin
-        .post(
-            &format!("{TEST_WS}/wikis"),
-            &json!({"visibility": "private", "title": "Inline Wiki"}),
-        )
-        .await
-        .created_json();
-    put_member(admin, TEST_WS, &wiki.id, &commenter_id, "commenter").await;
-    put_member(admin, TEST_WS, &wiki.id, &viewer_id, "viewer").await;
-
-    let page: Value = admin
-        .post(
-            &format!("{TEST_WS}/wikis/{}/pages", wiki.id),
-            &json!({"title": "Spec Page"}),
-        )
-        .await
-        .created_json();
-    let page_id = page["id"].as_str().expect("page id");
-
-    // Commenter creates M1, admin replies M2.
-    let inline_base = format!("{TEST_WS}/blocks/{page_id}/inline-threads");
-    let thread: Value = commenter
-        .post(
-            &inline_base,
-            &json!({"anchorQuote": "key line", "body": "commenter inline"}),
-        )
-        .await
-        .created_json();
-    let thread_id = thread["id"].as_str().expect("thread id");
-    let m1_id = thread["messages"][0]["id"].as_str().expect("m1 id");
-    assert_eq!(thread["messages"][0]["canEdit"], json!(true));
-    assert_eq!(thread["messages"][0]["canDelete"], json!(true));
-
-    let m2: Value = admin
-        .post(
-            &format!("{inline_base}/{thread_id}/messages"),
-            &json!({"body": "admin reply"}),
-        )
-        .await
-        .created_json();
-    let m2_id = m2["id"].as_str().expect("m2 id");
-    assert_eq!(m2["canEdit"], json!(true));
-    assert_eq!(m2["canDelete"], json!(true));
-
-    let msg_by_id = |threads: &Value, mid: &str| -> Value {
-        threads[0]["messages"]
-            .as_array()
-            .expect("messages")
-            .iter()
-            .find(|m| m["id"] == json!(mid))
-            .cloned()
-            .unwrap_or_else(|| panic!("message {mid} missing"))
-    };
-
-    // Admin on someone else's inline message M1: canEdit=false (author-only), canDelete=true!
-    let admin_threads: Value = admin.get(&inline_base).await.ok_json();
-    assert_eq!(msg_by_id(&admin_threads, m1_id)["canEdit"], json!(false));
-    assert_eq!(msg_by_id(&admin_threads, m1_id)["canDelete"], json!(true));
-    assert_eq!(msg_by_id(&admin_threads, m2_id)["canEdit"], json!(true));
-    assert_eq!(msg_by_id(&admin_threads, m2_id)["canDelete"], json!(true));
-
-    // Commenter: M1 true/true, M2 false/false. Viewer: false/false on both.
-    let com_threads: Value = commenter.get(&inline_base).await.ok_json();
-    assert_eq!(msg_by_id(&com_threads, m1_id)["canEdit"], json!(true));
-    assert_eq!(msg_by_id(&com_threads, m1_id)["canDelete"], json!(true));
-    assert_eq!(msg_by_id(&com_threads, m2_id)["canEdit"], json!(false));
-    assert_eq!(msg_by_id(&com_threads, m2_id)["canDelete"], json!(false));
-
-    let view_threads: Value = viewer.get(&inline_base).await.ok_json();
-    assert_eq!(msg_by_id(&view_threads, m1_id)["canEdit"], json!(false));
-    assert_eq!(msg_by_id(&view_threads, m1_id)["canDelete"], json!(false));
-
-    // Verify exact handler parity for admin on M1: PATCH -> 403, DELETE -> 204!
-    admin
-        .patch(
-            &format!("{inline_base}/{thread_id}/messages/{m1_id}"),
-            &json!({"body": "admin edit denied"}),
-        )
-        .await
-        .check_forbidden();
-    admin
-        .delete(&format!("{inline_base}/{thread_id}/messages/{m1_id}"))
-        .await
-        .check_no_content();
-
-    th.teardown().await;
-}
-
-/// S9: `WorkspaceMember.assignableRoles` reflects `may_become` for workspace admins,
-/// clears upon self-demotion, and is always empty in personal spaces.
+/// S9: `WorkspaceMember.assignableRoles` reflects `may_become` and sole-admin protection
+/// (`409 last_admin`) for workspace admins, clears on self-demotion, and is empty in
+/// personal spaces.
 #[tokio::test]
 async fn workspace_members_carry_server_assignable_roles() {
     let th = Setup::native().start().await.init_basic().await;
@@ -861,9 +686,11 @@ async fn workspace_members_carry_server_assignable_roles() {
             .expect("workspace member missing")
     };
 
+    // Sole workspace admin cannot be demoted (409 last_admin), so `member` is omitted.
     assert_eq!(
         find(&members, &admin_id)["assignableRoles"],
-        json!(["admin", "member"])
+        json!(["admin"]),
+        "sole admin cannot be demoted"
     );
     assert_eq!(
         find(&members, &member_id)["assignableRoles"],
@@ -874,7 +701,7 @@ async fn workspace_members_carry_server_assignable_roles() {
         json!(["guest"])
     );
 
-    // Promote member -> admin: response has assignableRoles for an admin target.
+    // Promote member -> admin: now two admins exist, so both can be demoted to member.
     let promoted: Value = admin
         .put(
             &format!("{ROOT_WS}/members/{member_id}"),
@@ -884,8 +711,18 @@ async fn workspace_members_carry_server_assignable_roles() {
         .ok_json();
     assert_eq!(promoted["role"], json!("admin"));
     assert_eq!(promoted["assignableRoles"], json!(["admin", "member"]));
+    let two_admins: Value = admin.get(&format!("{ROOT_WS}/members")).await.ok_json();
+    assert_eq!(
+        find(&two_admins, &admin_id)["assignableRoles"],
+        json!(["admin", "member"])
+    );
+    assert_eq!(
+        find(&two_admins, &member_id)["assignableRoles"],
+        json!(["admin", "member"])
+    );
 
-    // Admin demotes self -> member: caller is no longer an admin, so assignableRoles is [].
+    // Admin demotes self -> member: caller is no longer an admin, so assignableRoles is [];
+    // remaining sole admin (`client2`) now has `["admin"]` only.
     let demoted_self: Value = admin
         .put(
             &format!("{ROOT_WS}/members/{admin_id}"),
@@ -895,6 +732,16 @@ async fn workspace_members_carry_server_assignable_roles() {
         .ok_json();
     assert_eq!(demoted_self["role"], json!("member"));
     assert_eq!(demoted_self["assignableRoles"], json!([]));
+    let sole_again: Value = th
+        .client2
+        .get(&format!("{ROOT_WS}/members"))
+        .await
+        .ok_json();
+    assert_eq!(
+        find(&sole_again, &member_id)["assignableRoles"],
+        json!(["admin"]),
+        "remaining sole admin cannot be demoted"
+    );
 
     // Personal space: owner cannot manage roles, so assignableRoles is [].
     let own_ws = own_workspace(admin).await.id;

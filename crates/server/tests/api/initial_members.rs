@@ -6,10 +6,13 @@
 //!   (`guest_role_limit`), duplicate user/team, and creator with non-admin role leave zero
 //!   containers, views, `container_members`, or `container_teams` rows in the database.
 
-use fvoci_model::{Container, ContainerMember, ContainerRole, WorkspaceRole, new_id};
+use fvoci_model::{
+    Container, ContainerMember, ContainerRole, INITIAL_MEMBERS_MAX, WorkspaceRole, new_id,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::board_broadcasts::WorkspaceSocket;
 use crate::board_snapshot::make_guest;
 use crate::boards::another_workspace;
 use crate::common::{ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer};
@@ -56,6 +59,8 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
     let viewer_id = viewer.me().await.id;
     let team_user = th.add_user("init-team-user").await;
     let team_user_id = team_user.me().await.id;
+    let boosted = th.add_user("init-boosted").await;
+    let boosted_id = boosted.me().await.id;
     let outsider = th.add_user("init-outsider").await;
 
     let team: Value = admin
@@ -63,15 +68,20 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
         .await
         .ok_json();
     let team_id = team["id"].as_str().expect("team id");
-    admin
-        .put(
-            &format!("{ROOT_WS}/teams/{team_id}/members/{team_user_id}"),
-            &json!({}),
-        )
-        .await
-        .check_no_content();
+    for uid in [&team_user_id, &boosted_id] {
+        admin
+            .put(
+                &format!("{ROOT_WS}/teams/{team_id}/members/{uid}"),
+                &json!({}),
+            )
+            .await
+            .check_no_content();
+    }
 
-    // 1. Private board with firstView + initial users (including creator as admin) + team.
+    let mut admin_ws = WorkspaceSocket::subscribe(&th, admin, ROOT_WORKSPACE_ID, &admin_id).await;
+
+    // 1. Private board with firstView + initial users (including creator as admin and a
+    //    direct viewer who also inherits commenter from the granted team) + team.
     let board: Container = admin
         .post(
             &format!("{ROOT_WS}/boards"),
@@ -84,6 +94,7 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
                         {"userId": admin_id, "role": "admin"},
                         {"userId": editor_id, "role": "editor"},
                         {"userId": viewer_id, "role": "viewer"},
+                        {"userId": boosted_id, "role": "viewer"},
                     ],
                     "teams": [
                         {"teamId": team_id, "role": "commenter"},
@@ -94,15 +105,49 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
         .await
         .created_json();
 
+    // 5d `announce_created` WS broadcast for `boosted` must carry `inheritedRole` and
+    // `effectiveRole` matching `getMembers`.
+    let boosted_ev = admin_ws
+        .expect("containerMemberChanged", "/member/userId", &boosted_id)
+        .await;
+    assert_eq!(boosted_ev["member"]["role"], json!("viewer"));
+    assert_eq!(boosted_ev["member"]["inheritedRole"], json!("commenter"));
+    assert_eq!(boosted_ev["member"]["effectiveRole"], json!("commenter"));
+
+    assert_initial_board_members_and_access(
+        &board.id,
+        (admin, &admin_id),
+        (editor, &editor_id),
+        (&viewer, &viewer_id),
+        (&team_user, &team_user_id),
+        &outsider,
+    )
+    .await;
+    assert_scaffolded_board_and_wiki_initial_members(
+        admin, editor, &editor_id, &team_user, team_id, &outsider,
+    )
+    .await;
+
+    th.teardown().await;
+}
+
+async fn assert_initial_board_members_and_access(
+    board_id: &str,
+    (admin, admin_id): (&crate::common::Client, &str),
+    (editor, editor_id): (&crate::common::Client, &str),
+    (viewer, viewer_id): (&crate::common::Client, &str),
+    (team_user, team_user_id): (&crate::common::Client, &str),
+    outsider: &crate::common::Client,
+) {
     let views: Vec<Value> = admin
-        .get(&format!("{ROOT_WS}/boards/{}/views", board.id))
+        .get(&format!("{ROOT_WS}/boards/{board_id}/views"))
         .await
         .ok_json();
     assert_eq!(views.len(), 1, "firstView created in the same transaction");
-    assert_eq!(views[0]["title"], json!("Kanban"));
+    assert_eq!(views[0]["title"], json!("Kanban"), "first view title");
 
     let members: Vec<ContainerMember> = admin
-        .get(&format!("{ROOT_WS}/containers/{}/members", board.id))
+        .get(&format!("{ROOT_WS}/containers/{board_id}/members"))
         .await
         .ok_json();
     let role_of = |uid: &str| {
@@ -111,47 +156,51 @@ async fn create_board_and_wiki_with_initial_users_and_teams_atomically() {
             .find(|m| m.user_id == uid)
             .map(ContainerMember::effective_role)
     };
-    assert_eq!(role_of(&admin_id), Some(ContainerRole::Admin));
-    assert_eq!(role_of(&editor_id), Some(ContainerRole::Editor));
-    assert_eq!(role_of(&viewer_id), Some(ContainerRole::Viewer));
-    assert_eq!(role_of(&team_user_id), Some(ContainerRole::Commenter));
+    assert_eq!(role_of(admin_id), Some(ContainerRole::Admin), "admin role");
+    assert_eq!(
+        role_of(editor_id),
+        Some(ContainerRole::Editor),
+        "editor role"
+    );
+    assert_eq!(
+        role_of(viewer_id),
+        Some(ContainerRole::Viewer),
+        "viewer role"
+    );
+    assert_eq!(
+        role_of(team_user_id),
+        Some(ContainerRole::Commenter),
+        "team user effective role"
+    );
 
-    // Verify real permissions on the created private board.
     editor
         .post(
-            &format!("{ROOT_WS}/boards/{}/cards", board.id),
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
             &json!({"title": "Editor Card"}),
         )
         .await
         .check_created();
     viewer
-        .get(&format!("{ROOT_WS}/containers/{}", board.id))
+        .get(&format!("{ROOT_WS}/containers/{board_id}"))
         .await
         .check_ok();
     viewer
         .post(
-            &format!("{ROOT_WS}/boards/{}/cards", board.id),
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
             &json!({"title": "Viewer Denied"}),
         )
         .await
         .check_forbidden();
     let team_perms: Value = team_user
-        .get(&format!("{ROOT_WS}/containers/{}/my-permissions", board.id))
+        .get(&format!("{ROOT_WS}/containers/{board_id}/my-permissions"))
         .await
         .ok_json();
-    assert_eq!(team_perms["canComment"], json!(true));
-    assert_eq!(team_perms["canEdit"], json!(false));
+    assert_eq!(team_perms["canComment"], json!(true), "team canComment");
+    assert_eq!(team_perms["canEdit"], json!(false), "team canEdit");
     outsider
-        .get(&format!("{ROOT_WS}/containers/{}", board.id))
+        .get(&format!("{ROOT_WS}/containers/{board_id}"))
         .await
         .check_not_found();
-
-    assert_scaffolded_board_and_wiki_initial_members(
-        admin, editor, &editor_id, &team_user, team_id, &outsider,
-    )
-    .await;
-
-    th.teardown().await;
 }
 
 async fn assert_scaffolded_board_and_wiki_initial_members(
@@ -367,13 +416,8 @@ async fn assert_board_and_wiki_rollback(
     }
 }
 
-#[tokio::test]
-async fn create_board_and_wiki_roll_back_atomically_on_invalid_or_cross_org_members() {
-    let th = Setup::native().start().await.init_basic().await;
-    let ids = seed_rollback_ids(&th).await;
-    let before = count_rows(&th).await;
-
-    let bad_user_cases = [
+fn rollback_cases(ids: &RollbackIds) -> Vec<(&'static str, Value, StatusCode, &'static str)> {
+    vec![
         (
             "unknown uuid",
             json!({"users": [{"userId": ids.valid_user_id, "role": "viewer"}, {"userId": new_id(), "role": "editor"}]}),
@@ -417,15 +461,46 @@ async fn create_board_and_wiki_roll_back_atomically_on_invalid_or_cross_org_memb
             "/members/users/1/userId",
         ),
         (
+            "malformed user uuid",
+            json!({"users": [{"userId": "not-a-uuid", "role": "viewer"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/users/0/userId",
+        ),
+        (
+            "duplicate team",
+            json!({"teams": [{"teamId": ids.other_ws_team, "role": "viewer"}, {"teamId": ids.other_ws_team, "role": "editor"}]}),
+            StatusCode::BAD_REQUEST,
+            "/members/teams/1/teamId",
+        ),
+        (
             "creator non-admin",
             json!({"users": [{"userId": ids.admin_id, "role": "viewer"}]}),
             StatusCode::BAD_REQUEST,
             "/members/users/0/role",
         ),
-    ];
+        (
+            "over cap users (201)",
+            json!({"users": (0..=INITIAL_MEMBERS_MAX).map(|_| json!({"userId": new_id(), "role": "viewer"})).collect::<Vec<_>>()}),
+            StatusCode::BAD_REQUEST,
+            "/members/users",
+        ),
+        (
+            "over cap teams (201)",
+            json!({"teams": (0..=INITIAL_MEMBERS_MAX).map(|_| json!({"teamId": new_id(), "role": "viewer"})).collect::<Vec<_>>()}),
+            StatusCode::BAD_REQUEST,
+            "/members/teams",
+        ),
+    ]
+}
 
-    for (label, members, status, ptr) in &bad_user_cases {
-        assert_board_and_wiki_rollback(&th, label, members, *status, ptr, &before).await;
+#[tokio::test]
+async fn create_board_and_wiki_roll_back_atomically_on_invalid_or_cross_org_members() {
+    let th = Setup::native().start().await.init_basic().await;
+    let ids = seed_rollback_ids(&th).await;
+    let before = count_rows(&th).await;
+
+    for (label, members, status, ptr) in rollback_cases(&ids) {
+        assert_board_and_wiki_rollback(&th, label, &members, status, ptr, &before).await;
     }
 
     for path in [format!("{ROOT_WS}/boards"), format!("{ROOT_WS}/wikis")] {

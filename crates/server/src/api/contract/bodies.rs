@@ -12,12 +12,11 @@
     reason = "these types describe request bodies; nothing is decoded into them"
 )]
 
-use fvoci_model::container::InitialContainerMembers;
 use fvoci_model::{
     AutomationAction, AutomationCondition, AutomationTrigger, BlockType, Body, CardOpen,
     CardPropertyDefinition, CategoryType, ContainerRole, ContainerVisibility, Credential, Density,
-    DoneWhen, FormField, HourCycle, JsonMap, MinimumRole, NameShown, NewBoardView,
-    RandomAssignment, Theme, Title, WeekStart,
+    DoneWhen, FormField, HourCycle, InitialContainerMembers, JsonMap, MinimumRole, NameShown,
+    NewBoardView, RandomAssignment, Theme, Title, WeekStart,
 };
 use utoipa::ToSchema;
 

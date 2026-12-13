@@ -10,6 +10,10 @@ use crate::refusal::{RefusalReason, Refusals};
 
 /// Maximum number of initial user or team grants accepted in one container creation request.
 pub const INITIAL_MEMBERS_MAX: usize = 200;
+const _: () = assert!(
+    INITIAL_MEMBERS_MAX == 200,
+    "INITIAL_MEMBERS_MAX must match #[schema(max_items = 200)]"
+);
 
 /// An initial direct user grant requested when creating a container.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -116,6 +120,11 @@ impl InitialContainerMembers {
                 RefusalReason::TooLong,
                 format!("at most {INITIAL_MEMBERS_MAX} initial teams may be added at once"),
             );
+        }
+        // Return count refusals before allocating sets or scanning entries so oversized
+        // payloads do O(1) work and return a bounded refusal list.
+        if !refused.is_empty() {
+            return Err(refused);
         }
         let mut seen_users = HashSet::with_capacity(self.users.len());
         let mut users = Vec::with_capacity(self.users.len());
@@ -257,6 +266,40 @@ mod tests {
         assert_eq!(
             pointers,
             ["/members/users/1/userId", "/members/teams/0/teamId"]
+        );
+    }
+
+    #[test]
+    fn check_request_rejects_over_cap_lists_early() {
+        let creator = new_id();
+        let over_cap = InitialContainerMembers {
+            users: (0..=INITIAL_MEMBERS_MAX)
+                .map(|_| InitialContainerMember {
+                    user_id: "not-a-uuid".to_owned(),
+                    role: ContainerRole::Editor,
+                })
+                .collect(),
+            teams: (0..=INITIAL_MEMBERS_MAX)
+                .map(|_| InitialContainerTeam {
+                    team_id: "not-a-uuid".to_owned(),
+                    role: MinimumRole::Viewer,
+                })
+                .collect(),
+        };
+        let refused = over_cap
+            .check_request(&creator)
+            .expect_err("201 users and 201 teams must be refused");
+        let entries: Vec<(&str, RefusalReason)> = refused
+            .iter()
+            .map(|entry| (entry.pointer.as_str(), entry.reason))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("/members/users", RefusalReason::TooLong),
+                ("/members/teams", RefusalReason::TooLong),
+            ],
+            "count refusals must return early without per-entry validation"
         );
     }
 }

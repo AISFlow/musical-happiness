@@ -1,17 +1,15 @@
 //! Store integration tests for `5d` (`Store::create_container_with_initial_members`):
 //! - Verifies atomic creation of container + optional `first_view` + creator admin +
-//!   initial direct users + workspace teams in one transaction while obeying strict
-//!   ascending `LockRank` order (even when caller passes unsorted/descending user IDs).
+//!   initial direct users + workspace teams in one transaction (including descending
+//!   caller user-ID order and team `inherited_role` propagation onto `CreatedWithMembers`).
 //! - Verifies full transaction rollback (zero leaked containers, blocks, `container_members`,
 //!   or `container_teams`) on cross-org user, cross-workspace user, soft-deleted user,
 //!   cross-org team, cross-workspace team, and workspace guest assigned `Admin`.
 
-use fvoci_model::container::{
-    InitialContainerMember, InitialContainerMembers, InitialContainerTeam,
-};
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainerRole, ContainerVisibility, MinimumRole,
-    Workspace, WorkspaceRole, new_id,
+    Block, BlockType, Container, ContainerKind, ContainerRole, ContainerVisibility,
+    InitialContainerMember, InitialContainerMembers, InitialContainerTeam, MinimumRole, Workspace,
+    WorkspaceRole, new_id,
 };
 use fvoci_store::{InitialMembersError, StoreError};
 
@@ -68,11 +66,17 @@ async fn create_container_with_initial_members_persists_atomically_with_unsorted
         .await
         .expect("add team member");
 
-    // Intentionally supply user IDs in descending lexicographical order to exercise
-    // `LockRank::WorkspaceMembers` sorting inside `verify_workspace_users`.
+    // Supply user IDs in descending order; lock key sorting is unit-tested in
+    // `container_membership::initial_members::tests`, while this verifies full round-trip
+    // persistence and inherited-role population in PostgreSQL.
     let mut pair = [user_a.clone(), user_b.clone()];
     pair.sort_unstable();
     pair.reverse();
+    // Put the viewer (`pair[1]`) in the team too so `created.members` proves `inherited_role`
+    // is populated inside the 5d transaction.
+    test.add_team_member(&test.workspace_id, &team_id, &pair[1], &admin)
+        .await
+        .expect("add viewer to team");
     let req = InitialContainerMembers {
         users: vec![
             InitialContainerMember {
@@ -116,17 +120,50 @@ async fn create_container_with_initial_members_persists_atomically_with_unsorted
         )
         .await
         .expect("atomic create succeeds");
+    assert_created_board_and_members(&test, &container.id, &created, &admin, &pair, &team_user)
+        .await;
+    test.teardown().await;
+}
+
+async fn assert_created_board_and_members(
+    test: &TestStore,
+    container_id: &str,
+    created: &fvoci_store::CreatedWithMembers,
+    admin: &str,
+    pair: &[String; 2],
+    team_user: &str,
+) {
     assert_eq!(created.members.len(), 3, "creator + 2 initial direct users");
-    assert_eq!(created.team_member_ids, vec![team_user.clone()]);
+    assert_eq!(
+        created.team_member_ids,
+        vec![team_user.to_owned()],
+        "direct users are excluded from team_member_ids even when also in a granted team"
+    );
+    let created_viewer = created
+        .members
+        .iter()
+        .find(|m| m.user_id == pair[1])
+        .expect("viewer direct member returned");
+    assert_eq!(created_viewer.role, ContainerRole::Viewer, "direct role");
+    assert_eq!(
+        created_viewer.inherited_role,
+        Some(MinimumRole::Commenter),
+        "inherited role populated in 5d transaction"
+    );
+    assert_eq!(
+        created_viewer.effective_role(),
+        ContainerRole::Commenter,
+        "effective role takes higher team role"
+    );
 
     let stored_board = test
-        .get_container(&container.id)
+        .get_container(container_id)
         .await
         .expect("stored board");
-    assert_eq!(stored_board.title, "Atomic Board");
+    assert_eq!(stored_board.title, "Atomic Board", "stored board title");
     let stored_blocks = test
         .get_blocks(&fvoci_store::BlockFilter {
-            container_id: Some(container.id.clone()),
+            container_id: Some(container_id.to_owned()),
             ..Default::default()
         })
         .await
@@ -134,7 +171,7 @@ async fn create_container_with_initial_members_persists_atomically_with_unsorted
     assert_eq!(stored_blocks.len(), 1, "first view persisted");
 
     let effective = test
-        .effective_container_members(&container.id)
+        .effective_container_members(container_id)
         .await
         .expect("effective members");
     assert_eq!(effective.len(), 4, "3 direct + 1 synthetic team member");
@@ -144,12 +181,22 @@ async fn create_container_with_initial_members_persists_atomically_with_unsorted
             .find(|m| m.user_id == uid)
             .map(fvoci_model::ContainerMember::effective_role)
     };
-    assert_eq!(find_role(&admin), Some(ContainerRole::Admin));
-    assert_eq!(find_role(&pair[0]), Some(ContainerRole::Editor));
-    assert_eq!(find_role(&pair[1]), Some(ContainerRole::Viewer));
-    assert_eq!(find_role(&team_user), Some(ContainerRole::Commenter));
-
-    test.teardown().await;
+    assert_eq!(find_role(admin), Some(ContainerRole::Admin), "admin role");
+    assert_eq!(
+        find_role(&pair[0]),
+        Some(ContainerRole::Editor),
+        "editor role"
+    );
+    assert_eq!(
+        find_role(&pair[1]),
+        Some(ContainerRole::Commenter),
+        "viewer boosted by team role"
+    );
+    assert_eq!(
+        find_role(team_user),
+        Some(ContainerRole::Commenter),
+        "synthetic team member role"
+    );
 }
 
 async fn assert_refused_rollback(

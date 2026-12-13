@@ -7472,10 +7472,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A container (board, wiki, course, journal, trip, or diary) with caller permissions.
-         * @description For a user who may see the container: a member of it, or for an open container anyone
-         *     in its workspace. Includes caller-scoped `permissions` plus `joinPermissions` and
-         *     `joinRole` when the container is open and the caller is not yet a member.
+         * A container
+         * @description For a user who may see the board, wiki, course, journal, trip, or diary: a member of
+         *     it, or for an open container anyone in its workspace. Includes caller-scoped account
+         *     `permissions` plus `joinPermissions` and `joinRole` when the container is open and the
+         *     caller is not yet a member.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -15125,7 +15126,11 @@ export interface components {
             joinRole?: components["schemas"]["ContainerRole"];
             /** @description Its members, as `getMembers` lists them. */
             members: components["schemas"]["ContainerMember"][];
-            /** @description What the reader may do there, as `getMyContainerPermissions` answers it. */
+            /**
+             * @description What the caller's account grant currently allows on this board, as
+             *     `getMyContainerPermissions` answers it (API-token route scopes remain enforced per
+             *     endpoint).
+             */
             permissions: components["schemas"]["ContainerPermissions"];
             /**
              * @description The people the board, its cards and its members name that the reader sees in the
@@ -16464,9 +16469,15 @@ export interface components {
          *     block, the reactions to it, and whether the caller may edit or delete it.
          */
         CommentWithReactions: components["schemas"]["Block"] & {
-            /** @description Whether the caller may delete this comment. */
+            /**
+             * @description Whether the caller's account grant allows deleting this comment (API-token route
+             *     scopes remain enforced per endpoint).
+             */
             canDelete: boolean;
-            /** @description Whether the caller may edit this comment. */
+            /**
+             * @description Whether the caller's account grant allows editing this comment (API-token route
+             *     scopes remain enforced per endpoint).
+             */
             canEdit: boolean;
             /**
              * @description The reactions to it, the emoji it was first answered with first; left out
@@ -16862,8 +16873,8 @@ export interface components {
         };
         /**
          * @description A container as its reader opens it (`getContainer`): the container with the caller's
-         *     current effective permissions and, for an open container the caller has not joined,
-         *     the role and permissions joining would grant.
+         *     current effective account permissions and, for an open container the caller has not
+         *     joined, the role and permissions joining would grant.
          */
         ContainerRead: components["schemas"]["Container"] & {
             /**
@@ -16876,7 +16887,10 @@ export interface components {
              *     a member or when joining is unavailable.
              */
             joinRole?: components["schemas"]["ContainerRole"];
-            /** @description What the caller may currently do on this container. */
+            /**
+             * @description What the caller's account grant currently allows on this container (API-token route
+             *     scopes remain enforced per endpoint).
+             */
             permissions: components["schemas"]["ContainerPermissions"];
         };
         /**
@@ -19285,9 +19299,15 @@ export interface components {
             authorId?: string | null;
             /** @description Message text (`1..=4,000` characters). */
             body: string;
-            /** @description Whether the caller may delete this message. */
+            /**
+             * @description Whether the caller's account grant allows deleting this message (API-token route
+             *     scopes remain enforced per endpoint).
+             */
             canDelete: boolean;
-            /** @description Whether the caller may edit this message. */
+            /**
+             * @description Whether the caller's account grant allows editing this message (API-token route
+             *     scopes remain enforced per endpoint).
+             */
             canEdit: boolean;
             /**
              * Format: int64
@@ -20528,6 +20548,9 @@ export interface components {
         /**
          * @description Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus
          *     what joining would grant when the container is open and the caller is not yet a member.
+         *
+         *     Flags reflect the caller's account grant on the container; API-token route scopes are
+         *     still enforced per endpoint.
          */
         MyContainerPermissions: components["schemas"]["ContainerPermissions"] & {
             /**
@@ -21250,7 +21273,10 @@ export interface components {
             minimumRole?: components["schemas"]["MinimumRole"];
             /** @description The wiki's title. Left out, empty. */
             title?: string;
-            /** @description Whether the wiki is `open` (workspace workers read & join) or `private` (invited). */
+            /**
+             * @description Whether the wiki is `open`, for whoever works in the workspace to read, and to
+             *     join to write in it, or `private`, for whom it is shared with.
+             */
             visibility: components["schemas"]["ContainerVisibility"];
         };
         /**
@@ -26576,8 +26602,9 @@ export interface components {
             toTravelerName: string;
         };
         /**
-         * @description A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in
-         *     one statement, so every part is of the same moment.
+         * @description A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): stored
+         *     trip parts are read in one statement so they reflect the same moment, paired with the
+         *     caller's effective account permissions and optional join offer.
          */
         TripSnapshot: {
             /** @description The trip's container (`kind == "trip"`). */
@@ -26602,7 +26629,10 @@ export interface components {
             joinRole?: components["schemas"]["ContainerRole"];
             /** @description The notes, in their order, with their bodies as last stored. */
             notes: components["schemas"]["TripNote"][];
-            /** @description What the caller may currently do on this trip. */
+            /**
+             * @description What the caller's account grant currently allows on this trip (API-token route
+             *     scopes remain enforced per endpoint).
+             */
             permissions: components["schemas"]["ContainerPermissions"];
             /** @description The trip's dates, currencies, rates, budget and privacy toggles. */
             settings: components["schemas"]["TripSettings"];
@@ -27782,8 +27812,9 @@ export interface components {
         /** @description A member of a workspace, as its administrators list them. */
         WorkspaceMember: components["schemas"]["PersonName"] & {
             /**
-             * @description Workspace roles the caller may assign to this member (empty when the caller cannot
-             *     change their role, e.g. in a personal space).
+             * @description Workspace roles the caller may assign to this member (includes their current role,
+             *     omits demotion for the sole workspace admin, and is empty when the caller cannot
+             *     manage workspace roles, e.g. in a personal space).
              */
             assignableRoles: components["schemas"]["WorkspaceRole"][];
             /**

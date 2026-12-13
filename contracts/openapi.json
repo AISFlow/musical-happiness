@@ -3097,7 +3097,7 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/ContainerPermissions",
-            "description": "What the reader may do there, as `getMyContainerPermissions` answers it."
+            "description": "What the caller's account grant currently allows on this board, as\n`getMyContainerPermissions` answers it (API-token route scopes remain enforced per\nendpoint)."
           },
           "users": {
             "description": "The people the board, its cards and its members name that the reader sees in the\nworkspace, as `getWorkspaceUsersById` answers for them: who made the board, who\nmade and last changed each card, whom the cards are given to, and the members,\nof the first `SNAPSHOT_USERS_MAX` the board names.",
@@ -5596,11 +5596,11 @@
           {
             "properties": {
               "canDelete": {
-                "description": "Whether the caller may delete this comment.",
+                "description": "Whether the caller's account grant allows deleting this comment (API-token route\nscopes remain enforced per endpoint).",
                 "type": "boolean"
               },
               "canEdit": {
-                "description": "Whether the caller may edit this comment.",
+                "description": "Whether the caller's account grant allows editing this comment (API-token route\nscopes remain enforced per endpoint).",
                 "type": "boolean"
               },
               "reactions": {
@@ -6458,7 +6458,7 @@
               },
               "permissions": {
                 "$ref": "#/components/schemas/ContainerPermissions",
-                "description": "What the caller may currently do on this container."
+                "description": "What the caller's account grant currently allows on this container (API-token route\nscopes remain enforced per endpoint)."
               }
             },
             "required": [
@@ -6467,7 +6467,7 @@
             "type": "object"
           }
         ],
-        "description": "A container as its reader opens it (`getContainer`): the container with the caller's\ncurrent effective permissions and, for an open container the caller has not joined,\nthe role and permissions joining would grant."
+        "description": "A container as its reader opens it (`getContainer`): the container with the caller's\ncurrent effective account permissions and, for an open container the caller has not\njoined, the role and permissions joining would grant."
       },
       "ContainerRole": {
         "description": "A role on a board, from least to most privileged.",
@@ -11574,11 +11574,11 @@
             "type": "string"
           },
           "canDelete": {
-            "description": "Whether the caller may delete this message.",
+            "description": "Whether the caller's account grant allows deleting this message (API-token route\nscopes remain enforced per endpoint).",
             "type": "boolean"
           },
           "canEdit": {
-            "description": "Whether the caller may edit this message.",
+            "description": "Whether the caller's account grant allows editing this message (API-token route\nscopes remain enforced per endpoint).",
             "type": "boolean"
           },
           "createdAt": {
@@ -14129,7 +14129,7 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/ContainerPermissions",
-            "description": "What the caller may currently do on this container."
+            "description": "What the caller's account grant currently allows on this container."
           },
           {
             "properties": {
@@ -14145,7 +14145,7 @@
             "type": "object"
           }
         ],
-        "description": "Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus\nwhat joining would grant when the container is open and the caller is not yet a member."
+        "description": "Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus\nwhat joining would grant when the container is open and the caller is not yet a member.\n\nFlags reflect the caller's account grant on the container; API-token route scopes are\nstill enforced per endpoint."
       },
       "MyExamScore": {
         "description": "The calling learner's own personal score on an exam.\n\nIntentionally carries no user identifier and is never embedded for any user other than\nthe authenticated caller.",
@@ -15587,7 +15587,7 @@
           },
           "visibility": {
             "$ref": "#/components/schemas/ContainerVisibility",
-            "description": "Whether the wiki is `open` (workspace workers read & join) or `private` (invited)."
+            "description": "Whether the wiki is `open`, for whoever works in the workspace to read, and to\njoin to write in it, or `private`, for whom it is shared with."
           }
         },
         "required": [
@@ -27688,7 +27688,7 @@
         "type": "object"
       },
       "TripSnapshot": {
-        "description": "A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in\none statement, so every part is of the same moment.",
+        "description": "A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): stored\ntrip parts are read in one statement so they reflect the same moment, paired with the\ncaller's effective account permissions and optional join offer.",
         "properties": {
           "container": {
             "$ref": "#/components/schemas/Container",
@@ -27736,7 +27736,7 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/ContainerPermissions",
-            "description": "What the caller may currently do on this trip."
+            "description": "What the caller's account grant currently allows on this trip (API-token route\nscopes remain enforced per endpoint)."
           },
           "settings": {
             "$ref": "#/components/schemas/TripSettings",
@@ -30107,7 +30107,7 @@
           {
             "properties": {
               "assignableRoles": {
-                "description": "Workspace roles the caller may assign to this member (empty when the caller cannot\nchange their role, e.g. in a personal space).",
+                "description": "Workspace roles the caller may assign to this member (includes their current role,\nomits demotion for the sole workspace admin, and is empty when the caller cannot\nmanage workspace roles, e.g. in a personal space).",
                 "items": {
                   "$ref": "#/components/schemas/WorkspaceRole"
                 },
@@ -48721,7 +48721,7 @@
         ]
       },
       "get": {
-        "description": "For a user who may see the container: a member of it, or for an open container anyone\nin its workspace. Includes caller-scoped `permissions` plus `joinPermissions` and\n`joinRole` when the container is open and the caller is not yet a member.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "For a user who may see the board, wiki, course, journal, trip, or diary: a member of\nit, or for an open container anyone in its workspace. Includes caller-scoped account\n`permissions` plus `joinPermissions` and `joinRole` when the container is open and the\ncaller is not yet a member.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getContainer",
         "parameters": [
           {
@@ -48765,7 +48765,7 @@
             "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
           }
         },
-        "summary": "A container (board, wiki, course, journal, trip, or diary) with caller permissions.",
+        "summary": "A container",
         "tags": [
           "boards"
         ],

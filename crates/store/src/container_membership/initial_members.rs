@@ -2,28 +2,29 @@
 //! first view) together with its initial direct members and team grants in one transaction.
 //!
 //! Lock acquisition follows strict global [`LockRank`] order:
-//! `Organization (NoKeyUpdate) -> Workspace (NoKeyUpdate) -> Container (Update)
-//! -> Block (optional first view) -> WorkspaceMembers (Share, sorted by user_id)`.
+//! `Organization (NoKeyUpdate) -> Workspace (NoKeyUpdate) -> Container (NoKeyUpdate)
+//! -> Block (optional first view) -> WorkspaceMembers (Share, sorted ascending by user_id)`.
 
-use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 
-use fvoci_model::container::{CheckedInitialMembers, CheckedInitialUser};
 use fvoci_model::{
-    Block, Container, ContainerMember, ContainerRole, RefusalReason, Refusals, WorkspaceRole,
+    Block, CheckedInitialMembers, CheckedInitialUser, Container, ContainerMember, ContainerRole,
+    RefusalReason, Refusals, WorkspaceRole,
 };
 
 use crate::blocks::{self, BlockCreators};
-use crate::db::{Id, LockRank, RowLock, Scope};
+use crate::db::{Id, Ids, LockRank, RowLock, Scope};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 use crate::webhook_outbox::Posting;
-use crate::{Store, container_teams, containers, org_admin, teams, workspace_membership};
+use crate::{Store, container_team_access, containers, org_admin, workspace_membership};
 
 /// Result of atomically creating a container with initial direct users and teams.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreatedWithMembers {
-    /// Created direct memberships: the creator (admin) first, then initial direct users.
+    /// Created direct memberships: the creator (admin) first, then initial direct users,
+    /// each with any inherited role from initially granted teams populated.
     pub members: Vec<ContainerMember>,
     /// Current non-guest user IDs belonging to any initially granted team (excluding
     /// users who also received a direct membership).
@@ -59,7 +60,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`InitialMembersError::GuestRoleLimit`] if a workspace guest is given
-    /// `admin`, [`InitialMembersError::Store`] (`StoreError::Refused`) naming the failing
+    /// `admin`, [`InitialMembersError::Store`] (`StoreError::Refused`) naming every failing
     /// JSON Pointer when a user or team does not belong to the workspace, or any underlying
     /// database/validation error.
     pub async fn create_container_with_initial_members(
@@ -69,7 +70,6 @@ impl Store {
         user_id: &str,
         initial: &CheckedInitialMembers,
     ) -> Result<CreatedWithMembers, InitialMembersError> {
-        let mut guest_limit: Option<usize> = None;
         let outcome = self
             .transaction(async |scope| {
                 create_in_tx(
@@ -78,17 +78,16 @@ impl Store {
                     first_view.as_deref_mut(),
                     user_id,
                     initial,
-                    &mut guest_limit,
                 )
                 .await
             })
             .await;
         match outcome {
             Ok(created) => Ok(created),
-            Err(error) => match guest_limit {
-                Some(index) => Err(InitialMembersError::GuestRoleLimit { index }),
-                None => Err(InitialMembersError::Store(error)),
-            },
+            Err(StoreError::GuestRoleLimit { index }) => {
+                Err(InitialMembersError::GuestRoleLimit { index })
+            }
+            Err(error) => Err(InitialMembersError::Store(error)),
         }
     }
 }
@@ -99,7 +98,6 @@ async fn create_in_tx(
     first_view: Option<&mut Block>,
     user_id: &str,
     initial: &CheckedInitialMembers,
-    guest_limit: &mut Option<usize>,
 ) -> Result<CreatedWithMembers, StoreError> {
     // 1. Hold organization then workspace (`Organization -> Workspace`), serializing
     //    against concurrent workspace/team deletion and membership changes.
@@ -108,8 +106,9 @@ async fn create_in_tx(
         return Err(StoreError::not_found("workspace"));
     }
 
-    // 2. Insert and lock the new container (`Container`; `insert_container` takes the lock).
+    // 2. Insert the new container, then lock its row (`Container`, `NoKeyUpdate`).
     containers::insert_container(scope, container, user_id).await?;
+    containers::lock_container(scope, &container.id).await?;
 
     // 3. Insert the optional first view block (`Block`) before taking `WorkspaceMembers`.
     if let Some(view) = first_view {
@@ -124,31 +123,36 @@ async fn create_in_tx(
         .await?;
     }
 
-    // 4. Hold and verify creator + all initial direct users under `WorkspaceMembers`
-    //    in ascending `user_id` order to prevent lock-order inversions.
+    // 4. Batch-hold and verify creator + all initial direct users under `WorkspaceMembers`
+    //    in ascending `user_id` order (`ORDER BY wm.user_id FOR SHARE OF wm`).
     verify_workspace_users(
         scope,
         &container.workspace_id,
         &container.created_by,
         &initial.users,
-        guest_limit,
     )
     .await?;
 
-    // 5. Write creator (admin) and initial direct user grants.
+    // 5. Batch-insert creator (admin) and initial direct user grants.
     let mut members = Vec::with_capacity(1 + initial.users.len());
-    let creator = ContainerMember::new(&container.id, &container.created_by, ContainerRole::Admin);
-    containers::save_member(scope, &creator).await?;
-    members.push(creator);
+    members.push(ContainerMember::new(
+        &container.id,
+        &container.created_by,
+        ContainerRole::Admin,
+    ));
     for entry in &initial.users {
-        let member = ContainerMember::new(&container.id, &entry.user_id, entry.role);
-        containers::save_member(scope, &member).await?;
-        members.push(member);
+        members.push(ContainerMember::new(
+            &container.id,
+            &entry.user_id,
+            entry.role,
+        ));
     }
+    insert_direct_members(scope, &members).await?;
 
-    // 6. Verify and write initial workspace team grants (`Organization` + `Workspace`
-    //    are held, preventing concurrent team deletion in this workspace).
-    let team_member_ids = insert_initial_teams(scope, container, initial, &members).await?;
+    // 6. Batch-verify and write initial workspace team grants (`Organization` + `Workspace`
+    //    are held, preventing concurrent team deletion), then populate inherited roles on
+    //    `members` and collect team-only member IDs in one query.
+    let team_member_ids = insert_initial_teams(scope, container, initial, &mut members).await?;
 
     Ok(CreatedWithMembers {
         members,
@@ -156,63 +160,98 @@ async fn create_in_tx(
     })
 }
 
+/// Returns the deduplicated creator + initial user IDs sorted strictly ascending so row
+/// locks under [`LockRank::WorkspaceMembers`] are always taken in deterministic order.
+fn sorted_user_ids_to_hold<'a>(
+    creator_id: &'a str,
+    users: &'a [CheckedInitialUser],
+) -> Vec<&'a str> {
+    let mut ids: Vec<&'a str> = Vec::with_capacity(1 + users.len());
+    ids.push(creator_id);
+    ids.extend(users.iter().map(|entry| entry.user_id.as_str()));
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 async fn verify_workspace_users(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     creator_id: &str,
     users: &[CheckedInitialUser],
-    guest_limit: &mut Option<usize>,
 ) -> Result<(), StoreError> {
-    // Pair every user ID to hold with `None` for creator or `Some((index, role))` for initial users.
-    let mut to_hold: Vec<(&str, Option<(usize, ContainerRole)>)> =
-        Vec::with_capacity(1 + users.len());
-    to_hold.push((creator_id, None));
-    for entry in users {
-        to_hold.push((entry.user_id.as_str(), Some((entry.index, entry.role))));
-    }
-    to_hold.sort_unstable_by(|a, b| a.0.cmp(b.0));
-
+    let sorted_ids = sorted_user_ids_to_hold(creator_id, users);
+    let lock_keys: Vec<String> = sorted_ids
+        .iter()
+        .map(|uid| format!("{workspace_id}:{uid}"))
+        .collect();
     let org = scope.org()?;
-    for (uid, requested) in to_hold {
-        let mut sql = scope.sql(
-            "SELECT wm.role \
-             FROM workspace_members AS wm \
-             JOIN workspaces AS w ON w.id = wm.workspace_id \
-             JOIN users AS u ON u.id = wm.user_id \
-             WHERE wm.workspace_id = ",
-        );
-        sql.bind(Id(workspace_id))
-            .push_bind(" AND wm.user_id = ", Id(uid))
-            .push_bind(" AND w.org_id = ", org.clone())
-            .push(" AND w.deleted_at IS NULL AND u.deleted_at IS NULL");
-        sql.push_lock(scope.row_lock(
-            LockRank::WorkspaceMembers,
-            &format!("{workspace_id}:{uid}"),
-            RowLock::Share.of("wm"),
-        ));
-        let row = scope.fetch_optional(sql).await?;
-        match (requested, row) {
-            (None, Some(row)) if row.text(0)? != WorkspaceRole::Guest.as_str() => {}
-            (None, _) => return Err(StoreError::not_found("workspace")),
-            (Some((index, _)), None) => {
-                let mut refused = Refusals::new();
-                refused.refuse_at(
-                    format!("/members/users/{index}/userId"),
-                    RefusalReason::Invalid,
-                    "no such user",
-                );
-                return Err(StoreError::Refused(refused));
+    let mut sql = scope.sql(
+        "SELECT wm.user_id, wm.role \
+         FROM workspace_members AS wm \
+         JOIN workspaces AS w ON w.id = wm.workspace_id \
+         JOIN users AS u ON u.id = wm.user_id \
+         WHERE wm.workspace_id = ",
+    );
+    sql.bind(Id(workspace_id))
+        .push_bind(" AND wm.user_id = ANY(", Ids(&sorted_ids))
+        .push_bind(") AND w.org_id = ", org)
+        .push(" AND w.deleted_at IS NULL AND u.deleted_at IS NULL ORDER BY wm.user_id");
+    sql.push_lock(scope.rows_lock(
+        LockRank::WorkspaceMembers,
+        lock_keys.iter().map(String::as_str),
+        RowLock::Share.of("wm"),
+    ));
+    let mut found: HashMap<String, WorkspaceRole> = HashMap::with_capacity(sorted_ids.len());
+    for row in scope.fetch_all(sql).await? {
+        found.insert(row.id(0)?, workspace_membership::role_from(&row.text(1)?)?);
+    }
+
+    match found.get(creator_id) {
+        Some(role) if *role != WorkspaceRole::Guest => {}
+        _ => return Err(StoreError::not_found("workspace")),
+    }
+
+    let mut refused = Refusals::new();
+    let mut guest_admin: Option<usize> = None;
+    for entry in users {
+        match found.get(&entry.user_id) {
+            None => refused.refuse_at(
+                format!("/members/users/{}/userId", entry.index),
+                RefusalReason::Invalid,
+                "no such user",
+            ),
+            Some(&WorkspaceRole::Guest) if entry.role == ContainerRole::Admin => {
+                guest_admin.get_or_insert(entry.index);
             }
-            (Some((index, role)), Some(row)) => {
-                let ws_role = workspace_membership::role_from(&row.text(0)?)?;
-                if ws_role == WorkspaceRole::Guest && role == ContainerRole::Admin {
-                    *guest_limit = Some(index);
-                    // Trigger transaction rollback; caller reads `guest_limit`.
-                    return Err(StoreError::NoRows);
-                }
-            }
+            Some(_) => {}
         }
     }
+    refused.into_result()?;
+    if let Some(index) = guest_admin {
+        return Err(StoreError::GuestRoleLimit { index });
+    }
+    Ok(())
+}
+
+async fn insert_direct_members(
+    scope: &mut Scope<'_>,
+    members: &[ContainerMember],
+) -> Result<(), StoreError> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    let mut sql = scope.sql("INSERT INTO container_members (container_id, user_id, role) VALUES ");
+    for (idx, member) in members.iter().enumerate() {
+        if idx > 0 {
+            sql.push(", ");
+        }
+        sql.push_bind("(", Id(&member.container_id))
+            .push_bind(", ", Id(&member.user_id))
+            .push_bind(", ", member.role.as_str())
+            .push(")");
+    }
+    scope.execute(sql).await?;
     Ok(())
 }
 
@@ -220,49 +259,88 @@ async fn insert_initial_teams(
     scope: &mut Scope<'_>,
     container: &Container,
     initial: &CheckedInitialMembers,
-    direct_members: &[ContainerMember],
+    members: &mut [ContainerMember],
 ) -> Result<Vec<String>, StoreError> {
     if initial.teams.is_empty() {
         return Ok(Vec::new());
     }
     let org = scope.org()?;
-    let direct_ids: BTreeSet<&str> = direct_members
+    let team_ids: Vec<&str> = initial
+        .teams
         .iter()
-        .map(|member| member.user_id.as_str())
+        .map(|entry| entry.team_id.as_str())
         .collect();
-    let mut team_users = BTreeSet::new();
+    let mut check_sql = scope.sql("SELECT id FROM teams WHERE id = ANY(");
+    check_sql
+        .bind(Ids(&team_ids))
+        .push_bind(") AND workspace_id = ", Id(&container.workspace_id))
+        .push_bind(" AND org_id = ", org.clone());
+    let existing: HashSet<String> = scope
+        .fetch_all(check_sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect::<Result<_, _>>()?;
+
+    let mut refused = Refusals::new();
     for entry in &initial.teams {
-        match teams::require_team(scope, &container.workspace_id, &entry.team_id).await {
-            Ok(()) => {}
-            Err(error) if error.is_not_found() => {
-                let mut refused = Refusals::new();
-                refused.refuse_at(
-                    format!("/members/teams/{}/teamId", entry.index),
-                    RefusalReason::Invalid,
-                    "no such team",
-                );
-                return Err(StoreError::Refused(refused));
-            }
-            Err(error) => return Err(error),
+        if !existing.contains(&entry.team_id) {
+            refused.refuse_at(
+                format!("/members/teams/{}/teamId", entry.index),
+                RefusalReason::Invalid,
+                "no such team",
+            );
         }
-        let mut sql = scope.sql(
-            "INSERT INTO container_teams (container_id, team_id, workspace_id, org_id, role) \
-             VALUES (",
-        );
-        sql.bind(Id(&container.id))
+    }
+    refused.into_result()?;
+
+    let mut insert_sql = scope.sql(
+        "INSERT INTO container_teams (container_id, team_id, workspace_id, org_id, role) VALUES ",
+    );
+    for (idx, entry) in initial.teams.iter().enumerate() {
+        if idx > 0 {
+            insert_sql.push(", ");
+        }
+        insert_sql
+            .push_bind("(", Id(&container.id))
             .push_bind(", ", Id(&entry.team_id))
             .push_bind(", ", Id(&container.workspace_id))
             .push_bind(", ", org.clone())
             .push_bind(", ", entry.role.as_str())
-            .push(
-                ") ON CONFLICT (container_id, team_id, org_id) DO UPDATE SET role = EXCLUDED.role",
-            );
-        scope.execute(sql).await?;
-        for uid in container_teams::people(scope, &entry.team_id).await? {
-            if !direct_ids.contains(uid.as_str()) {
-                team_users.insert(uid);
-            }
-        }
+            .push(")");
     }
-    Ok(team_users.into_iter().collect())
+    scope.execute(insert_sql).await?;
+
+    container_team_access::attach_inherited_and_team_only(scope, &container.id, members).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorted_user_ids_to_hold_is_strictly_ascending_and_deduplicated() {
+        let users = vec![
+            CheckedInitialUser {
+                index: 0,
+                user_id: "01930000-0000-7000-8000-00000000000c".to_owned(),
+                role: ContainerRole::Editor,
+            },
+            CheckedInitialUser {
+                index: 1,
+                user_id: "01930000-0000-7000-8000-00000000000a".to_owned(),
+                role: ContainerRole::Viewer,
+            },
+        ];
+        let ordered = sorted_user_ids_to_hold("01930000-0000-7000-8000-00000000000b", &users);
+        assert_eq!(
+            ordered,
+            [
+                "01930000-0000-7000-8000-00000000000a",
+                "01930000-0000-7000-8000-00000000000b",
+                "01930000-0000-7000-8000-00000000000c",
+            ],
+            "lock keys must be sorted strictly ascending"
+        );
+    }
 }

@@ -27,7 +27,7 @@ mod workspace_table;
 
 pub use derived::{
     assignable_workspace_roles, can_delete_comment, can_delete_inline_comment, can_edit_comment,
-    can_edit_inline_comment, join_offer, role_of, with_role,
+    can_edit_inline_comment, join_offer, join_offer_for_grant, role_of, with_role,
 };
 
 /// What a user is where a board lives: in the board's organization and in its

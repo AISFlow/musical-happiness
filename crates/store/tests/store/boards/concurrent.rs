@@ -1,5 +1,7 @@
 //! Writes of a board that race one another or its deletion.
 
+use fvoci_store::MemberAdded;
+
 use super::*;
 
 // -- writes of one board at once ----------------------------------------------------------
@@ -142,8 +144,9 @@ async fn add_member_racing_remove_member_answers_what_is_true() {
         );
         let stored = test.get_member_for_container(&board_id, &user_id).await;
         match added {
-            None => {
+            MemberAdded::New(added) => {
                 new += 1;
+                assert_eq!(added, offer, "round {round}: returned the added membership");
                 let stored = stored.unwrap_or_else(|error| {
                     panic!("round {round}: \"new\" of a membership that does not exist: {error:?}")
                 });
@@ -152,7 +155,7 @@ async fn add_member_racing_remove_member_answers_what_is_true() {
                     "round {round}: the membership that was offered"
                 );
             }
-            Some(told) => {
+            MemberAdded::Existing(told) => {
                 existing += 1;
                 assert_eq!(
                     told, there_before,
@@ -219,7 +222,7 @@ async fn a_member_added_while_the_board_is_deleted_goes_with_the_board_or_is_not
             .expect("the board is in the trash")
             .members;
         let expected = match &added {
-            Ok(None) => vec![admin_of(&board_id, &admin_id), late.clone()],
+            Ok(MemberAdded::New(_)) => vec![admin_of(&board_id, &admin_id), late.clone()],
             Err(error) => {
                 assert!(
                     matches!(error, StoreError::NotFound(_)),
@@ -228,7 +231,7 @@ async fn a_member_added_while_the_board_is_deleted_goes_with_the_board_or_is_not
                 );
                 vec![admin_of(&board_id, &admin_id)]
             }
-            Ok(Some(member)) => {
+            Ok(MemberAdded::Existing(member)) => {
                 panic!("round {round}: told of a membership nobody stored: {member:?}")
             }
         };

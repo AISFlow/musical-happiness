@@ -163,8 +163,9 @@ pub struct WorkspaceMember {
     /// Whether this membership is a temporary joining as organization administrator.
     #[serde(default)]
     pub joined_as_org_admin: bool,
-    /// Workspace roles the caller may assign to this member (empty when the caller cannot
-    /// change their role, e.g. in a personal space).
+    /// Workspace roles the caller may assign to this member (includes their current role,
+    /// omits demotion for the sole workspace admin, and is empty when the caller cannot
+    /// manage workspace roles, e.g. in a personal space).
     #[serde(default)]
     pub assignable_roles: Vec<WorkspaceRole>,
 }

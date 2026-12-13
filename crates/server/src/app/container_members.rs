@@ -3,7 +3,9 @@
 use fvoci_model::{
     AuditAction, Container, ContainerMember, ContainerRole, ContainerVisibility, WorkspaceRole,
 };
-use fvoci_store::{AddedToContainerNotice, AuditEntry, Joined, MemberChange, Standing};
+use fvoci_store::{
+    AddedToContainerNotice, AuditEntry, Joined, MemberAdded, MemberChange, MemberUpdated, Standing,
+};
 
 use super::{App, ContainerAccess};
 use crate::collab::AccessScope;
@@ -113,17 +115,17 @@ impl App {
             Word::Asked(asked) => self.store().add_member_asked(member, asked).await,
             Word::Unasked => self.store().add_member(member).await,
         };
-        let existing = match added {
-            Ok(existing) => existing,
-            // The board, or who asked as they were, is not there any more.
+        let outcome = match added {
+            Ok(outcome) => outcome,
             Err(error) if error.is_not_found() && matches!(word, Word::Asked(_)) => {
                 return Ok(None);
             }
             Err(error) => return Err(error.into()),
         };
-        if let Some(existing) = existing {
-            return Ok(Some(existing));
-        }
+        let member = match outcome {
+            MemberAdded::New(added) => added,
+            MemberAdded::Existing(existing) => return Ok(Some(existing)),
+        };
 
         self.collab()
             .recheck_access(
@@ -131,7 +133,6 @@ impl App {
                 AccessScope::container(&container.id).of_user(&member.user_id),
             )
             .await;
-        // The membership is stored: it is announced whatever becomes of the filing.
         self.broadcast_member_change_in_background(container.workspace_id.clone(), member.clone());
         if !container.is_template {
             if let Some(actor_id) = word.actor_id().filter(|actor| *actor != member.user_id)
@@ -158,7 +159,7 @@ impl App {
             )
             .await?;
         }
-        Ok(Some(member.clone()))
+        Ok(Some(member))
     }
 
     /// Verifies that `actor_id` is permitted to add members to `container_id` before a
@@ -427,22 +428,16 @@ impl App {
             }
             Err(error) => return Err(error.into()),
         };
-        match change {
-            MemberChange::Done => {}
-            MemberChange::NotAMember => return Ok(None),
-            MemberChange::LastAdmin => {
+        let updated = match change {
+            MemberUpdated::Done(updated) => updated,
+            MemberUpdated::NotAMember => return Ok(None),
+            MemberUpdated::LastAdmin => {
                 return Err(AppError::conflict(LAST_ADMIN).with_reason(Reason::LastAdmin));
             }
-        }
-
-        self.collab()
-            .recheck_access(
-                self,
-                AccessScope::container(&container.id).of_user(&member.user_id),
-            )
-            .await;
-        self.broadcast_member_change_in_background(container.workspace_id, member.clone());
-        Ok(Some(member.clone()))
+        };
+        self.collab().recheck_access(self, scope).await;
+        self.broadcast_member_change_in_background(container.workspace_id, updated.clone());
+        Ok(Some(updated))
     }
 
     pub(super) fn broadcast_member_change_in_background(

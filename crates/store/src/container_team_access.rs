@@ -190,14 +190,76 @@ pub(crate) async fn role_for(
     container_id: &str,
     user_id: &str,
 ) -> Result<Option<ContainerRole>, StoreError> {
+    Ok(inherited_role_for(scope, container_id, user_id)
+        .await?
+        .map(ContainerRole::from))
+}
+
+/// Returns the highest active inherited team role of `user_id` on `container_id`, matching
+/// [`effective_members`] (live workspace and organization, nonguest workspace member).
+pub(crate) async fn inherited_role_for(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    user_id: &str,
+) -> Result<Option<MinimumRole>, StoreError> {
     let mut sql = inherited(scope)?;
     sql.push_bind(" AND bt.container_id = ", Id(container_id))
-        .push_bind(" AND tm.user_id = ", Id(user_id));
-    let mut highest = None;
+        .push_bind(" AND tm.user_id = ", Id(user_id))
+        .push(
+            " AND EXISTS (SELECT 1 FROM organizations o \
+              WHERE o.id = bt.org_id AND o.deleted_at IS NULL)",
+        );
+    let mut highest: Option<MinimumRole> = None;
     for row in scope.fetch_all(sql).await? {
-        highest = highest.max(Some(ContainerRole::from(parse_role(&row.text(2)?)?)));
+        let role = parse_role(&row.text(2)?)?;
+        if highest.is_none_or(|old| ContainerRole::from(old) < ContainerRole::from(role)) {
+            highest = Some(role);
+        }
     }
     Ok(highest)
+}
+
+/// Populates `member.inherited_role` from active team assignments on `container_id` inside
+/// the current transaction/connection scope.
+pub(crate) async fn attach_inherited(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    member: &mut ContainerMember,
+) -> Result<(), StoreError> {
+    member.inherited_role = inherited_role_for(scope, container_id, &member.user_id).await?;
+    Ok(())
+}
+
+/// Populates `inherited_role` for each direct member in `members` from active team
+/// assignments on `container_id` in one query, returning the sorted list of nonguest team
+/// member IDs that have no direct membership in `members`.
+pub(crate) async fn attach_inherited_and_team_only(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    members: &mut [ContainerMember],
+) -> Result<Vec<String>, StoreError> {
+    let mut sql = inherited(scope)?;
+    sql.push_bind(" AND bt.container_id = ", Id(container_id))
+        .push(
+            " AND EXISTS (SELECT 1 FROM organizations o \
+              WHERE o.id = bt.org_id AND o.deleted_at IS NULL)",
+        );
+    let mut team_only = std::collections::BTreeSet::new();
+    for row in scope.fetch_all(sql).await? {
+        let user_id = row.id(1)?;
+        let role = parse_role(&row.text(2)?)?;
+        if let Some(member) = members.iter_mut().find(|m| m.user_id == user_id) {
+            if member
+                .inherited_role
+                .is_none_or(|old| ContainerRole::from(old) < ContainerRole::from(role))
+            {
+                member.inherited_role = Some(role);
+            }
+        } else {
+            team_only.insert(user_id);
+        }
+    }
+    Ok(team_only.into_iter().collect())
 }
 
 pub(crate) fn parse_role(value: &str) -> Result<MinimumRole, StoreError> {

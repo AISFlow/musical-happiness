@@ -10,6 +10,21 @@ use super::{
     WorkspacePermission, allows_in_workspace, comment_permission, grant, may_become,
 };
 
+/// What joining an open container would grant `actor` when `grant` permits
+/// [`ContainerPermission::Join`], or `None` otherwise.
+#[must_use]
+pub fn join_offer_for_grant(
+    grant: Grant,
+    actor: Actor,
+    facts: ContainerFacts,
+    minimum_role: MinimumRole,
+) -> Option<(ContainerRole, ContainerPermissions)> {
+    grant
+        .allows(ContainerPermission::Join)
+        .then(|| join_offer(actor, facts, minimum_role))
+        .flatten()
+}
+
 /// What joining an open container would grant `actor`: the role joining grants
 /// (`minimum_role`) and the resulting [`ContainerPermissions`], or `None` when the caller
 /// is already a member (direct or team-inherited) or cannot join (private container,
@@ -78,23 +93,28 @@ pub fn can_delete_inline_comment(grant: Grant, user_id: &str, author_id: Option<
 }
 
 /// Workspace roles `actor` may assign to a workspace member who currently holds `current`
-/// in an organization of `org_kind`, in display order (`admin`, `member`, `guest`).
+/// in an organization of `org_kind` with `admin_count` workspace administrators, in
+/// display order (`admin`, `member`, `guest`).
 ///
-/// Empty when the caller does not manage workspace members or in a personal space.
+/// Omits demotion (`member`) for the sole workspace admin (`admin_count <= 1`), matching
+/// `setWorkspaceRole`'s `409 last_admin` rule. Empty when the caller does not manage
+/// workspace members or in a personal space.
 #[must_use]
 pub fn assignable_workspace_roles(
     actor: Actor,
     org_kind: OrgKind,
     current: WorkspaceRole,
+    admin_count: usize,
 ) -> Vec<WorkspaceRole> {
     if org_kind == OrgKind::Personal
         || !allows_in_workspace(actor, WorkspacePermission::ManageMembers)
     {
         return Vec::new();
     }
+    let sole_admin = current == WorkspaceRole::Admin && admin_count <= 1;
     WorkspaceRole::ALL
         .into_iter()
-        .filter(|&to| may_become(current, to))
+        .filter(|&to| may_become(current, to) && (!sole_admin || to == WorkspaceRole::Admin))
         .collect()
 }
 
@@ -243,23 +263,28 @@ mod tests {
     fn assignable_workspace_roles_follow_may_become_and_space_kind() {
         use WorkspaceRole::{Admin, Guest, Member};
         assert_eq!(
-            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Admin),
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Admin, 1),
+            vec![Admin],
+            "sole workspace admin cannot be demoted"
+        );
+        assert_eq!(
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Admin, 2),
             vec![Admin, Member]
         );
         assert_eq!(
-            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Member),
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Member, 1),
             vec![Admin, Member, Guest]
         );
         assert_eq!(
-            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Guest),
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Shared, Guest, 1),
             vec![Guest]
         );
         assert_eq!(
-            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Personal, Admin),
+            assignable_workspace_roles(WORKSPACE_ADMIN, OrgKind::Personal, Admin, 1),
             Vec::<WorkspaceRole>::new()
         );
         assert_eq!(
-            assignable_workspace_roles(MEMBER, OrgKind::Shared, Member),
+            assignable_workspace_roles(MEMBER, OrgKind::Shared, Member, 2),
             Vec::<WorkspaceRole>::new()
         );
     }

@@ -134,10 +134,12 @@ pub struct CommentWithReactions {
     /// where there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
-    /// Whether the caller may edit this comment.
+    /// Whether the caller's account grant allows editing this comment (API-token route
+    /// scopes remain enforced per endpoint).
     #[serde(default)]
     pub can_edit: bool,
-    /// Whether the caller may delete this comment.
+    /// Whether the caller's account grant allows deleting this comment (API-token route
+    /// scopes remain enforced per endpoint).
     #[serde(default)]
     pub can_delete: bool,
 }

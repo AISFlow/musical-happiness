@@ -2,6 +2,7 @@
 //! taken away, also by many at once.
 
 use super::*;
+use fvoci_store::{MemberAdded as Added, MemberUpdated as Updated};
 
 #[tokio::test]
 async fn save_member() {
@@ -329,8 +330,8 @@ async fn add_member_stores_a_new_membership_and_returns_none() {
         role: fvoci_model::ContainerRole::Commenter,
         ..editor_of(&board_id, &user_id)
     };
-    let existing = test.add_member(&member).await.expect("the member is added");
-    assert_eq!(existing, None, "there was no membership before");
+    let added = test.add_member(&member).await.expect("the member is added");
+    assert_eq!(added, Added::New(member.clone()), "no membership before");
 
     assert_eq!(
         members_of(&test, &board_id).await,
@@ -367,8 +368,8 @@ async fn add_member_returns_the_existing_membership_and_changes_nothing() {
             .await
             .expect("adding a member again succeeds");
         assert_eq!(
-            existing.as_ref(),
-            Some(&stored),
+            existing,
+            Added::Existing(stored.clone()),
             "the membership as it stands, whatever was offered: {offer:?}"
         );
         assert_eq!(
@@ -479,7 +480,7 @@ async fn concurrent_add_member_calls_end_in_one_membership_and_one_of_them_added
         let stored = &members[0];
         let added: Vec<&ContainerMember> = outcomes
             .iter()
-            .filter(|(_, existing)| existing.is_none())
+            .filter(|(_, outcome)| matches!(outcome, Added::New(_)))
             .map(|(offer, _)| offer)
             .collect();
         assert_eq!(
@@ -487,8 +488,8 @@ async fn concurrent_add_member_calls_end_in_one_membership_and_one_of_them_added
             [stored],
             "round {round}: exactly one request added the membership, and it is the stored one"
         );
-        for (offer, existing) in &outcomes {
-            if let Some(existing) = existing {
+        for (offer, outcome) in &outcomes {
+            if let Added::Existing(existing) = outcome {
                 assert_eq!(
                     existing, stored,
                     "round {round}: the request offering {offer:?} was told of the stored one"
@@ -527,7 +528,7 @@ async fn change_member_replaces_the_flags_of_a_membership_and_of_no_one_else() {
             .change_member(&change)
             .await
             .expect("the membership is changed");
-        assert_eq!(outcome, MemberChange::Done, "the change to {change:?}");
+        assert_eq!(outcome, Updated::Done(change.clone()), "{change:?}");
         let stored = test
             .get_member_for_container(&board_id, &member_id)
             .await
@@ -546,11 +547,7 @@ async fn change_member_replaces_the_flags_of_a_membership_and_of_no_one_else() {
             .change_member(&change)
             .await
             .expect("changing no membership succeeds");
-        assert_eq!(
-            outcome,
-            MemberChange::NotAMember,
-            "the change to {change:?}"
-        );
+        assert_eq!(outcome, Updated::NotAMember, "the change to {change:?}");
     }
     assert_eq!(
         sorted_user_ids(&members_of(&test, &board_id).await),
@@ -587,7 +584,7 @@ async fn change_member_refuses_to_take_the_role_from_the_only_administrator() {
         .change_member(&editor_of(&board_id, &admin_id))
         .await
         .expect("the change is answered");
-    assert_eq!(outcome, MemberChange::LastAdmin, "stepping down is refused");
+    assert_eq!(outcome.as_change(), MemberChange::LastAdmin, "refused");
     let stored = test
         .get_member_for_container(&board_id, &admin_id)
         .await
@@ -600,7 +597,7 @@ async fn change_member_refuses_to_take_the_role_from_the_only_administrator() {
         .change_member(&still_admin)
         .await
         .expect("the membership is changed");
-    assert_eq!(outcome, MemberChange::Done, "the administrator stays one");
+    assert_eq!(outcome, Updated::Done(still_admin.clone()), "stays admin");
     let stored = test
         .get_member_for_container(&board_id, &admin_id)
         .await
@@ -679,7 +676,7 @@ async fn an_administrator_may_step_down_or_leave_while_another_one_exists() {
         .change_member(&editor_of(&board_id, &first_id))
         .await
         .expect("the membership is changed");
-    assert_eq!(outcome, MemberChange::Done, "two administrators are left");
+    assert_eq!(outcome.as_change(), MemberChange::Done, "two admins left");
     let outcome = test
         .remove_member(&board_id, &second_id)
         .await
@@ -699,7 +696,7 @@ async fn an_administrator_may_step_down_or_leave_while_another_one_exists() {
         .change_member(&editor_of(&board_id, &third_id))
         .await
         .expect("the change is answered");
-    assert_eq!(outcome, MemberChange::LastAdmin, "stepping down is refused");
+    assert_eq!(outcome.as_change(), MemberChange::LastAdmin, "refused");
     let outcome = test
         .remove_member(&board_id, &third_id)
         .await
@@ -763,11 +760,11 @@ enum GiveUp {
 
 impl GiveUp {
     async fn run(self, store: &Store, board_id: &str, user_id: &str) -> MemberChange {
-        let outcome = match self {
-            Self::StepDown => store.change_member(&editor_of(board_id, user_id)).await,
-            Self::Leave => store.remove_member(board_id, user_id).await,
-        };
-        outcome.expect("giving up the role is answered")
+        let board = editor_of(board_id, user_id);
+        match self {
+            Self::StepDown => store.change_member(&board).await.expect("ok").as_change(),
+            Self::Leave => store.remove_member(board_id, user_id).await.expect("ok"),
+        }
     }
 }
 

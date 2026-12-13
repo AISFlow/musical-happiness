@@ -7,11 +7,10 @@ pub(crate) use create::NewWiki;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use fvoci_model::container::{ContainerRead, MyContainerPermissions};
 use fvoci_model::{
-    Container, ContainerKind, ContainerPatch, ContainerVisibility, ContainersAndBlocks,
-    CopiedContainerResult, CopyContainerToWorkspaceRequest, DuplicateAs, JsonMap, MinimumRole,
-    Problem,
+    Container, ContainerKind, ContainerPatch, ContainerRead, ContainerVisibility,
+    ContainersAndBlocks, CopiedContainerResult, CopyContainerToWorkspaceRequest, DuplicateAs,
+    JsonMap, MinimumRole, MyContainerPermissions, Problem,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -174,11 +173,12 @@ async fn handle_create_board(ws: InWorkspace, headers: HeaderMap, body: Bytes) -
     Ok(created(&board))
 }
 
-/// A container (board, wiki, course, journal, trip, or diary) with caller permissions.
+/// A container
 ///
-/// For a user who may see the container: a member of it, or for an open container anyone
-/// in its workspace. Includes caller-scoped `permissions` plus `joinPermissions` and
-/// `joinRole` when the container is open and the caller is not yet a member.
+/// For a user who may see the board, wiki, course, journal, trip, or diary: a member of
+/// it, or for an open container anyone in its workspace. Includes caller-scoped account
+/// `permissions` plus `joinPermissions` and `joinRole` when the container is open and the
+/// caller is not yet a member.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}",

@@ -23,6 +23,7 @@ use crate::{block_derived, card_numbers, container_kinds, members, subscriptions
 /// and by identifier where that is the same.
 pub(crate) const OLDEST_CONTAINER_FIRST: &str = " ORDER BY b.created_at, b.id";
 
+pub use crate::container_membership::{MemberAdded, MemberUpdated};
 pub use crate::container_team_access::ContainerAccessFacts;
 
 /// The name of every board column, in the order rows are read and written.
@@ -235,45 +236,6 @@ impl Store {
     pub async fn delete_member(&self, container_id: &str, user_id: &str) -> Result<(), StoreError> {
         self.transaction(async |scope| delete_member(scope, container_id, user_id).await)
             .await
-    }
-
-    /// Makes a user a member of a board with the board's minimum role, as joining does.
-    ///
-    /// A user who is no member becomes one with that role. A member whose role is below
-    /// it is raised to it. A member with that role or a higher one stays as they are:
-    /// joining never lowers anybody.
-    ///
-    /// Reading the board and the membership and writing the membership are one step.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if there is no such board or no such user.
-    pub async fn join_container(
-        &self,
-        container_id: &str,
-        user_id: &str,
-    ) -> Result<Joined, StoreError> {
-        self.transaction(async |scope| {
-            // Nobody joins a board the handle reads and may not change (a built-in template).
-            hold_container(scope, container_id).await?;
-            let container = get_container(scope, container_id).await?;
-            let minimum = ContainerRole::from(container.minimum_role);
-            let with_minimum = ContainerMember::new(container_id, user_id, minimum);
-            match find_member(scope, container_id, user_id).await? {
-                None => {
-                    save_member(scope, &with_minimum)
-                        .await
-                        .map_err(|error| error.missing_reference("user"))?;
-                    Ok(Joined::New(with_minimum))
-                }
-                Some(member) if member.role < minimum => {
-                    save_member(scope, &with_minimum).await?;
-                    Ok(Joined::Raised(with_minimum))
-                }
-                Some(member) => Ok(Joined::Already(member)),
-            }
-        })
-        .await
     }
 
     /// Removes a user from a board and ends the user's subscriptions to the blocks of

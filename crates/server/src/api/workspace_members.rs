@@ -5,7 +5,7 @@
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use fvoci_model::{WorkspaceMember, WorkspaceRoleChange};
+use fvoci_model::{WorkspaceMember, WorkspaceRole, WorkspaceRoleChange};
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -82,9 +82,13 @@ async fn handle_get_workspace_members(ws: InWorkspace) -> ApiResult {
     let ws = managing(ws)?;
     let actor = ws.actor();
     let mut members = ws.app.workspace_members(&ws.workspace_id).await?;
+    let admin_count = members
+        .iter()
+        .filter(|member| member.role == WorkspaceRole::Admin)
+        .count();
     for member in &mut members {
         member.assignable_roles =
-            permissions::assignable_workspace_roles(actor, ws.kind, member.role);
+            permissions::assignable_workspace_roles(actor, ws.kind, member.role, admin_count);
     }
     Ok(json_response(&members))
 }
@@ -136,7 +140,18 @@ async fn handle_set_workspace_role(
     if place.user_id == ws.caller.user_id {
         actor.workspace = Some(member.role);
     }
-    member.assignable_roles = permissions::assignable_workspace_roles(actor, ws.kind, member.role);
+    let admin_count = if member.role == WorkspaceRole::Admin {
+        ws.app
+            .workspace_members(&ws.workspace_id)
+            .await?
+            .iter()
+            .filter(|entry| entry.role == WorkspaceRole::Admin)
+            .count()
+    } else {
+        0
+    };
+    member.assignable_roles =
+        permissions::assignable_workspace_roles(actor, ws.kind, member.role, admin_count);
     Ok(json_response(&member))
 }
 

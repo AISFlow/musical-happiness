@@ -1,10 +1,9 @@
 //! Atomic board creation with optional scaffolding, initial view, and initial members.
 
-use fvoci_model::container::CheckedInitialMembers;
 use fvoci_model::{
-    BlankBoardScaffolding, Block, BlockType, BoardLocale, Container, ContainersAndBlocks, JsonMap,
-    NewBoardView, PAGE_ORDER_FIELD, ViewType, default_blank_board_scaffolding, new_id,
-    place_view_at,
+    BlankBoardScaffolding, Block, BlockType, BoardLocale, CheckedInitialMembers, Container,
+    ContainersAndBlocks, JsonMap, NewBoardView, PAGE_ORDER_FIELD, ViewType,
+    default_blank_board_scaffolding, new_id, place_view_at,
 };
 use serde_json::{Value, json};
 

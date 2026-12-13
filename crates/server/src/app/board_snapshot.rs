@@ -119,12 +119,12 @@ impl App {
                     role: facts.member.as_ref().map(|member| member.role),
                 };
                 let granted = permissions::grant(actor, container_facts);
-                let offer = granted
-                    .allows(ContainerPermission::Join)
-                    .then(|| {
-                        permissions::join_offer(actor, container_facts, container.minimum_role)
-                    })
-                    .flatten();
+                let offer = permissions::join_offer_for_grant(
+                    granted,
+                    actor,
+                    container_facts,
+                    container.minimum_role,
+                );
                 (granted, offer)
             });
         require_granted(grant, ContainerPermission::View, VIEW_DENIED)?;

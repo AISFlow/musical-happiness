@@ -30,7 +30,9 @@ pub struct BoardSnapshot {
     pub cards: Vec<Card>,
     /// Its members, as `getMembers` lists them.
     pub members: Vec<ContainerMember>,
-    /// What the reader may do there, as `getMyContainerPermissions` answers it.
+    /// What the caller's account grant currently allows on this board, as
+    /// `getMyContainerPermissions` answers it (API-token route scopes remain enforced per
+    /// endpoint).
     pub permissions: ContainerPermissions,
     /// What joining this open board would grant the reader; omitted when already a member
     /// or when joining is unavailable.

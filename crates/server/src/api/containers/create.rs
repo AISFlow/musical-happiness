@@ -1,7 +1,9 @@
 //! Request-body extraction helpers for creating boards and wikis (`createBoard`, `createWiki`).
 
-use fvoci_model::container::{CheckedInitialMembers, InitialContainerMembers};
-use fvoci_model::{ContainerVisibility, JsonMap, MinimumRole, NewBoardView};
+use fvoci_model::{
+    CheckedInitialMembers, ContainerVisibility, InitialContainerMembers, JsonMap, MinimumRole,
+    NewBoardView,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -13,7 +15,8 @@ use crate::error::AppError;
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NewWiki {
-    /// Whether the wiki is `open` (workspace workers read & join) or `private` (invited).
+    /// Whether the wiki is `open`, for whoever works in the workspace to read, and to
+    /// join to write in it, or `private`, for whom it is shared with.
     pub(crate) visibility: ContainerVisibility,
     /// The role a user gets who joins the wiki. Left out, `editor`.
     #[serde(default)]
@@ -28,7 +31,7 @@ pub(crate) struct NewWiki {
     #[serde(default)]
     pub(crate) icon: String,
     /// Optional initial direct user and team grants created atomically with the wiki.
-    #[serde(default, deserialize_with = "fvoci_model::serde_util::non_null")]
+    #[serde(default, deserialize_with = "fvoci_model::non_null")]
     #[schema(nullable = false)]
     pub(crate) members: Option<InitialContainerMembers>,
 }

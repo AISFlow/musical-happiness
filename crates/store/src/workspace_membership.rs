@@ -28,7 +28,8 @@ use crate::error::StoreError;
 use crate::trash::{self, TrashedRoles};
 use crate::{members, org_admin, person_names};
 
-/// Retries when the user joins another board while locks are waited for.
+/// How often a change is made anew because the user came onto another board while its
+/// locks were waited for.
 const ATTEMPTS: usize = 4;
 
 /// What became of a change to who is in a workspace.
@@ -68,8 +69,7 @@ impl Store {
             let mut sql = scope.sql(SELECT_MEMBERS);
             sql.bind(Id(workspace_id))
                 .push_bind(" AND t.org_id = ", scope.org()?)
-                .push(" AND t.deleted_at IS NULL")
-                .push(" ORDER BY wm.created_at, wm.user_id");
+                .push(" AND t.deleted_at IS NULL ORDER BY wm.created_at, wm.user_id");
             scope.all(sql).await
         })
         .await

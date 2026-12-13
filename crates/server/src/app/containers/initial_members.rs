@@ -1,8 +1,7 @@
 //! Application-layer orchestration for atomically creating a board or wiki together with
 //! initial direct user and team grants.
 
-use fvoci_model::container::CheckedInitialMembers;
-use fvoci_model::{Block, Container, ContainersAndBlocks, new_id};
+use fvoci_model::{Block, CheckedInitialMembers, Container, ContainersAndBlocks, new_id};
 use fvoci_store::{AddedToContainerNotice, CreatedWithMembers, InitialMembersError};
 
 use super::App;
@@ -90,12 +89,24 @@ impl App {
                         "failed to note added_to_container notification"
                     );
                 }
-                self.add_containers_to_default_category(
-                    &member.user_id,
-                    &container.workspace_id,
-                    std::slice::from_ref(&container.id),
-                )
-                .await?;
+                // The container and memberships are already committed: log any sidebar
+                // filing failure and continue so the caller never receives a 5xx that
+                // would trigger duplicate creation retries.
+                if let Err(error) = self
+                    .add_containers_to_default_category(
+                        &member.user_id,
+                        &container.workspace_id,
+                        std::slice::from_ref(&container.id),
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        container_id = %container.id,
+                        user_id = %member.user_id,
+                        %error,
+                        "failed to file newly created container into member default category"
+                    );
+                }
             }
         }
         Ok(container)

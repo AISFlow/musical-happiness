@@ -35,7 +35,7 @@ mod collection_source;
 mod comment_version;
 mod compliance;
 pub mod computed;
-pub mod container;
+mod container;
 mod container_copy;
 mod container_teams;
 mod containers_and_blocks;
@@ -98,7 +98,7 @@ mod relation;
 pub mod routine;
 pub mod scheduling;
 pub mod search;
-pub mod serde_util;
+mod serde_util;
 mod settings;
 pub mod signup_valve;
 mod spreadsheet_import;
@@ -168,9 +168,7 @@ pub use block::{
     TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
-pub use block_ids::{
-    UnmatchedRelation, collect_block_references, generate_block_ids, renew_block_ids,
-};
+pub use block_ids::{UnmatchedRelation, collect_block_references, generate_block_ids};
 pub use board_form::{
     ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
     BoardFormSettings, CONSENT_DIGEST_CHARS, ConsentChanged, ConsentGiven, FORM_ANSWER_MAX_CHARS,
@@ -238,14 +236,14 @@ pub use compliance::{
     operator_reason, operator_search_query, policy_version,
 };
 pub use container::{
-    Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
-    ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
-    MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
+    CheckedInitialMembers, CheckedInitialTeam, CheckedInitialUser, Container, ContainerError,
+    ContainerKind, ContainerKinds, ContainerMember, ContainerMemberPatch, ContainerPatch,
+    ContainerRead, ContainerRole, ContainerSearchField, ContainerVisibility, INITIAL_MEMBERS_MAX,
+    InitialContainerMember, InitialContainerMembers, InitialContainerTeam, MemberRef, MinimumRole,
+    MyContainerPermissions, ParseContainerKindError, ParseContainerSearchFieldError,
     ParseContainerVisibilityError, due_date_property_of,
 };
-pub use container_copy::{
-    ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,
-};
+pub use container_copy::{ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote};
 pub use container_teams::{ContainerTeam, ContainerTeamRole};
 pub use containers_and_blocks::{
     ContainersAndBlocks, ContainersAndBlocksError, DeleteContainersAndBlocks, Renewed,
@@ -362,9 +360,7 @@ pub use page::{
     DeletedPage, NewPage, OrderError, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, Page, PageDuplicate,
     PageMove, PageNode, PagePatch, is_order, order_between, sort_pages,
 };
-pub use page_tree::{
-    DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place, spread_orders,
-};
+pub use page_tree::{DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place};
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
 };
@@ -436,9 +432,7 @@ pub use trip::{
     TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields, is_web_url,
     note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
 };
-pub use trip_geo::{
-    decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm, parse_location_text,
-};
+pub use trip_geo::{decode_polyline, estimate_route_haversine, format_hhmm, parse_hhmm};
 pub use trip_places::{
     NotePlace, TRIP_MAX_PLACES_PER_NOTE, TRIP_NOTE_LINE_TYPES, TRIP_PLACE_LABEL_MAX_CHARS,
     TripDaySummary, TripLeg, TripNotePlace, TripPlan, extract_note_places,
@@ -467,9 +461,7 @@ pub use unit_review::{
 };
 pub use upload::{MAX_UPLOAD_PARTS, SignedUpload, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
-pub use view_canvas::{
-    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CanvasPoint,
-};
+pub use view_canvas::{CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX};
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,
     GanttZoom, NewBoardView, ParseViewTypeError, SHARED_VIEW_MEMBERS, VIEW_ORDER_MAX_CHARS,
@@ -490,10 +482,16 @@ pub use workspace::{GuestInvitationsChange, Workspace, WorkspaceEntry};
 pub use {allowlist::node_rule, diary::is_empty_entry, geo::is_geo_api_key, handle::random_handle};
 pub use {archive::ArchiveHeader, name::Named, org_admin::WorkspaceName, org_kind::UnknownOrgKind};
 pub use {archive::ArchiveLine, linked::LinkedBlock, name::required_name, serde_util::JsonMap};
-pub use {block_ids::rewrite_block_ids, card_event::card_changes, hidden::is_invisible_or_control};
-pub use {body::BodySummary, body::TaskCount, notification::classify_due_reminder};
-pub use {client_config::ClientConfig, edu::RequestEduVerification};
+pub use {block_ids::renew_block_ids, block_ids::rewrite_block_ids, card_event::card_changes};
+pub use {body::BodySummary, body::TaskCount, container_copy::move_copied_days};
+pub use {
+    client_config::ClientConfig, edu::RequestEduVerification, hidden::is_invisible_or_control,
+};
 pub use {comment_version::CommentVersion, digest::lower_hex, public_containers::PublicContainers};
-pub use {deleted_item::DeletedItem, filename::split_extension, time_entry::TimeTargetKind};
+pub use {
+    deleted_item::DeletedItem, filename::split_extension, notification::classify_due_reminder,
+};
 pub use {digest::sha256_hex, id::is_id, id::new_id, linked::LinkedKind, org_kind::OrgKind};
 pub use {organization::WorkspaceRoleChange, person_name::Title, person_name::UnknownCode};
+pub use {page_tree::spread_orders, serde_util::non_null, time_entry::TimeTargetKind};
+pub use {trip_geo::parse_location_text, view_canvas::CanvasPoint};

@@ -101,6 +101,7 @@ impl Outcome {
             | StoreError::AnalysisFailed => Self::Failed,
             StoreError::TeamSelfJoining
             | StoreError::GuestCannotJoinTeam
+            | StoreError::GuestRoleLimit { .. }
             | StoreError::CopyOutDisabled
             | StoreError::DuplicateReorderId(_)
             | StoreError::NotFound(_)

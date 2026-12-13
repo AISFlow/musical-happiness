@@ -6,9 +6,9 @@
 //! Every check of a route that names a board asks [`App::container_access`], and decides by
 //! the [`Grant`] it gives; nothing else reads a membership to decide what a user may do.
 
-use fvoci_model::container::{ContainerRead, MyContainerPermissions};
 use fvoci_model::{
-    Container, ContainerMember, ContainerPermissions, ContainerRole, Upload, UploadPurpose,
+    Container, ContainerMember, ContainerPermissions, ContainerRead, ContainerRole,
+    MyContainerPermissions, Upload, UploadPurpose,
 };
 use fvoci_store::DeletedContainer;
 
@@ -46,10 +46,8 @@ impl ContainerAccess {
     /// member or when joining is unavailable.
     #[must_use]
     pub fn join_offer(&self) -> Option<(ContainerRole, ContainerPermissions)> {
-        if !self.grant.allows(permissions::ContainerPermission::Join) {
-            return None;
-        }
-        permissions::join_offer(
+        permissions::join_offer_for_grant(
+            self.grant,
             self.actor,
             ContainerFacts {
                 scope: ContainerScope::of(&self.container),

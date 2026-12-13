@@ -255,6 +255,13 @@ async fn assert_admin_cannot_see_or_touch_member_trash(ts: &TestServer, seeded: 
         ))
         .await
         .check_not_found();
+    // Direct requests aimed at the member's own-space workspace are also refused (404).
+    for own_route in [
+        format!("/w/{}/trash/files", seeded.own_ws),
+        format!("/w/{}/trash/containers", seeded.own_ws),
+    ] {
+        admin.get(&own_route).await.check_not_found();
+    }
 }
 
 #[tokio::test]
