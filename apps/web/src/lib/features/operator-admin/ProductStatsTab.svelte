@@ -7,6 +7,7 @@
 <script lang="ts">
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 
+  import { PRODUCT_STATS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import type { ProductStatBucket, ProductStatMetric } from '$lib/state/plan-types.ts';
@@ -43,7 +44,9 @@
 
   let metricFilter = $state<'all' | ProductStatMetric>('all');
 
-  const threshold = $derived(plans.stats?.suppressionThreshold);
+  const threshold = $derived(
+    plans.stats?.suppressionThreshold ?? PRODUCT_STATS.suppressionThreshold,
+  );
   const problem = $derived(plans.statsError ? operatorErrorMessage(plans.statsError) : '');
 
   const visibleRows = $derived.by(() => {
@@ -84,11 +87,9 @@
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="grid gap-1">
         <h2 id="{uid}-title" class="text-base font-semibold">{m.operator_stats_title()}</h2>
-        {#if threshold !== undefined}
-          <p class="text-xs text-muted-foreground">
-            {m.operator_stats_description({ k: String(threshold) })}
-          </p>
-        {/if}
+        <p class="text-xs text-muted-foreground" data-testid="operator-stats-description">
+          {m.operator_stats_description({ k: String(threshold) })}
+        </p>
       </div>
       <Button
         type="button"

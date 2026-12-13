@@ -140,8 +140,13 @@
     event.preventDefault();
     const sel = store.selected;
     if (!sel || !cardId) return;
-    const parsed = Number.parseInt(String(citePage ?? '').trim(), 10);
-    const parsedPage = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    const parsed = typeof citePage === 'number' ? citePage : Number.NaN;
+    const parsedPage =
+      Number.isSafeInteger(parsed) &&
+      parsed >= PAPERS.citationPageMin &&
+      parsed <= PAPERS.citationPageMax
+        ? parsed
+        : null;
     const request =
       sel.kind === 'item'
         ? {

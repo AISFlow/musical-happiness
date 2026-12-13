@@ -38,7 +38,10 @@ export type Positions = Readonly<Record<string, Point>>;
 
 function isCoordinate(value: unknown): value is number {
   return (
-    typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= CANVAS_COORDINATE_MAX
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= CANVAS.coordinateMin &&
+    value <= CANVAS.coordinateMax
   );
 }
 

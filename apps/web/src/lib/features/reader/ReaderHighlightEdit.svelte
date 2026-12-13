@@ -7,6 +7,7 @@
   import { onMount, untrack } from 'svelte';
   import { on } from 'svelte/events';
 
+  import { READER } from '$lib/api/contract-bounds.ts';
   import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
@@ -89,7 +90,7 @@
     aria-label={m.reader_highlight_note()}
     placeholder={m.reader_highlight_note()}
     rows={3}
-    maxlength={2000}
+    maxlength={READER.highlightNoteMaxChars}
     data-testid="reader-highlight-edit-note"
   />
   {#if problem}

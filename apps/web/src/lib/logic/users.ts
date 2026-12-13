@@ -1,4 +1,5 @@
 /** How a person's name is shown. */
+
 import { NAMES } from '$lib/api/contract-bounds.ts';
 
 export interface UserNames {

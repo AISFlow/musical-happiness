@@ -51,7 +51,7 @@ export interface WorkspaceGraph {
   readonly truncated: boolean;
 }
 
-/** The server's default and greatest number of nodes. */
+/** The server's default number of nodes (the maximum is `GRAPH.maxLimit`, 500). */
 export const GRAPH_DEFAULT_LIMIT = GRAPH.defaultLimit;
 
 /** The most nodes a local graph (`focusId`) has, the block it is around included. */

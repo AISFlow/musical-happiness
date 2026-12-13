@@ -71,7 +71,11 @@
   );
   const validNumbers = $derived(
     Number.isFinite(startValue) &&
+      startValue >= GOALS.keyResultValueMin &&
+      startValue <= GOALS.keyResultValueMax &&
       Number.isFinite(targetValue) &&
+      targetValue >= GOALS.keyResultValueMin &&
+      targetValue <= GOALS.keyResultValueMax &&
       startValue !== targetValue &&
       Number.isFinite(weight) &&
       weight > GOALS.keyResultWeightExclusiveMin &&
@@ -137,12 +141,21 @@
       <div class="pair">
         <label>
           <span>{m.goals_kr_field_start()}</span>
-          <input type="number" step="any" bind:value={startValue} />
+          <input
+            type="number"
+            min={GOALS.keyResultValueMin}
+            max={GOALS.keyResultValueMax}
+            step="any"
+            bind:value={startValue}
+            data-testid="key-result-form-start"
+          />
         </label>
         <label>
           <span>{m.goals_kr_field_target()}</span>
           <input
             type="number"
+            min={GOALS.keyResultValueMin}
+            max={GOALS.keyResultValueMax}
             step="any"
             bind:value={targetValue}
             data-testid="key-result-form-target"

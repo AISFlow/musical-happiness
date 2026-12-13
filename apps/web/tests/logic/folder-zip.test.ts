@@ -4,22 +4,26 @@
  * macOS junk filtering (`.DS_Store`, `__MACOSX`), a vault's hidden folders left
  * out before the bounds are counted, and entry count bounds.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { IMPORTS } from '$lib/api/contract-bounds.ts';
 import {
+  BROWSER_PACK_MAX_BYTES,
   DEFAULT_MAX_IMPORT_BYTES,
   MAX_FOLDER_FILES,
   packFolderAsZip,
 } from '$lib/features/shell/folder-zip.ts';
 
-function fakeFile(relativePath: string, content: string): File {
+function fakeFile(relativePath: string, content: string, fakeSize?: number): File {
   const name = relativePath.split('/').at(-1) ?? relativePath;
   const file = new File([content], name, { type: 'text/plain' });
   Object.defineProperty(file, 'webkitRelativePath', {
     value: relativePath,
     configurable: true,
   });
+  if (fakeSize !== undefined) {
+    Object.defineProperty(file, 'size', { value: fakeSize, configurable: true });
+  }
   return file;
 }
 
@@ -130,10 +134,39 @@ describe('packFolderAsZip', () => {
     expect(packed).toBe('too_large');
   });
 
-  it('enforces runtime maxImportBytes and falls back to server default when omitted', async () => {
+  it('accounts for exact stored-ZIP overhead before reading file bytes', async () => {
+    const file = fakeFile('dir/a.md', '1234567890');
+    const readSpy = vi.spyOn(file, 'arrayBuffer');
+    // EOCD (22) + local header (30) + central header (46) + 2 * UTF-8 name ("dir/a.md" = 8) + payload (10) = 124
+    const exactZipBytes = 22 + 30 + 46 + 2 * 8 + 10;
+
+    expect(await packFolderAsZip(asFileList([file]), 'keep', exactZipBytes - 1)).toBe('too_large');
+    expect(readSpy).not.toHaveBeenCalled();
+
+    const packed = await packFolderAsZip(asFileList([file]), 'keep', exactZipBytes);
+    expect(packed).toBeInstanceOf(File);
+    if (!(packed instanceof File)) return;
+    expect(packed.size).toBe(exactZipBytes);
+    expect(packed.size).toBeLessThanOrEqual(exactZipBytes);
+  });
+
+  it('clamps runtime maxBytes to BROWSER_PACK_MAX_BYTES and falls back to DEFAULT_MAX_IMPORT_BYTES', async () => {
     expect(DEFAULT_MAX_IMPORT_BYTES).toBe(256 * 1024 * 1024);
-    const files = asFileList([fakeFile('dir/a.md', '1234567890')]);
-    expect(await packFolderAsZip(files, 'keep', 5)).toBe('too_large');
-    expect(await packFolderAsZip(files, 'keep', 10)).toBeInstanceOf(File);
+    expect(BROWSER_PACK_MAX_BYTES).toBe(DEFAULT_MAX_IMPORT_BYTES);
+
+    const oversized = fakeFile('dir/huge.bin', '', BROWSER_PACK_MAX_BYTES);
+    const oversizedRead = vi.spyOn(oversized, 'arrayBuffer');
+    const small = fakeFile('dir/ok.md', 'hello');
+
+    // Values above the browser ceiling still clamp at BROWSER_PACK_MAX_BYTES (well below ZIP32 4 GiB).
+    expect(await packFolderAsZip(asFileList([oversized]), 'keep', 8 * 1024 ** 3)).toBe('too_large');
+    expect(await packFolderAsZip(asFileList([small]), 'keep', 8 * 1024 ** 3)).toBeInstanceOf(File);
+
+    // Omitted, NaN, zero, and negative runtime caps fall back to DEFAULT_MAX_IMPORT_BYTES.
+    for (const invalidCap of [undefined, Number.NaN, 0, -1]) {
+      expect(await packFolderAsZip(asFileList([oversized]), 'keep', invalidCap)).toBe('too_large');
+      expect(await packFolderAsZip(asFileList([small]), 'keep', invalidCap)).toBeInstanceOf(File);
+    }
+    expect(oversizedRead).not.toHaveBeenCalled();
   });
 });

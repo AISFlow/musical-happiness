@@ -130,8 +130,13 @@
     if (!loader || !selectedKey) return;
     const [ownerId, libraryId, itemKey] = selectedKey.split('|');
     if (!ownerId || !libraryId || !itemKey) return;
-    const parsed = Number.parseInt(String(pageInput ?? '').trim(), 10);
-    const page = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    const parsed = typeof pageInput === 'number' ? pageInput : Number.NaN;
+    const page =
+      Number.isSafeInteger(parsed) &&
+      parsed >= PAPERS.citationPageMin &&
+      parsed <= PAPERS.citationPageMax
+        ? parsed
+        : null;
     const turn = seq;
     const activeWorkspaceId = workspaceId;
     const activeContainerId = containerId;

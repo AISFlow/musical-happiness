@@ -40,7 +40,11 @@ import {
   NOTIFY_MAX,
   TEXT_MAX,
 } from '$lib/features/automations/rule-draft.ts';
-import { CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_MAX } from '$lib/features/canvas/canvas.ts';
+import {
+  CANVAS_COORDINATE_MAX,
+  CANVAS_POSITIONS_MAX,
+  storedPositions,
+} from '$lib/features/canvas/canvas.ts';
 import {
   COVER_MAX_BYTES,
   MAX_TAG_CHARS,
@@ -71,7 +75,7 @@ import {
 import { MAX_CREDENTIALS } from '$lib/logic/person-names.ts';
 import { RELATION_LAG_MAX, RELATION_LAG_MIN, RELATION_LIMIT } from '$lib/logic/relations.ts';
 import { TIME_MAX_TIMESTAMP, TIME_NOTE_MAX_CHARS } from '$lib/logic/time.ts';
-import { toHomeMinor } from '$lib/logic/trip-settle.ts';
+import { isValidTripCurrency, parseMoney, toHomeMinor } from '$lib/logic/trip-settle.ts';
 import { DISPLAY_NAME_MAX_LENGTH } from '$lib/logic/users.ts';
 import {
   AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS,
@@ -247,6 +251,19 @@ describe('web contract-bounds consumer guards', () => {
     expect(hasMathTokens(`$${'a'.repeat(LATEX.maxChars + 1)}$`)).toBe(false);
     expect(toHomeMinor(TRIP.amountMinorMax, 'USD', 'EUR', { USD: 1 })).toBe(TRIP.amountMinorMax);
     expect(toHomeMinor(TRIP.amountMinorMax + 1, 'USD', 'EUR', { USD: 1 })).toBeUndefined();
+    expect(parseMoney('10000000000000.00', 'USD')).toBe(TRIP.amountMinorMax);
+    expect(parseMoney('10000000000000.01', 'USD')).toBeUndefined();
+    expect(isValidTripCurrency('USD')).toBe(true);
+    expect(isValidTripCurrency('US1')).toBe(false);
+    expect(
+      storedPositions({
+        minOk: { x: CANVAS.coordinateMin, y: CANVAS.coordinateMax },
+        belowMin: { x: CANVAS.coordinateMin - 1, y: 0 },
+        aboveMax: { x: 0, y: CANVAS.coordinateMax + 1 },
+      }),
+    ).toEqual({
+      minOk: { x: CANVAS.coordinateMin, y: CANVAS.coordinateMax },
+    });
   });
 
   it('drops duplicated password min/max literals from password-change.ts', () => {
@@ -256,29 +273,50 @@ describe('web contract-bounds consumer guards', () => {
     expect(source).toMatch(/from\s+['"]\$lib\/logic\/password-policy\.ts['"]/);
   });
 
-  it('drops the hardcoded ?? 5 fallback from ProductStatsTab.svelte', () => {
+  it('uses PRODUCT_STATS.suppressionThreshold instead of ?? 5 in ProductStatsTab.svelte', () => {
     const source = readSource('src/lib/features/operator-admin/ProductStatsTab.svelte');
-    expect(source).not.toContain('?? 5');
+    expect(source).not.toMatch(/\?\?\s*5\b/);
+    expect(source).toMatch(CONTRACT_BOUNDS_IMPORT);
+    expect(source).toMatch(/PRODUCT_STATS\.suppressionThreshold/);
   });
 
-  it('binds maxlength={CONTAINERS.propertyNameMaxChars} in RelationPairingConfig.svelte', () => {
+  it('binds maxlength and guards code-point length in RelationPairingConfig.svelte', () => {
     const source = readSource('src/lib/features/card/RelationPairingConfig.svelte');
     expect(source).toMatch(CONTRACT_BOUNDS_IMPORT);
-    expect(source).toContain('maxlength={CONTAINERS.propertyNameMaxChars}');
+    expect(source).toMatch(/maxlength\s*=\s*\{\s*CONTAINERS\.propertyNameMaxChars\s*\}/);
+    expect(source).toMatch(/<=\s*CONTAINERS\.propertyNameMaxChars/);
   });
 
-  it('uses Code-Wins contract bounds in updated Svelte inputs', () => {
-    expect(readSource('src/lib/features/shell/BoardTitle.svelte')).toContain(
-      'maxlength={TITLES.containerTitleMaxChars}',
+  it('uses Code-Wins and R1 contract bounds in updated Svelte inputs', () => {
+    expect(readSource('src/lib/features/shell/BoardTitle.svelte')).toMatch(
+      /maxlength\s*=\s*\{\s*TITLES\.containerTitleMaxChars\s*\}/,
     );
-    expect(readSource('src/lib/features/fsrs/FsrsSourcePicker.svelte')).toContain(
-      'maxlength={FSRS.sourceSectionAnchorMaxChars}',
+    expect(readSource('src/lib/features/course/ChapterNameDialog.svelte')).toMatch(
+      /maxlength\s*=\s*\{\s*TITLES\.blockTitleMaxChars\s*\}/,
     );
-    expect(readSource('src/lib/features/trip/ExpenseDrawer.svelte')).toContain(
-      'maxlength={TRIP.currencyMaxChars}',
+    expect(readSource('src/lib/features/fsrs/FsrsSourcePicker.svelte')).toMatch(
+      /maxlength\s*=\s*\{\s*FSRS\.sourceSectionAnchorMaxChars\s*\}/,
     );
-    expect(readSource('src/lib/features/trip/TripSettingsDrawer.svelte')).toContain(
-      'maxlength={TRIP.currencyMaxChars}',
+    expect(readSource('src/lib/features/trip/ExpenseDrawer.svelte')).toMatch(
+      /maxlength\s*=\s*\{\s*TRIP\.currencyMaxChars\s*\}/,
     );
+    expect(readSource('src/lib/features/trip/TripSettingsDrawer.svelte')).toMatch(
+      /maxlength\s*=\s*\{\s*TRIP\.currencyMaxChars\s*\}/,
+    );
+    expect(readSource('src/lib/features/goals/KeyResultFormDialog.svelte')).toMatch(
+      /min\s*=\s*\{\s*GOALS\.keyResultValueMin\s*\}/,
+    );
+    expect(readSource('src/lib/features/goals/KeyResultFormDialog.svelte')).toMatch(
+      /max\s*=\s*\{\s*GOALS\.keyResultValueMax\s*\}/,
+    );
+    const highlightEdit = readSource('src/lib/features/reader/ReaderHighlightEdit.svelte');
+    expect(highlightEdit).toMatch(CONTRACT_BOUNDS_IMPORT);
+    expect(highlightEdit).toMatch(/maxlength\s*=\s*\{\s*READER\.highlightNoteMaxChars\s*\}/);
+    expect(highlightEdit).not.toMatch(/maxlength\s*=\s*\{\s*2000\s*\}/);
+    const feedEdit = readSource('src/lib/features/reader/ReaderFeedEdit.svelte');
+    expect(feedEdit).toMatch(CONTRACT_BOUNDS_IMPORT);
+    expect(feedEdit).toMatch(/maxlength\s*=\s*\{\s*READER\.feedTitleMaxChars\s*\}/);
+    expect(feedEdit).toMatch(/maxlength\s*=\s*\{\s*READER\.folderMaxChars\s*\}/);
+    expect(feedEdit).not.toMatch(/maxlength\s*=\s*\{\s*(?:300|60)\s*\}/);
   });
 });

@@ -234,9 +234,14 @@
             data-testid="fsrs-source-page-input"
             class="min-h-9 rounded-md border border-input-border bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             oninput={(event) => {
-              const num = Number.parseInt(event.currentTarget.value, 10);
+              const num = event.currentTarget.valueAsNumber;
               update({
-                pageNumber: Number.isSafeInteger(num) && num >= FSRS.sourcePageMin ? num : null,
+                pageNumber:
+                  Number.isSafeInteger(num) &&
+                  num >= FSRS.sourcePageMin &&
+                  num <= FSRS.sourcePageMax
+                    ? num
+                    : null,
               });
             }}
           />

@@ -17,7 +17,7 @@
 
   import { TRIP } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { currencyExponent, parseMoney } from '$lib/logic/trip-settle.ts';
+  import { currencyExponent, isValidTripCurrency, parseMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripSettingsUpdate } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -60,6 +60,8 @@
   const serviceReady = $derived(geo !== undefined && geo.effectiveSource !== 'none');
 
   let budgetInvalid = $state(false);
+  let homeCurrencyInvalid = $state(false);
+  let tripCurrencyInvalid = $state(false);
 
   /** The budget in minor units of the home currency; null for none, undefined for what is no amount. */
   function budgetMinor(): number | null | undefined {
@@ -85,8 +87,13 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    homeCurrencyInvalid = !isValidTripCurrency(homeCurrency.trim().toUpperCase());
+    tripCurrencyInvalid = !isValidTripCurrency(tripCurrency.trim().toUpperCase());
     budgetInvalid = budgetMinor() === undefined;
-    if (budgetInvalid) return;
+    if (homeCurrencyInvalid || tripCurrencyInvalid || budgetInvalid) {
+      failed = homeCurrencyInvalid || tripCurrencyInvalid;
+      return;
+    }
     // The rates are to the home currency, and the budget in it: they move with it.
     const changes = settingsToSave(written(), opened, edit.snapshot?.settings ?? start);
     if (Object.keys(changes).length === 0) {
@@ -129,6 +136,7 @@
         <span>{m.trip_home_currency()}</span><Input
           bind:value={homeCurrency}
           maxlength={TRIP.currencyMaxChars}
+          aria-invalid={homeCurrencyInvalid || undefined}
           data-testid="trip-home-currency"
         />
       </label>
@@ -136,6 +144,8 @@
         <span>{m.trip_trip_currency()}</span><Input
           bind:value={tripCurrency}
           maxlength={TRIP.currencyMaxChars}
+          aria-invalid={tripCurrencyInvalid || undefined}
+          data-testid="trip-trip-currency"
         />
       </label>
     </div>

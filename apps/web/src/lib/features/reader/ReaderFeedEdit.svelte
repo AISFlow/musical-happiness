@@ -6,6 +6,7 @@
   import { onMount, untrack } from 'svelte';
   import { on } from 'svelte/events';
 
+  import { READER } from '$lib/api/contract-bounds.ts';
   import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ReaderFeed } from '$lib/state/reader-types.ts';
@@ -66,7 +67,7 @@
     bind:ref={titleInput}
     bind:value={title}
     aria-label={m.reader_feed_title_label()}
-    maxlength={300}
+    maxlength={READER.feedTitleMaxChars}
     required
     data-testid="reader-feed-edit-title"
   />
@@ -74,7 +75,7 @@
     bind:value={folder}
     aria-label={m.reader_feed_folder_label()}
     placeholder={m.reader_feed_folder_none()}
-    maxlength={60}
+    maxlength={READER.folderMaxChars}
     data-testid="reader-feed-edit-folder"
   />
   {#if problem}

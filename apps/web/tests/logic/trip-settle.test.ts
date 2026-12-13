@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { TRIP } from '$lib/api/contract-bounds.ts';
+
 import {
   computeSettlement,
   currencyExponent,
   formatMoney,
+  isValidTripCurrency,
   minimizeTransfers,
   parseMoney,
   rebasedRates,
@@ -36,7 +39,19 @@ describe('money', () => {
     expect(parseMoney('12.5', 'USD')).toBe(1250);
     expect(parseMoney('12.555', 'USD')).toBeUndefined();
     expect(parseMoney('1.5', 'KRW')).toBeUndefined();
+    expect(parseMoney('10000000000000.00', 'USD')).toBe(TRIP.amountMinorMax);
+    expect(parseMoney('10000000000000.01', 'USD')).toBeUndefined();
+    expect(parseMoney('1000000000000001', 'KRW')).toBeUndefined();
     expect(formatMoney(1250, 'USD', 'en-US')).toBe('$12.50');
+  });
+
+  it('validates currency codes against the contract pattern', () => {
+    expect(isValidTripCurrency('USD')).toBe(true);
+    expect(isValidTripCurrency('KRW')).toBe(true);
+    expect(isValidTripCurrency('ABCDEFGH')).toBe(true);
+    expect(isValidTripCurrency('US1')).toBe(false);
+    expect(isValidTripCurrency('')).toBe(false);
+    expect(isValidTripCurrency('ABCDEFGHI')).toBe(false);
   });
 
   it('splits evenly, the first ones taking the rest', () => {
