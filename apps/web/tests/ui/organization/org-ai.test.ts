@@ -193,7 +193,7 @@ describe('the AI assistant of the organization', () => {
     const { saved } = mount(stored, () =>
       Promise.reject(
         new BackendError(400, {
-          errors: [{ pointer: '/apiKey', reason: 'required', detail: 'enter a new apiKey' }],
+          errors: [{ pointer: '/apiKey', reason: 'required' }],
         }),
       ),
     );

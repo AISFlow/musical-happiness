@@ -56,13 +56,13 @@ function makeTeams(overrides: Partial<Teams>): Teams {
 const REFUSALS: [problem: BackendError, told: RegExp][] = [
   [
     new BackendError(400, {
-      errors: [{ pointer: '/name', reason: 'too_long', detail: 'too long' }],
+      errors: [{ pointer: '/name', reason: 'too_long' }],
     }),
     /up to 64 characters/,
   ],
   [
     new BackendError(400, {
-      errors: [{ pointer: '/name', reason: 'invalid_characters', detail: 'invisible' }],
+      errors: [{ pointer: '/name', reason: 'invalid_characters' }],
     }),
     /cannot have invisible characters/,
   ],

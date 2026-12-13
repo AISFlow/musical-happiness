@@ -62,7 +62,7 @@ describe('the settings of a site', () => {
   it('marks the field of a title the server refused, and reports nothing else', async () => {
     const { backend, workspace } = await publishedSection();
     const report = vi.spyOn(workspace, 'report');
-    const refusal = { pointer: '/siteTitle', detail: 'too long', reason: 'too_long' };
+    const refusal = { pointer: '/siteTitle', reason: 'too_long' };
     vi.spyOn(backend, 'setPublicSite').mockRejectedValueOnce(
       new BackendError(400, { errors: [refusal] }),
     );

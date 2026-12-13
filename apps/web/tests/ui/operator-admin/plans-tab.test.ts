@@ -83,7 +83,7 @@ describe('PlansTab', () => {
       api.grantOrgEntitlements = () =>
         Promise.reject(
           new BackendError(400, {
-            errors: [{ pointer: '/reason', reason: 'too_long', detail: 'too long' }],
+            errors: [{ pointer: '/reason', reason: 'too_long' }],
           }),
         );
       return api;

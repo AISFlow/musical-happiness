@@ -149,10 +149,9 @@ async fn a_canvas_goes_out_and_comes_back_onto_another_board() {
 
 fn assert_refused(res: &crate::common::ApiResponse, pointer: &str, reason: &str) {
     assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text());
-    let entry = &res.value()["errors"][0];
     assert_eq!(
-        (entry["pointer"].as_str(), entry["reason"].as_str()),
-        (Some(pointer), Some(reason)),
+        res.value()["errors"],
+        json!([{"pointer": pointer, "reason": reason}]),
         "{}",
         res.text()
     );

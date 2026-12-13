@@ -8,7 +8,6 @@
       "detail": "the visibility of a board is `open` or `private`",
       "errors": [
         {
-          "detail": "the visibility of a board is `open` or `private`",
           "pointer": "/visibility",
           "reason": "invalid"
         }
@@ -29,7 +28,6 @@
       "detail": "the visibility of a board is `open` or `private`",
       "errors": [
         {
-          "detail": "the visibility of a board is `open` or `private`",
           "pointer": "/visibility",
           "reason": "invalid"
         }
@@ -678,7 +676,6 @@
       "detail": "the visibility of a board is `open` or `private`",
       "errors": [
         {
-          "detail": "the visibility of a board is `open` or `private`",
           "pointer": "/visibility",
           "reason": "invalid"
         }

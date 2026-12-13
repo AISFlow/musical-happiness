@@ -4,8 +4,16 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
-    Refusals, TripList, TripNoteSeed, TripSectionKind, TripSettings, TripSettingsUpdate, shown_name,
+    Refusals, TripList, TripNoteSeed, TripSectionKind, TripSettings, TripSettingsUpdate, ellipsized,
 };
+
+/// How many characters of a workbook sheet's name an import warning shows.
+const SHEET_NAME_CHARS: usize = 64;
+
+/// A workbook sheet's name shortened for an import warning.
+pub(super) fn shown_sheet(name: &str) -> String {
+    ellipsized(name, SHEET_NAME_CHARS)
+}
 
 use super::ooxml::{ParsedSheet, XlsxCell};
 use super::writer;
@@ -54,7 +62,7 @@ impl Warnings {
         if let Err(refused) = checked {
             self.push(format!(
                 "{} row {}: skipped ({refused})",
-                shown_name(&sheet.name),
+                shown_sheet(&sheet.name),
                 index + 1
             ));
             return false;

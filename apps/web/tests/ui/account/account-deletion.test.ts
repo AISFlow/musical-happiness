@@ -168,7 +168,7 @@ describe('the settings', () => {
     const wrong = new BackendError(400, {
       detail: 'no',
       reason: 'invalid_credentials',
-      errors: [refusedMember('password', 'wrong', 'invalid_credentials')],
+      errors: [refusedMember('password', 'invalid_credentials')],
     });
     const onDelete = await opened(
       open,
@@ -255,9 +255,7 @@ describe('a refused request', () => {
 
   it('is told by its reason', () => {
     expect(
-      deletionProblemOf(
-        refusal(400, { errors: [refusedMember('username', 'another', 'invalid')] }),
-      ),
+      deletionProblemOf(refusal(400, { errors: [refusedMember('username', 'invalid')] })),
     ).toEqual({ text: "That is not this account's handle.", field: 'username' });
     expect(deletionProblemOf(refusal(403, { reason: 'sign_in_again' })).text).toBe(
       'Sign in through single sign-on again, then ask within five minutes.',

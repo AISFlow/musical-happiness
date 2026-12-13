@@ -304,7 +304,7 @@ fn check_cloze_combination(
         refused.refuse(
             "clozeIndex",
             RefusalReason::Invalid,
-            format!("clozeIndex {cloze_index} does not match any cloze deletion in front"),
+            "clozeIndex does not match any cloze deletion in front",
         );
     }
 }

@@ -130,13 +130,13 @@ export function fieldErrorsFromBackend(error: BackendError | undefined): Schedul
         ? m.course_schedule_error_target_required()
         : target.reason === 'invalid_format'
           ? m.course_schedule_error_date()
-          : target.detail.includes('3660')
+          : target.reason === 'too_long'
             ? m.course_schedule_error_span_too_long({ max: MAX_SCHEDULE_SPAN_DAYS })
             : m.course_schedule_error_target_before_start();
   }
   if (days) {
     result.studyDays =
-      days.reason === 'required' || days.detail.includes('1 to 127')
+      days.reason === 'required' || days.reason === 'out_of_range'
         ? m.course_schedule_error_study_days()
         : m.course_schedule_error_no_study_days();
   }

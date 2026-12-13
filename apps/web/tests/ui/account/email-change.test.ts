@@ -126,14 +126,14 @@ describe("the account's address in the settings", () => {
       refusal: new BackendError(400, {
         reason: 'invalid_credentials',
         detail: 'internal words',
-        errors: [{ pointer: '/password', reason: 'invalid', detail: 'internal words' }],
+        errors: [{ pointer: '/password', reason: 'invalid' }],
       }),
       says: 'The current password is wrong.',
       at: 'Current password',
     },
     {
       refusal: new BackendError(400, {
-        errors: [{ pointer: '/email', reason: 'invalid_format', detail: 'internal words' }],
+        errors: [{ pointer: '/email', reason: 'invalid_format' }],
       }),
       says: 'This is not an email address.',
       at: 'New email address',
@@ -166,7 +166,7 @@ describe("the account's address in the settings", () => {
 
   it('says so of the address the account has already', async () => {
     const refusal = new BackendError(400, {
-      errors: [{ pointer: '/email', reason: 'invalid', detail: '' }],
+      errors: [{ pointer: '/email', reason: 'invalid' }],
     });
     section({ onRequest: vi.fn(() => Promise.reject(refusal)) });
     await ask(OLD.toUpperCase(), 'the password');
@@ -291,7 +291,7 @@ describe('the page of the link that changes the address', () => {
   it.each([
     {
       refusal: new BackendError(400, {
-        errors: [{ pointer: '/token', reason: 'invalid', detail: 'internal words' }],
+        errors: [{ pointer: '/token', reason: 'invalid' }],
       }),
       says: 'This link changes nothing.',
       again: false,

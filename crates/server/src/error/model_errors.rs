@@ -251,7 +251,6 @@ impl From<Refusals> for AppError {
             .take(MAX_ENTRIES)
             .map(|refusal| Refused {
                 place: Place::Body(refusal.pointer),
-                detail: Some(refusal.detail),
                 reason: Some(refusal.reason.as_str()),
             })
             .collect();

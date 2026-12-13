@@ -51,7 +51,7 @@ it('explains invalid addresses without showing server details', async () => {
   const send = vi.fn(() =>
     Promise.reject(
       new BackendError(400, {
-        errors: [{ pointer: '/recipients', reason: 'invalid', detail: 'private detail' }],
+        errors: [{ pointer: '/recipients', reason: 'invalid' }],
       }),
     ),
   );
@@ -74,7 +74,7 @@ it.each([
   [
     new BackendError(400, {
       reason: 'too_many_recipients',
-      errors: [{ pointer: '/recipients', reason: 'too_many_recipients', detail: 'private detail' }],
+      errors: [{ pointer: '/recipients', reason: 'too_many_recipients' }],
     }),
     'Too many addresses for one sending',
   ],
@@ -82,7 +82,7 @@ it.each([
     new BackendError(400, {
       reason: 'too_many_recipients',
       limit: 20,
-      errors: [{ pointer: '/recipients', reason: 'too_many_recipients', detail: 'private detail' }],
+      errors: [{ pointer: '/recipients', reason: 'too_many_recipients' }],
     }),
     'Send to at most 20 addresses at a time',
   ],

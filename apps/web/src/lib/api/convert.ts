@@ -433,7 +433,7 @@ export function containerPatchOf(patch: ContainerPatch): Schemas['ContainerPatch
   if (minimumRole === '' || minimumRole === 'admin') {
     throw new BackendError(400, {
       detail: 'no such minimum role',
-      errors: [refusedMember('minimumRole', 'no such minimum role')],
+      errors: [refusedMember('minimumRole')],
     });
   }
   const wiredDoneWhen = wireDoneWhen(doneWhen);

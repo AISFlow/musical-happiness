@@ -267,7 +267,7 @@ describe('the builder', () => {
     const create = vi.fn<BoardAutomations['create']>(() =>
       Promise.reject(
         new BackendError(400, {
-          errors: [{ pointer: '/actions/0/text', detail: 'too long', reason: 'too_long' }],
+          errors: [{ pointer: '/actions/0/text', reason: 'too_long' }],
         }),
       ),
     );

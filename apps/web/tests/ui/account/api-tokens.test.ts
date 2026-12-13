@@ -106,9 +106,10 @@ describe('the logic of tokens', () => {
     expect(tokenProblemOf(refusal(403, { reason: 'api_tokens_disallowed' })).text).toBe(
       'The organization of a workspace you chose does not allow API tokens.',
     );
-    expect(
-      tokenProblemOf(refusal(400, { errors: [refusedMember('name', 'no', 'too_long')] })),
-    ).toEqual({ text: 'A name has 1 to 80 characters.', field: 'name' });
+    expect(tokenProblemOf(refusal(400, { errors: [refusedMember('name', 'too_long')] }))).toEqual({
+      text: 'A name has 1 to 80 characters.',
+      field: 'name',
+    });
     expect(tokenProblemOf(refusal(429, {})).field).toBeUndefined();
     const changed = refusal(409, { reason: 'provider_changed' });
     expect(tokenProblemOf(changed)).toEqual({

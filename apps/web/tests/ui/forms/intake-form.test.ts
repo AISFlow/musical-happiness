@@ -113,7 +113,7 @@ describe('the page of an intake form', () => {
 
   it('says a refused answer under its question, and the limit with its wait', async () => {
     const refusal = new BackendError(422, {
-      errors: [{ pointer: '/values/steps', detail: 'too long', reason: 'too_long' }],
+      errors: [{ pointer: '/values/steps', reason: 'too_long' }],
     });
     const submit = vi
       .fn<(submission: FormSubmission) => Promise<{ thankYouMessage: string }>>()
@@ -145,7 +145,7 @@ describe('the page of an intake form', () => {
 
   it('says a refused note under it, and takes it away once the note changes', async () => {
     const refusal = new BackendError(400, {
-      errors: [{ pointer: '/note', detail: 'no body', reason: 'invalid' }],
+      errors: [{ pointer: '/note', reason: 'invalid' }],
     });
     shown(() => Promise.reject(refusal));
     await screen.findByTestId('intake-form');
@@ -203,7 +203,7 @@ describe('the page of an intake form', () => {
       .mockReturnValueOnce(later)
       .mockResolvedValueOnce({ ...FORM, title: 'Read last', fields: [] });
     const refusal = new BackendError(400, {
-      errors: [{ pointer: '/values/kind', detail: 'not asked', reason: 'unknown' }],
+      errors: [{ pointer: '/values/kind', reason: 'unknown' }],
     });
     const forms: PublicForms = { read, submit: () => Promise.reject(refusal) };
     render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
@@ -255,7 +255,7 @@ describe('the page of an intake form', () => {
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
       .mockResolvedValue(FORM);
     const refusal = new BackendError(400, {
-      errors: [{ pointer: '/values/gone', detail: 'not asked', reason: 'unknown' }],
+      errors: [{ pointer: '/values/gone', reason: 'unknown' }],
     });
     const forms: PublicForms = { read, submit: () => Promise.reject(refusal) };
     render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });

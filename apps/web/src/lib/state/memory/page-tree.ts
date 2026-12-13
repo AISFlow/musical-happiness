@@ -75,7 +75,7 @@ export function refuseLimit(
     type: `/problems/${reason.replaceAll('_', '-')}`,
     reason,
     limit,
-    ...(reason === 'page_too_deep' ? { errors: [refusedMember('parentId', detail)] } : {}),
+    ...(reason === 'page_too_deep' ? { errors: [refusedMember('parentId')] } : {}),
   });
 }
 

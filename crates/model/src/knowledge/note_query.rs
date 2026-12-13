@@ -14,7 +14,9 @@ use super::frontmatter::{
 use crate::id::is_id;
 use crate::linked::LinkedKind;
 use crate::page::Page;
-use crate::refusal::RefusalReason::{Invalid, InvalidCharacters, InvalidFormat, Required, TooLong};
+use crate::refusal::RefusalReason::{
+    Invalid, InvalidCharacters, InvalidFormat, OutOfRange, Required, TooLong,
+};
 
 /// The most rules of properties one question has.
 pub const NOTE_QUERY_FILTERS_MAX: usize = 8;
@@ -250,7 +252,7 @@ impl NoteQuery {
             return Err(refuse("/sortBy", reason, message));
         }
         if !(1..=NOTE_QUERY_LIMIT_MAX).contains(&self.limit) {
-            return Err(refuse("/limit", Invalid, "from 1 to 200"));
+            return Err(refuse("/limit", OutOfRange, "from 1 to 200"));
         }
         Ok(self)
     }

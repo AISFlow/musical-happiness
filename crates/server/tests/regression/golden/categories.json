@@ -150,7 +150,6 @@
       "detail": "the category has no name",
       "errors": [
         {
-          "detail": "the category has no name",
           "pointer": "/name",
           "reason": "required"
         }
@@ -171,7 +170,6 @@
       "detail": "a user makes categories for themselves only",
       "errors": [
         {
-          "detail": "a user makes categories for themselves only",
           "pointer": "/userId",
           "reason": "invalid"
         }
@@ -192,7 +190,6 @@
       "detail": "workspaceId mismatch",
       "errors": [
         {
-          "detail": "workspaceId mismatch",
           "pointer": "/workspaceId",
           "reason": "invalid"
         }
@@ -213,7 +210,6 @@
       "detail": "type must be \"system\" or \"custom\"",
       "errors": [
         {
-          "detail": "type must be \"system\" or \"custom\"",
           "pointer": "/type",
           "reason": "invalid"
         }

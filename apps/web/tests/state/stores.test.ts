@@ -90,7 +90,7 @@ describe('the workspace', () => {
 
     backend.failNext(
       'patchSettings',
-      new BackendError(400, { errors: [refusedMember('timeZone', 'unknown time zone')] }),
+      new BackendError(400, { errors: [refusedMember('timeZone')] }),
     );
     const failing = workspace.changeSettings({ timeZone: 'Asia/Seoul' });
     expect(workspace.settings.timeZone).toBe('Asia/Seoul');

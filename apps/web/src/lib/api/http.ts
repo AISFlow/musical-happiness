@@ -55,13 +55,12 @@ function invalidInputs(value: unknown): InvalidInput[] {
   const entries: InvalidInput[] = [];
   for (const item of value as unknown[]) {
     if (typeof item !== 'object' || item === null) continue;
-    const { pointer, parameter, header, detail, reason } = item as Record<string, unknown>;
+    const { pointer, parameter, header, reason } = item as Record<string, unknown>;
     if (!isText(reason)) continue;
     entries.push({
       ...(isText(pointer) ? { pointer } : {}),
       ...(isText(parameter) ? { parameter } : {}),
       ...(isText(header) ? { header } : {}),
-      detail: isText(detail) ? detail : '',
       reason,
     });
   }

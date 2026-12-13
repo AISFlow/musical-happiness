@@ -91,15 +91,14 @@ pub struct InvalidInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub header: Option<String>,
-    /// What is wrong with it, in English. Not for showing to users.
-    pub detail: String,
     /// Why it was refused, stable: the `reason` of the problem where it has one, else
     /// what the check found: `required` (missing or blank), `too_short`, `too_long`,
     /// `invalid_format` (not the form the member has), `invalid_characters`, `unknown`
     /// (the request has no such member), `unknown_option` (a choice the question no
     /// longer offers: taken away or replaced since it was read), `duplicate` (a name or
     /// identifier given twice where each is one of its own), `reserved` (a name the
-    /// server keeps for itself), or `invalid` where no finer cause is told.
+    /// server keeps for itself), `out_of_range` (a number or bitmask outside its
+    /// bounds), or `invalid` where no finer cause is told.
     pub reason: String,
 }
 

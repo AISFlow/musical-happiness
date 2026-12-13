@@ -1327,12 +1327,9 @@ impl ApiResponse {
         errors
             .iter()
             .map(|entry| {
-                for member in ["detail", "reason"] {
-                    assert!(
-                        entry[member].as_str().is_some_and(|text| !text.is_empty()),
-                        "an entry has its {member}: {entry}"
-                    );
-                }
+                let reason = entry["reason"].as_str().unwrap_or_default();
+                assert!(!reason.is_empty(), "an entry has its reason: {entry}");
+                assert!(entry.get("detail").is_none(), "no prose detail: {entry}");
                 let places: Vec<String> = [
                     ("pointer", ""),
                     ("parameter", "parameter "),

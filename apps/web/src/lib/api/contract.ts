@@ -19346,8 +19346,6 @@ export interface components {
          *     one of `pointer`, `parameter` and `header` says.
          */
         InvalidInput: {
-            /** @description What is wrong with it, in English. Not for showing to users. */
-            detail: string;
             /** @description The name of the request header. */
             header?: string;
             /**
@@ -19367,7 +19365,8 @@ export interface components {
              *     (the request has no such member), `unknown_option` (a choice the question no
              *     longer offers: taken away or replaced since it was read), `duplicate` (a name or
              *     identifier given twice where each is one of its own), `reserved` (a name the
-             *     server keeps for itself), or `invalid` where no finer cause is told.
+             *     server keeps for itself), `out_of_range` (a number or bitmask outside its
+             *     bounds), or `invalid` where no finer cause is told.
              */
             reason: string;
         };

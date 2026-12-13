@@ -91,7 +91,7 @@ async fn a_question_finds_the_notes_of_a_tag_by_their_properties_in_order() {
 
 async fn assert_refused_queries(client: &crate::common::Client) {
     for (question, pointer, reason) in [
-        (json!({"limit": 201}), "/limit", Some("invalid")),
+        (json!({"limit": 201}), "/limit", Some("out_of_range")),
         (
             json!({"propertyFilters": vec![json!({"key": "a", "op": "exists"}); 9]}),
             "/propertyFilters",
@@ -135,10 +135,9 @@ async fn assert_refused_queries(client: &crate::common::Client) {
             refused.text()
         );
         if let Some(reason) = reason {
-            let entry = &refused.value()["errors"][0];
             assert_eq!(
-                (entry["pointer"].as_str(), entry["reason"].as_str()),
-                (Some(pointer), Some(reason)),
+                refused.value()["errors"],
+                json!([{"pointer": pointer, "reason": reason}]),
                 "{question}: {}",
                 refused.text()
             );
@@ -231,10 +230,9 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
             refused.text()
         );
         if let Some(reason) = reason {
-            let entry = &refused.value()["errors"][0];
             assert_eq!(
-                (entry["pointer"].as_str(), entry["reason"].as_str()),
-                (Some(pointer), Some(reason)),
+                refused.value()["errors"],
+                json!([{"pointer": pointer, "reason": reason}]),
                 "{sent}: {}",
                 refused.text()
             );

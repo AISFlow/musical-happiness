@@ -206,7 +206,7 @@ describe('a form whose choices changed', () => {
       .mockResolvedValueOnce(FORM)
       .mockResolvedValue({ ...FORM, consentText: 'New words.', consentDigest: NEW_DIGEST });
     const unknown = new BackendError(400, {
-      errors: [{ pointer: '/values/gone', detail: 'not asked', reason: 'unknown' }],
+      errors: [{ pointer: '/values/gone', reason: 'unknown' }],
     });
     opened(read, () => Promise.reject(unknown));
     await filledIn();
@@ -236,8 +236,8 @@ describe('a form whose choices changed', () => {
       .mockResolvedValue(changed);
     const stale = new BackendError(400, {
       errors: [
-        { pointer: '/values/kind', detail: 'no such option', reason: 'unknown_option' },
-        { pointer: '/values/tags', detail: 'no such option', reason: 'unknown_option' },
+        { pointer: '/values/kind', reason: 'unknown_option' },
+        { pointer: '/values/tags', reason: 'unknown_option' },
       ],
     });
     const submit = vi
@@ -280,7 +280,7 @@ describe('a form whose choices changed', () => {
         fields: [{ ...KIND, options: [{ id: 'idea', label: 'Idea', color: 'blue' }] }, TAGS, WHERE],
       });
     const stale = new BackendError(400, {
-      errors: [{ pointer: '/values/kind', detail: 'no such option', reason: 'unknown_option' }],
+      errors: [{ pointer: '/values/kind', reason: 'unknown_option' }],
     });
     const submit = vi
       .fn<(sent: FormSubmission) => Promise<unknown>>()
@@ -319,7 +319,7 @@ describe('a form whose choices changed', () => {
       .mockResolvedValueOnce(FORM)
       .mockResolvedValue(changed);
     const unknown = new BackendError(400, {
-      errors: [{ pointer: '/values/gone', detail: 'not asked', reason: 'unknown' }],
+      errors: [{ pointer: '/values/gone', reason: 'unknown' }],
     });
     opened(read, () => Promise.reject(unknown));
     await filledIn();

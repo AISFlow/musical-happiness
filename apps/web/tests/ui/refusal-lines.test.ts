@@ -30,7 +30,7 @@ const broken = () => new BackendError(500, { title: 'Internal Server Error', det
 const refusedAt = (pointer: string, reason = 'invalid') =>
   new BackendError(400, {
     detail: 'a name front matter does not keep for itself',
-    errors: [{ pointer, reason, detail: BROKEN }],
+    errors: [{ pointer, reason }],
   });
 
 afterEach(() => {

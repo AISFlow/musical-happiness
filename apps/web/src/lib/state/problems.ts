@@ -21,8 +21,6 @@ export interface InvalidInput {
   pointer?: string;
   parameter?: string;
   header?: string;
-  /** English, for logs and developers. Never shown as it is. */
-  detail: string;
   /** Why, stable: `required`, `too_short`, …, or `invalid` when no finer cause is told. */
   reason: string;
 }
@@ -77,8 +75,8 @@ export function problemOf(status: ErrorStatus, detail: string): Problem {
 }
 
 /** The entry of `errors` for a member of the request body, by its name. */
-export function refusedMember(member: string, detail: string, reason = 'invalid'): InvalidInput {
-  return { pointer: `/${member.replaceAll('~', '~0').replaceAll('/', '~1')}`, detail, reason };
+export function refusedMember(member: string, reason = 'invalid'): InvalidInput {
+  return { pointer: `/${member.replaceAll('~', '~0').replaceAll('/', '~1')}`, reason };
 }
 
 /** What every method of the backend rejects with. */

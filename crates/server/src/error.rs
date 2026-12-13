@@ -60,8 +60,6 @@ enum Subject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Refused {
     place: Place,
-    /// What is wrong with it; the message of the error if `None`.
-    detail: Option<String>,
     /// Why; the reason of the error, or [`INVALID`], if `None`.
     reason: Option<&'static str>,
 }
@@ -392,13 +390,11 @@ impl AppError {
         error
     }
 
-    /// What the error refuses, each entry with the error's words and reason where it
-    /// has none of its own.
+    /// What the error refuses, each entry with the error's reason where it has none of
+    /// its own.
     fn settled(self) -> impl Iterator<Item = Refused> {
         let reason = self.reason.map(Reason::as_str);
-        let message = self.message;
         self.refused.into_iter().map(move |refused| Refused {
-            detail: refused.detail.or_else(|| Some(message.clone())),
             reason: refused.reason.or(reason),
             ..refused
         })
@@ -475,7 +471,6 @@ impl AppError {
     fn refusing(mut self, place: Place) -> Self {
         self.refused.push(Refused {
             place,
-            detail: None,
             reason: None,
         });
         self
@@ -567,7 +562,6 @@ impl AppError {
             .iter()
             .map(|refused| {
                 let mut input = InvalidInput {
-                    detail: refused.detail.as_ref().unwrap_or(&self.message).clone(),
                     reason: refused.reason.or(reason).unwrap_or(INVALID).to_owned(),
                     ..InvalidInput::default()
                 };

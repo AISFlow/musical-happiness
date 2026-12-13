@@ -885,7 +885,7 @@ fn parse_study_days(refused: &mut Refusals, raw: i32) -> Option<StudyDays> {
         .ok()
         .and_then(StudyDays::try_new)
         .or_else(|| {
-            refused.refuse("studyDays", RefusalReason::Invalid, STUDY_DAYS_INVALID);
+            refused.refuse("studyDays", RefusalReason::OutOfRange, STUDY_DAYS_INVALID);
             None
         })
 }
@@ -908,7 +908,7 @@ fn validate_schedule_window(
         .until(target.civil_date())
         .map_or(i64::MAX, |s| i64::from(s.get_days()));
     if span > MAX_SCHEDULE_SPAN_DAYS {
-        refused.refuse("targetDate", RefusalReason::Invalid, SPAN_TOO_LONG);
+        refused.refuse("targetDate", RefusalReason::TooLong, SPAN_TOO_LONG);
         return;
     }
     if let Some(days) = study_days

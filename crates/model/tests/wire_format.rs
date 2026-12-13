@@ -749,13 +749,11 @@ fn config_error_and_request_json_members() {
             errors: vec![
                 InvalidInput {
                     pointer: Some("/f".to_owned()),
-                    detail: "too long".to_owned(),
                     reason: "too_long".to_owned(),
                     ..InvalidInput::default()
                 },
                 InvalidInput {
                     parameter: Some("page".to_owned()),
-                    detail: "no number".to_owned(),
                     reason: "invalid".to_owned(),
                     ..InvalidInput::default()
                 },
@@ -774,8 +772,8 @@ fn config_error_and_request_json_members() {
             "instance": "urn:uuid:id",
             "reason": "r",
             "errors": [
-                { "pointer": "/f", "detail": "too long", "reason": "too_long" },
-                { "parameter": "page", "detail": "no number", "reason": "invalid" },
+                { "pointer": "/f", "reason": "too_long" },
+                { "parameter": "page", "reason": "invalid" },
             ],
             "limit": 4_194_304,
             "retryAfter": 30,

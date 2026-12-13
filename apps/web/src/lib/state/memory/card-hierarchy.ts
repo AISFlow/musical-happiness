@@ -33,7 +33,7 @@ function failCardTooDeep(): never {
     detail,
     reason: 'card_too_deep',
     limit: MAX_CARD_DEPTH,
-    errors: [refusedMember('parentId', detail, 'card_too_deep')],
+    errors: [refusedMember('parentId', 'card_too_deep')],
   });
 }
 

@@ -128,7 +128,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ImportSummary", Members::AllBut(&["warningsOmitted"])),
     ("ImportWarning", Members::All),
     ("InferredColumn", Members::All),
-    ("InvalidInput", Members::Only(&["detail", "reason"])),
+    ("InvalidInput", Members::Only(&["reason"])),
     ("LinkedIdentity", Members::All),
     (
         "Invitation",

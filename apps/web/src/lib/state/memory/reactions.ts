@@ -44,7 +44,7 @@ function react(
   if (refusal !== undefined) {
     throw new BackendError(400, {
       ...problemOf(400, refusal),
-      errors: [{ parameter: 'emoji', detail: refusal, reason: 'invalid' }],
+      errors: [{ parameter: 'emoji', reason: 'invalid' }],
     });
   }
   // Then the container, as the server reaches it: not there (a diary is not), not

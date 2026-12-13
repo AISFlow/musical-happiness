@@ -25,7 +25,7 @@ describe('a refused change of the password', () => {
       passwordProblemOf(
         refusal(400, {
           reason: 'invalid_credentials',
-          errors: [refusedMember('oldPassword', 'wrong', 'invalid_credentials')],
+          errors: [refusedMember('oldPassword', 'invalid_credentials')],
         }),
         'long enough',
       ),
@@ -34,14 +34,14 @@ describe('a refused change of the password', () => {
 
   it('tells a new password that is too short from one that is too long, by the server’s measures', () => {
     // Told by the member `errors` points at, with the server's reason.
-    const tooShort = refusal(400, { errors: [refusedMember('newPassword', 'no', 'too_short')] });
+    const tooShort = refusal(400, { errors: [refusedMember('newPassword', 'too_short')] });
     expect(passwordProblemOf(tooShort, 'short')).toEqual({
       text: 'The new password needs at least 8 characters.',
       field: 'next',
     });
     // A reason this page does not know: its measures decide. Seven characters,
     // though fourteen UTF-16 units, are too short, as the server counts.
-    const measured = refusal(400, { errors: [refusedMember('newPassword', 'no')] });
+    const measured = refusal(400, { errors: [refusedMember('newPassword')] });
     expect(passwordProblemOf(measured, '😀😀😀😀😀😀😀').text).toBe(
       'The new password needs at least 8 characters.',
     );
@@ -49,7 +49,7 @@ describe('a refused change of the password', () => {
       text: 'The new password is too long.',
       field: 'next',
     });
-    const tooLong = refusal(400, { errors: [refusedMember('newPassword', 'no', 'too_long')] });
+    const tooLong = refusal(400, { errors: [refusedMember('newPassword', 'too_long')] });
     expect(passwordProblemOf(tooLong, 'long enough').text).toBe('The new password is too long.');
     // The reason decides, whatever this page measured.
     expect(passwordProblemOf(tooShort, 'long enough').text).toBe(
@@ -57,14 +57,14 @@ describe('a refused change of the password', () => {
     );
 
     const invalidFormat = refusal(400, {
-      errors: [refusedMember('newPassword', 'no', 'invalid_format')],
+      errors: [refusedMember('newPassword', 'invalid_format')],
     });
     const formatProblem = passwordProblemOf(invalidFormat, 'abcdefghij');
     expect(formatProblem.field).toBe('next');
     expect(formatProblem.text).toContain('3 character types');
 
     const invalidChars = refusal(400, {
-      errors: [refusedMember('newPassword', 'no', 'invalid_characters')],
+      errors: [refusedMember('newPassword', 'invalid_characters')],
     });
     expect(passwordProblemOf(invalidChars, 'Pa$$word1\n')).toEqual({
       text: 'Passwords cannot contain control characters.',

@@ -226,21 +226,21 @@ describe('the AI assistant of a card or a page', () => {
 
   it('explains when a document is too long for a full rewrite and suggests Summarize', async () => {
     const tooLong = new BackendError(400, {
-      errors: [{ pointer: '/blockId', reason: 'too_long', detail: 'too long to rewrite' }],
+      errors: [{ pointer: '/blockId', reason: 'too_long' }],
     });
     expect(assistProblem(tooLong)).toBe(m.ai_refused_too_long());
     expect(assistProblem(tooLong)).toMatch(/too long.*Summarize/i);
     expect(
       assistProblem(
         new BackendError(400, {
-          errors: [{ pointer: '/prompt', reason: 'too_long', detail: 'prompt too long' }],
+          errors: [{ pointer: '/prompt', reason: 'too_long' }],
         }),
       ),
     ).toBe(m.ai_refused_failed());
     expect(
       assistProblem(
         new BackendError(400, {
-          errors: [{ pointer: '/blockId', reason: 'invalid', detail: 'bad block' }],
+          errors: [{ pointer: '/blockId', reason: 'invalid' }],
         }),
       ),
     ).toBe(m.ai_refused_failed());

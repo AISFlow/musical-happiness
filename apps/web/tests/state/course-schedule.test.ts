@@ -3,7 +3,7 @@
  * redistribution, personal planned-date overrides, and workspace "today's
  * learning" tests across all time zones (`tools/test-zones.ts`).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   deleteCourseSchedule,
@@ -15,6 +15,9 @@ import {
   redistributeMyCourseSchedule,
 } from '$lib/api/course-schedules.ts';
 import type { WikiRequest } from '$lib/api/wikis.ts';
+import { fieldErrorsFromBackend } from '$lib/features/course/course-schedule-labels.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import {
   distributeUnits,
   outlineUnits,
@@ -355,5 +358,47 @@ describe('in-memory course schedule contract & store integration', () => {
     const feed = await made.backend.course.learningToday(wsId);
     expect(feed.todayUnits.map((item) => item.courseId)).toEqual([live.id]);
     expect(feed.overdueUnits).toEqual([]);
+  });
+});
+
+describe('fieldErrorsFromBackend', () => {
+  afterEach(() => {
+    void setLocale('en', { reload: false });
+  });
+
+  it('distinguishes schedule refusal codes without prose detail in both languages', async () => {
+    const hangul = /[가-힣]/;
+    for (const locale of ['en', 'ko'] as const) {
+      await setLocale(locale, { reload: false });
+      const span = fieldErrorsFromBackend(
+        new BackendError(400, { errors: [{ pointer: '/targetDate', reason: 'too_long' }] }),
+      );
+      expect(span.targetDate).toBe(m.course_schedule_error_span_too_long({ max: 3660 }));
+
+      const beforeStart = fieldErrorsFromBackend(
+        new BackendError(400, { errors: [{ pointer: '/targetDate', reason: 'invalid' }] }),
+      );
+      expect(beforeStart.targetDate).toBe(m.course_schedule_error_target_before_start());
+
+      const badMask = fieldErrorsFromBackend(
+        new BackendError(400, { errors: [{ pointer: '/studyDays', reason: 'out_of_range' }] }),
+      );
+      expect(badMask.studyDays).toBe(m.course_schedule_error_study_days());
+
+      const noDays = fieldErrorsFromBackend(
+        new BackendError(400, { errors: [{ pointer: '/studyDays', reason: 'invalid' }] }),
+      );
+      expect(noDays.studyDays).toBe(m.course_schedule_error_no_study_days());
+
+      for (const line of [
+        span.targetDate,
+        beforeStart.targetDate,
+        badMask.studyDays,
+        noDays.studyDays,
+      ]) {
+        if (locale === 'ko') expect(line).toMatch(hangul);
+        else expect(line).not.toMatch(hangul);
+      }
+    }
   });
 });

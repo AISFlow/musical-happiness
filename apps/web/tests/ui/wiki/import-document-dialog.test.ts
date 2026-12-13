@@ -163,7 +163,7 @@ describe('ImportDocumentDialog lifecycle and refusal handling', () => {
       vi.spyOn(made.store, 'importDocumentPage').mockRejectedValueOnce(
         new BackendError(400, {
           detail: 'parent not found',
-          errors: [{ pointer: '/parentId', detail: 'parent not found', reason: 'not_found' }],
+          errors: [{ pointer: '/parentId', reason: 'not_found' }],
         }),
       );
       const onImported = vi.fn();

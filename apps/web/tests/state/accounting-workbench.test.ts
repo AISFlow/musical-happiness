@@ -186,7 +186,7 @@ describe('the accounting data workbench', () => {
       problemOf(
         new BackendError(400, {
           detail: 'the accounting data service refused the extraction (bad)',
-          errors: [{ pointer: '/limit', reason: 'range', detail: 'out of range' }],
+          errors: [{ pointer: '/limit', reason: 'range' }],
         }),
       ),
     ).toEqual({ kind: 'invalid' });
@@ -198,7 +198,7 @@ describe('the accounting data workbench', () => {
     });
     const board = new BackendError(404, {
       detail: 'board not found',
-      errors: [{ pointer: '/containerId', reason: 'not_found', detail: 'board not found' }],
+      errors: [{ pointer: '/containerId', reason: 'not_found' }],
     });
     expect(problemOf(board).kind).toBe('failed');
 

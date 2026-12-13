@@ -158,13 +158,13 @@ export class MemoryPrivacy implements PersonalPrivacy {
     const ageRequired = termsRequired || privacyRequired;
     const errors: InvalidInput[] = [];
     if (termsRequired && !request.acceptedTerms) {
-      errors.push(refusedMember('acceptedTerms', 'terms agreement is required', 'required'));
+      errors.push(refusedMember('acceptedTerms', 'required'));
     }
     if (privacyRequired && !request.acceptedPrivacy) {
-      errors.push(refusedMember('acceptedPrivacy', 'privacy agreement is required', 'required'));
+      errors.push(refusedMember('acceptedPrivacy', 'required'));
     }
     if (ageRequired && !request.confirmedAge) {
-      errors.push(refusedMember('confirmedAge', 'age 14+ confirmation is required', 'required'));
+      errors.push(refusedMember('confirmedAge', 'required'));
     }
     if (
       !termsRequired &&
@@ -173,9 +173,7 @@ export class MemoryPrivacy implements PersonalPrivacy {
       !request.acceptedPrivacy &&
       !request.confirmedAge
     ) {
-      errors.push(
-        refusedMember('acceptedTerms', 'at least one consent confirmation is required', 'required'),
-      );
+      errors.push(refusedMember('acceptedTerms', 'required'));
     }
     if (errors.length > 0) {
       throw new BackendError(400, { detail: 'consent confirmation incomplete', errors });
