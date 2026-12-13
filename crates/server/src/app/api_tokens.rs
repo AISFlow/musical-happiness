@@ -18,7 +18,7 @@ use crate::auth::now_millis;
 use crate::error::AppError;
 
 /// The most workspaces one token names.
-pub(crate) const MAX_TOKEN_WORKSPACES: usize = fvoci_model::API_TOKEN_MAX_WORKSPACES;
+pub(crate) const MAX_TOKEN_WORKSPACES: usize = 50;
 
 /// The longest a token lasts that reaches an organization that takes only sessions
 /// made through its provider, in days: what such an organization asks of who signs in
