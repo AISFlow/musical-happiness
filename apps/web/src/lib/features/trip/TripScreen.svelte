@@ -25,6 +25,8 @@
   import TripHead from './TripHead.svelte';
   import TripNotePane from './TripNotePane.svelte';
   import TripNotesNav from './TripNotesNav.svelte';
+  import TripPlaceTools from './TripPlaceTools.svelte';
+  import TripRouteCalc, { type RoutePlaceOption } from './TripRouteCalc.svelte';
   import TripRouteMap from './TripRouteMap.svelte';
 
   interface Props {
@@ -52,6 +54,8 @@
     onReplace?: ((file: File) => void) | undefined;
     /** Self-hosted same-origin PMTiles vector basemap config, when configured on the server. */
     basemap?: MapBasemapConfig | undefined;
+    /** Inserts a Markdown place link into the open trip note; undefined when read-only. */
+    onInsertPlace?: ((markdown: string) => Promise<boolean> | boolean) | undefined;
   }
 
   let {
@@ -70,6 +74,7 @@
     notice,
     onReplace,
     basemap,
+    onInsertPlace,
   }: Props = $props();
 
   /** The map of the open note alone, or of the whole trip. */
@@ -167,6 +172,28 @@
       : undefined,
   );
 
+  const geoToolsAllowed = $derived(Boolean(edit && trip.settings.allowExternalGeo));
+  const routePlaces = $derived<RoutePlaceOption[]>([
+    ...mapped.stops.map((stop) => ({
+      id: stop.id,
+      label: stop.title || `${stop.lat.toFixed(4)}, ${stop.lng.toFixed(4)}`,
+      lat: stop.lat,
+      lng: stop.lng,
+    })),
+    ...mapped.lodgings.map((mark) => ({
+      id: mark.id,
+      label: mark.title || `${mark.lat.toFixed(4)}, ${mark.lng.toFixed(4)}`,
+      lat: mark.lat,
+      lng: mark.lng,
+    })),
+    ...mapped.planB.map((mark) => ({
+      id: mark.id,
+      label: mark.title || `${mark.lat.toFixed(4)}, ${mark.lng.toFixed(4)}`,
+      lat: mark.lat,
+      lng: mark.lng,
+    })),
+  ]);
+
   function deleteNote(): void {
     if (!edit || !note) return;
     const at = trip.notes.findIndex((one) => one.id === note.id);
@@ -244,6 +271,12 @@
           <p class="trip-map-empty" data-testid="trip-map-empty">{m.trip_map_empty()}</p>
         {/if}
       </section>
+      {#if geoToolsAllowed && edit}
+        {#if routePlaces.length >= 2}
+          <TripRouteCalc {edit} places={routePlaces} />
+        {/if}
+        <TripPlaceTools {edit} geoStatus={trip.geoStatus} {onInsertPlace} />
+      {/if}
       <section class="trip-money" data-testid="trip-money-pane">
         <ExpensesTab {trip} {edit} {files} {locale} />
       </section>

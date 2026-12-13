@@ -1,0 +1,336 @@
+/**
+ * Component tests for trip geo tools (`searchTripPlaces`, `parseTripLocation`,
+ * `computeTripRoute`) inside `TripScreen`:
+ * - nothing offered and nothing sent when `settings.allowExternalGeo` is false
+ * - when `allowExternalGeo` is true, searches places, parses map links, and
+ *   computes routes between stops, showing refusals beside controls while
+ *   preserving typed inputs
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import TripScreen from '$lib/features/trip/TripScreen.svelte';
+import type { TripFiles } from '$lib/features/trip/trip-files.ts';
+import type { TripShown } from '$lib/features/trip/trip-format.ts';
+import { BackendError } from '$lib/state/problems.ts';
+import type { TripStore } from '$lib/state/trip.svelte.ts';
+import type { Trips } from '$lib/state/trip-types.ts';
+
+const savedResizeObserver = globalThis.ResizeObserver;
+
+beforeEach(() => {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+
+afterEach(() => {
+  cleanup();
+  globalThis.ResizeObserver = savedResizeObserver;
+  vi.restoreAllMocks();
+});
+
+function makeTrip(options: { allowExternalGeo: boolean; externalGeoAllowed?: boolean }): TripShown {
+  const geoAllowed = options.externalGeoAllowed ?? options.allowExternalGeo;
+  return {
+    container: {
+      id: 'trip-1',
+      workspaceId: 'ws-1',
+      kind: 'trip',
+      title: 'Tokyo',
+      icon: '✈️',
+      description: '',
+      isTemplate: false,
+      visibility: 'private',
+      minimumRole: 'none',
+      createdBy: 'u1',
+      createdAt: 1,
+      updatedAt: 1,
+      cardProperties: [],
+      properties: {},
+      viewOrder: [],
+    },
+    notes: [
+      {
+        id: 'note-1',
+        tripId: 'trip-1',
+        title: 'Day 1',
+        sectionKind: 'day',
+        dayDate: '2027-05-01',
+        order: 'a0',
+        body: null,
+        tasksDone: 0,
+        tasksTotal: 0,
+        createdBy: 'u1',
+        modifiedBy: 'u1',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    extractedPlaces: [
+      {
+        noteId: 'note-1',
+        sectionKind: 'day',
+        dayDate: '2027-05-01',
+        ordinal: 1,
+        line: 1,
+        label: 'Shibuya Station',
+        lat: 35.658,
+        lng: 139.7016,
+        source: 'google_maps_url',
+      },
+      {
+        noteId: 'note-1',
+        sectionKind: 'day',
+        dayDate: '2027-05-01',
+        ordinal: 2,
+        line: 2,
+        label: 'Tokyo Tower',
+        lat: 35.6586,
+        lng: 139.7454,
+        source: 'google_maps_url',
+      },
+    ],
+    daySummaries: [
+      {
+        noteId: 'note-1',
+        dayDate: '2027-05-01',
+        placeCount: 2,
+        distanceKm: 4.1,
+        minutes: 20,
+        legs: [],
+      },
+    ],
+    travelers: [],
+    expenses: [],
+    settings: {
+      containerId: 'trip-1',
+      allowExternalGeo: options.allowExternalGeo,
+      homeCurrency: 'KRW',
+      defaultTripCurrency: 'JPY',
+      exchangeRates: {},
+      shareHideExpenses: false,
+      shareHideSensitiveNotes: false,
+      startDate: '2027-05-01',
+      endDate: '2027-05-03',
+      updatedAt: 1,
+    },
+    geoStatus: {
+      effectiveSource: geoAllowed ? 'org' : 'none',
+      externalGeoAllowed: geoAllowed,
+      operatorKeyAvailable: false,
+    },
+    settlement: {
+      homeCurrency: 'KRW',
+      totalHomeMinor: 0,
+      totalsByCategory: [],
+      totalsByCurrency: [],
+      totalsByDay: [],
+      transfers: [],
+      travelerBalances: [],
+      unassignedExpenseIds: [],
+      unassignedHomeMinor: 0,
+      unmappedCurrencies: [],
+    },
+  };
+}
+
+function makeEditStore(api: Partial<Trips>): TripStore {
+  return {
+    workspaceId: 'ws-1',
+    tripId: 'trip-1',
+    canEdit: true,
+    canShare: true,
+    canDelete: true,
+    problem: undefined,
+    closed: false,
+    api: () => Promise.resolve(api as unknown as Trips),
+  } as unknown as TripStore;
+}
+
+const FILES: TripFiles = {
+  upload: vi.fn(),
+  open: vi.fn(),
+};
+
+describe('trip geo tools in TripScreen', () => {
+  it('offers nothing and sends nothing when allow_external_geo is off', async () => {
+    const searchPlaces = vi.fn();
+    const parseLocation = vi.fn();
+    const computeRoute = vi.fn();
+
+    render(TripScreen, {
+      props: {
+        trip: makeTrip({ allowExternalGeo: false }),
+        edit: makeEditStore({ searchPlaces, parseLocation, computeRoute }),
+        noteId: 'note-1',
+        onNote: vi.fn(),
+        files: FILES,
+        locale: 'en',
+        tab: 'map',
+        onTab: vi.fn(),
+        own: true,
+      },
+    });
+
+    await Promise.resolve();
+    expect(screen.queryByTestId('trip-geo-places')).toBeNull();
+    expect(screen.queryByTestId('trip-geo-route')).toBeNull();
+    expect(searchPlaces).not.toHaveBeenCalled();
+    expect(parseLocation).not.toHaveBeenCalled();
+    expect(computeRoute).not.toHaveBeenCalled();
+  });
+
+  it('wires searchTripPlaces, parseTripLocation, and computeTripRoute when allow_external_geo is on', async () => {
+    const searchPlaces = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          googlePlaceId: 'place-1',
+          title: 'Senso-ji',
+          formattedAddress: '2-3-1 Asakusa, Taito',
+          lat: 35.7148,
+          lng: 139.7967,
+        },
+      ])
+      .mockRejectedValueOnce(
+        new BackendError(429, { detail: 'rate limited', reason: 'geo_rate_limited' }),
+      );
+    const parseLocation = vi
+      .fn()
+      .mockResolvedValueOnce({
+        lat: 35.6762,
+        lng: 139.6503,
+        label: 'Meiji Shrine',
+        source: 'google_maps_url',
+      })
+      .mockRejectedValueOnce(new BackendError(400, { detail: 'invalid location' }));
+    const computeRoute = vi
+      .fn()
+      .mockResolvedValueOnce({
+        distanceKm: 5.2,
+        transitMinutes: 18,
+        source: 'google_routes',
+        routePolyline: null,
+      })
+      .mockRejectedValueOnce(
+        new BackendError(503, { detail: 'unavailable', reason: 'geo_unavailable' }),
+      );
+    const onInsertPlace = vi.fn().mockResolvedValue(true);
+
+    render(TripScreen, {
+      props: {
+        trip: makeTrip({ allowExternalGeo: true, externalGeoAllowed: true }),
+        edit: makeEditStore({ searchPlaces, parseLocation, computeRoute }),
+        noteId: 'note-1',
+        onNote: vi.fn(),
+        files: FILES,
+        locale: 'en',
+        tab: 'map',
+        onTab: vi.fn(),
+        own: true,
+        onInsertPlace,
+      },
+    });
+
+    // 1. Place search: succeeds, inserts Markdown link, then shows rate-limit refusal keeping input.
+    const searchInput = screen.getByTestId<HTMLInputElement>('trip-geo-search-input');
+    await fireEvent.input(searchInput, { target: { value: 'Senso-ji' } });
+    await fireEvent.click(screen.getByTestId('trip-geo-search-submit'));
+
+    await screen.findByText('Senso-ji');
+    expect(searchPlaces).toHaveBeenCalledWith(
+      'ws-1',
+      'trip-1',
+      'Senso-ji',
+      expect.any(AbortSignal),
+    );
+    await fireEvent.click(screen.getByTestId('trip-geo-search-insert'));
+    await waitFor(() => {
+      expect(onInsertPlace).toHaveBeenCalledWith(
+        '[Senso-ji](https://www.google.com/maps/search/?api=1&query=35.7148,139.7967)',
+      );
+    });
+
+    await fireEvent.input(searchInput, { target: { value: 'Shinjuku' } });
+    await fireEvent.click(screen.getByTestId('trip-geo-search-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('trip-geo-search-error')).toHaveTextContent(
+        'Too many map lookups recently',
+      );
+    });
+    expect(searchInput.value).toBe('Shinjuku');
+
+    // 2. Parse map link: succeeds, inserts link, then shows 400 refusal keeping input.
+    const parseInput = screen.getByTestId<HTMLInputElement>('trip-geo-parse-input');
+    await fireEvent.input(parseInput, {
+      target: { value: 'https://maps.google.com/?q=35.6762,139.6503' },
+    });
+    await fireEvent.click(screen.getByTestId('trip-geo-parse-submit'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('trip-geo-parse-result')).toHaveTextContent(
+        '35.6762, 139.6503 · Meiji Shrine',
+      );
+    });
+    await fireEvent.click(screen.getByTestId('trip-geo-parse-insert'));
+    await waitFor(() => {
+      expect(onInsertPlace).toHaveBeenCalledWith(
+        '[Meiji Shrine](https://www.google.com/maps/search/?api=1&query=35.6762,139.6503)',
+      );
+    });
+
+    await fireEvent.input(parseInput, { target: { value: 'not-a-place' } });
+    await fireEvent.click(screen.getByTestId('trip-geo-parse-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('trip-geo-parse-error')).toBeTruthy();
+    });
+    expect(parseInput.value).toBe('not-a-place');
+
+    // 3. Compute route between stops: succeeds, then shows 503 refusal.
+    await fireEvent.change(screen.getByTestId('trip-geo-route-mode'), {
+      target: { value: 'walk' },
+    });
+    await fireEvent.click(screen.getByTestId('trip-geo-route-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('trip-geo-route-result')).toHaveTextContent(
+        '5.2 km · 18 min · Map directions',
+      );
+    });
+    expect(computeRoute).toHaveBeenCalledWith(
+      'ws-1',
+      'trip-1',
+      { lat: 35.658, lng: 139.7016 },
+      { lat: 35.6586, lng: 139.7454 },
+      'walk',
+    );
+
+    await fireEvent.click(screen.getByTestId('trip-geo-route-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('trip-geo-route-error')).toHaveTextContent(
+        'The map service did not answer right now',
+      );
+    });
+  });
+
+  it('disables place search when allow_external_geo is on but no org map key is configured', () => {
+    render(TripScreen, {
+      props: {
+        trip: makeTrip({ allowExternalGeo: true, externalGeoAllowed: false }),
+        edit: makeEditStore({}),
+        noteId: 'note-1',
+        onNote: vi.fn(),
+        files: FILES,
+        locale: 'en',
+        tab: 'map',
+        onTab: vi.fn(),
+      },
+    });
+
+    expect(screen.getByTestId('trip-geo-search-input')).toBeDisabled();
+    expect(screen.getByTestId('trip-geo-search-submit')).toBeDisabled();
+    expect(screen.getByTestId('trip-geo-search-unset')).toBeTruthy();
+  });
+});

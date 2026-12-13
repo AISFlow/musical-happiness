@@ -7,6 +7,7 @@
   Fetched as its own chunk the first time a trip is opened.
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import LinkIcon from '@lucide/svelte/icons/link';
   import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
@@ -115,6 +116,15 @@
     untrack(() => (tripId ? takeImportNote(tripId) : undefined)),
   );
 
+  let noteEditor: { noteId: string; editor: TiptapEditor } | undefined;
+
+  async function insertPlace(targetNoteId: string, markdown: string): Promise<boolean> {
+    const held = noteEditor;
+    if (held?.noteId !== targetNoteId) return false;
+    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
+    return appendMarkdown(held.editor, markdown);
+  }
+
   function replace(file: File): void {
     const current = store;
     if (!current) return;
@@ -200,9 +210,20 @@
     {basemap}
     notice={importNote ? imported : undefined}
     onReplace={store.canEdit ? replace : undefined}
+    onInsertPlace={store.canEdit && noteId
+      ? (markdown: string) => insertPlace(noteId, markdown)
+      : undefined}
   >
     {#snippet noteBody()}
-      {#if opened}<TripNoteBody note={opened} trip={store} />{/if}
+      {#if opened}
+        <TripNoteBody
+          note={opened}
+          trip={store}
+          onEditor={(editor: TiptapEditor) => {
+            noteEditor = { noteId: opened.noteId, editor };
+          }}
+        />
+      {/if}
     {/snippet}
     {#snippet tools()}
       {#if store.canShare}

@@ -5,6 +5,8 @@
   it in its note's place; a trip read by its link shows the body as read.
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
+
   import { keepVersion, noteVersions } from '$lib/features/card/body-versions.svelte.ts';
   import CardBody from '$lib/features/card/CardBody.svelte';
   import CardComments from '$lib/features/card/CardComments.svelte';
@@ -16,9 +18,10 @@
   interface Props {
     note: TripNoteStore;
     trip: TripStore;
+    onEditor?: ((editor: TiptapEditor) => void) | undefined;
   }
 
-  let { note, trip }: Props = $props();
+  let { note, trip, onEditor }: Props = $props();
 
   const host = $derived.by(() => {
     const workspace = note.workspace;
@@ -40,6 +43,7 @@
   of="page"
   testId="trip-note-body"
   keep={() => keepVersion(noteVersions(note))}
+  {onEditor}
 />
 {#if note.status === 'ready' && note.comments.status === 'ready'}
   <CardComments
