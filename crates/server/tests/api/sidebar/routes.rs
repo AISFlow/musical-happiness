@@ -157,7 +157,6 @@ async fn create_category_answers_the_stored_category() {
             "workspaceId": ROOT_WORKSPACE_ID,
             "createdAt": created.created_at,
             "updatedAt": created.created_at,
-            "collapsed": false,
             // Preserved quirk: a category created at the top is stored one place down.
             "sortOrder": 10,
             "type": "custom",
@@ -167,7 +166,7 @@ async fn create_category_answers_the_stored_category() {
     assert!(is_id(&created.id), "a generated identifier: {}", created.id);
     assert!(created.created_at > 0, "a creation time");
 
-    // What the client may choose: the times, the collapsed state and the type. A
+    // What the client may choose: the times and the type. A
     // negative sort order counts as zero and a `sorting` member is no member of a
     // category. The identifier is the server's to make.
     let response = th
@@ -181,7 +180,6 @@ async fn create_category_answers_the_stored_category() {
                 "sortOrder": -5,
                 "createdAt": 5,
                 "sorting": "alpha",
-                "collapsed": true,
                 "type": "system",
             }),
         )
@@ -198,7 +196,6 @@ async fn create_category_answers_the_stored_category() {
             "workspaceId": ROOT_WORKSPACE_ID,
             "createdAt": 5,
             "updatedAt": 5,
-            "collapsed": true,
             "sortOrder": 10,
             "type": "system",
         }),
@@ -407,11 +404,12 @@ async fn create_category_refuses_invalid_requests() {
     th.teardown().await;
 }
 
-/// What changing a category answers and changes: the name and the collapsed state, and
-/// of a system category the collapsed state only. Another user's category, one of
-/// another workspace and one that does not exist answer alike.
+/// What changing a category answers and changes: the display name alone, while a
+/// system category keeps its name and removed `collapsed` is rejected as an unknown
+/// field. Another user's category, one of another workspace and one that does not exist
+/// answer alike.
 #[tokio::test]
-async fn patch_category_changes_the_name_and_the_collapsed_state_only() {
+async fn patch_category_changes_the_name_only_and_rejects_collapsed() {
     let th = Setup::native().start().await.init_basic().await;
     let user = th.client.me().await;
     // Read first: that makes the default category, which goes before the others.
@@ -425,35 +423,32 @@ async fn patch_category_changes_the_name_and_the_collapsed_state_only() {
         create_category(&th.client, &category(ROOT_WORKSPACE_ID, &user.id, "Cat A")).await;
     let path = format!("{ROOT_WS}/categories/{}", created.id);
 
-    let response = th
-        .client
-        .patch(&path, &json!({"name": " Cat A2 ", "collapsed": true}))
-        .await;
+    th.client
+        .patch(&path, &json!({"collapsed": true}))
+        .await
+        .check_bad_request();
+
+    let response = th.client.patch(&path, &json!({"name": " Cat A2 "})).await;
     let updated: Category = response.ok_json();
     assert_eq!(
         updated,
         Category {
             name: "Cat A2".to_owned(),
-            collapsed: true,
             updated_at: updated.updated_at,
             ..created.clone()
         },
-        "the name and the collapsed state changed, and nothing else"
+        "the name changed, and nothing else"
     );
 
     let response = th
         .client
         .patch(
             &format!("{ROOT_WS}/categories/{}", system.id),
-            &json!({"name": "Renamed", "collapsed": true}),
+            &json!({"name": "Renamed"}),
         )
         .await;
-    let collapsed: Category = response.ok_json();
-    assert_eq!(
-        collapsed.name, system.name,
-        "a system category keeps its name"
-    );
-    assert!(collapsed.collapsed, "and collapses");
+    let kept: Category = response.ok_json();
+    assert_eq!(kept.name, system.name, "a system category keeps its name");
 
     let theirs = create_category(
         &th.client2,

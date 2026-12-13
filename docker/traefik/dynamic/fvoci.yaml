@@ -1,0 +1,60 @@
+# Traefik v3 dynamic routing for `docker compose -f docker/compose.yaml --profile proxy`
+# (HTTPS :443 only -> http://fvoci:8000).
+# - No buffering middleware is attached so SSE (`text/event-stream`) and streaming
+#   uploads/downloads flow unbuffered.
+# - Higher-priority `fvoci-passthrough` bypasses `fvoci-compress` on `/dav/` (WebDAV GET)
+#   and `/api/geo/` (PMTiles) so 206 Partial Content Range responses preserve exact
+#   Content-Length and avoid re-compressing binary/Office/HWPX payloads.
+
+http:
+  routers:
+    fvoci-passthrough:
+      entryPoints:
+        - websecure
+      priority: 100
+      rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && (PathPrefix(`/dav/`) || PathPrefix(`/api/geo/`))'
+      # Behind CloudFront, require an exact custom origin header value (never presence-only):
+      # rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && Header(`X-Origin-Verify`, `<exact-secret>`) && (PathPrefix(`/dav/`) || PathPrefix(`/api/geo/`))'
+      tls:
+        certResolver: letsencrypt
+      service: fvoci
+
+    fvoci:
+      entryPoints:
+        - websecure
+      rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`)'
+      # Behind CloudFront, require an exact custom origin header value (never presence-only)
+      # so distributions from other AWS accounts cannot bypass your WAF:
+      # rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && Header(`X-Origin-Verify`, `<exact-secret>`)'
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - fvoci-compress
+      service: fvoci
+
+  middlewares:
+    fvoci-compress:
+      compress:
+        encodings:
+          - zstd
+          - br
+          - gzip
+        minResponseBodyBytes: 256
+        # Compress text/JSON/SVG only; excludes text/event-stream, PMTiles, archives,
+        # PDFs, Office/HWPX files, media, and application/octet-stream automatically.
+        includedContentTypes:
+          - text/html
+          - text/plain
+          - text/css
+          - application/javascript
+          - text/javascript
+          - application/json
+          - application/problem+json
+          - application/xml
+          - image/svg+xml
+
+  services:
+    fvoci:
+      loadBalancer:
+        servers:
+          - url: "http://fvoci:8000"

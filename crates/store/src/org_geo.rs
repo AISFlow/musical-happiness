@@ -4,7 +4,7 @@
 //! The store holds only the AES-256-GCM ciphertext (`encrypted_api_key`) sealed by the
 //! server and a masked trailing hint (`key_hint`); plaintext keys never reach SQL or logs.
 
-use fvoci_model::AuditAction;
+use fvoci_model::{AuditAction, AuditSettingChange};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
@@ -122,7 +122,7 @@ impl Store {
             let before = existing.clone().unwrap_or_default();
             let mut changed = changed_names(&before, change);
             if existing.is_none() && changed.is_empty() {
-                changed.push("enabled");
+                changed.push(AuditSettingChange::Enabled);
             }
             if changed.is_empty() {
                 return Ok(before);
@@ -159,7 +159,7 @@ impl Store {
                 .ok_or_else(|| StoreError::not_found("organization"))?;
             let org_id = scope.org_id().unwrap_or_default();
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgGeoUpdated, &org_id)
-                .with_detail(&changed.join(","));
+                .with_changes(changed);
             audit::record_entry(scope, &entry).await?;
             Ok(stored)
         })
@@ -188,7 +188,7 @@ impl Store {
             scope.execute(sql).await?;
             let org_id = scope.org_id().unwrap_or_default();
             let entry = AuditEntry::new("", actor_id, AuditAction::OrgGeoUpdated, &org_id)
-                .with_detail("deleted");
+                .with_changes(vec![AuditSettingChange::Deleted]);
             audit::record_entry(scope, &entry).await?;
             Ok(OrgGeoSettings::default())
         })
@@ -202,15 +202,15 @@ async fn read(scope: &mut Scope<'_>) -> Result<Option<OrgGeoSettings>, StoreErro
     scope.first(sql).await
 }
 
-fn changed_names(before: &OrgGeoSettings, change: &OrgGeoChange) -> Vec<&'static str> {
+fn changed_names(before: &OrgGeoSettings, change: &OrgGeoChange) -> Vec<AuditSettingChange> {
     let mut changed = Vec::new();
     if before.enabled != change.enabled {
-        changed.push("enabled");
+        changed.push(AuditSettingChange::Enabled);
     }
     match change.api_key {
-        GeoApiKeyChange::Set { .. } => changed.push("key_set"),
+        GeoApiKeyChange::Set { .. } => changed.push(AuditSettingChange::KeySet),
         GeoApiKeyChange::Clear if before.encrypted_api_key.is_some() => {
-            changed.push("key_cleared");
+            changed.push(AuditSettingChange::KeyCleared);
         }
         GeoApiKeyChange::Keep | GeoApiKeyChange::Clear => {}
     }

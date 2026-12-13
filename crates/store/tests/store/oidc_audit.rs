@@ -280,7 +280,7 @@ async fn a_workspaces_records_tell_no_identity_whatever_is_stored() {
     ] {
         test.execute_unchecked(&format!(
             "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, action, target_id, \
-             created_at, actor_kind, detail, identity) VALUES ('{id}', '{}', {workspace}, \
+             created_at, actor_kind, issuer, identity) VALUES ('{id}', '{}', {workspace}, \
              '{actor}', 'oidc_identity_bound', '{}', {}, 'person', \
              'https://issuer.example.test', 'someone@example.test')",
             test.org_id,
@@ -315,5 +315,253 @@ async fn a_workspaces_records_tell_no_identity_whatever_is_stored() {
         told(&of_org),
         [(of_organization, Some("someone@example.test".to_owned()))]
     );
+    test.teardown().await;
+}
+
+const INVALID_AUDIT_ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
+    (
+        "org_ai_updated missing changes",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "NULL",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated empty changes",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "ARRAY[]::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated zero-based 1D changes",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "'[0:0]={enabled}'::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated duplicate changes",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "ARRAY['enabled', 'enabled']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated 2D changes",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "ARRAY[['enabled']]::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated NULL element",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "ARRAY['enabled', NULL]::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_ai_updated disallowed setting",
+        "audit_log_changes_check",
+        "org_ai_updated",
+        "ARRAY['endpoint']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_embeddings_updated disallowed setting",
+        "audit_log_changes_check",
+        "org_embeddings_updated",
+        "ARRAY['opencode_plan']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_geo_updated disallowed setting",
+        "audit_log_changes_check",
+        "org_geo_updated",
+        "ARRAY['model']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "unrelated action with changes",
+        "audit_log_changes_check",
+        "sso_released",
+        "ARRAY['enabled']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "oidc_identity_bound missing issuer",
+        "audit_log_issuer_check",
+        "oidc_identity_bound",
+        "NULL",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "oidc_former_provider_kept blank issuer",
+        "audit_log_issuer_check",
+        "oidc_former_provider_kept",
+        "NULL",
+        "'   '",
+        "NULL",
+    ),
+    (
+        "unrelated action with issuer",
+        "audit_log_issuer_check",
+        "sso_released",
+        "NULL",
+        "'https://issuer.example'",
+        "NULL",
+    ),
+    (
+        "api_token_revoked missing token_prefix",
+        "audit_log_token_prefix_check",
+        "api_token_revoked",
+        "NULL",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "api_token_revoked blank token_prefix",
+        "audit_log_token_prefix_check",
+        "api_token_revoked",
+        "NULL",
+        "NULL",
+        "' '",
+    ),
+    (
+        "api_token_revoked malformed token_prefix",
+        "audit_log_token_prefix_check",
+        "api_token_revoked",
+        "NULL",
+        "NULL",
+        "'fvoci_1234'",
+    ),
+    (
+        "api_token_revoked over-long token_prefix",
+        "audit_log_token_prefix_check",
+        "api_token_revoked",
+        "NULL",
+        "NULL",
+        "'fvoci_pat_abcdef7'",
+    ),
+    (
+        "unrelated action with token_prefix",
+        "audit_log_token_prefix_check",
+        "api_tokens_enabled",
+        "NULL",
+        "NULL",
+        "'fvoci_pat_abcdef'",
+    ),
+    (
+        "org_ai_updated with issuer too",
+        "audit_log_issuer_check",
+        "org_ai_updated",
+        "ARRAY['enabled']::text[]",
+        "'https://issuer.example'",
+        "NULL",
+    ),
+];
+
+const VALID_AUDIT_ROWS: &[(&str, &str, &str, &str)] = &[
+    (
+        "org_ai_updated",
+        "ARRAY['enabled', 'key_set']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_embeddings_updated",
+        "ARRAY['provider', 'endpoint', 'private_only']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "org_geo_updated",
+        "ARRAY['deleted']::text[]",
+        "NULL",
+        "NULL",
+    ),
+    (
+        "oidc_former_provider_kept",
+        "NULL",
+        "'https://before.example'",
+        "NULL",
+    ),
+    ("api_token_revoked", "NULL", "NULL", "'fvoci_pat_123456'"),
+    ("container_copied_out", "NULL", "NULL", "NULL"),
+];
+
+fn assert_check_violation(error: fvoci_store::StoreError, expected_constraint: &str, label: &str) {
+    match error {
+        fvoci_store::StoreError::Database(sqlx::Error::Database(db)) => {
+            assert_eq!(db.code().as_deref(), Some("23514"), "{label}: {db}");
+            assert_eq!(db.constraint(), Some(expected_constraint), "{label}: {db}");
+        }
+        other => panic!("{label}: expected 23514 {expected_constraint}, got {other:?}"),
+    }
+}
+
+/// Typed `audit_log` columns (`changes`, `issuer`, `token_prefix`) enforce per-action
+/// SQL `CHECK` invariants: required when the action carries them, rejected for unrelated
+/// actions, setting names restricted to unique 1-based closed sets, and `token_prefix`
+/// restricted to the canonical short prefix format.
+#[tokio::test]
+async fn audit_log_typed_columns_enforce_action_check_invariants() {
+    let test = common::setup().await;
+    let actor = common::user(&test, "administrator").await;
+    let org = &test.org_id;
+    let at = time_sql(1);
+
+    for (label, constraint, action, changes_sql, issuer_sql, prefix_sql) in INVALID_AUDIT_ROWS {
+        let id = new_id();
+        let error = test
+            .execute_unchecked(&format!(
+                "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+                 created_at, changes, issuer, token_prefix) VALUES ('{id}', '{org}', '{actor}', \
+                 'person', '{action}', '{org}', {at}, {changes_sql}, {issuer_sql}, {prefix_sql})"
+            ))
+            .await
+            .expect_err(label);
+        assert_check_violation(error, constraint, label);
+    }
+
+    let full_length_placeholder = format!("'fvoci_pat_{}'", "a".repeat(43));
+    let full_length_error = test
+        .execute_unchecked(&format!(
+            "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+             created_at, changes, issuer, token_prefix) VALUES ('{}', '{org}', '{actor}', \
+             'person', 'api_token_revoked', '{org}', {at}, NULL, NULL, {full_length_placeholder})",
+            new_id()
+        ))
+        .await
+        .expect_err("full-length placeholder token_prefix must be rejected");
+    assert_check_violation(
+        full_length_error,
+        "audit_log_token_prefix_check",
+        "api_token_revoked full-length token",
+    );
+
+    for (action, changes_sql, issuer_sql, prefix_sql) in VALID_AUDIT_ROWS {
+        let id = new_id();
+        test.execute_unchecked(&format!(
+            "INSERT INTO audit_log (id, org_id, actor_id, actor_kind, action, target_id, \
+             created_at, changes, issuer, token_prefix) VALUES ('{id}', '{org}', '{actor}', \
+             'person', '{action}', '{org}', {at}, {changes_sql}, {issuer_sql}, {prefix_sql})"
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("{action} should satisfy CHECK: {error}"));
+    }
+
     test.teardown().await;
 }

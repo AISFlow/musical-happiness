@@ -22,6 +22,44 @@ export type SkipReason =
 export type PieceKind = 'page' | 'passage';
 export type CitationTargetKind = 'card' | 'wiki_page';
 export type BibliographyFormat = 'bibtex' | 'ris';
+export type AnnotationType = 'highlight' | 'note' | 'image' | 'ink' | 'underline';
+
+export interface AnnotationPosition {
+  pageIndex: number;
+  paths?: number[][][] | null;
+  rects?: number[][];
+  rotation?: number | null;
+}
+
+export interface LibraryAnnotation {
+  annotationKey: string;
+  annotationType: AnnotationType;
+  attachmentKey?: string | null;
+  color?: string | null;
+  comment?: string | null;
+  createdAt: number;
+  itemKey: string;
+  itemVersion: number;
+  libraryId: string;
+  ownerId: string;
+  pageLabel?: string | null;
+  position: AnnotationPosition;
+  sortIndex?: string | null;
+  text?: string | null;
+  updatedAt: number;
+}
+
+export interface LibraryAnnotationsPage {
+  annotations: LibraryAnnotation[];
+  nextCursor: string | null;
+}
+
+export interface ListLibraryAnnotationsQuery {
+  libraryId?: string | undefined;
+  itemKey?: string | undefined;
+  limit?: number | undefined;
+  after?: string | undefined;
+}
 
 export interface LibraryAuthor {
   family?: string | null;
@@ -326,6 +364,29 @@ export interface LibraryApi {
     request: CreateCitationRequest,
   ): Promise<PaperCitationView>;
   deleteCardCitation(workspaceId: string, cardId: string, citationId: string): Promise<void>;
+  listBlockCitations?(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    signal?: AbortSignal,
+  ): Promise<PaperCitationView[]>;
+  createBlockCitation?(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    request: CreateCitationRequest,
+  ): Promise<PaperCitationView>;
+  deleteBlockCitation?(
+    workspaceId: string,
+    containerId: string,
+    blockId: string,
+    citationId: string,
+  ): Promise<void>;
+  listAnnotations?(
+    workspaceId: string,
+    query?: ListLibraryAnnotationsQuery,
+    signal?: AbortSignal,
+  ): Promise<LibraryAnnotationsPage>;
   /** What `keys` (at most 50) name for the reader, each once, in the order asked. */
   resolveCitekeys(
     workspaceId: string,

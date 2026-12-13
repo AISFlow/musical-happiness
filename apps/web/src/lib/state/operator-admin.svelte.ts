@@ -16,6 +16,7 @@ import {
   type OperatorUserSummary,
   type PersonalDataPackage,
   type PrivacyDestructionEntry,
+  type User,
 } from './backend.ts';
 import { OperatorGrowthStore } from './operator-growth.svelte.ts';
 import { OperatorMailStore } from './operator-mail.svelte.ts';
@@ -38,6 +39,8 @@ interface RecentSubjectMutation {
   processingSuspendedReason?: string | null;
   emailVerifiedSeq?: number;
   emailVerifiedAt?: number;
+  adminSeq?: number;
+  isAdmin?: boolean;
 }
 
 const REGISTER_PAGE_SIZE = 50;
@@ -236,6 +239,13 @@ export class OperatorAdminStore {
       if (mut.emailVerifiedSeq !== undefined && mut.emailVerifiedSeq > startMutationSeq) {
         next.emailVerifiedAt = user.emailVerifiedAt ?? mut.emailVerifiedAt ?? null;
       }
+      if (
+        mut.adminSeq !== undefined &&
+        mut.adminSeq > startMutationSeq &&
+        mut.isAdmin !== undefined
+      ) {
+        next.isAdmin = mut.isAdmin;
+      }
       reconciled.push(next);
     }
     return reconciled;
@@ -357,6 +367,45 @@ export class OperatorAdminStore {
       if (this.#intercept(error)) return false;
       throw error;
     }
+  }
+
+  async setUserAdmin(userId: string, isAdmin: boolean): Promise<User | undefined> {
+    if (!this.#api.setUserAdmin) return undefined;
+    try {
+      const updated = await this.#api.setUserAdmin(userId, isAdmin);
+      const nextAdmin = updated.isAdmin === true;
+      const seq = ++this.#mutationSeq;
+      const prev = this.#recentMutations.get(userId);
+      this.#recentMutations.set(userId, { ...prev, seq, adminSeq: seq, isAdmin: nextAdmin });
+      this.searchResults = this.searchResults.map((u) =>
+        u.id === userId ? { ...u, isAdmin: nextAdmin } : u,
+      );
+      if (this.privilegesLoaded) {
+        // dropped: the store keeps the error in `privilegeError`, which the tab shows
+        await this.loadPrivileges({ reset: true }).catch(() => undefined);
+      }
+      await this.refreshOverview();
+      return updated;
+    } catch (error) {
+      if (this.#intercept(error)) return undefined;
+      throw error;
+    }
+  }
+
+  async purgeOrganization(orgId: string, reason: string): Promise<boolean> {
+    if (!this.#api.purgeOrganization) return false;
+    try {
+      await this.#api.purgeOrganization(orgId, reason);
+    } catch (error) {
+      if (this.#intercept(error)) return false;
+      throw error;
+    }
+    await this.refreshOverview();
+    if (this.destructionsLoaded) {
+      // dropped: the store keeps the error in `destructionError`, which the tab shows
+      await this.loadDestructions({ reset: true }).catch(() => undefined);
+    }
+    return true;
   }
 
   async loadAudit(options: { reset?: boolean; uninspectedOnly?: boolean } = {}): Promise<void> {

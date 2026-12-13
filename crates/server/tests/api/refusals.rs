@@ -615,11 +615,10 @@ async fn check_system_category_patch_ignores_overlong_name(
         .client
         .patch(
             &format!("{TEST_WS}/categories/{}", system.id),
-            &json!({ "collapsed": true, "name": over_cat }),
+            &json!({ "name": over_cat }),
         )
         .await
         .ok_json();
-    assert_eq!(patched["collapsed"], json!(true), "{patched}");
     assert_eq!(patched["name"], json!(system.name), "{patched}");
 }
 

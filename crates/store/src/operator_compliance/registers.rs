@@ -20,7 +20,6 @@ pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'sta
         K::AccountErasedGrace => "grace_period_expired",
         K::AccountErasedOperator | K::OrgPurgedOperator => "operator_erasure",
         K::AccountErasedSelf => "self_statutory_erasure",
-        K::OrganizationErased => "organization_erasure",
         K::WaitlistErased => "waitlist_erasure",
         K::ExpiredSignupPurged => "expired_signup_purged",
         K::OrgPurgedGrace => "org_deletion_grace_expired",

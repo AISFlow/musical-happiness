@@ -352,8 +352,9 @@ pub use oidc_domains::{
     ParseDomainVerificationMethodError, VerifyOrgDomainRequest, email_domain, txt_record_name,
 };
 pub use org_admin::{
-    AuditAction, AuditPerson, AuditRecord, AuditRecordActor, OrgMember, OrgRoleChange,
-    OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
+    AuditAction, AuditPerson, AuditRecord, AuditRecordActor, AuditSettingChange, OrgMember,
+    OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
+    UnknownAuditSettingChange,
 };
 pub use organization::{
     OrgRole, UnknownRole, UserOrganization, UserWorkspace, WorkspaceMember, WorkspaceRole,

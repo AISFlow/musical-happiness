@@ -385,7 +385,7 @@ async fn an_organization_that_takes_no_password_gives_its_workspaces_to_tokens_w
             let action = record.action.as_str();
             action.contains("api_token").then(|| {
                 let subject = record.subject.as_ref().map(|subject| subject.id.as_str());
-                (action, subject, record.detail.as_deref())
+                (action, subject, record.token_prefix.as_deref())
             })
         })
         .collect();

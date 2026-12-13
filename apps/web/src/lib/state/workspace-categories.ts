@@ -87,17 +87,6 @@ export class WorkspaceCategories {
     );
   }
 
-  async setCollapsed(categoryId: string, collapsed: boolean): Promise<void> {
-    const workspace = this.#host.info;
-    if (!workspace) return;
-    await this.#write(
-      this.#host.categories.map((category) =>
-        category.id === categoryId ? { ...category, collapsed } : category,
-      ),
-      () => this.#host.backend.patchCategory(workspace.id, categoryId, { collapsed }),
-    );
-  }
-
   async remove(categoryId: string): Promise<void> {
     const workspace = this.#host.info;
     const gone = this.#host.categories.find((category) => category.id === categoryId);
@@ -132,20 +121,30 @@ export class WorkspaceCategories {
     );
   }
 
-  /** Files a board under a category, at `index` among the boards shown there. */
+  /**
+   * Files a board under a category, at `index` in the category's own list. A board moved
+   * within the category that files it sends the category's whole new order
+   * (`reorderCategoryContainers`), refused when that is not every board the server files
+   * there; one moved in from elsewhere, or not filed yet, is filed alone.
+   */
   async moveContainer(containerId: string, categoryId: string, index: number): Promise<void> {
     const workspace = this.#host.info;
     if (!workspace) return;
-    await this.#write(
-      this.#host.categories.map((category) => {
-        const containerIds = category.containerIds.filter((id) => id !== containerId);
-        if (category.id === categoryId) {
-          containerIds.splice(Math.max(0, Math.min(index, containerIds.length)), 0, containerId);
-        }
-        return { ...category, containerIds };
-      }),
-      () =>
-        this.#host.backend.moveContainerToCategory(workspace.id, containerId, categoryId, index),
+    const within = this.#host.categories
+      .find((category) => category.id === categoryId)
+      ?.containerIds.includes(containerId);
+    const moved = this.#host.categories.map((category) => {
+      const containerIds = category.containerIds.filter((id) => id !== containerId);
+      if (category.id === categoryId) {
+        containerIds.splice(Math.max(0, Math.min(index, containerIds.length)), 0, containerId);
+      }
+      return { ...category, containerIds };
+    });
+    const order = moved.find((category) => category.id === categoryId)?.containerIds ?? [];
+    await this.#write(moved, () =>
+      within
+        ? this.#host.backend.reorderCategoryContainers(workspace.id, categoryId, [...order])
+        : this.#host.backend.moveContainerToCategory(workspace.id, containerId, categoryId, index),
     );
   }
 
