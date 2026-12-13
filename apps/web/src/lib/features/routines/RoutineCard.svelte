@@ -218,7 +218,7 @@
   h3 {
     overflow: hidden;
     font-size: 1rem;
-    font-weight: 600;
+    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -248,7 +248,7 @@
     gap: 0.5rem;
     border: 1px solid var(--border);
     border-radius: 0.625rem;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .check {

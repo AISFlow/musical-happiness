@@ -123,11 +123,11 @@
 
 <div class="grid gap-3 border-t pt-4" data-testid="account-deletion">
   <div class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
-    <span class="min-w-0 flex-1 font-medium">{m.account_delete_title()}</span>
+    <span class="min-w-0 flex-1 font-medium text-destructive">{m.account_delete_title()}</span>
     <Button
       bind:ref={toggle}
       variant="outline"
-      class="roomy:min-h-touch"
+      class="text-destructive hover:text-destructive roomy:min-h-touch"
       aria-expanded={open}
       aria-controls={open ? `${uid}-body` : undefined}
       disabled={working}
@@ -154,7 +154,11 @@
           {m.app_retry()}
         </Button>
       {:else if !standing}
-        <p class="text-sm text-muted-foreground" role="status">{m.account_working()}</p>
+        <div class="grid animate-pulse gap-2" role="status">
+          <span class="sr-only">{m.account_working()}</span>
+          <div class="h-4 w-48 rounded bg-muted" aria-hidden="true"></div>
+          <div class="h-12 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
+        </div>
       {:else if held}
         <div class="grid gap-2 text-sm" data-testid="account-deletion-held">
           {#if standing.lastInstanceAdmin}

@@ -42,7 +42,7 @@
 >
   {#if mode !== 'read'}
     <textarea
-      class="studio-paper pane w-full resize-none rounded-md bg-background p-4 font-mono text-base leading-relaxed text-foreground shadow-sm ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring fine:md:text-sm"
+      class="studio-paper pane w-full resize-none rounded-md bg-background p-4 font-mono text-base leading-relaxed text-foreground ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring fine:md:text-sm"
       aria-label={m.documentStudio_text_label({ name })}
       value={text}
       readonly={readOnly}
@@ -54,7 +54,7 @@
   {/if}
   <section
     class={[
-      'studio-paper pane reads overflow-auto rounded-md bg-background p-4 shadow-sm ring-1 ring-border',
+      'studio-paper pane reads overflow-auto rounded-md bg-background p-4 ring-1 ring-border',
       mode === 'edit' && 'print-only',
     ]}
     aria-label={m.documentStudio_preview()}
@@ -81,6 +81,11 @@
   }
   .pane {
     min-height: 12rem;
+  }
+  .studio-text[data-mode='read'] .reads {
+    width: 100%;
+    max-width: 56rem;
+    margin-inline: auto;
   }
   .print-only {
     display: none;

@@ -202,7 +202,7 @@
     font-variant-numeric: tabular-nums;
   }
   .settle-title {
-    font-weight: 600;
+    font-weight: 500;
   }
   .settle-budget {
     color: var(--muted-foreground);
@@ -294,7 +294,7 @@
   }
   .settle-sub {
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
   }
   .settle-transfers {
     display: grid;

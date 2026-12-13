@@ -338,7 +338,7 @@
   }
   .trip-map-title {
     font-size: var(--text-sm);
-    font-weight: 600;
+    font-weight: 500;
   }
   .trip-map-scope {
     min-height: 2.75rem;
@@ -386,10 +386,10 @@
       display: block;
     }
   }
-  /* A large monitor: the notes down the side, the note, the map and money. */
-  @media (min-width: 1600px) {
+  /* A wide monitor (`--container-wide: 90rem / 1440px`): notes nav, centered prose note, map & money. */
+  @media (min-width: 90rem) {
     .trip-stage {
-      grid-template-columns: 17rem minmax(0, 1fr) minmax(26rem, 34rem);
+      grid-template-columns: 16rem minmax(0, 1fr) minmax(24rem, 32rem);
     }
     [data-pane] .trip-notes {
       display: contents;
@@ -401,7 +401,16 @@
     .trip-notes > :global(.note-pane) {
       overflow-y: auto;
       width: 100%;
-      max-width: none;
+      max-width: 52rem;
+      margin-inline: auto;
+    }
+  }
+  @media (min-width: 120rem) {
+    .trip-stage {
+      grid-template-columns: 18rem minmax(0, 1fr) minmax(28rem, 38rem);
+    }
+    .trip-map {
+      min-height: 28rem;
     }
   }
   @media (min-width: 2200px) {

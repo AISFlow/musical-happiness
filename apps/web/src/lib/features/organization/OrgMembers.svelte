@@ -101,7 +101,7 @@
   <h2
     id="org-members"
     tabindex="-1"
-    class="text-base font-semibold outline-none"
+    class="text-base font-medium outline-none"
     {@attach (node: HTMLElement) => {
       headingNode = node;
       onHeading?.(node);
@@ -221,7 +221,7 @@
           {#if meId !== undefined && member.userId !== meId}
             <Button
               size="sm"
-              class="roomy:min-h-touch"
+              class="text-muted-foreground hover:text-destructive roomy:min-h-touch"
               variant="outline"
               disabled={admin.busy}
               aria-label={m.org_remove_member_named({ name: named(member) })}

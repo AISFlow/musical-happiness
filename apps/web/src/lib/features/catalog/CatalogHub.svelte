@@ -184,7 +184,14 @@
   {#if unavailable}
     <p role="alert" class="notice">{m.app_problem_load()}</p>
   {:else if !hub}
-    <p class="notice" aria-busy="true">{m.catalog_loading()}</p>
+    <div class="grid gap-3" role="status" aria-busy="true" data-testid="catalog-skeleton">
+      <span class="sr-only">{m.catalog_loading()}</span>
+      <div class="h-9 w-48 animate-pulse rounded-full bg-muted" aria-hidden="true"></div>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-hidden="true">
+        <div class="h-14 animate-pulse rounded-xl border bg-muted/40"></div>
+        <div class="h-14 animate-pulse rounded-xl border bg-muted/40"></div>
+      </div>
+    </div>
   {:else}
     <CatalogShelf
       catalogs={hub.catalogs}
@@ -261,6 +268,8 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 0.75rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
   }
 
   .titles {
@@ -276,7 +285,7 @@
   h1 {
     margin: 0;
     font-size: clamp(1.375rem, 2vw, 1.75rem);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.01em;
   }
 

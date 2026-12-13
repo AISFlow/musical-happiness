@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
   import './routine-hues.css';
+  import './today-routines.css';
 
   import { onDestroy, untrack } from 'svelte';
 
@@ -166,7 +167,11 @@
 </script>
 
 {#if strip && strip.routines.length > 0}
-  <section class="strip routine-hues" aria-labelledby="today-routines" data-testid="today-routines">
+  <section
+    class="today-routines-strip routine-hues"
+    aria-labelledby="today-routines"
+    data-testid="today-routines"
+  >
     <div class="head">
       <h2 id="today-routines">{m.routine_today_strip()}</h2>
       <a
@@ -187,7 +192,7 @@
         <li data-hue={routine.color}>
           <button
             type="button"
-            class:done
+            class={[done && 'done']}
             aria-pressed={routine.kind === 'check' ? done : undefined}
             aria-label={routine.kind === 'check'
               ? routine.title
@@ -227,94 +232,3 @@
     </ul>
   </section>
 {/if}
-
-<style>
-  .strip {
-    display: grid;
-    gap: 0.5rem;
-  }
-
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  h2 {
-    font-size: 0.9375rem;
-    font-weight: 600;
-  }
-
-  a {
-    display: inline-flex;
-    min-height: var(--spacing-touch);
-    align-items: center;
-    gap: 0.25rem;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-  }
-
-  ul {
-    display: flex;
-    gap: 0.5rem;
-    overflow-x: auto;
-    padding-bottom: 0.25rem;
-    scrollbar-width: thin;
-  }
-
-  li {
-    flex: none;
-  }
-
-  button {
-    display: flex;
-    min-height: var(--spacing-touch);
-    max-width: 16rem;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.375rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    background: var(--card);
-    text-align: start;
-  }
-
-  button.done {
-    border-color: var(--hue);
-    background: var(--hue-soft);
-  }
-
-  button.done > :global(svg) {
-    color: var(--hue);
-  }
-
-  button:focus-visible,
-  a:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
-  .icon {
-    font-size: 1.125rem;
-  }
-
-  .text {
-    display: grid;
-    min-width: 0;
-  }
-
-  .title {
-    overflow: hidden;
-    font-size: 0.875rem;
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .meta {
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-</style>

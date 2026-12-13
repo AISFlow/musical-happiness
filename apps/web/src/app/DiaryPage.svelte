@@ -32,8 +32,10 @@
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import { entryVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import EntryBody from '$lib/features/card/EntryBody.svelte';
+  import '$lib/features/diary/diary-wide.css';
   import DayHeader from '$lib/features/diary/DayHeader.svelte';
   import DiaryNameDialog from '$lib/features/diary/DiaryNameDialog.svelte';
+  import DiaryWideRail from '$lib/features/diary/DiaryWideRail.svelte';
   import { DeviceToday } from '$lib/features/diary/today.svelte.ts';
   import YearCell from '$lib/features/diary/YearCell.svelte';
   import {
@@ -331,105 +333,123 @@
   onkeydown={(event: KeyboardEvent) => {
     if (open) holdSaveKey(event);
   }}
-  onpagehide={(event: PageTransitionEvent) => {
-    diary?.leave(event.persisted);
-  }}
+  onpagehide={(event: PageTransitionEvent) => diary?.leave(event.persisted)}
 />
 
 {#snippet body(entry: EntryStore, label: string)}
   <EntryBody {entry} {label} focus={pressed === entry.date} />
 {/snippet}
 
+{#snippet diarySkeleton()}
+  <div class="flex flex-col gap-3 py-4" role="status" data-testid="diary-skeleton">
+    <span class="sr-only">{m.app_loading()}</span>
+    {#each [0, 1, 2] as slot (slot)}
+      <div class="grid animate-pulse gap-2 border-t pt-4 first:border-t-0" aria-hidden="true">
+        <div class="h-5 w-24 rounded bg-muted"></div>
+        <div class="h-12 w-full rounded bg-muted/60"></div>
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
 {#if (asked !== undefined && !monthDay) || diary?.missing}
   <NotFound {router} />
 {:else if !diary || !monthDay}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-  </div>
+  <div class="mx-auto w-full max-w-3xl px-4 py-6">{@render diarySkeleton()}</div>
 {:else}
   {@const store = diary}
   {@const day = monthDay}
   <div class="@container/doc h-full overflow-y-auto" data-testid="diary-page" data-month-day={day}>
-    <div
-      data-testid="diary-content"
-      data-wide={paneWidths.wideContent ? '' : undefined}
-      class={[
-        'mx-auto flex w-full flex-col gap-2 px-4 pt-4 pb-16 roomy:px-3',
-        paneWidths.wideContent ? 'max-w-none @columns/pane:px-8' : 'max-w-3xl',
-      ]}
-    >
-      <DayHeader
+    <div class="diary-wide-frame" data-wide={paneWidths.wideContent ? 'true' : undefined}>
+      <div
+        data-testid="diary-content"
+        data-wide={paneWidths.wideContent ? '' : undefined}
+        class={[
+          'mx-auto flex w-full flex-col gap-2 px-4 pt-4 pb-16 roomy:px-3',
+          paneWidths.wideContent ? 'max-w-none @columns/pane:px-8' : 'max-w-3xl',
+        ]}
+      >
+        <DayHeader
+          calendar={store.calendar}
+          monthDay={day}
+          today={today.date}
+          {locale}
+          weekStart={workspace.regional.weekStart}
+          onStep={step}
+          onToday={toToday}
+          onPick={pick}
+          openDate={open}
+          diaryTitle={title}
+        >
+          {#snippet actions()}
+            <WideContentToggle />
+          {/snippet}
+        </DayHeader>
+        {#if day === '02-29'}
+          <p class="text-sm text-muted-foreground">{m.diary_leap_only()}</p>
+        {/if}
+        <!-- The head stays as the days go by: what has the focus there keeps it. -->
+        {#if store.status === 'failed'}
+          <p class="py-6 text-center text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+        {:else if store.status !== 'ready'}
+          {@render diarySkeleton()}
+        {:else}
+          <div
+            aria-label={m.diary_years({ day: displayDay(`2000-${day}` as CalendarDate, locale) })}
+            role="list"
+            class="flex flex-col"
+          >
+            {#each days as date (date)}
+              <div role="listitem" class="border-t first:border-t-0">
+                <YearCell
+                  diary={store}
+                  {date}
+                  today={today.date}
+                  open={open === date}
+                  {locale}
+                  onOpen={() => {
+                    openDate(date);
+                    pressed = date;
+                  }}
+                  onVersions={() => {
+                    const dayStore = store.day(date);
+                    if (!dayStore.entry) return;
+                    versions = {
+                      entryId: versions.entryId ?? dayStore.entry.id,
+                      reading: new VersionsReading(entryVersions(dayStore)),
+                      open: true,
+                    };
+                  }}
+                  {body}
+                />
+              </div>
+            {/each}
+          </div>
+          {#if before}
+            {@const earlier = before}
+            <Button
+              variant="ghost"
+              class="self-start text-muted-foreground roomy:min-h-touch"
+              data-testid="diary-earlier"
+              onclick={() => {
+                const nextReach = Math.min(effectiveReach, yearOf(earlier));
+                reachState = { route: reachState.route, year: nextReach };
+                if (nextReach < made) router.setDiaryReach(nextReach);
+              }}
+            >
+              {m.diary_earlier_year({ year: displayYear(earlier, locale) })}
+            </Button>
+          {/if}
+        {/if}
+      </div>
+      <DiaryWideRail
         calendar={store.calendar}
         monthDay={day}
         today={today.date}
         {locale}
         weekStart={workspace.regional.weekStart}
-        onStep={step}
-        onToday={toToday}
         onPick={pick}
-        openDate={open}
-        diaryTitle={title}
-      >
-        {#snippet actions()}
-          <WideContentToggle />
-        {/snippet}
-      </DayHeader>
-      {#if day === '02-29'}
-        <p class="text-sm text-muted-foreground">{m.diary_leap_only()}</p>
-      {/if}
-      <!-- The head stays as the days go by: what has the focus there keeps it. -->
-      {#if store.status === 'failed'}
-        <p class="py-6 text-center text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-      {:else if store.status !== 'ready'}
-        <p class="py-6 text-center text-muted-foreground" role="status">{m.app_loading()}</p>
-      {:else}
-        <div
-          aria-label={m.diary_years({ day: displayDay(`2000-${day}` as CalendarDate, locale) })}
-          role="list"
-          class="flex flex-col"
-        >
-          {#each days as date (date)}
-            <div role="listitem" class="border-t first:border-t-0">
-              <YearCell
-                diary={store}
-                {date}
-                today={today.date}
-                open={open === date}
-                {locale}
-                onOpen={() => {
-                  openDate(date);
-                  pressed = date;
-                }}
-                onVersions={() => {
-                  const dayStore = store.day(date);
-                  if (!dayStore.entry) return;
-                  versions = {
-                    entryId: versions.entryId ?? dayStore.entry.id,
-                    reading: new VersionsReading(entryVersions(dayStore)),
-                    open: true,
-                  };
-                }}
-                {body}
-              />
-            </div>
-          {/each}
-        </div>
-        {#if before}
-          {@const earlier = before}
-          <Button
-            variant="ghost"
-            class="self-start text-muted-foreground roomy:min-h-touch"
-            data-testid="diary-earlier"
-            onclick={() => {
-              const nextReach = Math.min(effectiveReach, yearOf(earlier));
-              reachState = { route: reachState.route, year: nextReach };
-              if (nextReach < made) router.setDiaryReach(nextReach);
-            }}
-          >
-            {m.diary_earlier_year({ year: displayYear(earlier, locale) })}
-          </Button>
-        {/if}
-      {/if}
+      />
     </div>
     <div
       class="h-[calc(var(--safe-bottom)+var(--keyboard))]"
@@ -440,12 +460,7 @@
   <!-- Another day or entry shown, the dialog of the one before goes with it. -->
   {#if versions.reading}
     <BodyVersions
-      bind:open={
-        () => versions.open,
-        (next: boolean) => {
-          versions = { ...versions, open: next };
-        }
-      }
+      bind:open={() => versions.open, (next: boolean) => (versions = { ...versions, open: next })}
       reading={versions.reading}
       container={{ workspace, canEdit: true }}
       of="entry"

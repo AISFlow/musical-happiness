@@ -91,8 +91,8 @@
       class={[
         'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors roomy:min-h-touch',
         selected
-          ? 'bg-accent text-accent-foreground shadow-xs'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+          ? 'border border-border bg-accent text-accent-foreground'
+          : 'border border-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
       ]}
       onclick={() => {
         onSelect(tab.id);

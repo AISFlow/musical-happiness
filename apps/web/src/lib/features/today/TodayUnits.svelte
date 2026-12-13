@@ -28,7 +28,7 @@
 
 {#if units.length > 0}
   <section class="grid min-w-0 grid-cols-1 gap-2" data-testid="today-hub-units">
-    <h3 class="text-sm font-semibold text-muted-foreground">{m.today_hub_learning()}</h3>
+    <h3 class="text-sm font-medium text-muted-foreground">{m.today_hub_learning()}</h3>
     <ul class="grid grid-cols-1 gap-1.5">
       {#each units as unit (unit.unitId)}
         {@const title = unit.title || m.course_unit_untitled()}

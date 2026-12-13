@@ -210,99 +210,108 @@
       {m.graph_truncated({ count: graph.nodes.length })}
     </p>
   {/if}
-  <div class="relative min-h-0 flex-1 overflow-hidden">
-    {#if status === 'failed'}
-      <div class="grid h-full place-items-center p-6 text-center" role="alert">
-        <div class="flex flex-col items-center gap-2">
-          <p class="text-muted-foreground">{m.graph_failed()}</p>
-          <Button
-            variant="outline"
+  <div
+    class="graph-stage min-h-0 flex-1 overflow-hidden"
+    data-summary={selected ? 'true' : 'false'}
+  >
+    <div class="graph-canvas relative min-h-0 overflow-hidden">
+      {#if status === 'failed'}
+        <div class="grid h-full place-items-center p-6 text-center" role="alert">
+          <div class="flex flex-col items-center gap-2">
+            <p class="text-muted-foreground">{m.graph_failed()}</p>
+            <Button
+              variant="outline"
+              onclick={() => {
+                reloads += 1;
+              }}
+            >
+              {m.graph_retry()}
+            </Button>
+          </div>
+        </div>
+      {:else if !graph}
+        <div class="grid h-full place-items-center p-6" role="status" data-testid="graph-skeleton">
+          <span class="sr-only">{m.app_loading()}</span>
+          <div class="flex flex-col items-center gap-3" aria-hidden="true">
+            <div class="h-14 w-48 animate-pulse rounded-xl border bg-muted/50"></div>
+            <div class="h-4 w-32 animate-pulse rounded bg-muted"></div>
+          </div>
+        </div>
+      {:else if graph.nodes.length === 0}
+        <p
+          class="grid h-full place-items-center p-6 text-center text-muted-foreground"
+          data-testid="graph-empty"
+        >
+          {m.graph_empty()}
+        </p>
+      {:else}
+        <GraphPicture
+          {graph}
+          {positions}
+          {viewport}
+          range={RANGE}
+          selected={selectedId}
+          bind:width
+          bind:height
+          onLook={(next: Viewport) => {
+            viewport = next;
+          }}
+          onSelect={(node: GraphNode | undefined) => {
+            selectedId = node?.id;
+          }}
+          {onOpen}
+        />
+        <div
+          class="pointer-events-none absolute bottom-3 left-2.5 flex gap-3 rounded-md border bg-background/95 px-2 py-1 text-xs text-muted-foreground"
+          aria-hidden="true"
+        >
+          <span class="flex items-center gap-1">
+            <span class="h-px w-4 bg-muted-foreground"></span>{m.graph_legend_link()}
+          </span>
+          <span class="flex items-center gap-1">
+            <span class="w-4 border-t border-dashed" style:border-color="var(--muted-foreground)"
+            ></span>{m.graph_legend_relation()}
+          </span>
+        </div>
+        <div
+          class="absolute top-2 left-2.5 flex flex-col gap-1 rounded-lg border bg-background/95 p-1"
+        >
+          <IconButton
+            label={m.graph_zoom_in()}
+            data-testid="graph-zoom-in"
             onclick={() => {
-              reloads += 1;
+              zoomBy(1.25);
             }}
           >
-            {m.graph_retry()}
-          </Button>
-        </div>
-      </div>
-    {:else if !graph}
-      <p class="grid h-full place-items-center text-muted-foreground" role="status">
-        {m.app_loading()}
-      </p>
-    {:else if graph.nodes.length === 0}
-      <p
-        class="grid h-full place-items-center p-6 text-center text-muted-foreground"
-        data-testid="graph-empty"
-      >
-        {m.graph_empty()}
-      </p>
-    {:else}
-      <GraphPicture
-        {graph}
-        {positions}
-        {viewport}
-        range={RANGE}
-        selected={selectedId}
-        bind:width
-        bind:height
-        onLook={(next: Viewport) => {
-          viewport = next;
-        }}
-        onSelect={(node: GraphNode | undefined) => {
-          selectedId = node?.id;
-        }}
-        {onOpen}
-      />
-      <div
-        class="pointer-events-none absolute bottom-3 left-2.5 flex gap-3 rounded-md bg-background/95 px-2 py-1 text-xs text-muted-foreground"
-        aria-hidden="true"
-      >
-        <span class="flex items-center gap-1">
-          <span class="h-px w-4 bg-muted-foreground"></span>{m.graph_legend_link()}
-        </span>
-        <span class="flex items-center gap-1">
-          <span class="w-4 border-t border-dashed" style:border-color="var(--muted-foreground)"
-          ></span>{m.graph_legend_relation()}
-        </span>
-      </div>
-      <div
-        class="absolute top-2 left-2.5 flex flex-col gap-1 rounded-lg border bg-background/95 p-1 shadow-sm"
-      >
-        <IconButton
-          label={m.graph_zoom_in()}
-          data-testid="graph-zoom-in"
-          onclick={() => {
-            zoomBy(1.25);
-          }}
-        >
-          <ZoomInIcon />
-        </IconButton>
-        <IconButton
-          label={m.graph_zoom_out()}
-          data-testid="graph-zoom-out"
-          onclick={() => {
-            zoomBy(0.8);
-          }}
-        >
-          <ZoomOutIcon />
-        </IconButton>
-        <IconButton label={m.graph_fit()} data-testid="graph-fit" onclick={fit}>
-          <ScanIcon />
-        </IconButton>
-      </div>
-      {#if selected}
-        <div class="summary">
-          <GraphSummary {graph} node={selected} href={hrefOf(selected)} {onOpen} onSelect={show} />
+            <ZoomInIcon />
+          </IconButton>
+          <IconButton
+            label={m.graph_zoom_out()}
+            data-testid="graph-zoom-out"
+            onclick={() => {
+              zoomBy(0.8);
+            }}
+          >
+            <ZoomOutIcon />
+          </IconButton>
+          <IconButton label={m.graph_fit()} data-testid="graph-fit" onclick={fit}>
+            <ScanIcon />
+          </IconButton>
         </div>
       {/if}
-    {/if}
-    {#if status === 'loading' && graph}
-      <p
-        class="absolute top-2 right-2 rounded-md bg-background/95 px-2 py-1 text-xs text-muted-foreground"
-        role="status"
-      >
-        {m.app_loading()}
-      </p>
+      {#if status === 'loading' && graph}
+        <p
+          class="absolute top-2 right-2 rounded-md border bg-background/95 px-2 py-1 text-xs text-muted-foreground"
+          role="status"
+        >
+          {m.app_loading()}
+        </p>
+      {/if}
+    </div>
+    {#if selected && graph && graph.nodes.length > 0}
+      <div class="summary">
+        <GraphSummary {graph} node={selected} href={hrefOf(selected)} {onOpen} onSelect={show} />
+      </div>
     {/if}
   </div>
 </div>
@@ -314,6 +323,17 @@
    */
   .chips :global([aria-checked='true']) {
     color: var(--primary);
+  }
+
+  .graph-stage {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .graph-canvas {
+    min-width: 0;
   }
 
   .summary {
@@ -333,6 +353,28 @@
       left: auto;
       width: 18rem;
       max-height: none;
+    }
+  }
+
+  @media (min-width: 90rem) {
+    .graph-stage[data-summary='true'] {
+      grid-template-columns: minmax(0, 1fr) 21rem;
+    }
+
+    .summary {
+      position: static;
+      width: auto;
+      height: 100%;
+      min-height: 0;
+      padding: 0.75rem;
+      border-inline-start: 1px solid var(--border);
+      background: var(--background);
+    }
+  }
+
+  @media (min-width: 120rem) {
+    .graph-stage[data-summary='true'] {
+      grid-template-columns: minmax(0, 1fr) 24rem;
     }
   }
 </style>

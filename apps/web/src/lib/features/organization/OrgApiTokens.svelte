@@ -66,7 +66,7 @@
   <h2
     id="org-api-tokens"
     tabindex="-1"
-    class="text-base font-semibold outline-none"
+    class="text-base font-medium outline-none"
     {@attach (node: HTMLElement) => {
       heading = node;
       return () => {
@@ -85,7 +85,10 @@
       </Button>
     </div>
   {:else if tokens === undefined}
-    <p class="text-sm text-muted-foreground">{m.app_loading()}</p>
+    <div class="grid animate-pulse gap-2" role="status">
+      <span class="sr-only">{m.app_loading()}</span>
+      <div class="h-12 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
+    </div>
   {:else if tokens.length === 0}
     <p class="text-sm text-muted-foreground">{m.org_api_tokens_none()}</p>
   {:else}

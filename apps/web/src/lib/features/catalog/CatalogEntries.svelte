@@ -86,6 +86,19 @@
       </Button>
     </div>
   {/await}
+{:else if hub.entriesStatus === 'loading' && hub.entries.length === 0}
+  <div class="gallery" role="status" aria-busy="true" data-testid="catalog-entries-skeleton">
+    <span class="sr-only">{m.catalog_loading()}</span>
+    {#each [0, 1, 2, 3] as slot (slot)}
+      <div class="card animate-pulse" aria-hidden="true">
+        <span class="photo"></span>
+        <span class="text">
+          <span class="h-4 w-24 rounded bg-muted"></span>
+          <span class="mt-1 h-4 w-36 rounded bg-muted/60"></span>
+        </span>
+      </div>
+    {/each}
+  </div>
 {:else if hub.entriesStatus === 'ready' && hub.entries.length === 0}
   <div class="none" data-testid="catalog-empty">
     {#if filtering(filters)}
@@ -186,9 +199,15 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
     gap: 0.75rem;
   }
+  @media (min-width: 90rem) {
+    .gallery {
+      grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+      gap: 1rem;
+    }
+  }
   @media (min-width: 120rem) {
     .gallery {
-      grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
     }
   }
   .card {
@@ -239,7 +258,7 @@
   }
   .title {
     overflow: hidden;
-    font-weight: 600;
+    font-weight: 500;
     white-space: nowrap;
     text-overflow: ellipsis;
   }

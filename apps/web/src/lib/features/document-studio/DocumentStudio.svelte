@@ -56,6 +56,8 @@
     withTab,
     type StudioTab,
   } from './studio-tabs.ts';
+  import './studio-layout.css';
+
   import StudioBanners from './StudioBanners.svelte';
   import StudioDocumentPane from './StudioDocumentPane.svelte';
   import StudioHeader from './StudioHeader.svelte';
@@ -386,9 +388,7 @@
     onClose={(tab: StudioTab) => {
       close(tab);
     }}
-    onOpenPicker={() => {
-      picking = true;
-    }}
+    onOpenPicker={() => (picking = true)}
   />
 {/snippet}
 
@@ -403,22 +403,14 @@
     {backHref}
     onBack={leave}
     {inspectorOpen}
-    onInspector={() => {
-      inspectorOpen = !inspectorOpen;
-    }}
+    onInspector={() => (inspectorOpen = !inspectorOpen)}
     tabs={tabBar}
     {width}
     {zoom}
     {mode}
-    onWidth={(next: PageWidth) => {
-      width = next;
-    }}
-    onZoom={(step: -1 | 1) => {
-      zoom = stepZoom(zoom, step);
-    }}
-    onMode={(next: TextMode) => {
-      mode = next;
-    }}
+    onWidth={(next: PageWidth) => (width = next)}
+    onZoom={(step: -1 | 1) => (zoom = stepZoom(zoom, step))}
+    onMode={(next: TextMode) => (mode = next)}
   />
   {#if doc}
     <StudioBanners {doc} keepsDrafts={keepsOf(containerId)} onReload={reload} />
@@ -436,7 +428,7 @@
       <aside
         class={[
           'studio-chrome',
-          compact ? 'absolute inset-0 z-10 flex' : 'flex w-80 shrink-0 border-s',
+          compact ? 'absolute inset-0 z-10 flex' : 'studio-inspector flex shrink-0 border-s',
         ]}
         aria-label={m.documentStudio_inspector()}
       >
@@ -448,15 +440,9 @@
           {containerTitle}
           containerHref={containerHref(containerId)}
           onContainer={leave}
-          onTab={(tab: InspectorTab) => {
-            inspectorTab = tab;
-          }}
-          onJump={(heading: Heading) => {
-            void jump(heading);
-          }}
-          onClose={() => {
-            inspectorOpen = false;
-          }}
+          onTab={(tab: InspectorTab) => (inspectorTab = tab)}
+          onJump={(heading: Heading) => void jump(heading)}
+          onClose={() => (inspectorOpen = false)}
         />
       </aside>
     {/if}

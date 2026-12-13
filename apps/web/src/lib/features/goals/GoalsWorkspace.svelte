@@ -171,7 +171,15 @@
 
   <section class="list" aria-label={m.goals_list_label()} data-testid="goals-list">
     {#if store.status === 'loading' && !store.list}
-      <p class="muted">{m.app_loading()}</p>
+      <div class="grid gap-2" role="status" data-testid="goals-skeleton">
+        <span class="sr-only">{m.app_loading()}</span>
+        {#each [0, 1, 2] as slot (slot)}
+          <div class="grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
+            <div class="h-4 w-44 rounded bg-muted"></div>
+            <div class="h-4 w-24 rounded bg-muted/60"></div>
+          </div>
+        {/each}
+      </div>
     {:else if store.status === 'failed' && !store.list}
       <div class="failed-load" role="alert" data-testid="goals-load-error">
         <p class="muted">{m.app_problem_load()}</p>
@@ -365,6 +373,9 @@
     display: grid;
     gap: 1rem;
     align-content: start;
+    width: 100%;
+    max-width: 112rem;
+    margin-inline: auto;
     padding: 1rem;
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'top' 'list' 'detail' 'checkins';
@@ -396,7 +407,7 @@
   h3 {
     margin: 0;
     font-size: 1rem;
-    font-weight: 600;
+    font-weight: 500;
   }
   .muted {
     margin: 0;
@@ -434,8 +445,15 @@
       grid-template-rows: auto 1fr;
     }
     .checkins {
-      border-left: 1px solid var(--border);
-      padding-left: 1rem;
+      border-inline-start: 1px solid var(--border);
+      padding-inline-start: 1.25rem;
+    }
+  }
+  @media (min-width: 120rem) {
+    .goals {
+      grid-template-columns: minmax(20rem, 26rem) minmax(0, 1fr) minmax(22rem, 30rem);
+      gap: 1.25rem;
+      padding: 1.25rem 1.5rem;
     }
   }
 </style>

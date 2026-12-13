@@ -46,7 +46,7 @@
 
 {#if groups.length > 0}
   <section class="grid gap-3" data-testid="today-hub-cards">
-    <h3 class="text-sm font-semibold text-muted-foreground">{m.today_hub_cards()}</h3>
+    <h3 class="text-sm font-medium text-muted-foreground">{m.today_hub_cards()}</h3>
     {#each groups as group (group.first.boardId)}
       {@const read = store.board(group.first.boardId)}
       {@const choices =

@@ -54,12 +54,15 @@
   import type { Security } from '$lib/state/security.ts';
   import { securityProblem, stepUpAsked } from '$lib/state/security-words.ts';
 
+  import './org-page.css';
+
   import OrgAi from './OrgAi.svelte';
   import OrgEmbeddings from './OrgEmbeddings.svelte';
   import OrgGeoSettings from './OrgGeoSettings.svelte';
   import OrgApiTokens from './OrgApiTokens.svelte';
   import OrgMembers from './OrgMembers.svelte';
   import OrgPolicy from './OrgPolicy.svelte';
+  import OrgSettingsNav from './OrgSettingsNav.svelte';
   import OrgWorkspaces from './OrgWorkspaces.svelte';
   import OrgSso from './OrgSso.svelte';
   import OrgUsage from './OrgUsage.svelte';
@@ -172,13 +175,13 @@
 
 <main
   tabindex="-1"
-  class="mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-6 px-4 py-6 outline-none"
+  class="org-page mx-auto flex min-h-dvh w-full flex-col gap-6 px-4 py-6 outline-none sm:px-6"
   data-testid="org-page"
 >
-  <header class="flex items-center gap-2">
+  <header class="flex items-center gap-2 border-b pb-4">
     <a
       href={homeHref}
-      class="inline-flex size-9 items-center justify-center rounded-md hover:bg-accent"
+      class="inline-flex size-9 items-center justify-center rounded-md hover:bg-accent roomy:size-touch"
       aria-label={m.org_back()}
       data-testid="org-back"
     >
@@ -193,7 +196,22 @@
   </header>
 
   {#if admin.status === 'loading'}
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
+    <div class="org-skeleton-layout" role="status" data-testid="org-skeleton">
+      <span class="sr-only">{m.app_loading()}</span>
+      <div class="flex flex-col gap-2" aria-hidden="true">
+        {#each [0, 1, 2, 3, 4] as slot (slot)}
+          <div class="h-8 w-full animate-pulse rounded-md bg-muted"></div>
+        {/each}
+      </div>
+      <div class="flex max-w-3xl flex-col gap-5" aria-hidden="true">
+        {#each [0, 1, 2] as slot (slot)}
+          <div class="grid animate-pulse gap-3 border-t pt-4 first:border-t-0 first:pt-0">
+            <div class="h-5 w-44 rounded bg-muted"></div>
+            <div class="h-14 w-full rounded-md bg-muted/60"></div>
+          </div>
+        {/each}
+      </div>
+    </div>
   {:else if admin.status === 'missing'}
     <!-- Not theirs to administer: never, or no longer (stepped down, or made a member). -->
     <p class="text-muted-foreground" role="alert" data-testid="org-missing">{m.org_missing()}</p>
@@ -217,164 +235,194 @@
       </p>
     {/if}
 
-    <OrgWorkspaces {admin} {workspaceHref} />
+    <div class="org-layout">
+      <OrgSettingsNav showDanger={Boolean(security)} />
 
-    {#key admin.orgId}
-      <OrgSso
-        read={() => admin.oidcProvider()}
-        save={(settings: OidcSettings) => guarded(() => admin.saveOidcProvider(settings))}
-        remove={() => guarded(() => admin.deleteOidcProvider())}
-        onSignIn={onSsoSignIn}
-        discard={() => admin.discardOidcPending()}
-        endFormer={(createdAt: number) => admin.endOidcFormer(createdAt)}
-        onTry={tryPending}
-        signInAddress={ssoSignInAddress}
-        domains={{
-          read: () => admin.oidcDomains(),
-          claim: (domain: string) => admin.claimOidcDomain(domain),
-          verify: (domainId: string) => admin.verifyOidcDomain(domainId),
-          remove: (domainId: string) => admin.deleteOidcDomain(domainId),
-        }}
-      />
-    {/key}
-
-    {#key admin.orgId}
-      <OrgMembers
-        {admin}
-        {locale}
-        {meId}
-        onHeading={(node: HTMLElement | null) => {
-          membersHeading = node;
-        }}
-        onStepDown={() => {
-          stepDownOpen = true;
-        }}
-        onRemove={(member: OrgMember) => {
-          removing = member;
-          removeOpen = true;
-        }}
-      />
-    {/key}
-
-    <OrgPolicy {admin} />
-
-    <!-- Refresh in place on full reload or member removal without remounting form/calculator state. -->
-    {#key admin.orgId}
-      <OrgUsage
-        read={() => admin.usage()}
-        quote={(request: PlanQuoteRequest) => admin.quotePlan(request)}
-        requestEdu={(email: string) => admin.requestEduVerification(email, getLocale())}
-        refreshKey={admin.usageRevision}
-      />
-    {/key}
-
-    {#key admin.orgId}
-      <OrgAi
-        read={() => admin.aiSettings()}
-        save={(change: OrgAiChange) => guarded(() => admin.saveAiSettings(change))}
-        test={(input?: OrgAiTestInput) => admin.testAi(input)}
-      />
-    {/key}
-
-    {#key admin.orgId}
-      <OrgEmbeddings
-        read={() => admin.embeddingsSettings()}
-        save={(change: OrgEmbeddingsChange) => guarded(() => admin.saveEmbeddings(change))}
-        test={() => admin.testEmbeddings()}
-      />
-    {/key}
-
-    {#key admin.orgId}
-      <OrgGeoSettings
-        read={() => admin.geoSettings()}
-        save={(change: OrgGeoChange) => guarded(() => admin.saveGeoSettings(change))}
-        remove={() => guarded(() => admin.removeGeoSettings())}
-      />
-    {/key}
-
-    {#key admin.orgId}
-      <OrgApiTokens
-        read={() => admin.apiTokens()}
-        revoke={(tokenId: string) => admin.revokeApiToken(tokenId)}
-      />
-    {/key}
-
-    <section class="flex flex-col gap-3" aria-labelledby="org-integrations">
-      <h2 id="org-integrations" class="text-base font-semibold">{m.org_integrations()}</h2>
-      {#if webhooksOpen && webhooksChunk.value}
-        {@const OrgWebhooks = webhooksChunk.value}
-        {#key admin.orgId}
-          <OrgWebhooks
-            api={admin.webhooks}
-            orgId={admin.orgId}
-            workspaces={webhookWorkspaces}
-            focusOnMount
-          />
-        {/key}
-      {:else if webhooksOpen && webhooksChunk.failed}
-        <div class="flex items-center gap-3">
-          <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
-          <Button
-            variant="outline"
-            class="roomy:min-h-touch"
-            onclick={() => {
-              webhooksChunk.retry();
-            }}
-          >
-            {m.app_retry()}
-          </Button>
+      <div class="org-sections">
+        <div id="org-sec-workspaces" class="org-section">
+          <OrgWorkspaces {admin} {workspaceHref} />
         </div>
-      {:else}
-        <Button
-          variant="outline"
-          class="self-start roomy:min-h-touch"
-          aria-expanded={webhooksOpen}
-          aria-busy={webhooksOpen}
-          onpointerenter={() => {
-            webhooksChunk.prefetch();
-          }}
-          onfocus={() => {
-            webhooksChunk.prefetch();
-          }}
-          onclick={() => {
-            webhooksOpenFor = admin;
-            webhooksChunk.ensure();
-          }}
-          data-testid="org-webhooks-open"
+
+        <div id="org-sec-sso" class="org-section">
+          {#key admin.orgId}
+            <OrgSso
+              read={() => admin.oidcProvider()}
+              save={(settings: OidcSettings) => guarded(() => admin.saveOidcProvider(settings))}
+              remove={() => guarded(() => admin.deleteOidcProvider())}
+              onSignIn={onSsoSignIn}
+              discard={() => admin.discardOidcPending()}
+              endFormer={(createdAt: number) => admin.endOidcFormer(createdAt)}
+              onTry={tryPending}
+              signInAddress={ssoSignInAddress}
+              domains={{
+                read: () => admin.oidcDomains(),
+                claim: (domain: string) => admin.claimOidcDomain(domain),
+                verify: (domainId: string) => admin.verifyOidcDomain(domainId),
+                remove: (domainId: string) => admin.deleteOidcDomain(domainId),
+              }}
+            />
+          {/key}
+        </div>
+
+        <div id="org-sec-members" class="org-section">
+          {#key admin.orgId}
+            <OrgMembers
+              {admin}
+              {locale}
+              {meId}
+              onHeading={(node: HTMLElement | null) => (membersHeading = node)}
+              onStepDown={() => (stepDownOpen = true)}
+              onRemove={(member: OrgMember) => {
+                removing = member;
+                removeOpen = true;
+              }}
+            />
+          {/key}
+        </div>
+
+        <div id="org-sec-policy" class="org-section">
+          <OrgPolicy {admin} />
+        </div>
+
+        <!-- Refresh in place on full reload or member removal without remounting form/calculator state. -->
+        <div id="org-sec-usage" class="org-section">
+          {#key admin.orgId}
+            <OrgUsage
+              read={() => admin.usage()}
+              quote={(request: PlanQuoteRequest) => admin.quotePlan(request)}
+              requestEdu={(email: string) => admin.requestEduVerification(email, getLocale())}
+              refreshKey={admin.usageRevision}
+            />
+          {/key}
+        </div>
+
+        <div id="org-sec-ai" class="org-section">
+          {#key admin.orgId}
+            <OrgAi
+              read={() => admin.aiSettings()}
+              save={(change: OrgAiChange) => guarded(() => admin.saveAiSettings(change))}
+              test={(input?: OrgAiTestInput) => admin.testAi(input)}
+            />
+          {/key}
+        </div>
+
+        <div id="org-sec-embeddings" class="org-section">
+          {#key admin.orgId}
+            <OrgEmbeddings
+              read={() => admin.embeddingsSettings()}
+              save={(change: OrgEmbeddingsChange) => guarded(() => admin.saveEmbeddings(change))}
+              test={() => admin.testEmbeddings()}
+            />
+          {/key}
+        </div>
+
+        <div id="org-sec-geo" class="org-section">
+          {#key admin.orgId}
+            <OrgGeoSettings
+              read={() => admin.geoSettings()}
+              save={(change: OrgGeoChange) => guarded(() => admin.saveGeoSettings(change))}
+              remove={() => guarded(() => admin.removeGeoSettings())}
+            />
+          {/key}
+        </div>
+
+        <div id="org-sec-tokens" class="org-section">
+          {#key admin.orgId}
+            <OrgApiTokens
+              read={() => admin.apiTokens()}
+              revoke={(tokenId: string) => admin.revokeApiToken(tokenId)}
+            />
+          {/key}
+        </div>
+
+        <section
+          id="org-sec-integrations"
+          class="org-section flex flex-col gap-3"
+          aria-labelledby="org-integrations"
         >
-          {webhooksOpen ? m.app_loading() : m.org_webhooks_open()}
-        </Button>
-      {/if}
-    </section>
+          <h2 id="org-integrations" class="text-base font-medium">{m.org_integrations()}</h2>
+          {#if webhooksOpen && webhooksChunk.value}
+            {@const OrgWebhooks = webhooksChunk.value}
+            {#key admin.orgId}
+              <OrgWebhooks
+                api={admin.webhooks}
+                orgId={admin.orgId}
+                workspaces={webhookWorkspaces}
+                focusOnMount
+              />
+            {/key}
+          {:else if webhooksOpen && webhooksChunk.failed}
+            <div class="flex items-center gap-3">
+              <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+              <Button
+                variant="outline"
+                class="roomy:min-h-touch"
+                onclick={() => {
+                  webhooksChunk.retry();
+                }}
+              >
+                {m.app_retry()}
+              </Button>
+            </div>
+          {:else}
+            <Button
+              variant="outline"
+              class="self-start roomy:min-h-touch"
+              aria-expanded={webhooksOpen}
+              aria-busy={webhooksOpen}
+              onpointerenter={() => {
+                webhooksChunk.prefetch();
+              }}
+              onfocus={() => {
+                webhooksChunk.prefetch();
+              }}
+              onclick={() => {
+                webhooksOpenFor = admin;
+                webhooksChunk.ensure();
+              }}
+              data-testid="org-webhooks-open"
+            >
+              {webhooksOpen ? m.app_loading() : m.org_webhooks_open()}
+            </Button>
+          {/if}
+        </section>
 
-    <section class="flex flex-col gap-3" aria-labelledby="org-records">
-      <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>
-      {#if admin.recordsStale}
-        <div class="flex items-center gap-3">
-          <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
-          <Button
-            variant="outline"
-            class="roomy:min-h-touch"
-            onclick={() => void admin.reloadRecords()}
-          >
-            {m.app_retry()}
-          </Button>
-        </div>
-      {/if}
-      <AuditList
-        records={admin.records}
-        {locale}
-        testId="org-records"
-        onExport={admin.canExportAuditLog ? exportAudit : undefined}
-      />
-    </section>
+        <section
+          id="org-sec-records"
+          class="org-section flex flex-col gap-3"
+          aria-labelledby="org-records"
+        >
+          <h2 id="org-records" class="text-base font-medium">{m.org_records()}</h2>
+          {#if admin.recordsStale}
+            <div class="flex items-center gap-3">
+              <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+              <Button
+                variant="outline"
+                class="roomy:min-h-touch"
+                onclick={() => void admin.reloadRecords()}
+              >
+                {m.app_retry()}
+              </Button>
+            </div>
+          {/if}
+          <AuditList
+            records={admin.records}
+            {locale}
+            testId="org-records"
+            onExport={admin.canExportAuditLog ? exportAudit : undefined}
+          />
+        </section>
 
-    {#if security && dangerChunk.value}
-      {@const OrgDangerZone = dangerChunk.value}
-      {#key admin.orgId}
-        <OrgDangerZone orgId={admin.orgId} {security} {guarded} {onDeleted} />
-      {/key}
-    {/if}
+        {#if security && dangerChunk.value}
+          {@const OrgDangerZone = dangerChunk.value}
+          <div id="org-sec-danger" class="org-section org-section-danger">
+            {#key admin.orgId}
+              <OrgDangerZone orgId={admin.orgId} {security} {guarded} {onDeleted} />
+            {/key}
+          </div>
+        {/if}
+      </div>
+    </div>
   {/if}
 </main>
 

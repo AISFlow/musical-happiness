@@ -1,0 +1,78 @@
+/*
+ * Responsive dashboard layout for the Today Hub (`/today`), loaded with the hub chunk
+ * so the boot stylesheet (`index-*.css`) gains zero bytes. Expands to `--container-wide`
+ * (90rem / 1440px) with a balanced 2-column primary stream + contextual daily rail on
+ * wide monitors, collapsing to a single calm column below 90rem.
+ */
+
+.today-shell {
+  display: grid;
+  width: 100%;
+  max-width: 56rem;
+  margin-inline: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.today-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.today-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.today-columns {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.today-primary,
+.today-aside {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-content: start;
+}
+
+.today-skeleton-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0.875rem 1rem;
+  display: grid;
+  gap: 0.625rem;
+}
+
+@media (min-width: 90rem) {
+  .today-shell {
+    max-width: 90rem;
+    gap: 1.5rem;
+  }
+
+  .today-columns[data-has-aside='true'] {
+    grid-template-columns: minmax(0, 1.45fr) minmax(21rem, 26rem);
+    gap: 1.75rem;
+  }
+
+  .today-aside {
+    position: sticky;
+    top: 0;
+    padding-inline-start: 1.5rem;
+    border-inline-start: 1px solid var(--border);
+  }
+}

@@ -209,17 +209,22 @@
   .views button[aria-pressed='true'] {
     background: var(--accent);
     color: var(--foreground);
-    font-weight: 600;
+    font-weight: 500;
   }
   .views :global(svg) {
     width: 1rem;
     height: 1rem;
   }
-  /* A phone: the filters two by two under the search, the views across the width. */
+  /* A phone: the filters two by two under the search, the views across the width (`>= 44px` touch). */
   @media (max-width: 40rem) {
     .pick,
     .tag {
       flex: 1 1 40%;
+    }
+    .select,
+    .placed,
+    .clear {
+      min-height: 2.75rem;
     }
     .views {
       flex: 1 1 100%;
@@ -228,7 +233,7 @@
     .views button {
       flex: 1;
       justify-content: center;
-      min-height: 2.5rem;
+      min-height: 2.75rem;
     }
   }
 </style>

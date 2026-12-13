@@ -30,9 +30,20 @@
     /** The first day of the week, 0 for Sunday. */
     weekStart: number;
     onPick: (date: CalendarDate) => void;
+    /** Rendered in the persistent wide-monitor side rail (distinct testids from the header popover). */
+    docked?: boolean | undefined;
   }
 
-  let { calendar, streak, opening, today, locale, weekStart, onPick }: Props = $props();
+  let {
+    calendar,
+    streak,
+    opening,
+    today,
+    locale,
+    weekStart,
+    onPick,
+    docked = false,
+  }: Props = $props();
   const uid = $props.id();
 
   let placeholder = $derived<PickedDay>(parseDate(opening));
@@ -43,17 +54,23 @@
   }
 </script>
 
-<div class="flex flex-col gap-1" data-testid="diary-calendar">
+<div class="flex flex-col gap-1" data-testid={docked ? 'diary-side-calendar' : 'diary-calendar'}>
   {#if calendar.counted}
     <p
       class="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1 text-sm"
-      data-testid="diary-streak"
+      data-testid={docked ? 'diary-side-streak' : 'diary-streak'}
     >
-      <span class="flex items-center gap-1 font-medium" data-testid="streak-current">
+      <span
+        class="flex items-center gap-1 font-medium"
+        data-testid={docked ? 'side-streak-current' : 'streak-current'}
+      >
         <FlameIcon class="size-4" />
         {m.diary_streak({ count: streak.current })}
       </span>
-      <span class="text-muted-foreground" data-testid="streak-longest">
+      <span
+        class="text-muted-foreground"
+        data-testid={docked ? 'side-streak-longest' : 'streak-longest'}
+      >
         {m.diary_streak_longest({ count: streak.longest })}
       </span>
     </p>

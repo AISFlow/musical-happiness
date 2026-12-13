@@ -70,8 +70,11 @@
   }
 </script>
 
-<div class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6" data-testid="course-exams-tab">
-  <header class="flex flex-wrap items-start justify-between gap-3">
+<div
+  class="exams-wrap mx-auto flex w-full flex-col gap-4 px-4 py-6 sm:px-6"
+  data-testid="course-exams-tab"
+>
+  <header class="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
     <div class="min-w-0 flex-1">
       <h2 class="text-xl font-semibold">{m.course_exams_title()}</h2>
       <p class="mt-0.5 text-sm text-muted-foreground">{m.course_exams_subtitle()}</p>
@@ -105,7 +108,16 @@
       </Button>
     </div>
   {:else if !course.events.examsLoaded}
-    <p class="py-8 text-center text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
+    <div class="exams-grid" role="status" data-testid="exams-skeleton">
+      <span class="sr-only">{m.app_loading()}</span>
+      {#each [0, 1] as slot (slot)}
+        <div class="grid animate-pulse gap-2.5 rounded-lg border p-4" aria-hidden="true">
+          <div class="h-5 w-44 rounded bg-muted"></div>
+          <div class="h-4 w-32 rounded bg-muted"></div>
+          <div class="h-14 w-full rounded bg-muted/60"></div>
+        </div>
+      {/each}
+    </div>
   {:else if exams.length === 0}
     <div
       class="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-10 text-center"
@@ -121,7 +133,7 @@
       {/if}
     </div>
   {:else}
-    <div class="flex flex-col gap-4">
+    <div class="exams-grid">
       {#each exams as exam (exam.id)}
         {@const maxLabel = formatScore(exam.maxScore, locale)}
         {@const day = exam.examDate ? parseCalendarDate(exam.examDate) : undefined}
@@ -132,7 +144,7 @@
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0 flex-1">
-              <h3 class="text-base font-semibold break-words" data-testid="exam-title">
+              <h3 class="text-base font-medium break-words" data-testid="exam-title">
                 {exam.title}
               </h3>
               <div
@@ -219,3 +231,27 @@
     />
   {/if}
 {/if}
+
+<style>
+  .exams-wrap {
+    max-width: 52rem;
+  }
+
+  .exams-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  @media (min-width: 90rem) {
+    .exams-wrap {
+      max-width: 90rem;
+    }
+
+    .exams-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.25rem;
+    }
+  }
+</style>

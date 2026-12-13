@@ -182,62 +182,75 @@
 
 {#if account && workspace.me?.processingSuspendedAt === undefined}
   {@const currentAccount = account}
-  <EmailChangeHost {workspace} account={currentAccount} />
-  <LinkedSignIns
-    read={() => signedIn(() => currentAccount.identities())}
-    organizations={() =>
-      signInOrganizations(workspace.workspaces, (orgId: string, lookupSignal?: AbortSignal) =>
-        currentAccount.loginOptions(orgId, lookupSignal),
-      )}
-    {onLink}
-    {onUnlink}
-    {justLinked}
-    reveal={linkedAsked}
-  />
-  <PasskeysSection
-    security={() => currentAccount.security()}
-    {signedIn}
-    confirmPassword={(password: string) => signedIn(() => confirmPassword(workspace, password))}
-    reveal={securityAsked}
-  />
-  <ApiTokensSection
-    read={() => signedIn(() => currentAccount.apiTokens.list())}
-    issue={(token: NewApiToken) => signedIn(() => currentAccount.apiTokens.issue(token))}
-    revoke={(tokenId: string) => signedIn(() => currentAccount.apiTokens.revoke(tokenId))}
-    workspaces={tokenWorkspaces(workspace.workspaces)}
-    currentWorkspaceId={isOwnSpace(workspace.info) ? undefined : workspace.info?.id}
-    hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
-    hasPassword={workspace.me?.hasPassword !== false}
-    origin={location.origin}
-  />
-  <DavTokensSection
-    read={() => signedIn(() => currentAccount.davTokens().then((api) => api.list()))}
-    issue={(token: NewDavToken) =>
-      signedIn(() => currentAccount.davTokens().then((api) => api.issue(token)))}
-    revoke={(tokenId: string) =>
-      signedIn(() => currentAccount.davTokens().then((api) => api.revoke(tokenId)))}
-    workspaces={tokenWorkspaces(workspace.workspaces)}
-    hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
-    origin={location.origin}
-    refreshKey={davTokensRefreshKey}
-  />
-  <LazyView chunk={zoteroPluginChunk}>
-    {#snippet children(ZoteroPluginSection)}
-      <ZoteroPluginSection origin={location.origin} basePath={router.basePath} />
-    {/snippet}
-  </LazyView>
-  <CalendarFeedSection
-    read={() => signedIn(() => currentAccount.calendarFeed.status())}
-    issue={() => signedIn(() => currentAccount.calendarFeed.issue())}
-    revoke={() => signedIn(() => currentAccount.calendarFeed.revoke())}
-  />
-  <OrganizationLeaving
-    organizations={leavable}
-    hasPassword={workspace.me?.hasPassword !== false}
-    {unread}
-    onRetry={() => void loadOrganizations()}
-    onLeave={leave}
-  />
+  <nav
+    class="account-ia-nav"
+    aria-label={m.account_linked_title()}
+    data-testid="account-settings-nav"
+  >
+    <a class="account-ia-link" href="#account-sec-security">{m.account_linked_title()}</a>
+    <a class="account-ia-link" href="#account-sec-tokens">{m.account_api_tokens_title()}</a>
+    <a class="account-ia-link" href="#account-sec-feeds">{m.account_calendar_feed_title()}</a>
+    {#if workspace.me}
+      <a class="account-ia-link" data-danger="true" href="#account-sec-danger">
+        {m.account_delete_title()}
+      </a>
+    {/if}
+  </nav>
+  <div id="account-sec-security" class="account-ia-group">
+    <EmailChangeHost {workspace} account={currentAccount} />
+    <LinkedSignIns
+      read={() => signedIn(() => currentAccount.identities())}
+      organizations={() =>
+        signInOrganizations(workspace.workspaces, (orgId: string, lookupSignal?: AbortSignal) =>
+          currentAccount.loginOptions(orgId, lookupSignal),
+        )}
+      {onLink}
+      {onUnlink}
+      {justLinked}
+      reveal={linkedAsked}
+    />
+    <PasskeysSection
+      security={() => currentAccount.security()}
+      {signedIn}
+      confirmPassword={(password: string) => signedIn(() => confirmPassword(workspace, password))}
+      reveal={securityAsked}
+    />
+  </div>
+  <div id="account-sec-tokens" class="account-ia-group">
+    <ApiTokensSection
+      read={() => signedIn(() => currentAccount.apiTokens.list())}
+      issue={(token: NewApiToken) => signedIn(() => currentAccount.apiTokens.issue(token))}
+      revoke={(tokenId: string) => signedIn(() => currentAccount.apiTokens.revoke(tokenId))}
+      workspaces={tokenWorkspaces(workspace.workspaces)}
+      currentWorkspaceId={isOwnSpace(workspace.info) ? undefined : workspace.info?.id}
+      hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
+      hasPassword={workspace.me?.hasPassword !== false}
+      origin={location.origin}
+    />
+    <DavTokensSection
+      read={() => signedIn(() => currentAccount.davTokens().then((api) => api.list()))}
+      issue={(token: NewDavToken) =>
+        signedIn(() => currentAccount.davTokens().then((api) => api.issue(token)))}
+      revoke={(tokenId: string) =>
+        signedIn(() => currentAccount.davTokens().then((api) => api.revoke(tokenId)))}
+      workspaces={tokenWorkspaces(workspace.workspaces)}
+      hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
+      origin={location.origin}
+      refreshKey={davTokensRefreshKey}
+    />
+    <LazyView chunk={zoteroPluginChunk}>
+      {#snippet children(ZoteroPluginSection)}
+        <ZoteroPluginSection origin={location.origin} basePath={router.basePath} />
+      {/snippet}
+    </LazyView>
+  </div>
+  <div id="account-sec-feeds" class="account-ia-group">
+    <CalendarFeedSection
+      read={() => signedIn(() => currentAccount.calendarFeed.status())}
+      issue={() => signedIn(() => currentAccount.calendarFeed.issue())}
+      revoke={() => signedIn(() => currentAccount.calendarFeed.revoke())}
+    />
+  </div>
 {/if}
 {#if workspace.me && privacy}
   {@const currentPrivacy = privacy}
@@ -266,11 +279,22 @@
 {/if}
 {#if workspace.me && account}
   {@const currentAccount = account}
-  <AccountDeletion
-    username={workspace.me.username}
-    read={() => signedIn(() => currentAccount.deletion())}
-    {onDelete}
-  />
+  <div id="account-sec-danger" class="account-ia-group account-ia-danger">
+    {#if workspace.me.processingSuspendedAt === undefined}
+      <OrganizationLeaving
+        organizations={leavable}
+        hasPassword={workspace.me.hasPassword !== false}
+        {unread}
+        onRetry={() => void loadOrganizations()}
+        onLeave={leave}
+      />
+    {/if}
+    <AccountDeletion
+      username={workspace.me.username}
+      read={() => signedIn(() => currentAccount.deletion())}
+      {onDelete}
+    />
+  </div>
 {/if}
 <!-- Pages that cannot be read are not linked: nothing here depends on them. -->
 {#if account}
@@ -282,3 +306,54 @@
     <LegalLinks {links} align="start" class="border-t pt-4" />
   {/await}
 {/if}
+
+<style>
+  .account-ia-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .account-ia-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2rem;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid var(--border);
+    border-radius: 9999px;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
+  }
+
+  .account-ia-link:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+
+  .account-ia-link[data-danger='true'] {
+    color: var(--destructive);
+  }
+
+  .account-ia-group {
+    display: grid;
+    gap: 1rem;
+    scroll-margin-top: 1rem;
+  }
+
+  .account-ia-danger {
+    margin-top: 0.5rem;
+  }
+
+  @media (max-width: 40rem) {
+    .account-ia-link {
+      min-height: 2.75rem;
+    }
+  }
+</style>

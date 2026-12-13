@@ -64,7 +64,7 @@
 {/snippet}
 
 <article
-  class="studio-paper page mx-auto bg-background text-foreground shadow-sm ring-1 ring-border"
+  class="studio-paper page mx-auto bg-background text-foreground ring-1 ring-border"
   style:width="min({(PAGE_WIDTHS[width] * zoom) / 100}px, 100%)"
   style:font-size="{zoom}%"
   data-testid="studio-paper"

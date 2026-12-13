@@ -18,7 +18,7 @@
 
 {#if reviews.length > 0}
   <section class="grid min-w-0 grid-cols-1 gap-2" data-testid="today-hub-reviews">
-    <h3 class="text-sm font-semibold text-muted-foreground">{m.today_hub_reviews()}</h3>
+    <h3 class="text-sm font-medium text-muted-foreground">{m.today_hub_reviews()}</h3>
     <ul class="grid grid-cols-1 gap-1.5">
       {#each reviews as review (review.id)}
         <li class="min-w-0">
