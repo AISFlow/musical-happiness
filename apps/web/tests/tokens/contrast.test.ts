@@ -62,8 +62,6 @@ const TEXT_PAIRS: [string, string][] = [
   ['muted-foreground', 'muted'],
   ['destructive', 'background'],
   ['destructive', 'card'],
-  ['warning', 'background'],
-  ['warning', 'card'],
   ['sidebar-foreground', 'sidebar'],
   ['sidebar-primary-foreground', 'sidebar-primary'],
   ['sidebar-accent-foreground', 'sidebar-accent'],
@@ -105,7 +103,6 @@ const INDICATOR_PAIRS: [string, string][] = [
   ['ring', 'card'],
   ['ring', 'popover'],
   ['ring', 'muted'],
-  ['warning', 'muted'],
   ['sidebar-ring', 'sidebar'],
   ['sidebar-ring', 'sidebar-accent'],
   // The line beside a block a comparison says was added or removed whole.

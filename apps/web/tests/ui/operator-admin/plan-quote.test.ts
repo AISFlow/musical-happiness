@@ -55,7 +55,7 @@ async function openPlansTab(wrap: (api: OperatorAdminApi) => OperatorAdminApi) {
   await waitFor(() => {
     expect(screen.getByTestId('operator-plan-form')).toBeInTheDocument();
   });
-  return { orgId: org.id };
+  return { orgId: org.id, store, world, readerId };
 }
 
 describe('Operator PlanForm server-owned quote and tier flags', () => {
@@ -241,5 +241,45 @@ describe('Operator PlanForm server-owned quote and tier flags', () => {
     await settle();
     expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('per_seat');
     expect(screen.queryByTestId('operator-plan-auto-snap')).toBeNull();
+  });
+
+  it('re-requests the latest quote and applies Auto-Snap after step-up confirmation recovers an intercepted quote', async () => {
+    const quoteSpy = vi.fn<(request: PlanQuoteRequest) => void>();
+    const { store, world, readerId } = await openPlansTab((api) => {
+      const origQuote = api.quotePlan?.bind(api);
+      if (!origQuote) throw new Error('quotePlan missing on MemoryOperatorAdmin');
+      api.quotePlan = (req) => {
+        quoteSpy(req);
+        return origQuote(req);
+      };
+      return api;
+    });
+
+    // Step-up lapses before quoting Team 5 seats.
+    world.passwordConfirmedAt.set(readerId, world.now() - 60 * 60 * 1000);
+
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('operator-plan-billing-mode'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '5' },
+    });
+
+    await waitFor(() => {
+      expect(store.stepUpModal).toBe(true);
+    });
+    expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('per_seat');
+    expect(screen.queryByTestId('operator-plan-quote-problem')).toBeNull();
+
+    // Completing password confirmation advances stepUpRevision -> PlanForm re-quotes and snaps to flat.
+    world.passwordConfirmedAt.set(readerId, world.now());
+    await store.afterStepUpConfirmed();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('flat');
+    });
+    expect(screen.getByTestId('operator-plan-auto-snap')).toHaveTextContent('5');
+    expect(quoteSpy).toHaveBeenLastCalledWith({ tier: 'team', billingMode: 'per_seat', seats: 5 });
   });
 });

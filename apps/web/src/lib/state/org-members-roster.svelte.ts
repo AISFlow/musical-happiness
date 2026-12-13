@@ -3,13 +3,28 @@
  * Keeps loaded pages, nextCursor, and error-retry semantics tied strictly to the
  * last succeeded query (`loadedQuery`), and preserves loaded depth across full reloads.
  */
-import { isSignedOut } from './backend.ts';
+import { untrack } from 'svelte';
+
+import { isSignedOut, ssoOrgOf } from './backend.ts';
 import type { Organizations, OrgMember, OrgMembersPage, OrgMembersQuery } from './organization.ts';
+
+const MAX_PER_PAGE = 1000;
+
+export interface OrgMembersRosterHooks {
+  onSignedOut?: (error: unknown) => void;
+  onSso?: () => void;
+}
+
+export interface FullMemberLoad {
+  seq: number;
+  q: string;
+  targetDepth: number;
+}
 
 export class OrgMembersRoster {
   readonly #api: Organizations;
   readonly #orgId: string;
-  readonly #onSignedOut: ((error: unknown) => void) | undefined;
+  readonly #hooks: OrgMembersRosterHooks | undefined;
 
   members = $state.raw<OrgMember[]>([]);
   nextCursor = $state<string | null>(null);
@@ -20,59 +35,91 @@ export class OrgMembersRoster {
   readonly loading = $derived(this.searching || this.loadingMore);
   error = $state(false);
   errorKind = $state<'replace' | 'append' | null>(null);
-  revision = $state(0);
 
   #seq = 0;
   #loadedMore = false;
-  #removedPending = false;
-  #unfilteredCount: number | undefined = undefined;
 
-  constructor(api: Organizations, orgId: string, onSignedOut?: (error: unknown) => void) {
+  constructor(api: Organizations, orgId: string, hooks?: OrgMembersRosterHooks) {
     this.#api = api;
     this.#orgId = orgId;
-    this.#onSignedOut = onSignedOut;
+    this.#hooks = hooks;
   }
 
-  /** Marks a member removal so the next full reload bumps `revision` once. */
-  noteRemoved(): void {
-    this.#removedPending = true;
-  }
-
-  /** Starts a full-load member fetch, preserving loaded depth if the user paged further. */
-  beginFullLoad(): { seq: number; q: string; request: OrgMembersQuery | undefined } {
+  /** Starts a full-load member fetch without subscribing caller `$effect`s to roster state. */
+  beginFullLoad(): FullMemberLoad {
     const seq = ++this.#seq;
-    const q = this.query.trim();
-    const preservedPerPage =
-      this.#loadedMore && q === this.loadedQuery && this.members.length > 0
-        ? Math.min(1000, this.members.length)
-        : undefined;
-    const request: OrgMembersQuery | undefined =
-      q || preservedPerPage !== undefined
-        ? {
-            ...(q ? { q } : {}),
-            ...(preservedPerPage !== undefined ? { perPage: preservedPerPage } : {}),
-          }
-        : undefined;
+    const { q, targetDepth } = untrack(() => {
+      const trimmed = this.query.trim();
+      const depth =
+        this.#loadedMore && trimmed === this.loadedQuery && this.members.length > 0
+          ? this.members.length
+          : 0;
+      return { q: trimmed, targetDepth: depth };
+    });
     this.searching = true;
     this.loadingMore = false;
-    return { seq, q, request };
+    return { seq, q, targetDepth };
+  }
+
+  /**
+   * Fetches members for a full `OrgAdmin.load()`, keeping every request within `MAX_PER_PAGE`
+   * and following `nextCursor` pages when prior loaded depth exceeds one page.
+   */
+  async fetchFullLoad(load: FullMemberLoad): Promise<OrgMembersPage | undefined> {
+    try {
+      const firstPerPage =
+        load.targetDepth > 0 ? Math.min(MAX_PER_PAGE, load.targetDepth) : undefined;
+      const firstRequest: OrgMembersQuery | undefined =
+        load.q || firstPerPage !== undefined
+          ? {
+              ...(load.q ? { q: load.q } : {}),
+              ...(firstPerPage !== undefined ? { perPage: firstPerPage } : {}),
+            }
+          : undefined;
+      const firstPage = await this.#api.members(this.#orgId, firstRequest);
+      if (load.seq !== this.#seq) return undefined;
+      if (load.targetDepth <= MAX_PER_PAGE || firstPage.nextCursor === null) {
+        return firstPage;
+      }
+      const members = [...firstPage.members];
+      const seen: Record<string, true> = Object.create(null) as Record<string, true>;
+      for (const member of members) seen[member.userId] = true;
+      let nextCursor: string | null = firstPage.nextCursor;
+      while (nextCursor !== null && members.length < load.targetDepth && load.seq === this.#seq) {
+        const perPage = Math.min(MAX_PER_PAGE, load.targetDepth - members.length);
+        const page = await this.#api.members(this.#orgId, {
+          cursor: nextCursor,
+          ...(load.q ? { q: load.q } : {}),
+          perPage,
+        });
+        if (load.seq !== this.#seq) return undefined;
+        for (const member of page.members) {
+          if (!seen[member.userId]) {
+            seen[member.userId] = true;
+            members.push(member);
+          }
+        }
+        const cursorStalled = page.nextCursor === nextCursor || page.members.length === 0;
+        nextCursor = page.nextCursor;
+        if (cursorStalled) break;
+      }
+      if (load.seq !== this.#seq) return undefined;
+      return { members, nextCursor };
+    } catch (error) {
+      if (load.seq !== this.#seq) return undefined;
+      throw error;
+    }
   }
 
   /** Applies the member page from a full `OrgAdmin.load()` if it is still current. */
-  applyFullLoad(seq: number, q: string, page: OrgMembersPage): void {
-    if (seq !== this.#seq) return;
-    const prevCount = this.#unfilteredCount;
-    if (!q) this.#unfilteredCount = page.members.length;
-    const countChanged = !q && prevCount !== undefined && page.members.length !== prevCount;
+  applyFullLoad(load: FullMemberLoad, page: OrgMembersPage): void {
+    if (load.seq !== this.#seq) return;
+    if (load.targetDepth === 0) this.#loadedMore = false;
     this.members = page.members;
     this.nextCursor = page.nextCursor;
-    this.loadedQuery = q;
+    this.loadedQuery = load.q;
     this.error = false;
     this.errorKind = null;
-    if (this.#removedPending || countChanged) {
-      this.#removedPending = false;
-      this.revision += 1;
-    }
   }
 
   /** Clears loading flags for a finished or failed full `OrgAdmin.load()`. */
@@ -104,9 +151,13 @@ export class OrgMembersRoster {
       this.loadedQuery = trimmedQuery;
     } catch (error) {
       if (seq !== this.#seq) return;
+      if (ssoOrgOf(error) !== undefined && this.#hooks?.onSso) {
+        this.#hooks.onSso();
+        return;
+      }
       this.error = true;
       this.errorKind = append ? 'append' : 'replace';
-      if (isSignedOut(error)) this.#onSignedOut?.(error);
+      if (isSignedOut(error)) this.#hooks?.onSignedOut?.(error);
     } finally {
       if (seq === this.#seq) {
         this.searching = false;

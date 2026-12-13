@@ -7,7 +7,7 @@
   reset time.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
 
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -40,9 +40,10 @@
     read: () => Promise<OrgUsage>;
     quote?: (request: PlanQuoteRequest) => Promise<PlanQuote>;
     requestEdu?: (email: string) => Promise<void>;
+    refreshKey?: number;
   }
 
-  let { read, quote, requestEdu }: Props = $props();
+  let { read, quote, requestEdu, refreshKey = 0 }: Props = $props();
 
   const uid = $props.id();
   let usage = $state.raw<OrgUsage | undefined>(undefined);
@@ -65,17 +66,30 @@
     }),
   );
 
+  let loadSeq = 0;
+
   async function load(): Promise<void> {
+    const seq = ++loadSeq;
     unread = false;
     try {
-      usage = await read();
+      const next = await read();
+      if (seq !== loadSeq) return;
+      usage = next;
     } catch {
+      if (seq !== loadSeq) return;
       usage = undefined;
       unread = true;
     }
   }
-  onMount(() => {
-    void load();
+
+  $effect(() => {
+    if (refreshKey < 0) return;
+    untrack(() => {
+      void load();
+    });
+    return () => {
+      loadSeq += 1;
+    };
   });
 
   function ofMost(used: number, most: number | null, format: (value: number) => string): string {
@@ -116,23 +130,11 @@
     }
   }
 
-  function meterBarClass(state: MeterState): string {
-    if (state === 'over' || state === 'blocked') return 'bg-destructive';
-    if (state === 'near') return 'bg-warning';
-    return 'bg-primary';
-  }
-
   function meterStateLabel(state: MeterState): string {
     if (state === 'near') return m.org_usage_state_near();
     if (state === 'over') return m.org_usage_state_over();
     if (state === 'blocked') return m.org_usage_state_blocked();
     return '';
-  }
-
-  function meterStateClass(state: MeterState): string {
-    if (state === 'over' || state === 'blocked') return 'text-destructive';
-    if (state === 'near') return 'text-warning';
-    return 'text-muted-foreground';
   }
 
   const meters = $derived.by(() => {
@@ -301,7 +303,14 @@
               <span>{meter.text}</span>
               {#if meter.stateLabel}
                 <span
-                  class={['text-xs font-medium', meterStateClass(meter.state)]}
+                  class={[
+                    'text-xs font-medium',
+                    {
+                      'text-destructive': meter.state === 'over' || meter.state === 'blocked',
+                      'meter-state-near': meter.state === 'near',
+                      'text-muted-foreground': meter.state === 'ok',
+                    },
+                  ]}
                   data-testid="org-usage-meter-{meter.key}-state"
                 >
                   {meter.stateLabel}
@@ -322,7 +331,11 @@
               <div
                 class={[
                   'h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none',
-                  meterBarClass(meter.state),
+                  {
+                    'bg-destructive': meter.state === 'over' || meter.state === 'blocked',
+                    'meter-bar-near': meter.state === 'near',
+                    'bg-primary': meter.state === 'ok',
+                  },
                 ]}
                 style:width="{meter.percent}%"
                 data-testid="org-usage-meter-{meter.key}-bar"
@@ -455,3 +468,13 @@
     <p class="text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
   {/if}
 </section>
+
+<style>
+  .meter-bar-near {
+    background-color: var(--code-type);
+  }
+
+  .meter-state-near {
+    color: var(--code-type);
+  }
+</style>

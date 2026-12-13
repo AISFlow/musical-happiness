@@ -39,9 +39,10 @@
     plan: OperatorOrgEntitlements;
     grant: (request: EntitlementGrantRequest) => Promise<OperatorOrgEntitlements | undefined>;
     quote?: (request: PlanQuoteRequest) => Promise<PlanQuote | undefined>;
+    stepUpRevision?: number;
   }
 
-  let { plan, grant, quote }: Props = $props();
+  let { plan, grant, quote, stepUpRevision = 0 }: Props = $props();
 
   const uid = $props.id();
 
@@ -75,6 +76,7 @@
   let quoteProblem = $state('');
   let saved = $state(false);
   let quoteSeq = 0;
+  let quotePendingStepUp = false;
   let seatsTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   let lastSeatQuoteAt = 0;
 
@@ -88,13 +90,28 @@
   onDestroy(() => {
     clearSeatsTimer();
     quoteSeq += 1;
+    quotePendingStepUp = false;
   });
 
   const tierRow = $derived(plan.tiers.find((row) => row.tier === tier));
   const perSeatAllowed = $derived(tierRow?.supportsPerSeat ?? false);
 
+  let lastStepUpRevision = untrack(() => stepUpRevision);
+  $effect(() => {
+    const rev = stepUpRevision;
+    if (rev === lastStepUpRevision) return;
+    lastStepUpRevision = rev;
+    untrack(() => {
+      if (quotePendingStepUp && perSeatAllowed && billingMode === 'per_seat' && !working) {
+        quotePendingStepUp = false;
+        applyServerQuote(tier, 'per_seat', licensedSeatsText);
+      }
+    });
+  });
+
   function applyServerQuote(targetTier: Tier, mode: BillingMode, seatsRaw: string): void {
     clearSeatsTimer();
+    quotePendingStepUp = false;
     quoteProblem = '';
     const row = plan.tiers.find((each) => each.tier === targetTier);
     if (!row?.supportsPerSeat || mode === 'flat') {
@@ -114,7 +131,12 @@
     const seq = ++quoteSeq;
     void quote({ tier: targetTier, billingMode: 'per_seat', seats: parsed }).then(
       (quoted) => {
-        if (seq !== quoteSeq || !quoted) return;
+        if (seq !== quoteSeq) return;
+        if (!quoted) {
+          quotePendingStepUp = true;
+          return;
+        }
+        quotePendingStepUp = false;
         quoteProblem = '';
         if (quoted.snappedToFlat && quoted.breakEvenSeats !== null) {
           billingMode = 'flat';
@@ -130,6 +152,7 @@
       },
       (error: unknown) => {
         if (seq !== quoteSeq) return;
+        quotePendingStepUp = false;
         quoteProblem = problemOf(error);
       },
     );
@@ -139,6 +162,7 @@
     tier = nextTier;
     clearSeatsTimer();
     lastSeatQuoteAt = 0;
+    quotePendingStepUp = false;
     quoteProblem = '';
     const row = plan.tiers.find((each) => each.tier === nextTier);
     if (alpha && !row?.allowsAlphaEarlyAdopter) {
@@ -173,6 +197,7 @@
   function onBillingModeChange(nextMode: BillingMode): void {
     clearSeatsTimer();
     lastSeatQuoteAt = 0;
+    quotePendingStepUp = false;
     quoteProblem = '';
     if (!perSeatAllowed) {
       quoteSeq += 1;
@@ -196,6 +221,7 @@
   function onSeatsInput(value: string): void {
     licensedSeatsText = value;
     clearSeatsTimer();
+    quotePendingStepUp = false;
     quoteProblem = '';
     snappedNotice = '';
     quoteSeq += 1;
@@ -255,6 +281,7 @@
       };
       const set = await grant(request);
       if (set) {
+        quotePendingStepUp = false;
         const snapped = requestedMode === 'per_seat' && set.billingMode === 'flat';
         tier = set.tier;
         billingMode = set.billingMode;

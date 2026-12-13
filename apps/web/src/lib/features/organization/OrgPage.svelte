@@ -258,12 +258,13 @@
 
     <OrgPolicy {admin} />
 
-    <!-- Read again when a member is removed: the plan counts them (do not remount on search/paging). -->
-    {#key `${admin.orgId}:${String(admin.membersRevision)}`}
+    <!-- Refresh in place on full reload or member removal without remounting form/calculator state. -->
+    {#key admin.orgId}
       <OrgUsage
         read={() => admin.usage()}
         quote={(request: PlanQuoteRequest) => admin.quotePlan(request)}
         requestEdu={(email: string) => admin.requestEduVerification(email, getLocale())}
+        refreshKey={admin.usageRevision}
       />
     {/key}
 

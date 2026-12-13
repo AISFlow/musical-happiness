@@ -203,7 +203,7 @@
       </div>
 
       {#key plan.orgId}
-        <PlanForm {plan} {grant} {quote} />
+        <PlanForm {plan} {grant} {quote} stepUpRevision={store.stepUpRevision} />
       {/key}
     </section>
   {/if}

@@ -345,10 +345,12 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     const formsMeter = await screen.findByTestId('org-usage-meter-forms');
     expect(formsMeter).toHaveTextContent('210 of 200');
     expect(formsMeter).toHaveAttribute('data-state', 'near');
-    expect(screen.getByTestId('org-usage-meter-forms-state')).toHaveTextContent('Near limit');
+    const stateLabel = screen.getByTestId('org-usage-meter-forms-state');
+    expect(stateLabel).toHaveTextContent('Near limit');
+    expect(stateLabel.className).toContain('meter-state-near');
     const bar = screen.getByTestId('org-usage-meter-forms-bar');
     expect(bar).toHaveAttribute('data-state', 'near');
-    expect(bar.className).toContain('bg-warning');
+    expect(bar.className).toContain('meter-bar-near');
     expect(bar.className).not.toContain('bg-destructive');
     expect(bar.parentElement).toHaveAttribute('aria-valuetext', '210 of 200 (Near limit)');
     cleanup();

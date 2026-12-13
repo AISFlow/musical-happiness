@@ -98,22 +98,27 @@ const PENDING_REQUESTER_ELIGIBLE: &str = "\
      AND org.kind = 'shared' AND NOT org.is_system \
      AND m.user_id = r.user_id AND m.role = 'admin')";
 
+const EDU_MAIL_MATCH: &str = "SELECT 1 FROM mail_outbox AS mo \
+    WHERE mo.id = r.token_mail_id AND mo.org_id = r.org_id AND mo.kind = ";
+
 /// Appends the `AND ...` conditions for an `edu_verification_requests AS r` row to be
 /// actively pending at `now`: unexpired request, still-eligible admin requester, and either
-/// a live verification token or an open queued `edu_verification` mail delivery.
+/// a live token whose linked mail did not fail or an open queued mail delivery.
 pub(crate) fn push_pending_edu_conditions(sql: &mut Sql, now: i64) {
+    let kind = MailKind::EduVerification.as_str();
+    let sent = MailOutcome::Sent.as_str();
     sql.push_bind(" AND r.expires_at > ", Time(now))
         .push_bind(
             " AND ((r.token_hash IS NOT NULL AND r.token_expires_at > ",
             Time(now),
         )
-        .push(
-            ") OR (r.token_mail_id IS NOT NULL AND EXISTS (\
-             SELECT 1 FROM mail_outbox AS mo \
-             WHERE mo.id = r.token_mail_id AND mo.org_id = r.org_id \
-             AND mo.kind = ",
-        )
-        .bind(MailKind::EduVerification.as_str())
+        .push(" AND (r.token_mail_id IS NULL OR NOT EXISTS (")
+        .push(EDU_MAIL_MATCH)
+        .bind(kind)
+        .push_bind(" AND mo.outcome IS NOT NULL AND mo.outcome <> ", sent)
+        .push("))) OR (r.token_mail_id IS NOT NULL AND EXISTS (")
+        .push(EDU_MAIL_MATCH)
+        .bind(kind)
         .push(" AND mo.outcome IS NULL))) AND ")
         .push(PENDING_REQUESTER_ELIGIBLE);
 }

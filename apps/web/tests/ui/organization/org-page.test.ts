@@ -12,7 +12,11 @@ import OrgPage from '$lib/features/organization/OrgPage.svelte';
 import { BackendError } from '$lib/state/backend.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { OidcProvider } from '$lib/state/oidc.ts';
-import { computeMemoryMeters, quoteMemoryPlan } from '$lib/state/memory/plan-catalog.ts';
+import {
+  cloneCatalog,
+  computeMemoryMeters,
+  quoteMemoryPlan,
+} from '$lib/state/memory/plan-catalog.ts';
 import type {
   Organization,
   Organizations,
@@ -428,6 +432,75 @@ describe('removing a member from the organization screen', () => {
     await admin.searchMembers('boom');
     expect(await screen.findByTestId('org-members-error')).toBeInTheDocument();
     expect(screen.queryByTestId('org-members-empty')).toBeNull();
+  });
+
+  it('refreshes usage on full reload for >50-member orgs without wiping calculator or EDU form inputs', async () => {
+    const fiftyOne: OrgMember[] = Array.from({ length: 51 }, (_, index) => ({
+      userId: `u${String(index + 1)}`,
+      username: `member${String(index + 1)}`,
+      displayName: `Member ${String(index + 1)}`,
+      role: index === 0 ? 'admin' : 'member',
+    }));
+    let totalMembers = 51;
+    const setRoleSpy = vi.fn<Organizations['setRole']>(() => Promise.resolve());
+    const usageSpy = vi.fn<Organizations['usage']>(() =>
+      Promise.resolve({ ...sampleUsage(totalMembers), tiers: cloneCatalog() }),
+    );
+    const api = {
+      organization: () =>
+        Promise.resolve({ id: 'o1', name: 'Acme', publicLinks: true, defaultWorkspaceId: 'w1' }),
+      workspaces: () => Promise.resolve([]),
+      members: () => Promise.resolve({ members: fiftyOne.slice(0, 50), nextCursor: 'c50' }),
+      records: () => Promise.resolve([]),
+      oidcProvider: () => Promise.resolve(undefined),
+      oidcDomains: () => Promise.resolve([]),
+      usage: usageSpy,
+      quotePlan: (_id: string, req: PlanQuoteRequest) => Promise.resolve(quoteMemoryPlan(req)),
+      requestEduVerification: () => Promise.resolve(),
+      setRole: setRoleSpy,
+      apiTokens: { list: () => Promise.resolve([]), revoke: () => Promise.resolve() },
+    } as unknown as Organizations;
+
+    const admin = new OrgAdmin(api, 'o1');
+    await admin.load();
+    render(OrgPage, {
+      props: {
+        admin,
+        locale: 'en-US',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: () => Promise.resolve(),
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage')).toHaveTextContent('51 of 5');
+    });
+
+    // User starts filling in EDU email and plan calculator.
+    await fireEvent.input(screen.getByTestId('org-edu-email'), {
+      target: { value: 'dean@snu.ac.kr' },
+    });
+    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '3' } });
+
+    // External member joins (page 1 length stays 50!) and role change triggers full reload.
+    totalMembers = 52;
+    expect(await admin.setRole('u2', 'admin')).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage')).toHaveTextContent('52 of 5');
+    });
+    expect(usageSpy).toHaveBeenCalledTimes(2);
+
+    // User's in-progress inputs in OrgUsage and OrgPlanCalculator survive intact.
+    expect(screen.getByTestId('org-edu-email')).toHaveValue('dean@snu.ac.kr');
+    expect(screen.getByTestId('plan-calc-tier')).toHaveValue('team');
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
+    expect(screen.getByTestId('plan-calc-seats')).toHaveValue('3');
   });
 });
 

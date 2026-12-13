@@ -73,6 +73,8 @@ export class OrgAdmin {
   canExportAuditLog = $state(false);
   /** The records were not read again after the audit log was saved (`reloadRecords`). */
   recordsStale = $state(false);
+  /** Bumps on full reload and immediately on member removal so `OrgUsage` refreshes in place. */
+  usageRevision = $state(0);
 
   readonly #shell: Shell | undefined;
   #loadSeq = 0;
@@ -88,8 +90,14 @@ export class OrgAdmin {
     this.#api = api;
     this.orgId = orgId;
     this.#shell = shell;
-    this.#roster = new OrgMembersRoster(api, orgId, (error) => {
-      this.#shell?.report('load', error);
+    this.#roster = new OrgMembersRoster(api, orgId, {
+      onSignedOut: (error) => {
+        this.#shell?.report('load', error);
+      },
+      onSso: () => {
+        this.status = 'sso';
+        this.#shell?.evictOrg?.(this.orgId);
+      },
     });
   }
 
@@ -129,10 +137,6 @@ export class OrgAdmin {
     return this.#roster.errorKind;
   }
 
-  get membersRevision(): number {
-    return this.#roster.revision;
-  }
-
   readonly inUse = $derived(
     this.workspaces.filter((workspace) => workspace.deletedAt === undefined),
   );
@@ -140,7 +144,11 @@ export class OrgAdmin {
     this.workspaces.filter((workspace) => workspace.deletedAt !== undefined),
   );
 
-  async load(): Promise<void> {
+  load(): Promise<void> {
+    return this.#load(true);
+  }
+
+  async #load(refreshUsage: boolean): Promise<void> {
     const loadSeq = ++this.#loadSeq;
     const recordsSeq = ++this.#recordsSeq;
     const memberLoad = this.#roster.beginFullLoad();
@@ -148,7 +156,7 @@ export class OrgAdmin {
       const [organization, workspaces, memberPage, records] = await Promise.all([
         this.#api.organization(this.orgId),
         this.#api.workspaces(this.orgId),
-        this.#api.members(this.orgId, memberLoad.request),
+        this.#roster.fetchFullLoad(memberLoad),
         this.#api.records(this.orgId),
       ]);
       if (loadSeq === this.#loadSeq) {
@@ -156,8 +164,9 @@ export class OrgAdmin {
         noteCopyOut(organization.id, organization.allowCopyOut);
         this.workspaces = workspaces;
         this.status = 'ready';
+        if (refreshUsage) this.usageRevision += 1;
       }
-      this.#roster.applyFullLoad(memberLoad.seq, memberLoad.q, memberPage);
+      if (memberPage) this.#roster.applyFullLoad(memberLoad, memberPage);
       if (recordsSeq === this.#recordsSeq) [this.records, this.recordsStale] = [records, false];
     } catch (error) {
       if (loadSeq !== this.#loadSeq) return;
@@ -201,7 +210,10 @@ export class OrgAdmin {
   }
 
   /** Runs a change, then reads everything again. False when it was refused. */
-  async #change(step: () => Promise<unknown>): Promise<boolean> {
+  async #change(
+    step: () => Promise<unknown>,
+    refreshUsageOnReload: () => boolean = () => true,
+  ): Promise<boolean> {
     if (this.busy) return false;
     this.busy = true;
     try {
@@ -212,7 +224,7 @@ export class OrgAdmin {
       this.refusal = refusalOf(error);
       return false;
     } finally {
-      await this.load();
+      await this.#load(refreshUsageOnReload());
       this.busy = false;
     }
   }
@@ -324,11 +336,16 @@ export class OrgAdmin {
   }
 
   removeMember(userId: string): Promise<boolean> {
-    return this.#change(async () => {
-      await this.#api.removeMember(this.orgId, userId);
-      this.#roster.noteRemoved();
-      this.#shell?.evictOrg?.(this.orgId);
-    });
+    let usageRefreshed = false;
+    return this.#change(
+      async () => {
+        await this.#api.removeMember(this.orgId, userId);
+        this.usageRevision += 1;
+        usageRefreshed = true;
+        this.#shell?.evictOrg?.(this.orgId);
+      },
+      () => !usageRefreshed,
+    );
   }
 
   /** Gives the organization another name; empty leaves it unnamed. */

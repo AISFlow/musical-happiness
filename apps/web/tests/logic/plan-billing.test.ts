@@ -7,6 +7,8 @@ import {
   MEMORY_TIER_CATALOG,
   quoteMemoryPlan,
 } from '$lib/state/memory/plan-catalog.ts';
+import { grantPlan, grantRequestOf } from '$lib/state/memory/plans.ts';
+import { World } from '$lib/state/memory/world.ts';
 import type { OrgMember } from '$lib/state/organization.ts';
 import type { Tier, TierEntitlements } from '$lib/state/plan-types.ts';
 
@@ -37,19 +39,40 @@ describe('parsePositiveSeats and memory plan quote simulator', () => {
     ).toThrow(/positive integer/);
   });
 
-  it('exposes server-style per-seat and alpha flags on tier catalog rows', () => {
-    expect(rowOf('free').supportsPerSeat).toBe(false);
-    expect(rowOf('edu').supportsPerSeat).toBe(false);
-    expect(rowOf('edu_pro').supportsPerSeat).toBe(true);
-    expect(rowOf('team').supportsPerSeat).toBe(true);
-    expect(rowOf('team_pro').supportsPerSeat).toBe(true);
-    expect(rowOf('enterprise').supportsPerSeat).toBe(false);
+  it('rejects per-seat quotes on flat-only tiers and alpha grants on ineligible tiers', () => {
+    const world = new World();
+    const org = { id: 'o1', name: 'Acme' };
+    expect(MEMORY_TIER_CATALOG.some((row) => row.supportsPerSeat)).toBe(true);
+    expect(MEMORY_TIER_CATALOG.some((row) => !row.supportsPerSeat)).toBe(true);
+    expect(MEMORY_TIER_CATALOG.some((row) => row.allowsAlphaEarlyAdopter)).toBe(true);
+    expect(MEMORY_TIER_CATALOG.some((row) => !row.allowsAlphaEarlyAdopter)).toBe(true);
 
-    expect(rowOf('edu_pro').allowsAlphaEarlyAdopter).toBe(true);
-    expect(rowOf('team').allowsAlphaEarlyAdopter).toBe(true);
-    expect(rowOf('team_pro').allowsAlphaEarlyAdopter).toBe(true);
-    expect(rowOf('free').allowsAlphaEarlyAdopter).toBe(false);
-    expect(rowOf('enterprise').allowsAlphaEarlyAdopter).toBe(false);
+    for (const row of MEMORY_TIER_CATALOG) {
+      if (row.supportsPerSeat) {
+        const quoted = quoteMemoryPlan({ tier: row.tier, billingMode: 'per_seat', seats: 1 });
+        expect(quoted.billingMode).toBe('per_seat');
+        expect(quoted.licensedSeats).toBe(1);
+      } else {
+        expect(() =>
+          quoteMemoryPlan({ tier: row.tier, billingMode: 'per_seat', seats: 1 }),
+        ).toThrow(/per-seat billing is not available/);
+      }
+
+      const grantReq = grantRequestOf({
+        tier: row.tier,
+        billingMode: 'flat',
+        licensedSeats: null,
+        alphaEarlyAdopter: true,
+        reason: 'eligibility check',
+      });
+      if (row.allowsAlphaEarlyAdopter) {
+        const granted = grantPlan(world, org, grantReq, 'u1');
+        expect(granted.tier).toBe(row.tier);
+        expect(granted.alphaEarlyAdopter).toBe(true);
+      } else {
+        expect(() => grantPlan(world, org, grantReq, 'u1')).toThrow(/alpha early adopter/);
+      }
+    }
   });
 
   it('auto-snaps EDU_PRO >= 7, TEAM >= 5, and TEAM_PRO >= 6 in memory simulator', () => {

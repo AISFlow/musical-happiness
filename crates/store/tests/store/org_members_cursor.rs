@@ -486,6 +486,160 @@ async fn edu_pending_snapshot_tracks_queued_live_expired_and_demoted_states() {
     );
 }
 
+async fn queue_and_renew_edu_mail(
+    test: &common::TestStore,
+    fence: &fvoci_store::ServerFence,
+    admin: &str,
+    now: i64,
+    digest_token: &str,
+) -> fvoci_store::ClaimedMail {
+    let digest = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let payload = MailPayload::new(r#"{"language":"en"}"#.to_owned());
+    let outcome = test
+        .request_edu_verification(EduVerificationRequest {
+            org_id: &test.org_id,
+            user_id: admin,
+            address_digest: digest,
+            max_orgs: 2,
+            now,
+            mail: NewMail {
+                id: &new_id(),
+                kind: MailKind::EduVerification,
+                recipient: "faculty@snu.ac.kr",
+                user_id: Some(admin),
+                org_id: Some(&test.org_id),
+                payload: &payload,
+                now,
+            },
+        })
+        .await
+        .expect("queue edu request");
+    assert_eq!(outcome, EduRequestOutcome::Queued, "request queued");
+    let claimed = test
+        .claim_mail(
+            fence,
+            &MailClaim {
+                now,
+                lease_until: now + 60_000,
+                lanes: &MailLane::ALL,
+                passing_orgs: &[],
+                passing: &[],
+            },
+        )
+        .await
+        .expect("claim")
+        .expect("edu mail");
+    assert!(
+        matches!(
+            test.renew_edu_verification_link_for(fence, &claimed, digest_token, now)
+                .await
+                .expect("renew"),
+            MailRenewal::Renewed(_)
+        ),
+        "link renewed"
+    );
+    claimed
+}
+
+#[tokio::test]
+async fn edu_pending_excludes_failed_mail_delivery_and_keeps_null_open_and_sent() {
+    let test = common::setup().await;
+    let (_lock, fence) = crate::mail_outbox::server_lock(&test).await;
+    let admin = common::user(&test, "edu-mail-admin").await;
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE org_id = '{}' AND user_id = '{admin}'",
+            test.org_id
+        ))
+        .await
+        .expect("promote admin");
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET email_verified_at = now() WHERE id = '{admin}'"
+        ))
+        .await
+        .expect("verify admin email");
+
+    let t0 = 1_765_584_000_000_i64;
+    for (idx, failed_outcome) in [
+        MailOutcome::Refused,
+        MailOutcome::Suppressed,
+        MailOutcome::GivenUp,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = t0 + i64::try_from(idx).expect("small idx") * 10_000;
+        let claimed =
+            queue_and_renew_edu_mail(&test, &fence, &admin, now, &format!("fail-tok-{idx}")).await;
+        assert!(
+            test.has_pending_edu_request(now + 1)
+                .await
+                .expect("open mail pending"),
+            "open mail with unexpired token is pending ({failed_outcome:?})"
+        );
+        assert!(
+            test.finish_mail(&claimed, failed_outcome, None, now + 2)
+                .await
+                .expect("finish failed mail"),
+            "mail marked {failed_outcome:?}"
+        );
+        assert!(
+            !test
+                .has_pending_edu_request(now + 3)
+                .await
+                .expect("failed mail not pending"),
+            "failed mail ({failed_outcome:?}) excludes unexpired token from pending"
+        );
+        assert!(
+            !test
+                .org_plan_with_edu(now + 3)
+                .await
+                .expect("snapshot failed mail")
+                .has_pending_edu_request,
+            "snapshot excludes failed mail ({failed_outcome:?}) from pending"
+        );
+    }
+
+    // Delivered mail (`sent`) keeps unexpired token pending.
+    let t_sent = t0 + 100_000;
+    let sent_mail = queue_and_renew_edu_mail(&test, &fence, &admin, t_sent, "sent-tok").await;
+    assert!(
+        test.finish_mail(&sent_mail, MailOutcome::Sent, None, t_sent + 1)
+            .await
+            .expect("finish sent mail"),
+        "mail marked sent"
+    );
+    assert!(
+        test.has_pending_edu_request(t_sent + 2)
+            .await
+            .expect("sent pending"),
+        "sent mail with unexpired token stays pending"
+    );
+    assert!(
+        test.org_plan_with_edu(t_sent + 2)
+            .await
+            .expect("snapshot sent")
+            .has_pending_edu_request,
+        "snapshot reports pending for sent mail"
+    );
+
+    // Unexpired token with `token_mail_id IS NULL` stays pending.
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE edu_verification_requests SET token_mail_id = NULL WHERE org_id = '{}'",
+            test.org_id
+        ))
+        .await
+        .expect("clear token_mail_id");
+    assert!(
+        test.has_pending_edu_request(t_sent + 3)
+            .await
+            .expect("null mail id pending"),
+        "unexpired token with NULL token_mail_id stays pending"
+    );
+}
+
 #[tokio::test]
 async fn api_tokens_of_organization_returns_owner_identity_and_hides_erased_owner() {
     let test = common::setup().await;

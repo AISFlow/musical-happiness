@@ -142,7 +142,11 @@ export class OperatorPlansStore {
     });
   }
 
-  /** Requests a server-normalized plan quote without mutating the organization's plan. */
+  /**
+   * Requests a server-normalized plan quote without mutating the organization's plan.
+   * Resolves to `undefined` when intercepted by step-up/auth hooks so the form can retry
+   * once `OperatorAdminStore.stepUpRevision` advances.
+   */
   quotePlan(request: PlanQuoteRequest): Promise<PlanQuote | undefined> {
     if (!this.#api.quotePlan) return Promise.resolve(undefined);
     return this.#api.quotePlan(request).catch((error: unknown) => {
