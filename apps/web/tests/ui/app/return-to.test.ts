@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { keepReturn, takeReturn } from '../../../src/app/return-to.ts';
-import { signInOrganizations } from '../../../src/app/sign-in-organizations.ts';
+import { signInChoices, signInOrganizations } from '../../../src/app/sign-in-organizations.ts';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -70,5 +70,28 @@ describe('the organizations offered to connect', () => {
       { orgId: 'a', name: 'First of A, Second of A' },
       { orgId: 'b', name: 'Bee' },
     ]);
+  });
+
+  it('count those that could not be read apart from those without a provider', async () => {
+    const workspaces = [
+      { id: 'a1', title: 'Of A', orgId: 'a' },
+      { id: 'b1', title: 'Of B', orgId: 'b' },
+      { id: 'c1', title: 'Of C', orgId: 'c' },
+    ];
+    const of = (organization: { id: string; name: string; oidc: boolean }) =>
+      Promise.resolve({ organization, registrationOpen: true });
+    const partly = await signInChoices(workspaces, (orgId) => {
+      if (orgId === 'a') return of({ id: 'a', name: '', oidc: true });
+      if (orgId === 'b') return of({ id: 'b', name: '', oidc: false });
+      return Promise.reject(new Error('not read'));
+    });
+    expect(partly).toEqual({ organizations: [{ orgId: 'a', name: 'Of A' }], unread: 1 });
+
+    const none = await signInChoices(workspaces, () => Promise.reject(new Error('not read')));
+    expect(none).toEqual({ organizations: [], unread: 3 });
+    const without = await signInChoices(workspaces, (orgId) =>
+      of({ id: orgId, name: '', oidc: false }),
+    );
+    expect(without).toEqual({ organizations: [], unread: 0 });
   });
 });

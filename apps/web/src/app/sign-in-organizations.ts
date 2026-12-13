@@ -2,22 +2,25 @@
  * The reader's organizations that sign in through a provider: what the
  * connected sign-ins of the settings offer to connect, each once, whichever
  * of its workspaces the reader is in. One whose provider is off, or that has
- * none, is left out.
+ * none, is left out; one whose sign-in could not be read is counted apart
+ * (`unread`), so that a reader is told it was not read rather than that it has
+ * no provider.
  */
 import type { LegalLinks } from '$lib/logic/legal-links.ts';
 import {
   isOwnSpace,
   type Account,
   type LoginOptions,
+  type SignInChoices,
   type SignInOrganization,
   type WorkspaceInfo,
 } from '$lib/state/backend.ts';
 import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
 
-export async function signInOrganizations(
+export async function signInChoices(
   workspaces: readonly WorkspaceInfo[],
   loginOptions: (orgId: string) => Promise<LoginOptions>,
-): Promise<SignInOrganization[]> {
+): Promise<SignInChoices> {
   // An organization once, by the workspaces of it the reader is in: those are the
   // names they know it by. Its own name stands in where none of them has one.
   const titles = new Map<string, string[]>();
@@ -27,16 +30,34 @@ export async function signInOrganizations(
     const known = titles.get(workspace.orgId) ?? [];
     titles.set(workspace.orgId, workspace.title ? [...known, workspace.title] : known);
   }
-  const found = await Promise.all(
+  const read = await Promise.allSettled(
     [...titles].map(async ([orgId, known]) => {
-      // dropped: one that cannot be read is not offered; the others still are.
-      const options = await loginOptions(orgId).catch(() => undefined);
-      const organization = options?.organization;
+      const organization = (await loginOptions(orgId)).organization;
       if (!organization?.oidc) return undefined;
       return { orgId, name: known.join(', ') || organization.name || orgId };
     }),
   );
-  return found.filter((one) => one !== undefined);
+  const organizations: SignInOrganization[] = [];
+  let unread = 0;
+  for (const one of read) {
+    // Counted, not shown: the reader is told that some could not be read.
+    if (one.status === 'rejected') unread += 1;
+    else if (one.value) organizations.push(one.value);
+  }
+  return { organizations, unread };
+}
+
+/**
+ * The organizations of {@link signInChoices} that could be read, for what offers
+ * the ones it can and needs no word of the others: the connected sign-ins, which
+ * show their own failures, and the password notice's one way back.
+ */
+export async function signInOrganizations(
+  workspaces: readonly WorkspaceInfo[],
+  loginOptions: (orgId: string) => Promise<LoginOptions>,
+): Promise<SignInOrganization[]> {
+  // dropped: how many could not be read; those offer nothing either way.
+  return (await signInChoices(workspaces, loginOptions)).organizations;
 }
 
 /**

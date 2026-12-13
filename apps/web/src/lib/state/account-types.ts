@@ -127,6 +127,16 @@ export interface SignInOrganization {
   name: string;
 }
 
+/**
+ * The reader's organizations that sign in through a provider, as far as they
+ * could be read: `unread` counts those whose sign-in could not be read, so that
+ * none of them is taken for one without a provider.
+ */
+export interface SignInChoices {
+  organizations: SignInOrganization[];
+  unread: number;
+}
+
 /** An organization the deletion of the account is about, as the reader is told it. */
 export interface LeavingOrganization {
   id: string;

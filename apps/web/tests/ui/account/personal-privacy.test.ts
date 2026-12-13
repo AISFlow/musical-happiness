@@ -19,6 +19,7 @@ import {
   BackendError,
   type CollectionNotice,
   type PersonalDataPackage,
+  type SignInChoices,
   type User,
 } from '$lib/state/backend.ts';
 
@@ -126,8 +127,12 @@ describe('PersonalPrivacySection', () => {
     });
     const contents = screen.getByTestId('export-personal-archive-contents');
     expect(contents).toHaveTextContent(
+      'What you wrote or made that is still in the Trash is included separately and marked as in the Trash.',
+    );
+    expect(contents).toHaveTextContent(
       'Other than the travelers and expenses others added to a trip you made and can still read, what others wrote is not included',
     );
+    expect(contents).not.toHaveTextContent('nor are items in the Trash');
     expect(contents).toHaveTextContent(
       'Where you no longer can, only what you were the last to change is included, named by its identifier, without its title or settings.',
     );
@@ -299,7 +304,8 @@ describe('PersonalPrivacySection', () => {
         locale: 'en',
         timeZone: 'UTC',
         exportPersonalArchive,
-        signInOrganizations: () => Promise.resolve([{ orgId: 'org-acme', name: 'Acme' }]),
+        signInOrganizations: () =>
+          Promise.resolve({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 }),
         onSignInAgain,
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
@@ -335,10 +341,13 @@ describe('PersonalPrivacySection', () => {
         timeZone: 'UTC',
         exportPersonalArchive,
         signInOrganizations: () =>
-          Promise.resolve([
-            { orgId: 'org-acme', name: 'Acme' },
-            { orgId: 'org-beta', name: 'Beta' },
-          ]),
+          Promise.resolve({
+            organizations: [
+              { orgId: 'org-acme', name: 'Acme' },
+              { orgId: 'org-beta', name: 'Beta' },
+            ],
+            unread: 0,
+          }),
         onSignInAgain,
         readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
       },
@@ -355,6 +364,86 @@ describe('PersonalPrivacySection', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in again through Beta' }));
     expect(onSignInAgain.mock.calls).toEqual([['org-beta']]);
     for (const choice of choices) expect(choice).toBeDisabled();
+  });
+});
+
+describe('PersonalPrivacySection’s sign-in choices', () => {
+  /** Renders the section for an account without a password whose sign-in is old. */
+  function renderOld(signInOrganizations: () => Promise<SignInChoices>) {
+    const exportPersonalArchive = vi
+      .fn<(workspaceId?: string) => Promise<Blob>>()
+      .mockRejectedValue(new BackendError(403, { reason: 'sign_in_again' }));
+    render(PersonalPrivacySection, {
+      props: {
+        me: { ...SAMPLE_ME, hasPassword: false },
+        locale: 'en',
+        timeZone: 'UTC',
+        exportPersonalArchive,
+        signInOrganizations,
+        onSignInAgain: () => new Promise<void>(() => undefined),
+        readCollectionNotice: () => Promise.resolve(SAMPLE_PACKAGE.collectionNotice),
+      },
+    });
+    return exportPersonalArchive;
+  }
+
+  it('says the organizations could not be read, and reads them again without the archive', async () => {
+    const read = vi
+      .fn<() => Promise<SignInChoices>>()
+      .mockResolvedValueOnce({ organizations: [], unread: 2 })
+      .mockResolvedValueOnce({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 });
+    const exportPersonalArchive = renderOld(read);
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    const unread = await screen.findByTestId('export-archive-providers-unread');
+    expect(unread).toHaveTextContent("Your organizations' single sign-on could not be read.");
+    expect(screen.queryByTestId('export-archive-sign-in-again')).toBeNull();
+    expect(screen.queryByTestId('export-archive-no-provider')).toBeNull();
+
+    await fireEvent.click(screen.getByTestId('export-archive-providers-retry'));
+    expect(await screen.findByTestId('export-archive-sign-in-again')).toHaveTextContent(
+      'Sign in through single sign-on again',
+    );
+    expect(screen.queryByTestId('export-archive-providers-unread')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(exportPersonalArchive).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the organizations that answered, named, and says some could not be read', async () => {
+    renderOld(() =>
+      Promise.resolve({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 1 }),
+    );
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    expect(await screen.findByTestId('export-archive-sign-in-again')).toHaveTextContent(
+      'Sign in again through Acme',
+    );
+    expect(screen.getByTestId('export-archive-providers-unread')).toHaveTextContent(
+      'The single sign-on of some of your organizations could not be read, so they are not listed.',
+    );
+  });
+
+  it('says plainly when no organization signs in through a provider', async () => {
+    renderOld(() => Promise.resolve({ organizations: [], unread: 0 }));
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    expect(await screen.findByTestId('export-archive-no-provider')).toHaveTextContent(
+      'None of your organizations signs in through single sign-on.',
+    );
+    expect(screen.queryByTestId('export-archive-providers-unread')).toBeNull();
+    expect(screen.queryByTestId('export-archive-sign-in-again')).toBeNull();
+  });
+
+  it('reads them again after the reading itself failed', async () => {
+    const read = vi
+      .fn<() => Promise<SignInChoices>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ organizations: [{ orgId: 'org-acme', name: 'Acme' }], unread: 0 });
+    renderOld(read);
+
+    await fireEvent.click(screen.getByTestId('export-personal-archive'));
+    await fireEvent.click(await screen.findByTestId('export-archive-providers-retry'));
+    expect(await screen.findByTestId('export-archive-sign-in-again')).toBeInTheDocument();
   });
 });
 

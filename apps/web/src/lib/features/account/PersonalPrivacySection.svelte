@@ -9,7 +9,8 @@
     offers it one space at a time instead of again; where an account without a
     password signed in through its provider too long ago, offers that again
     through each organization that signs in through one, for the reader to choose
-    the one their account is connected to.
+    the one their account is connected to; says plainly when none does, and when
+    some could not be read, which it reads again without asking for the archive.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -22,7 +23,7 @@
     isBackendError,
     isPasswordConfirmationRequired,
     type CollectionNotice,
-    type SignInOrganization,
+    type SignInChoices,
     type User,
   } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -51,9 +52,10 @@
      * The reader's organizations that sign in through a provider, for an account
      * without a password to sign in again through, which the archive takes within
      * five minutes (403 `sign_in_again`). The account may be connected to the
-     * provider of one of them only: the reader chooses.
+     * provider of one of them only: the reader chooses. Those whose sign-in could
+     * not be read are counted apart.
      */
-    signInOrganizations?: (() => Promise<readonly SignInOrganization[]>) | undefined;
+    signInOrganizations?: (() => Promise<SignInChoices>) | undefined;
     /** Sends the browser to the provider of the organization `orgId` to sign in again. */
     onSignInAgain?: ((orgId: string) => Promise<void>) | undefined;
     /** Where the account's personal data came from, read as the section opens. */
@@ -90,9 +92,10 @@
   let needStepUp = $state(false);
   /**
    * The account signed in through its provider too long ago for the archive: the
-   * organizations it may sign in again through, read when that was answered.
+   * organizations it may sign in again through, read when that was answered and
+   * again when the reader asks.
    */
-  let signInChoices = $state<Promise<readonly SignInOrganization[]>>();
+  let signInChoices = $state.raw<Promise<SignInChoices>>();
   let stepUpPassword = $state('');
   let problem = $state('');
 
@@ -128,7 +131,7 @@
         needStepUp = true;
       } else if (isBackendError(error) && error.reason === 'sign_in_again') {
         problem = m.account_privacy_archive_sign_in_again();
-        signInChoices = signInOrganizations?.();
+        readSignInChoices();
       } else if (isBackendError(error) && error.status === 429) {
         problem = m.account_privacy_archive_rate_limited();
       } else if (isBackendError(error) && error.reason === 'personal_export_too_long') {
@@ -143,6 +146,11 @@
     } finally {
       archiveWorking = false;
     }
+  }
+
+  /** Reads the organizations to sign in again through, the archive not asked for again. */
+  function readSignInChoices(): void {
+    signInChoices = signInOrganizations?.();
   }
 
   async function signInAgain(orgId: string): Promise<void> {
@@ -181,6 +189,23 @@
     await downloadPersonalArchive(askedSpace);
   }
 </script>
+
+{#snippet unreadProviders(said: string)}
+  <div class="flex flex-wrap items-center gap-2" data-testid="export-archive-providers-unread">
+    <p class="text-xs text-destructive" role="alert">{said}</p>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      class="roomy:min-h-touch"
+      disabled={archiveWorking}
+      data-testid="export-archive-providers-retry"
+      onclick={readSignInChoices}
+    >
+      {m.account_privacy_archive_providers_retry()}
+    </Button>
+  </div>
+{/snippet}
 
 <section {@attach revealed} class="grid gap-3 border-t pt-4" data-testid="personal-privacy-section">
   <h4 class="font-medium">{m.account_privacy_title()}</h4>
@@ -328,27 +353,44 @@
     </p>
   {/if}
   {#if signInChoices && onSignInAgain}
-    {#await signInChoices then offered}
+    {#await signInChoices then choices}
       <!-- One way back for each: the reader knows which provider their account is connected to. -->
-      <div class="flex flex-wrap gap-2">
-        {#each offered as one (one.orgId)}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            class="roomy:min-h-touch"
-            disabled={archiveWorking}
-            data-testid="export-archive-sign-in-again"
-            onclick={() => void signInAgain(one.orgId)}
-          >
-            {offered.length === 1
-              ? m.password_notice_to_provider()
-              : m.account_privacy_archive_sign_in_through({ organization: one.name })}
-          </Button>
-        {/each}
-      </div>
+      {#if choices.organizations.length > 0}
+        <div class="flex flex-wrap gap-2">
+          {#each choices.organizations as one (one.orgId)}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              class="roomy:min-h-touch"
+              disabled={archiveWorking}
+              data-testid="export-archive-sign-in-again"
+              onclick={() => void signInAgain(one.orgId)}
+            >
+              {choices.organizations.length === 1 && choices.unread === 0
+                ? m.password_notice_to_provider()
+                : m.account_privacy_archive_sign_in_through({ organization: one.name })}
+            </Button>
+          {/each}
+        </div>
+      {/if}
+      {#if choices.unread > 0}
+        {@render unreadProviders(
+          choices.organizations.length > 0
+            ? m.account_privacy_archive_providers_some_unread()
+            : m.account_privacy_archive_providers_unread(),
+        )}
+      {:else if choices.organizations.length === 0}
+        <p
+          class="text-xs text-muted-foreground"
+          role="status"
+          data-testid="export-archive-no-provider"
+        >
+          {m.account_privacy_archive_no_provider()}
+        </p>
+      {/if}
     {:catch}
-      <p class="text-xs text-destructive" role="alert">{m.account_oidc_failed()}</p>
+      {@render unreadProviders(m.account_privacy_archive_providers_unread())}
     {/await}
   {/if}
 </section>
