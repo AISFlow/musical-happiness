@@ -448,18 +448,39 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     }
   });
 
-  it('warms active ideograph font weights without throwing when document.fonts.load rejects or hangs', async () => {
-    const load = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce([]);
+  it('warms script-scoped ideograph font weights by document lang without throwing on load errors', async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue([]);
     const origDesc = Object.getOwnPropertyDescriptor(document, 'fonts');
+    const origLang = document.documentElement.lang;
     Object.defineProperty(document, 'fonts', {
       configurable: true,
       value: { load },
     });
     try {
+      document.documentElement.lang = 'ko-KR';
       await expect(warmIdeographFont("'Noto Sans KR', sans-serif")).resolves.toBeUndefined();
-      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans KR', sans-serif", '한글漢字かな');
-      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans KR', sans-serif", '한글漢字かな');
+      expect(load).toHaveBeenNthCalledWith(1, "400 16px 'Noto Sans KR', sans-serif", '한');
+      expect(load).toHaveBeenNthCalledWith(2, "600 16px 'Noto Sans KR', sans-serif", '한');
+
+      load.mockClear();
+      document.documentElement.lang = 'en';
+      await warmIdeographFont("'Noto Sans KR', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans KR', sans-serif", '한');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans KR', sans-serif", '한');
+
+      load.mockClear();
+      document.documentElement.lang = 'ja-JP';
+      await warmIdeographFont("'Noto Sans JP', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans JP', sans-serif", 'あ漢');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans JP', sans-serif", 'あ漢');
+
+      load.mockClear();
+      document.documentElement.lang = 'zh-Hans';
+      await warmIdeographFont("'Noto Sans SC', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans SC', sans-serif", '漢');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans SC', sans-serif", '漢');
     } finally {
+      document.documentElement.lang = origLang;
       if (origDesc) Object.defineProperty(document, 'fonts', origDesc);
       else delete (document as unknown as Record<string, unknown>).fonts;
     }

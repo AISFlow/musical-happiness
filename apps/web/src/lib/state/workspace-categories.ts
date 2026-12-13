@@ -9,7 +9,7 @@ import type { UndoManager } from '../logic/undo.ts';
 
 export interface CategoryHost {
   readonly backend: Backend;
-  readonly info: WorkspaceInfo | undefined;
+  info: WorkspaceInfo | undefined;
   readonly sidebar: readonly SidebarCategory[];
   readonly undo: UndoManager;
   categories: Category[];
@@ -112,7 +112,7 @@ export class WorkspaceCategories {
         this.#host.backend.deleteCategory(workspace.id, categoryId),
       );
     } finally {
-      if (this.#host.info === workspace && this.#host.pendingCategoryDeletes > 0) {
+      if (this.#host.info?.id === workspace.id && this.#host.pendingCategoryDeletes > 0) {
         this.#host.pendingCategoryDeletes -= 1;
       }
     }

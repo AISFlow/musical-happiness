@@ -60,13 +60,13 @@ export async function warmIdeographFont(family: string): Promise<void> {
   if (typeof document === 'undefined') return;
   const fonts = document.fonts as FontFaceSet | undefined;
   if (!fonts || typeof fonts.load !== 'function') return;
+  const lang = document.documentElement.lang.trim().toLowerCase();
+  const sample = lang.startsWith('ja') ? 'あ漢' : lang.startsWith('zh') ? '漢' : '한';
   let timer: ReturnType<typeof setTimeout> | undefined;
   const attempt = (weight: 400 | 600): Promise<unknown> => {
     try {
       // dropped: best-effort font warm-up falls back cleanly to system glyphs if font load fails
-      return Promise.resolve(fonts.load(`${weight} 16px ${family}`, '한글漢字かな')).catch(
-        () => undefined,
-      );
+      return Promise.resolve(fonts.load(`${weight} 16px ${family}`, sample)).catch(() => undefined);
     } catch {
       return Promise.resolve(undefined);
     }

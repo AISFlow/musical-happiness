@@ -258,4 +258,47 @@ describe('per-device sidebar category folds', () => {
     await tick();
     expect(localStorage.getItem(extraKey)).toBe('1');
   });
+
+  it('restores categoriesConfirmed after deleteCategory when workspace.info is replaced mid-flight', async () => {
+    const { signedInHere } = await freshViewLooks();
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load(world.workspace.id);
+    const initialInfo = workspace.info;
+    if (!initialInfo) throw new Error('expected workspace info');
+    signedInHere({ id: readerId });
+
+    await workspace.createCategory('Transient');
+    const target = workspace.categories.find((c) => c.name === 'Transient');
+    if (!target) throw new Error('expected Transient category');
+    expect(workspace.categoriesConfirmed).toBe(true);
+    expect(workspace.pendingCategoryDeletes).toBe(0);
+
+    let resolveDelete!: () => void;
+    vi.spyOn(backend, 'deleteCategory').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+
+    const deleting = workspace.deleteCategory(target.id);
+    expect(workspace.pendingCategoryDeletes).toBe(1);
+    expect(workspace.categoriesConfirmed).toBe(false);
+
+    // Simulate a live `workspaceRole` update replacing `workspace.info` with a fresh object for the same workspace.
+    workspace.info = {
+      ...initialInfo,
+      role: initialInfo.role === 'admin' ? 'member' : 'admin',
+    };
+    expect(workspace.info).not.toBe(initialInfo);
+    expect(workspace.info.id).toBe(initialInfo.id);
+
+    resolveDelete();
+    await deleting;
+
+    expect(workspace.pendingCategoryDeletes).toBe(0);
+    expect(workspace.categoriesConfirmed).toBe(true);
+  });
 });
