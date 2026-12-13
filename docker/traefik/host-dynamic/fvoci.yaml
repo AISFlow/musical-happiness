@@ -1,12 +1,34 @@
 # Traefik v3 dynamic routing for an existing host-level shared Traefik on HTTPS :443.
 # Drop this file into your host Traefik's dynamic configuration directory alongside
 # default `docker compose -f docker/compose.yaml up -d --wait` (fvoci on 127.0.0.1:8080).
-# Set FVOCI_PROXY_HOST in the host Traefik environment, or replace the `{{ env "..." }}`
-# expression below with your literal hostname. Make sure the host Traefik `websecure`
-# entrypoint sets `transport.respondingTimeouts.readTimeout: "630s"`.
+#
+# Prerequisites on the shared host Traefik:
+# 1. Host networking: `http://127.0.0.1:8080` requires host-network Traefik
+#    (`network_mode: host` or a native host binary). If your shared Traefik runs on a
+#    Docker bridge network, attach it to the `fvoci_edge` network and change the backend
+#    URL below to `http://fvoci:8000`.
+# 2. Entrypoint timeouts: configure `entryPoints.websecure.transport.respondingTimeouts`
+#    with `readTimeout: "0s"` and `idleTimeout: "180s"` so long HTTP/1.1 downloads,
+#    WebDAV transfers, archive exports, and 10m AI SSE streams are never cut off.
+# 3. `certResolver: letsencrypt` must match the ACME resolver name in your host Traefik
+#    static config (or edit `certResolver` below to match your resolver).
+# 4. `FVOCI_PROXY_HOST` MUST be non-empty in the host Traefik environment (or replace
+#    `{{ env "FVOCI_PROXY_HOST" }}` below with your literal hostname); an unset variable
+#    renders `Host(``)`, which never matches and returns 404.
 
 http:
   routers:
+    fvoci-passthrough:
+      entryPoints:
+        - websecure
+      priority: 100
+      rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && (PathPrefix(`/dav/`) || PathPrefix(`/api/geo/`))'
+      # Behind CloudFront, require an exact custom origin header value (never presence-only):
+      # rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && Header(`X-Origin-Verify`, `<exact-secret>`) && (PathPrefix(`/dav/`) || PathPrefix(`/api/geo/`))'
+      tls:
+        certResolver: letsencrypt
+      service: fvoci
+
     fvoci:
       entryPoints:
         - websecure
@@ -28,15 +50,18 @@ http:
           - br
           - gzip
         minResponseBodyBytes: 256
-        excludedContentTypes:
-          - text/event-stream
-          - application/zip
-          - application/octet-stream
-          - application/pdf
-          - image/png
-          - image/jpeg
-          - image/webp
-          - video/mp4
+        # Compress text/JSON/SVG only; excludes text/event-stream, PMTiles, archives,
+        # PDFs, Office/HWPX files, media, and application/octet-stream automatically.
+        includedContentTypes:
+          - text/html
+          - text/plain
+          - text/css
+          - application/javascript
+          - text/javascript
+          - application/json
+          - application/problem+json
+          - application/xml
+          - image/svg+xml
 
   services:
     fvoci:

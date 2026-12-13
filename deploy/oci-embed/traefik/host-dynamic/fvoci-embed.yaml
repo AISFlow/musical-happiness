@@ -1,8 +1,17 @@
 # Traefik v3 dynamic routing for an existing host-level shared Traefik on HTTPS :443.
 # Drop this file into your host Traefik's dynamic configuration directory alongside
 # default `docker compose up -d --wait` (loopback 127.0.0.1:18081 and 127.0.0.1:18082).
-# Set EMBED_QUERY_HOST and EMBED_INDEX_HOST in the host Traefik environment, or replace
-# the `{{ env "..." }}` expressions below with your literal hostnames.
+#
+# Prerequisites on the shared host Traefik:
+# 1. Host networking: `http://127.0.0.1:18081` / `:18082` requires host-network Traefik
+#    (`network_mode: host` or a native host binary). If your shared Traefik runs on a
+#    Docker bridge network, attach it to the `fvoci-embed_embed` network and change the
+#    backend URLs below to `http://embed-query:8080` and `http://embed-index:8080`.
+# 2. `certResolver: letsencrypt` must match the ACME resolver name in your host Traefik
+#    static config (or edit `certResolver` below to match your resolver).
+# 3. `EMBED_QUERY_HOST` and `EMBED_INDEX_HOST` MUST be non-empty in the host Traefik
+#    environment (or replace the `{{ env "..." }}` expressions below with literal
+#    hostnames); unset variables render `Host(``)`, which never matches and returns 404.
 
 http:
   routers:

@@ -18,7 +18,7 @@
 | `proxy` (`--profile proxy`, 선택) | Traefik v3 리버스 프록시: HTTPS `:443` 단일 포트 TLS-ALPN-01, 본문 256 KiB 상한, 속도 제한 | 공용 | — | — | — |
 
 - 두 `llama-server` 컨테이너는 같은 GGUF 파일을 읽기 전용 `mmap`으로 공유합니다. Q8_0 모델(약 0.6 GiB) 기준으로 세 컨테이너 합계 메모리는 3 GiB 미만입니다(`mem_limit` 1 GiB, 1 GiB, 256 MiB).
-- 두 `llama-server` 컨테이너는 Docker secret(`embed_api_key` → `/run/secrets/embed_api_key`)을 `--api-key-file`로 읽어 `POST /v1/embeddings`의 Bearer 토큰을 직접 검증합니다.
+- 두 `llama-server` 컨테이너는 Docker secret(`embed_api_key` → `/run/secrets/embed_api_key`)을 `--api-key-file`로 읽어 `POST /v1/embeddings`의 Bearer 토큰을 직접 검증합니다. `EMBED_API_KEY`가 비어 있으면 `llama-server`가 인증을 비활성화하므로 `compose.yaml`의 최상위 검사(`x-required-env`)가 빈 값이나 미설정 시 즉시 시작을 거절합니다.
 - `--pooling cls --embd-normalize 2` 옵션은 `bge-m3` CLS 벡터를 L2 정규화해 반환합니다. `fvoci-server`는 받은 벡터가 1,024차원이고 모든 성분이 유한한 수인지 다시 검증합니다.
 - arm64 이미지는 시작 시 CPU 기능(A1 Neoverse N1의 NEON, dotprod, fp16)에 맞는 백엔드를 자동 선택합니다.
 - 이미지는 태그와 SHA-256 다이제스트로 고정합니다(`ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43f…444b`, `traefik:v3.6.25@sha256:3126…372d`). 버전을 올릴 때는 태그와 다이제스트를 함께 바꾸십시오.
@@ -27,8 +27,8 @@
 
 - `llama-server`는 `--log-disable`로 로그를 쓰지 않으며, Docker 로그 드라이버도 `none`으로 설정합니다.
 - Traefik은 접근 로그(`accessLog`)를 켜지 않고 자체 오류만 `ERROR` 수준으로 기록합니다. 오류 로그에는 요청 본문과 헤더를 남기지 않습니다.
-- 컨테이너 루트 파일시스템은 읽기 전용이며 `/tmp`는 메모리(`tmpfs`)를 씁니다. 모델 디렉터리도 읽기 전용으로 마운트합니다.
-- Traefik 볼륨(`traefik-acme`)에는 Let's Encrypt ACME 인증서(`/acme/acme.json`)만 보관합니다.
+- `llama-server` 컨테이너는 `cap_drop: [ALL]`, `no-new-privileges:true`, 메모리 `/tmp`(`tmpfs`), 읽기 전용 모델 마운트로 실행합니다(Docker Compose가 환경 변수 기반 secret을 `/run/secrets`에 복사하므로 `llama-server` 컨테이너에는 `read_only: true`를 걸지 않습니다).
+- Traefik(`proxy`) 컨테이너는 루트 파일시스템을 읽기 전용(`read_only: true`)으로 잠그고 `/tmp`는 메모리(`tmpfs`)를 씁니다. Traefik 볼륨(`traefik-acme`)에는 Let's Encrypt ACME 인증서(`/acme/acme.json`)만 보관합니다.
 
 ## 설치 절차
 

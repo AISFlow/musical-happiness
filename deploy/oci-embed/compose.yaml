@@ -24,17 +24,25 @@
 #
 # Nothing of what is embedded is written down: llama-server logs nothing
 # (--log-disable, logging driver none) and checks the bearer token via --api-key-file
-# /run/secrets/embed_api_key, Traefik logs no access log (ERROR level only, no request
-# body or headers), the containers' file systems are read-only with a small /tmp in
-# memory, and the model is mounted read-only. Traefik keeps its ACME certificates in
-# the volume traefik-acme.
+# /run/secrets/embed_api_key. Traefik logs no access log (ERROR level only, no request
+# body or headers), runs with a read-only rootfs and /tmp in memory, and keeps its ACME
+# certificates in the volume traefik-acme. The model directory is mounted read-only;
+# llama-server containers use cap_drop: [ALL], no-new-privileges, and tmpfs /tmp (not
+# read_only: true, because Docker Compose copies environment secrets into /run/secrets).
 
 name: fvoci-embed
+
+# Fail fast during `docker compose config` / `up` if EMBED_API_KEY is unset or empty:
+# llama-server --api-key-file disables authentication when given an empty key file.
+# Kept in an extension field (never in container env or labels).
+x-required-env:
+  - "${EMBED_API_KEY:?set EMBED_API_KEY in .env}"
 
 x-llama: &llama
   image: ghcr.io/ggml-org/llama.cpp:server-b13151@sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b
   restart: unless-stopped
-  read_only: true
+  # Not read_only: Docker Compose copies environment secrets into /run/secrets in the
+  # container rootfs (same constraint as prometheus in docker/compose.yaml).
   tmpfs:
     - /tmp:size=16m
   cap_drop: [ALL]

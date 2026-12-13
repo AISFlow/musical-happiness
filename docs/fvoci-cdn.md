@@ -17,7 +17,7 @@ CloudFront와 Cloudflare의 수치와 정책 이름은 2026-11-10에 각 벤더 
 | `/static/*`, 그 밖의 파일 | `Cache-Control: no-cache`, `ETag`, `Last-Modified` | 저장하더라도 매번 오리진에 재검증합니다. | 위와 같으며 조건부 요청 헤더(`If-None-Match`, `If-Modified-Since`)를 함께 전달합니다. |
 | `/api/v1/*` | `Cache-Control: no-store` | 캐시하지 않습니다. | 메서드 `GET`, `HEAD`, `OPTIONS`, `PUT`, `POST`, `PATCH`, `DELETE`. 뷰어 헤더 전부(최소 `Cookie`, `Origin`, `X-Requested-With`, `Content-Type`, 비브라우저 클라이언트용 `Authorization`). 쿼리 문자열 전부(공유 링크 `readToken` 포함). 쿠키 `__Host-fvoci_session`(HTTP 환경은 `fvoci_session`). 응답의 `Set-Cookie`와 `Retry-After`를 그대로 반환합니다. |
 | `/api/v1/w/{workspace}/containers/{container}/files/{file}`, `/api/v1/shared/{container}/files/{file}` | `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; frame-ancestors 'none'`, `Range` 지원 | 캐시하지 않습니다. | 위와 같으며 `Range`와 `If-Range`를 함께 전달합니다. |
-| `/dav/**` (WebDAV 및 TUS v1.0.0 재개 업로드) | `Cache-Control: no-store`, RFC 4918/4331/5689 WebDAV + TUS 응답 | 캐시하지 않습니다. | 메서드 `GET`, `HEAD`, `OPTIONS`, `PUT`, `POST`, `PATCH`, `DELETE`, `PROPFIND`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`. 헤더 `Authorization`(HTTP Basic `fvoci_dav_…`), `Depth`, `Destination`, `Overwrite`, `Lock-Token`, `If`, `Tus-Resumable`, `Upload-Length`, `Upload-Offset`, `Upload-Metadata`. CloudFront `AllowedMethods`는 WebDAV 확장 메서드를 지원하지 않으므로 WebDAV 사용 환경에서는 Cloudflare 또는 직접 연결된 Traefik `:443` 경로로 라우팅하십시오. |
+| `/dav/**` (WebDAV 및 TUS v1.0.0 재개 업로드) | TUS 엔드포인트는 `Cache-Control: no-store`, WebDAV `GET`·`PROPFIND`는 `Cache-Control` 없이 `ETag`·`Last-Modified`만 응답 | **반드시 우회(Bypass cache)** | 메서드 `GET`, `HEAD`, `OPTIONS`, `PUT`, `POST`, `PATCH`, `DELETE`, `PROPFIND`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`. 헤더 `Authorization`(HTTP Basic `fvoci_dav_…`), `Depth`, `Destination`, `Overwrite`, `Lock-Token`, `If`, `Tus-Resumable`, `Upload-Length`, `Upload-Offset`, `Upload-Metadata`. CloudFront `AllowedMethods`는 WebDAV 확장 메서드를 지원하지 않으며, CloudFront 전용 NSG로 잠긴 `:443` 포트에는 WebDAV 클라이언트가 직접 닿을 수 없습니다. WebDAV 사용 환경에서는 Cloudflare Proxy(`/dav/` 캐시 우회) 또는 클라이언트에 직접 개방된 별도 오리진 호스트명의 Traefik `:443` 경로로 라우팅하십시오. |
 | `/api/geo/*` | `Accept-Ranges: bytes`, `ETag`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=3600`(`map_tiles_public=true`이면 `public, max-age=86400`). `.pmtiles`는 `<= 4 MiB` 범위만 `206 Partial Content` | `map_tiles_public=true`일 때만 오리진 헤더에 따라 캐시합니다. 기본값(`private`)은 캐시하지 않습니다. | 메서드 `GET`, `HEAD`. 헤더 `Range`, `If-None-Match`, `If-Match`, 쿠키와 쿼리(`share`, `readToken`). |
 | `/tiles/*` (Cloudflare → 전용 `fvoci-maps` R2 버킷, 선택) | `fvoci-server` 오리진 대신 Cloudflare 엣지가 전용 `fvoci-maps` R2 버킷에서 직접 `206 Partial Content` 응답(`FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none`) | 엣지 바이트 범위 캐시(`Cache-Control: public, max-age=86400`). OCI 오리진 트래픽은 0입니다. | 오리진 전달 없음(동일 출처에서 R2 직접 서빙, `connect-src 'self'`). |
 | `/ws` | WebSocket(`101 Switching Protocols`) | 캐시하지 않습니다. | 메서드 `GET`. 헤더 `Upgrade`, `Connection`, `Sec-WebSocket-*`, `Origin`, `Cookie`. 서버는 핸드셰이크에서 세션 쿠키와 `Origin`을 확인하고, `server_url`이나 `allowed_origins`가 아니면 403으로 거절합니다. |
@@ -74,7 +74,7 @@ CloudFront는 동작 목록의 위에서부터 경로 패턴을 비교해 처음
 | 4 | `*` (기본 동작) | 3번과 같은 정책 또는 `CachingDisabled` | 없음 | GET, HEAD |
 
 CloudFront의 Allowed HTTP methods 선택지는 `GET, HEAD`, `GET, HEAD, OPTIONS`, 전체 메서드(`GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE`) 세 가지뿐입니다.
-WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없으므로, `/dav/**` WebDAV 동기화를 사용하는 환경에서는 Cloudflare 또는 직접 연결된 Traefik `:443` 같은 WebDAV 호환 보호 경로로 라우팅하십시오.
+WebDAV 확장 메서드(`PROPFIND`, `MKCOL`, `LOCK`, `UNLOCK`, `COPY`, `MOVE`)는 CloudFront `AllowedMethods`에 없으며, `CLOUDFRONT_ORIGIN_FACING` 전용 NSG로 잠긴 같은 `:443` 포트에는 외부 WebDAV 클라이언트가 직접 연결할 수 없습니다. `/dav/**` WebDAV 동기화가 필요하면 Cloudflare Proxy(`/dav/` 캐시 우회)를 쓰거나, CloudFront를 거치지 않고 클라이언트 접속을 허용하는 별도 오리진 호스트명의 Traefik `:443` 경로로 분리하십시오.
 CloudFront는 `GET`, `HEAD`(선택 시 `OPTIONS`) 응답만 캐시합니다.
 `/api/*`와 `/ws`의 Viewer protocol policy는 `HTTPS only`로 설정하십시오.
 
@@ -175,7 +175,7 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
 
 배포 전 아래 다섯 단계를 차례대로 구성하십시오:
 
-1. **CloudFront Response timeout을 `120`초로, 앞단 Traefik v3의 `readTimeout`을 `630s`로 설정하십시오.** CloudFront `120`초는 할당량 상향 없이 지정할 수 있는 최댓값입니다. Traefik v3의 기본 `readTimeout`은 `60s`이므로 그대로 두면 CloudFront보다 먼저 끊기거나 10분 AI SSE 스트림이 중단됩니다. `docker/traefik/traefik.yaml`과 `docker/compose.yaml --profile proxy`처럼 `entryPoints.websecure.transport.respondingTimeouts.readTimeout: "630s"`를 두고, `/api/v1/*`에는 `buffering` 미들웨어를 붙이지 마십시오. 압축은 `compress` 미들웨어(`encodings: [zstd, br, gzip]`, `excludedContentTypes: ["text/event-stream", "application/zip", "application/octet-stream", ...]`)로 구성합니다.
+1. **CloudFront Response timeout을 `120`초로, 앞단 Traefik v3의 `readTimeout`을 `0s`(`idleTimeout: "180s"`)로 설정하십시오.** CloudFront `120`초는 할당량 상향 없이 지정할 수 있는 최댓값입니다. Traefik v3의 `respondingTimeouts.readTimeout`은 Go `http.Server.ReadTimeout`을 설정해 요청 전체를 제한하므로, 기본값(`60s`)이나 고정 초(예: `630s`)를 두면 HTTP/1.1 다중 GiB 파일 다운로드, 대용량 WebDAV `PUT`, 아카이브 내보내기, 10분 AI SSE 스트림이 중도 취소됩니다. `docker/traefik/traefik.yaml`과 `docker/compose.yaml --profile proxy`처럼 `readTimeout: "0s"`, `idleTimeout: "180s"`를 두고 경로별 시간·속도 제한은 `fvoci` 서버에 맡기며 `/api/v1/*`에는 `buffering` 미들웨어를 붙이지 마십시오. 압축은 `fvoci-compress`(`encodings: [zstd, br, gzip]`, 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`과 바이너리 자동 제외)를 적용하되, `/dav/`(WebDAV `GET`)와 `/api/geo/`(PMTiles)는 별도 높은 우선순위 라우터(`fvoci-passthrough`)로 압축을 우회시켜 `206 Partial Content` Range 응답의 `Content-Length` 보존과 Office·HWPX 재압축 방지를 보장하십시오(`docker/traefik/dynamic/fvoci.yaml` 참고).
 2. **Traefik `forwardedHeaders.trustedIPs`와 `FVOCI_TRUSTED_PROXIES`를 함께 맞추십시오.** AWS [`ip-ranges.json`](https://docs.aws.amazon.com/vpc/latest/userguide/aws-ip-ranges.html)의 `CLOUDFRONT_ORIGIN_FACING` 대역(2026-11-29 기준 IPv4 52개, IPv6 37개)을 Traefik `entryPoints.websecure.forwardedHeaders.trustedIPs`(`FVOCI_PROXY_TRUSTED_IPS`)에 등록하고, `FVOCI_TRUSTED_PROXIES`에는 `CLOUDFRONT_ORIGIN_FACING`과 `docker/compose.yaml`의 `edge` 네트워크 대역(또는 호스트 Traefik 루프백 주소)을 함께 적으십시오. AWS SNS 주제 `arn:aws:sns:us-east-1:806199016981:AmazonIpSpaceChanged`를 구독해 대역 변경 시 `FVOCI_PROXY_TRUSTED_IPS`, `FVOCI_TRUSTED_PROXIES`, 3번 방화벽 규칙을 함께 갱신하십시오([출처](https://docs.aws.amazon.com/vpc/latest/userguide/subscribe-notifications.html)).
 
    ```sh
@@ -184,7 +184,23 @@ OCI·R2·CloudFront 주소 범위와 한도는 2026-11-29 공식 문서에서 �
       (.ipv6_prefixes[] | select(.service == "CLOUDFRONT_ORIGIN_FACING") | .ipv6_prefix)] | join(",")'
    ```
 
-3. **OCI NSG 또는 Security List로 오리진 직접 접근을 차단하고 정확한 헤더 비밀값으로 검증하십시오.** 인스턴스 VNIC 수신 규칙에는 2번의 `CLOUDFRONT_ORIGIN_FACING` 대역 TCP `443`만 여십시오. SSH는 관리 주소나 OCI Bastion에서만 허용하고 `0.0.0.0/0`의 80·443 포트는 열지 마십시오. NSG 한도(수신+송신 120개)를 넘지 않으려면 CloudFront Origin protocol policy를 `HTTPS only`로 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm)). 타 계정 배포의 WAF 우회를 막으려면 CloudFront 사용자 정의 헤더(예: `X-Origin-Verify`)에 32바이트 이상 비밀값을 넣고, Traefik 라우터 규칙에서 헤더 존재 여부가 아니라 **정확한 비밀값 일치**(`Header("X-Origin-Verify", "<exact-secret>")`)를 검사하게 하십시오(`docker/traefik/dynamic/fvoci.yaml` 참고, [출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html)).
+3. **OCI NSG 또는 Security List로 오리진 직접 접근을 차단하고, 인증서 발급에 ACME DNS-01과 정확한 헤더 비밀값을 적용하십시오.** 인스턴스 VNIC 수신 규칙에는 2번의 `CLOUDFRONT_ORIGIN_FACING` 대역 TCP `443`만 여십시오. SSH는 관리 주소나 OCI Bastion에서만 허용하고 `0.0.0.0/0`의 80·443 포트는 열지 마십시오. NSG 한도(수신+송신 120개)를 넘지 않으려면 CloudFront Origin protocol policy를 `HTTPS only`로 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm)).
+   - **TLS 인증서 발급 방식 구분**: 공인 `:443` 호스트(직접 연결 Traefik 또는 Cloudflare DNS-only)에서는 기본 ACME TLS-ALPN-01(`tlsChallenge: {}`)이 포트 80 없이 `:443`만으로 발급·갱신됩니다. 반면 `:443`을 `CLOUDFRONT_ORIGIN_FACING`으로만 잠근 NSG 뒤에서는 Let's Encrypt 검증 서버가 `:443`에 닿지 못해 갱신이 실패하고 CloudFront가 502를 반환하므로, 반드시 **ACME DNS-01(`dnsChallenge`)**으로 전환하고 DNS 공급자 API 토큰을 Docker secret 파일(`CF_DNS_API_TOKEN_FILE` 또는 AWS IAM/Route 53 자격)로 전달하십시오(`docker/traefik/traefik.yaml` 참고):
+
+     ```yaml
+     certificatesResolvers:
+       letsencrypt:
+         acme:
+           email: "ops@example.com"
+           storage: /acme/acme.json
+           dnsChallenge:
+             provider: cloudflare   # 또는 route53
+             resolvers:
+               - "1.1.1.1:53"
+               - "8.8.8.8:53"
+     ```
+
+   - **정확한 사용자 정의 헤더 비밀값 검증**: 타 계정 배포의 WAF 우회를 막으려면 CloudFront 사용자 정의 헤더(예: `X-Origin-Verify`)에 32바이트 이상 비밀값을 넣고, Traefik 라우터 규칙(`fvoci`와 `fvoci-passthrough` 모두)에서 헤더 존재 여부가 아니라 **정확한 비밀값 일치**(`Header("X-Origin-Verify", "<exact-secret>")`)를 검사하게 하십시오(`docker/traefik/dynamic/fvoci.yaml` 참고, [출처](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html)).
 4. **R2 버킷을 비공개로 두고 오프사이트 백업과 7일 멀티파트 중단 규칙을 확인하십시오.** `fvoci`는 `FVOCI_FILE_STORAGE=s3`, `FVOCI_FILE_STORAGE_S3_ENDPOINT=<ACCOUNT_ID>.r2.cloudflarestorage.com`, `FVOCI_FILE_STORAGE_S3_HTTPS=true`, `FVOCI_FILE_STORAGE_S3_REGION=auto`와 단일 버킷 전용 R2 API 토큰으로 접속합니다. R2는 S3 버저닝을 지원하지 않으며([출처](https://developers.cloudflare.com/r2/api/s3/api/)) 접두어 전체 bucket lock은 `.fvoci-ready` 점검과 영구 삭제 정리를 막습니다([출처](https://developers.cloudflare.com/r2/buckets/bucket-locks/)). 따라서 시점 복구용 객체 사본은 `docker/backup.sh --offsite`(`docker/offsite.sh files`)로 버전 관리가 켜진 다른 저장소(예: 다른 리전의 OCI Object Storage)에 남기십시오. 오프사이트 버킷에서 `files/` 아래 현재 객체는 만료하거나 덮어쓰지 않고, 이전 판(`previous-object-versions`)과 `backups/`만 DB 백업보다 오래(35일 이상) 보관하도록 수명 주기 규칙을 두십시오([출처](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usinglifecyclepolicies.htm)). 또한 서버가 시작 24시간이 지난 주인 없는 멀티파트 업로드를 중단하는 안전망 뒤에, R2 버킷의 7일 미완료 멀티파트 업로드 중단 규칙이 켜져 있는지 읽기 전용 명령 한 번으로 확인하십시오(`wrangler r2 bucket lifecycle list "$BUCKET"`, 2026-12-08 확인). 규칙을 확인할 때 수명 주기 갱신(update/set) 명령은 절대 실행하지 마십시오. 갱신 명령은 버킷의 기존 수명 주기 규칙 전체를 덮어씁니다.
 5. **AWS WAF의 `SizeRestrictions_BODY`에서 `/api/` 경로를 제외하십시오.** 청크 업로드(`upload_part_bytes`, 기본 8 MiB)뿐 아니라 카드·위키 본문 저장 요청(`max_request_bytes`, 기본 12 MiB)도 8 KB를 자주 넘습니다. Core rule set의 `SizeRestrictions_BODY` 동작을 `Count`로 재정의한 뒤, 그보다 큰 `Priority`에 아래 label 차단 규칙을 추가해 `/api/` 밖의 요청만 차단하십시오([출처](https://repost.aws/knowledge-center/waf-http-request-body-inspection)).
 

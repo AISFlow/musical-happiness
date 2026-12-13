@@ -16,9 +16,11 @@ entryPoints:
     address: ":443"
     transport:
       respondingTimeouts:
-        # Must stay >= 120s (CloudFront origin read timeout) and > 10m (AI SSE ceiling)
-        # so Traefik v3's 60s default never cuts archive imports or long AI streams.
-        readTimeout: "630s"
+        # 0s disables Go http.Server.ReadTimeout whole-exchange cancellation so long
+        # HTTP/1.1 downloads, WebDAV PUTs, archive exports, and 10m AI SSE streams are
+        # never cut off; fvoci enforces its own per-route timeouts and body rate floors.
+        readTimeout: "0s"
+        idleTimeout: "180s"
     http:
       tls:
         certResolver: letsencrypt
@@ -36,7 +38,19 @@ certificatesResolvers:
     acme:
       email: "ops@example.com"
       storage: /acme/acme.json
+      # Mode 1 — Public :443 host (direct Traefik or Cloudflare DNS-only):
+      # Let's Encrypt TLS-ALPN-01 validates over TCP :443 with no port 80 required.
       tlsChallenge: {}
+      # Mode 2 — NSG-locked CloudFront origin (`CLOUDFRONT_ORIGIN_FACING` only on :443):
+      # Let's Encrypt cannot reach a CloudFront-locked :443 port, so replace `tlsChallenge: {}`
+      # above with ACME DNS-01 (`dnsChallenge`), passing the DNS provider token via a
+      # Docker secret file (e.g., CF_DNS_API_TOKEN_FILE=/run/secrets/cf_dns_token for
+      # Cloudflare, or AWS credentials/IAM role for Route 53):
+      # dnsChallenge:
+      #   provider: cloudflare   # or route53
+      #   resolvers:
+      #     - "1.1.1.1:53"
+      #     - "8.8.8.8:53"
 
 providers:
   file:

@@ -378,7 +378,7 @@ R2 대시보드의 Settings → CORS Policy → JSON 탭에 아래와 같이 입
 | `mail_outbox_retention_days` | `FVOCI_MAIL_OUTBOX_RETENTION_DAYS` | 정수(1–90) | `7` | 결과가 난 메일을 받는 주소와 함께 보낼함에 두는 날 수. 지나면 매시간 지우며, 메일 보내기가 꺼진 서버에서도 잠금을 쥔 서버가 보존 기간이 지난 행을 계속 정리합니다. 결과 없이 그만큼 기다린 메일은 포기로 적습니다 |
 | `invitation_mail_recipients` | `FVOCI_INVITATION_MAIL_RECIPIENTS` | 정수(1 이상) | `20` | 초대 메일 요청 하나의 받는 사람 수(중복 포함)의 천장. 넘으면 400(`too_many_recipients`) |
 | `invitation_mail_per_hour` | `FVOCI_INVITATION_MAIL_PER_HOUR` | 정수(`invitation_mail_recipients` 이상) | `100` | 워크스페이스마다 지난 한 시간에 줄 세운 초대 메일의 천장(메모리에서 셉니다). 이 요청의 메일까지 넘으면 아무것도 보내지 않고 429(`invitation_mail_limit`, `Retry-After`) |
-| `invitation_mail_per_org_hour` | `FVOCI_INVITATION_MAIL_PER_ORG_HOUR` | 정수(`invitation_mail_recipients`와 `invitation_mail_per_hour` 이상, 작으면 시작하지 않는다) | `300` | 한 조직(그 워크스페이스 모두)이 지난 한 시간에 줄 세운 초대 메일의 천장(메모리에서 셉니다). 이 요청의 메일까지 넘으면 아무것도 보내지 않고 429(`invitation_mail_limit`, `Retry-After`). 지금은 모든 조직이 이 값이고, 서버는 조직의 한도(`App::limits`)로 읽습니다 |
+| `invitation_mail_per_org_hour` | `FVOCI_INVITATION_MAIL_PER_ORG_HOUR` | 정수(`invitation_mail_recipients`와 `invitation_mail_per_hour` 이상, 작으면 시작하지 않습니다) | `300` | 한 조직(그 워크스페이스 모두)이 지난 한 시간에 줄 세운 초대 메일의 천장(메모리에서 셉니다). 이 요청의 메일까지 넘으면 아무것도 보내지 않고 429(`invitation_mail_limit`, `Retry-After`). 지금은 모든 조직이 이 값이고, 서버는 조직의 한도(`App::limits`)로 읽습니다 |
 | `invitation_mail_per_address_hour` | `FVOCI_INVITATION_MAIL_PER_ADDRESS_HOUR` | 정수(1 이상) | `5` | 받는 메일 주소 하나에 서버 전체(모든 조직 합산)에서 지난 한 시간에 보낼 수 있는 초대 메일의 천장(메모리에서 셉니다). 넘은 주소는 응답 차이 없이 조용히 건너뛰며 손님 초대 링크도 만들지 않습니다. 0은 시작 오류입니다 |
 
 메일은 전역 보낼함(`mail_outbox`)에 수신자당 한 행으로 쌓이며 서버 잠금을 쥔 프로세스가 비웁니다:
@@ -449,7 +449,7 @@ DB 장애나 5초(연결 획득 포함) 시간 초과로 억제 목록을 읽지
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `mail_events_sns_topic_arns` | `FVOCI_MAIL_EVENTS_SNS_TOPIC_ARNS` | 문자열 목록(환경 변수는 쉼표로 가른다) | `[]` | SES가 반송과 신고를 게시하는 SNS 토픽의 ARN(`arn:aws:sns:<리전>:<12자리 계정>:<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 비우면 SNS의 메시지를 받지 않습니다. ARN이 아니면 키를 말하며 시작하지 않습니다. 있으면 `FVOCI_SECRET_KEY`가 있어야 합니다 |
+| `mail_events_sns_topic_arns` | `FVOCI_MAIL_EVENTS_SNS_TOPIC_ARNS` | 문자열 목록(환경 변수는 쉼표로 가릅니다) | `[]` | SES가 반송과 신고를 게시하는 SNS 토픽의 ARN(`arn:aws:sns:<리전>:<12자리 계정>:<이름>`, 파티션은 `aws`·`aws-cn`·`aws-us-gov`). 비우면 SNS의 메시지를 받지 않습니다. ARN이 아니면 키를 말하며 시작하지 않습니다. 있으면 `FVOCI_SECRET_KEY`가 있어야 합니다 |
 | `mail_events_secret` | `FVOCI_MAIL_EVENTS_SECRET` | 문자열 | `""` | 중계가 사건을 서명하는 비밀(공백 없는 ASCII 32자 이상, `openssl rand -hex 32`). 비우면 서명된 사건을 받지 않습니다. 짧거나 글자가 틀리면 값과 길이를 말하지 않는 오류로 시작하지 않습니다. 문자열이 아닌 값도 값을 되풀이하지 않고 시작하지 않습니다. 로그, 오류, `Debug`에 나오지 않습니다. 있으면 `FVOCI_SECRET_KEY`가 있어야 합니다. Docker에서는 `FVOCI_MAIL_EVENTS_SECRET_FILE`(secret)로 줍니다 |
 | `mail_soft_bounce_threshold` | `FVOCI_MAIL_SOFT_BOUNCE_THRESHOLD` | 정수 | `3` | 창 안의 일시 반송이 몇 번이면 주소를 목록에 두는가. `0`이면 일시 반송으로는 두지 않습니다(세기만 합니다) |
 | `mail_soft_bounce_window_days` | `FVOCI_MAIL_SOFT_BOUNCE_WINDOW_DAYS` | 정수(1–90) | `7` | 일시 반송을 세는 창의 길이(일). 첫 반송부터 잽니다. 범위 밖이면 시작하지 않습니다 |
@@ -462,7 +462,7 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 
 - **지원 공급자 6종과 BYOK 우선순위**: 조직 관리자는 `anthropic`(기본 Anthropic Messages API), `openai`(OpenAI Chat Completions), `gemini`(Google Gemini OpenAI 호환), `openrouter`(OpenRouter), `openai_compatible`(조직이 지정한 HTTPS OpenAI 호환 엔드포인트, SSRF 공인 주소 가드 적용), `opencode`(OpenCode Console `pay_as_you_go` / `go`) 여섯 가지 공급자 중 하나를 선택할 수 있습니다. 조직이 자체 API 키(BYOK, `FVOCI_SECRET_KEY`로 AES-256-GCM 봉인, 키 미설정 시 409 `secret_key_required`)를 저장하면 운영자 기본 키보다 우선하며, 키는 응답·로그·오류·`Debug`에 출력하지 않습니다(응답에는 끝 네 글자 표시 `…abcd`만 포함).
 - **OpenCode 제공자 규칙**: OpenCode 약관은 서면 승인 없이 제3자 재제공을 금지합니다. 따라서 `ai_api_url`과 `anthropic_api_url`은 `opencode.ai` 및 하위 도메인을 서버 기본값으로 거절합니다. 조직이 `opencode` 공급자(대화 식별자 `x-opencode-session: ses_<id>`)를 선택하려면 해당 조직이 운영자 본인의 인스턴스 조직(`isInstanceOrg: true`)이거나, 서버 운영자가 `/admin`에서 서면 승인(`PUT /api/v1/operator/orgs/{orgId}/opencode-approval`: 승인 참조·승인일·선택 만료일·감사 사유)을 기록해 유효 상태여야 합니다. 승인을 철회(`DELETE .../opencode-approval`)하면 같은 트랜잭션에서 해당 조직의 `opencode` 설정과 봉인된 키를 함께 삭제합니다.
-- **전송 범위와 Traefik `:443` SSE 설정**: 요청자가 열람 권한을 가진 문서 제목·평문 본문(최대 6만 자), 선택 첨부 텍스트(최대 24 KiB), 사용자 프롬프트만 전송하며, 응답은 제안일 뿐 문서를 직접 바꾸지 않습니다. 응답은 Server-Sent Events(SSE)로 흐르며 전체 10분, 침묵 1분(15초마다 `: ping` 전송), 연결 10초, 키 시험 15초 상한을 둡니다. 앞단 Traefik v3(`entryPoints.websecure` `:443`, `docker/traefik/traefik.yaml`)에서는 `transport.respondingTimeouts.readTimeout: "630s"`(10분 SSE 상한 초과)로 설정하고, `/api/v1/*`에 `buffering` 미들웨어를 붙이지 않으며(서버는 `X-Accel-Buffering: no` 전송), `compress` 미들웨어의 `excludedContentTypes`에 `"text/event-stream"`을 포함하십시오.
+- **전송 범위와 Traefik `:443` SSE·장시간 전송 설정**: 요청자가 열람 권한을 가진 문서 제목·평문 본문(최대 6만 자), 선택 첨부 텍스트(최대 24 KiB), 사용자 프롬프트만 전송하며, 응답은 제안일 뿐 문서를 직접 바꾸지 않습니다. 응답은 Server-Sent Events(SSE)로 흐르며 전체 10분, 침묵 1분(15초마다 `: ping` 전송), 연결 10초, 키 시험 15초 상한을 둡니다. 앞단 Traefik v3(`entryPoints.websecure` `:443`, `docker/traefik/traefik.yaml`)에서는 `transport.respondingTimeouts.readTimeout: "0s"`(`idleTimeout: "180s"`)로 설정해 AI SSE뿐 아니라 대용량 HTTP/1.1 파일 다운로드·아카이브 내보내기·WebDAV 전송이 요청 전체 제한으로 끊기지 않게 두고, `/api/v1/*`에 `buffering` 미들웨어를 붙이지 않으며(서버는 `X-Accel-Buffering: no` 전송), `fvoci-compress`는 텍스트·JSON·SVG만 포함하는 `includedContentTypes`로 `text/event-stream`을 제외하십시오.
 
 | 키 | 환경 변수 | 형 | 기본값 | 뜻 |
 |---|---|---|---|---|
@@ -587,17 +587,17 @@ AI 도우미는 공유 조직의 카드·위키 페이지·학습 단원·저널
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`.`·질의·조각은 시작 오류입니다. `"/api/geo"`가 아닌 값(예: `"/tiles"` 또는 `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류입니다 |
+| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`..`·질의·조각은 시작 오류입니다. `"/api/geo"`가 아닌 값(예: `"/tiles"` 또는 `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류입니다 |
 | `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, 엣지 `/tiles` 사용 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류입니다 |
 | `map_tiles_path` | `FVOCI_MAP_TILES_PATH` | 문자열 | `""` | `map_tiles_storage`가 `"local"`일 때 필수. `planet.pmtiles`·`fonts/`·`sprites/`가 들어 있는 디렉터리 경로. 심볼릭 링크를 푼 절대 경로 기준으로 조직 파일 저장소(`file_storage_path`)나 임시 정리 디렉터리(`tmp_path`·`.tmp`의 `uploads`/`exports`)와 겹치면(`file_storage`가 `"s3"`일 때도 포함) 시작 오류입니다 |
 | `map_tiles_s3_bucket` | `FVOCI_MAP_TILES_S3_BUCKET` | 문자열 | `"fvoci-maps"` | `map_tiles_storage`가 `"s3"`일 때 읽는 전용 S3/R2 버킷 이름. 전용 버킷(`fvoci-maps` 등) 사용을 권장하며, 같은 엔드포인트의 `file_storage_s3.bucket`을 공유할 때는 `map_tiles_s3_key_prefix`와 `file_storage_s3.key_prefix`가 서로 겹치지 않아야 합니다(겹치면 시작 오류입니다) |
-| `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽습니다. 빈 조각(`//`)·`.`·`.`·역슬래시는 시작 오류입니다 |
+| `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽습니다. 빈 조각(`//`)·`.`·`..`·역슬래시는 시작 오류입니다 |
 | `map_tiles_s3_endpoint` | `FVOCI_MAP_TILES_S3_ENDPOINT` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 S3/R2 엔드포인트(`호스트[:포트]`). 비어 있으면 `file_storage_s3.endpoint`를 이어받습니다 |
 | `map_tiles_s3_region` | `FVOCI_MAP_TILES_S3_REGION` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 S3/R2 리전(R2는 `"auto"`). 비어 있으면 `file_storage_s3.region`을 이어받습니다 |
 | `map_tiles_s3_https` | `FVOCI_MAP_TILES_S3_HTTPS` | 참·거짓 | `true` | `map_tiles_s3_endpoint`가 설정됐을 때 HTTPS 사용 여부(`false`는 로컬 테스트용 평문 HTTP). `map_tiles_s3_endpoint`가 비어 있으면 `file_storage_s3.https`를 이어받습니다 |
 | `map_tiles_s3_access_key_id` | `FVOCI_MAP_TILES_S3_ACCESS_KEY_ID` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 전용 최소 권한 읽기 자격의 액세스 키 ID. `map_tiles_s3_secret_access_key`와 둘 다 비어 있으면 `file_storage_s3` 자격을 이어받고, 하나만 채우면 시작 오류입니다 |
 | `map_tiles_s3_secret_access_key` | `FVOCI_MAP_TILES_S3_SECRET_ACCESS_KEY` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 전용 최소 권한 읽기 자격의 비밀 키(`Debug` 출력에서 제외). `map_tiles_s3_access_key_id`와 둘 다 비어 있으면 `file_storage_s3` 자격을 이어받습니다 |
-| `map_tiles_pmtiles_key` | `FVOCI_MAP_TILES_PMTILES_KEY` | 문자열 | `"planet.pmtiles"` | `/api/geo/planet.pmtiles` 요청이 베이스맵 저장소에서 읽는 실제 객체 키(예: `"planet-2026.pmtiles"`). 경로 이탈(`.`, 역슬래시, 빈 조각)은 시작 오류입니다 |
+| `map_tiles_pmtiles_key` | `FVOCI_MAP_TILES_PMTILES_KEY` | 문자열 | `"planet.pmtiles"` | `/api/geo/planet.pmtiles` 요청이 베이스맵 저장소에서 읽는 실제 객체 키(예: `"planet-2026.pmtiles"`). 경로 이탈(`..`, 역슬래시, 빈 조각)은 시작 오류입니다 |
 | `map_tiles_public` | `FVOCI_MAP_TILES_PUBLIC` | 참·거짓 | `false` | `false`(기본)이면 `/api/geo/*`는 로그인 세션(PostgreSQL RLS) 또는 보드·여행 공유 링크(`?share=<id>&readToken=<token>`, 일기 제외)만 허용하고 `Cache-Control: private, max-age=3600`으로 답합니다. `true`이면 공개 OSM/Protomaps 베이스맵으로 익명 읽기와 `Cache-Control: public, max-age=86400`을 허용합니다 |
 
 ## 로그
