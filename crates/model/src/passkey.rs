@@ -290,6 +290,7 @@ pub struct PasskeyRegistration {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewPasskey {
     /// The name to give it: 1 to 64 characters, no control character.
+    #[schema(min_length = 1, max_length = 64)]
     pub label: String,
     /// What the browser made.
     pub credential: PasskeyRegistration,
@@ -334,6 +335,7 @@ pub struct PasskeyAssertion {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PasskeyRename {
     /// The new name: 1 to 64 characters, no control character.
+    #[schema(min_length = 1, max_length = 64)]
     pub label: String,
 }
 

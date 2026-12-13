@@ -49,6 +49,9 @@ pub const AI_AUTOFILL_TEXT_VALUE_MAX_CHARS: usize = 2_000;
 /// Maximum options written to a `multiSelect` property by autofill.
 pub const AI_AUTOFILL_MAX_TAGS: usize = 8;
 
+/// Maximum select/multiSelect options offered to the model in one autofill prompt.
+pub const AI_AUTOFILL_OFFERED_OPTIONS_MAX: usize = 200;
+
 /// Container kinds eligible for workspace-wide AI Q&A (`diary`, `trip`, `journal` cannot be).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]

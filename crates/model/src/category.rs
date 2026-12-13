@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::container::CATEGORY_NAME_MAX_CHARS;
 use crate::id::new_id;
 use crate::refusal::{RefusalReason, Refusals};
 
@@ -54,7 +55,8 @@ impl CategoryError {
 pub struct Category {
     /// The category's identifier.
     pub id: String,
-    /// The display name.
+    /// The display name (at most 100 characters).
+    #[schema(max_length = 100)]
     pub name: String,
     /// The identifier of the user the category belongs to.
     pub user_id: String,
@@ -103,7 +105,7 @@ impl Category {
     /// # Errors
     ///
     /// Returns a [`CategoryError`] with every one of the identifier, name, user and workspace
-    /// that is blank.
+    /// that is blank, or if `name` exceeds [`CATEGORY_NAME_MAX_CHARS`] characters.
     pub fn validate(&self) -> Result<(), CategoryError> {
         let required = [
             (&self.id, "id", "the category has no id"),
@@ -120,6 +122,13 @@ impl Category {
             if value.trim().is_empty() {
                 refused.refuse(member, RefusalReason::Required, message);
             }
+        }
+        if !self.name.trim().is_empty() && self.name.chars().count() > CATEGORY_NAME_MAX_CHARS {
+            refused.refuse(
+                "name",
+                RefusalReason::TooLong,
+                format!("category name is at most {CATEGORY_NAME_MAX_CHARS} characters"),
+            );
         }
         refused.into_result().map_err(CategoryError)
     }

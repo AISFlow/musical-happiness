@@ -37,6 +37,7 @@ pub struct TeamName {
     /// The name, by the rule of an organization's: surrounding whitespace is removed, and
     /// what is left is 1 to 64 characters (UTF-16 code units), none of them a control
     /// character or one that shows nothing, breaks a line or turns the text around.
+    #[schema(min_length = 1, max_length = 64)]
     pub name: String,
 }
 

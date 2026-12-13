@@ -26,22 +26,16 @@ pub use crate::allowlist::{is_suggested_insertion, is_suggestion_meta};
 
 /// Longest fallback quote stored on an inline comment thread, in Unicode scalar values.
 pub const INLINE_COMMENT_ANCHOR_MAX_CHARS: usize = 500;
-
 /// Longest message body in an inline comment thread, in Unicode scalar values.
 pub const INLINE_COMMENT_BODY_MAX_CHARS: usize = 4_000;
-
 /// Most inline comment threads allowed on a single block.
 pub const INLINE_COMMENT_THREADS_PER_BLOCK_MAX: usize = 300;
-
 /// Most messages allowed inside a single inline comment thread.
 pub const INLINE_COMMENT_MESSAGES_PER_THREAD_MAX: usize = 100;
-
 /// Most messages all threads of one block hold together, so that listing them is bounded.
 pub const INLINE_COMMENT_MESSAGES_PER_BLOCK_MAX: usize = 2_000;
-
 /// Most characters the messages of all threads of one block hold together.
 pub const INLINE_COMMENT_CHARS_PER_BLOCK_MAX: usize = 500_000;
-
 /// Most distinct mentions accepted or extracted per inline comment message.
 pub const INLINE_COMMENT_MENTIONS_PER_MESSAGE_MAX: usize = 50;
 
@@ -237,11 +231,14 @@ pub const INLINE_COMMENT_ANCHOR_POSITION_MAX_BYTES: usize = 64;
 pub struct NewInlineCommentThread {
     /// Fallback excerpt of the selected prose (`<= 500` characters).
     #[serde(default)]
+    #[schema(max_length = 500)]
     pub anchor_quote: String,
     /// Initial message text (`1..=4,000` characters).
+    #[schema(min_length = 1, max_length = 4000)]
     pub body: String,
     /// Optional explicit user IDs mentioned in this message (up to 50).
     #[serde(default)]
+    #[schema(max_items = 50)]
     pub mentions: Vec<String>,
     /// Where the text is, for a writer who may not write in the body.
     #[serde(default)]
@@ -295,9 +292,11 @@ impl NewInlineCommentThread {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewInlineCommentMessage {
     /// Message text (`1..=4,000` characters).
+    #[schema(min_length = 1, max_length = 4000)]
     pub body: String,
     /// Optional explicit user IDs mentioned in this reply (up to 50).
     #[serde(default)]
+    #[schema(max_items = 50)]
     pub mentions: Vec<String>,
 }
 
@@ -306,9 +305,11 @@ pub struct NewInlineCommentMessage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InlineCommentMessagePatch {
     /// Replacement message text (`1..=4,000` characters).
+    #[schema(min_length = 1, max_length = 4000)]
     pub body: String,
     /// Optional explicit user IDs mentioned in the edited message (up to 50).
     #[serde(default)]
+    #[schema(max_items = 50)]
     pub mentions: Vec<String>,
 }
 

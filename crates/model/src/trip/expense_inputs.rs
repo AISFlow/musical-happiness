@@ -19,9 +19,11 @@ pub struct TripExpenseSplitInput {
     pub traveler_id: String,
     /// Share in minor units (used for `exact_amounts`; ignored or `0` for `equal_selected`).
     #[serde(default)]
+    #[schema(minimum = 0, maximum = 1_000_000_000_000_000_i64)]
     pub share_minor: i64,
     /// Optional positive weight (defaults to 1).
     #[serde(default = "default_weight")]
+    #[schema(minimum = 1)]
     pub weight: i32,
 }
 
@@ -35,25 +37,31 @@ pub struct NewTripExpense {
     #[serde(default)]
     pub category: TripExpenseCategory,
     /// Expense title.
+    #[schema(min_length = 1, max_length = 200)]
     pub title: String,
     /// Optional traveler who paid.
     #[serde(default)]
     pub paid_by_traveler_id: Option<String>,
     /// Amount in minor currency units (`>= 0`).
+    #[schema(minimum = 0, maximum = 1_000_000_000_000_000_i64)]
     pub amount_minor: i64,
     /// Currency code (e.g. `"USD"`, `"KRW"`).
+    #[schema(min_length = 1, max_length = 8, pattern = "^[A-Za-z]{1,8}$")]
     pub currency: String,
     /// Split mode.
     #[serde(default)]
     pub split_mode: TripExpenseSplitMode,
     /// Explicit split participants for `equal_selected` / `exact_amounts`.
     #[serde(default)]
+    #[schema(max_items = 100)]
     pub splits: Vec<TripExpenseSplitInput>,
     /// Optional notes.
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub notes: String,
     /// Attached receipt file IDs.
     #[serde(default)]
+    #[schema(max_items = 20)]
     pub file_ids: Vec<String>,
 }
 
@@ -175,6 +183,7 @@ pub struct TripExpensePatch {
     pub category: Option<TripExpenseCategory>,
     /// Updated title.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 200)]
     pub title: Option<String>,
     /// Updated payer (`Some(None)` clears).
     #[serde(
@@ -186,21 +195,26 @@ pub struct TripExpensePatch {
     pub paid_by_traveler_id: Option<Option<String>>,
     /// Updated amount in minor currency units.
     #[serde(default)]
+    #[schema(minimum = 0, maximum = 1_000_000_000_000_000_i64)]
     pub amount_minor: Option<i64>,
     /// Updated currency code.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 8, pattern = "^[A-Za-z]{1,8}$")]
     pub currency: Option<String>,
     /// Updated split mode.
     #[serde(default)]
     pub split_mode: Option<TripExpenseSplitMode>,
     /// Replacement split list.
     #[serde(default)]
+    #[schema(max_items = 100)]
     pub splits: Option<Vec<TripExpenseSplitInput>>,
     /// Updated notes.
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub notes: Option<String>,
     /// Updated receipt file IDs.
     #[serde(default)]
+    #[schema(max_items = 20)]
     pub file_ids: Option<Vec<String>>,
 }
 

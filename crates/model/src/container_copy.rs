@@ -12,7 +12,7 @@ use thiserror::Error;
 use crate::block::{Block, BlockType};
 use crate::board_ops::DuplicateAs;
 use crate::card_property::CardPropertyDefinition;
-use crate::container::{Container, ContainerKind, ContainerVisibility};
+use crate::container::{CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerVisibility};
 use crate::course_schedule::{
     CourseSchedule, CourseScheduleUpdate, TEMPLATE_SCHEDULE_PROPERTY, ValidatedCourseSchedule,
     shift_unit_scheduled_date,
@@ -73,7 +73,15 @@ impl Container {
                 new_template,
             } => {
                 if as_template == self.is_template {
-                    self.title = copy_of(&self.title);
+                    let affix_chars = copy_of("").chars().count();
+                    let keep = CONTAINER_TITLE_MAX_CHARS.saturating_sub(affix_chars);
+                    let base: String = self.title.chars().take(keep).collect();
+                    let titled = copy_of(&base);
+                    self.title = if titled.chars().count() > CONTAINER_TITLE_MAX_CHARS {
+                        titled.chars().take(CONTAINER_TITLE_MAX_CHARS).collect()
+                    } else {
+                        titled
+                    };
                 } else if as_template {
                     new_template.clone_into(&mut self.title);
                 }

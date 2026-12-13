@@ -32,6 +32,9 @@ pub use self::requests::{
 };
 use crate::is_id;
 use crate::refusal::{RefusalReason, Refusals};
+use crate::serde_util::BoundedString;
+
+type FsrsTagSchema = BoundedString<FSRS_TAG_MAX_CHARS>;
 
 /// Maximum length in Unicode scalar values of a card's front or back text.
 pub const FSRS_CARD_TEXT_MAX_CHARS: usize = 10_000;
@@ -165,15 +168,19 @@ pub struct FsrsSourceAnchor {
     #[serde(default)]
     pub container_id: Option<String>,
     /// Target item ID (page/card/unit/paper UUID, or attachment `fileId`).
+    #[schema(max_length = 255)]
     pub target_id: String,
     /// Optional 1-based PDF/document page number.
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 100_000)]
     pub page_number: Option<i32>,
     /// Optional wiki/unit section or heading anchor text.
     #[serde(default)]
+    #[schema(max_length = 256)]
     pub section_anchor: String,
     /// Optional bounded excerpt quoted from the source (at most 500 characters).
     #[serde(default)]
+    #[schema(max_length = 500)]
     pub quote: String,
 }
 
@@ -338,12 +345,16 @@ pub struct FsrsCard {
     /// Card format (`qa` or `cloze`).
     pub card_kind: FsrsCardKind,
     /// Front prompt or cloze text.
+    #[schema(max_length = 10_000)]
     pub front: String,
     /// Back answer or extra cloze explanation.
+    #[schema(max_length = 10_000)]
     pub back: String,
     /// Active cloze deletion index (`1..=50`).
+    #[schema(minimum = 1, maximum = 50)]
     pub cloze_index: i32,
     /// Personal tags attached to the card.
+    #[schema(value_type = Vec<FsrsTagSchema>, max_items = 20, inline)]
     pub tags: Vec<String>,
     /// Optional typed source anchor for 1-click source jump.
     pub source: Option<FsrsSourceAnchor>,

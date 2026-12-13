@@ -29,6 +29,12 @@ pub const DIMENSIONS: usize = 1024;
 /// The most characters of a model's name.
 pub const MAX_MODEL_CHARS: usize = 128;
 
+/// The most characters of a custom embedding endpoint URL.
+pub const MAX_ENDPOINT_CHARS: usize = 512;
+
+/// The most characters of an embedding provider API key.
+pub const MAX_KEY_CHARS: usize = 512;
+
 /// Who makes an organization's embeddings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]

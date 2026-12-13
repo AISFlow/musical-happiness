@@ -32,6 +32,7 @@ pub(in crate::api::contract) fn listed_schemas()
         .chain(SEARCH_TRIP_DAY)
         .chain(PLAN_QUOTES_AND_MEMBERS)
         .chain(PERMISSIONS_AND_MEMBERS)
+        .chain(CONTRACT_BOUNDS)
 }
 
 /// Caller-scoped container reads and atomic initial container member grants.
@@ -83,4 +84,13 @@ const PLAN_QUOTES_AND_MEMBERS: &[(&str, Members)] = &[
     ("PlanQuote", Members::All),
     ("UsageMeter", Members::All),
     ("OrgMembersPage", Members::All),
+];
+
+/// Bound-carrying schemas and static client limits exposed in `/components/schemas`.
+const CONTRACT_BOUNDS: &[(&str, Members)] = &[
+    ("ClientLimits", Members::All),
+    ("CanvasPoint", Members::All),
+    ("CanvasPositions", Members::AsWritten),
+    ("RelationLink", Members::AllBut(&["kind", "lagDays"])),
+    ("RelationLinks", Members::AsWritten),
 ];

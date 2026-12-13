@@ -18,12 +18,15 @@ pub const GOAL_SORT_ORDER_MAX: i64 = 1_000_000_000;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateGoal {
     /// Its title (1..=200 characters, one line).
+    #[schema(min_length = 1, max_length = 200)]
     pub title: String,
     /// What it is about (at most 4,000 characters).
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub description: String,
     /// The period it is of (`2026 Q4`; at most 40 characters).
     #[serde(default)]
+    #[schema(max_length = 40)]
     pub period_label: String,
     /// The first day it counts from (`YYYY-MM-DD`).
     #[serde(default)]
@@ -112,12 +115,15 @@ impl CreateGoal {
 pub struct PatchGoal {
     /// A new title.
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 200)]
     pub title: Option<String>,
     /// A new description.
     #[serde(default)]
+    #[schema(max_length = 4000)]
     pub description: Option<String>,
     /// A new period label.
     #[serde(default)]
+    #[schema(max_length = 40)]
     pub period_label: Option<String>,
     /// A new first day; `null` clears it.
     #[serde(default, deserialize_with = "crate::serde_util::nullable_patch")]
@@ -276,12 +282,15 @@ pub struct CreateGoalCheckin {
     pub status: CheckinStatus,
     /// What moved this week (at most 2,000 characters).
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub progress_note: String,
     /// What is in the way (at most 2,000 characters).
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub blockers_note: String,
     /// What next week is about (at most 2,000 characters).
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub next_focus_note: String,
     /// The progress to record for a goal without key results (`0..=100`); a goal with
     /// them records theirs, and this is ignored.

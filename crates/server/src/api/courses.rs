@@ -1,9 +1,6 @@
-//! Courses: listing and making them, and their chapters and units.
-//!
-//! A course is a container of the kind `course`. What is shared with every container is
-//! asked under `/containers/{containerId}` (`InContainer`), and who is on it under
-//! `InShared`; here is what only a course has, and the handle these routes work with
-//! reaches courses and nothing else (`InCourse`).
+//! Courses: listing and making them, and their chapters and units (`InCourse`).
+//! Shared container operations live under `/containers/{containerId}` (`InContainer`) and
+//! `InShared`; these routes handle only `course` containers.
 
 use axum::body::Bytes;
 use axum::extract::Path;
@@ -62,9 +59,11 @@ pub(crate) struct NewCourse {
     minimum_role: MinimumRole,
     /// The course's title. Left out, empty.
     #[serde(default)]
+    #[schema(max_length = 255)]
     title: String,
     /// The course's description. Left out, empty.
     #[serde(default)]
+    #[schema(max_length = 2000)]
     description: String,
     /// The course's icon, usually one emoji. Left out, none.
     #[serde(default)]

@@ -57,9 +57,11 @@ pub(crate) struct NewTrip {
     minimum_role: MinimumRole,
     /// Trip title; defaults to empty.
     #[serde(default)]
+    #[schema(max_length = 255)]
     title: String,
     /// Trip description; defaults to empty.
     #[serde(default)]
+    #[schema(max_length = 2000)]
     description: String,
     /// Trip icon (typically an emoji); defaults to empty.
     #[serde(default)]

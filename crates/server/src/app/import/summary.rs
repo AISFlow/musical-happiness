@@ -2,7 +2,10 @@
 
 mod format;
 
+use std::collections::HashSet;
 use std::time::Duration;
+
+use fvoci_model::PROPERTY_NAME_MAX_CHARS;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -207,6 +210,54 @@ pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     fvoci_model::first_chars(text, max_chars).to_owned()
 }
 
+/// Truncates `text` to at most `max_chars` Unicode scalar values, recording a
+/// [`ImportWarningCode::ContentTruncated`] warning when characters are dropped.
+pub(crate) fn truncate_with_warning(
+    text: &str,
+    max_chars: usize,
+    label: &str,
+    summary: &mut ImportSummary,
+) -> String {
+    if text.chars().count() > max_chars {
+        summary.push_warning(
+            ImportWarningCode::ContentTruncated,
+            truncate_chars(text, 80),
+            format!("{label} truncated to {max_chars} characters"),
+        );
+        return truncate_chars(text, max_chars);
+    }
+    text.to_owned()
+}
+
+/// Trims and caps a card property name to [`PROPERTY_NAME_MAX_CHARS`], disambiguating
+/// collisions introduced by truncation with a bounded `" (N)"` suffix. Returns
+/// `(capped_name, was_truncated)`.
+pub(crate) fn cap_property_name(raw: &str, seen: &mut HashSet<String>) -> (String, bool) {
+    let trimmed = raw.trim();
+    let truncated = trimmed.chars().count() > PROPERTY_NAME_MAX_CHARS;
+    let base = fvoci_model::first_chars(trimmed, PROPERTY_NAME_MAX_CHARS)
+        .trim_end()
+        .to_owned();
+    if seen.insert(base.clone()) {
+        return (base, truncated);
+    }
+    let mut suffix = 2_usize;
+    loop {
+        let tag = format!(" ({suffix})");
+        let keep = PROPERTY_NAME_MAX_CHARS.saturating_sub(tag.chars().count());
+        let prefix = fvoci_model::first_chars(&base, keep).trim_end();
+        let candidate = if prefix.is_empty() {
+            tag.trim_start().to_owned()
+        } else {
+            format!("{prefix}{tag}")
+        };
+        if seen.insert(candidate.clone()) {
+            return (candidate, truncated);
+        }
+        suffix += 1;
+    }
+}
+
 /// Security and resource bounds enforced while reading and converting external imports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BundleLimits {
@@ -355,5 +406,61 @@ impl BundleLimits {
 impl Default for BundleLimits {
     fn default() -> Self {
         Self::for_largest_file(Self::DEFAULT_MAX_FILE_BYTES)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::{PROPERTY_NAME_MAX_CHARS, PropertyType};
+
+    use super::BundleLimits;
+    use crate::app::import::notion_csv::parse_notion_csv;
+
+    #[test]
+    fn notion_csv_disambiguates_trimmed_truncation_collisions_and_preserves_select_inference() {
+        // A 199-char prefix followed by a 201-char header whose 200th char is whitespace
+        // trims to the same prefix after capping and must disambiguate cleanly.
+        let prefix = "a".repeat(PROPERTY_NAME_MAX_CHARS - 1);
+        let spaced_over = format!("{prefix} A");
+        let boundary_space = format!("{} bbbb", "c".repeat(PROPERTY_NAME_MAX_CHARS - 5));
+        let csv = format!(
+            "Name,{prefix},{spaced_over},{boundary_space},{boundary_space}\nTask,v1,v2,v3,v4\n"
+        );
+        let parsed = parse_notion_csv(&csv, &BundleLimits::default()).expect("csv parses");
+        assert_eq!(parsed.card_properties.len(), 4);
+        let first = &parsed.card_properties[0].name;
+        let second = &parsed.card_properties[1].name;
+        assert_eq!(first, &prefix);
+        assert_ne!(first, second, "trimmed truncation collision disambiguated");
+        assert_eq!(second, second.trim(), "no trailing whitespace: {second:?}");
+        assert!(
+            second.chars().count() <= PROPERTY_NAME_MAX_CHARS,
+            "within bound: {}",
+            second.chars().count()
+        );
+        assert!(second.ends_with(" (2)"), "suffix applied: {second:?}");
+        assert_eq!(parsed.truncated_headers.len(), 1);
+        let fourth = &parsed.card_properties[3].name;
+        assert!(
+            !fourth.contains("  ("),
+            "no double space before disambiguator: {fourth:?}"
+        );
+        assert!(fourth.ends_with(" (2)"), "suffix applied: {fourth:?}");
+
+        // Duplicate select-named headers infer Select from the raw header before disambiguation.
+        let dup_status = "Name,Status,Status\nTask,Open,Review\n";
+        let dup_parsed = parse_notion_csv(dup_status, &BundleLimits::default())
+            .expect("duplicate status parses");
+        assert_eq!(dup_parsed.card_properties.len(), 2);
+        assert_eq!(dup_parsed.card_properties[0].name, "Status");
+        assert_eq!(
+            dup_parsed.card_properties[0].property_type,
+            PropertyType::Select
+        );
+        assert_eq!(dup_parsed.card_properties[1].name, "Status (2)");
+        assert_eq!(
+            dup_parsed.card_properties[1].property_type,
+            PropertyType::Select
+        );
     }
 }

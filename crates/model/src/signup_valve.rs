@@ -75,6 +75,7 @@ pub struct UpdateSignupValveRequest {
     /// Target signup valve mode.
     pub valve: SignupValve,
     /// Mandatory operator reason recorded in `operator_audit_log` (1-500 chars).
+    #[schema(min_length = 1, max_length = 500)]
     pub reason: String,
 }
 
@@ -82,11 +83,13 @@ pub struct UpdateSignupValveRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct JoinWaitlistRequest {
-    /// Contact email address (at most 254 bytes).
+    /// Contact email address (at most 254 UTF-8 bytes).
     pub email: String,
     /// Optional affiliation or short note (at most 500 characters).
+    #[schema(max_length = 500)]
     pub note: String,
     /// Optional UI language tag (at most 32 characters).
+    #[schema(max_length = 32)]
     pub language: String,
     /// Explicit PIPA notice consent required to record the email address.
     pub accepted_privacy: bool,

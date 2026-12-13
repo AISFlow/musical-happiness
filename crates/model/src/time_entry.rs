@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
+use utoipa::ToSchema;
 
 use crate::refusal::{RefusalReason, Refusals};
 
@@ -29,17 +30,7 @@ const ENDED_BEFORE_STARTED: &str = "endedAt must be greater than or equal to sta
 
 /// What kind of activity a time entry records.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    utoipa::ToSchema,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum TimeEntryKind {
@@ -93,17 +84,7 @@ impl FromStr for TimeEntryKind {
 
 /// What kind of resource a time entry was linked to when created.
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    utoipa::ToSchema,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, ToSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum TimeTargetKind {
@@ -181,6 +162,7 @@ pub struct TimeEntry {
     /// When the entry ended, in milliseconds since the Unix epoch; `null` while running.
     pub ended_at: Option<i64>,
     /// Optional note written by the user (at most 1000 characters).
+    #[schema(max_length = 1000)]
     pub note: String,
     /// Creation time in milliseconds since the Unix epoch.
     pub created_at: i64,
@@ -286,6 +268,7 @@ pub struct StartTimeEntryRequest {
     pub kind: TimeEntryKind,
     /// Optional note (at most 1000 characters).
     #[serde(default)]
+    #[schema(max_length = 1000)]
     pub note: String,
 }
 
@@ -318,11 +301,14 @@ pub struct CreateTimeEntryRequest {
     /// Activity category (`lecture`, `study`, `work`, `other`).
     pub kind: TimeEntryKind,
     /// Start timestamp in milliseconds since the Unix epoch.
+    #[schema(minimum = 0, maximum = 8_640_000_000_000_000_i64)]
     pub started_at: i64,
     /// End timestamp in milliseconds since the Unix epoch (`>= startedAt`).
+    #[schema(minimum = 0, maximum = 8_640_000_000_000_000_i64)]
     pub ended_at: i64,
     /// Optional note (at most 1000 characters).
     #[serde(default)]
+    #[schema(max_length = 1000)]
     pub note: String,
 }
 
@@ -368,16 +354,16 @@ pub struct TimeEntryPatch {
     pub kind: Option<TimeEntryKind>,
     /// New start timestamp in milliseconds since the Unix epoch.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
-    #[schema(nullable = false)]
+    #[schema(nullable = false, minimum = 0, maximum = 8_640_000_000_000_000_i64)]
     pub started_at: Option<i64>,
     /// New end timestamp in milliseconds since the Unix epoch. Setting this on a running
     /// timer stops it at the given timestamp.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
-    #[schema(nullable = false)]
+    #[schema(nullable = false, minimum = 0, maximum = 8_640_000_000_000_000_i64)]
     pub ended_at: Option<i64>,
     /// New note (at most 1000 characters).
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
-    #[schema(nullable = false)]
+    #[schema(nullable = false, max_length = 1000)]
     pub note: Option<String>,
 }
 

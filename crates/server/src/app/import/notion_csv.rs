@@ -15,21 +15,14 @@ use serde_json::{Map, Value};
 
 use super::markdown::is_allowed_href;
 use super::staged_authors::{StagedAuthor, find_csv_author_column, parse_csv_author_cell};
-use super::summary::BundleLimits;
+use super::summary::{BundleLimits, cap_property_name, truncate_chars};
 use crate::error::{AppError, Reason};
 
 /// Rotating option colors assigned to inferred `select` / `multiSelect` columns.
-const OPTION_COLORS: [PropertyColor; 9] = [
-    PropertyColor::Blue,
-    PropertyColor::Green,
-    PropertyColor::Orange,
-    PropertyColor::Purple,
-    PropertyColor::Yellow,
-    PropertyColor::Pink,
-    PropertyColor::Gray,
-    PropertyColor::Brown,
-    PropertyColor::Red,
-];
+const OPTION_COLORS: [PropertyColor; 9] = {
+    use PropertyColor::{Blue, Brown, Gray, Green, Orange, Pink, Purple, Red, Yellow};
+    [Blue, Green, Orange, Purple, Yellow, Pink, Gray, Brown, Red]
+};
 
 /// Inferred property kind for one non-title column of a Notion CSV database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +67,7 @@ pub(crate) struct ParsedCsvDatabase {
     pub(crate) all_property_ids: Vec<String>,
     pub(crate) first_select: Option<(String, Vec<String>)>,
     pub(crate) rows: Vec<ParsedCsvRow>,
+    pub(crate) truncated_headers: Vec<String>,
 }
 
 /// Parses a Notion CSV database string and infers fvoci card property definitions,
@@ -110,6 +104,7 @@ pub(crate) fn parse_notion_csv_bounded(
             all_property_ids: Vec::new(),
             first_select: None,
             rows: Vec::new(),
+            truncated_headers: Vec::new(),
         });
     }
     if headers.len() > limits.max_csv_columns {
@@ -173,18 +168,24 @@ struct ColumnPlan {
 
 fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvDatabase {
     let mut plans = Vec::with_capacity(headers.len().saturating_sub(1));
+    let mut seen_names = HashSet::with_capacity(headers.len());
+    let mut truncated_headers = Vec::new();
     for (col_index, header) in headers.iter().enumerate().skip(1) {
         let values: Vec<&str> = raw_rows
             .iter()
             .filter_map(|row| row.get(col_index).map(String::as_str))
             .filter(|value| !value.is_empty())
             .collect();
-        let col_name = if header.is_empty() {
+        let raw_name = if header.is_empty() {
             format!("Column {col_index}")
         } else {
             header.clone()
         };
-        let kind = infer_column_kind(&col_name, &values);
+        let (col_name, truncated) = cap_property_name(&raw_name, &mut seen_names);
+        if truncated {
+            truncated_headers.push(truncate_chars(raw_name.trim(), 80));
+        }
+        let kind = infer_column_kind(&raw_name, &values);
         plans.push(build_column_plan(&col_name, kind, &values));
     }
 
@@ -232,6 +233,7 @@ fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvData
         all_property_ids,
         first_select,
         rows,
+        truncated_headers,
     }
 }
 
@@ -473,21 +475,15 @@ fn parse_english_month_day(text: &str) -> Option<String> {
 }
 
 fn month_number(word: &str) -> Option<u32> {
-    match word.to_ascii_lowercase().as_str() {
-        "jan" | "january" => Some(1),
-        "feb" | "february" => Some(2),
-        "mar" | "march" => Some(3),
-        "apr" | "april" => Some(4),
-        "may" => Some(5),
-        "jun" | "june" => Some(6),
-        "jul" | "july" => Some(7),
-        "aug" | "august" => Some(8),
-        "sep" | "sept" | "september" => Some(9),
-        "oct" | "october" => Some(10),
-        "nov" | "november" => Some(11),
-        "dec" | "december" => Some(12),
-        _ => None,
-    }
+    const MONTHS: &str =
+        "january february march april may june july august september october november december";
+    let lower = word.to_ascii_lowercase();
+    MONTHS
+        .split_whitespace()
+        .position(|full| {
+            lower == full || lower == full[..3] || (full == "september" && lower == "sept")
+        })
+        .map(|i| u32::try_from(i + 1).unwrap_or(12))
 }
 
 fn is_valid_day(day: &str) -> bool {

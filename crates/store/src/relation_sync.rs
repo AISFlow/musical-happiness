@@ -19,8 +19,8 @@ pub(crate) const MAX_LOCK_ATTEMPTS: usize = 3;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{
-    Block, CardPropertyDefinition, Container, ContainerError, ContainerKind, ContainerPatch,
-    PropertyType, RefusalReason, Refusals, is_id,
+    Block, CardPropertyDefinition, Container, ContainerKind, ContainerPatch, PropertyType,
+    RefusalReason, Refusals, is_id,
 };
 
 use crate::Store;
@@ -63,7 +63,7 @@ impl Store {
         user_id: &str,
         checked: Option<&Container>,
     ) -> Result<(Container, Vec<Container>, Vec<Block>), StoreError> {
-        patch.validate().map_err(ContainerError::from)?;
+        patch.validate()?;
         let mut extra_boards: BTreeSet<String> = BTreeSet::new();
         for _ in 0..MAX_LOCK_ATTEMPTS {
             let extra = extra_boards.clone();
@@ -408,18 +408,25 @@ fn custom_reciprocal_name<'a>(
 }
 
 /// The name of a new reciprocal property that `pairedPropertyNames` does not name: the
-/// source board's title, else the source property's name.
+/// source board's title, else the source property's name, clamped to
+/// [`fvoci_model::PROPERTY_NAME_MAX_CHARS`].
 fn default_reciprocal_name(
     source_board: &Container,
     source_prop: &CardPropertyDefinition,
 ) -> String {
     let title = source_board.title.trim();
     if !title.is_empty() {
-        return title.to_owned();
+        return title
+            .chars()
+            .take(fvoci_model::PROPERTY_NAME_MAX_CHARS)
+            .collect();
     }
     let name = source_prop.name.trim();
     if !name.is_empty() {
-        return name.to_owned();
+        return name
+            .chars()
+            .take(fvoci_model::PROPERTY_NAME_MAX_CHARS)
+            .collect();
     }
     "Related".to_owned()
 }

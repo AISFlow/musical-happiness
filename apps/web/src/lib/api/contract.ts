@@ -13962,18 +13962,24 @@ export interface components {
              *     in the order they are written. `null` or empty for none.
              */
             credentials?: components["schemas"]["Credential"][] | null;
-            /** @description The name the person wrote to be shown by; as `firstName`. */
+            /**
+             * @description The name the person wrote to be shown by (at most 64 UTF-16 code units; as
+             *     `firstName`).
+             */
             customName?: string | null;
             /**
              * @description The given name, in the letters the person writes it in: at most 64 UTF-16 code
              *     units without control characters. Empty or `null` for none.
              */
             firstName?: string | null;
-            /** @description The family name, in the letters the person writes it in; as `firstName`. */
+            /**
+             * @description The family name, in the letters the person writes it in (at most 64 UTF-16 code
+             *     units; as `firstName`).
+             */
             lastName?: string | null;
-            /** @description The given name in Latin letters; as `firstName`. */
+            /** @description The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`). */
             latinFirstName?: string | null;
-            /** @description The family name in Latin letters; as `firstName`. */
+            /** @description The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`). */
             latinLastName?: string | null;
             nameShown?: components["schemas"]["NameShown"] | null;
             title?: components["schemas"]["Title"] | null;
@@ -14912,7 +14918,10 @@ export interface components {
             number?: number | null;
             /** @description The identifier of the parent block; empty for root blocks. */
             parentId: string;
-            /** @description The display title. A title with U+0000 is refused (400 naming `title`). */
+            /**
+             * @description The display title (at most 16,383 characters). A title with U+0000 is refused
+             *     (400 naming `title`).
+             */
             title: string;
             /**
              * @description The block type: `card`, `view`, `comment` or `attachment` on a board, `page`
@@ -14988,7 +14997,7 @@ export interface components {
         BoardCardTemplate: {
             /** @description Board identifier. */
             boardId: string;
-            /** @description Default Markdown body parsed when instantiating cards (`<= 64 KiB`). */
+            /** @description Default Markdown body parsed when instantiating cards (at most 65,536 UTF-8 bytes). */
             bodyMarkdown: string;
             /**
              * Format: int64
@@ -15036,7 +15045,7 @@ export interface components {
         };
         /** @description Partial update payload for a board card template. */
         BoardCardTemplatePatch: {
-            /** @description Replacement Markdown body (`<= 64 KiB`). */
+            /** @description Replacement Markdown body (at most 65,536 UTF-8 bytes). */
             bodyMarkdown?: string | null;
             /** @description Replacement default property map. */
             defaultProperties?: {
@@ -15604,6 +15613,23 @@ export interface components {
              */
             y: number;
         };
+        /** @description A point of the canvas: where the top left corner of a card stands. */
+        CanvasPoint: {
+            /**
+             * Format: double
+             * @description Rightwards from the origin, from `-1000000` to `1000000`.
+             */
+            x: number;
+            /**
+             * Format: double
+             * @description Downwards from the origin, from `-1000000` to `1000000`.
+             */
+            y: number;
+        };
+        /** @description Bound-reference component for the map of card identifiers to 2D canvas positions on a board view. */
+        CanvasPositions: {
+            [key: string]: components["schemas"]["CanvasPoint"];
+        };
         /**
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
          * @enum {string}
@@ -15677,12 +15703,12 @@ export interface components {
              */
             number: number | null;
             /**
-             * @description The card's place in its board's manual order: a view without sort options lists
-             *     the cards by it as strings compare (by code unit, not by a locale), and by `id`
-             *     where two have the same; the cards without one (`""`) come after them, oldest
-             *     first. The server gives it: a new card that comes without one goes last, a copy
-             *     right after the card it copies, and `moveViewCards` moves cards. Empty for a
-             *     template.
+             * @description The card's place in its board's manual order (at most 255 characters stored): a
+             *     view without sort options lists the cards by it as strings compare (by code unit,
+             *     not by a locale), and by `id` where two have the same; the cards without one (`""`)
+             *     come after them, oldest first. The server gives it: a new card that comes without
+             *     one goes last, a copy right after the card it copies, and `moveViewCards` moves
+             *     cards. Empty for a template.
              */
             order: string;
             /**
@@ -15732,7 +15758,7 @@ export interface components {
              * @description How many task items the body has.
              */
             tasksTotal: number;
-            /** @description The display title. */
+            /** @description The display title (at most 16,383 characters). */
             title: string;
             /**
              * Format: int64
@@ -15933,7 +15959,7 @@ export interface components {
              */
             readAt?: number | null;
             recurrence?: components["schemas"]["Recurrence"] | null;
-            /** @description The new title. */
+            /** @description The new title (at most 16,383 characters). */
             title?: string | null;
             /**
              * @description Property values to set, by property identifier, each replacing the card's value
@@ -15963,29 +15989,23 @@ export interface components {
         };
         /** @description A property definition of a board's cards (`Container::card_properties`). */
         CardPropertyDefinition: {
-            /**
-             * @description Where the whole days of a `date` property end as deadlines: `local` (the reader's,
-             *     left out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property.
-             */
+            /** @description Deadline time zone mode (`local`, `utc`, `aoe`); only on `date` properties. */
             deadlineTzMode?: components["schemas"]["DeadlineTzMode"];
-            /**
-             * @description The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
-             *     the server computes for every card; only on a `formula` property.
-             */
+            /** @description Computed expression (`prop("Budget") - prop("Spent")`); only on `formula` properties. */
             formula?: string;
             /** @description The property's identifier on its board; non-empty and unique on the board. */
             id: string;
-            /** @description The property's display name. Left out in a request, empty. */
+            /** @description Property display name (at most 200 characters); empty when omitted. */
             name: string;
-            /** @description Selectable options when `type` is `select` or `multiSelect`. Left out, empty. */
+            /** @description Selectable options for `select` / `multiSelect` (empty when omitted). */
             options: components["schemas"]["PropertyOption"][];
-            /** @description Target board identifier for a cross-board or two-way `relation` property. */
+            /** @description Target board ID for a cross-board or two-way `relation` property. */
             pairedBoardId?: string;
-            /** @description Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active. */
+            /** @description Reciprocal `relation` property ID on `pairedBoardId` when two-way sync is active. */
             pairedPropertyId?: string;
-            /** @description What a `rollup` property gathers; only on a `rollup` property. */
+            /** @description Rollup configuration; only on `rollup` properties. */
             rollup?: components["schemas"]["RollupSettings"];
-            /** @description The kind of values cards hold for this property. Left out in a request, `text`. */
+            /** @description Kind of values cards hold (`text` when omitted). */
             type: components["schemas"]["PropertyType"];
         };
         /** @description `1..=200` cards of a board set back at once, all or none (`revertCards`). */
@@ -16272,7 +16292,7 @@ export interface components {
             deletedAt?: number;
             /** @description The category's identifier. */
             id: string;
-            /** @description The display name. */
+            /** @description The display name (at most 100 characters). */
             name: string;
             /**
              * Format: int64
@@ -16315,7 +16335,7 @@ export interface components {
         };
         /** @description Partial update of a sidebar category (`PATCH /w/{ws}/categories/{categoryId}`). */
         CategoryPatch: {
-            /** @description Optional new display name (non-blank). */
+            /** @description Optional new display name (non-blank, at most 100 characters). */
             name?: string | null;
         };
         /**
@@ -16376,6 +16396,8 @@ export interface components {
             };
             /** @description Target URL for the "Powered by fvoci" link on public intake forms (`form_badge_url`). */
             formBadgeUrl: string;
+            /** @description Static server-enforced bounds not attached to a single request field. */
+            limits: components["schemas"]["ClientLimits"];
             /**
              * @description Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
              *     glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
@@ -16436,6 +16458,71 @@ export interface components {
              *     them (`trash_retention_days`, default 30).
              */
             trashRetentionDays: number;
+        };
+        /** @description Static server-enforced bounds that are not attached to a single request field. */
+        ClientLimits: {
+            /** @description Maximum existing options passed to the board AI autofill prompt. */
+            aiAutofillOfferedOptionsMax: number;
+            /** @description Maximum automation rules allowed on one board. */
+            automationsPerBoard: number;
+            /** @description Maximum characters in a newly generated fractional card order string. */
+            cardOrderMaxChars: number;
+            /** @description Maximum UTF-8 byte length of a database card template Markdown body. */
+            cardTemplateBodyMarkdownMaxBytes: number;
+            /** @description Maximum database card templates allowed on one board. */
+            cardTemplatesPerBoard: number;
+            /**
+             * Format: int64
+             * @description Maximum byte size of a catalog entry cover image.
+             */
+            catalogCoverMaxBytes: number;
+            /** @description Maximum characters in a sidebar category name. */
+            categoryNameMaxChars: number;
+            /** @description Maximum characters in a container description. */
+            containerDescriptionMaxChars: number;
+            /** @description Maximum characters in a container title. */
+            containerTitleMaxChars: number;
+            /** @description Maximum UTF-8 byte length of an email address (RFC 5321). */
+            emailMaxBytes: number;
+            /** @description Fallback handle used when no valid ASCII characters remain. */
+            fallbackHandle: string;
+            /** @description Maximum characters in one text answer on a public intake form. */
+            formAnswerMaxChars: number;
+            /** @description Maximum intake forms allowed on one board. */
+            formsPerBoard: number;
+            /** @description Default node limit for workspace knowledge graph queries. */
+            graphDefaultLimit: number;
+            /** @description Maximum nodes returned by a local neighborhood graph query. */
+            graphLocalMaxNodes: number;
+            /** @description Maximum base length of a handle derived from an email address. */
+            handleBaseMaxLength: number;
+            /** @description Maximum UTF-16 code units allowed in an inline or display LaTeX expression. */
+            latexMaxChars: number;
+            /**
+             * Format: int32
+             * @description Maximum nesting depth of sub-cards on a board.
+             */
+            maxCardDepth: number;
+            /**
+             * Format: int64
+             * @description Maximum archive entries accepted in a single import archive.
+             */
+            maxImportEntries: number;
+            /** @description Shortest email local-part rejected as a password substring. */
+            passwordEmailLocalPartMinChars: number;
+            /** @description Maximum UTF-8 byte length of a password. */
+            passwordMaxBytes: number;
+            /** @description Maximum consecutive identical characters allowed in a password. */
+            passwordMaxConsecutiveIdenticalChars: number;
+            /** @description Minimum password length when using only two character classes. */
+            passwordTwoClassMinLength: number;
+            /**
+             * Format: int32
+             * @description Minimum active-user cohort size before aggregate product stats are shown.
+             */
+            productStatsSuppressionThreshold: number;
+            /** @description Maximum characters in a board card property or imported column name. */
+            propertyNameMaxChars: number;
         };
         /**
          * @description A change to the bag of state a client keeps with the account: entries the server
@@ -18305,7 +18392,7 @@ export interface components {
         FeedbackSubmissionRequest: {
             /** @description Feedback category (`bug`, `feature`, `usability`, `other`). */
             category: components["schemas"]["FeedbackCategory"];
-            /** @description Optional reply email address explicitly entered by the caller. */
+            /** @description Optional reply email address explicitly entered by the caller (at most 254 UTF-8 bytes). */
             contactEmail?: string;
             /** @description Detailed message (1-4000 characters). */
             message: string;
@@ -19712,7 +19799,7 @@ export interface components {
         JoinWaitlistRequest: {
             /** @description Explicit PIPA notice consent required to record the email address. */
             acceptedPrivacy: boolean;
-            /** @description Contact email address (at most 254 bytes). */
+            /** @description Contact email address (at most 254 UTF-8 bytes). */
             email: string;
             /** @description Optional UI language tag (at most 32 characters). */
             language?: string;
@@ -20729,7 +20816,7 @@ export interface components {
              *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
              */
             displayName?: string;
-            /** @description The email address. */
+            /** @description The email address (at most 254 UTF-8 bytes). */
             email: string;
             /**
              * @description The password the account is to have: at least 8 characters and at most 1024
@@ -20851,7 +20938,7 @@ export interface components {
         };
         /** @description Request payload for creating a board card template. */
         NewBoardCardTemplate: {
-            /** @description Default Markdown body (`<= 64 KiB`). */
+            /** @description Default Markdown body (at most 65,536 UTF-8 bytes). */
             bodyMarkdown?: string;
             /** @description Default property values keyed by board property ID. */
             defaultProperties?: {
@@ -21168,7 +21255,7 @@ export interface components {
         NewOrganization: {
             /**
              * @description The name of the organization, and of its first workspace: read as
-             *     `organizationName` of `register` is.
+             *     `organizationName` of `register` is (1 to 64 UTF-16 code units).
              */
             name: string;
         };
@@ -21186,7 +21273,7 @@ export interface components {
              *     empty, the page is at the top of the wiki.
              */
             parentId?: string;
-            /** @description The page's title. Left out, empty. */
+            /** @description The page's title (at most 16,383 characters). Left out, empty. */
             title?: string;
         };
         /** @description A comment to write on a page. */
@@ -21336,7 +21423,7 @@ export interface components {
              *     (400 at `/scheduledDate`).
              */
             scheduledDate?: string | null;
-            /** @description The title. Left out, empty. */
+            /** @description The title (at most 16,383 characters). Left out, empty. */
             title?: string;
         };
         /** @description A comment to write on a unit. */
@@ -22554,7 +22641,7 @@ export interface components {
              *     on requires `can_hide_form_badge`; turning it off is always allowed.
              */
             hideFormBadge?: boolean | null;
-            /** @description The new name, at most `MAX_NAME_CHARS` characters; may be empty. */
+            /** @description The new name, at most 64 UTF-16 code units; may be empty. */
             name?: string | null;
             /** @description Whether boards may be read by a public link. */
             publicLinks?: boolean | null;
@@ -22710,8 +22797,8 @@ export interface components {
          */
         PageDuplicate: {
             /**
-             * @description The copy's title; left out or `null`, the page's own. A client names the copy
-             *     in its reader's language (" (copy)"): the server does not.
+             * @description The copy's title (at most 16,383 characters); left out or `null`, the page's own.
+             *     A client names the copy in its reader's language (" (copy)"): the server does not.
              */
             title?: string | null;
         };
@@ -22793,7 +22880,7 @@ export interface components {
              *     checked whenever it is sent.
              */
             readAt?: number | null;
-            /** @description The new title. */
+            /** @description The new title (at most 16,383 characters). */
             title?: string | null;
         };
         /** @description One property of a page: its name, its kind, and a value of that kind. */
@@ -24575,19 +24662,20 @@ export interface components {
              *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
              */
             displayName?: string;
-            /** @description The email address. */
+            /** @description The email address (at most 254 UTF-8 bytes). */
             email: string;
             /**
              * @description The language tag of the screen the request comes from (`ko`, `en-GB`): the
              *     language of the mail that confirms the address, where the server asks for that
-             *     (English, Korean); English for any other.
+             *     (English, Korean); unknown or longer tags are safely ignored and fall back to
+             *     English.
              */
             language?: string;
             /**
              * @description The name of the organization the account starts, and of that organization's
-             *     first workspace, read as `organization_name` reads it. Left out or blank for
-             *     none: the account starts with its own space alone, and may start an
-             *     organization later (`createOrganization`).
+             *     first workspace (at most 64 UTF-16 code units). Left out or blank for none: the
+             *     account starts with its own space alone, and may start an organization later
+             *     (`createOrganization`).
              */
             organizationName?: string;
             /**
@@ -24620,6 +24708,23 @@ export interface components {
          * @enum {string}
          */
         RelationKind: "fs" | "ss" | "ff" | "sf";
+        /**
+         * @description One entry in a card relation property value. Requests may omit `kind` (defaults to
+         *     `fs`) or `lagDays` (defaults to `0`); stored values always carry all three fields.
+         */
+        RelationLink: {
+            /** @description Identifier of the related card on the same board. */
+            card: string;
+            /** @description Dependency kind (`fs`, `ss`, `ff`, `sf`). */
+            kind?: components["schemas"]["RelationKind"];
+            /**
+             * Format: int32
+             * @description Lag in whole calendar days (`-3650..=3650`).
+             */
+            lagDays?: number;
+        };
+        /** @description Bound-reference component for the ordered list of relation links stored on one card property. */
+        RelationLinks: components["schemas"]["RelationLink"][];
         /** @description An event a relay signed with `mail_events_secret`. */
         RelayEvent: {
             /**
@@ -27152,7 +27257,7 @@ export interface components {
              *     on a chapter (400 at `/scheduledDate`).
              */
             scheduledDate?: string | null;
-            /** @description The new title. */
+            /** @description The new title (at most 16,383 characters). */
             title?: string | null;
         };
         /** @description One learner's personal progress on a single unit. */
@@ -28080,8 +28185,8 @@ export interface components {
         /** @description The name of a workspace: the body of making one and of renaming one. */
         WorkspaceName: {
             /**
-             * @description The name, 1 to `MAX_NAME_CHARS` characters, not only spaces. Spaces around it
-             *     are dropped. One workspace in use of the organization has it.
+             * @description The name, 1 to 64 UTF-16 code units, not only spaces. Spaces around it are
+             *     dropped. One workspace in use of the organization has it.
              */
             name: string;
         };

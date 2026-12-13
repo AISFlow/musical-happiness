@@ -22,8 +22,9 @@ export default ts.config(
       '.wrangler/',
       'src/lib/i18n/paraglide/',
       'src/styles/fonts/',
-      // Made from the server's contract (`pnpm run api:types`).
+      // Made from the server's contract (`pnpm run api:types` / `api:bounds`).
       'src/lib/api/contract.ts',
+      'src/lib/api/contract-bounds.ts',
     ],
   },
   js.configs.recommended,

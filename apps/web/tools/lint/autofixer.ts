@@ -23,7 +23,11 @@ export const CHECKED_DIR = 'src';
 export const SVELTE_EXTENSIONS = ['.svelte', '.svelte.ts', '.svelte.js'] as const;
 
 /** Tool-generated outputs under `src` that are not Svelte sources. */
-export const GENERATED = ['src/lib/i18n/paraglide/', 'src/lib/api/contract.ts'] as const;
+export const GENERATED = [
+  'src/lib/i18n/paraglide/',
+  'src/lib/api/contract.ts',
+  'src/lib/api/contract-bounds.ts',
+] as const;
 
 const MAX_WORKERS = 8;
 const MIN_FILES_PER_WORKER = 8;

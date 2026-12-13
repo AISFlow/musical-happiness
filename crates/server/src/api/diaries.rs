@@ -1,9 +1,6 @@
-//! Diaries: listing and making them, and their entries.
-//!
-//! A diary is a board of the kind `diary`, in the workspace of a user's own space and in
-//! no other. What it shares with a board is asked under `/containers/{containerId}`
-//! (`InContainer`); here is what only a diary has, and the handle these routes work with
-//! reaches diaries and nothing else, in that workspace alone (`InDiary`).
+//! Diaries (`InDiary`): listing and making them, and their entries, in the user's own
+//! space only. Shared container operations live under `/containers/{containerId}`
+//! (`InContainer`).
 
 use axum::body::Bytes;
 use axum::extract::Path;
@@ -62,8 +59,10 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NewDiary {
     /// The diary's title. Left out, empty: a client shows its own word for a diary.
+    #[schema(max_length = 255)]
     title: String,
     /// The diary's description. Left out, empty.
+    #[schema(max_length = 2000)]
     description: String,
     /// The diary's icon, usually one emoji. Left out, none.
     icon: String,

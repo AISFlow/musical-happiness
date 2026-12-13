@@ -368,7 +368,7 @@ pub(super) fn board_title_of(asked: Option<&str>, file_name: &str, grid: &Grid) 
     .unwrap_or_default();
     title
         .chars()
-        .take(fvoci_model::BLOCK_TITLE_MAX_CHARS)
+        .take(fvoci_model::CONTAINER_TITLE_MAX_CHARS)
         .collect()
 }
 

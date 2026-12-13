@@ -29,6 +29,7 @@ export const DIALOG_GENERATED = [
   'src/lib/i18n/paraglide/',
   'src/styles/fonts/',
   'src/lib/api/contract.ts',
+  'src/lib/api/contract-bounds.ts',
 ] as const;
 
 function dialogMessage(call: string): string {

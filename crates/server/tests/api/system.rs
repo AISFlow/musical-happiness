@@ -91,6 +91,7 @@ async fn get_client_config() {
             "mapBasePath": "/api/geo",
             "mapBasemapAvailable": false,
             "signedUploads": false,
+            "limits": serde_json::to_value(fvoci_model::ClientLimits::default()).expect("limits"),
         }),
         "the client configuration"
     );

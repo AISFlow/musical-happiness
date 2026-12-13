@@ -56,3 +56,20 @@ where
 {
     Option::<T>::deserialize(deserializer).map(Some)
 }
+
+/// OpenAPI schema helper for a bounded string element inside `Vec<String>` fields.
+///
+/// Paired with `#[schema(value_type = Vec<BoundedString<N>>, max_items = M, inline)]`, emits
+/// a plain `"type": "array"` schema with `"maxItems": M` and `"items": { "type": "string", "maxLength": N }`.
+pub(crate) struct BoundedString<const MAX_CHARS: usize>;
+
+impl<const MAX_CHARS: usize> utoipa::PartialSchema for BoundedString<MAX_CHARS> {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        utoipa::openapi::schema::ObjectBuilder::new()
+            .schema_type(utoipa::openapi::schema::Type::String)
+            .max_length(Some(MAX_CHARS))
+            .into()
+    }
+}
+
+impl<const MAX_CHARS: usize> utoipa::ToSchema for BoundedString<MAX_CHARS> {}

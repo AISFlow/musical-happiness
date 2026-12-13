@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body, Container, ContainerKind,
-    ContainerVisibility, JsonMap, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, PageLimits, TimeZone, day_at,
-    new_id, order_between,
+    BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body, CONTAINER_TITLE_MAX_CHARS,
+    Container, ContainerKind, ContainerVisibility, JsonMap, PAGE_ICON_FIELD, PAGE_ORDER_FIELD,
+    PageLimits, TimeZone, day_at, new_id, order_between,
 };
 use fvoci_store::StoreError;
 use serde_json::Value;
@@ -23,7 +23,9 @@ use super::super::markdown::{
 use super::super::markdown_nodes::BodyBudget;
 use super::super::staged::{StagedArchive, StagedContainer};
 use super::super::staged_authors::StagedAuthors;
-use super::super::summary::{BundleLimits, ImportSummary, ImportWarningCode, truncate_chars};
+use super::super::summary::{
+    BundleLimits, ImportSummary, ImportWarningCode, truncate_chars, truncate_with_warning,
+};
 use super::markdown_text::escaped;
 use super::resolve::{Assets, NoteResolver, Shelf, Titles};
 use super::{Exported, Note, default_title, off_runtime};
@@ -150,7 +152,10 @@ impl Layout<'_> {
             id: wiki_id,
             visibility: ContainerVisibility::Private,
             kind: ContainerKind::Wiki,
-            title: page_title(title.as_deref().unwrap_or(default_title(format))),
+            title: container_title(
+                title.as_deref().unwrap_or(default_title(format)),
+                &mut summary,
+            ),
             ..Container::default()
         };
         Ok(StagedArchive {
@@ -358,16 +363,26 @@ fn page(id: &str, title: &str, place: &Place, mut fields: JsonMap) -> Block {
     }
 }
 
-/// `raw` as a page's title: on one line, without control letters, not blank, no longer
-/// than a title may be.
-pub(super) fn page_title(raw: &str) -> String {
+fn clean_title_line(raw: &str) -> String {
     let clean: String = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     if clean.is_empty() {
-        return "Untitled".to_owned();
+        "Untitled".to_owned()
+    } else {
+        clean
     }
-    truncate_chars(&clean, BLOCK_TITLE_MAX_CHARS)
+}
+
+/// `raw` as a page's title: on one line, without control letters, not blank, no longer
+/// than a block title may be.
+pub(super) fn page_title(raw: &str) -> String {
+    truncate_chars(&clean_title_line(raw), BLOCK_TITLE_MAX_CHARS)
+}
+
+fn container_title(raw: &str, summary: &mut ImportSummary) -> String {
+    let clean = clean_title_line(raw);
+    truncate_with_warning(&clean, CONTAINER_TITLE_MAX_CHARS, "title", summary)
 }

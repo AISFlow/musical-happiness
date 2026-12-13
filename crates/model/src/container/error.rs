@@ -23,6 +23,14 @@ pub enum ContainerError {
         /// The member, as the API names it.
         member: &'static str,
     },
+    /// A text member of the container exceeds its character limit.
+    #[error("the {member} is at most {limit} characters")]
+    TooLong {
+        /// The member, as the API names it.
+        member: &'static str,
+        /// The maximum allowed length in characters.
+        limit: usize,
+    },
     /// A new order of the card properties names a property twice.
     #[error("the order names each property of the board once: {id:?} is named twice")]
     PropertyNamedTwice {

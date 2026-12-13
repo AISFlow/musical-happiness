@@ -10,10 +10,13 @@ use super::text::{
 use super::{
     ENTRY_ADDRESS_MAX_CHARS, ENTRY_MAPS_URL_MAX_CHARS, ENTRY_NOTES_MAX_CHARS,
     ENTRY_ONE_LINER_MAX_CHARS, ENTRY_PLACE_NAME_MAX_CHARS, ENTRY_REGION_MAX_CHARS,
-    ENTRY_SUBTITLE_MAX_CHARS, ENTRY_TITLE_MAX_CHARS,
+    ENTRY_SUBTITLE_MAX_CHARS, ENTRY_TAG_MAX_CHARS, ENTRY_TITLE_MAX_CHARS,
 };
 use crate::refusal::{RefusalReason, Refusals};
+use crate::serde_util::BoundedString;
 use crate::{is_calendar_date, parse_location_text};
+
+type EntryTagSchema = BoundedString<ENTRY_TAG_MAX_CHARS>;
 
 /// A place on the map, in WGS84 degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,50 +116,64 @@ pub(super) fn check_day(raw: &str, refused: &mut Refusals) -> String {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateCatalogEntry {
     /// Its title (1..=200 characters).
+    #[schema(min_length = 1, max_length = 200)]
     pub title: String,
     /// A neighborhood, a chef, an author, a director or a winery.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub subtitle: String,
     /// Its rating in half stars, `1` (0.5) to `10` (5.0).
     #[serde(default)]
+    #[schema(minimum = 1, maximum = 10)]
     pub rating_half: Option<u8>,
     /// The one-line review (at most 300 characters).
     #[serde(default)]
+    #[schema(max_length = 300)]
     pub one_liner: String,
     /// Longer notes (at most 10,000 characters).
     #[serde(default)]
+    #[schema(max_length = 10_000)]
     pub notes: String,
     /// The day it was experienced (`YYYY-MM-DD`), or empty.
     #[serde(default)]
     pub experienced_on: String,
     /// Its tags (at most 10, each at most 40 characters without spaces).
     #[serde(default)]
+    #[schema(value_type = Vec<EntryTagSchema>, max_items = 10, inline)]
     pub tags: Vec<String>,
     /// The name of its place; taken from a map link's label when left empty.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub place_name: String,
     /// The city or neighborhood of its place.
     #[serde(default)]
+    #[schema(max_length = 100)]
     pub region: String,
     /// The address of its place.
     #[serde(default)]
+    #[schema(max_length = 500)]
     pub formatted_address: String,
     /// A link to its place on a map (`https`); its coordinates are read from it, offline,
     /// when the body gives none.
     #[serde(default)]
+    #[schema(max_length = 2048)]
     pub maps_url: String,
     /// A Google or Apple Maps link or coordinates (decimal or DMS) pasted as they are:
     /// read offline for the place. Not with `lat` and `lng`.
     #[serde(default)]
+    #[schema(max_length = 2048)]
     pub location_text: String,
     /// Latitude of its place; with `lng`.
     #[serde(default)]
+    #[schema(minimum = -90.0, maximum = 90.0)]
     pub lat: Option<f64>,
     /// Longitude of its place; with `lat`.
     #[serde(default)]
+    #[schema(minimum = -180.0, maximum = 180.0)]
     pub lng: Option<f64>,
     /// The ISO 3166-1 alpha-2 country of its place.
     #[serde(default)]
+    #[schema(max_length = 2)]
     pub country_code: String,
 }
 

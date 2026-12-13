@@ -15,9 +15,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use fvoci_model::{
-    BLOCK_TITLE_MAX_CHARS, BODY_MAX_NODES, Block, BlockType, CardPropertyDefinition, Container,
-    ContainerKind, ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType,
-    check_date_value, new_id, spread_view_orders,
+    BLOCK_TITLE_MAX_CHARS, BODY_MAX_NODES, Block, BlockType, CONTAINER_DESCRIPTION_MAX_CHARS,
+    CONTAINER_TITLE_MAX_CHARS, CardPropertyDefinition, Container, ContainerKind,
+    ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType, check_date_value,
+    new_id, spread_view_orders,
 };
 use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Map, Value, json};
@@ -31,6 +32,7 @@ use super::markdown_nodes::BodyBudget;
 use super::staged::{StagedArchive, StagedContainer};
 use super::summary::{
     BundleLimits, ImportFormat, ImportSummary, ImportWarningCode, truncate_chars,
+    truncate_with_warning,
 };
 use super::trello_wire::{
     TRELLO_LIMIT_PREFIX, TrelloAction, TrelloAttachment, TrelloAuthorBuilder, TrelloBoard,
@@ -40,17 +42,10 @@ use super::trello_wire::{
 use crate::error::AppError;
 
 /// Rotating option colors assigned to Trello lists.
-const LIST_COLORS: [PropertyColor; 9] = [
-    PropertyColor::Gray,
-    PropertyColor::Blue,
-    PropertyColor::Green,
-    PropertyColor::Orange,
-    PropertyColor::Purple,
-    PropertyColor::Yellow,
-    PropertyColor::Pink,
-    PropertyColor::Brown,
-    PropertyColor::Red,
-];
+const LIST_COLORS: [PropertyColor; 9] = {
+    use PropertyColor::{Blue, Brown, Gray, Green, Orange, Pink, Purple, Red, Yellow};
+    [Gray, Blue, Green, Orange, Purple, Yellow, Pink, Brown, Red]
+};
 
 /// Reads and converts a Trello JSON export file at `path` into a [`StagedArchive`].
 ///
@@ -206,8 +201,13 @@ fn build_trello_container(
     card_properties: Vec<CardPropertyDefinition>,
     summary: &mut ImportSummary,
 ) -> Container {
-    let title = normalize_title(raw_name, "Trello Board", summary);
-    let description = raw_desc.trim().to_owned();
+    let title = normalize_title(raw_name, "Trello Board", CONTAINER_TITLE_MAX_CHARS, summary);
+    let description = truncate_with_warning(
+        raw_desc.trim(),
+        CONTAINER_DESCRIPTION_MAX_CHARS,
+        "description",
+        summary,
+    );
     Container {
         id: board_id,
         visibility: ContainerVisibility::Private,
@@ -457,7 +457,7 @@ fn build_cards(
         }
         let card_id = new_id();
         authors.record_card(&card_id, &card);
-        let title = normalize_title(&card.name, "Untitled card", summary);
+        let title = normalize_title(&card.name, "Untitled card", BLOCK_TITLE_MAX_CHARS, summary);
         let properties = build_card_properties(
             &card,
             list_options,
@@ -864,20 +864,17 @@ fn parse_iso_millis(raw: &str) -> Option<i64> {
         .filter(|&ms| ms > 0)
 }
 
-fn normalize_title(raw: &str, fallback: &str, summary: &mut ImportSummary) -> String {
+fn normalize_title(
+    raw: &str,
+    fallback: &str,
+    max_chars: usize,
+    summary: &mut ImportSummary,
+) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return fallback.to_owned();
     }
-    if trimmed.chars().count() > BLOCK_TITLE_MAX_CHARS {
-        summary.push_warning(
-            ImportWarningCode::ContentTruncated,
-            truncate_chars(trimmed, 80),
-            format!("title truncated to {BLOCK_TITLE_MAX_CHARS} characters"),
-        );
-        return truncate_chars(trimmed, BLOCK_TITLE_MAX_CHARS);
-    }
-    trimmed.to_owned()
+    truncate_with_warning(trimmed, max_chars, "title", summary)
 }
 
 fn json_object(value: Value) -> JsonMap {

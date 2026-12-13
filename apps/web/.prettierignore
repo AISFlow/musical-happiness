@@ -14,8 +14,9 @@ src/lib/hooks/
 src/lib/utils.ts
 components.json
 
-# Made from contracts/openapi.json by `pnpm run api:types`; `check` fails when it is stale.
+# Made from contracts/openapi.json by `pnpm run api:types` / `api:bounds`; `check` fails when stale.
 src/lib/api/contract.ts
+src/lib/api/contract-bounds.ts
 
 # cargo-about templates: their lines are the notices' lines, which Prettier would fold.
 tools/licenses/rhwp-wasm.hbs

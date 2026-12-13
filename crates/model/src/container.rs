@@ -35,6 +35,15 @@ use crate::card_property::{
     validate_card_property_definitions,
 };
 
+/// Maximum characters of a container title (`board`, `wiki`, `diary`, `journal`, `course`, `trip`).
+pub const CONTAINER_TITLE_MAX_CHARS: usize = 255;
+
+/// Maximum characters of a container description.
+pub const CONTAINER_DESCRIPTION_MAX_CHARS: usize = 2_000;
+
+/// Maximum characters of a sidebar category display name.
+pub const CATEGORY_NAME_MAX_CHARS: usize = 100;
+
 /// Who may see and join a board.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,
@@ -120,9 +129,11 @@ pub struct Container {
     /// strings and member names of `properties` and `cardProperties`) holds U+0000:
     /// 400 naming the member.
     #[serde(default)]
+    #[schema(max_length = 255)]
     pub title: String,
     /// The board's description.
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub description: String,
     /// The board's icon, usually one emoji.
     #[serde(default)]
@@ -158,7 +169,12 @@ pub struct Container {
     pub done_when: Option<DoneWhen>,
     /// Optional project unique ID prefix (e.g. `LAB`, `DEV`) formatted as `PREFIX-42`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
+    #[schema(
+        nullable = false,
+        min_length = 2,
+        max_length = 8,
+        pattern = "^[A-Z][A-Z0-9]{1,7}$"
+    )]
     pub card_id_prefix: Option<String>,
     /// Creation time in milliseconds since the Unix epoch.
     #[serde(default)]
@@ -259,11 +275,24 @@ impl Container {
     ///
     /// # Errors
     ///
-    /// Returns [`ContainerError::InvalidCardProperty`], [`ContainerError::NulCharacter`],
-    /// or what the kind refuses: [`ContainerError::WikiIsTemplate`],
-    /// [`ContainerError::WikiHasCardProperties`], [`ContainerError::DiaryIsTemplate`],
-    /// [`ContainerError::DiaryHasCardProperties`] or [`ContainerError::DiaryNotPrivate`].
+    /// Returns [`ContainerError::InvalidCardProperty`], [`ContainerError::TooLong`],
+    /// [`ContainerError::NulCharacter`], or what the kind refuses:
+    /// [`ContainerError::WikiIsTemplate`], [`ContainerError::WikiHasCardProperties`],
+    /// [`ContainerError::DiaryIsTemplate`], [`ContainerError::DiaryHasCardProperties`] or
+    /// [`ContainerError::DiaryNotPrivate`].
     pub fn check_storable(&self) -> Result<(), ContainerError> {
+        if self.title.chars().count() > CONTAINER_TITLE_MAX_CHARS {
+            return Err(ContainerError::TooLong {
+                member: "title",
+                limit: CONTAINER_TITLE_MAX_CHARS,
+            });
+        }
+        if self.description.chars().count() > CONTAINER_DESCRIPTION_MAX_CHARS {
+            return Err(ContainerError::TooLong {
+                member: "description",
+                limit: CONTAINER_DESCRIPTION_MAX_CHARS,
+            });
+        }
         self.validate_card_properties()?;
         let (is_template, has_card_properties) = match self.kind {
             ContainerKind::Board => (None, None),

@@ -301,7 +301,8 @@ pub struct DeletedUnit {
 pub struct NewUnit {
     /// Whether to make a `unit` or a `chapter`. Left out, `unit`.
     pub kind: UnitKind,
-    /// The title. Left out, empty.
+    /// The title (at most 16,383 characters). Left out, empty.
+    #[schema(max_length = 16_383)]
     pub title: String,
     /// The identifier of the chapter the unit goes below: a chapter of the same course.
     /// Left out or empty, it goes at the top of the course. A chapter must leave this
@@ -410,8 +411,9 @@ const READ_AT_MISSING: &str =
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct UnitPatch {
-    /// The new title.
+    /// The new title (at most 16,383 characters).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(max_length = 16_383)]
     pub title: Option<String>,
     /// The new body of a unit; `null` takes the body away. Sent only with `readAt`. A
     /// chapter has no body (400 at `/body`).
@@ -620,15 +622,13 @@ mod tests {
         block.fields.insert(PAGE_ORDER_FIELD.to_owned(), json!("V"));
         let node = UnitNode::from(block.clone());
         let unit = Unit::from(block);
-        assert_eq!(
-            (
-                unit.course_id.as_str(),
-                unit.parent_id.as_str(),
-                unit.kind,
-                unit.order.as_str()
-            ),
-            ("c", "ch", UnitKind::Unit, "V")
+        let fields = (
+            unit.course_id.as_str(),
+            unit.parent_id.as_str(),
+            unit.kind,
+            unit.order.as_str(),
         );
+        assert_eq!(fields, ("c", "ch", UnitKind::Unit, "V"));
         assert_eq!(
             (node.id, node.kind, node.order),
             (unit.id, unit.kind, unit.order)

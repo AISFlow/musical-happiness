@@ -12,9 +12,12 @@ use super::text::{
 use super::{
     ENTRY_ADDRESS_MAX_CHARS, ENTRY_NOTES_MAX_CHARS, ENTRY_ONE_LINER_MAX_CHARS,
     ENTRY_PLACE_NAME_MAX_CHARS, ENTRY_REGION_MAX_CHARS, ENTRY_SUBTITLE_MAX_CHARS,
-    ENTRY_TITLE_MAX_CHARS,
+    ENTRY_TAG_MAX_CHARS, ENTRY_TITLE_MAX_CHARS,
 };
 use crate::refusal::{RefusalReason, Refusals};
+use crate::serde_util::BoundedString;
+
+type EntryTagSchema = BoundedString<ENTRY_TAG_MAX_CHARS>;
 
 /// What a change does to an entry's place name.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -45,42 +48,53 @@ pub enum LocationChange {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct PatchCatalogEntry {
     /// Its new title.
+    #[schema(min_length = 1, max_length = 200)]
     pub title: Option<String>,
     /// Its new subtitle.
+    #[schema(max_length = 200)]
     pub subtitle: Option<String>,
     /// Its new rating in half stars; `null` takes the rating away.
     #[serde(deserialize_with = "crate::serde_util::nullable_patch")]
-    #[schema(value_type = Option<u8>)]
+    #[schema(value_type = Option<u8>, minimum = 1, maximum = 10)]
     pub rating_half: Option<Option<u8>>,
     /// Its new one-line review.
+    #[schema(max_length = 300)]
     pub one_liner: Option<String>,
     /// Its new notes.
+    #[schema(max_length = 10_000)]
     pub notes: Option<String>,
     /// The day it was experienced now, or empty.
     pub experienced_on: Option<String>,
     /// Its new tags.
+    #[schema(value_type = Option<Vec<EntryTagSchema>>, max_items = 10, inline)]
     pub tags: Option<Vec<String>>,
     /// Its place's new name.
+    #[schema(max_length = 200)]
     pub place_name: Option<String>,
     /// Its place's new region.
+    #[schema(max_length = 100)]
     pub region: Option<String>,
     /// Its place's new address.
+    #[schema(max_length = 500)]
     pub formatted_address: Option<String>,
     /// Its new map link; its coordinates are read from it, offline, when the body says
     /// nothing else of the place.
+    #[schema(max_length = 2048)]
     pub maps_url: Option<String>,
     /// A map link or coordinates read offline for its new place; empty takes the place
     /// off the map. Not with `lat` and `lng`.
+    #[schema(max_length = 2048)]
     pub location_text: Option<String>,
     /// Its place's new latitude, with `lng`; `null` with `null` takes it off the map.
     #[serde(deserialize_with = "crate::serde_util::nullable_patch")]
-    #[schema(value_type = Option<f64>)]
+    #[schema(value_type = Option<f64>, minimum = -90.0, maximum = 90.0)]
     pub lat: Option<Option<f64>>,
     /// Its place's new longitude, with `lat`.
     #[serde(deserialize_with = "crate::serde_util::nullable_patch")]
-    #[schema(value_type = Option<f64>)]
+    #[schema(value_type = Option<f64>, minimum = -180.0, maximum = 180.0)]
     pub lng: Option<Option<f64>>,
     /// Its place's new country; empty takes it away.
+    #[schema(max_length = 2)]
     pub country_code: Option<String>,
 }
 

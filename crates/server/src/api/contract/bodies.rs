@@ -127,7 +127,7 @@ pub(crate) struct NewCard {
     /// parent or sub-cards.
     parent_id: Option<String>,
     /// The display title.
-    #[schema(nullable = false)]
+    #[schema(nullable = false, max_length = 16_383)]
     title: Option<String>,
     /// The card's icon; at most one grapheme.
     #[schema(nullable = false)]
@@ -155,6 +155,7 @@ pub(crate) struct NewCard {
 #[schema(rename_all = "camelCase")]
 pub(crate) struct NewCategory {
     /// The display name; not blank.
+    #[schema(min_length = 1, max_length = 100)]
     name: String,
     /// The user of the session: a user makes categories for themselves only.
     user_id: String,
@@ -201,18 +202,24 @@ pub(crate) struct PublicLinkRequest {
 #[schema(rename_all = "camelCase")]
 pub(crate) struct NewBoardForm {
     /// The form's title, at most 200 characters.
+    #[schema(min_length = 1, max_length = 200)]
     title: String,
     /// What the form says below its title, at most 4000 characters.
+    #[schema(max_length = 4000)]
     description: Option<String>,
     /// Whether the form takes cards; `true` if left out.
     enabled: Option<bool>,
     /// The words of its button; the client's own if empty.
+    #[schema(max_length = 200)]
     submit_label: Option<String>,
     /// What it says once a card is taken; the client's own if empty.
+    #[schema(max_length = 4000)]
     thank_you_message: Option<String>,
     /// The label of the card's title; the client's own if empty.
+    #[schema(max_length = 200)]
     title_field_label: Option<String>,
     /// Its questions, in order: at most 50.
+    #[schema(max_items = 50)]
     fields: Option<Vec<FormField>>,
     /// The values it sets on every card unasked, by property, as a card's `properties`.
     #[schema(value_type = Option<Object>)]
@@ -220,6 +227,7 @@ pub(crate) struct NewBoardForm {
     /// Whether a card is taken only with consent.
     consent_required: Option<bool>,
     /// The words consent is asked in: required with `consentRequired`.
+    #[schema(max_length = 4000)]
     consent_text: Option<String>,
     /// The option of a `select` property drawn for each card.
     random_assignment: Option<RandomAssignment>,
@@ -283,14 +291,21 @@ pub(crate) struct AccountChange {
     username: Option<String>,
     /// The given name, in the letters the person writes it in: at most 64 UTF-16 code
     /// units without control characters. Empty or `null` for none.
+    #[schema(max_length = 64)]
     first_name: Option<String>,
-    /// The family name, in the letters the person writes it in; as `firstName`.
+    /// The family name, in the letters the person writes it in (at most 64 UTF-16 code
+    /// units; as `firstName`).
+    #[schema(max_length = 64)]
     last_name: Option<String>,
-    /// The given name in Latin letters; as `firstName`.
+    /// The given name in Latin letters (at most 64 UTF-16 code units; as `firstName`).
+    #[schema(max_length = 64)]
     latin_first_name: Option<String>,
-    /// The family name in Latin letters; as `firstName`.
+    /// The family name in Latin letters (at most 64 UTF-16 code units; as `firstName`).
+    #[schema(max_length = 64)]
     latin_last_name: Option<String>,
-    /// The name the person wrote to be shown by; as `firstName`.
+    /// The name the person wrote to be shown by (at most 64 UTF-16 code units; as
+    /// `firstName`).
+    #[schema(max_length = 64)]
     custom_name: Option<String>,
     /// Which name the person is shown by; `null` leaves it as it is.
     name_shown: Option<NameShown>,

@@ -1,10 +1,6 @@
-//! Card property definitions and card property values.
-//!
-//! A board defines the properties of its cards (`cardProperties` as
-//! [`CardPropertyDefinition`]s), and every card holds a value per property
-//! (`fields.properties` of its block): a value is text, a list of texts, a date value, a
-//! list of relation links, or `null`. Anything else is refused before it is stored, so that
-//! one member cannot break the board for the others.
+//! Card property definitions (`cardProperties`) and per-card property values
+//! (`fields.properties`: text, list of texts, date, relation links, or `null`).
+//! Anything else is refused before it is stored so one member cannot break a board.
 
 mod pairing;
 mod property_type;
@@ -13,7 +9,7 @@ mod text_checks;
 pub(crate) use pairing::hide_cross_board_pairings;
 pub(crate) use text_checks::is_email_entry;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +29,8 @@ use crate::scheduling::deadline::DeadlineTzMode;
 
 /// The `type` of a property definition whose values are date values.
 pub const DATE_PROPERTY_TYPE: &str = "date";
+/// Maximum characters of a board card property or imported column name.
+pub const PROPERTY_NAME_MAX_CHARS: usize = 200;
 
 /// Chip color shown for a [`PropertyOption`].
 #[derive(
@@ -161,34 +159,33 @@ pub struct CardPropertyDefinition {
     /// The property's identifier on its board; non-empty and unique on the board.
     #[serde(default)]
     pub id: String,
-    /// The property's display name. Left out in a request, empty.
+    /// Property display name (at most 200 characters); empty when omitted.
     #[serde(default)]
+    #[schema(max_length = 200)]
     pub name: String,
-    /// The kind of values cards hold for this property. Left out in a request, `text`.
+    /// Kind of values cards hold (`text` when omitted).
     #[serde(default, rename = "type")]
     pub property_type: PropertyType,
-    /// Selectable options when `type` is `select` or `multiSelect`. Left out, empty.
+    /// Selectable options for `select` / `multiSelect` (empty when omitted).
     #[serde(default)]
     pub options: Vec<PropertyOption>,
-    /// Target board identifier for a cross-board or two-way `relation` property.
+    /// Target board ID for a cross-board or two-way `relation` property.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub paired_board_id: Option<String>,
-    /// Reciprocal `relation` property identifier on `pairedBoardId` when two-way sync is active.
+    /// Reciprocal `relation` property ID on `pairedBoardId` when two-way sync is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub paired_property_id: Option<String>,
-    /// The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
-    /// the server computes for every card; only on a `formula` property.
+    /// Computed expression (`prop("Budget") - prop("Spent")`); only on `formula` properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub formula: Option<String>,
-    /// What a `rollup` property gathers; only on a `rollup` property.
+    /// Rollup configuration; only on `rollup` properties.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub rollup: Option<RollupSettings>,
-    /// Where the whole days of a `date` property end as deadlines: `local` (the reader's,
-    /// left out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property.
+    /// Deadline time zone mode (`local`, `utc`, `aoe`); only on `date` properties.
     #[serde(default, skip_serializing_if = "DeadlineTzMode::is_local")]
     pub deadline_tz_mode: DeadlineTzMode,
 }
@@ -377,6 +374,14 @@ pub enum CardPropertyError {
         id: String,
         /// Expected format description.
         expected: &'static str,
+    },
+    /// A property definition's `name` exceeds [`PROPERTY_NAME_MAX_CHARS`].
+    #[error("card property {id:?} name is at most {limit} characters")]
+    NameTooLong {
+        /// The identifier of the property definition.
+        id: String,
+        /// The maximum number of characters allowed.
+        limit: usize,
     },
     /// Relation pairing metadata (`pairedBoardId`, `pairedPropertyId`) is invalid.
     #[error("card property {id:?} relation pairing is invalid: {detail}")]
@@ -676,13 +681,13 @@ pub fn validate_card_property_definitions(
 /// # Errors
 ///
 /// Returns [`CardPropertyError::MissingId`], [`CardPropertyError::DuplicateId`],
-/// [`CardPropertyError::MissingOptionId`], [`CardPropertyError::DuplicateOptionId`] or
-/// [`CardPropertyError::MemberOfAnotherKind`] for the first offending definition or
-/// option.
+/// [`CardPropertyError::NameTooLong`], [`CardPropertyError::MissingOptionId`],
+/// [`CardPropertyError::DuplicateOptionId`] or [`CardPropertyError::MemberOfAnotherKind`]
+/// for the first offending definition or option.
 pub fn validate_card_property_shapes(
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), CardPropertyError> {
-    let mut seen = std::collections::HashSet::with_capacity(definitions.len());
+    let mut seen = HashSet::with_capacity(definitions.len());
     let mut computed_count = 0_usize;
     for (index, definition) in definitions.iter().enumerate() {
         if definition.id.is_empty() {
@@ -693,6 +698,12 @@ pub fn validate_card_property_shapes(
         if !seen.insert(definition.id.as_str()) {
             return Err(CardPropertyError::DuplicateId {
                 id: definition.id.clone(),
+            });
+        }
+        if definition.name.chars().count() > PROPERTY_NAME_MAX_CHARS {
+            return Err(CardPropertyError::NameTooLong {
+                id: definition.id.clone(),
+                limit: PROPERTY_NAME_MAX_CHARS,
             });
         }
         pairing::check_definition_pairing(definition)?;
@@ -711,7 +722,7 @@ pub fn validate_card_property_shapes(
                 member,
             });
         }
-        let mut seen_options = std::collections::HashSet::with_capacity(definition.options.len());
+        let mut seen_options = HashSet::with_capacity(definition.options.len());
         for (opt_idx, option) in definition.options.iter().enumerate() {
             if option.id.is_empty() {
                 return Err(CardPropertyError::MissingOptionId {
@@ -798,12 +809,8 @@ impl PersonProperties {
                 properties.people.insert(definition.id.clone());
             }
             if definition.property_type == PropertyType::Select {
-                let ids = definition
-                    .options
-                    .iter()
-                    .filter(|option| !option.id.is_empty())
-                    .map(|option| option.id.clone())
-                    .collect();
+                let ids = definition.options.iter().filter(|opt| !opt.id.is_empty());
+                let ids = ids.map(|opt| opt.id.clone()).collect();
                 properties.options.insert(definition.id.clone(), ids);
             }
         }
@@ -852,24 +859,16 @@ impl PersonProperties {
             group.is_empty() || options.as_ref().is_some_and(|ids| ids.contains(group))
         };
         for list in VIEW_GROUP_LISTS {
-            match fields.get_mut(list) {
-                Some(Value::Array(groups)) => {
-                    groups.retain(|group| group.as_str().is_some_and(shown));
-                }
-                Some(_) => {
-                    fields.remove(list);
-                }
-                None => {}
+            if let Some(Value::Array(groups)) = fields.get_mut(list) {
+                groups.retain(|group| group.as_str().is_some_and(shown));
+            } else {
+                fields.remove(list);
             }
         }
-        match fields.get_mut(VIEW_GROUP_KEYED) {
-            Some(Value::Object(groups)) => {
-                groups.retain(|group, _| shown(group));
-            }
-            Some(_) => {
-                fields.remove(VIEW_GROUP_KEYED);
-            }
-            None => {}
+        if let Some(Value::Object(groups)) = fields.get_mut(VIEW_GROUP_KEYED) {
+            groups.retain(|group, _| shown(group));
+        } else {
+            fields.remove(VIEW_GROUP_KEYED);
         }
     }
 
@@ -899,16 +898,14 @@ impl PersonProperties {
 
 /// Empties a text, or each text of a list; leaves anything else as it is.
 fn hide_users(value: &mut Value) {
-    match value {
-        Value::String(user) => user.clear(),
-        Value::Array(users) => {
-            for user in users.iter_mut() {
-                if let Value::String(user) = user {
-                    user.clear();
-                }
+    if let Value::String(user) = value {
+        user.clear();
+    } else if let Value::Array(users) = value {
+        for user in users {
+            if let Value::String(user) = user {
+                user.clear();
             }
         }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => {}
     }
 }
 

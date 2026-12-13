@@ -9,6 +9,9 @@ use super::{
 use crate::fsrs::FsrsCardKind;
 use crate::is_id;
 use crate::refusal::{RefusalReason, Refusals};
+use crate::serde_util::BoundedString;
+
+type ReaderTagSchema = BoundedString<TAG_MAX_CHARS>;
 
 /// Asks to clip the page at an address.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
@@ -16,9 +19,11 @@ use crate::refusal::{RefusalReason, Refusals};
 pub struct ClipReaderUrl {
     /// The address of the page: `https` (or `http` where the server allows private
     /// addresses), at most 2048 characters, without credentials.
+    #[schema(min_length = 1, max_length = 2048)]
     pub url: String,
     /// Tags of the item (at most 10, each at most 40 characters without spaces).
     #[serde(default)]
+    #[schema(value_type = Vec<ReaderTagSchema>, max_items = 10, inline)]
     pub tags: Vec<String>,
 }
 
@@ -41,9 +46,11 @@ impl ClipReaderUrl {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateReaderFeed {
     /// The address of the feed (RSS 2.0 or Atom 1.0).
+    #[schema(min_length = 1, max_length = 2048)]
     pub url: String,
     /// The folder to list it under (at most 60 characters); empty for none.
     #[serde(default)]
+    #[schema(max_length = 60)]
     pub folder: String,
 }
 
@@ -67,9 +74,11 @@ impl CreateReaderFeed {
 pub struct PatchReaderFeed {
     /// Its new title (1 to 300 characters).
     #[serde(default)]
+    #[schema(min_length = 1, max_length = 300)]
     pub title: Option<String>,
     /// Its new folder; empty for none.
     #[serde(default)]
+    #[schema(max_length = 60)]
     pub folder: Option<String>,
 }
 
@@ -113,6 +122,7 @@ pub struct PatchReaderItem {
     pub is_archived: Option<bool>,
     /// Its tags, all of them.
     #[serde(default)]
+    #[schema(value_type = Option<Vec<ReaderTagSchema>>, max_items = 10, inline)]
     pub tags: Option<Vec<String>>,
 }
 
@@ -155,17 +165,21 @@ impl PatchReaderItem {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateReaderHighlight {
     /// The passage (1 to 4,000 characters).
+    #[schema(min_length = 1, max_length = 4000)]
     pub quote_text: String,
     /// A note on it (at most 2,000 characters).
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub note: String,
     /// Its color; yellow where none is given.
     #[serde(default)]
     pub color: Option<HighlightColor>,
     /// Where it begins in the text of the item as the reader shows it (the text of its
     /// rendered Markdown), in UTF-16 code units, as a browser's selection counts them.
+    #[schema(maximum = 200_000)]
     pub start_offset: u32,
     /// Where it ends, past its last character; after `startOffset`, at most 200,000.
+    #[schema(maximum = 200_000)]
     pub end_offset: u32,
 }
 
@@ -221,6 +235,7 @@ impl CreateReaderHighlight {
 pub struct PatchReaderHighlight {
     /// Its new note; empty for none.
     #[serde(default)]
+    #[schema(max_length = 2000)]
     pub note: Option<String>,
     /// Its new color.
     #[serde(default)]
@@ -264,9 +279,11 @@ pub struct CreateHighlightCard {
     pub card_kind: FsrsCardKind,
     /// The front, instead of the one made of the highlight.
     #[serde(default)]
+    #[schema(max_length = 10_000)]
     pub front: Option<String>,
     /// The back, instead of the one made of the highlight.
     #[serde(default)]
+    #[schema(max_length = 10_000)]
     pub back: Option<String>,
     /// The deck (a course, wiki or board) to file the card under.
     #[serde(default)]

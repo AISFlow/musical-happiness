@@ -1,7 +1,7 @@
 //! What the server tells about itself: the configuration the web app reads, and what
 //! `ping` answers.
 
-use fvoci_model::ClientConfig;
+use fvoci_model::{ClientConfig, ClientLimits};
 use serde::Serialize;
 
 use super::App;
@@ -51,6 +51,7 @@ impl App {
             map_base_path: self.settings().map_tiles().base_path.clone(),
             map_basemap_available: self.settings().map_tiles().basemap_available(),
             signed_uploads: self.files().multipart().is_some_and(S3Files::signs_uploads),
+            limits: ClientLimits::default(),
         }
     }
 

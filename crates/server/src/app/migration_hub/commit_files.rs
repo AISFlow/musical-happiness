@@ -4,9 +4,10 @@
 use std::collections::HashSet;
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainerKinds, ContainerVisibility,
-    ContainersAndBlocks, JsonMap, MinimumRole, NewPage, PAGE_ORDER_FIELD, SPREADSHEET_MAX_BYTES,
-    SpreadsheetFormat, SpreadsheetImportOptions, new_id, order_between,
+    Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerKinds,
+    ContainerVisibility, ContainersAndBlocks, JsonMap, MinimumRole, NewPage, PAGE_ORDER_FIELD,
+    SPREADSHEET_MAX_BYTES, SpreadsheetFormat, SpreadsheetImportOptions, first_chars, new_id,
+    order_between,
 };
 use fvoci_store::{NewContainers, StoreError};
 use serde_json::Value;
@@ -49,12 +50,14 @@ pub(super) async fn commit_document(
     // or corrupt file leaves zero rows behind.
     let (body, product) = extract_document_body(bytes).await?;
 
-    if job.skip_duplicates && existing.contains(&(ContainerKind::Wiki, normalize_dup_title(&title)))
+    let wiki_title = first_chars(&title, CONTAINER_TITLE_MAX_CHARS).to_owned();
+    if job.skip_duplicates
+        && existing.contains(&(ContainerKind::Wiki, normalize_dup_title(&wiki_title)))
     {
         let mut skipped = MigrationSummary::new(MigrationFormat::Document);
         skipped.push_skipped(
             ImportWarningCode::UnsupportedEntrySkipped,
-            &title,
+            &wiki_title,
             "skipped duplicate wiki with matching title in this workspace",
         );
         return Ok((skipped, product));
@@ -62,8 +65,14 @@ pub(super) async fn commit_document(
 
     let wiki_app = app.clone().reaching(ContainerKinds::EVERY);
     let wiki_id = new_id();
-    let mut combined =
-        build_document_wiki_and_page(&wiki_app, &job.workspace_id, &wiki_id, title, body)?;
+    let mut combined = build_document_wiki_and_page(
+        &wiki_app,
+        &job.workspace_id,
+        &wiki_id,
+        wiki_title,
+        title,
+        body,
+    )?;
     places::check(&combined, wiki_app.limits().pages)?;
 
     // Persist the Wiki container and its initial Page atomically in one transaction so a
@@ -112,7 +121,8 @@ fn build_document_wiki_and_page(
     wiki_app: &App,
     workspace_id: &str,
     wiki_id: &str,
-    title: String,
+    wiki_title: String,
+    page_title: String,
     body: Option<fvoci_model::Body>,
 ) -> Result<ContainersAndBlocks, AppError> {
     let wiki = Container {
@@ -121,7 +131,7 @@ fn build_document_wiki_and_page(
         visibility: ContainerVisibility::Private,
         kind: ContainerKind::Wiki,
         minimum_role: MinimumRole::Editor,
-        title: title.clone(),
+        title: wiki_title,
         ..Container::default()
     };
     wiki.check_storable()
@@ -137,7 +147,7 @@ fn build_document_wiki_and_page(
         id: new_id(),
         container_id: wiki_id.to_owned(),
         block_type: BlockType::Page,
-        title,
+        title: page_title,
         fields,
         body,
         ..Block::default()
