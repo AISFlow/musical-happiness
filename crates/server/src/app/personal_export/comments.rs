@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::Space;
 use super::frame::Frame;
-use super::json::write_item;
+use super::json::ArrayEntry;
 use super::pages::{BlockPages, Written};
 use crate::app::App;
 use crate::app::export::ArchiveWriter;
@@ -43,41 +43,6 @@ struct CommentLine<'a> {
     created_at: i64,
     updated_at: i64,
     body: Option<&'a Body>,
-}
-
-/// A JSON array in an entry of its own, begun at its first item: an array of none is no
-/// entry at all.
-struct ArrayEntry {
-    path: String,
-    written: u64,
-}
-
-impl ArrayEntry {
-    fn new(path: String) -> Self {
-        Self { path, written: 0 }
-    }
-
-    /// Writes `item` as the next item, beginning the entry before the first.
-    async fn push(
-        &mut self,
-        writer: &mut ArchiveWriter,
-        item: &impl Serialize,
-        what: &str,
-    ) -> Result<(), AppError> {
-        if self.written == 0 {
-            writer.start_entry(&self.path).await?;
-            writer.write(b"[").await?;
-        }
-        write_item(writer, &mut self.written, item, what).await
-    }
-
-    /// Ends the array, if it was begun; how many items it holds.
-    async fn close(self, writer: &mut ArchiveWriter) -> Result<u64, AppError> {
-        if self.written > 0 {
-            writer.write(b"]\n").await?;
-        }
-        Ok(self.written)
-    }
 }
 
 impl App {

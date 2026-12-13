@@ -100,6 +100,38 @@ impl Decode<'_, Postgres> for PgTime {
     }
 }
 
+/// A `timestamptz` kept at PostgreSQL's full microsecond resolution: the raw signed
+/// 64-bit integer of its binary wire form (microseconds since 2000-01-01 UTC, or
+/// `i64::MAX` / `i64::MIN` for `infinity` / `-infinity`). Used for exact keyset cursors
+/// so sub-millisecond timestamps round-trip without rounding or floating-point loss.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PgExactTime(pub(crate) i64);
+
+impl Type<Postgres> for PgExactTime {
+    fn type_info() -> PgTypeInfo {
+        PgTypeInfo::with_oid(TIMESTAMPTZ)
+    }
+}
+
+impl Encode<'_, Postgres> for PgExactTime {
+    fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+        <i64 as Encode<'_, Postgres>>::encode_by_ref(&self.0, buf)
+    }
+
+    fn size_hint(&self) -> usize {
+        size_of::<i64>()
+    }
+}
+
+impl Decode<'_, Postgres> for PgExactTime {
+    fn decode(value: PgValueRef<'_>) -> Result<Self, BoxDynError> {
+        if !matches!(value.format(), PgValueFormat::Binary) {
+            return Err("a timestamptz in text, which the store does not ask for".into());
+        }
+        Ok(Self(<i64 as Decode<'_, Postgres>>::decode(value)?))
+    }
+}
+
 /// A UTC calendar day bound to or read from a PostgreSQL `date` column (`Oid(1082)`),
 /// encoded in PostgreSQL's binary wire format as signed 32-bit days since `2000-01-01`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

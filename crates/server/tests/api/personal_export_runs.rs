@@ -9,6 +9,8 @@
 //! cut off or dropped while its archive is made, written or opened again leaves no file,
 //! and holds its slots until the step under way has ended and the file is removed.
 
+mod trip_days;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -188,10 +190,21 @@ async fn a_container_that_goes_to_the_trash_is_read_no_further() {
     );
     assert!(
         !entries
-            .values()
-            .any(|text| text.contains("Shared words") || text.contains("Later words")),
-        "nothing of either journal: {paths:?}"
+            .iter()
+            .any(|(path, text)| !path.starts_with("trash/")
+                && (text.contains("Shared words") || text.contains("Later words"))),
+        "nothing of either journal but in trash/: {paths:?}"
     );
+    for (journal, words) in [("Shared Log", "Shared words"), ("Later Log", "Later words")] {
+        let held = entries
+            .iter()
+            .find(|(path, _)| path.starts_with("trash/journals/") && path.contains(journal))
+            .map(|(_, text)| text);
+        assert!(
+            held.is_some_and(|text| text.contains(words) && text.contains("\"inTrash\":true")),
+            "{journal} in trash/, marked: {paths:?}"
+        );
+    }
     assert!(
         !held_in(&entries, "journals", "Own Log").is_empty(),
         "what is still live is there: {paths:?}"
@@ -277,8 +290,11 @@ async fn a_container_is_asked_for_again_before_anything_of_it_is_written() {
     let paths: Vec<&String> = entries.keys().collect();
     assert!(
         held_in(&entries, "boards", "Later Board").is_empty()
-            && !entries.values().any(|text| text.contains("Later Board")),
-        "nothing of the trashed board: {paths:?}"
+            && !entries
+                .iter()
+                .filter(|(path, _)| !path.starts_with("trash/") && *path != "manifest.json")
+                .any(|(_, text)| text.contains("Later Board")),
+        "nothing of the trashed board but in trash/ and its list: {paths:?}"
     );
     assert!(
         !held_in(&entries, "journals", "Early Log").is_empty(),

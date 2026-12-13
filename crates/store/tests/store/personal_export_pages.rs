@@ -6,7 +6,7 @@
 
 use fvoci_model::{Block, BlockType, Body, ContainerKind, new_id};
 use fvoci_store::Store;
-use fvoci_store::personal_export::OwnBlocks;
+use fvoci_store::personal_export::{MadeAt, OwnBlocks};
 use serde_json::json;
 
 use crate::common;
@@ -54,21 +54,13 @@ async fn pages_of(
     budget: i64,
 ) -> Vec<Page> {
     let mut pages = Vec::new();
-    let mut after: Option<(i64, String)> = None;
+    let mut after: Option<MadeAt> = None;
     loop {
         let page = store
-            .blocks_for_container_page(
-                pages_by(wiki_id, user_id),
-                after.as_ref().map(|(at, id)| (*at, id.as_str())),
-                limit,
-                budget,
-            )
+            .blocks_for_container_page(pages_by(wiki_id, user_id), after.as_ref(), limit, budget)
             .await
             .expect("a page is read");
-        after = page
-            .blocks
-            .last()
-            .map(|last| (last.created_at, last.id.clone()));
+        after = page.blocks.last().and_then(|last| page.made_at(last));
         let ids = page.blocks.into_iter().map(|block| block.id).collect();
         pages.push((ids, page.more, page.cut));
         if !page.more {
@@ -179,19 +171,19 @@ async fn a_page_reads_no_row_of_the_pages_before_it() {
     }
     let read = pages_of(&test, (&wiki.id, &user), 250, i64::MAX).await;
     let last = read[0].0.last().expect("a page of 250");
-    let blocks = test
+    let first = test
         .blocks_for_container_page(pages_by(&wiki.id, &user), None, 250, i64::MAX)
         .await
-        .expect("the first page")
-        .blocks;
-    let at = blocks
+        .expect("the first page");
+    let at = first
+        .blocks
         .iter()
         .find(|block| &block.id == last)
-        .expect("its last block")
-        .created_at;
+        .and_then(|block| first.made_at(block))
+        .expect("its last block");
 
     let plan = test
-        .plan_of_a_block_page(pages_by(&wiki.id, &user), (at, last), 16)
+        .plan_of_a_block_page(pages_by(&wiki.id, &user), &at, 16)
         .await
         .expect("the plan");
     assert!(

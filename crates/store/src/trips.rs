@@ -8,7 +8,7 @@ mod expenses;
 mod guards;
 mod import;
 mod links;
-mod notes;
+pub(crate) mod notes;
 mod search;
 mod snapshot;
 mod today;

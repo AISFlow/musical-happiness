@@ -4,7 +4,7 @@
 
 use crate::Store;
 use crate::error::StoreError;
-use crate::personal_export::{OwnBlocks, page_sql};
+use crate::personal_export::{MadeAt, OwnBlocks, page_sql};
 
 impl Store {
     /// The plan of the page of [`Store::blocks_for_container_page`] after `after`, as it
@@ -18,7 +18,7 @@ impl Store {
     pub async fn plan_of_a_block_page(
         &self,
         blocks: OwnBlocks<'_>,
-        after: (i64, &str),
+        after: &MadeAt,
         limit: i64,
     ) -> Result<Vec<String>, StoreError> {
         self.transaction(async |scope| {

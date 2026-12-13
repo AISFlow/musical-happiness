@@ -40,6 +40,7 @@ mod markdown;
 mod pages;
 mod study;
 mod support;
+mod trash;
 mod trips;
 
 use std::collections::BTreeMap;
@@ -48,7 +49,7 @@ use fvoci_model::{
     Block, BlockType, ContainerKind, ContainerKinds, ENTRY_DATE_FIELD, OrgKind, Session,
     UserWorkspace,
 };
-use fvoci_store::personal_export::{ExportedContainer, OWN_CONTAINER_PAGE_MAX};
+use fvoci_store::personal_export::{ExportedContainer, MadeAt, OWN_CONTAINER_PAGE_MAX};
 
 use self::comments::CommentCount;
 use self::frame::{Folders, Frame};
@@ -298,15 +299,14 @@ impl App {
             kind: ws.kind,
         };
         let mut folders = Folders::default();
-        let mut after: Option<(i64, String)> = None;
+        let mut after: Option<MadeAt> = None;
         loop {
-            let at = after.as_ref().map(|(made, id)| (*made, id.as_str()));
             let page = org_app
                 .store()
                 .own_record_containers_page(
                     (run.user_id(), &ws.id),
                     ContainerKinds::EVERY,
-                    at,
+                    after.as_ref(),
                     OWN_CONTAINER_PAGE_MAX,
                 )
                 .await?;
@@ -319,11 +319,12 @@ impl App {
                 Some(last)
                     if i64::try_from(page.len()).is_ok_and(|n| n == OWN_CONTAINER_PAGE_MAX) =>
                 {
-                    after = Some((last.created_at, last.id.clone()));
+                    after = Some(last.made.clone());
                 }
-                _ => return Ok(()),
+                _ => break,
             }
         }
+        org_app.export_workspace_trash(writer, space, counts).await
     }
 
     /// Writes what the caller made and wrote of `container`, of the workspace `space`,
@@ -354,7 +355,7 @@ impl App {
         else {
             return Ok(());
         };
-        let folder = folders.of(container, space.dir, frame);
+        let folder = folders.of(container.kind, frame.name(container), space.dir);
         let Some((files, whole)) = self
             .export_container_kind(writer, space, (container, &mut frame), &folder, counts)
             .await?

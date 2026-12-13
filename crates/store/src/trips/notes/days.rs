@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use crate::Store;
 use crate::db::{Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
@@ -63,6 +62,23 @@ pub(crate) fn day_notes_sql<'a>(
     Ok(sql)
 }
 
+/// The place of the day note the row of `blocks` (of a statement that reads the table
+/// under its own name) holds among its trip's days, from 1, as [`DayPlaces`] counts
+/// it: the day notes of its trip whose `(order, id)` is at most its own, the order a
+/// string or `""` and both compared byte by byte, as Rust compares strings. NULL for a
+/// row that is no day note. Counted in the statement that reads the row, so that its
+/// place is of the trip as that statement finds it.
+pub(crate) const DAY_PLACE: &str = "CASE WHEN blocks.type = 'page' AND blocks.parent_id IS NULL \
+     AND blocks.fields ->> 'tripSectionKind' = 'day' THEN (SELECT count(*) FROM blocks AS day \
+     WHERE day.org_id = blocks.org_id AND day.container_id = blocks.container_id \
+     AND day.type = 'page' AND day.parent_id IS NULL \
+     AND day.fields ->> 'tripSectionKind' = 'day' \
+     AND (CASE WHEN jsonb_typeof(day.fields -> 'order') = 'string' \
+     THEN day.fields ->> 'order' ELSE '' END COLLATE \"C\", day.id::text COLLATE \"C\") \
+     <= (CASE WHEN jsonb_typeof(blocks.fields -> 'order') = 'string' \
+     THEN blocks.fields ->> 'order' ELSE '' END COLLATE \"C\", blocks.id::text COLLATE \"C\")) \
+     END";
+
 /// The places of the day notes the rows of [`day_notes_sql`] read.
 pub(crate) fn places_of(rows: &[Row]) -> Result<HashMap<String, u32>, StoreError> {
     let mut days = DayPlaces::default();
@@ -70,22 +86,6 @@ pub(crate) fn places_of(rows: &[Row]) -> Result<HashMap<String, u32>, StoreError
         days.add_row(row, [0, 1, 2])?;
     }
     Ok(days.places())
-}
-
-impl Store {
-    /// The place of each day of the trip `trip_id` among its days, from 1, by its note's
-    /// id, in the order the trip lists its notes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn trip_day_places(&self, trip_id: &str) -> Result<HashMap<String, u32>, StoreError> {
-        self.with_conn(async |scope| {
-            let sql = day_notes_sql(scope, [trip_id])?;
-            places_of(&scope.fetch_all(sql).await?)
-        })
-        .await
-    }
 }
 
 #[cfg(test)]

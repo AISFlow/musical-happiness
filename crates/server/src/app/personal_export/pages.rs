@@ -7,12 +7,12 @@
 //! only the blocks they wrote last as well are given, as they stored them: every byte
 //! of those they saw at their own last write. The others are counted, and left out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{Block, BlockType, Session};
-use fvoci_store::personal_export::{BlockPage, OwnBlocks};
+use fvoci_store::personal_export::{BlockPage, MadeAt, OwnBlocks};
 
 use super::Space;
 use super::frame::Frame;
@@ -65,6 +65,12 @@ impl<'a> Run<'a> {
     /// them last, in containers the member no longer reads: counted, never named.
     pub(super) fn left_out(&self) -> u64 {
         self.left_out.load(Ordering::Relaxed)
+    }
+
+    /// Counts `blocks` more of the member's that the run left out because another wrote
+    /// them last.
+    pub(super) fn leave_out(&self, blocks: u64) {
+        self.left_out.fetch_add(blocks, Ordering::Relaxed);
     }
 
     /// Whom the download is for.
@@ -163,6 +169,28 @@ impl<'a> Run<'a> {
             return Ok(None);
         }
         Ok(Some(app.frame_for(self.user_id(), container_id).await?))
+    }
+
+    /// Whether the member holds the container `container_id` of the workspace
+    /// `workspace_id` in the trash now, through `app` (its organization): the session
+    /// still lets them in there ([`Run::lets_in`]) and the container is still in the
+    /// trash, neither brought back nor removed from it for good. Asked before each read
+    /// of what they wrote of it, as [`Run::holds`] is of a live one.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Run::lets_in`], and the store's error.
+    pub(super) async fn holds_in_trash(
+        &self,
+        app: &App,
+        workspace_id: &str,
+        container_id: &str,
+    ) -> Result<bool, AppError> {
+        Ok(self.lets_in(app, workspace_id).await?
+            && app
+                .store()
+                .container_is_in_trash(container_id, workspace_id)
+                .await?)
     }
 }
 
@@ -268,10 +296,13 @@ pub(super) struct BlockPages<'a> {
     container_id: &'a str,
     kind: BlockType,
     /// The last block of the page before, where the next page starts after it.
-    after: Option<(i64, String)>,
+    after: Option<MadeAt>,
     /// How many blocks the next page looks at.
     look: i64,
     reading: Reading,
+    /// The places among their trip's days of the days of the page given last, by
+    /// identifier, counted as that page was read.
+    day_places: HashMap<String, u32>,
     /// The container's frame as the member held it at the last read, one for the
     /// whole of its writing: its pages of every kind and its comments narrow it in
     /// turn, so that once withheld it stays withheld for all that comes after.
@@ -295,6 +326,7 @@ impl<'a> BlockPages<'a> {
             after: None,
             look: FIRST_LOOK,
             reading: Reading::On,
+            day_places: HashMap::new(),
             frame,
         }
     }
@@ -312,6 +344,12 @@ impl<'a> BlockPages<'a> {
             count,
             whole: !self.stopped(),
         }
+    }
+
+    /// The place among its trip's days of `block`, a day of the page given last, as the
+    /// statement that read the page counted it; 0 for a block that is no day.
+    pub(super) fn day_place(&self, block: &Block) -> u32 {
+        self.day_places.get(&block.id).copied().unwrap_or_default()
     }
 
     /// The next page, read through `app` (the organization of the container), or none
@@ -355,13 +393,21 @@ impl<'a> BlockPages<'a> {
         let Some(last) = page.blocks.last() else {
             return Ok(None);
         };
-        self.after = Some((last.created_at, last.id.clone()));
-        let mut blocks = page.blocks;
+        let after = page
+            .made_at(last)
+            .ok_or_else(|| AppError::internal("a block of the page has no place in it"))?;
+        self.after = Some(after);
+        let BlockPage {
+            mut blocks,
+            day_places,
+            ..
+        } = page;
+        self.day_places = day_places;
         if *self.frame == Frame::Withheld {
             let read = blocks.len();
             blocks.retain(|block| block.modified_by == run.user_id());
             let left = u64::try_from(read - blocks.len()).map_err(AppError::internal)?;
-            run.left_out.fetch_add(left, Ordering::Relaxed);
+            run.leave_out(left);
         }
         Ok(Some(blocks))
     }
@@ -404,7 +450,6 @@ impl<'a> BlockPages<'a> {
 
     /// The page after the one before, as the store holds it now.
     async fn read(&self, app: &App) -> Result<BlockPage, AppError> {
-        let after = self.after.as_ref().map(|(at, id)| (*at, id.as_str()));
         let blocks = OwnBlocks {
             container_id: self.container_id,
             block_type: self.kind,
@@ -412,7 +457,12 @@ impl<'a> BlockPages<'a> {
         };
         Ok(app
             .store()
-            .blocks_for_container_page(blocks, after, self.look, BLOCK_EXPORT_PAGE_BYTES)
+            .blocks_for_container_page(
+                blocks,
+                self.after.as_ref(),
+                self.look,
+                BLOCK_EXPORT_PAGE_BYTES,
+            )
             .await?)
     }
 }
