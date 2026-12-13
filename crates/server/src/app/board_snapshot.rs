@@ -1,6 +1,6 @@
 //! Opening a board: what the web reads of it at once ([`App::board_snapshot`]).
 
-use fvoci_model::{Block, BoardSnapshot, Card, WorkspaceRole};
+use fvoci_model::{Block, BoardSnapshot, Card, ContainerPermissions, ContainerRole, WorkspaceRole};
 use fvoci_store::{BoardRead, ContainerAccessFacts, Opening, Paging};
 
 use super::reached::require_granted;
@@ -61,7 +61,7 @@ impl App {
             reach: permissions::people_reach(role),
             cards: FIRST_CARDS,
         };
-        let (grant, read) = self
+        let ((grant, join), read) = self
             .store()
             .board_snapshot(opening, |facts| self.let_into_board(user_id, actor, facts))
             .await??;
@@ -81,12 +81,15 @@ impl App {
             .collect::<Result<Vec<Card>, AppError>>()?;
         members_as_told(role, &mut members);
         tracing::debug!(board_id, user_id, cards = cards.len(), "GetBoardSnapshot");
+        let permissions = permissions::container_permissions(grant, board.kind);
         Ok(BoardSnapshot {
             board,
             views: views.into_iter().map(Block::outward).collect(),
             cards,
             members,
-            permissions: grant.to_container_permissions(),
+            permissions,
+            join_permissions: join.map(|(_, permissions)| permissions),
+            join_role: join.map(|(role, _)| role),
             users,
             users_complete,
         })
@@ -105,23 +108,28 @@ impl App {
         user_id: &str,
         actor: Actor,
         facts: &ContainerAccessFacts,
-    ) -> Result<Grant, AppError> {
-        let grant = facts
+    ) -> Result<(Grant, Option<(ContainerRole, ContainerPermissions)>), AppError> {
+        let (grant, join) = facts
             .container
             .as_ref()
             .filter(|container| !user_id.is_empty() && self.reaches_container(container))
-            .map_or(Grant::NONE, |container| {
-                permissions::grant(
+            .map_or((Grant::NONE, None), |container| {
+                let container_facts = ContainerFacts {
+                    team_role: facts.team_role,
+                    scope: ContainerScope::of(container),
+                    role: facts.member.as_ref().map(|member| member.role),
+                };
+                let granted = permissions::grant(actor, container_facts);
+                let offer = permissions::join_offer_for_grant(
+                    granted,
                     actor,
-                    ContainerFacts {
-                        team_role: facts.team_role,
-                        scope: ContainerScope::of(container),
-                        role: facts.member.as_ref().map(|member| member.role),
-                    },
-                )
+                    container_facts,
+                    container.minimum_role,
+                );
+                (granted, offer)
             });
         require_granted(grant, ContainerPermission::View, VIEW_DENIED)?;
         require_granted(grant, ContainerPermission::ListMembers, MEMBERS_DENIED)?;
-        Ok(grant)
+        Ok((grant, join))
     }
 }

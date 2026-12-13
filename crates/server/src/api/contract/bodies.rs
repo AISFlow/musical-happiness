@@ -15,8 +15,8 @@
 use fvoci_model::{
     AutomationAction, AutomationCondition, AutomationTrigger, BlockType, Body, CardOpen,
     CardPropertyDefinition, CategoryType, ContainerRole, ContainerVisibility, Credential, Density,
-    DoneWhen, FormField, HourCycle, JsonMap, MinimumRole, NameShown, NewBoardView,
-    RandomAssignment, Theme, Title, WeekStart,
+    DoneWhen, FormField, HourCycle, InitialContainerMembers, JsonMap, MinimumRole, NameShown,
+    NewBoardView, RandomAssignment, Theme, Title, WeekStart,
 };
 use utoipa::ToSchema;
 
@@ -109,6 +109,10 @@ pub(crate) struct NewBoard {
     /// view: an `after` that names one is 400. Not with `scaffold`.
     #[schema(nullable = false)]
     first_view: Option<NewBoardView>,
+    /// Optional initial direct user and team grants created atomically with the board in
+    /// the same database transaction.
+    #[schema(nullable = false)]
+    members: Option<InitialContainerMembers>,
 }
 
 /// A card to make.

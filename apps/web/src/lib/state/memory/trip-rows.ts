@@ -184,5 +184,15 @@ export function snapshotOf(
       remainingBudgetHomeMinor: budget === null ? null : budget - settlement.totalHomeMinor,
     },
     geoStatus,
+    permissions: {
+      canEdit: true,
+      canComment: true,
+      canManageProperties: true,
+      canManageVisibility: true,
+      canManageRoles: true,
+      canDelete: true,
+      canShare: true,
+      canManageOthersComments: true,
+    },
   };
 }

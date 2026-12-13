@@ -1,12 +1,16 @@
 //! Boards: listing, creating, reading, patching, deleting, duplicating and restoring.
 
+mod create;
+
+pub(crate) use create::NewWiki;
+
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use fvoci_model::{
-    Container, ContainerKind, ContainerPatch, ContainerPermissions, ContainerVisibility,
+    Container, ContainerKind, ContainerPatch, ContainerRead, ContainerVisibility,
     ContainersAndBlocks, CopiedContainerResult, CopyContainerToWorkspaceRequest, DuplicateAs,
-    JsonMap, MinimumRole, NewBoardView, Problem,
+    JsonMap, MinimumRole, MyContainerPermissions, Problem,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -31,7 +35,7 @@ use super::{
 use super::{
     TRUE, json_object, require_container_permission, require_granted, require_workspace_access,
 };
-use crate::app::{App, BoardStart, as_managed};
+use crate::app::App;
 use crate::error::AppError;
 use crate::permissions::{ContainerPermission, Grant};
 
@@ -149,7 +153,8 @@ async fn handle_create_board(ws: InWorkspace, headers: HeaderMap, body: Bytes) -
     ws.require_container_maker("access denied to create board")?;
     let mut requested = json_object(decode_json(&body)?)?;
     check_closed_members(&requested, "", BoardObject::Board)?;
-    let start = board_start(&mut requested)?;
+    let start = create::board_start(&mut requested)?;
+    let initial_members = create::board_initial_members(&mut requested, user_id)?;
     let mut board: Container =
         serde_json::from_value(Value::Object(requested)).map_err(AppError::bad_request)?;
     ws.place_container(&mut board, "workspaceId")?;
@@ -157,88 +162,56 @@ async fn handle_create_board(ws: InWorkspace, headers: HeaderMap, body: Bytes) -
     App::reject_relation_pairings_on_create(&board)?;
     let board = ws
         .app
-        .create_board(board, start, user_id, accept_language(&headers))
+        .create_board(
+            board,
+            start,
+            initial_members,
+            user_id,
+            accept_language(&headers),
+        )
         .await?;
     Ok(created(&board))
 }
 
-/// What a new board starts with, as the members `scaffold` and `firstView` of its request
-/// say, taken out of it.
-fn board_start(requested: &mut JsonMap) -> Result<BoardStart, AppError> {
-    let scaffold = match requested.remove("scaffold") {
-        None | Some(Value::Bool(false)) => false,
-        Some(Value::Bool(true)) => true,
-        Some(_) => {
-            return Err(AppError::bad_request("scaffold must be a boolean").with_field("scaffold"));
-        }
-    };
-    let Some(first_view) = requested.remove("firstView") else {
-        return Ok(if scaffold {
-            BoardStart::Scaffolded
-        } else {
-            BoardStart::Empty
-        });
-    };
-    if scaffold {
-        return Err(AppError::bad_request(
-            "a scaffolded board gets the first view of its scaffolding",
-        )
-        .with_field("firstView"));
-    }
-    let view: NewBoardView = serde_json::from_value(first_view)
-        .map_err(|error| AppError::bad_request(error).with_field("firstView"))?;
-    if view.after.as_deref().is_some_and(|after| !after.is_empty()) {
-        return Err(
-            AppError::bad_request("the first view of a board goes after no other view")
-                .with_pointer("/firstView/after"),
-        );
-    }
-    Ok(BoardStart::WithView(view))
-}
-
-/// A board
+/// A container
 ///
-/// For a user who may see the board: a member of it, or for an open board anyone in
-/// its workspace.
+/// For a user who may see the board, wiki, course, journal, trip, or diary: a member of
+/// it, or for an open container anyone in its workspace. Includes caller-scoped account
+/// `permissions` plus `joinPermissions` and `joinRole` when the container is open and the
+/// caller is not yet a member.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}",
     operation_id = "getContainer",
     tag = tag::CONTAINERS,
     params(MemberWorkspaceId, ContainerId),
-    responses((status = 200, description = "The board.", body = Container)),
+    responses((status = 200, description = "The container with caller permissions.", body = ContainerRead)),
 )]
 async fn handle_get_container(
     Delegated(InContainer(ws), ..): Delegated<Read, InContainer>,
     Path((_, container_id)): Path<(String, String)>,
 ) -> ApiResult {
-    // An open board is for whoever works in its workspace, a private one for its
-    // members, and its name for the workspace's administrators.
     let access = ws
         .app
         .container_access(&ws.caller.user_id, &container_id)
         .await?
         .filter(|access| access.grant.sees())
         .ok_or_else(|| AppError::not_found("board"))?;
-    let container = if access.grant.manages_only() {
-        as_managed(access.container)
-    } else {
-        access.container
-    };
-    Ok(json_response(&container))
+    Ok(json_response(&access.into_read()))
 }
 
 /// Caller's effective permissions on a container
 ///
-/// Returns the caller-scoped [`ContainerPermissions`] on `containerId` without embedding
-/// caller permissions inside [`Container`] or WebSocket broadcasts.
+/// Returns caller-scoped [`MyContainerPermissions`] on `containerId` (current effective
+/// permissions plus optional `joinPermissions`/`joinRole`) without embedding caller
+/// permissions inside [`Container`] or WebSocket broadcasts.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}/my-permissions",
     operation_id = "getMyContainerPermissions",
     tag = tag::CONTAINERS,
     params(MemberWorkspaceId, ContainerId),
-    responses((status = 200, description = "Caller's effective permissions on the container.", body = ContainerPermissions)),
+    responses((status = 200, description = "Caller's effective permissions on the container.", body = MyContainerPermissions)),
 )]
 async fn handle_get_my_container_permissions(
     Delegated(InContainer(ws), ..): Delegated<Read, InContainer>,
@@ -250,7 +223,7 @@ async fn handle_get_my_container_permissions(
         .await?
         .filter(|access| access.grant.sees())
         .ok_or_else(|| AppError::not_found("board"))?;
-    Ok(json_response(&access.grant.to_container_permissions()))
+    Ok(json_response(&access.my_permissions()))
 }
 
 /// Change a board
@@ -554,7 +527,7 @@ async fn handle_restore_container(
         .undelete_container(&container_id, &ws.caller.user_id)
         .await?;
     if grant.manages_only() {
-        return Ok(json_response(&as_managed(container)));
+        return Ok(json_response(&crate::app::as_managed(container)));
     }
     Ok(json_response(&container))
 }

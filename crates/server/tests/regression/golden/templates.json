@@ -116,6 +116,16 @@
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": true,
+        "canDelete": true,
+        "canEdit": true,
+        "canManageOthersComments": true,
+        "canManageProperties": true,
+        "canManageRoles": true,
+        "canManageVisibility": true,
+        "canShare": true
+      },
       "properties": {},
       "showDescription": false,
       "templateVersion": 0,
@@ -231,6 +241,16 @@
       "kind": "board",
       "minimumRole": "editor",
       "modifiedBy": "<id:2>",
+      "permissions": {
+        "canComment": true,
+        "canDelete": true,
+        "canEdit": true,
+        "canManageOthersComments": true,
+        "canManageProperties": true,
+        "canManageRoles": true,
+        "canManageVisibility": true,
+        "canShare": true
+      },
       "properties": {},
       "showDescription": true,
       "templateVersion": 13,

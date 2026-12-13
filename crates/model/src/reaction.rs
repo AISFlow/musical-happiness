@@ -122,12 +122,27 @@ macro_rules! with_reactions {
     };
 }
 
-with_reactions!(
-    /// A comment as the comments of a card, a page or a unit list it: the block, and the
-    /// reactions to it.
-    CommentWithReactions,
-    comment: crate::Block
-);
+/// A comment as the comments of a card, a page, a unit, or a trip note list it: the
+/// block, the reactions to it, and whether the caller may edit or delete it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentWithReactions {
+    /// What is read, its members beside `reactions`, `canEdit`, and `canDelete`.
+    #[serde(flatten)]
+    pub comment: crate::Block,
+    /// The reactions to it, the emoji it was first answered with first; left out
+    /// where there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
+    /// Whether the caller's account grant allows editing this comment (API-token route
+    /// scopes remain enforced per endpoint).
+    #[serde(default)]
+    pub can_edit: bool,
+    /// Whether the caller's account grant allows deleting this comment (API-token route
+    /// scopes remain enforced per endpoint).
+    #[serde(default)]
+    pub can_delete: bool,
+}
 with_reactions!(
     /// A card as `getCard` reads it, and the reactions to it.
     CardWithReactions,

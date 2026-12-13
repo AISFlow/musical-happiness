@@ -11,6 +11,8 @@ export interface InlineCommentMessage {
   threadId: string;
   authorId?: string | null;
   body: string;
+  canEdit: boolean;
+  canDelete: boolean;
   editedAt?: number | null;
   createdAt: number;
 }

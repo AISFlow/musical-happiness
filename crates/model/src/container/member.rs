@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{ContainerRole, MinimumRole};
 
 /// A user's membership of a board.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerMember {
     /// The identifier of the board.
@@ -17,16 +17,73 @@ pub struct ContainerMember {
     /// The user's role on the board.
     pub role: ContainerRole,
     /// The membership has no directly stored role record.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub synthetic: bool,
     /// The highest role inherited from teams; the direct `role` remains unchanged.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::serde_util::non_null"
-    )]
-    #[schema(nullable = false)]
+    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
     pub inherited_role: Option<MinimumRole>,
+}
+
+/// Wire projection of [`ContainerMember`] that always emits the computed `effectiveRole`.
+#[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct ContainerMemberWire<'a> {
+    /// The identifier of the board.
+    container_id: &'a str,
+    /// The identifier of the user.
+    user_id: &'a str,
+    /// The user's direct role on the board.
+    role: ContainerRole,
+    /// The user's effective role on the board: the higher of `role` and any `inheritedRole`.
+    effective_role: ContainerRole,
+    /// The membership has no directly stored role record.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    synthetic: bool,
+    /// The highest role inherited from teams; the direct `role` remains unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    inherited_role: Option<MinimumRole>,
+}
+
+impl Serialize for ContainerMember {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ContainerMemberWire {
+            container_id: &self.container_id,
+            user_id: &self.user_id,
+            role: self.role,
+            effective_role: self.effective_role(),
+            synthetic: self.synthetic,
+            inherited_role: self.inherited_role,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl utoipa::PartialSchema for ContainerMember {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        let mut schema = <ContainerMemberWire<'_> as utoipa::PartialSchema>::schema();
+        if let utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(ref mut obj)) =
+            schema
+        {
+            obj.description = Some("A user's membership of a board.".to_owned());
+        }
+        schema
+    }
+}
+
+impl utoipa::ToSchema for ContainerMember {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("ContainerMember")
+    }
+
+    fn schemas(
+        schemas: &mut Vec<(
+            String,
+            utoipa::openapi::RefOr<utoipa::openapi::schema::Schema>,
+        )>,
+    ) {
+        <ContainerMemberWire<'_> as utoipa::ToSchema>::schemas(schemas);
+    }
 }
 
 impl ContainerMember {

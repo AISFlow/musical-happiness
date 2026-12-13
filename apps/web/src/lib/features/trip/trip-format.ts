@@ -24,8 +24,9 @@ import { tripNoteName } from '$lib/state/trip-note-name.ts';
 export type TripTabName = 'notes' | 'map' | 'money';
 
 /** A trip on the screen: the reader's own, or one read by its link (no map service, maybe no sums). */
-export type TripShown = Omit<TripSnapshot, 'geoStatus' | 'settlement'> & {
+export type TripShown = Omit<TripSnapshot, 'geoStatus' | 'settlement' | 'permissions'> & {
   geoStatus?: TripGeoStatus | undefined;
+  permissions?: TripSnapshot['permissions'] | undefined;
   settlement?: TripSettlementSummary | null | undefined;
 };
 

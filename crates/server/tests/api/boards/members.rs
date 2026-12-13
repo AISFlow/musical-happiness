@@ -82,15 +82,11 @@ async fn get_members_for_container_should_correctly_return_board_members_for_a_v
     );
 
     // The wire format of a membership.
-    let first = response
-        .value()
+    let raw = response.value();
+    let first = raw
         .as_array()
-        .and_then(|members| {
-            members
-                .iter()
-                .find(|member| member["userId"] == json!(user2.id))
-                .cloned()
-        })
+        .and_then(|members| members.iter().find(|m| m["userId"] == json!(user2.id)))
+        .cloned()
         .expect("user2 is listed");
     assert_eq!(
         first,
@@ -98,6 +94,7 @@ async fn get_members_for_container_should_correctly_return_board_members_for_a_v
             "containerId": board.id,
             "userId": user2.id,
             "role": "editor",
+            "effectiveRole": "editor",
         }),
         "the members of a membership on the wire"
     );

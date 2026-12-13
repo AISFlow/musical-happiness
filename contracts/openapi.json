@@ -3112,6 +3112,14 @@
             },
             "type": "array"
           },
+          "joinPermissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What joining this open board would grant the reader; omitted when already a member\nor when joining is unavailable."
+          },
+          "joinRole": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "The role joining this open board would grant the reader; omitted when already a\nmember or when joining is unavailable."
+          },
           "members": {
             "description": "Its members, as `getMembers` lists them.",
             "items": {
@@ -3121,7 +3129,7 @@
           },
           "permissions": {
             "$ref": "#/components/schemas/ContainerPermissions",
-            "description": "What the reader may do there, as `getMyContainerPermissions` answers it."
+            "description": "What the caller's account grant currently allows on this board, as\n`getMyContainerPermissions` answers it (API-token route scopes remain enforced per\nendpoint)."
           },
           "users": {
             "description": "The people the board, its cards and its members name that the reader sees in the\nworkspace, as `getWorkspaceUsersById` answers for them: who made the board, who\nmade and last changed each card, whom the cards are given to, and the members,\nof the first `SNAPSHOT_USERS_MAX` the board names.",
@@ -5603,10 +5611,18 @@
         "allOf": [
           {
             "$ref": "#/components/schemas/Block",
-            "description": "What is read, its members beside `reactions`."
+            "description": "What is read, its members beside `reactions`, `canEdit`, and `canDelete`."
           },
           {
             "properties": {
+              "canDelete": {
+                "description": "Whether the caller's account grant allows deleting this comment (API-token route\nscopes remain enforced per endpoint).",
+                "type": "boolean"
+              },
+              "canEdit": {
+                "description": "Whether the caller's account grant allows editing this comment (API-token route\nscopes remain enforced per endpoint).",
+                "type": "boolean"
+              },
               "reactions": {
                 "description": "The reactions to it, the emoji it was first answered with first; left out\nwhere there are none.",
                 "items": {
@@ -5615,10 +5631,14 @@
                 "type": "array"
               }
             },
+            "required": [
+              "canDelete",
+              "canEdit"
+            ],
             "type": "object"
           }
         ],
-        "description": "A comment as the comments of a card, a page or a unit list it: the block, and the\nreactions to it."
+        "description": "A comment as the comments of a card, a page, a unit, or a trip note list it: the\nblock, the reactions to it, and whether the caller may edit or delete it."
       },
       "CommitMigrationRequest": {
         "additionalProperties": false,
@@ -6233,13 +6253,17 @@
             "description": "The identifier of the board.",
             "type": "string"
           },
+          "effectiveRole": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "The user's effective role on the board: the higher of `role` and any `inheritedRole`."
+          },
           "inheritedRole": {
             "$ref": "#/components/schemas/MinimumRole",
             "description": "The highest role inherited from teams; the direct `role` remains unchanged."
           },
           "role": {
             "$ref": "#/components/schemas/ContainerRole",
-            "description": "The user's role on the board."
+            "description": "The user's direct role on the board."
           },
           "synthetic": {
             "description": "The membership has no directly stored role record.",
@@ -6252,6 +6276,7 @@
         },
         "required": [
           "containerId",
+          "effectiveRole",
           "role",
           "userId"
         ],
@@ -6434,6 +6459,35 @@
           "canShare"
         ],
         "type": "object"
+      },
+      "ContainerRead": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Container",
+            "description": "The container's fields, flattened beside `permissions`, `joinPermissions`, and\n`joinRole`."
+          },
+          {
+            "properties": {
+              "joinPermissions": {
+                "$ref": "#/components/schemas/ContainerPermissions",
+                "description": "What joining this open container would grant the caller; omitted when already a\nmember or when joining is unavailable."
+              },
+              "joinRole": {
+                "$ref": "#/components/schemas/ContainerRole",
+                "description": "The role joining this open container would grant the caller; omitted when already\na member or when joining is unavailable."
+              },
+              "permissions": {
+                "$ref": "#/components/schemas/ContainerPermissions",
+                "description": "What the caller's account grant currently allows on this container (API-token route\nscopes remain enforced per endpoint)."
+              }
+            },
+            "required": [
+              "permissions"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A container as its reader opens it (`getContainer`): the container with the caller's\ncurrent effective account permissions and, for an open container the caller has not\njoined, the role and permissions joining would grant."
       },
       "ContainerRole": {
         "description": "A role on a board, from least to most privileged.",
@@ -11462,6 +11516,67 @@
         ],
         "type": "string"
       },
+      "InitialContainerMember": {
+        "additionalProperties": false,
+        "description": "An initial direct user grant requested when creating a container.",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "Direct role on the new container (`viewer`, `commenter`, `editor`, or `admin`).\nWorkspace guests cannot be granted `admin`."
+          },
+          "userId": {
+            "description": "Identifier of a member of the target workspace (including guests).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "InitialContainerMembers": {
+        "additionalProperties": false,
+        "description": "Optional initial direct member and team grants written atomically when creating a\ncontainer (`NewBoard.members`, `NewWiki.members`).",
+        "properties": {
+          "teams": {
+            "description": "Workspace team grants to create alongside the container (at most 200).",
+            "items": {
+              "$ref": "#/components/schemas/InitialContainerTeam"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "users": {
+            "description": "Direct user grants to create alongside the container creator (at most 200).",
+            "items": {
+              "$ref": "#/components/schemas/InitialContainerMember"
+            },
+            "maxItems": 200,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "InitialContainerTeam": {
+        "additionalProperties": false,
+        "description": "An initial workspace team grant requested when creating a container.",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/MinimumRole",
+            "description": "Inherited role granted to current non-guest members of the team (`viewer`,\n`commenter`, or `editor`; teams never hold `admin`)."
+          },
+          "teamId": {
+            "description": "Identifier of a team belonging to the target workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "teamId"
+        ],
+        "type": "object"
+      },
       "InlineCommentAnchor": {
         "additionalProperties": false,
         "description": "Where a new thread's text is, for who may comment on a body but not write in it: the\nstart and end of the chosen text as relative positions of the Y library\n(`Y.encodeRelativePosition`, version 1), in base64. The server marks the text between\nthem with the thread, as an editor's editor does.",
@@ -11495,6 +11610,14 @@
             "description": "Message text (`1..=4,000` characters).",
             "type": "string"
           },
+          "canDelete": {
+            "description": "Whether the caller's account grant allows deleting this message (API-token route\nscopes remain enforced per endpoint).",
+            "type": "boolean"
+          },
+          "canEdit": {
+            "description": "Whether the caller's account grant allows editing this message (API-token route\nscopes remain enforced per endpoint).",
+            "type": "boolean"
+          },
           "createdAt": {
             "description": "When the message was created, in Unix milliseconds.",
             "format": "int64",
@@ -11519,6 +11642,8 @@
         },
         "required": [
           "body",
+          "canDelete",
+          "canEdit",
           "createdAt",
           "id",
           "threadId"
@@ -14058,6 +14183,28 @@
         ],
         "type": "string"
       },
+      "MyContainerPermissions": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What the caller's account grant currently allows on this container."
+          },
+          {
+            "properties": {
+              "joinPermissions": {
+                "$ref": "#/components/schemas/ContainerPermissions",
+                "description": "What joining this open container would grant the caller; omitted when already a\nmember or when joining is unavailable."
+              },
+              "joinRole": {
+                "$ref": "#/components/schemas/ContainerRole",
+                "description": "The role joining this open container would grant the caller; omitted when already\na member or when joining is unavailable."
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "Caller-scoped effective permissions on a container (`getMyContainerPermissions`), plus\nwhat joining would grant when the container is open and the caller is not yet a member.\n\nFlags reflect the caller's account grant on the container; API-token route scopes are\nstill enforced per endpoint."
+      },
       "MyExamScore": {
         "description": "The calling learner's own personal score on an exam.\n\nIntentionally carries no user identifier and is never embedded for any user other than\nthe authenticated caller.",
         "properties": {
@@ -14296,6 +14443,10 @@
           "isTemplate": {
             "description": "Whether the board is a template.",
             "type": "boolean"
+          },
+          "members": {
+            "$ref": "#/components/schemas/InitialContainerMembers",
+            "description": "Optional initial direct user and team grants created atomically with the board in\nthe same database transaction."
           },
           "minimumRole": {
             "$ref": "#/components/schemas/MinimumRole",
@@ -15475,6 +15626,10 @@
           "icon": {
             "description": "The wiki's icon, usually one emoji. Left out, none.",
             "type": "string"
+          },
+          "members": {
+            "$ref": "#/components/schemas/InitialContainerMembers",
+            "description": "Optional initial direct user and team grants created atomically with the wiki."
           },
           "minimumRole": {
             "$ref": "#/components/schemas/MinimumRole",
@@ -27785,7 +27940,7 @@
         "type": "object"
       },
       "TripSnapshot": {
-        "description": "A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): read in\none statement, so every part is of the same moment.",
+        "description": "A trip as its members read it (`GET /api/v1/w/{workspaceId}/trips/{tripId}`): stored\ntrip parts are read in one statement so they reflect the same moment, paired with the\ncaller's effective account permissions and optional join offer.",
         "properties": {
           "container": {
             "$ref": "#/components/schemas/Container",
@@ -27816,12 +27971,24 @@
             "$ref": "#/components/schemas/TripGeoStatus",
             "description": "Whether this trip may ask the server's map proxy, and with which key."
           },
+          "joinPermissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What joining this open trip would grant the caller; omitted when already a member\nor when joining is unavailable."
+          },
+          "joinRole": {
+            "$ref": "#/components/schemas/ContainerRole",
+            "description": "The role joining this open trip would grant the caller; omitted when already a\nmember or when joining is unavailable."
+          },
           "notes": {
             "description": "The notes, in their order, with their bodies as last stored.",
             "items": {
               "$ref": "#/components/schemas/TripNote"
             },
             "type": "array"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What the caller's account grant currently allows on this trip (API-token route\nscopes remain enforced per endpoint)."
           },
           "settings": {
             "$ref": "#/components/schemas/TripSettings",
@@ -27846,6 +28013,7 @@
           "extractedPlaces",
           "geoStatus",
           "notes",
+          "permissions",
           "settings",
           "settlement",
           "travelers"
@@ -30236,6 +30404,13 @@
           },
           {
             "properties": {
+              "assignableRoles": {
+                "description": "Workspace roles the caller may assign to this member (includes their current role,\nomits demotion for the sole workspace admin, and is empty when the caller cannot\nmanage workspace roles, e.g. in a personal space).",
+                "items": {
+                  "$ref": "#/components/schemas/WorkspaceRole"
+                },
+                "type": "array"
+              },
               "createdAt": {
                 "description": "When the user became a member, in milliseconds since the Unix epoch.",
                 "format": "int64",
@@ -30263,6 +30438,7 @@
               }
             },
             "required": [
+              "assignableRoles",
               "createdAt",
               "displayName",
               "joinedAsOrgAdmin",
@@ -48997,7 +49173,7 @@
         ]
       },
       "get": {
-        "description": "For a user who may see the board: a member of it, or for an open board anyone in\nits workspace.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "For a user who may see the board, wiki, course, journal, trip, or diary: a member of\nit, or for an open container anyone in its workspace. Includes caller-scoped account\n`permissions` plus `joinPermissions` and `joinRole` when the container is open and the\ncaller is not yet a member.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getContainer",
         "parameters": [
           {
@@ -49024,11 +49200,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Container"
+                  "$ref": "#/components/schemas/ContainerRead"
                 }
               }
             },
-            "description": "The board."
+            "description": "The container with caller permissions."
           },
           "default": {
             "content": {
@@ -49041,7 +49217,7 @@
             "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 408 for a body that came too slowly, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
           }
         },
-        "summary": "A board",
+        "summary": "A container",
         "tags": [
           "boards"
         ],
@@ -51207,7 +51383,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/my-permissions": {
       "get": {
-        "description": "Returns the caller-scoped `ContainerPermissions` on `containerId` without embedding\ncaller permissions inside `Container` or WebSocket broadcasts.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Returns caller-scoped `MyContainerPermissions` on `containerId` (current effective\npermissions plus optional `joinPermissions`/`joinRole`) without embedding caller\npermissions inside `Container` or WebSocket broadcasts.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getMyContainerPermissions",
         "parameters": [
           {
@@ -51234,7 +51410,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ContainerPermissions"
+                  "$ref": "#/components/schemas/MyContainerPermissions"
                 }
               }
             },

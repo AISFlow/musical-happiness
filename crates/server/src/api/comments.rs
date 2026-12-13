@@ -17,7 +17,7 @@ use super::{ApiResult, BlockAction, created, decode_with_document, json_response
 pub(super) use crate::app::is_comment_on;
 use crate::app::{App, ChangeNotification, Reached};
 use crate::error::{AppError, OrMissing};
-use crate::permissions::ContainerPermission;
+use crate::permissions::{self, ContainerPermission};
 
 /// Refusal message when a comment body is empty or omitted.
 const TEXT_MISSING: &str = "a comment has a text";
@@ -115,6 +115,13 @@ pub(super) async fn comments_of<K: CommentParentKind>(
     ws: &InWorkspace,
     path: &ItemPath,
 ) -> Result<Vec<Block>, AppError> {
+    Ok(comments_reached::<K>(ws, path).await?.1)
+}
+
+async fn comments_reached<K: CommentParentKind>(
+    ws: &InWorkspace,
+    path: &ItemPath,
+) -> Result<(Reached, Vec<Block>), AppError> {
     let (on, parent) = K::reach(ws, path, ContainerPermission::View, K::COMMENTS_DENIED).await?;
     let mut comments = ws
         .app
@@ -125,37 +132,45 @@ pub(super) async fn comments_of<K: CommentParentKind>(
         )
         .await?;
     comments.sort_by(|one, other| (one.created_at, &one.id).cmp(&(other.created_at, &other.id)));
-    Ok(comments)
+    Ok((on, comments))
 }
 
 /// The comments on the item a route names, as [`comments_of`] reads them, each with the
-/// reactions to it: the members' lists (`getCardComments` and the others; the MCP tools
-/// and a public link's reader read none).
+/// reactions to it and caller-scoped edit/delete rights: the members' lists
+/// (`getCardComments` and the others; the MCP tools and a public link's reader read none).
 pub(super) async fn list_comments_of<K: CommentParentKind>(item: ItemOf<K>) -> ApiResult {
-    let comments = comments_of::<K>(&item.ws, &item.path).await?;
+    let (on, comments) = comments_reached::<K>(&item.ws, &item.path).await?;
     Ok(json_response(
-        &with_their_reactions(&item.ws, comments).await?,
+        &with_their_reactions(&item.ws, &on, comments).await?,
     ))
 }
 
-/// The comments, each with the reactions to it.
+/// The comments, each with its reactions and caller-scoped edit/delete capabilities.
 ///
 /// # Errors
 ///
 /// Returns the store's error.
 async fn with_their_reactions(
     ws: &InWorkspace,
+    on: &Reached,
     comments: Vec<Block>,
 ) -> Result<Vec<CommentWithReactions>, AppError> {
     let mut reactions = {
         let ids: Vec<&str> = comments.iter().map(|comment| comment.id.as_str()).collect();
         ws.app.reactions_of(&ids).await?
     };
+    let (grant, user_id) = (on.grant(), on.user_id());
     Ok(comments
         .into_iter()
-        .map(|comment| CommentWithReactions {
-            reactions: reactions.remove(&comment.id).unwrap_or_default(),
-            comment,
+        .map(|comment| {
+            let can_edit = permissions::can_edit_comment(grant, user_id, &comment.created_by);
+            let can_delete = permissions::can_delete_comment(grant, user_id, &comment.created_by);
+            CommentWithReactions {
+                reactions: reactions.remove(&comment.id).unwrap_or_default(),
+                comment,
+                can_edit,
+                can_delete,
+            }
         })
         .collect())
 }
