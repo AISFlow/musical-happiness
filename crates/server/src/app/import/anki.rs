@@ -342,6 +342,7 @@ fn draft_deck(
 }
 
 /// The deck most of the cards are in, by its top name (`Japanese::Kana` is `Japanese`).
+/// Overlong names are truncated with a warning when staging the course container.
 fn deck_title(collection: &Collection) -> String {
     let mut counts: HashMap<i64, usize> = HashMap::new();
     for card in &collection.cards {
@@ -355,7 +356,7 @@ fn deck_title(collection: &Collection) -> String {
         .map(|name| name.split("::").next().unwrap_or(name).trim())
         .filter(|name| !name.is_empty())
         .unwrap_or("Anki");
-    first_chars(name, 200).to_owned()
+    name.to_owned()
 }
 
 /// The card `card` of `collection`, tagged `deck_tag`, ready to store, and the media it

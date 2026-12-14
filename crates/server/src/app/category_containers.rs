@@ -68,7 +68,7 @@ impl App {
     }
 
     /// A user's categories in a workspace with the boards in each, as they are.
-    async fn read_category_containers(
+    pub(super) async fn read_category_containers(
         &self,
         user_id: &str,
         workspace_id: &str,
@@ -246,7 +246,7 @@ impl App {
 
     /// Tells the user's connection the boards of one of their categories, as
     /// `category_containers` has them.
-    async fn tell_category_containers(
+    pub(super) async fn tell_category_containers(
         &self,
         workspace_id: &str,
         user_id: &str,

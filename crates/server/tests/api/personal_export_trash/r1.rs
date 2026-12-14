@@ -561,3 +561,57 @@ async fn restoring_trashed_board_before_holds_in_trash_marks_partial() {
     );
     ts.teardown().await;
 }
+
+/// When a trashed card in a live board crosses out of Trash mid-walk (`!whole && !stopped`),
+/// `write_trashed_entries` still exports `inline-comments.json` on other trashed cards.
+#[tokio::test]
+async fn mid_run_trashed_card_crossing_still_exports_trashed_inline_comments() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let a = confirm_password(&ts, &ts.client).await;
+    let board = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Crossing Inline Board", "visibility": "open"}),
+        )
+        .await,
+    );
+    let card_one = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards/{board}/cards"),
+            &json!({"title": "Kept trashed card"}),
+        )
+        .await,
+    );
+    let card_two = id_of(
+        &made(
+            &a,
+            &format!("{TEST_WS}/boards/{board}/cards"),
+            &json!({"title": "Restored mid-walk card"}),
+        )
+        .await,
+    );
+    made(
+        &a,
+        &format!("{TEST_WS}/blocks/{card_one}/inline-threads"),
+        &json!({"anchorQuote": "Quoted", "body": "Surviving trashed inline comment"}),
+    )
+    .await;
+    trash_cards(&a, &board, &[&card_one, &card_two]).await;
+
+    let (waiting, go) = ts.app.pause_personal_export(&board, BlockType::Card, 1);
+    let client = a.clone();
+    let download = tokio::spawn(async move { archive(&client).await });
+    waiting.notified().await;
+    restore_cards(&a, &board, &[&card_two]).await;
+    go.notify_one();
+
+    let of_a = download.await.expect("the download ends");
+    let all = everything(&of_a);
+    assert!(
+        all.contains("Surviving trashed inline comment"),
+        "inline-comments.json must still be written after mid-run crossing: {all}"
+    );
+    ts.teardown().await;
+}

@@ -544,3 +544,130 @@ async fn create_board_and_wiki_roll_back_atomically_on_invalid_or_cross_org_memb
 
     th.teardown().await;
 }
+
+fn system_category_id(categories: &Value) -> String {
+    categories
+        .as_array()
+        .expect("categories array")
+        .iter()
+        .find(|c| c["type"] == json!("system"))
+        .expect("system category")["id"]
+        .as_str()
+        .expect("default category id")
+        .to_owned()
+}
+
+fn categories_have_container(body: &Value, board_id: &str) -> bool {
+    body.as_array()
+        .expect("categories array")
+        .iter()
+        .flat_map(|c| c["containerMetadata"].as_array().into_iter().flatten())
+        .any(|m| m["containerId"] == json!(board_id))
+}
+
+async fn added_notification_recipients(
+    app: &fvoci_server::app::App,
+    board_id: &str,
+) -> Vec<String> {
+    app.store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT recipient_id::text FROM notification_outbox \
+             WHERE container_id = '{board_id}' AND kind = 'added_to_container'"
+        ))
+        .await
+        .expect("outbox query")
+}
+
+#[tokio::test]
+async fn deferred_initial_member_filing_notifies_preserves_custom_and_skips_removed() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (admin, invitee) = (&th.client, &th.client2);
+    let invitee_id = invitee.me().await.id;
+    let removed = th.add_user("removed-initial").await;
+    let removed_id = removed.me().await.id;
+    let ws_id = crate::common::ROOT_WORKSPACE_ID;
+
+    let created: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({
+                "visibility": "private",
+                "title": "Deferred Filing Board",
+                "members": {"users": [
+                    {"userId": invitee_id, "role": "editor"},
+                    {"userId": removed_id, "role": "viewer"},
+                ]}
+            }),
+        )
+        .await
+        .created_json();
+    let board_id = created["id"].as_str().expect("board id");
+
+    assert!(
+        th.app
+            .finish_background(std::time::Duration::from_secs(5))
+            .await,
+        "deferred initial member filing completes"
+    );
+    let entry: Value = invitee.get(&format!("{ROOT_WS}/entry")).await.ok_json();
+    let cats = &entry["categories"];
+    assert!(
+        categories_have_container(cats, board_id),
+        "invitee filed after background task: {cats}"
+    );
+    let outbox = added_notification_recipients(&th.app, board_id).await;
+    assert!(
+        outbox.contains(&invitee_id) && outbox.contains(&removed_id),
+        "both initial invitees queued for added_to_container: {outbox:?}"
+    );
+
+    // Invitee moves board to a custom category; late guarded filing preserves custom placement.
+    let custom: Value = invitee
+        .post(
+            &format!("{ROOT_WS}/categories"),
+            &json!({"name": "My Folder", "workspaceId": ws_id, "userId": invitee_id}),
+        )
+        .await
+        .created_json();
+    let custom_id = custom["id"].as_str().expect("custom cat id");
+    invitee
+        .put(
+            &format!("{ROOT_WS}/categories/{custom_id}/containers/{board_id}"),
+            &json!({}),
+        )
+        .await
+        .check_no_content();
+    let store = th.app.store();
+    let overwritten = store
+        .file_container_in_default_category_if_member(
+            &invitee_id,
+            ws_id,
+            board_id,
+            &system_category_id(cats),
+        )
+        .await
+        .expect("guarded filing");
+    assert!(!overwritten, "custom placement preserved on late filing");
+
+    // Removing `removed` clears their filing and a late guarded filing inserts zero rows.
+    admin
+        .delete(&format!(
+            "{ROOT_WS}/containers/{board_id}/members/{removed_id}"
+        ))
+        .await
+        .check_no_content();
+    let removed_entry: Value = removed.get(&format!("{ROOT_WS}/entry")).await.ok_json();
+    let removed_cats = &removed_entry["categories"];
+    let stale = store
+        .file_container_in_default_category_if_member(
+            &removed_id,
+            ws_id,
+            board_id,
+            &system_category_id(removed_cats),
+        )
+        .await
+        .expect("guarded filing after removal");
+    assert!(!stale, "removed member must not receive stale filing");
+    th.teardown().await;
+}

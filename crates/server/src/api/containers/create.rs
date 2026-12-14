@@ -1,4 +1,5 @@
-//! Request-body extraction helpers for creating boards and wikis (`createBoard`, `createWiki`).
+//! Request-body extraction and validation helpers for container creation (`createBoard`,
+//! `createWiki`) and patching (`decode_container_patch`, `check_closed_members`).
 
 use fvoci_model::{
     CheckedInitialMembers, ContainerKind, ContainerPatch, ContainerVisibility,

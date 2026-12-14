@@ -893,35 +893,31 @@ async fn join_offer_upgrades_lower_roles_and_can_share_respects_public_links_swi
         assert_eq!(read["joinRole"], json!("editor"), "{label}");
         assert_eq!(read["joinPermissions"]["canEdit"], json!(true), "{label}");
         assert_eq!(snap["joinRole"], json!("editor"), "{label} snapshot");
+        assert_eq!(snap["joinPermissions"]["canEdit"], json!(true), "{label}");
+        client
+            .post_empty(&format!("{ROOT_WS}/containers/{}/join", board.id))
+            .await
+            .check_ok();
+        let after: Value = client
+            .get(&format!("{ROOT_WS}/containers/{}", board.id))
+            .await
+            .ok_json();
         assert_eq!(
-            snap["joinPermissions"]["canEdit"],
+            after["permissions"]["canEdit"],
             json!(true),
-            "{label} snapshot"
+            "{label} joined"
         );
+        assert!(after.get("joinRole").is_none(), "{label} joinRole cleared");
     }
 
     // Disabling organization `publicLinks` clears `canShare` on every permission read.
-    assert_can_share_flags(
-        admin,
-        &board.id,
-        &trip.id,
-        json!(true),
-        "enabled by default",
-    )
-    .await;
+    assert_can_share_flags(admin, &board.id, &trip.id, json!(true), "default").await;
     let org = crate::org_admin::org_of(&th).await;
     admin
         .patch(&format!("/org/{org}"), &json!({"publicLinks": false}))
         .await
         .check_ok();
-    assert_can_share_flags(
-        admin,
-        &board.id,
-        &trip.id,
-        json!(false),
-        "org publicLinks=false",
-    )
-    .await;
+    assert_can_share_flags(admin, &board.id, &trip.id, json!(false), "org off").await;
     th.teardown().await;
 }
 

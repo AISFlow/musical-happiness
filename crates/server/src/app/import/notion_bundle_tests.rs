@@ -479,6 +479,7 @@ fn importers_cap_300_char_container_titles_and_emit_truncation_warning() {
 
 #[test]
 fn notion_csv_whitespace_header_falls_back_to_column_number() {
+    // Column 0 is the card title (`Name`), so property columns are 1-based (`Column 1`).
     let parsed = crate::app::import::notion_csv::parse_notion_csv(
         "Name,   ,Status\nItem 1,alpha,Open\n",
         &BundleLimits::default(),

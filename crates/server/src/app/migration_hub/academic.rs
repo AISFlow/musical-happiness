@@ -8,6 +8,8 @@
 
 mod anki;
 mod cartridge;
+#[cfg(test)]
+pub(crate) use anki::stage_media_for_test;
 
 use std::io::Read as _;
 use std::path::Path;

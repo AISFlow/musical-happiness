@@ -124,6 +124,10 @@ impl ContainerKinds {
         Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::TRIP | Self::JOURNAL);
     /// Boards and wikis: what may be published as a site (`/s/{slug}`).
     pub const PUBLISHED: Self = Self(Self::BOARD | Self::WIKI);
+    /// Boards, wikis, courses and journals: containers whose blocks resolve notification
+    /// places (excluding diaries, which are personal-only, and trips, whose untitled day
+    /// notes are rendered per-locale rather than as block titles).
+    pub const NOTIFIED: Self = Self(Self::BOARD | Self::WIKI | Self::COURSE | Self::JOURNAL);
     /// Every kind: what is the same for any container (the container itself, its files,
     /// its place in the sidebar and in the trash, its archive).
     pub const EVERY: Self =

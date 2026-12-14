@@ -508,3 +508,48 @@ async fn a_pages_own_files_are_attached_and_one_its_body_shows_is_not_attached_a
         "the handout attached, the file the body shows not attached again: {text}"
     );
 }
+
+#[tokio::test]
+async fn convert_cartridge_truncates_overlong_manifest_title_with_warning() {
+    let long_title = "C".repeat(300);
+    let manifest = format!(
+        r#"<manifest>
+          <metadata><lom><general><title><string>{long_title}</string></title></general></lom></metadata>
+          <organizations><organization><item identifier="root">
+            <item identifier="i1" identifierref="r1"><title>Lesson 1</title></item>
+          </item></organization></organizations>
+          <resources>
+            <resource identifier="r1" type="webcontent" href="lesson.html"><file href="lesson.html"/></resource>
+          </resources>
+        </manifest>"#
+    );
+    let dir = TempDir::new();
+    let path = dir.0.join("long.imscc");
+    write_zip(
+        &path,
+        &[
+            ("imsmanifest.xml", manifest.as_bytes()),
+            ("lesson.html", b"<p>Hello world</p>"),
+        ],
+    );
+    let bundle = SafeBundle::open(&path, &dir.0, BundleLimits::default())
+        .await
+        .expect("a valid bundle");
+    let staged = convert_cartridge(&bundle, &BundleLimits::default(), "long.imscc")
+        .await
+        .expect("staged course");
+    assert_eq!(
+        staged.containers[0].container.title.chars().count(),
+        fvoci_model::CONTAINER_TITLE_MAX_CHARS,
+        "manifest title truncated to CONTAINER_TITLE_MAX_CHARS"
+    );
+    assert!(
+        staged
+            .summary
+            .warnings
+            .iter()
+            .any(|w| w.code == crate::app::import::summary::ImportWarningCode::ContentTruncated),
+        "expected ContentTruncated warning: {:?}",
+        staged.summary.warnings
+    );
+}

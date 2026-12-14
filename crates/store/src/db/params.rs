@@ -289,6 +289,16 @@ pub(crate) fn to_json_text(value: &impl serde::Serialize) -> Result<String, Stor
     })
 }
 
+/// Validates that `id` is a well-formed identifier before running a query that would
+/// otherwise turn an invalid ID into a nil UUID predicate or an early no-op.
+pub(crate) fn require_id(id: &str) -> Result<(), StoreError> {
+    if is_id(id) {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidId(id.to_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::time::{EARLIEST_MILLIS, LATEST_MILLIS};

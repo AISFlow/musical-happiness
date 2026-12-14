@@ -550,7 +550,7 @@ fn build_copied_container(
     if container.id.is_empty() {
         container.id = fvoci_model::new_id();
     }
-    container.validate().map_err(AppError::bad_request)?;
+    container.validate()?;
     Ok(container)
 }
 

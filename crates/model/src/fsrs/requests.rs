@@ -431,7 +431,7 @@ fn check_card_text(
     let trimmed = raw.trim();
     if requirement == TextRequirement::Required && trimmed.is_empty() {
         refused.refuse(field, RefusalReason::Required, "must not be empty");
-    } else if trimmed.chars().count() > FSRS_CARD_TEXT_MAX_CHARS {
+    } else if raw.chars().count() > FSRS_CARD_TEXT_MAX_CHARS {
         refused.refuse(field, RefusalReason::TooLong, "at most 10000 characters");
     }
     trimmed.to_owned()
@@ -450,9 +450,16 @@ fn check_tags(raw: &[String], refused: &mut Refusals) -> Vec<String> {
     for tag in raw {
         let trimmed = tag.trim();
         if trimmed.is_empty() {
+            if tag.chars().count() > FSRS_TAG_MAX_CHARS {
+                refused.refuse(
+                    "tags",
+                    RefusalReason::Invalid,
+                    "each tag must be 1..=64 printable characters without whitespace",
+                );
+            }
             continue;
         }
-        if trimmed.chars().count() > FSRS_TAG_MAX_CHARS
+        if tag.chars().count() > FSRS_TAG_MAX_CHARS
             || trimmed
                 .chars()
                 .any(|ch| ch.is_control() || ch.is_whitespace())

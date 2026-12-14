@@ -743,27 +743,37 @@ fn a_database_kind_other_than_postgres_is_refused_in_one_line() {
 #[test]
 fn the_configuration_document_lists_every_key() {
     let doc = documented(&repository_file("docs/configuration.md"));
-    let (defaults, env) =
-        super::defaults::filter_public_doc_keys(&doc.defaults, &doc.env, code_defaults(), env_name);
+    let exempt: std::collections::HashSet<&str> = super::accounting_data::ENV_KEYS
+        .iter()
+        .map(|(key, _)| *key)
+        .collect();
+    for key in &exempt {
+        assert!(
+            !doc.defaults.contains_key(*key) && !doc.env.contains_key(*key),
+            "internal operator-only key must stay out of docs/configuration.md"
+        );
+    }
+    let defaults: BTreeMap<String, serde_json::Value> = code_defaults()
+        .into_iter()
+        .filter(|(key, _)| !exempt.contains(key.as_str()))
+        .collect();
+    let env: BTreeMap<String, String> = super::defaults::all_env_keys()
+        .filter(|(key, _)| !exempt.contains(*key))
+        .map(|(key, _)| (key.to_owned(), env_name(key)))
+        .collect();
     assert_eq!(
         doc.defaults.keys().collect::<Vec<_>>(),
         defaults.keys().collect::<Vec<_>>(),
         "docs/configuration.md lists the keys the server reads"
     );
     for (key, default) in &defaults {
-        assert_eq!(
-            &doc.defaults[key], default,
-            "the default of {key} in docs/configuration.md"
-        );
+        assert_eq!(&doc.defaults[key], default, "default of {key}");
     }
-    assert_eq!(
-        doc.env, env,
-        "docs/configuration.md names the environment variables the server reads"
-    );
+    assert_eq!(doc.env, env, "docs/configuration.md env vars");
     for (key, variable) in ENV_ONLY {
         assert!(
             doc.other_env.iter().any(|name| name == variable),
-            "docs/configuration.md lists {variable} ({key}) among other environment variables"
+            "docs/configuration.md lists {variable} ({key}) among other env vars"
         );
         assert!(!defaults.contains_key(key), "{key} is no key of the file");
     }
@@ -993,10 +1003,7 @@ fn body_versions_max_bytes_is_read_from_file_and_environment_and_checked() {
 #[test]
 fn http_server_url_with_https_allowed_origin_warns_about_insecure_cookies() {
     let mixed = Configuration::parse(
-        r#"{
-            "server_url": "http://localhost:8000",
-            "allowed_origins": ["https://app.example.com"]
-        }"#,
+        r#"{"server_url":"http://localhost:8000","allowed_origins":["https://app.example.com"]}"#,
         no_env,
     )
     .expect("parsed");
@@ -1007,30 +1014,16 @@ fn http_server_url_with_https_allowed_origin_warns_about_insecure_cookies() {
             .any(|warning| warning.contains("Secure") && warning.contains("allowed_origins")),
         "expected cookie Secure warning, got {warnings:?}"
     );
-
     let all_http = Configuration::parse(
         r#"{"server_url":"http://localhost:8000","allowed_origins":["http://localhost:5173"]}"#,
         no_env,
     )
     .expect("parsed");
-    assert_eq!(
-        all_http.check().expect("valid").1,
-        Vec::<String>::new(),
-        "all-HTTP dev setup emits no warning"
-    );
-
+    assert_eq!(all_http.check().expect("valid").1, Vec::<String>::new());
     let all_https = Configuration::parse(
-        r#"{
-            "server_url": "https://api.example.com",
-            "trusted_proxies": ["10.0.0.0/8"],
-            "allowed_origins": ["https://app.example.com"]
-        }"#,
+        r#"{"server_url":"https://api.example.com","trusted_proxies":["10.0.0.0/8"],"allowed_origins":["https://app.example.com"]}"#,
         no_env,
     )
     .expect("parsed");
-    assert_eq!(
-        all_https.check().expect("valid").1,
-        Vec::<String>::new(),
-        "HTTPS server_url with trusted proxy emits no cookie warning"
-    );
+    assert_eq!(all_https.check().expect("valid").1, Vec::<String>::new());
 }

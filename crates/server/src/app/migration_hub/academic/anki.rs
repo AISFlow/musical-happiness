@@ -273,6 +273,11 @@ async fn store_media_course(
     Ok((Some(course), files))
 }
 
+#[cfg(test)]
+pub(crate) fn stage_media_for_test(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
+    media_course(deck)
+}
+
 /// The course of the deck's media: one unit showing each medium, an image as an image.
 fn media_course(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
     let course_id = new_id();
