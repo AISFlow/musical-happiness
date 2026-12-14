@@ -1,3 +1,4 @@
+<!-- fvoci: shrink-0 keeps sheet headers pinned above scrollable body content. -->
 <script lang="ts">
 	import { cn, type WithElementRef } from "$lib/utils.js";
 	import type { HTMLAttributes } from "svelte/elements";
@@ -13,7 +14,7 @@
 <div
 	bind:this={ref}
 	data-slot="sheet-header"
-	class={cn("gap-0.5 p-4 flex flex-col", className)}
+	class={cn("gap-0.5 p-4 flex shrink-0 flex-col", className)}
 	{...restProps}
 >
 	{@render children?.()}

@@ -30,6 +30,7 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { isComposing } from '$lib/keys.ts';
   import {
     ACCEPTED_COVER_MIMES,
     COVER_PRESETS,
@@ -127,6 +128,44 @@
     if (onIconChange) onIconChange(next);
     else void banner.applySave({ icon: next || null });
   }
+
+  let root = $state<HTMLDivElement | null>(null);
+  let changeCoverButton = $state<HTMLButtonElement | null>(null);
+  let addCoverButton = $state<HTMLButtonElement | null>(null);
+  let iconChipButton = $state<HTMLButtonElement | null>(null);
+
+  function closeOpenMenuOnEscape(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || isComposing(event)) return;
+    if (!root || root.closest('[inert], [aria-hidden="true"]')) return;
+    const target = event.target;
+    if (!(target instanceof Node) || (!root.contains(target) && !target.contains(root))) return;
+    if (banner.pickerOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      banner.pickerOpen = false;
+      const opener = changeCoverButton?.isConnected
+        ? changeCoverButton
+        : addCoverButton?.isConnected
+          ? addCoverButton
+          : null;
+      opener?.focus({ preventScroll: true });
+    } else if (banner.iconMenuOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      banner.iconMenuOpen = false;
+      if (iconChipButton?.isConnected) {
+        iconChipButton.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  $effect(() => {
+    if (!banner.pickerOpen && !banner.iconMenuOpen) return;
+    document.addEventListener('keydown', closeOpenMenuOnEscape, { capture: true });
+    return () => {
+      document.removeEventListener('keydown', closeOpenMenuOnEscape, { capture: true });
+    };
+  });
 </script>
 
 <div class="contents" {@attach () => banner.start()}>
@@ -139,7 +178,7 @@
       <div class="banner-meta-row"></div>
     </div>
   {:else if banner.loaded && (banner.hasCover || rowAlways || banner.saveFailed)}
-    <div class={['page-banner-root', className]} data-testid="page-banner-header">
+    <div bind:this={root} class={['page-banner-root', className]} data-testid="page-banner-header">
       {#if banner.hasCover && banner.appearance}
         {@const active = banner.appearance}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -191,12 +230,14 @@
                 </button>
               {:else}
                 <button
+                  bind:this={changeCoverButton}
                   type="button"
                   class="banner-pill"
                   aria-expanded={banner.pickerOpen}
                   data-testid="banner-change-cover"
                   onclick={() => {
                     banner.pickerOpen = !banner.pickerOpen;
+                    if (banner.pickerOpen) banner.iconMenuOpen = false;
                   }}
                 >
                   {m.banner_change_cover()}
@@ -263,6 +304,7 @@
                 type="file"
                 accept={ACCEPTED_COVER_MIMES.join(',')}
                 disabled={banner.uploading}
+                aria-busy={banner.uploading ? 'true' : undefined}
                 data-testid="banner-file-input"
                 class="sr-only"
                 onchange={handleFileInput}
@@ -295,6 +337,7 @@
             {#if editable}
               <div class="banner-icon-wrap">
                 <button
+                  bind:this={iconChipButton}
                   type="button"
                   class="banner-icon-chip"
                   aria-label={m.banner_icon_label()}
@@ -302,6 +345,7 @@
                   data-testid="banner-icon-chip"
                   onclick={() => {
                     banner.iconMenuOpen = !banner.iconMenuOpen;
+                    if (banner.iconMenuOpen) banner.pickerOpen = false;
                   }}
                 >
                   <span aria-hidden="true">{shownIcon}</span>
@@ -356,6 +400,7 @@
             {/if}
             {#if !banner.hasCover}
               <button
+                bind:this={addCoverButton}
                 type="button"
                 class="banner-quiet-btn"
                 data-testid="banner-add-cover"

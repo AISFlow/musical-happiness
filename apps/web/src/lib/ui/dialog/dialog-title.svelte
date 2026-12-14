@@ -1,4 +1,4 @@
-<!-- fvoci: room for the close button and normal line height, because a two-line title otherwise runs under the button and its lines touch. -->
+<!-- fvoci: pr-10 clears the close button (including roomy touch targets) and keeps normal line height on multi-line titles. -->
 <script lang="ts">
 	import { Dialog as DialogPrimitive } from "bits-ui";
 	import { cn } from "$lib/utils.js";
@@ -13,6 +13,6 @@
 <DialogPrimitive.Title
 	bind:ref
 	data-slot="dialog-title"
-	class={cn("pr-8 text-base font-medium", className)}
+	class={cn("pr-10 text-base leading-snug font-medium", className)}
 	{...restProps}
 />

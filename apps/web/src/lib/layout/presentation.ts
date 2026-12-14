@@ -22,6 +22,25 @@ export function overlayPresentation(stage: Stage): OverlayPresentation {
   return stage === 'compact' ? 'sheet' : 'popover';
 }
 
+/** A responsive action or settings overlay: bottom sheet on compact screens, centered dialog otherwise. */
+export type DialogPresentation = 'sheet' | 'dialog';
+
+/**
+ * Responsive overlays that switch between a centered modal dialog on desktop/tablet
+ * and a safe-area / virtual-keyboard-aware bottom sheet on compact viewports.
+ */
+export function dialogPresentation(stage: Stage): DialogPresentation {
+  return stage === 'compact' ? 'sheet' : 'dialog';
+}
+
+/** Canonical width tier combining `page.stage` and `page.wide` (`>= 90rem` / `1440px`). */
+export type PageWidthTier = Stage | 'wide';
+
+/** Resolves the page's canonical width tier (`wide` only when `expanded` and `wide`). */
+export function pageWidthTier(stage: Stage, wide: boolean): PageWidthTier {
+  return stage === 'expanded' && wide ? 'wide' : stage;
+}
+
 /** The frame an open card is drawn in. */
 export type CardFrame = 'full' | 'panel' | 'dialog';
 

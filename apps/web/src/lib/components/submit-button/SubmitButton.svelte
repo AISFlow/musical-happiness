@@ -20,6 +20,8 @@
     testId?: string | undefined;
     /** The id of the form it sends, where it stands outside it. */
     form?: string | undefined;
+    /** Optional screen-reader status announced while working. */
+    workingLabel?: string | undefined;
     children: Snippet;
   }
 
@@ -30,6 +32,7 @@
     class: className,
     testId,
     form,
+    workingLabel,
     children,
   }: Props = $props();
 </script>
@@ -48,3 +51,6 @@
   {/if}
   {@render children()}
 </Button>
+{#if workingLabel !== undefined}
+  <span class="sr-only" role="status">{working ? workingLabel : ''}</span>
+{/if}

@@ -14,16 +14,17 @@
     controls: string;
     title: string;
     count?: number | undefined;
+    level?: 2 | 3 | 4;
     testId?: string | undefined;
   }
 
-  let { id, fold, controls, title, count, testId }: Props = $props();
+  let { id, fold, controls, title, count, level = 3, testId }: Props = $props();
 </script>
 
-<h3 {id} class="font-medium">
+<svelte:element this={`h${level}`} {id} class="font-medium">
   <button
     type="button"
-    class="flex min-h-8 w-full items-center gap-1.5 rounded-sm text-start outline-none focus-visible:ring-3 focus-visible:ring-ring/50 roomy:min-h-touch"
+    class="flex min-h-8 w-full items-center gap-1.5 rounded-sm text-start text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 roomy:min-h-touch"
     aria-expanded={fold.open}
     aria-controls={fold.open ? controls : undefined}
     data-testid={testId}
@@ -43,4 +44,4 @@
       <span class="text-sm font-normal text-muted-foreground tabular-nums">({count})</span>
     {/if}
   </button>
-</h3>
+</svelte:element>

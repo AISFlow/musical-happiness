@@ -14,10 +14,18 @@
   type Props = HTMLButtonAttributes & {
     /** What the button does, for a screen reader. */
     label: string;
+    variant?: 'ghost' | 'quiet' | 'outline' | 'secondary';
     ref?: HTMLElement | null;
   };
 
-  let { label, ref = $bindable(null), class: className, children, ...rest }: Props = $props();
+  let {
+    label,
+    variant = 'ghost',
+    ref = $bindable(null),
+    class: className,
+    children,
+    ...rest
+  }: Props = $props();
 
   // The generated button takes the attributes of a button and of a link at once;
   // those of a button alone do not fit its type.
@@ -26,7 +34,7 @@
 
 <Button
   bind:ref
-  variant="ghost"
+  {variant}
   size="icon"
   aria-label={label}
   title={label}

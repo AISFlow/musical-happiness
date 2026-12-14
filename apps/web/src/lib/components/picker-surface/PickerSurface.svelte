@@ -109,7 +109,7 @@
       align="start"
       collisionPadding={insets.collisionPadding}
       aria-label={title}
-      class="max-h-(--bits-popover-content-available-height) w-auto max-w-[calc(100vw-1rem-var(--safe-left)-var(--safe-right))] min-w-64 gap-0 overflow-y-auto p-1"
+      class="max-h-(--bits-popover-content-available-height) w-auto max-w-[calc(100vw-1rem-var(--safe-left)-var(--safe-right))] min-w-64 gap-0 overflow-y-auto overscroll-contain p-1"
       onOpenAutoFocus={focusMarked}
       onCloseAutoFocus={(event: Event) => {
         const back = returnFocus?.();

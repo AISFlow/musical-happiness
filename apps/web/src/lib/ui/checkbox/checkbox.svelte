@@ -1,4 +1,4 @@
-<!-- fvoci: the field outline uses the 3:1 token `input-border`, because the generated `--input` is 1.2:1 against the background. -->
+<!-- fvoci: field outline uses the 3:1 token `input-border`, marks indicator SVGs decorative, and app.css expands hit targets to 44px in roomy density. -->
 <script lang="ts">
 	import { Checkbox as CheckboxPrimitive } from "bits-ui";
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -31,9 +31,9 @@
 			class="[&>svg]:size-3.5 grid place-content-center text-current transition-none"
 		>
 			{#if checked}
-				<CheckIcon  />
+				<CheckIcon aria-hidden="true" />
 			{:else if indeterminate}
-				<MinusIcon  />
+				<MinusIcon aria-hidden="true" />
 			{/if}
 		</div>
 	{/snippet}
