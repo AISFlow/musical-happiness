@@ -19,7 +19,6 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { provideDialogFocus } from '$lib/layout/dialog-focus.svelte.ts';
   import * as Sheet from '$lib/ui/sheet/index.js';
 
   interface Props {
@@ -30,9 +29,11 @@
     /** Fills the height it is allowed even when its content is shorter. */
     tall?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Optional element to focus on open instead of the sheet surface itself. */
+    initialFocus?: () => HTMLElement | null | undefined;
     /** Where the focus goes once the sheet has closed: what opened it. */
     returnFocus?: () => HTMLElement | SVGElement | null | undefined;
-    /** Once the sheet has closed and given the focus back. */
+    /** Once the sheet has closed and close auto-focus has completed. */
     onClosed?: () => void;
     children: Snippet;
   }
@@ -43,16 +44,13 @@
     subtitle,
     tall = false,
     onOpenChange,
+    initialFocus,
     returnFocus,
     onClosed,
     children,
   }: Props = $props();
 
   let content = $state<HTMLElement | null>(null);
-  const sheetFocus = provideDialogFocus(() => open);
-  $effect(() => {
-    sheetFocus.bindSurface(content);
-  });
 
   closeOnBack(
     () => open,
@@ -75,25 +73,26 @@
     ]}
     onOpenAutoFocus={(event: Event) => {
       event.preventDefault();
-      content?.focus();
+      const target = initialFocus?.();
+      (target?.isConnected ? target : content)?.focus();
     }}
     onCloseAutoFocus={(event: Event) => {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== document.body && !content?.contains(active)) {
         event.preventDefault();
-      } else {
-        const back = returnFocus?.();
-        if (back?.isConnected) {
-          event.preventDefault();
-          back.focus({ preventScroll: true });
-        } else {
-          sheetFocus.restore(event, content);
-        }
+        return;
       }
-      onClosed?.();
+      const back = returnFocus?.();
+      if (back?.isConnected) {
+        event.preventDefault();
+        back.focus({ preventScroll: true });
+      }
     }}
+    onAfterCloseAutoFocus={onClosed}
   >
-    <Sheet.Header class="shrink-0 flex-row items-center gap-2 py-2 pr-2 pl-4">
+    <Sheet.Header
+      class="shrink-0 flex-row items-center gap-2 border-b border-border py-2 pr-2 pl-4"
+    >
       <div class="min-w-0 flex-1">
         <Sheet.Title class="truncate pr-0">{title}</Sheet.Title>
         {#if subtitle}
@@ -103,7 +102,7 @@
         {/if}
       </div>
       <Sheet.Close
-        class="h-8 shrink-0 rounded-lg px-3 text-sm font-medium text-foreground hover:bg-muted roomy:h-touch"
+        class="h-8 shrink-0 rounded-lg px-3 text-sm font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 roomy:h-touch"
       >
         {m.ui_done()}
       </Sheet.Close>

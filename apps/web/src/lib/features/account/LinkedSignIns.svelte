@@ -186,7 +186,10 @@
       </Button>
     </div>
   {:else if identities === undefined}
-    <p class="text-sm text-muted-foreground">{m.app_loading()}</p>
+    <div class="grid animate-pulse gap-2" aria-busy="true">
+      <span class="sr-only">{m.app_loading()}</span>
+      <div class="h-9 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
+    </div>
   {:else}
     {#if identities.length === 0}
       <p class="text-sm text-muted-foreground">{m.account_linked_none()}</p>

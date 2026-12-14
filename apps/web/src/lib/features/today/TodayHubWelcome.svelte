@@ -29,7 +29,7 @@
   data-welcome=""
 >
   <SunIcon class="size-8 text-muted-foreground" aria-hidden="true" />
-  <p class="text-base font-semibold text-foreground">{m.today_hub_welcome_title()}</p>
+  <p class="text-base font-medium text-foreground">{m.today_hub_welcome_title()}</p>
   <p class="max-w-md text-sm text-muted-foreground">{m.today_hub_welcome_body()}</p>
   <div class="mt-1 flex flex-wrap items-center justify-center gap-2" data-print-hide>
     {#if canStartDiary}

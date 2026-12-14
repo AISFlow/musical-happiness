@@ -28,6 +28,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import BulkBar from '../BulkBar.svelte';
+  import '../board-wide.css';
   import { BULK_ROOM, cardAfter } from '../bulk-bar.ts';
   import type { ViewProps } from '../props.ts';
 
@@ -263,6 +264,7 @@
     aria-multiselectable={table.canEdit ? 'true' : undefined}
     aria-rowcount={windowed ? win.layout.rowCount : undefined}
     data-testid="table"
+    data-board-view="table"
     data-scrolled={table.sideways ? '' : undefined}
     data-drag-scroll={columnDrag ? 'x' : 'y'}
     data-dragging={(rowDrag ?? columnDrag)?.mode}

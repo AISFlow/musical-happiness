@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import Problems from '../../../src/app/Problems.svelte';
+import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
 import KeptMark from '$lib/features/card/KeptMark.svelte';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { BackendError } from '$lib/state/backend.ts';
@@ -125,6 +126,34 @@ describe('the problems told', () => {
     workspace.keptSaves.saved('card');
     await tick();
     expect(screen.queryByTestId('save-again')).toBeNull();
+  });
+
+  it('renders mapped reasonLine copy before generic 403/save/import fallbacks while keeping unmapped fallbacks', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    render(Problems, { workspace });
+
+    workspace.report('save', new BackendError(403, { reason: 'public_links_off' }));
+    workspace.report('save', new BackendError(422, { reason: 'too_many_computed_properties' }));
+    workspace.report('import', new BackendError(403, { reason: 'personal_space_only' }));
+    await tick();
+
+    const told = screen.getByTestId('problems');
+    expect(told).toHaveTextContent(m.problem_public_links_off());
+    expect(told).toHaveTextContent(m.problem_too_many_computed_properties());
+    expect(told).toHaveTextContent(m.problem_personal_space_only());
+    expect(told).not.toHaveTextContent(m.app_problem_forbidden());
+    expect(told).not.toHaveTextContent(m.app_problem_save());
+
+    workspace.report('save', new BackendError(403));
+    workspace.report('import', new BackendError(403));
+    await tick();
+    expect(told).toHaveTextContent(m.app_problem_forbidden());
+    expect(told).toHaveTextContent(
+      m.app_problem_import_forbidden({
+        workspace: nameOfWorkspace(workspace.info, m.shell_workspace_unnamed),
+      }),
+    );
   });
 });
 

@@ -30,10 +30,11 @@
 
   let { workspace, workspaceId }: { workspace: Workspace; workspaceId: string } = $props();
 
-  /** Pixels: where the team docks, its column with the gap, and where cards pair up. */
+  /** Pixels: where the team docks, its column with the gap, and where cards scale to 2–3 cols. */
   const TEAM_DOCKS_AT = 1100;
   const TEAM_WIDTH = 336;
   const TWO_COLUMNS_AT = 780;
+  const THREE_COLUMNS_AT = 1220;
 
   // The screen is made anew for another workspace (`RoutinesPage` keys it).
   // svelte-ignore state_referenced_locally
@@ -70,7 +71,9 @@
   let width = $state(0);
   const teamed = $derived(Boolean(list?.shared) && active.length > 0);
   const docked = $derived(teamed && width >= TEAM_DOCKS_AT);
-  const twoColumns = $derived((docked ? width - TEAM_WIDTH : width) >= TWO_COLUMNS_AT);
+  const cardsWidth = $derived(docked ? width - TEAM_WIDTH : width);
+  const threeColumns = $derived(cardsWidth >= THREE_COLUMNS_AT);
+  const twoColumns = $derived(!threeColumns && cardsWidth >= TWO_COLUMNS_AT);
 
   function edit(routine: RoutineView | undefined, from: HTMLElement): void {
     edited = routine;
@@ -119,9 +122,22 @@
         <Button variant="outline" onclick={() => void store.load()}>{m.routine_retry()}</Button>
       </div>
     {:else if !list}
-      <p class="empty" role="status">{m.app_loading()}</p>
+      <div
+        class={['cards', threeColumns && 'three', twoColumns && 'two']}
+        role="status"
+        data-testid="routines-skeleton"
+      >
+        <span class="sr-only">{m.app_loading()}</span>
+        {#each threeColumns ? [0, 1, 2] : [0, 1] as slot (slot)}
+          <div class="grid animate-pulse gap-3 rounded-xl border p-4" aria-hidden="true">
+            <div class="h-5 w-40 rounded bg-muted"></div>
+            <div class="h-9 w-full rounded-md bg-muted"></div>
+            <div class="h-12 w-full rounded-md bg-muted/60"></div>
+          </div>
+        {/each}
+      </div>
     {:else}
-      <div class="layout" class:docked>
+      <div class={['layout', docked && 'docked']}>
         <div class="main">
           {#if active.length === 0}
             <div class="empty" data-testid="routines-empty">
@@ -129,7 +145,7 @@
               <p>{m.routine_empty_body()}</p>
             </div>
           {:else}
-            <div class="cards" class:two={twoColumns}>
+            <div class={['cards', threeColumns && 'three', twoColumns && 'two']}>
               {#each active as routine (routine.id)}
                 <RoutineCard
                   {store}
@@ -217,11 +233,13 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 0.75rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
   }
 
   h1 {
     font-size: 1.375rem;
-    font-weight: 700;
+    font-weight: 600;
   }
 
   .head p,
@@ -250,7 +268,7 @@
 
   .empty h2 {
     font-size: 1.0625rem;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .layout,
@@ -270,7 +288,7 @@
   .archived h2 {
     color: var(--muted-foreground);
     font-size: 0.875rem;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .archived li {
@@ -302,5 +320,9 @@
 
   .cards.two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cards.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 </style>

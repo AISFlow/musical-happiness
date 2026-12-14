@@ -1,0 +1,52 @@
+.diary-wide-frame {
+  display: grid;
+  min-width: 0;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.diary-wide-rail {
+  display: none;
+}
+
+/*
+ * Container-based wide layout for DiaryPage: docks the 21.5rem calendar rail
+ * only when the `@container/doc` pane itself is >= 73.5rem (48rem prose +
+ * 21.5rem rail + 2rem gap + 2rem inline padding) so a widened sidebar at 1440px
+ * falls back cleanly to single-column and never narrows prose below 48rem.
+ */
+@container doc (min-width: 73.5rem) {
+  .diary-wide-frame:not([data-wide='true']):has(> .diary-wide-rail) {
+    max-width: 82rem;
+    margin-inline: auto;
+    grid-template-columns: minmax(0, 48rem) 21.5rem;
+    justify-content: center;
+    gap: 2rem;
+    padding-inline: 1rem;
+  }
+
+  .diary-wide-rail {
+    position: sticky;
+    top: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+    padding-top: 1rem;
+    padding-inline-start: 1.25rem;
+    border-inline-start: 1px solid var(--border);
+  }
+}
+
+@media print {
+  .diary-wide-frame {
+    display: block;
+    max-width: none;
+    padding-inline: 0;
+  }
+
+  .diary-wide-rail {
+    display: none;
+  }
+}

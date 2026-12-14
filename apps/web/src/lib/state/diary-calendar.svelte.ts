@@ -4,11 +4,16 @@
  * counted by (`logic/diary-streak.ts`, on the reader's today).
  *
  * The month is asked for alone (`Diaries.days`), the runs of the diary at once
- * (`Diaries.runs`): neither reads an entry. What changes in the diary is heard
- * by its store (`DiaryStore`) and passed on here: an entry made or changed is
- * put in its day (a change carries its day and mood), and the runs are read
- * again when a day is written that no run holds, or an entry is deleted.
+ * (`Diaries.runs`): neither reads an entry. Loaded months are kept in a small
+ * per-month reactive cache so concurrent calendars (the docked rail and the
+ * header popover) keep independent month cursors without erasing each other's
+ * markers. What changes in the diary is heard by its store (`DiaryStore`) and
+ * passed on here: an entry made or changed updates every cached month holding
+ * its date, and the runs are read again when a day is written that no run
+ * holds, or an entry is deleted.
  */
+import { SvelteMap } from 'svelte/reactivity';
+
 import { calendarDate, type CalendarDate } from '../logic/dates.ts';
 import { isBackendError } from './backend.ts';
 import type { DiaryDay, DiaryEntry, DiaryRun } from './diary-types.ts';
@@ -26,19 +31,47 @@ export function monthAround(date: CalendarDate): { from: CalendarDate; to: Calen
   return { from: calendarDate(year, month, 1), to: calendarDate(year, month + 1, 0) };
 }
 
+const MAX_CACHED_MONTHS = 24;
+
+function upsertMonthDays(
+  current: readonly DiaryDay[],
+  monthStart: CalendarDate,
+  entries: readonly DiaryEntry[],
+): readonly DiaryDay[] {
+  const { from, to } = monthAround(monthStart);
+  let days = current;
+  for (const entry of entries) {
+    if (entry.date >= from && entry.date <= to) {
+      const day: DiaryDay = { date: entry.date, entryId: entry.id, mood: entry.mood };
+      days = [...days.filter((one) => one.date !== entry.date), day].sort((first, second) =>
+        first.date.localeCompare(second.date),
+      );
+    }
+  }
+  return days;
+}
+
 export class DiaryCalendar {
   readonly #host: CalendarHost;
 
-  /** The first day of the month shown; undefined before one is. */
+  /** The first day of the last month asked for; undefined before one is. */
   month = $state.raw<CalendarDate | undefined>(undefined);
-  /** The written days of that month, the earliest first. */
+  /** The written days of `month`, the earliest first. */
   days = $state.raw<readonly DiaryDay[]>([]);
   /** Every run of written days of the diary, the earliest first. */
   runs = $state.raw<readonly DiaryRun[]>([]);
   /** The runs were read: until then the counts are not known. */
   counted = $state(false);
+  /** Incremented whenever `resync()` invalidates cached months so mounted views re-read. */
+  resyncVersion = $state(0);
 
-  #monthReads = 0;
+  readonly #months = new SvelteMap<CalendarDate, readonly DiaryDay[]>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-month request counters, never rendered
+  readonly #monthReads = new Map<CalendarDate, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- ref-counted mounted calendar months protected from eviction
+  readonly #pinned = new Map<CalendarDate, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight month dedupe set, never rendered
+  readonly #pendingMonths = new Set<CalendarDate>();
   #counting: Promise<void> | undefined;
   #countAgain = false;
   /** `resync` asked for a count while one was on its way: retry even if that one fails. */
@@ -50,19 +83,62 @@ export class DiaryCalendar {
     this.#host = host;
   }
 
-  /** Shows the month of `date`: its written days are read. */
+  /** Whether the month holding `date` is already cached. */
+  hasMonth(date: CalendarDate): boolean {
+    return this.#months.has(monthAround(date).from);
+  }
+
+  /** Protects the month holding `date` from cache eviction while a calendar view displays it. */
+  pinMonth(date: CalendarDate): () => void {
+    const { from } = monthAround(date);
+    this.#pinned.set(from, (this.#pinned.get(from) ?? 0) + 1);
+    return () => {
+      const remaining = (this.#pinned.get(from) ?? 0) - 1;
+      if (remaining > 0) this.#pinned.set(from, remaining);
+      else this.#pinned.delete(from);
+    };
+  }
+
+  /** Reads the month holding `date` only when it is neither cached nor already in flight. */
+  ensureMonth(date: CalendarDate): void {
+    const { from } = monthAround(date);
+    if (this.#months.has(from) || this.#pendingMonths.has(from)) return;
+    void this.showMonth(from);
+  }
+
+  /** Written days cached for the month holding `date` (falls back to `days` when active). */
+  daysOf(date: CalendarDate): readonly DiaryDay[] {
+    const { from } = monthAround(date);
+    return this.#months.get(from) ?? (this.month === from ? this.days : []);
+  }
+
+  /** Shows the month of `date`: its written days are read and cached by month. */
   async showMonth(date: CalendarDate): Promise<void> {
     const { from, to } = monthAround(date);
-    if (this.month !== from) [this.month, this.days] = [from, []];
+    if (this.month !== from) [this.month, this.days] = [from, this.#months.get(from) ?? []];
     const diaries = this.#host.workspace.backend.diary;
     if (!diaries) return;
-    this.#monthReads += 1;
-    const reading = this.#monthReads;
+    const reading = (this.#monthReads.get(from) ?? 0) + 1;
+    this.#monthReads.set(from, reading);
+    this.#pendingMonths.add(from);
+    const sync = this.resyncVersion;
     try {
       const days = await diaries.days(this.#host.diaryId, from, to);
-      if (reading === this.#monthReads && this.month === from) this.days = days;
+      if (this.#monthReads.get(from) !== reading || this.resyncVersion !== sync) return;
+      this.#months.set(from, days);
+      if (this.#months.size > MAX_CACHED_MONTHS) {
+        for (const key of this.#months.keys()) {
+          if (key !== from && key !== this.month && !this.#pinned.has(key)) {
+            this.#months.delete(key);
+            break;
+          }
+        }
+      }
+      if (this.month === from) this.days = days;
     } catch (error) {
       this.#failed(error);
+    } finally {
+      if (this.#monthReads.get(from) === reading) this.#pendingMonths.delete(from);
     }
   }
 
@@ -100,17 +176,14 @@ export class DiaryCalendar {
 
   /** Entries made or changed: their days, and the runs where a day no run holds is written. */
   heard(entries: readonly DiaryEntry[]): void {
-    const month = this.month ? monthAround(this.month) : undefined;
-    let days = this.days;
-    for (const entry of entries) {
-      if (month && entry.date >= month.from && entry.date <= month.to) {
-        const day: DiaryDay = { date: entry.date, entryId: entry.id, mood: entry.mood };
-        days = [...days.filter((one) => one.date !== entry.date), day].sort((first, second) =>
-          first.date.localeCompare(second.date),
-        );
-      }
+    for (const [monthStart, current] of this.#months) {
+      const updated = upsertMonthDays(current, monthStart, entries);
+      if (updated !== current) this.#months.set(monthStart, updated);
     }
-    if (days !== this.days) this.days = days;
+    if (this.month) {
+      const days = upsertMonthDays(this.days, this.month, entries);
+      if (days !== this.days) this.days = days;
+    }
     const held = (date: CalendarDate): boolean =>
       this.runs.some((run) => run.from <= date && date <= run.to);
     // Being read: read again after, not to miss what was heard. A count refused
@@ -125,6 +198,10 @@ export class DiaryCalendar {
 
   /** Blocks of the diary deleted: an entry's day is no longer written. */
   heardDeleted(blockIds: readonly string[]): void {
+    for (const [monthStart, current] of this.#months) {
+      const filtered = current.filter((day) => !blockIds.includes(day.entryId));
+      if (filtered.length !== current.length) this.#months.set(monthStart, filtered);
+    }
     const days = this.days.filter((day) => !blockIds.includes(day.entryId));
     if (days.length !== this.days.length) this.days = days;
     if (!this.#refused) void this.count();
@@ -132,7 +209,11 @@ export class DiaryCalendar {
 
   /** What was missed is read again. */
   resync(): void {
-    if (this.month) void this.showMonth(this.month);
+    const active = this.month;
+    this.#months.clear();
+    this.#pendingMonths.clear();
+    this.resyncVersion += 1;
+    if (active) void this.showMonth(active);
     void this.count(true);
   }
 

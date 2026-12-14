@@ -1,3 +1,4 @@
+<!-- fvoci: uses `size: "none"` so calendar nav buttons track `--cell-size` cleanly instead of inheriting `h-8` / `roomy:min-h-touch`. -->
 <script lang="ts">
 	import { Calendar as CalendarPrimitive } from "bits-ui";
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
@@ -22,7 +23,7 @@
 <CalendarPrimitive.PrevButton
 	bind:ref
 	class={cn(
-		buttonVariants({ variant }),
+		buttonVariants({ variant, size: "none" }),
 		"size-(--cell-size) bg-transparent p-0 select-none disabled:opacity-50",
 		"rtl:rotate-180",
 		className

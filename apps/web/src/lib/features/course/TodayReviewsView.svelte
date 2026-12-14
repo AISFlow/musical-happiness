@@ -106,7 +106,9 @@
   class={[!embedded && 'h-full overflow-y-auto overscroll-contain']}
   data-testid="today-reviews-screen"
 >
-  <div class={['flex w-full flex-col gap-5', !embedded && 'mx-auto max-w-4xl px-4 py-5 sm:px-6']}>
+  <div
+    class={['reviews-wrap flex w-full flex-col gap-5', !embedded && 'mx-auto px-4 py-5 sm:px-6']}
+  >
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         {#if !embedded}
@@ -152,9 +154,16 @@
     {/if}
 
     {#if (store.status === 'idle' || store.status === 'loading') && store.items.length === 0}
-      <p class="py-10 text-center text-sm text-muted-foreground" role="status">
-        {m.app_loading()}
-      </p>
+      <div class="reviews-grid" role="status" data-testid="today-reviews-skeleton">
+        <span class="sr-only">{m.app_loading()}</span>
+        {#each [0, 1] as slot (slot)}
+          <div class="grid animate-pulse gap-2.5 rounded-xl border p-4" aria-hidden="true">
+            <div class="h-4 w-24 rounded bg-muted"></div>
+            <div class="h-5 w-48 rounded bg-muted"></div>
+            <div class="h-4 w-36 rounded bg-muted"></div>
+          </div>
+        {/each}
+      </div>
     {:else if store.status === 'failed'}
       <div class="flex flex-col items-center gap-3 py-10 text-center" role="alert">
         <p class="text-sm text-muted-foreground">{m.app_problem_load()}</p>
@@ -177,7 +186,7 @@
         <p class="max-w-sm text-xs text-muted-foreground">{m.today_reviews_empty_hint()}</p>
       </div>
     {:else}
-      <ul class="flex flex-col gap-3" data-testid="today-reviews-list">
+      <ul class="reviews-grid" data-testid="today-reviews-list">
         {#each store.items as item (item.id)}
           {@const busy = store.busyIds.has(item.id)}
           {@const expanding = completingId === item.id}
@@ -211,7 +220,7 @@
                 </div>
                 <a
                   href={unitHref(item)}
-                  class="truncate text-base font-semibold text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
+                  class="truncate text-base font-medium text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
                   data-testid="today-review-open"
                   onclick={(event) => {
                     openLink(event, item);
@@ -276,3 +285,27 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .reviews-wrap {
+    max-width: 56rem;
+  }
+
+  .reviews-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+  }
+
+  @media (min-width: 90rem) {
+    .reviews-wrap {
+      max-width: 90rem;
+    }
+
+    .reviews-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+  }
+</style>

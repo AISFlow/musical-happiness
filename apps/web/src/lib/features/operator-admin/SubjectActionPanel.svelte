@@ -381,20 +381,6 @@
           {user.isAdmin ? m.operator_action_revoke_admin() : m.operator_action_grant_admin()}
         </span>
       </Button>
-
-      <Button
-        type="button"
-        variant="destructive"
-        class="roomy:min-h-touch"
-        disabled={working}
-        data-testid="operator-action-erase"
-        onclick={() => {
-          if (requireReason()) eraseDialogOpen = true;
-        }}
-      >
-        <Trash2Icon class="size-4" aria-hidden="true" />
-        <span>{m.operator_action_erase()}</span>
-      </Button>
     </div>
 
     <div class="grid gap-2 border-t pt-3 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -425,6 +411,22 @@
       >
         <KeyRoundIcon class="size-4" aria-hidden="true" />
         <span>{m.operator_action_release_sso()}</span>
+      </Button>
+    </div>
+
+    <div class="operator-danger-zone flex flex-wrap items-center justify-between gap-2">
+      <Button
+        type="button"
+        variant="destructive"
+        class="roomy:min-h-touch"
+        disabled={working}
+        data-testid="operator-action-erase"
+        onclick={() => {
+          if (requireReason()) eraseDialogOpen = true;
+        }}
+      >
+        <Trash2Icon class="size-4" aria-hidden="true" />
+        <span>{m.operator_action_erase()}</span>
       </Button>
     </div>
 

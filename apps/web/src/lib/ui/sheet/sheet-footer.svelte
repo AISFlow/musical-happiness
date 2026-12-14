@@ -1,3 +1,4 @@
+<!-- fvoci: shrink-0 keeps sheet footers pinned below scrollable body content. -->
 <script lang="ts">
 	import { cn, type WithElementRef } from "$lib/utils.js";
 	import type { HTMLAttributes } from "svelte/elements";
@@ -13,7 +14,7 @@
 <div
 	bind:this={ref}
 	data-slot="sheet-footer"
-	class={cn("gap-2 p-4 mt-auto flex flex-col", className)}
+	class={cn("gap-2 p-4 mt-auto flex shrink-0 flex-col", className)}
 	{...restProps}
 >
 	{@render children?.()}

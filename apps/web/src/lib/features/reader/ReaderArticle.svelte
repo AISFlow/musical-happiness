@@ -223,10 +223,12 @@
         >
           <span class="glyph" aria-hidden="true">A+</span>
         </IconButton>
+        <span class="tools-sep" aria-hidden="true"></span>
         <IconButton
           label={m.reader_item_delete()}
           disabled={store.busy}
           data-testid="reader-delete"
+          class="text-muted-foreground hover:text-destructive"
           onclick={() => (confirmingDelete = true)}
         >
           <Trash2Icon />
@@ -255,7 +257,7 @@
   <div class="reader-columns">
     <div class="doc-wrap" bind:this={wrap}>
       <div
-        class="doc"
+        class="reader-doc"
         bind:this={body}
         data-testid="reader-body"
         {@attach draw}
@@ -300,6 +302,14 @@
     color: var(--foreground);
   }
 
+  .tools-sep {
+    width: 1px;
+    height: 1.25rem;
+    margin-inline: 0.25rem;
+    align-self: center;
+    background: var(--border);
+  }
+
   .glyph {
     font-size: 0.8125rem;
     font-weight: 600;
@@ -312,7 +322,7 @@
   .title {
     margin-top: 1rem;
     font-size: 1.75rem;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.25;
     text-wrap-style: balance;
   }
@@ -372,124 +382,6 @@
 
   [data-serif='true'] .doc-wrap {
     font-family: ui-serif, Georgia, 'Noto Serif KR', serif;
-  }
-
-  .doc {
-    overflow-wrap: anywhere;
-  }
-
-  .doc :global(:where(p, ul, ol, blockquote, pre, .reader-table, hr)) {
-    margin-block: 0 1.1em;
-  }
-
-  .doc :global(:where(h2, h3, h4)) {
-    margin-block: 1.6em 0.6em;
-    font-weight: 700;
-    line-height: 1.3;
-  }
-
-  .doc :global(h2) {
-    font-size: 1.4em;
-  }
-
-  .doc :global(h3) {
-    font-size: 1.2em;
-  }
-
-  .doc :global(h4) {
-    font-size: 1.05em;
-  }
-
-  .doc :global(:where(ul, ol)) {
-    padding-inline-start: 1.5em;
-  }
-
-  .doc :global(ul) {
-    list-style: disc;
-  }
-
-  .doc :global(ol) {
-    list-style: decimal;
-  }
-
-  .doc :global(blockquote) {
-    padding-inline-start: 1em;
-    border-inline-start: 3px solid var(--border);
-    color: var(--muted-foreground);
-  }
-
-  .doc :global(:where(code, pre)) {
-    border-radius: calc(var(--radius) - 2px);
-    background: var(--muted);
-    font-family: var(--font-mono-stack);
-    font-size: 0.875em;
-  }
-
-  .doc :global(code) {
-    padding: 0.1em 0.3em;
-  }
-
-  .doc :global(pre) {
-    overflow-x: auto;
-    padding: 0.75em 1em;
-  }
-
-  .doc :global(pre code) {
-    padding: 0;
-    background: none;
-  }
-
-  .doc :global(a) {
-    color: var(--primary);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-
-  .doc :global(.reader-table) {
-    overflow-x: auto;
-  }
-
-  .doc :global(table) {
-    border-collapse: collapse;
-    font-size: 0.9em;
-  }
-
-  .doc :global(:where(th, td)) {
-    padding: 0.35em 0.6em;
-    border: 1px solid var(--border);
-    text-align: start;
-  }
-
-  .doc :global(hr) {
-    border: 0;
-    border-top: 1px solid var(--border);
-  }
-
-  .doc :global(mark) {
-    border-radius: 2px;
-    color: inherit;
-    scroll-margin-block: 6rem;
-  }
-
-  .doc :global(.reader-mark-yellow) {
-    background: var(--option-yellow);
-  }
-
-  .doc :global(.reader-mark-green) {
-    background: var(--option-green);
-  }
-
-  .doc :global(.reader-mark-blue) {
-    background: var(--option-blue);
-  }
-
-  .doc :global(.reader-mark-pink) {
-    background: var(--option-pink);
-  }
-
-  .doc :global(mark[data-fsrs-anchor-hit='true']) {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
   }
 
   .mark-at {

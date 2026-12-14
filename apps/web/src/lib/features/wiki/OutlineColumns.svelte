@@ -29,6 +29,7 @@
 
   import OutlineNav from './OutlineNav.svelte';
   import type { PageOutline } from './page-outline.svelte.ts';
+  import './wiki-wide.css';
 
   interface Props {
     outline: PageOutline;
@@ -116,7 +117,7 @@
 <div data-outline-columns class={[laidOut && 'grid']} style:grid-template-columns={columnsTemplate}>
   {#if column}
     <div
-      class="side sticky top-0 col-start-3 row-start-1 flex min-h-0 max-w-64 flex-col self-start pt-6 pr-4 pb-4"
+      class="side wiki-wide-aside sticky top-0 col-start-3 row-start-1 flex min-h-0 max-w-64 flex-col self-start pt-6 pr-4 pb-4"
       style:max-height="{outline.height}px"
       data-testid={beside ? 'page-outline-beside' : 'page-aside-column'}
     >

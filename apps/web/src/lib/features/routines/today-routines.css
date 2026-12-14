@@ -1,0 +1,88 @@
+.today-routines-strip {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.today-routines-strip .head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.today-routines-strip h2 {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.today-routines-strip a {
+  display: inline-flex;
+  min-height: var(--spacing-touch);
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+
+.today-routines-strip ul {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-width: thin;
+}
+
+.today-routines-strip li {
+  flex: none;
+}
+
+.today-routines-strip button {
+  display: flex;
+  min-height: var(--spacing-touch);
+  max-width: 16rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--card);
+  text-align: start;
+}
+
+.today-routines-strip button.done {
+  border-color: var(--hue);
+  background: var(--hue-soft);
+}
+
+.today-routines-strip button.done > svg {
+  color: var(--hue);
+}
+
+.today-routines-strip button:focus-visible,
+.today-routines-strip a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.today-routines-strip .icon {
+  font-size: 1.125rem;
+}
+
+.today-routines-strip .text {
+  display: grid;
+  min-width: 0;
+}
+
+.today-routines-strip .title {
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-routines-strip .meta {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}

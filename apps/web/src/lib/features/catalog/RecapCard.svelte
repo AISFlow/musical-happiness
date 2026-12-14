@@ -175,7 +175,7 @@
     outline-offset: -2px;
   }
   .title {
-    font-weight: 700;
+    font-weight: 500;
   }
   .fold :global(svg) {
     width: 1rem;
@@ -211,7 +211,7 @@
   dd {
     margin: 0;
     font-size: 1.5rem;
-    font-weight: 700;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .panels {
@@ -227,7 +227,7 @@
     margin: 0 0 0.5rem;
     color: var(--muted-foreground);
     font-size: 0.75rem;
-    font-weight: 600;
+    font-weight: 500;
   }
   .bars {
     display: grid;

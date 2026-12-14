@@ -264,8 +264,8 @@ describe('MyTimeScreen natural duration, quick chips, anchor/kind defaults, and 
   });
 });
 
-describe('SpaceBadge privacy popover and TodayHubPage onboarding / counts / 1-tap unit complete', () => {
-  it('opens and closes the personal-space privacy reassurance popover cleanly', async () => {
+describe('SpaceBadge calm badge and TodayHubPage onboarding / counts / 1-tap unit complete', () => {
+  it('renders an understated personal-space lock badge with no defensive privacy popover', async () => {
     const made = setup();
     await made.workspace.load();
     const ownWs = made.workspace.workspaces.find((w) => w.kind === 'personal');
@@ -273,16 +273,12 @@ describe('SpaceBadge privacy popover and TodayHubPage onboarding / counts / 1-ta
     await made.workspace.enter(ownWs.id);
 
     render(SpaceBadge, { workspace: made.workspace });
-    const badgeBtn = screen.getByTestId('own-space-badge');
-    await fireEvent.click(badgeBtn);
-
-    const popover = await screen.findByTestId('own-space-privacy-popover');
-    expect(popover).toHaveTextContent('Diaries stay inside your personal space');
-    expect(popover).not.toHaveTextContent('0%');
-    await fireEvent.click(screen.getByTestId('close-own-space-privacy'));
-    await waitFor(() => {
-      expect(screen.queryByTestId('own-space-privacy-popover')).toBeNull();
-    });
+    const badge = screen.getByTestId('own-space-badge');
+    expect(badge.tagName).toBe('SPAN');
+    expect(badge).toHaveAttribute('data-own-space', '');
+    expect(badge).toHaveTextContent('My space');
+    await fireEvent.click(badge);
+    expect(screen.queryByTestId('own-space-privacy-popover')).toBeNull();
   });
 
   it('shows welcome card when empty, then tab counts and 1-tap unit completion when a unit is due', async () => {

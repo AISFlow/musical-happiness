@@ -194,7 +194,7 @@
   .map-pin text {
     fill: var(--primary-foreground);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     pointer-events: none;
   }
   .map-star {

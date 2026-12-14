@@ -86,4 +86,6 @@ export interface PageBannerHost {
   clear(): Promise<void>;
   uploadCover(file: File): Promise<PageAppearance>;
   coverUrl(appearance: PageAppearance): string | undefined;
+  /** Maps a rejected write/upload error to a localized reader-actionable line, if known. */
+  reasonOf?: ((error: unknown) => string | undefined) | undefined;
 }

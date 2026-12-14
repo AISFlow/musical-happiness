@@ -57,7 +57,7 @@
 <aside
   aria-label={m.graph_title()}
   data-testid="graph-summary"
-  class="flex max-h-full min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border bg-background p-3 shadow-sm"
+  class="flex max-h-full min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border bg-background p-3"
 >
   <div class="flex items-start gap-2">
     <div class="min-w-0 flex-1">
@@ -67,7 +67,7 @@
           container: node.containerTitle || untitled(),
         })}
       </p>
-      <h2 class="text-base font-semibold break-words" data-testid="graph-summary-title">
+      <h2 class="text-base font-medium break-words" data-testid="graph-summary-title">
         {node.title || untitled()}
       </h2>
     </div>

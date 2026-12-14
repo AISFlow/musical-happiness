@@ -39,7 +39,7 @@
 
 {#if trips.length > 0}
   <section class="grid min-w-0 grid-cols-1 gap-2" data-testid="today-hub-trips">
-    <h3 class="text-sm font-semibold text-muted-foreground">{m.today_trip_title()}</h3>
+    <h3 class="text-sm font-medium text-muted-foreground">{m.today_trip_title()}</h3>
     <ul class="grid grid-cols-1 gap-1.5">
       {#each trips as trip (trip.containerId)}
         <li class="min-w-0">

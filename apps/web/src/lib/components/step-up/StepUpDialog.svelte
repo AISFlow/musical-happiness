@@ -8,9 +8,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
-  import { provideDialogFocus } from '$lib/layout/dialog-focus.svelte.ts';
   import { passkeysSupported } from '$lib/logic/webauthn.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -32,11 +32,11 @@
   let { prompt, ways, onPassword, onPasskey, describe }: Props = $props();
 
   const uid = $props.id();
-  let content = $state<HTMLElement | null>(null);
   let field = $state<HTMLInputElement | null>(null);
   let password = $state('');
   let problem = $state('');
-  let working = $state(false);
+  let working = $state<'passkey' | 'password' | null>(null);
+  const busy = $derived(working !== null);
   let shown = $state.raw<{ password: boolean; passkey: boolean } | undefined>(undefined);
   let attemptTurn = 0;
 
@@ -47,7 +47,7 @@
     const turn = prompt.turn;
     const read = ways;
     attemptTurn += 1;
-    working = false;
+    working = null;
     problem = '';
     shown = undefined;
     if (!open) {
@@ -76,23 +76,19 @@
 
   function close(): void {
     attemptTurn += 1;
-    working = false;
+    working = null;
     password = '';
     problem = '';
     prompt.closed();
   }
 
   closeOnBack(() => prompt.open, close);
-  const dialogFocus = provideDialogFocus(() => prompt.open);
-  $effect(() => {
-    dialogFocus.bindSurface(content);
-  });
 
-  async function attempt(step: () => Promise<void>): Promise<void> {
-    if (working || !prompt.open) return;
+  async function attempt(method: 'passkey' | 'password', step: () => Promise<void>): Promise<void> {
+    if (working !== null || !prompt.open) return;
     const run = ++attemptTurn;
     const promptTurn = prompt.turn;
-    working = true;
+    working = method;
     problem = '';
     try {
       await step();
@@ -106,7 +102,7 @@
       if (run !== attemptTurn || prompt.turn !== promptTurn) return;
       field?.focus();
     } finally {
-      if (run === attemptTurn) working = false;
+      if (run === attemptTurn) working = null;
     }
   }
 </script>
@@ -120,12 +116,8 @@
   }
 >
   <Dialog.Content
-    bind:ref={content}
     data-testid="step-up-dialog"
     class="w-[min(26rem,calc(100%-2rem))] max-w-none sm:max-w-none"
-    onCloseAutoFocus={(event: Event) => {
-      dialogFocus.restore(event, content);
-    }}
   >
     <Dialog.Header>
       <Dialog.Title id="{uid}-title">{m.step_up_title()}</Dialog.Title>
@@ -140,8 +132,9 @@
             type="button"
             variant={shown.password ? 'outline' : 'default'}
             class="roomy:min-h-touch"
-            disabled={working}
-            onclick={() => void attempt(onPasskey)}
+            disabled={busy}
+            aria-busy={working === 'passkey' ? 'true' : undefined}
+            onclick={() => void attempt('passkey', onPasskey)}
             data-testid="step-up-passkey"
           >
             {m.step_up_with_passkey()}
@@ -154,7 +147,7 @@
             onsubmit={(event: SubmitEvent) => {
               event.preventDefault();
               const entered = password;
-              void attempt(() => onPassword(entered));
+              void attempt('password', () => onPassword(entered));
             }}
           >
             <div class="grid gap-1.5">
@@ -172,14 +165,9 @@
                 class="roomy:h-touch roomy:text-base"
               />
             </div>
-            <Button
-              type="submit"
-              class="roomy:min-h-touch"
-              disabled={working}
-              data-testid="step-up-submit"
-            >
-              {working ? m.step_up_working() : m.step_up_submit()}
-            </Button>
+            <SubmitButton working={working === 'password'} disabled={busy} testId="step-up-submit">
+              {working === 'password' ? m.step_up_working() : m.step_up_submit()}
+            </SubmitButton>
           </form>
         {:else if !shown.passkey}
           <p class="text-sm text-muted-foreground" data-testid="step-up-none">

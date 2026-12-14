@@ -1,4 +1,4 @@
-<!-- fvoci: the close label is a translated message, not fixed English. -->
+<!-- fvoci: the close label is a translated message, shrink-0 preserves sticky footer rhythm in flex dialogs, and the close button meets touch targets. -->
 <script lang="ts">
 	import { m } from "$lib/i18n/paraglide/messages.js";
 	import { Dialog as DialogPrimitive } from "bits-ui";
@@ -20,14 +20,14 @@
 <div
 	bind:this={ref}
 	data-slot="dialog-footer"
-	class={cn("bg-muted/50 -mx-4 -mb-4 rounded-b-xl border-t p-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
+	class={cn("bg-muted/50 -mx-4 -mb-4 shrink-0 rounded-b-xl border-t p-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
 	{...restProps}
 >
 	{@render children?.()}
 	{#if showCloseButton}
 		<DialogPrimitive.Close>
 			{#snippet child({ props })}
-				<Button variant="outline" {...props}>{m.ui_close()}</Button>
+				<Button variant="outline" class="roomy:min-h-touch" {...props}>{m.ui_close()}</Button>
 			{/snippet}
 		</DialogPrimitive.Close>
 	{/if}

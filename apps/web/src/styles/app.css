@@ -84,6 +84,8 @@
   --container-medium: 37.5rem;
   /* page: 840px. From here the sidebar is fixed and a card is a dialog. */
   --container-expanded: 52.5rem;
+  /* page: 1440px. Wide desktop layout for 1920x1080 and 2560x1440 monitors (`page.wide`). */
+  --container-wide: 90rem;
   /* pane: 544px, two kanban columns of 16rem and what is between them. */
   --container-columns: 34rem;
   /* pane: 992px, the wide pane: kanban and table columns widen, "Share" has its word. */
@@ -401,6 +403,9 @@
   --spacing: 0.25rem;
   /* Smallest side of anything a finger has to hit. */
   --spacing-touch: 2.75rem;
+  /* Typography weight restraint: 400 body, 500 section headings/emphasis, 600 page titles (never 700+ chrome bloat). */
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
 }
 
 @theme inline {
@@ -478,10 +483,14 @@
   }
 
   code,
-  kbd,
   samp,
   pre {
     @apply font-mono;
+  }
+
+  /* Keyboard hints are interface chrome, not code samples. */
+  kbd {
+    @apply font-sans;
   }
 
   /*
@@ -627,6 +636,17 @@ html[data-pane-resizing] * {
   backdrop-filter: blur(var(--scrim-blur));
 }
 
+/* Expand invisible hit targets of compact switches and checkboxes to an exact 44px (`--spacing-touch`) in roomy density. */
+[data-density='comfortable'] :is([data-slot='switch'], [data-slot='checkbox'])::after {
+  inset: min(0px, (100% - var(--spacing-touch)) / 2);
+}
+
+@media (pointer: coarse) {
+  :root:not([data-density]) :is([data-slot='switch'], [data-slot='checkbox'])::after {
+    inset: min(0px, (100% - var(--spacing-touch)) / 2);
+  }
+}
+
 /*
  * What is on its way out (a sheet, a dialog, a menu, the layer behind one)
  * takes no press, and stays as its exit left it until it is removed.
@@ -675,5 +695,9 @@ html[data-pane-resizing] * {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  [data-slot='button']:active {
+    translate: none !important;
   }
 }

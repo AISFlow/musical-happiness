@@ -48,36 +48,38 @@
 
 {#if groups.length === 1 && groups[0]}
   {@const only = groups[0]}
-  <div class="flex flex-wrap items-center gap-3" data-print-hide>
+  <div class="flex min-w-0 flex-wrap items-center gap-2" data-print-hide>
     <Button
       variant="outline"
       size="sm"
-      class="shrink-0 gap-1.5 roomy:min-h-touch"
+      class="max-w-full min-w-0 gap-1.5 roomy:min-h-touch"
       data-testid="today-goal-checkins"
       data-workspace-id={only.workspaceId}
       onclick={() => {
         onOpen(only.workspaceId);
       }}
     >
-      <TargetIcon class="size-3.5" aria-hidden="true" />
-      {countLabel(only.count, more)}
+      <TargetIcon class="size-3.5 shrink-0" aria-hidden="true" />
+      <span class="truncate">{countLabel(only.count, more)}</span>
     </Button>
   </div>
 {:else if groups.length > 1}
-  <div class="flex flex-wrap items-center gap-3" data-print-hide>
+  <div class="flex min-w-0 flex-wrap items-center gap-2" data-print-hide>
     {#each groups as group (group.workspaceId)}
+      {@const label = `${group.name} · ${countLabel(group.count, false)}`}
       <Button
         variant="outline"
         size="sm"
-        class="shrink-0 gap-1.5 roomy:min-h-touch"
+        class="max-w-full min-w-0 gap-1.5 roomy:min-h-touch"
+        title={label}
         data-testid="today-goal-checkins"
         data-workspace-id={group.workspaceId}
         onclick={() => {
           onOpen(group.workspaceId);
         }}
       >
-        <TargetIcon class="size-3.5" aria-hidden="true" />
-        {group.name} · {countLabel(group.count, false)}
+        <TargetIcon class="size-3.5 shrink-0" aria-hidden="true" />
+        <span class="truncate">{label}</span>
       </Button>
     {/each}
   </div>

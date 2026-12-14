@@ -1,0 +1,117 @@
+/*
+ * Journal loading skeleton and wide-monitor reading tier styles, loaded lazily
+ * with JournalPage / JournalScreen (+0 B to pre-auth boot index-*.css).
+ */
+.journal-skeleton-shell {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.journal-skeleton-rail {
+  display: none;
+  width: 18rem;
+  flex: none;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-inline-end: 1px solid var(--border);
+  background: var(--sidebar);
+  padding: 0.75rem;
+}
+
+.journal-skeleton-doc {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 48rem;
+  margin-inline: auto;
+  align-content: start;
+  gap: 0.875rem;
+  padding: 1.5rem 1rem;
+}
+
+.journal-skeleton-shell[data-wide='true'] > .journal-skeleton-doc {
+  max-width: none;
+}
+
+.journal-skeleton-bar {
+  height: 0.875rem;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.journal-skeleton-cta {
+  height: 2rem;
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.journal-skeleton-entry {
+  display: grid;
+  gap: 0.375rem;
+  padding: 0.5rem;
+}
+
+.journal-skeleton-title {
+  height: 2rem;
+  width: 58%;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.journal-skeleton-meta {
+  height: 1.25rem;
+  width: 42%;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.journal-skeleton-w90 {
+  width: 90%;
+}
+
+.journal-skeleton-w78 {
+  width: 78%;
+}
+
+.journal-skeleton-w65 {
+  width: 65%;
+}
+
+@container pane (min-width: 34rem) {
+  .journal-skeleton-rail {
+    display: flex;
+  }
+
+  .journal-skeleton-doc {
+    padding: 1.5rem 2rem;
+  }
+}
+
+/*
+ * Wide-monitor reading tier (`@container pane (min-width: 90rem)`): frames the
+ * timeline rail beside a 48rem-52rem reading column within 90rem when wide
+ * content mode is off, without fighting `PaneResizer` rail widths or narrow split panes.
+ */
+.journal-workbench {
+  width: 100%;
+}
+
+@container pane (min-width: 90rem) {
+  .journal-workbench:not([data-wide='true']),
+  .journal-skeleton-shell:not([data-wide='true']) {
+    max-width: 90rem;
+    margin-inline: auto;
+  }
+}
+
+@container doc (min-width: 68rem) {
+  .journal-article-measure:not([data-wide]),
+  .journal-skeleton-shell:not([data-wide='true']) > .journal-skeleton-doc {
+    max-width: 52rem;
+  }
+}

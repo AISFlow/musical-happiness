@@ -1,0 +1,158 @@
+/*
+ * BoardPage lazy skeleton styles: layout-shift-free board loading skeleton
+ * matching the 3rem ViewHeader height and responsive column placeholders.
+ * Loaded lazily with BoardLoadingSkeleton so pre-auth boot CSS stays at +0 B.
+ */
+.board-skeleton {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.board-skeleton-header {
+  display: flex;
+  height: 3rem;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  padding-inline: 1rem;
+}
+
+.board-skeleton-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.board-skeleton-pill {
+  height: 1.25rem;
+  width: 8rem;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.board-skeleton-icon {
+  display: none;
+  height: 1.75rem;
+  width: 1.75rem;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.board-skeleton-cta {
+  height: 2rem;
+  width: 4.5rem;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.board-skeleton-columns {
+  display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+
+.board-skeleton-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  padding: 0.75rem;
+}
+
+.board-skeleton-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-inline: 0.25rem;
+}
+
+.board-skeleton-col-extra {
+  display: none;
+}
+
+.board-skeleton-card {
+  display: grid;
+  gap: 0.5rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--background);
+  padding: 0.75rem;
+}
+
+.board-skeleton-line {
+  height: 0.875rem;
+  width: 75%;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.board-skeleton-line-short {
+  height: 0.75rem;
+  width: 50%;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.board-skeleton-col-title {
+  height: 1rem;
+  width: 6rem;
+  border-radius: var(--radius-sm);
+  background: var(--background);
+}
+
+.board-skeleton-col-count {
+  height: 1rem;
+  width: 1.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--background);
+}
+
+@container pane (min-width: 34rem) {
+  .board-skeleton-columns {
+    grid-template-columns: repeat(2, minmax(0, 17rem));
+  }
+
+  .board-skeleton-col-md {
+    display: flex;
+  }
+}
+
+@container pane (min-width: 62rem) {
+  .board-skeleton-icon {
+    display: block;
+  }
+
+  .board-skeleton-columns {
+    grid-template-columns: repeat(3, minmax(0, 17rem));
+    gap: 1rem;
+    padding: 1rem;
+  }
+
+  .board-skeleton-col-lg {
+    display: flex;
+  }
+}
+
+@container pane (min-width: 90rem) {
+  .board-skeleton-columns {
+    grid-template-columns: repeat(4, minmax(0, 19rem));
+    gap: 1rem;
+    padding: 1rem 1.5rem;
+  }
+
+  .board-skeleton-col-xl {
+    display: flex;
+  }
+}

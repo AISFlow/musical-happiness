@@ -91,10 +91,10 @@
 </script>
 
 <div
-  class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6"
+  class="meetings-wrap mx-auto flex w-full flex-col gap-4 px-4 py-6 sm:px-6"
   data-testid="course-meetings-tab"
 >
-  <header class="flex flex-wrap items-start justify-between gap-3">
+  <header class="flex flex-wrap items-start justify-between gap-3 border-b pb-3">
     <div class="min-w-0 flex-1">
       <h2 class="text-xl font-semibold">{m.course_meetings_title()}</h2>
       <p class="mt-0.5 text-sm text-muted-foreground">{m.course_meetings_subtitle()}</p>
@@ -120,7 +120,16 @@
       </Button>
     </div>
   {:else if !course.events.meetingsLoaded}
-    <p class="py-8 text-center text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
+    <div class="meetings-grid" role="status" data-testid="meetings-skeleton">
+      <span class="sr-only">{m.app_loading()}</span>
+      {#each [0, 1] as slot (slot)}
+        <div class="grid animate-pulse gap-2.5 rounded-lg border p-4" aria-hidden="true">
+          <div class="h-5 w-48 rounded bg-muted"></div>
+          <div class="h-4 w-36 rounded bg-muted"></div>
+          <div class="h-12 w-full rounded bg-muted/60"></div>
+        </div>
+      {/each}
+    </div>
   {:else if meetings.length === 0}
     <div
       class="flex flex-col items-center gap-3 rounded-lg border border-dashed px-6 py-10 text-center"
@@ -136,7 +145,7 @@
       {/if}
     </div>
   {:else}
-    <div class="flex flex-col gap-4">
+    <div class="meetings-grid">
       {#each meetings as meeting (meeting.id)}
         {@const focused = meeting.id === focusMeetingId}
         {@const locationUrl = safeHttpUrl(meeting.location)}
@@ -154,7 +163,7 @@
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0 flex-1">
-              <h3 class="text-base font-semibold break-words" data-testid="meeting-title">
+              <h3 class="text-base font-medium break-words" data-testid="meeting-title">
                 {meeting.title}
               </h3>
               <div
@@ -290,3 +299,27 @@
     />
   {/if}
 {/if}
+
+<style>
+  .meetings-wrap {
+    max-width: 52rem;
+  }
+
+  .meetings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  @media (min-width: 90rem) {
+    .meetings-wrap {
+      max-width: 90rem;
+    }
+
+    .meetings-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.25rem;
+    }
+  }
+</style>

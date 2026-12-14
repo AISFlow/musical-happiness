@@ -36,7 +36,7 @@
 <section
   aria-label={m.time_summary_total()}
   data-testid="time-summary-card"
-  class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground shadow-xs"
+  class="flex flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground"
 >
   <div class="flex flex-wrap items-baseline justify-between gap-2">
     <div>
@@ -82,7 +82,7 @@
           ></span>
           <span class="truncate font-medium">{kindLabel(kind)}</span>
         </span>
-        <span class="shrink-0 font-semibold tabular-nums">{formatHumanDuration(ms)}</span>
+        <span class="shrink-0 font-medium tabular-nums">{formatHumanDuration(ms)}</span>
       </div>
     {/each}
   </div>

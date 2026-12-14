@@ -46,6 +46,7 @@
   import type { UnitStore } from '$lib/state/unit.svelte.ts';
   import type { PageDraft } from '$lib/state/wiki-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   import { CoursePageState, redirectUnitIfNeeded } from './course-page-state.svelte.ts';
   import CourseDialogs from './CourseDialogs.svelte';
@@ -256,6 +257,8 @@
   });
 
   const hasUnits = $derived(course?.units.some((item) => item.kind !== 'chapter') ?? false);
+  const unitHref = (id: string): string =>
+    router.href({ workspaceId: workspaceIdOf(router.route), courseId, unitId: id });
   const reading = $derived(
     Boolean(
       course &&
@@ -278,8 +281,12 @@
 />
 
 {#if !course || course.status === 'idle' || course.status === 'loading'}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
+  <div class="flex h-full min-h-0" role="status" data-testid="course-skeleton">
+    <span class="sr-only">{m.app_loading()}</span>
+    <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6" aria-hidden="true">
+      <div class="h-8 w-48 animate-pulse rounded bg-muted"></div>
+      <div class="h-12 w-full animate-pulse rounded-lg bg-muted/60"></div>
+    </div>
   </div>
 {:else if course.missing}
   {@const store = course}
@@ -294,8 +301,16 @@
     }}
   />
 {:else if course.status === 'failed'}
-  <div class="grid h-full place-items-center p-6 text-center">
-    <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+  <div class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+    <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+    <Button
+      variant="outline"
+      size="sm"
+      class="roomy:min-h-touch"
+      onclick={() => void course.load({ unitId, activeTab })}
+    >
+      {m.app_retry()}
+    </Button>
   </div>
 {:else if open}
   {@const store = course}
@@ -356,12 +371,7 @@
             {treeOpen}
             {rules}
             creating={page.creating}
-            pageHref={(id: string) =>
-              router.href({
-                workspaceId: workspaceIdOf(router.route),
-                courseId,
-                unitId: id,
-              })}
+            pageHref={unitHref}
             {closeDrawer}
             onOpenUnit={page.openUnit}
             onCreateUnit={(draft: PageDraft, onCreated?: () => void) => {
@@ -438,12 +448,7 @@
             {unit}
             {openings}
             outlined={outline.source}
-            unitHref={(id: string) =>
-              router.href({
-                workspaceId: workspaceIdOf(router.route),
-                courseId,
-                unitId: id,
-              })}
+            {unitHref}
             onOpenUnit={page.openUnit}
             onEditor={(editor: TiptapEditor) => {
               unitEditor = { unitId: unit.unitId, editor };

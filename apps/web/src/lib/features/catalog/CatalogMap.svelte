@@ -201,7 +201,7 @@
   }
   .chosen h2 {
     font-size: 1rem;
-    font-weight: 700;
+    font-weight: 600;
   }
   .kicker,
   .where,

@@ -1,3 +1,4 @@
+<!-- fvoci: adds default 4px offset so tooltip arrow clears its trigger cleanly. -->
 <script lang="ts">
 	import { Tooltip as TooltipPrimitive } from "bits-ui";
 	import { cn } from "$lib/utils.js";
@@ -8,7 +9,7 @@
 	let {
 		ref = $bindable(null),
 		class: className,
-		sideOffset = 0,
+		sideOffset = 4,
 		side = "top",
 		children,
 		arrowClasses,

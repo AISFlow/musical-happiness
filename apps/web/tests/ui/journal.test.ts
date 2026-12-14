@@ -58,22 +58,48 @@ describe('Diary vs Journal naming and calm copy', () => {
     expect(en.new_kind_diary).toBe('Diary');
     expect(en.new_kind_journal).toBe('Journal');
 
-    const auditedKeys = [
-      'new_kind_diary_hint',
-      'new_kind_journal_hint',
+    // Removed defensive privacy popover keys stay deleted in both locales.
+    for (const removed of [
       'own_space_privacy_trigger',
       'own_space_privacy_title',
       'own_space_privacy_no_admins',
       'own_space_privacy_no_ai',
       'own_space_privacy_links',
+    ]) {
+      expect(Object.hasOwn(ko, removed), `ko.${removed}`).toBe(false);
+      expect(Object.hasOwn(en, removed), `en.${removed}`).toBe(false);
+    }
+
+    const auditedKeys = [
+      'new_kind_diary_hint',
+      'new_kind_journal_hint',
       'org_ai_hint',
+      'org_embeddings_hint',
+      'org_embeddings_why_personal_space',
+      'org_geo_hint',
+      'org_webhooks_hint',
+      'account_calendar_feed_hint',
+      'account_privacy_archive_contents',
+      'operator_scope_notice',
+      'operator_erase_description',
+      'migrate_obsidian_t3',
+      'migrate_evernote_t3',
       'today_hub_diary_empty',
     ];
     for (const key of auditedKeys) {
       for (const value of [ko[key] ?? '', en[key] ?? '']) {
-        expect(value).not.toMatch(/0%|원천 차단|5중|관리자도 열람 불가|5-way/u);
+        expect(value, key).not.toMatch(
+          /0%|원천 차단|5중|완벽하게|관리자도 열람 불가|기술적으로 열람|technically inaccessible|5-way|FORCE ROW LEVEL|행 수준 보안|플보시/iu,
+        );
       }
+      expect(ko[key] ?? '', `ko.${key}`).not.toContain('개인 공간');
     }
+
+    // Canonical `내 공간` normalization across all Korean UI strings.
+    for (const [key, value] of Object.entries(ko)) {
+      expect(value, `ko.${key}`).not.toContain('개인 공간');
+    }
+    expect(Object.keys(ko).sort()).toEqual(Object.keys(en).sort());
   });
 
   it('has the importers name the diary as its screen does', () => {

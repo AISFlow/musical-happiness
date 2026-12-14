@@ -71,7 +71,21 @@
   {#if unloaded}
     <p class="text-sm text-destructive" role="alert">{m.accounting_problem_failed()}</p>
   {:else if !bench || (bench.loading && (!status || (status.configured && Boolean(status.release) && !bench.dictionary)))}
-    <p class="text-sm text-muted-foreground" role="status">{m.accounting_loading()}</p>
+    <div class="panes" role="status" data-testid="accounting-skeleton">
+      <span class="sr-only">{m.accounting_loading()}</span>
+      <div class="catalog grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
+        <div class="h-5 w-36 rounded bg-muted"></div>
+        <div class="h-12 w-full rounded bg-muted/60"></div>
+      </div>
+      <div class="centre rounded-lg border p-4" aria-hidden="true">
+        <div class="h-6 w-48 animate-pulse rounded bg-muted"></div>
+        <div class="h-12 w-full animate-pulse rounded bg-muted/60"></div>
+      </div>
+      <div class="lineage grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
+        <div class="h-5 w-36 rounded bg-muted"></div>
+        <div class="h-12 w-full rounded bg-muted/60"></div>
+      </div>
+    </div>
   {:else if bench.loadProblem}
     <div class="grid justify-items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{problemText(bench.loadProblem)}</p>
@@ -148,9 +162,22 @@
       grid-template-columns: 15rem minmax(0, 1fr) 17rem;
       grid-template-areas: 'catalog centre lineage';
     }
+    .catalog,
     .lineage {
       position: sticky;
       top: 0;
+      max-block-size: calc(100dvh - 5rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+  }
+  @media (min-width: 90rem) {
+    .workbench {
+      padding: 1.25rem 1.5rem;
+    }
+    .panes {
+      grid-template-columns: 17rem minmax(0, 1fr) 20rem;
+      gap: 1.25rem;
     }
   }
   @media (min-width: 120rem) {

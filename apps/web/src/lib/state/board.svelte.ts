@@ -365,8 +365,16 @@ export class BoardStore {
     change: (board: Container) => Container,
     description = 'changeBoard',
     groupId?: string,
+    onError?: (error: unknown) => void,
   ): Promise<void> {
-    return changeBoardContainer(this, this.#runtime.boardWrites, change, description, groupId);
+    return changeBoardContainer(
+      this,
+      this.#runtime.boardWrites,
+      change,
+      description,
+      groupId,
+      onError,
+    );
   }
 
   moveProperty(propertyId: string, step: -1 | 1, among?: readonly string[]): Promise<void> {

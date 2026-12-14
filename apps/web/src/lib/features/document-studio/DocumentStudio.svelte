@@ -56,6 +56,7 @@
     withTab,
     type StudioTab,
   } from './studio-tabs.ts';
+  import './studio-layout.css';
   import StudioBanners from './StudioBanners.svelte';
   import StudioDocumentPane from './StudioDocumentPane.svelte';
   import StudioHeader from './StudioHeader.svelte';
@@ -436,7 +437,7 @@
       <aside
         class={[
           'studio-chrome',
-          compact ? 'absolute inset-0 z-10 flex' : 'flex w-80 shrink-0 border-s',
+          compact ? 'absolute inset-0 z-10 flex' : 'studio-inspector flex shrink-0 border-s',
         ]}
         aria-label={m.documentStudio_inspector()}
       >

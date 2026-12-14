@@ -200,8 +200,7 @@
   .expenses {
     display: grid;
     gap: 1rem;
-    max-width: 48rem;
-    padding: 1rem;
+    padding: 0.75rem 0;
   }
   .block {
     display: grid;
@@ -214,7 +213,7 @@
     gap: 0.5rem;
   }
   .block-title {
-    font-weight: 600;
+    font-weight: 500;
   }
   .muted {
     color: var(--muted-foreground);

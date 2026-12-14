@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
   import './routine-hues.css';
+  import './today-routines.css';
 
   import { onDestroy, untrack } from 'svelte';
 
@@ -29,6 +30,8 @@
     workspaceId: string;
     href: string;
     onOpenAll: () => void;
+    /** Reports whether the strip is loading, rendered routines, or confirmed empty. */
+    onPresence?: ((state: 'loading' | 'present' | 'empty') => void) | undefined;
   }
 
   interface PendingTap {
@@ -39,19 +42,29 @@
     readonly thisWeekDone: number;
   }
 
-  let { workspace, workspaceId, href, onOpenAll }: Props = $props();
+  let { workspace, workspaceId, href, onOpenAll, onPresence }: Props = $props();
 
   const locale = $derived(workspace.locale);
   const writes = new DayWrites<PendingTap>();
   const deviceToday = new DeviceToday(() => workspace.regional.timeZone);
   let strip = $state.raw<TodayRoutines | undefined>();
+  let status = $state<'loading' | 'ready'>('loading');
   let loadedFor: string | undefined;
   let reloadTurn = $state(0);
   let settled = 0;
   let disposed = false;
 
+  const presence = $derived<'loading' | 'present' | 'empty'>(
+    status === 'loading' ? 'loading' : strip && strip.routines.length > 0 ? 'present' : 'empty',
+  );
+
   onDestroy(() => {
     disposed = true;
+    onPresence?.('empty');
+  });
+
+  $effect(() => {
+    onPresence?.(presence);
   });
 
   function applyPending(answer: TodayRoutines, id: string): TodayRoutines {
@@ -81,11 +94,13 @@
     const _turn = reloadTurn;
     if (!load) {
       strip = undefined;
+      status = 'ready';
       return;
     }
     untrack(() => {
       if (loadedFor !== id) {
         strip = undefined;
+        status = 'loading';
         loadedFor = id;
       }
     });
@@ -101,10 +116,14 @@
             return;
           }
           strip = applyPending(answer, id);
+          status = 'ready';
           if (settled !== settledAtStart) reloadTurn += 1;
         },
         () => {
-          if (!disposed && !stop.signal.aborted) strip = undefined;
+          if (!disposed && !stop.signal.aborted) {
+            strip = undefined;
+            status = 'ready';
+          }
         },
       );
     return () => {
@@ -166,7 +185,11 @@
 </script>
 
 {#if strip && strip.routines.length > 0}
-  <section class="strip routine-hues" aria-labelledby="today-routines" data-testid="today-routines">
+  <section
+    class="today-routines-strip routine-hues"
+    aria-labelledby="today-routines"
+    data-testid="today-routines"
+  >
     <div class="head">
       <h2 id="today-routines">{m.routine_today_strip()}</h2>
       <a
@@ -187,7 +210,7 @@
         <li data-hue={routine.color}>
           <button
             type="button"
-            class:done
+            class={[done && 'done']}
             aria-pressed={routine.kind === 'check' ? done : undefined}
             aria-label={routine.kind === 'check'
               ? routine.title
@@ -227,94 +250,3 @@
     </ul>
   </section>
 {/if}
-
-<style>
-  .strip {
-    display: grid;
-    gap: 0.5rem;
-  }
-
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-  }
-
-  h2 {
-    font-size: 0.9375rem;
-    font-weight: 600;
-  }
-
-  a {
-    display: inline-flex;
-    min-height: var(--spacing-touch);
-    align-items: center;
-    gap: 0.25rem;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-  }
-
-  ul {
-    display: flex;
-    gap: 0.5rem;
-    overflow-x: auto;
-    padding-bottom: 0.25rem;
-    scrollbar-width: thin;
-  }
-
-  li {
-    flex: none;
-  }
-
-  button {
-    display: flex;
-    min-height: var(--spacing-touch);
-    max-width: 16rem;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.375rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    background: var(--card);
-    text-align: start;
-  }
-
-  button.done {
-    border-color: var(--hue);
-    background: var(--hue-soft);
-  }
-
-  button.done > :global(svg) {
-    color: var(--hue);
-  }
-
-  button:focus-visible,
-  a:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
-  .icon {
-    font-size: 1.125rem;
-  }
-
-  .text {
-    display: grid;
-    min-width: 0;
-  }
-
-  .title {
-    overflow: hidden;
-    font-size: 0.875rem;
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .meta {
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-</style>

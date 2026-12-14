@@ -10,14 +10,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { BannerState } from '$lib/components/page-banner/banner-state.svelte.ts';
 import type { CoverMenu } from '$lib/components/page-banner/cover-menu.ts';
 import PageBannerHeader from '$lib/components/page-banner/PageBannerHeader.svelte';
 import CardContent from '$lib/features/card/CardContent.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import {
   defaultAppearance,
+  MAX_COVER_BYTES,
   type PageAppearance,
   type PageBannerHost,
 } from '$lib/logic/appearance.ts';
+import { BackendError } from '$lib/state/backend.ts';
+import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
+import { reasonLine } from '$lib/state/problem-line.ts';
 
 import { boardOpened, setup } from '../state/support.ts';
 
@@ -230,5 +236,132 @@ describe("a card's cover on an open board the reader has not joined", () => {
     expect(joins).toHaveBeenCalledOnce();
     expect((await appearances.get(workspaceId, 'block', cardId)).coverKind).toBe('none');
     expect(made.workspace.problems).toHaveLength(0);
+  });
+});
+
+describe('BannerState reasonLine capture', () => {
+  it('records localized uploadError and saveError via reasonLine and clears them on retry or success', async () => {
+    const cases: [number, string, () => string][] = [
+      [422, 'unsupported_image_format', m.problem_unsupported_image_format],
+      [413, 'file_too_large', m.problem_file_too_large],
+      [507, 'storage_full', m.problem_storage_full],
+    ];
+    for (const [status, reason, expected] of cases) {
+      const state = new BannerState(
+        hostOf({
+          reasonOf: reasonLine,
+          uploadCover: () =>
+            Promise.reject(new BackendError(status as 413 | 422 | 507, { reason })),
+        }),
+        WORKSPACE,
+        'block',
+        CARD,
+      );
+      await state.handleFile(new File(['img'], 'cover.png', { type: 'image/png' }));
+      expect(state.uploadFailed).toBe(true);
+      expect(state.uploadError).toBe(expected());
+    }
+
+    // Generic upload error leaves uploadError undefined so templates keep their own fallback.
+    const generic = new BannerState(
+      hostOf({
+        reasonOf: reasonLine,
+        uploadCover: () => Promise.reject(new Error('network blip')),
+      }),
+      WORKSPACE,
+      'block',
+      CARD,
+    );
+    await generic.handleFile(new File(['img'], 'cover.png', { type: 'image/png' }));
+    expect(generic.uploadFailed).toBe(true);
+    expect(generic.uploadError).toBeUndefined();
+
+    // Client-side MAX_COVER_BYTES check populates uploadError with problem_file_too_large.
+    const oversized = new File([new Uint8Array(MAX_COVER_BYTES + 1)], 'huge.png', {
+      type: 'image/png',
+    });
+    await generic.handleFile(oversized);
+    expect(generic.uploadFailed).toBe(true);
+    expect(generic.uploadError).toBe(m.problem_file_too_large());
+
+    // applySave & removeCover capture saveError via reasonLine and reset on subsequent success.
+    let failSave = true;
+    const base = hostOf({ reasonOf: reasonLine });
+    const saving = new BannerState(
+      {
+        ...base,
+        save: (input) =>
+          failSave
+            ? Promise.reject(new BackendError(403, { reason: 'plan_limit' }))
+            : base.save(input),
+        clear: () => Promise.reject(new BackendError(409, { reason: 'version_conflict' })),
+      },
+      WORKSPACE,
+      'block',
+      CARD,
+    );
+    await saving.applySave({ coverKind: 'gradient', coverPreset: 'ocean' });
+    expect(saving.saveFailed).toBe(true);
+    expect(saving.saveError).toBe(m.problem_plan());
+
+    await saving.removeCover();
+    expect(saving.saveFailed).toBe(true);
+    expect(saving.saveError).toBe(m.problem_version_conflict());
+
+    failSave = false;
+    await saving.applySave({ coverKind: 'gradient', coverPreset: 'ocean' });
+    expect(saving.saveFailed).toBe(false);
+    expect(saving.saveError).toBeUndefined();
+
+    // pageAppearanceHost wires reasonOf to reasonLine automatically.
+    const made = setup();
+    const host = pageAppearanceHost({ backend: made.backend }, WORKSPACE, 'block', CARD);
+    expect(host?.reasonOf?.(new BackendError(507, { reason: 'storage_full' }))).toBe(
+      m.problem_storage_full(),
+    );
+  });
+
+  it('renders mapped uploadError and saveError in PageBannerHeader and falls back on generic errors', async () => {
+    let uploadRejection: Error = new BackendError(422, {
+      reason: 'unsupported_image_format',
+    });
+    const uploadHost = hostOf({
+      reasonOf: reasonLine,
+      uploadCover: () => Promise.reject(uploadRejection),
+    });
+    const first = render(PageBannerHeader, props(uploadHost));
+    await fireEvent.click(await screen.findByTestId('banner-add-cover'));
+    const fileInput = await screen.findByTestId('banner-file-input');
+
+    await fireEvent.change(fileInput, {
+      target: { files: [new File(['img'], 'bad.heic', { type: 'image/heic' })] },
+    });
+    expect(await screen.findByTestId('banner-upload-error')).toHaveTextContent(
+      m.problem_unsupported_image_format(),
+    );
+
+    uploadRejection = new Error('network blip');
+    await fireEvent.change(fileInput, {
+      target: { files: [new File(['img'], 'cover.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('banner-upload-error')).toHaveTextContent(m.banner_upload_failed());
+    });
+    first.unmount();
+
+    let saveRejection: Error = new BackendError(403, { reason: 'plan_limit' });
+    const saveHost = hostOf({
+      reasonOf: reasonLine,
+      save: () => Promise.reject(saveRejection),
+    });
+    render(PageBannerHeader, props(saveHost));
+    await fireEvent.click(await screen.findByTestId('banner-add-cover'));
+    expect(await screen.findByTestId('banner-save-error')).toHaveTextContent(m.problem_plan());
+
+    saveRejection = new Error('transient failure');
+    await fireEvent.click(screen.getByTestId('banner-preset-sunset'));
+    await waitFor(() => {
+      expect(screen.getByTestId('banner-save-error')).toHaveTextContent(m.banner_save_failed());
+    });
   });
 });

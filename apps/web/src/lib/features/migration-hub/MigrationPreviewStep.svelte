@@ -65,11 +65,11 @@
 </script>
 
 <section
-  class="grid gap-4 rounded-md border bg-card p-4"
+  class="grid gap-5 rounded-lg border bg-card p-5"
   aria-labelledby="{uid}-preview-heading"
   data-testid="migration-preview-step"
 >
-  <div class="flex flex-wrap items-center justify-between gap-2">
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
     <div class="grid min-w-0 gap-0.5">
       <h2 id="{uid}-preview-heading" class="text-base font-semibold text-foreground">
         {m.migrate_preview_heading()}
@@ -79,19 +79,19 @@
       </p>
     </div>
     <span
-      class="rounded-md border bg-muted px-2 py-1 text-xs font-medium text-foreground"
+      class="rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-foreground"
       data-testid="migration-detected-product"
     >
       {m.migrate_detected_badge({ product: inspection.sourceProduct })}
     </span>
   </div>
 
-  <div class="grid gap-2.5 rounded-md border bg-muted/30 p-3 text-xs">
+  <div class="grid gap-2.5 rounded-md bg-muted/30 p-3.5 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-muted-foreground">{m.migrate_target_modules()}</span>
       <ul class="flex flex-wrap gap-1.5" data-testid="migration-target-modules">
         {#each inspection.targetModules as mod (mod)}
-          <li class="rounded border bg-background px-2 py-0.5 font-medium text-foreground">
+          <li class="rounded bg-background px-2 py-0.5 font-medium text-foreground">
             {moduleLabelOf(mod)}
           </li>
         {/each}
@@ -119,50 +119,51 @@
     </div>
   </div>
 
-  <label
-    for="{uid}-skip-dup"
-    class="inline-flex min-h-touch cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-2 text-xs text-foreground"
-  >
-    <input
-      id="{uid}-skip-dup"
-      type="checkbox"
-      class="accent-primary"
-      checked={skipDuplicates}
-      disabled={committing}
-      data-testid="migration-skip-duplicates"
-      onchange={(event) => {
-        onSkipDuplicatesChange(event.currentTarget.checked);
-      }}
-    />
-    <span>{m.migrate_skip_duplicates()}</span>
-  </label>
-
-  {#if inspection.detectedFormat === 'anki'}
+  <div class="grid gap-2 border-t pt-3">
     <label
-      for="{uid}-keep-scheduling"
-      class="inline-flex min-h-touch cursor-pointer items-center gap-2 rounded-md border bg-background px-3 py-2 text-xs text-foreground"
+      for="{uid}-skip-dup"
+      class="inline-flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-muted/40"
     >
       <input
-        id="{uid}-keep-scheduling"
+        id="{uid}-skip-dup"
         type="checkbox"
         class="accent-primary"
-        checked={keepScheduling}
+        checked={skipDuplicates}
         disabled={committing}
-        data-testid="migration-keep-scheduling"
+        data-testid="migration-skip-duplicates"
         onchange={(event) => {
-          onKeepSchedulingChange(event.currentTarget.checked);
+          onSkipDuplicatesChange(event.currentTarget.checked);
         }}
       />
-      <span>{m.migrate_keep_scheduling()}</span>
+      <span>{m.migrate_skip_duplicates()}</span>
     </label>
-  {/if}
+
+    {#if inspection.detectedFormat === 'anki'}
+      <label
+        for="{uid}-keep-scheduling"
+        class="inline-flex min-h-touch cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-muted/40"
+      >
+        <input
+          id="{uid}-keep-scheduling"
+          type="checkbox"
+          class="accent-primary"
+          checked={keepScheduling}
+          disabled={committing}
+          data-testid="migration-keep-scheduling"
+          onchange={(event) => {
+            onKeepSchedulingChange(event.currentTarget.checked);
+          }}
+        />
+        <span>{m.migrate_keep_scheduling()}</span>
+      </label>
+    {/if}
+  </div>
 
   {#if inspection.warnings.length > 0}
-    <details
-      class="rounded-md border bg-muted/30 p-2.5 text-xs"
-      data-testid="migration-preview-warnings"
-    >
-      <summary class="cursor-pointer font-medium text-foreground">
+    <details class="border-t pt-3 text-xs" data-testid="migration-preview-warnings">
+      <summary
+        class="flex min-h-9 cursor-pointer items-center font-medium text-foreground roomy:min-h-touch"
+      >
         {m.migrate_warnings_heading({ count: inspection.warnings.length })}
       </summary>
       <ul class="mt-1.5 grid max-h-40 gap-1 overflow-y-auto text-muted-foreground">
@@ -180,10 +181,7 @@
   {/if}
 
   {#if showAuthorMapper}
-    <div
-      class="grid gap-2.5 rounded-md border bg-muted/30 p-3 text-xs"
-      data-testid="migration-author-mapper"
-    >
+    <div class="grid gap-3 border-t pt-4 text-xs" data-testid="migration-author-mapper">
       <div class="grid gap-0.5">
         <h3 class="font-semibold text-foreground">{m.migrate_authors_heading()}</h3>
         <p class="text-muted-foreground">{m.migrate_authors_hint()}</p>
@@ -196,10 +194,10 @@
         <span class="flex-1">{m.migrate_authors_col_member()}</span>
       </div>
 
-      <div class="grid gap-2">
+      <div class="divide-y">
         {#each shownAuthors as author, idx (author.externalKey)}
           <div
-            class="grid gap-1.5 rounded border bg-background p-2.5 sm:grid-cols-2 sm:items-center"
+            class="grid gap-2 py-2.5 sm:grid-cols-2 sm:items-center"
             data-testid="migration-author-row"
           >
             <label for="{uid}-author-{idx}" class="grid min-w-0 gap-0.5">
@@ -210,7 +208,7 @@
             </label>
             <select
               id="{uid}-author-{idx}"
-              class="min-h-touch w-full rounded-md border bg-background px-2 text-xs text-foreground"
+              class="min-h-touch w-full rounded-md border border-input-border bg-background px-2 text-xs text-foreground"
               aria-label="{m.migrate_authors_col_member()}: {author.displayName}"
               value={authorMap[author.externalKey] ?? ''}
               disabled={committing}
@@ -246,7 +244,7 @@
     </div>
   {/if}
 
-  <div class="flex flex-wrap justify-between gap-2 pt-1">
+  <div class="flex flex-wrap justify-between gap-2 border-t pt-4">
     <Button
       variant="outline"
       class="min-h-touch"
