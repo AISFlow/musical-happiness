@@ -38,6 +38,7 @@
   import { instantiateBoardCardTemplate } from '$lib/features/card-templates/instantiate.ts';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
   import { boardAppearanceMenu } from '$lib/features/view-header/view-export.ts';
+  import BoardLoadingSkeleton from '$lib/features/views/BoardLoadingSkeleton.svelte';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -53,6 +54,7 @@
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { isOwnSpace } from '$lib/state/workspace-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   import BoardViews from './BoardViews.svelte';
   import LazyView from './LazyView.svelte';
@@ -289,9 +291,7 @@
 />
 
 {#if !board || board.status === 'idle' || board.status === 'loading'}
-  <div class="grid h-full place-items-center p-6">
-    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
-  </div>
+  <BoardLoadingSkeleton />
 {:else if board.missing}
   <!-- Not there, or there to be managed only: ManagedContainer tells which. -->
   {@const store = board}
@@ -309,8 +309,18 @@
     {/snippet}
   </LazyView>
 {:else if board.status === 'failed'}
-  <div class="grid h-full place-items-center p-6 text-center">
-    <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+  {@const failedBoard = board}
+  <div class="grid h-full place-items-center p-6 text-center" data-testid="board-load-error">
+    <div class="grid max-w-sm justify-items-center gap-3">
+      <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        onclick={() => void failedBoard.refresh()}
+      >
+        {m.app_retry()}
+      </Button>
+    </div>
   </div>
 {:else if view}
   {@const shownBoard = board}

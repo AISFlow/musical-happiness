@@ -1,0 +1,122 @@
+/*
+ * Wiki loading skeleton and wide-monitor reading+rail styles, loaded lazily
+ * with WikiPage / WikiScreen (+0 B to pre-auth boot index-*.css).
+ */
+.wiki-skeleton-shell {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.wiki-skeleton-tree {
+  display: none;
+  width: 15rem;
+  flex: none;
+  flex-direction: column;
+  gap: 0.625rem;
+  border-inline-end: 1px solid var(--border);
+  padding: 1rem 0.75rem;
+}
+
+.wiki-skeleton-main {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: 1.5rem 1rem;
+}
+
+.wiki-skeleton-doc {
+  display: grid;
+  width: 100%;
+  max-width: 48rem;
+  margin-inline: auto;
+  gap: 0.875rem;
+}
+
+.wiki-skeleton-rail {
+  display: none;
+  flex-direction: column;
+  gap: 0.625rem;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 1.25rem;
+}
+
+.wiki-skeleton-bar {
+  height: 0.875rem;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.wiki-skeleton-bar-title {
+  height: 2rem;
+  width: 55%;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.wiki-skeleton-bar-meta {
+  height: 1.125rem;
+  width: 35%;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+}
+
+.wiki-skeleton-bar-w85 {
+  width: 85%;
+}
+
+.wiki-skeleton-bar-w72 {
+  width: 72%;
+}
+
+.wiki-skeleton-bar-w60 {
+  width: 60%;
+}
+
+.wiki-skeleton-bar-w92 {
+  width: 92%;
+}
+
+@container pane (min-width: 34rem) {
+  .wiki-skeleton-tree {
+    display: flex;
+  }
+
+  .wiki-skeleton-main {
+    padding: 1.5rem 2rem;
+  }
+}
+
+@container pane (min-width: 74rem) {
+  .wiki-skeleton-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 48rem) minmax(14rem, 1fr);
+    gap: 1.5rem;
+  }
+
+  .wiki-skeleton-doc {
+    grid-column: 2;
+  }
+
+  .wiki-skeleton-rail {
+    display: flex;
+    grid-column: 3;
+    max-width: 16rem;
+  }
+}
+
+/*
+ * Wide-monitor (`>= 90rem / 1440px`) docked right rail for Outline + Local Graph:
+ * keeps the 48rem reading column exact while adding a quiet hairline separator
+ * and breathing room for outline headings and graph nodes.
+ */
+@media (min-width: 90rem) {
+  .wiki-wide-aside {
+    max-width: 18rem;
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: 1rem;
+  }
+}

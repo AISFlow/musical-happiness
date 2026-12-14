@@ -233,10 +233,21 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-mail-rows">
           {#if mail.entries.length === 0}
-            {#if mail.loading || !listProblem}
+            {#if mail.loading}
+              {#each [1, 2, 3] as row (row)}
+                <tr aria-hidden="true">
+                  <td colspan="7" class="px-3 py-2.5">
+                    <div class="operator-skeleton-bar operator-skeleton-w65 animate-pulse"></div>
+                  </td>
+                </tr>
+              {/each}
+              <tr class="sr-only">
+                <td colspan="7">{m.operator_loading()}</td>
+              </tr>
+            {:else if !listProblem}
               <tr>
                 <td colspan="7" class="px-3 py-4 text-center text-muted-foreground">
-                  {mail.loading ? m.operator_loading() : m.operator_empty_register()}
+                  {m.operator_empty_register()}
                 </td>
               </tr>
             {/if}

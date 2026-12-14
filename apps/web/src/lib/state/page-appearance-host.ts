@@ -9,6 +9,7 @@ import type {
   UnfurledBookmark,
 } from '../logic/appearance.ts';
 
+import { reasonLine } from './problem-line.ts';
 import { isOwnSpace } from './workspace-types.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
@@ -65,6 +66,7 @@ export function pageAppearanceHost(
         .get(loader)
         ?.coverUrl(workspaceId, targetKind, targetId, appearance.updatedAt);
     },
+    reasonOf: reasonLine,
   };
 }
 

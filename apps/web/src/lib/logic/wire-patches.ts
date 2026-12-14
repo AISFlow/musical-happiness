@@ -46,10 +46,15 @@ export function createPatchesFromBlocks(
 
 function templatesEqual(first: PropertyTemplate, second: PropertyTemplate): boolean {
   if (Object.keys(changedMembers(first, second, ['options'])).length > 0) return false;
+  if (Object.keys(changedMembers(second, first, ['options'])).length > 0) return false;
   if (first.options.length !== second.options.length) return false;
   return first.options.every((option) => {
     const other = second.options.find((candidate) => candidate.id === option.id);
-    return other !== undefined && Object.keys(changedMembers(option, other, [])).length === 0;
+    return (
+      other !== undefined &&
+      Object.keys(changedMembers(option, other, [])).length === 0 &&
+      Object.keys(changedMembers(other, option, [])).length === 0
+    );
   });
 }
 

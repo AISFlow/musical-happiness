@@ -77,7 +77,7 @@ describe('OperatorAdminPage', () => {
     });
 
     expect(screen.getByTestId('operator-scope-notice')).toHaveTextContent(
-      '이 콘솔은 법정 운영 메타데이터만 다루며, 고객 보드·위키·학습·개인 공간·일기 본문은 기술적으로 열람할 수 없습니다.',
+      '이 콘솔은 법정 운영 메타데이터만 다루도록 제한되어 있으며, 고객 보드·위키·학습·내 공간·다이어리 본문 열람 기능은 제공하지 않습니다.',
     );
 
     // Wrong password shows error inline.

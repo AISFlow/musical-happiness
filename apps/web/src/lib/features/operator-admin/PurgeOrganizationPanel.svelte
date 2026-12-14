@@ -74,7 +74,7 @@
 </script>
 
 <section
-  class="grid gap-4 rounded-lg border bg-card p-5"
+  class="operator-danger-card grid gap-4 rounded-lg border bg-card p-5"
   aria-labelledby="{uid}-title"
   data-testid="operator-purge-org-panel"
 >

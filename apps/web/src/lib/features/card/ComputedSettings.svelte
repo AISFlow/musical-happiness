@@ -21,6 +21,7 @@
   import type { DeadlineTzMode, PropertyTemplate, RollupSettings } from '$lib/logic/wire.ts';
   import { regional } from '$lib/regional.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
+  import { reasonLine } from '$lib/state/problem-line.ts';
   import type {
     FormulaError,
     FormulaErrorKind,
@@ -189,11 +190,21 @@
     if (saving) return;
     saving = true;
     saveError = '';
+    const lastProblemId = board.workspace.problems.reduce(
+      (max, problem) => Math.max(max, problem.id),
+      0,
+    );
     try {
-      if (await setPropertySettings(board, template.id, settings)) onDone();
-      else saveError = m.app_problem_save();
-    } catch {
-      saveError = m.app_problem_save();
+      if (await setPropertySettings(board, template.id, settings)) {
+        onDone();
+      } else {
+        const added = [...board.workspace.problems]
+          .reverse()
+          .find((problem) => problem.id > lastProblemId && problem.action === 'save');
+        saveError = reasonLine(added?.error) ?? m.app_problem_save();
+      }
+    } catch (error) {
+      saveError = reasonLine(error) ?? m.app_problem_save();
     } finally {
       saving = false;
     }

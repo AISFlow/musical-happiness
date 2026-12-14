@@ -163,10 +163,21 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-audit-rows">
           {#if store.auditEntries.length === 0}
-            {#if store.auditLoading || !auditProblem}
+            {#if store.auditLoading}
+              {#each [1, 2, 3] as row (row)}
+                <tr aria-hidden="true">
+                  <td colspan="7" class="px-3 py-2.5">
+                    <div class="operator-skeleton-bar operator-skeleton-w85 animate-pulse"></div>
+                  </td>
+                </tr>
+              {/each}
+              <tr class="sr-only">
+                <td colspan="7">{m.operator_loading()}</td>
+              </tr>
+            {:else if !auditProblem}
               <tr>
                 <td colspan="7" class="px-3 py-4 text-center text-muted-foreground">
-                  {store.auditLoading ? m.operator_loading() : m.operator_empty_register()}
+                  {m.operator_empty_register()}
                 </td>
               </tr>
             {/if}
@@ -311,10 +322,21 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-privilege-rows">
           {#if store.privilegeEntries.length === 0}
-            {#if store.privilegeLoading || !privilegeProblem}
+            {#if store.privilegeLoading}
+              {#each [1, 2, 3] as row (row)}
+                <tr aria-hidden="true">
+                  <td colspan="6" class="px-3 py-2.5">
+                    <div class="operator-skeleton-bar operator-skeleton-w65 animate-pulse"></div>
+                  </td>
+                </tr>
+              {/each}
+              <tr class="sr-only">
+                <td colspan="6">{m.operator_loading()}</td>
+              </tr>
+            {:else if !privilegeProblem}
               <tr>
                 <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">
-                  {store.privilegeLoading ? m.operator_loading() : m.operator_empty_register()}
+                  {m.operator_empty_register()}
                 </td>
               </tr>
             {/if}

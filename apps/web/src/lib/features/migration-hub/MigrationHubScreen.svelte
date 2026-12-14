@@ -6,6 +6,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
 
+  import CheckIcon from '@lucide/svelte/icons/check';
   import FolderUpIcon from '@lucide/svelte/icons/folder-up';
   import UploadIcon from '@lucide/svelte/icons/upload';
 
@@ -31,6 +32,7 @@
   import MigrationPreviewStep from './MigrationPreviewStep.svelte';
   import SoftLandingBridge from './SoftLandingBridge.svelte';
   import SoftLandingLaunchpad from './SoftLandingLaunchpad.svelte';
+  import './migration-hub.css';
 
   export type FolderPackResult = File | 'empty' | 'too_large';
 
@@ -282,21 +284,22 @@
 
 {#snippet stepperList(vertical: boolean)}
   <ol
-    class={vertical
-      ? 'grid gap-2 rounded-md border bg-card p-3 text-xs'
-      : 'flex flex-wrap gap-2 text-xs'}
+    class={vertical ? 'migration-stepper-rail' : 'migration-stepper-bar'}
     data-testid="migration-stepper"
   >
     {#each [{ num: 1 as const, label: m.migrate_step_1() }, { num: 2 as const, label: m.migrate_step_2() }, { num: 3 as const, label: m.migrate_step_3() }] as item (item.num)}
       {@const current = step === item.num}
+      {@const done = step > item.num}
       <li
-        class="inline-flex min-h-touch items-center rounded-md border px-3 py-1.5 font-medium {current
-          ? 'border-primary bg-muted text-foreground'
-          : 'bg-card text-muted-foreground'}"
+        class="migration-step-item"
         aria-current={current ? 'step' : undefined}
+        data-done={done ? 'true' : undefined}
         data-testid="migration-step-{item.num}"
       >
-        {item.label}
+        <span class="migration-step-badge" aria-hidden="true">
+          {#if done}<CheckIcon class="size-3.5" />{:else}{item.num}{/if}
+        </span>
+        <span>{item.label}</span>
       </li>
     {/each}
   </ol>
@@ -304,14 +307,14 @@
 
 <div
   {@attach room.attach}
-  class="h-full w-full overflow-y-auto p-4"
+  class="h-full w-full overflow-y-auto p-4 sm:p-6"
   data-testid="migration-hub-page"
   data-layout={layoutMode}
 >
-  <div class="grid w-full gap-4" style:max-width="88rem" style:margin-inline="auto">
-    <header class="grid gap-1.5">
-      <h1 class="text-lg font-semibold text-foreground">{m.migrate_page_title()}</h1>
-      <p class="text-xs text-muted-foreground">{m.migrate_page_subtitle()}</p>
+  <div class="migration-hub-inner">
+    <header class="migration-hub-head">
+      <h1 class="text-xl font-semibold tracking-tight text-foreground">{m.migrate_page_title()}</h1>
+      <p class="text-sm text-muted-foreground">{m.migrate_page_subtitle()}</p>
     </header>
 
     {#if layoutMode !== 'wide'}
@@ -319,16 +322,12 @@
     {/if}
 
     {#if errorMessage}
-      <div
-        class="rounded-md border bg-card p-3 text-xs text-destructive"
-        role="alert"
-        data-testid="migration-error"
-      >
+      <div class="migration-error-alert" role="alert" data-testid="migration-error">
         {errorMessage}
       </div>
     {/if}
 
-    <div class="grid items-start gap-4" style:grid-template-columns={gridColumns}>
+    <div class="grid items-start gap-5" style:grid-template-columns={gridColumns}>
       {#if layoutMode === 'wide'}
         {@render stepperList(true)}
       {/if}
@@ -336,7 +335,7 @@
       <div class="grid min-w-0 gap-4">
         {#if step === 1}
           <section
-            class="grid gap-4 rounded-md border p-6 text-center {dragActive
+            class="migration-dropzone grid gap-4 rounded-lg border p-6 text-center {dragActive
               ? 'border-primary bg-muted/40'
               : 'bg-card'}"
             aria-label={m.migrate_step_1()}
