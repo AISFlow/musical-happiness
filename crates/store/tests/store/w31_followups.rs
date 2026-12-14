@@ -779,3 +779,46 @@ async fn category_writes_reject_invalid_ids_and_put_guards_removed_private_membe
 
     test.teardown().await;
 }
+
+#[tokio::test]
+async fn put_category_container_allows_workspace_admin_on_private_board() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let owner = common::user(store, "ws_priv_owner").await;
+    let ws_admin = common::user(store, "ws_priv_admin").await;
+    let workspace_id = common::workspace(store).await;
+    test.add_workspace_member(&workspace_id, &ws_admin, fvoci_model::WorkspaceRole::Admin)
+        .await
+        .expect("workspace admin");
+    let mut private_board = Container {
+        id: new_id(),
+        workspace_id: workspace_id.clone(),
+        kind: ContainerKind::Board,
+        visibility: ContainerVisibility::Private,
+        title: "Admin Visible Private Board".to_owned(),
+        ..Container::default()
+    };
+    store
+        .insert_container(&mut private_board, &owner)
+        .await
+        .expect("private board");
+    let cat_id = setup_member_with_category(store, &workspace_id, &ws_admin, "Admin Cat").await;
+    store
+        .put_category_container(
+            &ws_admin,
+            &workspace_id,
+            &cat_id,
+            &private_board.id,
+            &fvoci_model::CategoryContainerUpdate {
+                index: Some(0),
+                hidden: Some(true),
+            },
+        )
+        .await
+        .expect("workspace admin may file private workspace board");
+    assert_eq!(
+        filed_container_ids(store, &ws_admin, &workspace_id).await,
+        vec![private_board.id]
+    );
+    test.teardown().await;
+}
