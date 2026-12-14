@@ -22,6 +22,11 @@ entryPoints:
         readTimeout: "0s"
         idleTimeout: "180s"
     http:
+      # Disable Traefik's path sanitizer so valid WebDAV segments starting with `.;`
+      # (e.g. `.;notes`) are not stripped as dot-segments with path parameters; the
+      # higher-priority `fvoci-dot-segment-guard` router in dynamic/fvoci.yaml rejects
+      # actual `.` and `..` traversal segments at the proxy edge.
+      sanitizePath: false
       tls:
         certResolver: letsencrypt
     # When running behind CloudFront (CLOUDFRONT_ORIGIN_FACING) or Cloudflare CIDRs,

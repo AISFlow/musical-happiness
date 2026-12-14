@@ -15,9 +15,27 @@
 # 4. `FVOCI_PROXY_HOST` MUST be non-empty in the host Traefik environment (or replace
 #    `{{ env "FVOCI_PROXY_HOST" }}` below with your literal hostname); an unset variable
 #    renders `Host(``)`, which never matches and returns 404.
+# 5. Path sanitization (Traefik v3.8+): set `entryPoints.websecure.http.sanitizePath: false`
+#    (or `--entrypoints.websecure.http.sanitizepath=false`) on the shared `websecure`
+#    entrypoint so valid WebDAV segments starting with `.;` (e.g. `.;notes`) are not
+#    stripped as dot-segments with path parameters. The priority-200
+#    `fvoci-dot-segment-guard` router below blocks actual `.` and `..` traversal
+#    segments at the proxy edge with 400 Bad Request while valid WebDAV names pass
+#    untouched to `fvoci`.
 
 http:
   routers:
+    fvoci-dot-segment-guard:
+      entryPoints:
+        - websecure
+      priority: 200
+      rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && PathRegexp(`(?:^|/)\.\.?(?:/|$)`)'
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - fvoci-reject-dot-segment
+      service: noop@internal
+
     fvoci-passthrough:
       entryPoints:
         - websecure
@@ -43,6 +61,12 @@ http:
       service: fvoci
 
   middlewares:
+    fvoci-reject-dot-segment:
+      ipAllowList:
+        sourceRange:
+          - "0.0.0.0/32"
+        rejectStatusCode: 400
+
     fvoci-compress:
       compress:
         encodings:

@@ -2,12 +2,26 @@
 # (HTTPS :443 only -> http://fvoci:8000).
 # - No buffering middleware is attached so SSE (`text/event-stream`) and streaming
 #   uploads/downloads flow unbuffered.
+# - Higher-priority `fvoci-dot-segment-guard` (priority 200) rejects raw `.` and `..`
+#   path segments at the proxy edge with 400 Bad Request while `sanitizePath: false`
+#   preserves valid WebDAV segments such as `.;notes`.
 # - Higher-priority `fvoci-passthrough` bypasses `fvoci-compress` on `/dav/` (WebDAV GET)
 #   and `/api/geo/` (PMTiles) so 206 Partial Content Range responses preserve exact
 #   Content-Length and avoid re-compressing binary/Office/HWPX payloads.
 
 http:
   routers:
+    fvoci-dot-segment-guard:
+      entryPoints:
+        - websecure
+      priority: 200
+      rule: 'Host(`{{ env "FVOCI_PROXY_HOST" }}`) && PathRegexp(`(?:^|/)\.\.?(?:/|$)`)'
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - fvoci-reject-dot-segment
+      service: noop@internal
+
     fvoci-passthrough:
       entryPoints:
         - websecure
@@ -33,6 +47,12 @@ http:
       service: fvoci
 
   middlewares:
+    fvoci-reject-dot-segment:
+      ipAllowList:
+        sourceRange:
+          - "0.0.0.0/32"
+        rejectStatusCode: 400
+
     fvoci-compress:
       compress:
         encodings:

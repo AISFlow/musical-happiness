@@ -393,7 +393,7 @@ services:
 
   s3:
     profiles: [s3]
-    image: chrislusf/seaweedfs:4.57
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
     logging: *logging
     # The image's own user, who owns /data.
     user: seaweed
@@ -432,7 +432,7 @@ services:
 
   mailpit:
     profiles: [mail]
-    image: axllent/mailpit:v1.35.1
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     logging: *logging
     # It keeps the mails in memory and needs no user of its own.
     user: "65534:65534"
@@ -468,6 +468,7 @@ services:
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=0s
       - --entrypoints.websecure.transport.respondingtimeouts.idletimeout=180s
+      - --entrypoints.websecure.http.sanitizepath=false
       - --entrypoints.websecure.http.tls.certresolver=letsencrypt
       - --entrypoints.websecure.forwardedheaders.trustedips=${FVOCI_PROXY_TRUSTED_IPS:-}
       - --entrypoints.ping.address=127.0.0.1:8082
