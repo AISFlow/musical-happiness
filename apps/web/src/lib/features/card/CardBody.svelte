@@ -32,8 +32,7 @@
   told nothing; who edits a body that cannot be written for now is told that
   no version can be kept then.
 
-  A card's, a page's or a unit's body is reviewed too (ReviewedBody.svelte: its
-  inline comments and suggested edits, fetched apart from the editor).
+  A card's, a page's or a unit's body is reviewed too (ReviewedBody.svelte).
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -223,9 +222,7 @@
   });
   $effect(() => review.showSuggesting(blockId));
 
-  // The room is the card's while this is shown; going away leaves it. Only
-  // another card (or the workspace becoming known) opens another room:
-  // nothing the opening reads does.
+  // Own the room while mounted; re-run only when card store or workspaceId changes.
   $effect(() => {
     const store = card;
     if (workspaceId === undefined) return;
@@ -372,93 +369,96 @@
     </div>
   {/if}
   <ReviewedBody {review} host={reviewHost}>
-    {#if Editor && doc && !holding}
-      <MarkdownSourceEditor
-        editor={currentEditor}
-        {references}
-        enabled={writable && of !== 'entry'}
-        suggesting={reviewEnabled && review.mode === 'suggest'}
-        leaving={(flush: () => void, hasDraft?: () => boolean) =>
-          card.beforeBodyCloses?.(flush, hasDraft)}
-      >
-        {#key made}
-          {#key doc}
-            <Editor
-              doc={card.body}
-              collab={doc}
-              {carets}
-              onComposing={room?.composing}
-              readsFirst={room?.readsFirst}
-              editable={writable}
-              canWrite={container.canEdit && room?.mode === 'write'}
-              reviewMode={reviewEnabled ? review.mode : 'edit'}
-              authorId={workspace.me?.id}
-              {...review.editorHooks(reviewEnabled, canComment)}
-              onEditorDocChange={() => {
-                review.bumpEditor();
-              }}
-              onFitsAgain={() => {
-                made += 1;
-              }}
-              onUploadDropped={(kind) => {
-                card.sayLost(kind === 'file' ? FILE_DROPPED : IMAGE_DROPPED);
-              }}
-              onDraftDropped={() => {
-                card.sayLost(FORMULA_DROPPED);
-              }}
-              onSave={() => void keepNow()}
-              users={people}
-              {resolveUser}
-              {references}
-              boardViews={of === 'entry' ? undefined : boardViews}
-              notes={of === 'entry' ? undefined : references?.notes}
-              transclusions={of === 'entry' ? undefined : transclusions}
-              syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
-              actionButtons={of === 'entry' ? undefined : actionButtons}
-              {academic}
-              {filing}
-              label={words.label()}
-              placeholder={words.placeholder()}
-              readPlaceholder={words.readEmpty?.() ?? ''}
-              class="min-h-24 text-base outline-none"
-              uploadFile={(file: File) => card.uploadFile(file)}
-              {unfurlBookmark}
-              onEditor={(editor: TiptapEditor) => {
-                currentEditor = editor;
-                review.bumpEditor();
-                caret.take(editor, writable);
-                onEditor?.(editor);
-              }}
-            />
-          {/key}
-        {/key}
-      </MarkdownSourceEditor>
-    {:else if waiting}
-      {@render waiting(() => void keepNow())}
-    {:else}
-      <div {@attach caret.watch}>
-        <BodyView
-          doc={card.body}
-          {resolveUser}
+    {#snippet children(footerHost)}
+      {#if Editor && doc && !holding}
+        <MarkdownSourceEditor
+          editor={currentEditor}
           {references}
-          boardViews={of === 'entry' ? undefined : boardViews}
-          notes={of === 'entry' ? undefined : references?.notes}
-          transclusions={of === 'entry' ? undefined : transclusions}
-          syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
-          actionButtons={of === 'entry' ? undefined : actionButtons}
-          class="text-base"
+          {footerHost}
+          enabled={writable && of !== 'entry'}
+          suggesting={reviewEnabled && review.mode === 'suggest'}
+          leaving={(flush: () => void, hasDraft?: () => boolean) =>
+            card.beforeBodyCloses?.(flush, hasDraft)}
         >
-          {#snippet empty()}
-            <p class="text-base text-muted-foreground">
-              {container.canEdit ? words.placeholder() : words.empty()}
-            </p>
-          {/snippet}
-          {#snippet invalid()}
-            <p class="text-muted-foreground" role="alert">{words.invalid()}</p>
-          {/snippet}
-        </BodyView>
-      </div>
-    {/if}
+          {#key made}
+            {#key doc}
+              <Editor
+                doc={card.body}
+                collab={doc}
+                {carets}
+                onComposing={room?.composing}
+                readsFirst={room?.readsFirst}
+                editable={writable}
+                canWrite={container.canEdit && room?.mode === 'write'}
+                reviewMode={reviewEnabled ? review.mode : 'edit'}
+                authorId={workspace.me?.id}
+                {...review.editorHooks(reviewEnabled, canComment)}
+                onEditorDocChange={() => {
+                  review.bumpEditor();
+                }}
+                onFitsAgain={() => {
+                  made += 1;
+                }}
+                onUploadDropped={(kind) => {
+                  card.sayLost(kind === 'file' ? FILE_DROPPED : IMAGE_DROPPED);
+                }}
+                onDraftDropped={() => {
+                  card.sayLost(FORMULA_DROPPED);
+                }}
+                onSave={() => void keepNow()}
+                users={people}
+                {resolveUser}
+                {references}
+                boardViews={of === 'entry' ? undefined : boardViews}
+                notes={of === 'entry' ? undefined : references?.notes}
+                transclusions={of === 'entry' ? undefined : transclusions}
+                syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
+                actionButtons={of === 'entry' ? undefined : actionButtons}
+                {academic}
+                {filing}
+                label={words.label()}
+                placeholder={words.placeholder()}
+                readPlaceholder={words.readEmpty?.() ?? ''}
+                class="min-h-24 text-base outline-none"
+                uploadFile={(file: File) => card.uploadFile(file)}
+                {unfurlBookmark}
+                onEditor={(editor: TiptapEditor) => {
+                  currentEditor = editor;
+                  review.bumpEditor();
+                  caret.take(editor, writable);
+                  onEditor?.(editor);
+                }}
+              />
+            {/key}
+          {/key}
+        </MarkdownSourceEditor>
+      {:else if waiting}
+        {@render waiting(() => void keepNow())}
+      {:else}
+        <div {@attach caret.watch}>
+          <BodyView
+            doc={card.body}
+            {resolveUser}
+            {references}
+            boardViews={of === 'entry' ? undefined : boardViews}
+            notes={of === 'entry' ? undefined : references?.notes}
+            transclusions={of === 'entry' ? undefined : transclusions}
+            syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
+            actionButtons={of === 'entry' ? undefined : actionButtons}
+            class="text-base"
+          >
+            {#snippet empty()}
+              <p class="text-base text-muted-foreground">
+                {container.canEdit ? words.placeholder() : words.empty()}
+              </p>
+            {/snippet}
+            {#snippet invalid()}
+              <p class="text-muted-foreground" role="alert">{words.invalid()}</p>
+            {/snippet}
+          </BodyView>
+        </div>
+      {/if}
+    {/snippet}
   </ReviewedBody>
   {#if room && editorChunk.failed}
     <p class="flex flex-wrap items-center gap-2 text-muted-foreground" role="alert">

@@ -9,20 +9,44 @@
  */
 
 .ir-bar {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin-block-end: 0.5rem;
+  word-break: keep-all;
+}
+
+.ir-bar-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  margin-block-end: 0.5rem;
-  word-break: keep-all;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ir-bar-left {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.ir-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ir-segmented {
@@ -58,7 +82,6 @@
 .ir-seg-btn[aria-pressed='true'] {
   background: var(--background);
   color: var(--foreground);
-  font-weight: 600;
 }
 
 .ir-seg-btn:focus-visible,
@@ -100,7 +123,6 @@
 
 .ir-pill-btn[aria-expanded='true'] {
   background: var(--muted);
-  font-weight: 600;
 }
 
 .ir-docked-wrap {
@@ -211,7 +233,6 @@
 .ir-tab[aria-selected='true'] {
   background: var(--muted);
   color: var(--foreground);
-  font-weight: 600;
 }
 
 .ir-card {
@@ -420,8 +441,35 @@
     min-height: 2.75rem;
     padding-inline: 0.75rem;
   }
+  .ir-bar-controls .ir-seg-btn,
+  .ir-bar-controls .ir-pill-btn {
+    padding-inline: 0.5rem;
+  }
   .ir-textarea {
     font-size: 1rem;
+  }
+}
+
+@container (max-width: 30rem) {
+  .ir-bar-controls,
+  .ir-bar-left,
+  .ir-bar-right {
+    gap: 0.25rem;
+  }
+  .ir-bar-controls .ir-segmented {
+    gap: 0.0625rem;
+    padding: 0.0625rem;
+  }
+  .ir-bar-controls .ir-seg-btn,
+  .ir-bar-controls .ir-pill-btn {
+    gap: 0.25rem;
+    padding-inline: 0.25rem;
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+  .ir-bar-controls .ir-seg-btn svg,
+  .ir-bar-controls .ir-pill-btn svg {
+    display: none;
   }
 }
 

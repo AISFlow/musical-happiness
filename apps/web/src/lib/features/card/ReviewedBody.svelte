@@ -10,6 +10,7 @@
 
   import {
     inlineReviewChunk,
+    type FooterHost,
     type InlineReviewBridge,
     type ReviewHostProps,
   } from './inline-review-bridge.svelte.ts';
@@ -17,10 +18,25 @@
   interface Props {
     review: InlineReviewBridge;
     host: ReviewHostProps | undefined;
-    children: Snippet;
+    children: Snippet<[footerHost: FooterHost]>;
   }
 
   let { review, host, children }: Props = $props();
+
+  let footerControls = $state.raw<Snippet | undefined>(undefined);
+  const reviewMounted = $derived(Boolean(host && inlineReviewChunk.value));
+
+  const footerHost: FooterHost = {
+    get active() {
+      return reviewMounted;
+    },
+    mount(controls: Snippet) {
+      footerControls = controls;
+      return () => {
+        if (footerControls === controls) footerControls = undefined;
+      };
+    },
+  };
 </script>
 
 <div
@@ -33,10 +49,10 @@
     style:grid-row={review.layout.docked ? '1' : undefined}
     inert={review.layout.overlayOpen || undefined}
   >
-    {@render children()}
+    {@render children(footerHost)}
   </div>
   {#if host && inlineReviewChunk.value}
     {@const InlineReviewHost = inlineReviewChunk.value}
-    <InlineReviewHost {...host} bridge={review} />
+    <InlineReviewHost {...host} bridge={review} {footerControls} />
   {/if}
 </div>

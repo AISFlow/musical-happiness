@@ -1,9 +1,9 @@
 <!--
   The pages of the workspace in the sidebar (`Sidebar.svelte`), each where the reader
-  has it: Today and the graph (side by side in a drawer with both), the routines, the
-  goals, the catalogs, the operator's modules (`secretNav`), the reader and the paper
-  library. The pointer coming over one, or the focus coming to it, fetches its page
-  ahead (`onWarm`).
+  has it: Today and the graph (side by side in a balanced 2-item row in a drawer with
+  both), the routines, the goals, the catalogs, the operator's modules (`secretNav`),
+  the reader and the paper library. The pointer coming over one, or the focus coming
+  to it, fetches its page ahead (`onWarm`).
 -->
 <script module lang="ts">
   import type { ContainerKind } from '$lib/logic/wire.ts';
@@ -70,7 +70,6 @@
     onWarm,
   }: Props = $props();
 
-  /** Today and the graph, each where the reader has it: side by side in a drawer with both. */
   const hubShown = $derived(Boolean(todayHub && workspace.me?.id));
   const graphShown = $derived(Boolean(graph && !ownSpace && workspace.me?.id));
   const routinesShown = $derived(Boolean(routines && workspace.me?.id && !isGuest(workspace)));
@@ -130,13 +129,12 @@
   <div class="grid shrink-0 grid-cols-2 gap-1 px-2 pb-1">
     {@render hub()}
     {@render graphButton()}
-    {#if routinesShown}{@render routinesButton()}{/if}
   </div>
 {:else}
   {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
   {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
-  {#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
 {/if}
+{#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
 {#if goals && workspace.me?.id && !isGuest(workspace)}
   <div class="shrink-0 px-2 pb-1">
     <SidebarNavButton

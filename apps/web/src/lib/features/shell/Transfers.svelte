@@ -1,33 +1,13 @@
 <!--
-  Everything on its way between the page and the server, in one place
-  (state/transfers.svelte.ts): the archives exported and imported, and every
-  file uploaded, of the workspace shown. One card each (TransferCard) with how
-  far it is, until a moment after it is done; a moment that waits while the
-  pointer is over the stack or the focus in it. A failed upload stays, with
-  why, until it is dismissed. Closing one under way asks, then gives it up.
-  More uploads than four at once are one card, with the list of each behind
-  a button.
-
-  Where it is: at the bottom right, above any dialog, which does not close
-  when it is pressed, and above what is pinned to the bottom edge (the round
-  "New" button of a folded board header, the comment field of an open card).
-  In a window narrower than `sm` (40rem) it is as wide as the window and
-  above a line of problems too, and it steps aside while the reader writes
-  (the focus in a field): there the keyboard, the comment field and the line
-  being written are all at the bottom. The top is the bars' buttons. The
-  uploads are one card there as soon as there are two. It steps aside, too,
-  while a sheet is open from the bottom (the menus and pickers of a phone),
-  whose last rows it would cover.
-
-  The keyboard reaches it by F8 from anywhere, an open dialog too (whose
-  trap would take the focus back, and whose Tab goes round inside it), and
-  Escape there takes the focus back to where it was: the dialog stays.
-  Stepped aside, it is shown again for as long as the focus is in it. Its
-  name says the key.
-
-  Only a start, an end and a failure are announced, each a line added to one
-  quiet log, so that two at once are both read: not the counts that change
-  with every piece, nor what was said before the workspace was shown.
+  Everything on its way between the page and the server (state/transfers.svelte.ts):
+  exports, imports, and uploads of the workspace shown. Active, failed, unanswered,
+  noted, or F8-reached transfers stay above dialogs (`z-60`); once all shown transfers
+  are settled cleanly they drop below other dialogs (`z-45`), while remaining hoverable
+  above a standalone open card dialog. On narrow windows (`< 40rem`) it lifts above
+  problems, open card composers, and Knowledge Graph's bottom summary (stepping aside
+  while typing, while a bottom sheet is open, or while settled over graph-summary).
+  F8 reaches the stack from anywhere (including open dialogs) and Escape returns focus
+  without closing the dialog. Only starts, ends, and failures are logged for screen readers.
 -->
 <script lang="ts">
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
@@ -65,6 +45,57 @@
   const failed = $derived(
     uploads.filter((one) => one.failure !== undefined && one.failure !== 'kept'),
   );
+  /** Every shown transfer finished cleanly and will auto-dismiss. */
+  const allSettled = $derived(
+    shown.length > 0 &&
+      shown.every((one) => one.finished && !one.failure && !one.unanswered && !one.note),
+  );
+  /** Pixels needed to clear Knowledge Graph's bottom summary on narrow viewports. */
+  let graphSummaryLift = $state(0);
+
+  $effect(() => {
+    if (shown.length === 0 || wide.current) {
+      graphSummaryLift = 0;
+      return;
+    }
+    let observed: HTMLElement | null = null;
+    let resize: ResizeObserver | undefined;
+    const measure = (): void => {
+      const summary = document.querySelector<HTMLElement>("[data-testid='graph-summary']");
+      if (summary !== observed) {
+        if (observed) resize?.unobserve(observed);
+        observed = summary;
+        if (observed) resize?.observe(observed);
+      }
+      if (!summary) {
+        graphSummaryLift = 0;
+        return;
+      }
+      const rect = summary.getBoundingClientRect();
+      const height = Math.ceil(rect.height || summary.offsetHeight);
+      const clearance =
+        height > 0 && rect.top > 0 && rect.bottom > 0 && rect.bottom <= window.innerHeight
+          ? Math.ceil(window.innerHeight - rect.top)
+          : height;
+      graphSummaryLift = height > 0 ? Math.max(height, clearance) : 0;
+    };
+    if (typeof ResizeObserver !== 'undefined') resize = new ResizeObserver(measure);
+    measure();
+    const stopResize = on(window, 'resize', measure);
+    const mutations = new MutationObserver(measure);
+    mutations.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-open', 'data-testid'],
+    });
+    return () => {
+      stopResize();
+      mutations.disconnect();
+      resize?.disconnect();
+      graphSummaryLift = 0;
+    };
+  });
 
   /** The transfer, or the group of uploads, the reader is asked about giving up. */
   let asking = $state<number | 'group'>();
@@ -287,10 +318,12 @@
   <section
     bind:this={stack}
     aria-label={m.shell_transfers_label()}
-    class="pointer-events-none fixed right-[calc(0.75rem+var(--safe-right))] bottom-[calc(var(--transfers-lift)+var(--safe-bottom)+var(--keyboard))] left-[calc(0.75rem+var(--safe-left))] z-[60] data-writing:max-sm:hidden sm:right-[calc(1rem+var(--safe-right))] sm:left-auto sm:w-[22rem]"
+    class="pointer-events-none fixed right-[calc(0.75rem+var(--safe-right))] bottom-[calc(var(--transfers-lift)+var(--safe-bottom)+var(--keyboard))] left-[calc(0.75rem+var(--safe-left))] data-writing:max-sm:hidden sm:right-[calc(1rem+var(--safe-right))] sm:left-auto sm:w-[22rem]"
+    style:--graph-summary-lift={graphSummaryLift > 0 ? `${String(graphSummaryLift)}px` : undefined}
     data-testid="transfers"
     data-transfers
     data-print-hide
+    data-settled={allSettled ? '' : undefined}
     data-writing={writing ? '' : undefined}
     data-reached={reached ? '' : undefined}
     onfocusout={(event) => {
@@ -301,7 +334,9 @@
     {@attach holding}
     {@attach ownFocus}
   >
-    <ul class="grid max-h-[calc(100dvh-var(--keyboard)-2rem)] gap-2 overflow-y-auto">
+    <ul
+      class="grid max-h-[calc(100dvh-var(--transfers-lift)-var(--safe-bottom)-var(--keyboard)-1rem)] gap-2 overflow-y-auto"
+    >
       {#each archives as transfer (transfer.id)}
         <TransferCard
           {transfer}
@@ -396,9 +431,33 @@
 {/if}
 
 <style>
-  /* Clear of a line of problems (app/Problems.svelte), which spans a narrow window. */
+  /* Clear of a line of problems (app/Problems.svelte), which spans a narrow window.
+     Active, failed, unanswered, noted, and F8-reached transfers stay above dialogs (`z-50`). */
   section {
     --transfers-lift: 4.5rem;
+    z-index: 60;
+  }
+
+  /* Settled auto-dismissing transfers drop below modals until reached by F8. */
+  section[data-settled]:not([data-reached]) {
+    z-index: 45;
+  }
+
+  /* Keep settled upload confirmations hoverable above a standalone open card dialog. */
+  :global(:root:has([data-card-dialog]:not([data-state='closed'])))
+    section[data-settled]:not([data-reached]) {
+    z-index: 60;
+  }
+
+  /* Drop below any other modal dialog or alert open on the page or over a card dialog. */
+  :global(
+      :root:has(
+        [aria-modal='true']:not([data-card-dialog], [data-state='closed']),
+        [role='alertdialog']:not([data-state='closed'])
+      )
+    )
+    section[data-settled]:not([data-reached]) {
+    z-index: 45;
   }
 
   @media (min-width: 40rem) {
@@ -415,6 +474,20 @@
   /* Above the comment field, the last row of an open card. */
   :global(:root:has([data-card-dialog])) section {
     --transfers-lift: 6.5rem;
+  }
+
+  /* Clear of Knowledge Graph's bottom summary card on narrow viewports. */
+  @media (max-width: 39.99rem) {
+    :global(:root:has([data-testid='graph-summary'])) section[data-settled]:not([data-reached]) {
+      display: none;
+    }
+
+    :global(:root:has([data-testid='graph-summary'])) section {
+      --transfers-lift: min(
+        calc(var(--graph-summary-lift, 0px) + 1rem),
+        calc(100dvh - var(--safe-bottom) - var(--keyboard) - 5.5rem)
+      );
+    }
   }
 
   /* Aside while a sheet is open from the bottom (BottomSheet): back when it closes, or reached. */

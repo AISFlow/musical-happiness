@@ -72,7 +72,7 @@
     aria-current={current ? 'page' : undefined}
     aria-label={namedAs(kind, title)}
     aria-describedby={describedBy}
-    class="flex min-h-8 items-center gap-2 rounded-md py-1 pr-9 pl-2 select-none [-webkit-touch-callout:none] hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium roomy:min-h-touch roomy:pr-12"
+    class="flex min-h-8 items-center gap-2 rounded-md py-1 pr-9 pl-2 select-none [-webkit-touch-callout:none] hover:bg-sidebar-accent/55 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium roomy:min-h-touch roomy:pr-12"
     {onclick}
   >
     <ContainerIcon {icon} {kind} {title} {locale} />

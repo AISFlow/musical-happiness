@@ -271,7 +271,9 @@
       </IconButton>
     </Dialog.Header>
 
-    <div class="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto overscroll-contain p-4">
+    <div
+      class="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto overscroll-contain p-4 pb-6"
+    >
       <section class="grid gap-5" aria-labelledby="{uid}-display">
         <h3 id="{uid}-display" class={GROUP}>{m.shell_settings_group_display()}</h3>
         <SettingChoice
@@ -316,6 +318,7 @@
             <Button
               variant="outline"
               class="roomy:min-h-touch"
+              aria-label={`${m['TableRow.open']()} ${m.shell_shortcuts()}`}
               aria-haspopup="dialog"
               data-testid="settings-open-shortcuts"
               onpointerenter={() => {
@@ -329,7 +332,7 @@
                 onOpenShortcuts();
               }}
             >
-              {m.shell_shortcuts()}
+              {m['TableRow.open']()}
             </Button>
           </div>
         {/if}

@@ -8,6 +8,7 @@
   for the one above it (`onlinked`).
 -->
 <script lang="ts">
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import { onMount } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -22,15 +23,21 @@
   interface Props {
     workspace: Workspace;
     blockId: string;
+    /** Target kind; cards have no aliases, while pages can match aliases even when untitled. */
+    kind?: 'card' | 'page' | 'unit';
+    /** Live title when already known by the caller; suppresses blank-title cards without title lookup. */
+    title?: string | undefined;
     /** A mention made a reference: the text that now names it. */
     onlinked?: (linked: LinkedBlock) => void;
   }
 
-  let { workspace, blockId, onlinked }: Props = $props();
+  let { workspace, blockId, kind = 'card', title, onlinked }: Props = $props();
 
   const uid = $props.id();
   const knowledge = $derived(workspace.backend.knowledge);
   const titles = $derived(referenceTitles(workspace));
+  const normalizedTitle = $derived(title?.trim() ?? '');
+  const blankCardTitle = $derived(kind === 'card' && title !== undefined && normalizedTitle === '');
 
   let open = $state(false);
   let found = $state.raw<UnlinkedMention[]>();
@@ -38,23 +45,44 @@
   let linking = $state<string>();
   let problem = $state('');
   let here = true;
+  let generation = 0;
+  let seenScope: { blockId: string; title: string | undefined } | undefined;
 
   onMount(() => () => {
     here = false;
   });
 
+  // Renaming a card (or switching target block) invalidates cached and in-flight mentions.
+  $effect.pre(() => {
+    const nextBlockId = blockId;
+    const nextTitle = kind === 'card' ? normalizedTitle : undefined;
+    if (
+      seenScope !== undefined &&
+      (seenScope.blockId !== nextBlockId || seenScope.title !== nextTitle)
+    ) {
+      generation += 1;
+      found = undefined;
+      open = false;
+      reading = false;
+      problem = '';
+      linking = undefined;
+    }
+    seenScope = { blockId: nextBlockId, title: nextTitle };
+  });
+
   async function toggle(): Promise<void> {
     open = !open;
     if (!open || found || reading || !knowledge) return;
+    const reqGen = ++generation;
     reading = true;
     problem = '';
     try {
       const mentions = await knowledge.unlinkedMentions(workspace.info?.id ?? '', blockId);
-      if (here) found = mentions;
+      if (here && reqGen === generation) found = mentions;
     } catch (error) {
-      if (here) problem = problemLine(error, m.knowledge_unlinked_failed);
+      if (here && reqGen === generation) problem = problemLine(error, m.knowledge_unlinked_failed);
     } finally {
-      if (here) reading = false;
+      if (here && reqGen === generation) reading = false;
     }
   }
 
@@ -84,37 +112,46 @@
 
   async function link(mention: UnlinkedMention): Promise<void> {
     if (!knowledge || linking) return;
+    const reqGen = generation;
+    const targetBlockId = blockId;
     linking = mention.sourceId;
     problem = '';
     try {
       const linked = await knowledge.linkMention(
         workspace.info?.id ?? '',
-        blockId,
+        targetBlockId,
         mention.sourceId,
         mention.matchedTerm,
       );
       if (!here) return;
-      found = found?.filter((each) => each.sourceId !== mention.sourceId);
-      onlinked?.(linked);
+      if (reqGen === generation) {
+        found = found?.filter((each) => each.sourceId !== mention.sourceId);
+      }
+      if (blockId === targetBlockId) onlinked?.(linked);
     } catch (error) {
-      if (here) {
+      if (here && reqGen === generation) {
         problem = problemLine(error, m.knowledge_mention_not_linked);
       }
     } finally {
-      if (here) linking = undefined;
+      if (here && reqGen === generation) linking = undefined;
     }
   }
 </script>
 
-{#if knowledge}
+{#if knowledge && !blankCardTitle}
   <section class="flex flex-col gap-2" data-testid="unlinked-mentions" data-print-hide>
     <Button
       variant="ghost"
-      class="self-start roomy:min-h-touch"
+      size="sm"
+      class="self-start text-muted-foreground hover:text-foreground roomy:min-h-touch"
       aria-expanded={open}
       aria-controls="{uid}-list"
       onclick={() => void toggle()}
     >
+      <ChevronRightIcon
+        class={['size-3.5 transition-transform', open && 'rotate-90']}
+        aria-hidden="true"
+      />
       {m.knowledge_unlinked_mentions()}
       {#if found}<span class="font-normal text-muted-foreground">{found.length}</span>{/if}
     </Button>
