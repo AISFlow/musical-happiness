@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use fvoci_model::{
     Category, CategoryPatch, CategoryType, MAX_TIME_MILLIS, RefusalReason, Refusals,
 };
-use fvoci_store::categories::CategoryPatchOutcome;
+use fvoci_store::categories::{CategoryPatchOutcome, DeletedCategoryMoves};
 
 use super::App;
 use crate::auth::now_millis;
@@ -124,25 +124,14 @@ impl App {
             )
             .await?;
 
-        if !outcome.moved.is_empty() {
-            let updated = self.read_category_containers(user_id, workspace_id).await?;
-            self.tell_category_containers(workspace_id, user_id, &default_category_id, &updated)
-                .await?;
-        }
-        for (container_id, other_workspace_id) in outcome.elsewhere {
-            if self
-                .works_in_workspace(user_id, &other_workspace_id)
-                .await?
-            {
-                self.add_containers_to_default_category(
-                    user_id,
-                    &other_workspace_id,
-                    &[container_id],
-                )
-                .await
-                .map_err(|error| error.context("deleteCategory"))?;
-            }
-        }
+        self.finish_deleted_category(
+            category_id,
+            &default_category_id,
+            user_id,
+            workspace_id,
+            outcome,
+        )
+        .await;
 
         // The category is gone from the store. What is sent to the user's connections is
         // the category as it was, marked as deleted now.
@@ -152,6 +141,82 @@ impl App {
         };
         self.ws().broadcast_category_change(&deleted).await;
         Ok(deleted)
+    }
+
+    /// Best-effort post-commit follow-up after [`Store::delete_category_moving_to_default`]
+    /// has already committed: announces the updated default category and re-files any legacy
+    /// cross-workspace filings without turning a committed deletion into a 5xx or skipping
+    /// the category deletion broadcast.
+    async fn finish_deleted_category(
+        &self,
+        category_id: &str,
+        default_category_id: &str,
+        user_id: &str,
+        workspace_id: &str,
+        outcome: DeletedCategoryMoves,
+    ) {
+        if !outcome.moved.is_empty() {
+            match self.read_category_containers(user_id, workspace_id).await {
+                Ok(updated) => {
+                    if let Err(error) = self
+                        .tell_category_containers(
+                            workspace_id,
+                            user_id,
+                            default_category_id,
+                            &updated,
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            %error,
+                            category_id,
+                            default_category_id,
+                            "deleteCategory: post-commit default-category broadcast failed"
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        category_id,
+                        default_category_id,
+                        "deleteCategory: post-commit sidebar refresh read failed"
+                    );
+                }
+            }
+        }
+        for (container_id, other_workspace_id) in outcome.elsewhere {
+            match self.works_in_workspace(user_id, &other_workspace_id).await {
+                Ok(true) => {
+                    if let Err(error) = self
+                        .add_containers_to_default_category(
+                            user_id,
+                            &other_workspace_id,
+                            std::slice::from_ref(&container_id),
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            %error,
+                            category_id,
+                            container_id = %container_id,
+                            other_workspace_id = %other_workspace_id,
+                            "deleteCategory: post-commit cross-workspace re-filing failed"
+                        );
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        category_id,
+                        container_id = %container_id,
+                        other_workspace_id = %other_workspace_id,
+                        "deleteCategory: post-commit workspace membership check failed"
+                    );
+                }
+            }
+        }
     }
 
     /// Returns one of a user's categories in a workspace.
