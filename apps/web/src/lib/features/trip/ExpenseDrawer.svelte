@@ -7,8 +7,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { TRIP } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { currencyExponent, parseMoney } from '$lib/logic/trip-settle.ts';
+  import { currencyExponent, isValidTripCurrency, parseMoney } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type {
     NewTripExpense,
@@ -82,6 +83,7 @@
   /** The expense as written, or undefined while its amount or a share is not an amount. */
   function fields(): NewTripExpense | undefined {
     const upper = code.trim().toUpperCase();
+    if (!isValidTripCurrency(upper)) return undefined;
     const minor = parseMoney(amount, upper);
     if (minor === undefined || !title.trim() || !expenseDate) return undefined;
     const exact = travelers.map((one) => ({
@@ -186,7 +188,8 @@
       <label class="field">
         <span>{m.trip_currency()}</span><Input
           bind:value={code}
-          maxlength={3}
+          maxlength={TRIP.currencyMaxChars}
+          aria-invalid={(invalid && !isValidTripCurrency(code.trim().toUpperCase())) || undefined}
           data-testid="trip-expense-currency"
         />
       </label>

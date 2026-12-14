@@ -6,6 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { GOALS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import type { CreateGoalRequest, Goal, GoalView } from '$lib/state/goal-types.ts';
@@ -107,11 +108,20 @@
     <form class="form" onsubmit={submit}>
       <label>
         <span>{m.goals_field_title()}</span>
-        <input required maxlength="200" bind:value={title} data-testid="goal-form-title" />
+        <input
+          required
+          maxlength={GOALS.titleMaxChars}
+          bind:value={title}
+          data-testid="goal-form-title"
+        />
       </label>
       <label>
         <span>{m.goals_field_period()}</span>
-        <input maxlength="40" bind:value={periodLabel} placeholder="2026 Q4" />
+        <input
+          maxlength={GOALS.periodLabelMaxChars}
+          bind:value={periodLabel}
+          placeholder="2026 Q4"
+        />
       </label>
       <div class="pair">
         <label>
@@ -141,7 +151,8 @@
       </label>
       <label>
         <span>{m.goals_field_description()}</span>
-        <textarea rows="3" maxlength="4000" bind:value={description}></textarea>
+        <textarea rows="3" maxlength={GOALS.descriptionMaxChars} bind:value={description}
+        ></textarea>
       </label>
       {#if failed}
         <p class="failed" role="alert">{m.goals_error_save()}</p>

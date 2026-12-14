@@ -21,6 +21,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import { FORMS } from '$lib/api/contract-bounds.ts';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
@@ -319,7 +320,7 @@
         oninput={() => {
           clear('/title');
         }}
-        maxlength={16383}
+        maxlength={FORMS.submissionTitleMaxChars}
         required
         aria-invalid={errors['/title'] ? 'true' : undefined}
         aria-describedby={errors['/title'] ? `${uid}-title-error` : undefined}
@@ -353,7 +354,7 @@
         oninput={() => {
           clear('/note');
         }}
-        maxlength={10000}
+        maxlength={FORMS.submissionNoteMaxChars}
         aria-invalid={errors['/note'] ? 'true' : undefined}
         aria-describedby={errors['/note'] ? `${uid}-note-error` : undefined}
         data-testid="intake-note"

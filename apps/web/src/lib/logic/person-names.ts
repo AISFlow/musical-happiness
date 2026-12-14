@@ -6,6 +6,8 @@
  * passes the same vectors (`contracts/name-vectors.json`).
  */
 
+import { PERSON_NAME } from '$lib/api/contract-bounds.ts';
+
 /** Which name a person is shown by: the contract's `NameShown`. */
 export type NameShown = (typeof NAME_SHOWN)[number];
 /** A title written before a name: the contract's `Title`. */
@@ -70,7 +72,7 @@ export const CREDENTIALS = [
 ] as const;
 
 /** The most credentials a person lists. */
-export const MAX_CREDENTIALS = 3;
+export const MAX_CREDENTIALS = PERSON_NAME.maxCredentials;
 
 /** A name with nothing in it, as a new account has. */
 export function emptyName(): PersonName {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { LATEX } from '$lib/api/contract-bounds.ts';
 import { hasMathTokens, parseMathTokens } from '$lib/logic/math-tokens.ts';
 
 describe('math token scanner', () => {
@@ -60,5 +61,14 @@ describe('math token scanner', () => {
     ]);
     expect(hasMathTokens('Unclosed $$x^2 without end')).toBe(false);
     expect(hasMathTokens('Word$x^2$word')).toBe(false);
+  });
+
+  it('enforces LATEX.maxChars uniformly for inline and display math', () => {
+    const atLimit = 'x'.repeat(LATEX.maxChars);
+    const overLimit = 'x'.repeat(LATEX.maxChars + 1);
+    expect(hasMathTokens(`$${atLimit}$`)).toBe(true);
+    expect(hasMathTokens(`$${overLimit}$`)).toBe(false);
+    expect(hasMathTokens(`$$${atLimit}$$`)).toBe(true);
+    expect(hasMathTokens(`$$${overLimit}$$`)).toBe(false);
   });
 });

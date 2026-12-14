@@ -6,6 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { GOALS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import type { CreateKeyResultRequest, KeyResultSource } from '$lib/state/goal-types.ts';
@@ -70,11 +71,15 @@
   );
   const validNumbers = $derived(
     Number.isFinite(startValue) &&
+      startValue >= GOALS.keyResultValueMin &&
+      startValue <= GOALS.keyResultValueMax &&
       Number.isFinite(targetValue) &&
+      targetValue >= GOALS.keyResultValueMin &&
+      targetValue <= GOALS.keyResultValueMax &&
       startValue !== targetValue &&
       Number.isFinite(weight) &&
-      weight > 0 &&
-      weight <= 100,
+      weight > GOALS.keyResultWeightExclusiveMin &&
+      weight <= GOALS.keyResultWeightMax,
   );
   const ready = $derived(title.trim() !== '' && validNumbers && (!onBoard || boardId !== ''));
 
@@ -107,7 +112,12 @@
     <form class="form" onsubmit={submit}>
       <label>
         <span>{m.goals_kr_field_title()}</span>
-        <input required maxlength="200" bind:value={title} data-testid="key-result-form-title" />
+        <input
+          required
+          maxlength={GOALS.titleMaxChars}
+          bind:value={title}
+          data-testid="key-result-form-title"
+        />
       </label>
       <label>
         <span>{m.goals_kr_field_source()}</span>
@@ -131,12 +141,21 @@
       <div class="pair">
         <label>
           <span>{m.goals_kr_field_start()}</span>
-          <input type="number" step="any" bind:value={startValue} />
+          <input
+            type="number"
+            min={GOALS.keyResultValueMin}
+            max={GOALS.keyResultValueMax}
+            step="any"
+            bind:value={startValue}
+            data-testid="key-result-form-start"
+          />
         </label>
         <label>
           <span>{m.goals_kr_field_target()}</span>
           <input
             type="number"
+            min={GOALS.keyResultValueMin}
+            max={GOALS.keyResultValueMax}
             step="any"
             bind:value={targetValue}
             data-testid="key-result-form-target"
@@ -145,12 +164,18 @@
         {#if sourceKind !== 'board_cards_percent'}
           <label>
             <span>{m.goals_kr_field_unit()}</span>
-            <input maxlength="24" bind:value={unit} />
+            <input maxlength={GOALS.keyResultUnitMaxChars} bind:value={unit} />
           </label>
         {/if}
         <label>
           <span>{m.goals_kr_field_weight()}</span>
-          <input type="number" min="0.01" max="100" step="any" bind:value={weight} />
+          <input
+            type="number"
+            min="0.01"
+            max={GOALS.keyResultWeightMax}
+            step="any"
+            bind:value={weight}
+          />
         </label>
       </div>
       {#if failed}

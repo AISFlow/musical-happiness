@@ -4,6 +4,7 @@
  * part a kind starts as when it is chosen, a rule to start from, and the words of a
  * rule's summary in the list. Pure: the sheet and its tests share it.
  */
+import { AUTOMATIONS } from '$lib/api/contract-bounds.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { displayDateTime, type DisplayContext } from '$lib/logic/format.ts';
 import type { PropertyTemplate, PropertyType } from '$lib/logic/wire.ts';
@@ -33,17 +34,16 @@ function kindsOf<Kind extends string>(names: Record<Kind, unknown>): readonly Ki
 }
 
 /**
- * The server's limits (`fvoci_model::AUTOMATION_*`), each held equal to what the contract
- * publishes by `tests/logic/automations/contract-limits.test.ts`; the rules of a board,
- * which the contract does not say, by the refusal the server answers past them.
+ * The server's limits (`fvoci_model::AUTOMATION_*`), generated from `contracts/openapi.json`
+ * into `$lib/api/contract-bounds.ts`.
  */
-export const AUTOMATIONS_MAX = 50;
-export const CONDITIONS_MAX = 10;
-export const ACTIONS_MAX = 10;
-export const NAME_MAX = 100;
-export const TEXT_MAX = 2000;
-export const DAYS_MAX = 3650;
-export const NOTIFY_MAX = 20;
+export const AUTOMATIONS_MAX = AUTOMATIONS.perBoard;
+export const CONDITIONS_MAX = AUTOMATIONS.conditionsMax;
+export const ACTIONS_MAX = AUTOMATIONS.actionsMax;
+export const NAME_MAX = AUTOMATIONS.nameMaxChars;
+export const TEXT_MAX = AUTOMATIONS.textMaxChars;
+export const DAYS_MAX = AUTOMATIONS.daysMax;
+export const NOTIFY_MAX = AUTOMATIONS.notifyMax;
 
 const TEXT_TYPES: readonly PropertyType[] = ['text', 'number', 'url', 'email', 'phone', 'checkbox'];
 const AUTOMATIC_TYPES: readonly PropertyType[] = [

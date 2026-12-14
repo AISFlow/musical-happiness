@@ -6,6 +6,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
 
+  import { CATALOG } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { TripParsedLocation } from '$lib/logic/trip-wire.ts';
   import { isBackendError } from '$lib/state/backend.ts';
@@ -164,7 +165,7 @@
         id={`${uid}-location`}
         data-testid="catalog-entry-location"
         inputmode="url"
-        maxlength={2048}
+        maxlength={CATALOG.entryMapsUrlMaxChars}
         placeholder="https://maps.google.com/… · 37.5665, 126.9780"
         aria-describedby={`${uid}-location-hint`}
         aria-invalid={parseProblem ? true : undefined}
@@ -205,7 +206,7 @@
       <span>{m.catalog_entry_place_name()}</span>
       <Input
         data-testid="catalog-entry-place-name"
-        maxlength={200}
+        maxlength={CATALOG.entryPlaceNameMaxChars}
         bind:value={draft.placeName}
         oninput={() => {
           placeNameEdited = true;
@@ -215,7 +216,11 @@
     </label>
     <label class="field">
       <span>{m.catalog_entry_region()}</span>
-      <Input data-testid="catalog-entry-region" maxlength={100} bind:value={draft.region} />
+      <Input
+        data-testid="catalog-entry-region"
+        maxlength={CATALOG.entryRegionMaxChars}
+        bind:value={draft.region}
+      />
     </label>
   </div>
 </fieldset>

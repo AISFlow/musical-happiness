@@ -6,9 +6,17 @@
  * with hard client-side entry and byte caps matching the server's bounds.
  */
 
-const MAX_FOLDER_FILES = 2000;
-const MAX_FOLDER_BYTES = 128 * 1024 * 1024;
+import { IMPORTS } from '$lib/api/contract-bounds.ts';
+
+export const MAX_FOLDER_FILES = IMPORTS.maxEntries;
+/** Fallback matching server `DEFAULT_MAX_IMPORT_BYTES` when runtime `ClientConfig.maxImportBytes` is unavailable. */
+export const DEFAULT_MAX_IMPORT_BYTES = 256 * 1024 * 1024;
+/** Browser packing ceiling (256 MiB): well below ZIP32 4 GiB header overflow and tab OOM limits. */
+export const BROWSER_PACK_MAX_BYTES = DEFAULT_MAX_IMPORT_BYTES;
 const UTF8_FLAG = 0x0800;
+const ZIP_LOCAL_HEADER_BYTES = 30;
+const ZIP_CENTRAL_HEADER_BYTES = 46;
+const ZIP_EOCD_BYTES = 22;
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -65,6 +73,73 @@ function packed(rel: string, hidden: HiddenEntries): boolean {
   return hidden === 'keep' || !segments.slice(1).some((seg) => seg.startsWith('.'));
 }
 
+interface PlannedEntry {
+  file: File;
+  nameBuf: ArrayBuffer;
+}
+
+function resolveByteLimit(maxBytes: number): number {
+  return Math.min(
+    Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : DEFAULT_MAX_IMPORT_BYTES,
+    BROWSER_PACK_MAX_BYTES,
+  );
+}
+
+function buildLocalHeader(crc: number, size: number, nameLength: number): ArrayBuffer {
+  const local = new DataView(new ArrayBuffer(ZIP_LOCAL_HEADER_BYTES));
+  local.setUint32(0, 0x04034b50, true);
+  local.setUint16(4, 20, true);
+  local.setUint16(6, UTF8_FLAG, true);
+  local.setUint16(8, 0, true); // stored (uncompressed)
+  local.setUint16(10, 0, true);
+  local.setUint16(12, 0, true);
+  local.setUint32(14, crc, true);
+  local.setUint32(18, size, true);
+  local.setUint32(22, size, true);
+  local.setUint16(26, nameLength, true);
+  local.setUint16(28, 0, true);
+  return local.buffer;
+}
+
+function buildCentralHeader(entry: EntryRecord): ArrayBuffer {
+  const header = new DataView(new ArrayBuffer(ZIP_CENTRAL_HEADER_BYTES));
+  header.setUint32(0, 0x02014b50, true);
+  header.setUint16(4, 20, true);
+  header.setUint16(6, 20, true);
+  header.setUint16(8, UTF8_FLAG, true);
+  header.setUint16(10, 0, true);
+  header.setUint16(12, 0, true);
+  header.setUint16(14, 0, true);
+  header.setUint32(16, entry.crc, true);
+  header.setUint32(20, entry.size, true);
+  header.setUint32(24, entry.size, true);
+  header.setUint16(28, entry.nameBytes.byteLength, true);
+  header.setUint16(30, 0, true);
+  header.setUint16(32, 0, true);
+  header.setUint16(34, 0, true);
+  header.setUint16(36, 0, true);
+  header.setUint32(38, 0, true);
+  header.setUint32(42, entry.offset, true);
+  return header.buffer;
+}
+
+function buildEndOfCentralDirectory(
+  entryCount: number,
+  centralSize: number,
+  centralStart: number,
+): ArrayBuffer {
+  const end = new DataView(new ArrayBuffer(ZIP_EOCD_BYTES));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(4, 0, true);
+  end.setUint16(6, 0, true);
+  end.setUint16(8, entryCount, true);
+  end.setUint16(10, entryCount, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, centralStart, true);
+  end.setUint16(20, 0, true);
+  return end.buffer;
+}
+
 /**
  * Packs a browser `FileList` from `<input webkitdirectory>` into a stored `.zip`
  * `File`, preserving nested folder hierarchy and UTF-8 names.
@@ -72,85 +147,55 @@ function packed(rel: string, hidden: HiddenEntries): boolean {
 export async function packFolderAsZip(
   files: FileList,
   hidden: HiddenEntries = 'keep',
+  maxBytes = DEFAULT_MAX_IMPORT_BYTES,
 ): Promise<File | PackFolderError> {
   const list = Array.from(files).filter((file) => packed(cleanRelativePath(file), hidden));
   if (list.length === 0) return 'empty';
   if (list.length > MAX_FOLDER_FILES) return 'too_large';
 
-  let totalBytes = 0;
-  for (const file of list) {
-    totalBytes += file.size;
-    if (totalBytes > MAX_FOLDER_BYTES) return 'too_large';
-  }
-
+  const byteLimit = resolveByteLimit(maxBytes);
   const encoder = new TextEncoder();
-  const parts: BlobPart[] = [];
-  const entries: EntryRecord[] = [];
-  let offset = 0;
-
+  const planned: PlannedEntry[] = [];
+  let estimatedBytes = ZIP_EOCD_BYTES;
+  if (estimatedBytes > byteLimit) return 'too_large';
   for (const file of list) {
-    const rel = cleanRelativePath(file);
-    const encodedName = encoder.encode(rel);
+    const encodedName = encoder.encode(cleanRelativePath(file));
     const nameBuf = encodedName.buffer.slice(
       encodedName.byteOffset,
       encodedName.byteOffset + encodedName.byteLength,
     );
+    estimatedBytes +=
+      ZIP_LOCAL_HEADER_BYTES + ZIP_CENTRAL_HEADER_BYTES + 2 * nameBuf.byteLength + file.size;
+    if (estimatedBytes > byteLimit) return 'too_large';
+    planned.push({ file, nameBuf });
+  }
+
+  const parts: BlobPart[] = [];
+  const entries: EntryRecord[] = [];
+  let offset = 0;
+  let actualBytes = ZIP_EOCD_BYTES;
+
+  for (const { file, nameBuf } of planned) {
     const dataBuf = await file.arrayBuffer();
+    actualBytes +=
+      ZIP_LOCAL_HEADER_BYTES +
+      ZIP_CENTRAL_HEADER_BYTES +
+      2 * nameBuf.byteLength +
+      dataBuf.byteLength;
+    if (actualBytes > byteLimit) return 'too_large';
     const crc = crc32(new Uint8Array(dataBuf));
-
-    const local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true);
-    local.setUint16(4, 20, true);
-    local.setUint16(6, UTF8_FLAG, true);
-    local.setUint16(8, 0, true); // stored (uncompressed)
-    local.setUint16(10, 0, true);
-    local.setUint16(12, 0, true);
-    local.setUint32(14, crc, true);
-    local.setUint32(18, dataBuf.byteLength, true);
-    local.setUint32(22, dataBuf.byteLength, true);
-    local.setUint16(26, nameBuf.byteLength, true);
-    local.setUint16(28, 0, true);
-
     entries.push({ nameBytes: nameBuf, crc, size: dataBuf.byteLength, offset });
-    parts.push(local.buffer, nameBuf, dataBuf);
-    offset += 30 + nameBuf.byteLength + dataBuf.byteLength;
+    parts.push(buildLocalHeader(crc, dataBuf.byteLength, nameBuf.byteLength), nameBuf, dataBuf);
+    offset += ZIP_LOCAL_HEADER_BYTES + nameBuf.byteLength + dataBuf.byteLength;
   }
 
   const centralStart = offset;
   let centralSize = 0;
   for (const entry of entries) {
-    const header = new DataView(new ArrayBuffer(46));
-    header.setUint32(0, 0x02014b50, true);
-    header.setUint16(4, 20, true);
-    header.setUint16(6, 20, true);
-    header.setUint16(8, UTF8_FLAG, true);
-    header.setUint16(10, 0, true);
-    header.setUint16(12, 0, true);
-    header.setUint16(14, 0, true);
-    header.setUint32(16, entry.crc, true);
-    header.setUint32(20, entry.size, true);
-    header.setUint32(24, entry.size, true);
-    header.setUint16(28, entry.nameBytes.byteLength, true);
-    header.setUint16(30, 0, true);
-    header.setUint16(32, 0, true);
-    header.setUint16(34, 0, true);
-    header.setUint16(36, 0, true);
-    header.setUint32(38, 0, true);
-    header.setUint32(42, entry.offset, true);
-    parts.push(header.buffer, entry.nameBytes);
-    centralSize += 46 + entry.nameBytes.byteLength;
+    parts.push(buildCentralHeader(entry), entry.nameBytes);
+    centralSize += ZIP_CENTRAL_HEADER_BYTES + entry.nameBytes.byteLength;
   }
 
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true);
-  end.setUint16(4, 0, true);
-  end.setUint16(6, 0, true);
-  end.setUint16(8, entries.length, true);
-  end.setUint16(10, entries.length, true);
-  end.setUint32(12, centralSize, true);
-  end.setUint32(16, centralStart, true);
-  end.setUint16(20, 0, true);
-  parts.push(end.buffer);
-
+  parts.push(buildEndOfCentralDirectory(entries.length, centralSize, centralStart));
   return new File(parts, 'markdown-folder.zip', { type: 'application/zip' });
 }

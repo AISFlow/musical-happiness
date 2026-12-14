@@ -7,6 +7,7 @@
   import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
 
+  import { CARDS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
   import { isValidCardIdPrefix, normalizeCardIdPrefix } from '$lib/logic/card-numbers.ts';
@@ -116,7 +117,7 @@
           <div class="flex items-center gap-1">
             <input
               type="text"
-              maxlength="8"
+              maxlength={CARDS.idPrefixMaxChars}
               autocomplete="off"
               spellcheck={false}
               data-testid="board-card-id-prefix"

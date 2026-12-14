@@ -10,6 +10,8 @@
  * body.
  */
 
+import { AI } from '$lib/api/contract-bounds.ts';
+
 import type { WorkspaceInfo } from './workspace-types.ts';
 
 /**
@@ -54,17 +56,17 @@ export function newConversationId(): string {
 }
 
 /** The most characters of the reader's own words a request takes. */
-export const AI_MAX_PROMPT_CHARS = 2000;
+export const AI_MAX_PROMPT_CHARS = AI.assistPromptMaxChars;
 
-/** Workspace AI Q&A bounds mirrored from the server contract. */
-export const AI_WORKSPACE_QUESTION_MAX_CHARS = 1000;
-export const AI_WORKSPACE_SCOPE_CONTAINERS_MAX = 10;
+/** Workspace AI Q&A bounds generated from the server contract. */
+export const AI_WORKSPACE_QUESTION_MAX_CHARS = AI.workspaceQuestionMaxChars;
+export const AI_WORKSPACE_SCOPE_CONTAINERS_MAX = AI.workspaceScopeContainersMax;
 
-/** Board DB AI property autofill bounds mirrored from the server contract. */
-export const AI_AUTOFILL_MAX_CARDS = 20;
-export const AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS = 300;
-/** The most options of a choice the model is offered (the server's `OFFERED_OPTIONS_MAX`). */
-export const AI_AUTOFILL_OFFERED_OPTIONS_MAX = 200;
+/** Board DB AI property autofill bounds generated from the server contract. */
+export const AI_AUTOFILL_MAX_CARDS = AI.autofillMaxCards;
+export const AI_AUTOFILL_CUSTOM_INSTRUCTION_MAX_CHARS = AI.autofillCustomInstructionMaxChars;
+/** The most options of a choice the model is offered (`AI.autofillOfferedOptionsMax`). */
+export const AI_AUTOFILL_OFFERED_OPTIONS_MAX = AI.autofillOfferedOptionsMax;
 
 /** Container kinds eligible for workspace AI Q&A (`diary` and `trip` are unrepresentable). */
 export type WorkspaceAiKind = 'board' | 'wiki' | 'course';

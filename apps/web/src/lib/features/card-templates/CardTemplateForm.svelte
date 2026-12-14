@@ -6,6 +6,7 @@
 <script lang="ts">
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
+  import { CARD_TEMPLATES } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     COMMON_TEMPLATE_TIMEZONES,
@@ -126,7 +127,7 @@
       <span class="font-medium text-muted-foreground">{m.card_template_name()}</span>
       <Input
         bind:value={name}
-        maxlength={120}
+        maxlength={CARD_TEMPLATES.nameMaxChars}
         required
         autocomplete="off"
         data-testid="template-name"
@@ -137,7 +138,7 @@
       <span class="font-medium text-muted-foreground">{m.card_template_icon()}</span>
       <Input
         bind:value={icon}
-        maxlength={32}
+        maxlength={CARD_TEMPLATES.iconMaxChars}
         autocomplete="off"
         data-testid="template-icon"
         placeholder="📝"
@@ -149,7 +150,7 @@
     <span class="font-medium text-muted-foreground">{m.card_template_title_pattern()}</span>
     <Input
       bind:value={titlePattern}
-      maxlength={200}
+      maxlength={CARD_TEMPLATES.titlePatternMaxChars}
       autocomplete="off"
       data-testid="template-title-pattern"
       placeholder={m.card_template_title_pattern_placeholder({

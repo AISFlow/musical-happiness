@@ -7,18 +7,20 @@
  * Legacy string-ID arrays (`["card-id"]`) are not accepted.
  */
 
+import { RELATIONS } from '$lib/api/contract-bounds.ts';
+
 /** The most cards one relation value names. */
-export const RELATION_LIMIT = 50;
+export const RELATION_LIMIT = RELATIONS.maxLinks;
 
 /** The four dependency kinds between a predecessor card and a successor card. */
 export const RELATION_KINDS = ['fs', 'ss', 'ff', 'sf'] as const;
 export type RelationKind = (typeof RELATION_KINDS)[number];
 
 /** Minimum allowed lag in whole calendar days (-10 years). */
-export const RELATION_LAG_MIN = -3650;
+export const RELATION_LAG_MIN = RELATIONS.lagDaysMin;
 
 /** Maximum allowed lag in whole calendar days (+10 years). */
-export const RELATION_LAG_MAX = 3650;
+export const RELATION_LAG_MAX = RELATIONS.lagDaysMax;
 
 /** One normalized entry in a card relation property value. */
 export interface RelationLink {

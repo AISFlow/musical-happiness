@@ -8,6 +8,8 @@
  * Every graph walk guards against broken links and hostile cycles so corrupt or
  * concurrent data never loops infinitely or drops visible cards.
  */
+import { CARDS } from '$lib/api/contract-bounds.ts';
+
 import {
   cardProperty,
   isCardTemplate,
@@ -18,7 +20,7 @@ import {
 } from './wire.ts';
 
 /** Maximum allowed nesting depth: top-level = 1, child = 2, grandchild = 3. */
-export const MAX_CARD_DEPTH = 3;
+export const MAX_CARD_DEPTH = CARDS.maxDepth;
 
 /** Minimal card shape needed to build or query a board's card hierarchy. */
 export type HierarchyCard = Card;

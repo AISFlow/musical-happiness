@@ -3,6 +3,8 @@
  * `{{cN::answer::hint}}`, and bare `{{answer}}` / `{{answer::hint}}` syntax.
  */
 
+import { FSRS } from '$lib/api/contract-bounds.ts';
+
 export type ClozeSegment =
   | { readonly kind: 'text'; readonly text: string }
   | {
@@ -13,7 +15,8 @@ export type ClozeSegment =
       readonly active: boolean;
     };
 
-const MAX_CLOZE_INDEX = 50;
+const MIN_CLOZE_INDEX = FSRS.clozeIndexMin;
+const MAX_CLOZE_INDEX = FSRS.clozeIndexMax;
 
 interface ParsedDeletion {
   readonly index: number;
@@ -25,7 +28,9 @@ function parseInnerDeletion(raw: string): ParsedDeletion | undefined {
   const numbered = /^c([1-9]\d*)::([\s\S]+)$/.exec(raw);
   if (numbered) {
     const index = Number(numbered[1]);
-    if (!Number.isSafeInteger(index) || index < 1 || index > MAX_CLOZE_INDEX) return undefined;
+    if (!Number.isSafeInteger(index) || index < MIN_CLOZE_INDEX || index > MAX_CLOZE_INDEX) {
+      return undefined;
+    }
     const body = numbered[2] ?? '';
     const sep = body.indexOf('::');
     const answer = (sep >= 0 ? body.slice(0, sep) : body).trim();
@@ -129,7 +134,7 @@ export function wrapSelectionAsCloze(
   end: number,
   index = 1,
 ): { text: string; caret: number } {
-  const safeIndex = Math.max(1, Math.min(MAX_CLOZE_INDEX, Math.trunc(index)));
+  const safeIndex = Math.max(MIN_CLOZE_INDEX, Math.min(MAX_CLOZE_INDEX, Math.trunc(index)));
   const from = Math.max(0, Math.min(start, text.length));
   const to = Math.max(from, Math.min(end, text.length));
   const selected = text.slice(from, to) || 'answer';

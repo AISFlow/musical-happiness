@@ -7,6 +7,7 @@
   import ShuffleIcon from '@lucide/svelte/icons/shuffle';
   import XIcon from '@lucide/svelte/icons/x';
 
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { randomEmoji } from '$lib/logic/random-emoji.ts';
@@ -94,7 +95,7 @@
         <Input
           id="{uid}-name"
           bind:value={title}
-          maxlength={255}
+          maxlength={CONTAINERS.titleMaxChars}
           autocomplete="off"
           enterkeyhint="done"
           data-testid="course-settings-name"

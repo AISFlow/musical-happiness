@@ -3,6 +3,7 @@
   Among the other parts of the people (`foldable`), it is folded until it has a group.
 -->
 <script lang="ts">
+  import { NAMES } from '$lib/api/contract-bounds.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -177,7 +178,7 @@
             placeholder={m.groups_name()}
             aria-invalid={refusedName === CREATING || undefined}
             aria-describedby={refusedName === CREATING ? problemId : undefined}
-            maxlength={64}
+            maxlength={NAMES.teamNameMaxChars}
             bind:value={name}
             oninput={() => {
               if (refusedName === CREATING) refusedName = undefined;

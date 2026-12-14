@@ -11,6 +11,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import { TOKENS } from '$lib/api/contract-bounds.ts';
   import { scopeLabel } from '$lib/components/api-token/words.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ApiTokenScope, IssuedApiToken, NewApiToken } from '$lib/state/api-tokens.ts';
@@ -121,7 +122,7 @@
       bind:ref={nameField}
       id="{uid}-name"
       bind:value={name}
-      maxlength={80}
+      maxlength={TOKENS.apiTokenNameMaxChars}
       required
       aria-invalid={problem?.field === 'name' ? 'true' : undefined}
       aria-describedby={problem?.field === 'name' ? `${uid}-problem` : undefined}

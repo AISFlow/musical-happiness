@@ -2,10 +2,12 @@
  * Reading a list the server answers in pages: every list takes `perPage`
  * from 1 to {@link MAX_PER_PAGE}, so what needs more reads page after page.
  */
+import { PAGINATION } from '$lib/api/contract-bounds.ts';
+
 import type { Paging } from './trash-reads.ts';
 
 /** The most a page of any list holds. */
-export const MAX_PER_PAGE = 1000;
+export const MAX_PER_PAGE = PAGINATION.perPageMax;
 
 /** One page of a list, as `read` asks for it. */
 export type PageReader<T> = (paging: Paging) => Promise<T[]>;

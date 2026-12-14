@@ -20,6 +20,7 @@
   import InfoIcon from '@lucide/svelte/icons/info';
   import { onDestroy } from 'svelte';
 
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { PickerPresentation } from '$lib/components/picker-surface/default-presentation.svelte.ts';
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
@@ -126,7 +127,7 @@
       <Textarea
         value={draft?.text ?? description}
         aria-label={m.shell_description()}
-        maxlength={2000}
+        maxlength={CONTAINERS.descriptionMaxChars}
         rows={3}
         data-picker-focus
         data-testid="container-description-field"

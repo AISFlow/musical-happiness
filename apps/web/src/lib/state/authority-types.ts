@@ -262,6 +262,8 @@ export interface WorkspaceToday {
 export interface ServerAuthorityOfBackend {
   /** Number of days deleted items stay in the trash before permanent deletion (`ClientConfig`). */
   trashRetentionDays(): Promise<number>;
+  /** Maximum archive import size in bytes (`ClientConfig.maxImportBytes`). */
+  maxImportBytes?(): Promise<number>;
   /** Caller-specific effective permissions on `containerId` (`GET .../my-permissions`). */
   myPermissions(containerId: string): Promise<ContainerPermissions>;
   /** Copies a live board, wiki, or course into `request.targetWorkspaceId`. */

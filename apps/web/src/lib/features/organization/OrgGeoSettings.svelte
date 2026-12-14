@@ -14,6 +14,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import { ORG_SETTINGS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
   import type { OrgGeoChange, OrgGeoSettings } from '$lib/state/trip-types.ts';
@@ -127,7 +128,7 @@
           id="{uid}-key"
           type="password"
           bind:value={apiKey}
-          maxlength={512}
+          maxlength={ORG_SETTINGS.geoApiKeyMaxChars}
           autocomplete="off"
           spellcheck={false}
           placeholder={m.org_ai_key_new()}

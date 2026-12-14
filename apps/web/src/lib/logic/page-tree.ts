@@ -11,6 +11,8 @@
  * nothing the list has goes unseen.
  */
 
+import { TITLES } from '$lib/api/contract-bounds.ts';
+
 /** What the tree needs of a page. */
 export interface PlacedPage {
   id: string;
@@ -184,4 +186,4 @@ export function firstUnit<P extends PlacedPage & { kind?: 'chapter' | 'unit' }>(
 }
 
 /** The most characters of a page's title, as the server takes a block's (`BLOCK_TITLE_MAX_CHARS`). */
-export const PAGE_TITLE_MAX = 16_383;
+export const PAGE_TITLE_MAX = TITLES.blockTitleMaxChars;

@@ -4,6 +4,7 @@
   (`POST /api/v1/feedback`); never loads third-party scripts or scrapes PII.
 -->
 <script lang="ts">
+  import { FEEDBACK } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { isBackendError, type FeedbackCategory } from '$lib/state/backend.ts';
@@ -138,7 +139,7 @@
           id="{uid}-summary"
           bind:value={summary}
           placeholder={m.feedback_summary_placeholder()}
-          maxlength={200}
+          maxlength={FEEDBACK.summaryMaxChars}
           required
           data-testid="feedback-summary"
           class="roomy:h-touch roomy:text-base"
@@ -152,7 +153,7 @@
           bind:value={message}
           placeholder={m.feedback_message_placeholder()}
           rows={4}
-          maxlength={4000}
+          maxlength={FEEDBACK.messageMaxChars}
           required
           data-testid="feedback-message"
         />
@@ -164,7 +165,7 @@
           id="{uid}-contact"
           type="email"
           bind:value={contactEmail}
-          maxlength={254}
+          maxlength={FEEDBACK.contactEmailMaxBytes}
           autocomplete="email"
           data-testid="feedback-contact"
           class="roomy:h-touch roomy:text-base"

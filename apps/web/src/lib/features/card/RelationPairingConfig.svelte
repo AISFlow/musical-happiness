@@ -62,8 +62,14 @@
     return false;
   });
 
+  const reciprocalNameValid = $derived(
+    !twoWay ||
+      targetBoardId === '' ||
+      Array.from(reciprocalName.trim()).length <= CONTAINERS.propertyNameMaxChars,
+  );
+
   async function apply(): Promise<void> {
-    if (saving) return;
+    if (saving || !reciprocalNameValid) return;
     saving = true;
     try {
       const ok = await configureRelationPairing(board, template.id, {
@@ -130,6 +136,8 @@
         <span class="text-muted-foreground">{m.relation_reciprocal_name()}</span>
         <Input
           bind:value={reciprocalName}
+          maxlength={CONTAINERS.propertyNameMaxChars}
+          aria-invalid={!reciprocalNameValid || undefined}
           data-testid="relation-reciprocal-name"
           placeholder={m.relation_reciprocal_name_placeholder()}
           autocomplete="off"
@@ -143,7 +151,7 @@
     <Button
       size="sm"
       class="w-full"
-      disabled={saving}
+      disabled={saving || !reciprocalNameValid}
       data-testid="relation-apply-pairing"
       onclick={() => void apply()}
     >

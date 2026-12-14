@@ -5,6 +5,7 @@
   under its header.
 -->
 <script lang="ts">
+  import { CONTAINERS } from '$lib/api/contract-bounds.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PropertyTemplate } from '$lib/logic/wire.ts';
   import type { ImportableType } from '$lib/state/spreadsheet-import-types.ts';
@@ -104,7 +105,7 @@
               oninput={(event: Event) => {
                 change(row.index, { name: (event.currentTarget as HTMLInputElement).value });
               }}
-              maxlength={200}
+              maxlength={CONTAINERS.propertyNameMaxChars}
               {disabled}
               class="roomy:min-h-touch"
               data-testid="import-spreadsheet-name-{row.index}"

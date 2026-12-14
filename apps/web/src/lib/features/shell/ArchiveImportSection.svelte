@@ -12,6 +12,7 @@
   import DownloadIcon from '@lucide/svelte/icons/download';
   import FolderUpIcon from '@lucide/svelte/icons/folder-up';
   import UploadIcon from '@lucide/svelte/icons/upload';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -59,8 +60,31 @@
   const migrateHref = $derived(migrate?.href());
   let format = $state<WorkspaceImportFormat>('fvoci');
   let groupByMonth = $state(false);
-  let packingFolder = $state(false);
-  let folderError = $state<string | undefined>(undefined);
+  let alive = true;
+  let packSession = 0;
+  let lastWorkspaceId = untrack(() => workspace.info?.id);
+  let packingState = $state<{ session: number; workspaceId: string } | undefined>(undefined);
+  let folderErrorState = $state<{ workspaceId: string; message: string } | undefined>(undefined);
+  const packingFolder = $derived(
+    packingState !== undefined && packingState.workspaceId === workspace.info?.id,
+  );
+  const folderError = $derived(
+    folderErrorState !== undefined && folderErrorState.workspaceId === workspace.info?.id
+      ? folderErrorState.message
+      : undefined,
+  );
+
+  onDestroy(() => {
+    alive = false;
+    packSession += 1;
+  });
+
+  $effect(() => {
+    const currentId = workspace.info?.id;
+    if (currentId === lastWorkspaceId) return;
+    lastWorkspaceId = currentId;
+    packSession += 1;
+  });
   let importField: HTMLInputElement | null = null;
   let folderField: HTMLInputElement | null = null;
   function attachImportField(node: HTMLInputElement): () => void {
@@ -135,7 +159,7 @@
     const file = field.files?.[0];
     // Clear value so the same file can be chosen again.
     field.value = '';
-    folderError = undefined;
+    folderErrorState = undefined;
     const workspaceId = workspace.info?.id;
     if (!file || workspaceId === undefined) return;
     const chosenFormat = format;
@@ -146,6 +170,10 @@
     });
   }
 
+  function finishPacking(run: number): void {
+    if (packingState?.session === run) packingState = undefined;
+  }
+
   async function handleFolderChange(
     event: Event & { currentTarget: HTMLInputElement },
   ): Promise<void> {
@@ -154,51 +182,55 @@
     const workspaceId = workspace.info?.id;
     const packedAs = format;
     if (!files || files.length === 0 || workspaceId === undefined) return;
-    packingFolder = true;
-    folderError = undefined;
+    const run = ++packSession;
+    const session = onStartImport();
+    const stillHere = (): boolean =>
+      alive && run === packSession && workspace.info?.id === workspaceId;
+    packingState = { session: run, workspaceId };
+    folderErrorState = undefined;
     let packed: File | PackFolderError;
     try {
-      const { packFolderAsZip } = await import('./folder-zip.ts');
-      packed = await packFolderAsZip(files, packedAs === 'obsidian' ? 'leave-out' : 'keep');
+      const [{ packFolderAsZip }, maxBytes] = await Promise.all([
+        import('./folder-zip.ts'),
+        // dropped: fall back to DEFAULT_MAX_IMPORT_BYTES when client-config cannot be read; server enforces the exact cap
+        workspace.backend.maxImportBytes?.().catch(() => undefined),
+      ]);
+      if (!stillHere()) return;
+      packed = await packFolderAsZip(
+        files,
+        packedAs === 'obsidian' ? 'leave-out' : 'keep',
+        maxBytes,
+      );
     } catch {
       // The packer did not load, or a file of the folder could not be read.
-      folderError = m.shell_import_folder_failed();
+      if (stillHere()) folderErrorState = { workspaceId, message: m.shell_import_folder_failed() };
       return;
     } finally {
       // Clear value so the same folder can be chosen again.
       field.value = '';
-      packingFolder = false;
+      finishPacking(run);
     }
-    if (packed === 'empty') {
-      folderError = m.shell_import_folder_empty();
+    if (!stillHere()) return;
+    if (typeof packed === 'string') {
+      const message =
+        packed === 'empty' ? m.shell_import_folder_empty() : m.shell_import_folder_too_large();
+      folderErrorState = { workspaceId, message };
       return;
     }
-    if (packed === 'too_large') {
-      folderError = m.shell_import_folder_too_large();
-      return;
-    }
-    const session = onStartImport();
     const result = await workspace.importArchive(packed, packedAs);
     if (result) onImported(workspaceId, result, session);
   }
 
-  function openCreated(event: MouseEvent, container: Container): void {
-    if (
-      !onOpenContainer ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
+  function isPlainClick(event: MouseEvent): boolean {
+    return (
+      event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+    );
+  }
+
+  function openCreated(event: MouseEvent, { id, workspaceId, kind }: Container): void {
+    if (!onOpenContainer || !isPlainClick(event)) return;
     event.preventDefault();
-    onOpenContainer({
-      id: container.id,
-      workspaceId: container.workspaceId,
-      kind: container.kind,
-    });
+    onOpenContainer({ id, workspaceId, kind });
   }
 </script>
 
@@ -295,15 +327,7 @@
           class="inline-flex min-h-touch items-center gap-1.5 text-xs font-medium text-primary underline-offset-2 hover:underline"
           data-testid="open-migration-hub"
           onclick={(event) => {
-            if (
-              event.button !== 0 ||
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            ) {
-              return;
-            }
+            if (!isPlainClick(event)) return;
             event.preventDefault();
             migrate.open();
           }}
