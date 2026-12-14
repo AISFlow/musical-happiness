@@ -37,8 +37,11 @@ export function isBoardJoinable(
   status: LoadStatus,
   board: Container | undefined,
   role: MemberRole,
+  permissions?: MyContainerPermissions,
 ): boolean {
-  return status === 'ready' && board?.visibility === 'open' && !board.isTemplate && role === '';
+  if (status !== 'ready' || board?.visibility !== 'open' || board.isTemplate) return false;
+  if (permissions?.joinRole !== undefined) return true;
+  return role === '';
 }
 
 export function effectiveBoardPermissions(store: BoardStore): ContainerPermissions {

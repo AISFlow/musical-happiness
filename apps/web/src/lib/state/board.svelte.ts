@@ -132,7 +132,9 @@ export class BoardStore {
   readonly role = $derived<MemberRole>(
     roleOf(this.members.find((member) => member.userId === this.workspace.me?.id)),
   );
-  readonly joinable = $derived(isBoardJoinable(this.status, this.board, this.role));
+  readonly joinable = $derived(
+    isBoardJoinable(this.status, this.board, this.role, this.permissions),
+  );
   /** Server-provided role joining this open board would grant, when joinable. */
   readonly joinRole = $derived(this.permissions.joinRole);
   /** Joined by the reader's first write (`join-on-write.ts`): what they may do is a member's. */

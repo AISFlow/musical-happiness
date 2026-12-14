@@ -77,6 +77,7 @@ export function applyBoardChange(internals: BoardSyncInternals, change: Change):
       store.status = 'failed';
       break;
     case 'members': {
+      const prevRole = store.role;
       const wasJoinOnWrite = store.joinsOnWrite;
       const promoted = store.permissions.joinPermissions;
       people.told += 1;
@@ -85,7 +86,7 @@ export function applyBoardChange(internals: BoardSyncInternals, change: Change):
       if (meId && !change.members.some((member) => member.userId === meId)) {
         store.workspace.evictContainer(store.boardId);
         if (store.board?.visibility !== 'open') internals.clampPermissions();
-      } else if (wasJoinOnWrite && promoted) {
+      } else if (wasJoinOnWrite && promoted && store.role !== prevRole) {
         internals.promoteJoinPermissions(promoted);
       }
       void store.workspace.learnUsers(change.members.map(memberId), { members: true });

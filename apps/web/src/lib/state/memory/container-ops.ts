@@ -35,6 +35,7 @@ import {
   checkInitialMemoryMembers,
   memberRole,
   reads,
+  resolveMemoryJoin,
   withEffectiveRole,
 } from './container-access.ts';
 import { copiedBlocks, copyTitle, insertCopy } from './copies.ts';
@@ -391,14 +392,11 @@ export function joinMemoryContainer(ctx: MemoryContainerContext, id: string): Co
   const works = spaces.workersOf(ctx.world, board.workspaceId).has(ctx.userId);
   if (board.visibility !== 'open' || !works) fail(404, 'no such open board');
   const members = ctx.world.members.get(id) ?? [];
-  const existing = members.find((member) => member.userId === ctx.userId);
-  if (existing) return withEffectiveRole(copy(existing));
   const role = board.minimumRole === 'admin' ? 'editor' : board.minimumRole || 'editor';
-  const member = withEffectiveRole(memberOf(id, ctx.userId, role));
-  setMembers(ctx.world, id, [...members, member]);
-  // Filed under the reader's default category, as the server files what is joined.
-  fileAsNew(ctx.world, ctx.userId, board);
-  return copy(member);
+  const joined = resolveMemoryJoin(members, id, ctx.userId, role);
+  if (joined.next) setMembers(ctx.world, id, joined.next);
+  if (joined.added) fileAsNew(ctx.world, ctx.userId, board);
+  return copy(joined.member);
 }
 
 export function addMemoryMember(

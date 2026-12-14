@@ -175,22 +175,44 @@ export function memoryPermissionsOf(
     isTemplate: container.isTemplate,
     kind: container.kind,
   });
-  if (
-    role === '' &&
-    isOpenToRead(container) &&
-    readsOpenOnes(world, container.workspaceId, userId)
-  ) {
+  if (isOpenToRead(container) && readsOpenOnes(world, container.workspaceId, userId)) {
     const joinRole: Exclude<MemberRole, ''> =
       container.minimumRole === 'admin' ? 'editor' : container.minimumRole || 'editor';
-    const joinPermissions = permissionsOfRole(joinRole, {
-      isGuest: false,
-      isWorkspaceAdmin,
-      isTemplate: false,
-      kind: container.kind,
-    });
-    return { ...base, joinPermissions, joinRole };
+    if (role === '' || MEMORY_ROLE_RANK[role] < MEMORY_ROLE_RANK[joinRole]) {
+      const joinPermissions = permissionsOfRole(joinRole, {
+        isGuest: false,
+        isWorkspaceAdmin,
+        isTemplate: false,
+        kind: container.kind,
+      });
+      return { ...base, joinPermissions, joinRole };
+    }
   }
   return base;
+}
+
+/** Resolves adding or upgrading `userId` when joining an open container in memory. */
+export function resolveMemoryJoin(
+  members: readonly ContainerMember[],
+  containerId: string,
+  userId: string,
+  role: Exclude<MemberRole, ''>,
+): { member: ContainerMember; next?: ContainerMember[]; added: boolean } {
+  const existing = members.find((member) => member.userId === userId);
+  if (!existing) {
+    const member = withEffectiveRole(memberOf(containerId, userId, role));
+    return { member, next: [...members, member], added: true };
+  }
+  const current = effectiveRoleOf(existing.role, existing.inheritedRole);
+  if (!existing.synthetic && MEMORY_ROLE_RANK[current] >= MEMORY_ROLE_RANK[role]) {
+    return { member: withEffectiveRole(existing), added: false };
+  }
+  const raised = withEffectiveRole({ ...existing, role, synthetic: false });
+  return {
+    member: raised,
+    next: members.map((one) => (one.userId === userId ? raised : one)),
+    added: false,
+  };
 }
 
 /** Memory double of per-comment `canEdit` / `canDelete` on block comment list reads. */
