@@ -16,8 +16,8 @@ use fvoci_model::fsrs::{
     FsrsSourceKind, SeededFsrsCard,
 };
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap, PAGE_ORDER_FIELD,
-    new_id, order_between,
+    Block, BlockType, CONTAINER_TITLE_MAX_CHARS, Container, ContainerKind, ContainerVisibility,
+    JsonMap, PAGE_ORDER_FIELD, new_id, order_between,
 };
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
@@ -36,7 +36,9 @@ use crate::app::import::bundle::SafeBundle;
 use crate::app::import::cartridge::is_image;
 use crate::app::import::markdown::blocks_to_body;
 use crate::app::import::staged::{FileOrigin, StagedArchive, StagedContainer};
-use crate::app::import::summary::{BundleLimits, ImportWarningCode, MAX_REPORTED_WARNINGS};
+use crate::app::import::summary::{
+    BundleLimits, ImportSummary, ImportWarningCode, MAX_REPORTED_WARNINGS, truncate_with_warning,
+};
 use crate::auth::now_millis;
 use crate::error::AppError;
 
@@ -246,6 +248,10 @@ async fn store_media_course(
     summary.imported.courses += made.imported.courses;
     summary.imported.units += made.imported.units;
     summary.imported.files += made.imported.files;
+    for warning in made.warnings {
+        summary.push_warning(warning.code, warning.item, warning.reason);
+    }
+    summary.warnings_omitted += made.warnings_omitted;
     summary
         .container_ids
         .extend(made.container_ids.iter().cloned());
@@ -265,6 +271,11 @@ async fn store_media_course(
         .map(|record| (record.name, record.stored_name))
         .collect();
     Ok((Some(course), files))
+}
+
+#[cfg(test)]
+pub(crate) fn stage_media_for_test(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
+    media_course(deck)
 }
 
 /// The course of the deck's media: one unit showing each medium, an image as an image.
@@ -295,11 +306,18 @@ fn media_course(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
         body: blocks_to_body(nodes)?,
         ..Block::default()
     };
+    let mut summary = ImportSummary::default();
+    let title = truncate_with_warning(
+        &deck.title,
+        CONTAINER_TITLE_MAX_CHARS,
+        "title",
+        &mut summary,
+    );
     let container = Container {
         id: course_id,
         kind: ContainerKind::Course,
         visibility: ContainerVisibility::Private,
-        title: deck.title.clone(),
+        title,
         ..Container::default()
     };
     Ok(StagedArchive {
@@ -308,7 +326,7 @@ fn media_course(deck: &AnkiDeck) -> Result<StagedArchive, AppError> {
             blocks: vec![unit],
             files: deck.media.clone(),
         }],
-        summary: crate::app::import::summary::ImportSummary::default(),
+        summary,
         authors: crate::app::import::staged_authors::StagedAuthors::default(),
     })
 }
@@ -338,4 +356,29 @@ fn seed(draft: AnkiDraft, course: Option<&str>, files: &HashMap<String, String>)
             quote: String::new(),
         });
     SeededFsrsCard { card, schedule }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_course_truncates_overlong_title_with_warning() {
+        let deck = AnkiDeck {
+            title: "덱".repeat(CONTAINER_TITLE_MAX_CHARS + 10),
+            drafts: Vec::new(),
+            media: Vec::new(),
+            summary: ImportSummary::default(),
+        };
+        let staged = media_course(&deck).expect("staged media course");
+        assert_eq!(
+            staged.containers[0].container.title.chars().count(),
+            CONTAINER_TITLE_MAX_CHARS
+        );
+        assert_eq!(staged.summary.warnings.len(), 1);
+        assert_eq!(
+            staged.summary.warnings[0].code,
+            ImportWarningCode::ContentTruncated
+        );
+    }
 }

@@ -335,10 +335,10 @@ fn pin_query_string_and_page_bounds(expected: &mut BTreeMap<String, Value>) {
 
 fn pin_query_limit_bounds(expected: &mut BTreeMap<String, Value>) {
     use fvoci_model::{
-        GRAPH_MAX_LIMIT, GraphDepth, catalog, goal, journal as jrn, reader, wiki_seal,
+        GRAPH_MAX_LIMIT, GraphDepth, catalog, goal, journal as jrn, paper, reader, wiki_seal,
     };
 
-    let lims: [(&str, &str, Value, Value); 10] = [
+    let lims: [(&str, &str, Value, Value); 11] = [
         (
             "searchPublicSite",
             "limit",
@@ -398,6 +398,12 @@ fn pin_query_limit_bounds(expected: &mut BTreeMap<String, Value>) {
             "limit",
             json!(1),
             json!(reader::MAX_PAGE_ITEMS),
+        ),
+        (
+            "searchLibraryPapers",
+            "limit",
+            json!(1),
+            json!(paper::PAPER_SEARCH_MAX_LIMIT),
         ),
     ];
     for (ops, name, min, max) in lims {

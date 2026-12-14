@@ -118,7 +118,7 @@ pub(crate) async fn convert_cartridge(
             &entries,
             plan,
             &texts,
-            title,
+            &title,
             bounds,
             deadline,
             &mut summary,
@@ -134,6 +134,7 @@ pub(crate) async fn convert_cartridge(
 }
 
 /// The course's title: the manifest's, or the upload's name without its extension.
+/// Overlong titles are truncated with a warning downstream in [`course::build_course`].
 fn course_title(manifest_title: Option<&str>, upload_name: &str) -> String {
     let name = name_of(upload_name);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
@@ -142,11 +143,10 @@ fn course_title(manifest_title: Option<&str>, upload_name: &str) -> String {
         .filter(|t| !t.is_empty())
         .unwrap_or(stem)
         .trim();
-    let title: String = title.chars().take(MAX_TITLE_CHARS).collect();
     if title.is_empty() {
         "Course".to_owned()
     } else {
-        title
+        title.to_owned()
     }
 }
 

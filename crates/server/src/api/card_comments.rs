@@ -122,7 +122,8 @@ async fn handle_get_card_comments(
 /// author and the times. Every image of the text shows a file of the board (400
 /// otherwise), and the text has no file block (400). Written with a personal API token,
 /// the comment names the token in `fields.agentTokenName`; the server alone sets that
-/// member, on every route, as the comment's text is written.
+/// member, on every route, as the comment's text is written. Returns the raw [`Block`];
+/// caller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getCardComments`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/cards/{cardId}/comments",
@@ -143,7 +144,8 @@ async fn handle_create_card_comment(
 /// Change a comment on a card
 ///
 /// Writes a new text over the comment: by its author from the commenter's role up, and
-/// the comment of somebody else by the board's admins only (403).
+/// the comment of somebody else by the board's admins only (403). Returns the raw [`Block`];
+/// caller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getCardComments`).
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/boards/{boardId}/cards/{cardId}/comments/{commentId}",
@@ -187,7 +189,8 @@ async fn handle_delete_card_comment(
 ///
 /// Restores a comment deleted on its own onto its card: for its author from the
 /// commenter's role up if they deleted it themselves, and for the board's admins whoever
-/// wrote or deleted it.
+/// wrote or deleted it. Returns the raw [`Block`]; caller-scoped `canEdit`/`canDelete`
+/// flags are stamped on list reads (`getCardComments`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/cards/{cardId}/comments/{commentId}/restore",

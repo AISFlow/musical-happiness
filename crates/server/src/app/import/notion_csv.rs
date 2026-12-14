@@ -176,10 +176,11 @@ fn build_database(headers: &[String], raw_rows: &[Vec<String>]) -> ParsedCsvData
             .filter_map(|row| row.get(col_index).map(String::as_str))
             .filter(|value| !value.is_empty())
             .collect();
-        let raw_name = if header.is_empty() {
+        let trimmed_header = header.trim();
+        let raw_name = if trimmed_header.is_empty() {
             format!("Column {col_index}")
         } else {
-            header.clone()
+            trimmed_header.to_owned()
         };
         let (col_name, truncated) = cap_property_name(&raw_name, &mut seen_names);
         if truncated {

@@ -6,12 +6,12 @@
 
 use fvoci_model::{Block, ContainerKind};
 
-use super::OwnBlocks;
 use super::made::MadeAt;
 use super::own::{ExportedContainer, ExportedInlineComment, WRITTEN_TYPES};
+use super::{OwnBlocks, require_id};
 use crate::Store;
 use crate::container_kinds;
-use crate::db::{ExactTime, Id, Scope, Sql};
+use crate::db::{Id, Scope, Sql, TimeMicros};
 use crate::error::StoreError;
 use crate::trash::block_from_json;
 use crate::trips::TripRawData;
@@ -40,7 +40,7 @@ pub struct ExportedTrashedContainer {
 /// `(deleted_at DESC, id ASC)` for [`Store::own_trashed_blocks_page`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrashedAt {
-    /// Raw PostgreSQL `timestamptz` binary value (microseconds since 2000-01-01 UTC).
+    /// Exact `timestamptz` instant (microseconds since the Unix epoch).
     pub(crate) instant: i64,
     /// Block identifier breaking ties within the same microsecond.
     pub(crate) id: String,
@@ -53,8 +53,8 @@ pub struct TrashedBlock {
     pub block: Block,
     /// When it went to the trash, in milliseconds since the Unix epoch.
     pub deleted_at: i64,
-    /// Raw PostgreSQL `timestamptz` value (microseconds since 2000-01-01 UTC) for exact
-    /// keyset pagination and watermark comparisons.
+    /// Exact `timestamptz` instant (microseconds since the Unix epoch) for keyset
+    /// pagination and watermark comparisons.
     deleted_exact: i64,
 }
 
@@ -85,6 +85,17 @@ pub struct TrashedBlockPage {
     pub more: bool,
     /// Whether the page stopped short of the blocks it looked at for what their JSON weighs.
     pub cut: bool,
+}
+
+/// Outcome of reading a trashed personal trip's stored snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrashedTripSnapshot {
+    /// The trashed trip row exists and holds a serialized trip snapshot.
+    Present(Box<TripRawData>),
+    /// The trashed trip row exists without a snapshot (`NULL`).
+    Empty,
+    /// The trashed trip row is no longer present in `deleted_containers` (restored or purged).
+    Missing,
 }
 
 /// What keeps the trash's containers (`d`) of a workspace to the download's: no
@@ -142,6 +153,8 @@ impl Store {
         after_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedTrashedContainer>, StoreError> {
+        require_id(user_id)?;
+        require_id(workspace_id)?;
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT d.id, COALESCE(d.container ->> 'kind', 'board'), \
@@ -156,7 +169,7 @@ impl Store {
                 .push(" OR");
             push_holds_own_trash(&mut sql, ("d.id", "d.org_id"), user_id);
             sql.push(")");
-            push_page(&mut sql, "d.id", after_id, limit);
+            push_page(&mut sql, "d.id", after_id, limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
@@ -190,6 +203,8 @@ impl Store {
         after_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedContainer>, StoreError> {
+        require_id(user_id)?;
+        require_id(workspace_id)?;
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT b.id, b.kind, b.title, b.created_by, b.created_at \
@@ -204,7 +219,7 @@ impl Store {
                 )
                 .push(")) AND");
             push_holds_own_trash(&mut sql, ("b.id", "b.org_id"), user_id);
-            push_page(&mut sql, "b.id", after_id, limit);
+            push_page(&mut sql, "b.id", after_id, limit)?;
             let rows = scope.fetch_all(sql).await?;
             rows.iter()
                 .map(|row| {
@@ -214,7 +229,7 @@ impl Store {
                         title: row.text(2)?,
                         created_by: row.opt_id(3)?,
                         made: MadeAt {
-                            instant: row.exact_time(4)?,
+                            instant: row.time_micros(4)?,
                             id: id.clone(),
                         },
                         id,
@@ -236,6 +251,8 @@ impl Store {
         container_id: &str,
         workspace_id: &str,
     ) -> Result<bool, StoreError> {
+        require_id(container_id)?;
+        require_id(workspace_id)?;
         self.with_conn(async |scope| {
             let mut sql = scope.sql("SELECT 1 FROM deleted_containers WHERE id = ");
             sql.bind(Id(container_id))
@@ -257,7 +274,10 @@ impl Store {
     pub async fn personal_trashed_trip_snapshot(
         &self,
         (user_id, workspace_id, container_id): (&str, &str, &str),
-    ) -> Result<Option<TripRawData>, StoreError> {
+    ) -> Result<TrashedTripSnapshot, StoreError> {
+        require_id(user_id)?;
+        require_id(workspace_id)?;
+        require_id(container_id)?;
         self.with_conn(async |scope| {
             let mut sql =
                 scope.sql("SELECT d.trip_snapshot FROM deleted_containers AS d WHERE d.id = ");
@@ -272,14 +292,14 @@ impl Store {
                 )
                 .push(")");
             let Some(row) = scope.fetch_optional(sql).await? else {
-                return Ok(None);
+                return Ok(TrashedTripSnapshot::Missing);
             };
             let val = row.json(0, "trip_snapshot")?;
             if val.is_null() {
-                return Ok(None);
+                return Ok(TrashedTripSnapshot::Empty);
             }
             serde_json::from_value(val)
-                .map(Some)
+                .map(|raw| TrashedTripSnapshot::Present(Box::new(raw)))
                 .map_err(|error| StoreError::Corrupt {
                     column: "trip_snapshot",
                     reason: error.to_string(),
@@ -305,6 +325,11 @@ impl Store {
         limit: i64,
         budget: i64,
     ) -> Result<TrashedBlockPage, StoreError> {
+        require_id(blocks.container_id)?;
+        require_id(blocks.written_by)?;
+        if let Some(cursor) = after {
+            require_id(&cursor.id)?;
+        }
         let limit = limit.clamp(1, 500);
         self.with_conn(async |scope| {
             let sql = trashed_page_sql(scope, blocks, after, limit, budget);
@@ -315,7 +340,7 @@ impl Store {
                 page.blocks.push(TrashedBlock {
                     block: block_from_json(row, 0)?,
                     deleted_at: row.time(1)?,
-                    deleted_exact: row.exact_time(1)?,
+                    deleted_exact: row.time_micros(1)?,
                 });
             }
             page.cut = seen.is_some_and(|seen| {
@@ -341,6 +366,8 @@ impl Store {
         after_id: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ExportedInlineComment>, StoreError> {
+        require_id(user_id)?;
+        require_id(container_id)?;
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT m.id, t.id, t.block_id, m.body, m.created_at, m.edited_at \
@@ -352,7 +379,7 @@ impl Store {
             );
             sql.bind(Id(user_id))
                 .push_bind(" AND t.container_id = ", Id(container_id));
-            push_page(&mut sql, "m.id", after_id, limit);
+            push_page(&mut sql, "m.id", after_id, limit)?;
             let rows = scope.fetch_all(sql).await?;
             let mut out = Vec::with_capacity(rows.len());
             for row in &rows {
@@ -374,11 +401,18 @@ impl Store {
 
 /// Pushes the rows past `after_id` by the identifier `key`, and at most `limit` of them
 /// (1 to 500), in that order.
-fn push_page(sql: &mut Sql, key: &'static str, after_id: Option<&str>, limit: i64) {
+fn push_page(
+    sql: &mut Sql,
+    key: &'static str,
+    after_id: Option<&str>,
+    limit: i64,
+) -> Result<(), StoreError> {
     if let Some(after) = after_id {
+        require_id(after)?;
         sql.push_bind([" AND ", key, " > "], Id(after));
     }
     sql.push_bind([" ORDER BY ", key, " LIMIT "], limit.clamp(1, 500));
+    Ok(())
 }
 
 /// Pushes one index-ordered scan branch of [`trashed_page_sql`] against
@@ -401,11 +435,11 @@ fn push_trashed_branch(
     .push_bind(" AND block_type = ", blocks.block_type.as_str());
     match bound {
         Some(("=", after)) => {
-            sql.push_bind(" AND deleted_at = ", ExactTime(after.instant))
+            sql.push_bind(" AND deleted_at = ", TimeMicros(after.instant))
                 .push_bind(" AND id > ", Id(&after.id));
         }
         Some(("<", after)) => {
-            sql.push_bind(" AND deleted_at < ", ExactTime(after.instant));
+            sql.push_bind(" AND deleted_at < ", TimeMicros(after.instant));
         }
         _ => {}
     }
@@ -425,7 +459,9 @@ pub(crate) fn trashed_page_sql(
     limit: i64,
     budget: i64,
 ) -> Sql {
-    let mut sql = scope.sql("WITH page AS (");
+    // Wrapped in a top-level `SELECT` so `Scope::fetch_all` classifies this read-only
+    // CTE query on the plain-select read path.
+    let mut sql = scope.sql("SELECT block, deleted_at, page_seen FROM (WITH page AS (");
     if let Some(after) = after {
         sql.push("(");
         push_trashed_branch(&mut sql, blocks, Some(("=", after)), limit);
@@ -439,10 +475,11 @@ pub(crate) fn trashed_page_sql(
         "), weighed AS (SELECT page_id, page_org, page_at, page_size, \
          count(*) OVER () AS page_seen, \
          sum(page_size) OVER (ORDER BY page_at DESC, page_id ASC) AS page_running FROM page) \
-         SELECT d.block, d.deleted_at, page_seen FROM deleted_blocks AS d \
+         SELECT d.block, d.deleted_at, page_seen, weighed.page_at, weighed.page_id \
+         FROM deleted_blocks AS d \
          JOIN weighed ON d.id = weighed.page_id AND d.org_id = weighed.page_org",
     )
     .push_bind(" WHERE page_running <= ", budget)
-    .push(" OR page_running = page_size ORDER BY weighed.page_at DESC, weighed.page_id ASC");
+    .push(" OR page_running = page_size) AS q ORDER BY q.page_at DESC, q.page_id ASC");
     sql
 }

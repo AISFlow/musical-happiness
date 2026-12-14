@@ -43,7 +43,9 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// sign-in held for it; empty if the browser has none.
 fn held_of(headers: &HeaderMap, app: &App, org_id: &str) -> Result<(String, String), AppError> {
     if org_id.is_empty() {
-        return Err(AppError::bad_request("the query parameter org is required"));
+        return Err(
+            AppError::bad_request("the query parameter org is required").with_parameter("org")
+        );
     }
     let secret = cookie_value(headers, held_cookie_name(app)).unwrap_or_default();
     Ok((org_id.to_owned(), secret))

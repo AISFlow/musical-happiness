@@ -18,6 +18,26 @@ impl From<ContainerError> for AppError {
 }
 
 impl AppError {
+    /// Collapses every body refusal at `from` or below it directly onto `to`: for a
+    /// request that carries a single scalar/value member (such as `CardMovesRequest`'s
+    /// `/groupValue`) instead of a keyed map under `/fields/<id>`.
+    #[must_use]
+    pub fn collapsed(mut self, from: &str, to: &str) -> Self {
+        for refused in &mut self.refused {
+            let Place::Body(pointer) = &mut refused.place else {
+                continue;
+            };
+            if pointer == from
+                || pointer
+                    .strip_prefix(from)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                to.clone_into(pointer);
+            }
+        }
+        self
+    }
+
     /// Maps a [`ContainerError`] refused by the store into an HTTP error.
     pub(super) fn from_container_error(refused: ContainerError) -> Self {
         match refused {
@@ -25,10 +45,11 @@ impl AppError {
             | ContainerError::PropertyNamedTwice { .. }
             | ContainerError::PropertyUnknown { .. }
             | ContainerError::PropertiesLeftOut { .. } => Self::refused_card_properties(refused),
-            ContainerError::TooLong { member, .. } => {
+            ContainerError::TooLong { member, limit } => {
                 let mut refused_list = Refusals::new();
                 refused_list.refuse(member, RefusalReason::TooLong, refused.to_string());
-                let mut error = Self::from(refused_list);
+                let mut error =
+                    Self::from(refused_list).with_limit(u64::try_from(limit).unwrap_or(u64::MAX));
                 error.subject = Some(Subject::Board);
                 error
             }
@@ -277,8 +298,9 @@ impl From<Refusals> for AppError {
 
 impl AppError {
     /// A card's property values refused by the model or store (400), pointing at
-    /// `/fields/<id>` (moved to `/properties/<id>` or `/updatedProperties/<id>` by card
-    /// routes) with a typed `reason` and no echoed property ID in prose.
+    /// `/fields/<id>` (moved to `/properties/<id>`, `/updatedProperties/<id>`, or
+    /// collapsed to `/groupValue` by card routes) with a typed `reason` and no echoed
+    /// property ID in prose.
     fn from_card_property_value_error(error: &CardPropertyError) -> Self {
         let mut refused = Refusals::new();
         let detail = error.to_string();
@@ -302,13 +324,32 @@ impl AppError {
     /// formula, rollup or circle of computed properties.
     pub(super) fn refused_card_properties(refused: ContainerError) -> Self {
         if let ContainerError::InvalidCardProperty(CardPropertyError::NameTooLong {
-            limit, ..
+            index,
+            limit,
+            ..
         }) = &refused
         {
             let limit = u64::try_from(*limit).unwrap_or(u64::MAX);
             let mut refused_list = Refusals::new();
-            refused_list.refuse(
-                "cardProperties",
+            refused_list.refuse_at(
+                format!("/cardProperties/{index}/name"),
+                RefusalReason::TooLong,
+                refused.to_string(),
+            );
+            let mut error = Self::from(refused_list).with_limit(limit);
+            error.subject = Some(Subject::Board);
+            return error;
+        }
+        if let ContainerError::InvalidCardProperty(CardPropertyError::PairedNameTooLong {
+            id,
+            limit,
+        }) = &refused
+        {
+            let limit = u64::try_from(*limit).unwrap_or(u64::MAX);
+            let mut refused_list = Refusals::new();
+            refused_list.refuse_within(
+                "pairedPropertyNames",
+                id,
                 RefusalReason::TooLong,
                 refused.to_string(),
             );
@@ -322,6 +363,7 @@ impl AppError {
         {
             let limit = u64::try_from(*limit).unwrap_or(u64::MAX);
             return Self::bad_request(fvoci_store::StoreError::InvalidContainer(refused))
+                .with_reason(Reason::TooManyComputedProperties)
                 .with_field("cardProperties")
                 .with_limit(limit);
         }

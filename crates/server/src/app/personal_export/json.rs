@@ -6,7 +6,6 @@ use std::io::SeekFrom;
 use std::path::PathBuf;
 
 use serde::Serialize;
-use tokio::fs::OpenOptions;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _, BufWriter};
 use unicode_normalization::{IsNormalized, UnicodeNormalization as _, is_nfc_quick};
 
@@ -180,18 +179,25 @@ impl SpillArray {
         // Reserve 2 bytes for the closing `]\n` so the archive budget is honored up front.
         writer.check_budget(projected.saturating_add(2))?;
         if self.spool.is_none() {
-            tokio::fs::create_dir_all(&self.dir)
-                .await
-                .map_err(|error| spool_io("prepare", &error))?;
-            let file_path = self.dir.join(format!("{}.spool", new_secret()));
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(&file_path)
-                .await
-                .map_err(|error| spool_io("create", &error))?;
-            self.spool = Some((Doomed::file(file_path), BufWriter::new(file)));
+            // Create the spool file and attach its `Doomed` cleanup guard inside the
+            // blocking task so dropping the future mid-await still cleans up the file.
+            let dir = self.dir.clone();
+            let file_path = dir.join(format!("{}.spool", new_secret()));
+            let (doomed, file) = tokio::task::spawn_blocking(move || {
+                std::fs::create_dir_all(&dir).map_err(|error| spool_io("prepare", &error))?;
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&file_path)
+                    .map_err(|error| spool_io("create", &error))?;
+                Ok::<_, AppError>((Doomed::file(file_path), tokio::fs::File::from_std(file)))
+            })
+            .await
+            .map_err(|error| {
+                AppError::internal(format_args!("export spool task failed: {error}"))
+            })??;
+            self.spool = Some((doomed, BufWriter::new(file)));
         }
         let Some((_, buf)) = &mut self.spool else {
             return Err(AppError::internal("export spool missing after creation"));
@@ -308,5 +314,35 @@ mod tests {
                 && !pretty.contains('\u{301}'),
             "{pretty}"
         );
+    }
+
+    #[tokio::test]
+    async fn spill_array_drop_cleans_up_spool_file() {
+        let dir = std::env::temp_dir().join(format!("fvoci-spill-test-{}", fvoci_model::new_id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let writer = super::ArchiveWriter::new();
+        let spool_count = || {
+            std::fs::read_dir(&dir)
+                .expect("read dir")
+                .filter_map(Result::ok)
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "spool"))
+                .count()
+        };
+        {
+            let mut spill = super::SpillArray::new(dir.clone(), "trash.json".to_owned());
+            spill
+                .push(&writer, &json!({"id": "c1"}), "test")
+                .await
+                .expect("push to spool");
+            assert_eq!(spool_count(), 1, "spool file created on first push");
+        }
+        for _ in 0..100 {
+            if spool_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(spool_count(), 0, "dropping SpillArray cleans up spool file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

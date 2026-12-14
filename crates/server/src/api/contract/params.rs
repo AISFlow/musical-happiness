@@ -7,7 +7,7 @@ use fvoci_model::catalog::MAX_ENTRY_PAGE as CATALOG_MAX_ENTRY_PAGE;
 use fvoci_model::goal::{CHECKIN_PAGE_MAX, GOAL_SEARCH_MAX_CHARS, GoalStatus};
 use fvoci_model::journal::{JOURNAL_ENTRIES_MAX_LIMIT, JOURNAL_ENTRY_TAG_MAX_CHARS};
 use fvoci_model::org_members::ORG_MEMBER_SEARCH_MAX_CHARS;
-use fvoci_model::paper::PAPER_SEARCH_MAX_QUERY_CHARS;
+use fvoci_model::paper::{PAPER_SEARCH_MAX_LIMIT, PAPER_SEARCH_MAX_QUERY_CHARS};
 use fvoci_model::reader::{
     MAX_PAGE_ITEMS as READER_MAX_PAGE_ITEMS, SEARCH_MAX_CHARS as READER_SEARCH_MAX_CHARS,
 };
@@ -401,7 +401,8 @@ parameter!(LibraryDavNodeIdQuery: Query "davNodeId", String, False, "WebDAV reso
 parameter!(LibraryOwnerIdParam: Query "ownerId", String, False, "Owning member user UUID when disambiguating shared library items.");
 parameter!(ZoteroLibraryIdParam: Query "libraryId", String, False, "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.");
 parameter!(LibraryScopeParam: Query "scope", String, False, "Visibility filter: `all` (default), `mine`, or `shared`.");
-parameter!(LibraryLimitParam: Query "limit", u32, False, "Maximum items or hits returned.");
+parameter!(LibraryLimitParam: Query "limit", u32, False, "Maximum items returned.");
+parameter!(LibrarySearchLimitParam: Query "limit", BoundedUsize<1, PAPER_SEARCH_MAX_LIMIT>, False, "Maximum paper hits returned (1..=50; default 20).");
 parameter!(LibraryOffsetParam: Query "offset", u32, False, "Zero-based pagination offset.");
 parameter!(LibraryQueryParam: Query "q", BoundedStr<1, PAPER_SEARCH_MAX_QUERY_CHARS>, True, "Search query in Korean, English, or mixed scripts (1..=400 characters).");
 parameter!(LibraryFromPage: Query "fromPage", u32, False, "Inclusive 1-based starting page number (default 1).");

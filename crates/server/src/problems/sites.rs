@@ -12,6 +12,9 @@ pub(super) fn describe_sites(reason: Reason) -> Option<&'static str> {
         Reason::SlugTaken => {
             "Status 409, keeping the settings of a site (`setPublicSiteSettings`): another site, of this organization or of any other, has the address (`slug`). `errors` names `/slug`. Nothing changed; choose another address."
         }
+        Reason::PersonalSpaceNotPublishable => {
+            "Status 403 (`setPublicSiteSettings`): boards and wikis inside a personal space cannot be published as public sites. Move or copy the container to a shared workspace to publish it."
+        }
         _ => return None,
     })
 }

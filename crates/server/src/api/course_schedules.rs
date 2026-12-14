@@ -18,6 +18,7 @@ use utoipa_axum::routes;
 use super::contract::params::{CourseId, DeviceTimeZone, MemberWorkspaceId, UnitId};
 use super::contract::tag;
 use super::unit_progress::course_view_access;
+use super::unit_reviews::require_enrolled_member;
 use super::workspace::InCourse;
 use super::{
     ApiResult, decode_object, device, json_response, no_content, require_container_permission,
@@ -259,11 +260,10 @@ async fn handle_redistribute_my_course_schedule(
         "access denied to redistribute personal schedule",
     )
     .await?;
-    if !access.has_membership() {
-        return Err(AppError::forbidden(
-            "join the course before redistributing your personal schedule",
-        ));
-    }
+    require_enrolled_member(
+        &access,
+        "join the course before redistributing your personal schedule",
+    )?;
     let request: RedistributeScheduleRequest = decode_object(&body)?;
     let view = ws
         .app
@@ -278,7 +278,7 @@ async fn handle_redistribute_my_course_schedule(
 /// or clears it (`null`) to revert to the unit's shared `scheduledDate`. Preserves
 /// `completedAt` and `lastPosition`. Available to any enrolled course member (including
 /// viewers and invited guests) and personal-space owners; unjoined readers of an open
-/// course are refused with 403. Never visible to other members, workspace/org admins, or
+/// course are refused with 403 (`join_required`). Never visible to other members, workspace/org admins, or
 /// public link readers, and emits no websocket broadcasts, webhooks, search updates, or
 /// audit logs. Chapters, trashed units, units of another course, and non-course
 /// containers answer 404.
@@ -304,11 +304,10 @@ async fn handle_put_unit_schedule(
         "access denied to update unit schedule",
     )
     .await?;
-    if !access.has_membership() {
-        return Err(AppError::forbidden(
-            "join the course before setting a personal planned date",
-        ));
-    }
+    require_enrolled_member(
+        &access,
+        "join the course before setting a personal planned date",
+    )?;
     let update: UnitScheduleUpdate = decode_object(&body)?;
     let planned_date = update.check_request()?;
     let progress = ws

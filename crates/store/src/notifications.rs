@@ -8,7 +8,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fvoci_model::{BlockType, ContainerKind, NotificationFilter, NotificationKind, SearchKind};
+use fvoci_model::{
+    BlockType, ContainerKind, ContainerKinds, NotificationFilter, NotificationKind, SearchKind,
+};
 
 use crate::Store;
 use crate::blocks::Paging;
@@ -333,14 +335,11 @@ impl Store {
                         BlockType::Unit.as_str(),
                         BlockType::JournalEntry.as_str(),
                     ])
-                    .push(") AND bo.kind IN (")
-                    .bind_list([
-                        ContainerKind::Board.as_str(),
-                        ContainerKind::Wiki.as_str(),
-                        ContainerKind::Course.as_str(),
-                        ContainerKind::Journal.as_str(),
-                    ])
-                    .push(") AND b.id IN (")
+                    .push(")");
+                // Shares `ContainerKinds::NOTIFIED` with `notification_noting` and
+                // `inline_comments/mentions` so enqueued rows always resolve here.
+                crate::container_kinds::push_kinds(&mut sql, "bo.kind", ContainerKinds::NOTIFIED);
+                sql.push(" AND b.id IN (")
                     .bind_list(batch.iter().map(|id| Id(id)))
                     .push(")");
                 for row in scope.fetch_all(sql).await? {

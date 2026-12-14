@@ -101,7 +101,8 @@ async fn handle_move_view_cards(
     let result = ws
         .app
         .move_cards_in_view(&on, &view_id, &request, query.notification())
-        .await?;
+        .await
+        .map_err(|error| error.collapsed(BLOCK_FIELDS, "/groupValue"))?;
     Ok(json_response(&result))
 }
 

@@ -6,6 +6,8 @@
 //! and atomic author-mapped commit.
 
 mod academic;
+#[cfg(test)]
+pub(crate) use academic::stage_media_for_test;
 mod authors;
 mod commit;
 mod commit_files;

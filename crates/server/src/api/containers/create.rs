@@ -1,15 +1,83 @@
-//! Request-body extraction helpers for creating boards and wikis (`createBoard`, `createWiki`).
+//! Request-body extraction and validation helpers for container creation (`createBoard`,
+//! `createWiki`) and patching (`decode_container_patch`, `check_closed_members`).
 
 use fvoci_model::{
-    CheckedInitialMembers, ContainerVisibility, InitialContainerMembers, JsonMap, MinimumRole,
-    NewBoardView,
+    CheckedInitialMembers, ContainerKind, ContainerPatch, ContainerVisibility,
+    InitialContainerMembers, JsonMap, MinimumRole, NewBoardView,
 };
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use utoipa::ToSchema;
 
+use crate::api::{decode_json, json_object};
 use crate::app::BoardStart;
 use crate::error::AppError;
+
+/// What a JSON object of a request is, for [`check_closed_members`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoardObject {
+    /// A new board: it has a `visibility`.
+    Board,
+    /// A patch of a board: each member may be left out or `null`.
+    Patch,
+}
+
+/// Refuses a board or a board patch whose `visibility` or `minimumRole` is outside its
+/// closed set, a board whose `kind` is, and a board without a `visibility`, naming the
+/// member below `at` (the JSON Pointer of the object in the body, empty for the body
+/// itself). The refusal does not repeat the value: decoding would refuse it too, in words
+/// that do.
+///
+/// # Errors
+///
+/// Returns a bad request naming the first of `visibility`, `minimumRole` and `kind` that
+/// is refused.
+pub(crate) fn check_closed_members(
+    object: &JsonMap,
+    at: &str,
+    kind: BoardObject,
+) -> Result<(), AppError> {
+    /// Whether `value` is there, not `null`, and no `T`.
+    fn is_outside<T: DeserializeOwned>(value: Option<&Value>) -> bool {
+        value.is_some_and(|value| !value.is_null() && T::deserialize(value).is_err())
+    }
+
+    let visibility_value = object.get("visibility");
+    let no_visibility = kind == BoardObject::Board && visibility_value.is_none_or(Value::is_null);
+    if no_visibility || is_outside::<ContainerVisibility>(visibility_value) {
+        return Err(
+            AppError::bad_request("the visibility of a board is `open` or `private`")
+                .with_pointer(format!("{at}/visibility")),
+        );
+    }
+    if is_outside::<MinimumRole>(object.get("minimumRole")) {
+        return Err(AppError::bad_request(
+            "the minimum role of a board is `viewer`, `commenter` or `editor`",
+        )
+        .with_pointer(format!("{at}/minimumRole")));
+    }
+    if kind == BoardObject::Board && is_outside::<ContainerKind>(object.get("kind")) {
+        return Err(AppError::bad_request(
+            "the kind of a board is `board`, `wiki`, `diary` or `course`",
+        )
+        .with_pointer(format!("{at}/kind")));
+    }
+    Ok(())
+}
+
+/// Decodes the body of a board patch. A type or minimum role outside its closed set is
+/// refused at the member ([`check_closed_members`]).
+pub(super) fn decode_container_patch(body: &[u8]) -> Result<ContainerPatch, AppError> {
+    let patch = json_object(decode_json(body)?)?;
+    // A board is of one kind from when it is made: a patch that names one is refused,
+    // whatever kind it names, where another member it does not know is left out.
+    if patch.contains_key("kind") {
+        return Err(AppError::bad_request("the kind of a board never changes").with_field("kind"));
+    }
+    check_closed_members(&patch, "", BoardObject::Patch)?;
+    serde_json::from_value(Value::Object(patch)).map_err(AppError::bad_request)
+}
 
 /// A wiki to make.
 #[derive(Debug, Deserialize, ToSchema)]

@@ -446,3 +446,14 @@ pub(crate) fn time_zone(headers: &HeaderMap) -> Option<&str> {
 
 /// The value of a query flag that is set.
 pub(crate) const TRUE: &str = "true";
+
+/// Builds a 400 bad-request error refusing the JSON body root (`pointer: ""`) with a
+/// typed [`fvoci_model::RefusalReason`].
+pub(super) fn refuse_root(
+    reason: fvoci_model::RefusalReason,
+    detail: impl Into<String>,
+) -> AppError {
+    let mut refused = fvoci_model::Refusals::new();
+    refused.refuse_at("", reason, detail);
+    refused.into()
+}

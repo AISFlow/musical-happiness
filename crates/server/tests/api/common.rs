@@ -1327,7 +1327,7 @@ impl ApiResponse {
         errors
             .iter()
             .map(|entry| {
-                let reason = entry["reason"].as_str().unwrap_or_default();
+                let reason = entry["reason"].as_str().expect("entry reason string");
                 assert!(!reason.is_empty(), "an entry has its reason: {entry}");
                 assert!(entry.get("detail").is_none(), "no prose detail: {entry}");
                 let places: Vec<String> = [

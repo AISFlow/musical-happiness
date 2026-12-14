@@ -1,13 +1,40 @@
 //! Public links of containers through read tokens.
 
-use fvoci_model::{PublicLink, PublicLinkChange};
+use fvoci_model::{ContainerKind, ContainerKinds, PublicLink, PublicLinkChange};
 use fvoci_store::StoreError;
 
 use super::App;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing, Reason};
+use crate::permissions::{ContainerPermission, Grant, PublicLinksPolicy};
 
 impl App {
+    /// Whether public links are allowed for a container of `kind` given caller `grant`,
+    /// folding both server `allow_public_links` and organization `public_links`.
+    ///
+    /// Skips reading the organization row when sharing is already disallowed by the caller's
+    /// grant, the container kind, or the server switch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the organization cannot be read.
+    pub(crate) async fn can_share_container(
+        &self,
+        grant: Grant,
+        kind: ContainerKind,
+    ) -> Result<PublicLinksPolicy, AppError> {
+        if !grant.allows(ContainerPermission::Share)
+            || !ContainerKinds::LINKED.holds(kind)
+            || !self.config().allow_public_links
+        {
+            return Ok(PublicLinksPolicy::Disabled);
+        }
+        Ok(if self.public_links_on().await? {
+            PublicLinksPolicy::Allowed
+        } else {
+            PublicLinksPolicy::Disabled
+        })
+    }
     /// Returns the public link state of a container. A container that never had a public
     /// link is disabled.
     ///

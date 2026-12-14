@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use fvoci_model::{BlockType, ContainerKind};
-use fvoci_store::personal_export::{OwnTrashWatermark, TrashedBlock};
+use fvoci_store::personal_export::{OWN_CONTAINER_PAGE_MAX, OwnTrashWatermark, TrashedBlock};
 
 /// The types of the blocks of a container of `kind` that the download writes of their
 /// writer, live or in the trash, and the comments on them.
@@ -24,6 +24,16 @@ pub(super) enum EntryStart {
     Always,
     /// Emit `trashed.json` only if at least one block passes ownership/template filters.
     OnFirstBlock,
+}
+
+/// Outcome of walking a container's trashed blocks: separates whether a mid-run
+/// transition marked the folder partial (`!whole`) from whether reading stopped because
+/// the container ceased to be held (`stopped`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TrashedWalk {
+    pub(super) count: u64,
+    pub(super) whole: bool,
+    pub(super) stopped: bool,
 }
 
 use super::super::Space;
@@ -236,4 +246,10 @@ impl TrashContext<'_> {
                 .block_max_deleted
                 .is_none_or(|max| block.deleted_exact() > max)
     }
+}
+
+/// Where the page of containers after `page` starts: after its last, if it was full.
+pub(super) fn next_after<T>(page: &[T], id: impl Fn(&T) -> &String) -> Option<String> {
+    let full = i64::try_from(page.len()).is_ok_and(|n| n == OWN_CONTAINER_PAGE_MAX);
+    page.last().filter(|_| full).map(|last| id(last).clone())
 }

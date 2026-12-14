@@ -267,8 +267,7 @@ impl Store {
                 return Ok(MemberChange::LastAdmin);
             }
             delete_member(scope, container_id, user_id).await?;
-            let workspace_id = get_container(scope, container_id).await?.workspace_id;
-            crate::favorites::forget_guest_uninvited(scope, &workspace_id, user_id).await?;
+            crate::category_containers::forget_removed_member(scope, container_id, user_id).await?;
             Ok(MemberChange::Done)
         })
         .await

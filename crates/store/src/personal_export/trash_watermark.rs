@@ -2,9 +2,10 @@
 //! mid-export restore or purge transitions between the live walk and the trash walk.
 
 use super::own::WRITTEN_TYPES;
+use super::require_id;
 use super::trash::{TRASHED_OF_WORKSPACE, push_holds_own_trash};
 use crate::Store;
-use crate::db::{ExactTime, Id, Sql};
+use crate::db::{Id, Sql, TimeMicros};
 use crate::error::StoreError;
 
 /// Compact fingerprint of a user's trashed containers and blocks in one workspace.
@@ -14,13 +15,13 @@ pub struct OwnTrashWatermark {
     pub container_count: i64,
     /// Order-independent XOR digest of matching `deleted_containers.id` values.
     pub container_xor: i64,
-    /// Latest `deleted_at` (raw PG microseconds) among matching `deleted_containers`.
+    /// Latest `deleted_at` (Unix epoch microseconds) among matching `deleted_containers`.
     pub container_max_deleted: Option<i64>,
     /// Count of matching rows in `deleted_blocks`.
     pub block_count: i64,
     /// Order-independent XOR digest of matching `deleted_blocks.id` values.
     pub block_xor: i64,
-    /// Latest `deleted_at` (raw PG microseconds) among matching `deleted_blocks`.
+    /// Latest `deleted_at` (Unix epoch microseconds) among matching `deleted_blocks`.
     pub block_max_deleted: Option<i64>,
 }
 
@@ -70,7 +71,7 @@ fn push_containers_cte(
     if let WatermarkScope::UpTo(before) = scope
         && let Some(max_deleted) = before.container_max_deleted
     {
-        sql.push_bind(" AND d.deleted_at <= ", ExactTime(max_deleted));
+        sql.push_bind(" AND d.deleted_at <= ", TimeMicros(max_deleted));
     }
     sql.push_bind(TRASHED_OF_WORKSPACE, Id(user_id))
         .push_bind(")) AND (d.container ->> 'createdBy' = ", user_id)
@@ -90,7 +91,8 @@ fn push_blocks_cte(sql: &mut Sql, (user_id, workspace_id): (&str, &str), scope: 
     }
     sql.push("SELECT t.id, t.deleted_at FROM deleted_blocks AS t WHERE t.block_type IN (")
         .bind_list(WRITTEN_TYPES.iter().map(|kind| kind.as_str()))
-        .push_bind(") AND (t.block ->> 'createdBy' = ", user_id)
+        .push(") AND (t.block -> 'fields' -> 'isTemplate')::text IS DISTINCT FROM 'true'")
+        .push_bind(" AND (t.block ->> 'createdBy' = ", user_id)
         .push_bind(
             " OR EXISTS (SELECT 1 FROM inline_comment_messages AS m \
              JOIN inline_comment_threads AS th ON th.org_id = m.org_id AND th.id = m.thread_id \
@@ -101,7 +103,7 @@ fn push_blocks_cte(sql: &mut Sql, (user_id, workspace_id): (&str, &str), scope: 
     if let WatermarkScope::UpTo(before) = scope
         && let Some(max_deleted) = before.block_max_deleted
     {
-        sql.push_bind(" AND t.deleted_at <= ", ExactTime(max_deleted));
+        sql.push_bind(" AND t.deleted_at <= ", TimeMicros(max_deleted));
     }
     sql.push_bind(
         " AND (EXISTS (SELECT 1 FROM containers AS c \
@@ -128,19 +130,23 @@ impl Store {
         target: (&str, &str),
         watermark_scope: WatermarkScope,
     ) -> Result<OwnTrashWatermark, StoreError> {
+        require_id(target.0)?;
+        require_id(target.1)?;
         self.with_conn(async |scope| {
-            let mut sql = scope.sql("WITH tc AS (");
+            // Wrapped in a top-level `SELECT` so `Scope::fetch_optional` classifies this
+            // read-only CTE query on the plain-select read path.
+            let mut sql = scope.sql("SELECT * FROM (WITH tc AS (");
             push_containers_cte(&mut sql, target, watermark_scope);
             sql.push("), tb AS (");
             push_blocks_cte(&mut sql, target, watermark_scope);
             sql.push(
                 ") SELECT \
-                 (SELECT count(*)::bigint FROM tc), \
-                 (SELECT COALESCE(bit_xor(hashtextextended(id::text, 0)), 0)::bigint FROM tc), \
-                 (SELECT max(deleted_at) FROM tc), \
-                 (SELECT count(*)::bigint FROM tb), \
-                 (SELECT COALESCE(bit_xor(hashtextextended(id::text, 0)), 0)::bigint FROM tb), \
-                 (SELECT max(deleted_at) FROM tb)",
+                 (SELECT count(*)::bigint FROM tc) AS container_count, \
+                 (SELECT COALESCE(bit_xor(hashtextextended(id::text, 0)), 0)::bigint FROM tc) AS container_xor, \
+                 (SELECT max(deleted_at) FROM tc) AS container_max_deleted, \
+                 (SELECT count(*)::bigint FROM tb) AS block_count, \
+                 (SELECT COALESCE(bit_xor(hashtextextended(id::text, 0)), 0)::bigint FROM tb) AS block_xor, \
+                 (SELECT max(deleted_at) FROM tb) AS block_max_deleted) AS q",
             );
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(OwnTrashWatermark::default());
@@ -148,10 +154,10 @@ impl Store {
             Ok(OwnTrashWatermark {
                 container_count: row.int(0)?,
                 container_xor: row.int(1)?,
-                container_max_deleted: row.opt_exact_time(2)?,
+                container_max_deleted: row.opt_time_micros(2)?,
                 block_count: row.int(3)?,
                 block_xor: row.int(4)?,
-                block_max_deleted: row.opt_exact_time(5)?,
+                block_max_deleted: row.opt_time_micros(5)?,
             })
         })
         .await

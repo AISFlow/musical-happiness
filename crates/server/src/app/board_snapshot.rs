@@ -1,6 +1,6 @@
 //! Opening a board: what the web reads of it at once ([`App::board_snapshot`]).
 
-use fvoci_model::{Block, BoardSnapshot, Card, ContainerPermissions, ContainerRole, WorkspaceRole};
+use fvoci_model::{Block, BoardSnapshot, Card, WorkspaceRole};
 use fvoci_store::{BoardRead, ContainerAccessFacts, Opening, Paging};
 
 use super::reached::require_granted;
@@ -61,7 +61,7 @@ impl App {
             reach: permissions::people_reach(role),
             cards: FIRST_CARDS,
         };
-        let ((grant, join), read) = self
+        let ((grant, container_facts), read) = self
             .store()
             .board_snapshot(opening, |facts| self.let_into_board(user_id, actor, facts))
             .await??;
@@ -81,7 +81,18 @@ impl App {
             .collect::<Result<Vec<Card>, AppError>>()?;
         members_as_told(role, &mut members);
         tracing::debug!(board_id, user_id, cards = cards.len(), "GetBoardSnapshot");
-        let permissions = permissions::container_permissions(grant, board.kind);
+        let public_links = self.can_share_container(grant, board.kind).await?;
+        let permissions = permissions::container_permissions(grant, board.kind, public_links);
+        let join = container_facts.and_then(|facts| {
+            permissions::join_offer_for_grant(
+                grant,
+                actor,
+                facts,
+                board.kind,
+                board.minimum_role,
+                public_links,
+            )
+        });
         Ok(BoardSnapshot {
             board,
             views: views.into_iter().map(Block::outward).collect(),
@@ -108,8 +119,8 @@ impl App {
         user_id: &str,
         actor: Actor,
         facts: &ContainerAccessFacts,
-    ) -> Result<(Grant, Option<(ContainerRole, ContainerPermissions)>), AppError> {
-        let (grant, join) = facts
+    ) -> Result<(Grant, Option<ContainerFacts>), AppError> {
+        let (grant, container_facts) = facts
             .container
             .as_ref()
             .filter(|container| !user_id.is_empty() && self.reaches_container(container))
@@ -120,16 +131,10 @@ impl App {
                     role: facts.member.as_ref().map(|member| member.role),
                 };
                 let granted = permissions::grant(actor, container_facts);
-                let offer = permissions::join_offer_for_grant(
-                    granted,
-                    actor,
-                    container_facts,
-                    container.minimum_role,
-                );
-                (granted, offer)
+                (granted, Some(container_facts))
             });
         require_granted(grant, ContainerPermission::View, VIEW_DENIED)?;
         require_granted(grant, ContainerPermission::ListMembers, MEMBERS_DENIED)?;
-        Ok((grant, join))
+        Ok((grant, container_facts))
     }
 }

@@ -83,9 +83,9 @@ async fn handle_get_wikis(Delegated(InWiki(ws), ..): Delegated<Read, InWiki>) ->
 
 /// Make a wiki
 ///
-/// The user becomes the wiki's admin, and the wiki is filed under the user's default
-/// category, as a board is. Whoever works in the workspace makes wikis in it; a guest
-/// is refused (403). A member the request does not know is 400.
+/// The user becomes the wiki's admin, filed under their default category. Workers make
+/// wikis (guests: 403); unknown fields are 400. Optional `members` (`users` and `teams`,
+/// up to 200 each) applies initial grants atomically (`admin` for a guest: 403 `guest_role_limit`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/wikis",

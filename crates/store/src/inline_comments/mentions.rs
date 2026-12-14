@@ -1,12 +1,12 @@
 //! `@mention` resolution and `notification_outbox` enqueueing for inline comments.
 //!
-//! Diaries, templates, and personal organizations are strictly excluded in SQL
-//! (`bo.kind <> 'diary' AND o.kind = 'shared' AND bo.is_template = false`).
+//! Only non-template containers in [`ContainerKinds::NOTIFIED`] inside shared organizations
+//! enqueue rows, matching `notification_places` and `notification_noting`.
 
 use std::collections::BTreeSet;
 
 use fvoci_model::inline_comment::INLINE_COMMENT_MENTIONS_PER_MESSAGE_MAX;
-use fvoci_model::{ContainerKind, NotificationKind, OrgKind, is_id};
+use fvoci_model::{ContainerKinds, NotificationKind, OrgKind, is_id};
 
 use super::InlineCommentPlace;
 use crate::body_versions::AgentOfHandle;
@@ -92,9 +92,9 @@ pub(super) async fn note_inline_mentions(
             Id(place.container_id),
         )
         .push_bind(" AND bo.workspace_id = ", Id(place.workspace_id))
-        .push_bind(" AND bo.is_template = ", false)
-        .push_bind(" AND bo.kind <> ", ContainerKind::Diary.as_str())
-        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        .push_bind(" AND bo.is_template = ", false);
+    crate::container_kinds::push_kinds(&mut sql, "bo.kind", ContainerKinds::NOTIFIED);
+    sql.push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
         .push(NOTED_AGAIN);
     scope.execute(sql).await?;
     Ok(())

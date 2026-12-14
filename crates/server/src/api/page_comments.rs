@@ -96,7 +96,8 @@ async fn handle_get_page_comments(
 /// For the wiki's members from the commenter's role up. The server chooses the
 /// identifier, the author and the times. Every image of the text shows a file of the
 /// wiki (400 otherwise), and the text has no file block (400). Who reads the wiki is
-/// told with `blockChanged`, as of a comment on a card.
+/// told with `blockChanged`, as of a comment on a card. Returns the raw [`Block`];
+/// caller-scoped `canEdit`/`canDelete` flags are stamped on list reads (`getPageComments`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/comments",
@@ -119,7 +120,9 @@ async fn handle_create_page_comment(
 /// author from the commenter's role up, and the comment of somebody else by the wiki's
 /// admins only (403, `access denied to change other users' comments`); an editor may
 /// not change it. The text it had is kept (`getPageCommentVersions`), and the comment's
-/// `editedAt` says when it last changed. The text has no file block (400).
+/// `editedAt` says when it last changed. The text has no file block (400). Returns the
+/// raw [`Block`]; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+/// (`getPageComments`).
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/comments/{commentId}",
@@ -163,7 +166,9 @@ async fn handle_delete_page_comment(
 ///
 /// A comment deleted on its own comes back onto its page, as `restoreCardComment` brings a
 /// card's comment back: for its author from the commenter's role up if they deleted it
-/// themselves, and for the wiki's admins whoever wrote or deleted it.
+/// themselves, and for the wiki's admins whoever wrote or deleted it. Returns the raw
+/// [`Block`]; caller-scoped `canEdit`/`canDelete` flags are stamped on list reads
+/// (`getPageComments`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/comments/{commentId}/restore",

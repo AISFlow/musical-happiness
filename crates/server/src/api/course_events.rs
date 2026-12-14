@@ -15,6 +15,7 @@ use utoipa_axum::routes;
 
 use super::contract::params::{CourseId, ExamId, MeetingId, MemberWorkspaceId, UserId};
 use super::contract::tag;
+use super::unit_reviews::require_enrolled_member;
 use super::workspace::InCourse;
 use super::{
     ApiResult, created, decode_object, json_response, no_content, require_container_permission,
@@ -430,11 +431,7 @@ async fn handle_put_my_exam_score(
         "access denied to record exam score",
     )
     .await?;
-    if !access.has_membership() {
-        return Err(AppError::forbidden(
-            "join the course before recording an exam score",
-        ));
-    }
+    require_enrolled_member(&access, "join the course before recording an exam score")?;
     let update: MyExamScoreUpdate = decode_object(&body)?;
     let validated = update.check_request()?;
     let score = ws
@@ -448,7 +445,7 @@ async fn handle_put_my_exam_score(
 ///
 /// Deletes the caller's own personal score on the exam (idempotent if none exists).
 /// Enrolled course members and personal-space owners may delete their own score; unjoined
-/// open-course readers are refused with 403.
+/// open-course readers are refused with 403 (`join_required`).
 #[utoipa::path(
     delete,
     path = "/w/{workspaceId}/courses/{courseId}/exams/{examId}/my-score",
@@ -469,11 +466,7 @@ async fn handle_delete_my_exam_score(
         "access denied to delete exam score",
     )
     .await?;
-    if !access.has_membership() {
-        return Err(AppError::forbidden(
-            "join the course before deleting an exam score",
-        ));
-    }
+    require_enrolled_member(&access, "join the course before deleting an exam score")?;
     ws.app
         .delete_my_exam_score(&course_id, &exam_id, user_id)
         .await?;

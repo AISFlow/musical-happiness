@@ -110,3 +110,65 @@ fn tags_disallow_internal_whitespace_for_lossless_anki_round_trip() {
     let checked = trimmed_ok.check_request().expect("valid tags pass");
     assert_eq!(checked.tags, vec!["math", "linear-algebra"]);
 }
+
+#[test]
+fn padded_overlong_text_and_tags_are_refused_on_create_and_patch() {
+    let over_text = format!("{} ", "a".repeat(FSRS_CARD_TEXT_MAX_CHARS));
+    let over_tag = format!("{} ", "t".repeat(FSRS_TAG_MAX_CHARS));
+    let blank_over_tag = " ".repeat(FSRS_TAG_MAX_CHARS + 1);
+
+    let create_front = CreateFsrsCard {
+        deck_container_id: None,
+        card_kind: FsrsCardKind::Qa,
+        front: over_text.clone(),
+        back: "Answer".to_owned(),
+        cloze_index: None,
+        tags: Vec::new(),
+        source: None,
+    };
+    assert!(
+        create_front.check_request().is_err(),
+        "padded 10001-char front must fail raw maxLength"
+    );
+
+    let create_back = CreateFsrsCard {
+        front: "Question".to_owned(),
+        back: over_text.clone(),
+        ..create_front.clone()
+    };
+    assert!(
+        create_back.check_request().is_err(),
+        "padded 10001-char back must fail raw maxLength"
+    );
+
+    for bad_tag in [&over_tag, &blank_over_tag] {
+        let create_tag = CreateFsrsCard {
+            front: "Question".to_owned(),
+            back: "Answer".to_owned(),
+            tags: vec![bad_tag.clone()],
+            ..create_front.clone()
+        };
+        assert!(
+            create_tag.check_request().is_err(),
+            "padded >64-char tag must fail raw maxLength on create"
+        );
+        let patch_tag = PatchFsrsCard {
+            tags: Some(vec![bad_tag.clone()]),
+            ..PatchFsrsCard::default()
+        };
+        assert!(
+            patch_tag.check_request(FsrsCardKind::Qa, "Q", 1).is_err(),
+            "padded >64-char tag must fail raw maxLength on patch"
+        );
+    }
+
+    let patch_text = PatchFsrsCard {
+        front: Some(over_text.clone()),
+        back: Some(over_text),
+        ..PatchFsrsCard::default()
+    };
+    assert!(
+        patch_text.check_request(FsrsCardKind::Qa, "Q", 1).is_err(),
+        "padded 10001-char front/back must fail raw maxLength on patch"
+    );
+}

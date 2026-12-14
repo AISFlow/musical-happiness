@@ -5,7 +5,11 @@
 //! it. The rows refer to boards by identifier only; nothing here reads the boards
 //! themselves.
 
+mod membership;
+
 use std::collections::HashSet;
+
+pub(crate) use membership::forget_removed_member;
 
 use fvoci_model::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, CategoryContainerMetadata, CategoryContainerUpdate,
@@ -14,7 +18,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::categories::get_user_categories;
-use crate::db::{Id, Scope, SqlFragment, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, SqlFragment, Time, require_id};
 use crate::error::StoreError;
 
 impl Store {
@@ -54,7 +58,7 @@ impl Store {
         category_id: &str,
         container_ids: &[String],
     ) -> Result<(), StoreError> {
-        self.with_write_conn(async |scope| {
+        self.transaction(async |scope| {
             add_update_category_container(scope, user_id, category_id, container_ids).await
         })
         .await
@@ -82,8 +86,21 @@ impl Store {
                 return Err(StoreError::DuplicateReorderId(container_id.clone()));
             }
         }
-        self.with_write_conn(async |scope| {
-            if new_order.is_empty() {
+        if new_order.is_empty() {
+            return Ok(new_order);
+        }
+        require_id(category_id)?;
+        for container_id in &new_order {
+            require_id(container_id)?;
+        }
+        self.transaction(async |scope| {
+            let mut lock_sql = scope.sql("SELECT id FROM categories WHERE id = ");
+            lock_sql.bind(Id(category_id));
+            if scope
+                .first_held::<String>(LockRank::Category, lock_sql, RowLock::NoKeyUpdate)
+                .await?
+                .is_none()
+            {
                 return Ok(());
             }
             let mut sql =
@@ -120,13 +137,24 @@ impl Store {
         container_id: &str,
         update: &CategoryContainerUpdate,
     ) -> Result<(), StoreError> {
+        require_id(user_id)?;
+        require_id(workspace_id)?;
+        require_id(category_id)?;
+        require_id(container_id)?;
         self.transaction(async |scope| {
-            let mut cat_sql = scope.sql("SELECT 1 FROM categories WHERE id = ");
+            membership::hold_and_verify_filing_access(scope, user_id, workspace_id, container_id)
+                .await?;
+
+            let mut cat_sql = scope.sql("SELECT id FROM categories WHERE id = ");
             cat_sql
                 .bind(Id(category_id))
                 .push_bind(" AND user_id = ", Id(user_id))
                 .push_bind(" AND workspace_id = ", Id(workspace_id));
-            if !scope.exists(cat_sql).await? {
+            if scope
+                .first_held::<String>(LockRank::Category, cat_sql, RowLock::NoKeyUpdate)
+                .await?
+                .is_none()
+            {
                 return Err(StoreError::not_found(format_args!(
                     "category ID={category_id}"
                 )));
@@ -177,7 +205,7 @@ impl Store {
 /// The key by which a user files a board once: in each organization where rows carry
 /// theirs (PostgreSQL), as a built-in template, the system organization's, is filed in
 /// each organization the user works in.
-fn filed_once(scope: &Scope<'_>) -> SqlFragment {
+pub(super) fn filed_once(scope: &Scope<'_>) -> SqlFragment {
     scope.tenant_conflict(&["user_id", "container_id"])
 }
 
@@ -239,6 +267,21 @@ pub(crate) async fn add_update_category_container(
         .collect();
     if container_ids.is_empty() {
         return Ok(());
+    }
+    require_id(user_id)?;
+    require_id(category_id)?;
+    for &container_id in &container_ids {
+        require_id(container_id)?;
+    }
+
+    let mut cat_sql = scope.sql("SELECT id FROM categories WHERE id = ");
+    cat_sql.bind(Id(category_id));
+    if scope
+        .first_held::<String>(LockRank::Category, cat_sql, RowLock::NoKeyUpdate)
+        .await?
+        .is_none()
+    {
+        return Err(StoreError::not_found("category, board or user"));
     }
 
     let now = scope.now_millis();

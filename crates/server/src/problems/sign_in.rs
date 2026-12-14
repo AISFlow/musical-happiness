@@ -212,6 +212,17 @@ fn describe_domains(reason: Reason) -> Option<&'static str> {
              could not be proven. Publish the verification token as a DNS TXT record on \
              `_fvoci-sso.<domain>` (or `<domain>`) and retry."
         }
+        other => return describe_account(other),
+    })
+}
+
+/// The descriptions of account lifecycle refusals.
+fn describe_account(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
+        Reason::AccountDeletionNotPending => {
+            "Status 409 (`cancelAccountDeletion`): the account is not currently waiting to be \
+             deleted, or its erasure has already begun."
+        }
         _ => return None,
     })
 }
