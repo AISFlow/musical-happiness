@@ -26,7 +26,7 @@ import { noteCardChanged, noteCardMade } from './card-activity.ts';
 import { checkCardParent, storeNewCard } from './card-hierarchy.ts';
 import { makeNextCard, settleCardChange } from './card-recurrence.ts';
 import { lastCommentAt, mayChangeComment, noteChange } from './comments.ts';
-import { memberRole } from './container-access.ts';
+import { memberRole, memoryCommentRights } from './container-access.ts';
 import {
   containerInWorld,
   newStoredBlock,
@@ -184,7 +184,11 @@ export function listMemoryComments(
   memberRole(ctx.world, ctx.userId, boardId);
   blockInBoard(ctx.world, boardId, cardId, 'card');
   return scramble(ctx.world.childrenOf(cardId).filter((block) => block.type === 'comment')).map(
-    (block) => withMemoryReactions(ctx.world, commentOf(block)),
+    (block) =>
+      withMemoryReactions(ctx.world, {
+        ...commentOf(block),
+        ...memoryCommentRights(ctx.world, ctx.userId, boardId, block.createdBy),
+      }),
   );
 }
 

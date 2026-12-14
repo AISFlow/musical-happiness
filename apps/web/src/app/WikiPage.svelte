@@ -271,7 +271,7 @@
     {#if wiki.joinable && !wiki.joinsOnWrite}
       <WikiJoin
         joining={wiki.joining}
-        role={wiki.wiki?.minimumRole}
+        role={wiki.joinRole}
         onJoin={() => {
           void store.join().then((done) => {
             joined = done;

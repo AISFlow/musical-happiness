@@ -27,6 +27,7 @@ import {
   type CardSummary,
   type ContainerPermissions,
   type ContainerRole,
+  type MyContainerPermissions,
   type ViewDraft,
 } from './backend.ts';
 import { joinOpenBoard } from './board-load.ts';
@@ -41,6 +42,8 @@ import {
   rereadBoardViews,
 } from './board-mutations.ts';
 import {
+  canDeleteBlockComment,
+  canEditBlockComment,
   cardsOfBoardView,
   filteredCardsOfBoardView,
   groupingPropertyOf,
@@ -50,13 +53,9 @@ import {
   withCardProperty,
   withVisibility,
   type CardDrop,
+  type CommentRightsTarget,
 } from './board-parts.ts';
-import {
-  BoardRuntime,
-  canModifyBoardComment,
-  effectiveBoardPermissions,
-  isBoardJoinable,
-} from './board-runtime.ts';
+import { BoardRuntime, effectiveBoardPermissions, isBoardJoinable } from './board-runtime.ts';
 import { deleteBoardCards } from './board-sync.ts';
 import { dropCardsOn } from './card-drop.ts';
 import type { CardPreviews } from './card-previews.svelte.ts';
@@ -98,8 +97,7 @@ export class BoardStore {
     this.#members = members;
     noteMembership(this.workspace, this.boardId, members);
   }
-  permissions = $state.raw<ContainerPermissions>({ ...READ_ONLY_PERMISSIONS });
-  permissionsRole = $state<MemberRole | undefined>(undefined);
+  permissions = $state.raw<MyContainerPermissions>({ ...READ_ONLY_PERMISSIONS });
   openCard = $state.raw<CardStore | undefined>(undefined);
 
   readonly orderedViews = $derived.by(() => orderViews(this.views, this.workspace.locale));
@@ -135,11 +133,11 @@ export class BoardStore {
     roleOf(this.members.find((member) => member.userId === this.workspace.me?.id)),
   );
   readonly joinable = $derived(isBoardJoinable(this.status, this.board, this.role));
+  /** Server-provided role joining this open board would grant, when joinable. */
+  readonly joinRole = $derived(this.permissions.joinRole);
   /** Joined by the reader's first write (`join-on-write.ts`): what they may do is a member's. */
-  readonly joinsOnWrite = $derived.by(() =>
-    joinsOnWrite(this.joinable, this.workspace, this.board?.minimumRole),
-  );
-  /** What the reader may do: as joined where a write joins, else as the role last read. */
+  readonly joinsOnWrite = $derived.by(() => joinsOnWrite(this.joinable, this.permissions));
+  /** What the reader may do: as joined where a write joins, else as read from the server. */
   readonly effectivePermissions = $derived.by<ContainerPermissions>(() =>
     effectiveBoardPermissions(this),
   );
@@ -153,11 +151,11 @@ export class BoardStore {
   readonly canManageOthersComments = $derived(this.effectivePermissions.canManageOthersComments);
   readonly canReadCommentHistory = $derived(this.role !== '' || this.joinable);
 
-  canDeleteComment(createdBy: string): boolean {
-    return canModifyBoardComment(this.effectivePermissions, createdBy, this.workspace.me?.id);
+  canDeleteComment(target: CommentRightsTarget): boolean {
+    return canDeleteBlockComment(target, this.effectivePermissions, this.workspace.me?.id);
   }
-  canEditComment(createdBy: string): boolean {
-    return this.canDeleteComment(createdBy);
+  canEditComment(target: CommentRightsTarget): boolean {
+    return canEditBlockComment(target, this.effectivePermissions, this.workspace.me?.id);
   }
 
   visit = 0;

@@ -12,7 +12,7 @@
  * the browser's own cache (`no-store`), which keeps none of it.
  */
 import type { BoardView, Container, ContainerMember } from '../logic/wire.ts';
-import { BackendError, type BoardSnapshot, type CardSummary } from '../state/backend.ts';
+import { accessOf, BackendError, type BoardSnapshot, type CardSummary } from '../state/backend.ts';
 import { pagesTogether } from '../state/page-reads.ts';
 import { assignedIds, authorIds, memberId } from '../state/user-names.ts';
 
@@ -158,7 +158,7 @@ export async function readBoardSnapshot(
     views,
     cards,
     members,
-    permissions: answer.permissions,
+    permissions: accessOf(answer),
     users: answer.users.map(userOf),
   };
 }

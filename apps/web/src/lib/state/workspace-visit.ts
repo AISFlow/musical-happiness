@@ -138,6 +138,7 @@ export async function enterWorkspaceVisit<B extends CacheableBoard>(
   store.workspaces = entry.withClosed(store.workspaces, read.closed);
   if (read.status === 'ready') {
     ({ users: store.users, containers: store.containers, categories: store.categories } = read);
+    store.categoriesServerConfirmed = true;
     store.workspaceUsers = read.users;
     if (host.visitEvictionGen() === evictionGen) {
       host.setCacheableVisit(true);

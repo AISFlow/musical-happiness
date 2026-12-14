@@ -7,10 +7,10 @@ import type { BoardView, Container, ContainerMember, ContainerPatch } from '../l
 import {
   BackendError,
   type BoardDraft,
-  type ContainerPermissions,
   type ContainerRole,
   type CopiedContainerOutput,
   type CopyToWorkspaceInput,
+  type MyContainerPermissions,
   type PublicLink,
   type PublicLinkChange,
   type ViewDraft,
@@ -114,8 +114,8 @@ export class ServerContainers {
     return send();
   }
 
-  myPermissions(containerId: string): Promise<ContainerPermissions> {
-    return this.#deps.inWorkspace<Schemas['ContainerPermissions']>(
+  myPermissions(containerId: string): Promise<MyContainerPermissions> {
+    return this.#deps.inWorkspace<Schemas['MyContainerPermissions']>(
       '/containers/{containerId}/my-permissions',
       { containerId },
     );

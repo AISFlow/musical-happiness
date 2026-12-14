@@ -210,6 +210,7 @@ export async function newRnrBoard(
         visibility: draft.visibility,
         icon: '🎓',
         cardProperties,
+        ...(draft.members ? { members: draft.members } : {}),
       },
       first,
     );

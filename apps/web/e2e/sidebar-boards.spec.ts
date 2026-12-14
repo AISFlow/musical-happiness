@@ -310,4 +310,41 @@ test.describe('boards in the sidebar', () => {
     // A board nobody filed is shown in the default category.
     expect(await boardsIn(page, 'General')).toContain('(Untitled Board)');
   });
+
+  test('creating a private board with initial members includes them atomically', async ({
+    page,
+  }) => {
+    await openApp(page);
+    await showSidebar(page);
+    await sidebar(page).getByTestId('add-board').click();
+    const picker = page.getByTestId('template-picker');
+    await picker.getByTestId('new-title').fill('Private Alpha');
+    await picker.getByTestId('new-visibility-private').check();
+
+    const scope = picker.getByTestId('new-private-members');
+    await expect(scope).toBeVisible();
+    const firstAdd = scope.getByTestId('new-private-member-add').first();
+    const pickedUserId = await firstAdd.getAttribute('data-user-id');
+    expect(pickedUserId).toBeTruthy();
+    await firstAdd.click();
+    const chosenRow = scope.getByTestId('new-private-member-row').first();
+    const pickedName = (await chosenRow.locator('[translate="no"]').textContent())?.trim() ?? '';
+    expect(pickedName.length).toBeGreaterThan(0);
+    await chosenRow.locator('select').selectOption('commenter');
+
+    await picker.getByTestId('empty-board').click();
+    await expect(page.getByTestId('board-page')).toBeVisible();
+    await expect(topBar(page).getByTestId('board-title')).toHaveValue('Private Alpha');
+
+    // Opening Share shows the initial member was persisted atomically with the chosen role.
+    await hideSidebar(page);
+    await pressInBar(page, 'share');
+    const shareDialog = page.getByTestId('share-dialog');
+    await expect(shareDialog).toBeVisible();
+    const membersList = shareDialog.getByTestId('share-members');
+    await expect(membersList.locator('li')).toHaveCount(2);
+    await expect(shareDialog.getByRole('combobox', { name: `Role of ${pickedName}` })).toHaveValue(
+      'commenter',
+    );
+  });
 });

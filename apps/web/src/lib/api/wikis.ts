@@ -25,7 +25,7 @@ import type {
 } from '../state/wiki-types.ts';
 
 import { ServerPageVersions } from './body-versions.ts';
-import { bodyOf, containerOf, wireBody, type Schemas } from './convert.ts';
+import { bodyOf, containerOf, wireBody, wireInitialMembers, type Schemas } from './convert.ts';
 import type { RequestOptions } from './http.ts';
 import { ServerItemComments } from './item-comments.ts';
 import { withReactions } from './reactions.ts';
@@ -99,12 +99,14 @@ function deletedPageOf(page: Schemas['DeletedPage']): DeletedItem {
 }
 
 function newWikiOf(draft: WikiDraft): Schemas['NewWiki'] {
+  const members = wireInitialMembers(draft.members);
   return {
     title: draft.title,
     visibility: draft.visibility,
     ...(draft.description ? { description: draft.description } : {}),
     ...(draft.icon ? { icon: draft.icon } : {}),
     ...(draft.minimumRole ? { minimumRole: draft.minimumRole } : {}),
+    ...(members ? { members } : {}),
   };
 }
 

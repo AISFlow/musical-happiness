@@ -23,9 +23,16 @@ const MEMBERS: WorkspaceMember[] = [
     displayName: 'Ada',
     name: { ...emptyName(), customName: 'Ada', latinLastName: 'Lovelace', title: 'dr' },
     role: 'admin',
+    assignableRoles: ['admin', 'member'],
   },
-  { userId: 'u2', username: 'grace', displayName: '', role: 'member' },
-  { userId: 'u3', username: 'visitor', displayName: '', role: 'guest' },
+  {
+    userId: 'u2',
+    username: 'grace',
+    displayName: '',
+    role: 'member',
+    assignableRoles: ['admin', 'member', 'guest'],
+  },
+  { userId: 'u3', username: 'visitor', displayName: '', role: 'guest', assignableRoles: ['guest'] },
 ];
 
 function link(id: string, role: 'member' | 'guest' = 'member'): Invitation {
@@ -37,7 +44,18 @@ function requests() {
   return {
     members: vi.fn<People['members']>(() => Promise.resolve(MEMBERS)),
     setRole: vi.fn<People['setRole']>((_workspace, userId, role) =>
-      Promise.resolve({ userId, username: 'grace', displayName: '', role }),
+      Promise.resolve({
+        userId,
+        username: 'grace',
+        displayName: '',
+        role,
+        assignableRoles:
+          role === 'guest'
+            ? ['guest']
+            : role === 'admin'
+              ? ['admin', 'member']
+              : ['admin', 'member', 'guest'],
+      }),
     ),
     removeMember: vi.fn<People['removeMember']>(() => Promise.resolve()),
     invitations: vi.fn<People['invitations']>(() =>
@@ -242,5 +260,47 @@ describe('the people of a workspace', () => {
     mount({ members });
     await fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(await screen.findByTestId('people-members')).toBeInTheDocument();
+  });
+
+  it('renders role options strictly from server assignableRoles, locking sole admins and personal spaces', async () => {
+    const serverMembers: WorkspaceMember[] = [
+      {
+        userId: 'u1',
+        username: 'ada',
+        displayName: 'Ada',
+        role: 'admin',
+        assignableRoles: ['admin'],
+      },
+      {
+        userId: 'u2',
+        username: 'sole',
+        displayName: 'Sole Admin',
+        role: 'admin',
+        assignableRoles: ['admin'],
+      },
+      {
+        userId: 'u3',
+        username: 'locked',
+        displayName: 'Locked Member',
+        role: 'member',
+        assignableRoles: [],
+      },
+    ];
+    mount({ members: vi.fn<People['members']>(() => Promise.resolve(serverMembers)) });
+    await screen.findByTestId('people-members');
+    const soleSelect = screen.getByLabelText('Role of Sole Admin (@sole)');
+    expect(soleSelect).toBeDisabled();
+    expect(
+      within(soleSelect)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Admin']);
+    const lockedSelect = screen.getByLabelText('Role of Locked Member (@locked)');
+    expect(lockedSelect).toBeDisabled();
+    expect(
+      within(lockedSelect)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Member']);
   });
 });

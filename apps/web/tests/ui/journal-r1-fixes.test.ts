@@ -696,7 +696,7 @@ describe('P2-1: non-admin journal member ShareDialog uses membersOnly + readOnly
     if (!api) throw new Error('expected journals api');
     const journal = await api.createJournal(world.workspace.id, { title: 'Team Journal' });
     const publicLinkSpy = vi.spyOn(workspace.backend, 'publicLink');
-    vi.spyOn(workspace.backend, 'myPermissions').mockResolvedValue({
+    const editorPermissions = {
       canEdit: true,
       canComment: true,
       canManageProperties: false,
@@ -705,7 +705,13 @@ describe('P2-1: non-admin journal member ShareDialog uses membersOnly + readOnly
       canShare: false,
       canManageOthersComments: false,
       canDelete: false,
-    });
+    };
+    const realContainer = workspace.backend.container.bind(workspace.backend);
+    vi.spyOn(workspace.backend, 'container').mockImplementation(async (id) => ({
+      ...(await realContainer(id)),
+      permissions: editorPermissions,
+    }));
+    vi.spyOn(workspace.backend, 'myPermissions').mockResolvedValue(editorPermissions);
     const router = stubRouter({
       route: { kind: 'journal', workspaceId: world.workspace.id, journalId: journal.id },
     });

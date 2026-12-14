@@ -52,6 +52,7 @@ export class UnitStore extends OpenTreeItem<CourseUnit, CourseUnitDetail> {
       speculative: options.speculative,
       commentHost: {
         role: () => course.role,
+        permissions: () => course.shownPermissions,
         joinable: () => course.joinable,
         api: unitCommentApi(course, unitId),
       },

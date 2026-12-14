@@ -24,6 +24,8 @@ export interface WorkspaceMember {
   /** The parts of the name, the title and the credentials, where they were told. */
   name?: PersonName;
   role: WorkspaceRole;
+  /** Server-authoritative roles the caller may assign to this member (empty when read-only). */
+  assignableRoles?: WorkspaceRole[];
   /** Temporary administration ends when the organization-admin joining ends. */
   joinedAsOrgAdmin?: boolean;
 }

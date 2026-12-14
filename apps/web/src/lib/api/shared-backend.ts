@@ -14,6 +14,7 @@ import {
   type CardDetail,
   type CardSummary,
   type Comment,
+  type ContainerRead,
   type User,
   type WorkspaceInfo,
 } from '../state/backend.ts';
@@ -27,7 +28,6 @@ import type { LinkedBlock } from '../state/references.ts';
 import type { SharedJournalApi } from '../state/journal-types.ts';
 import type { SharedTripSnapshot } from '../state/trip-types.ts';
 import type { Wikis } from '../state/wiki-types.ts';
-import type { Container } from '../logic/wire.ts';
 
 import {
   attachmentOf,
@@ -63,31 +63,24 @@ type SharedPath = ApiPath extends infer P
 
 export class SharedBackend implements Backend {
   readonly presence: Backend['presence'];
-  /** No versions through a public link: they are for the board's members. */
   readonly bodyVersions: Backend['bodyVersions'] = {
     list: nothing,
     read: refused,
     restore: refused,
     keep: refused,
   };
-  /** Nobody is told anything through a public link. */
+  // Public links omit member-only surfaces (notifications, activity, graph, markdown, knowledge,
+  // reactions, personal time tracking, assistant) and workspace search.
   readonly notifications = undefined;
-  /** What was done to a card is for the board's members, not a reader by the link. */
   readonly cardActivity = undefined;
   readonly watches = undefined;
   readonly favorites = undefined;
-  /** A board read by its link is no workspace: it has no graph. */
   readonly graph = undefined;
-  /** Nothing is taken out in Markdown through a public link: the board is read where it is. */
   readonly markdown = undefined;
-  /** Nor what its pages say of each other. */
   readonly knowledge = undefined;
-  /** A reaction names who reacted, which a reader by the link is not told. */
   readonly reactions = undefined;
-  /** Personal time tracking is strictly owner-only and never available on public links. */
   readonly time = undefined;
   readonly assistant = undefined;
-  /** No search through a public link: the board is all there is to read. */
   readonly search: Backend['search'] = {
     enabled: () => Promise.resolve(false),
     find: nothing,
@@ -214,7 +207,7 @@ export class SharedBackend implements Backend {
   readonly #containerId: string;
   readonly #readToken: string;
   readonly #settings: AccountSettings;
-  #containerPromise: Promise<Container> | undefined;
+  #containerPromise: Promise<ContainerRead> | undefined;
   #cardsPromise: Promise<CardSummary[]> | undefined;
 
   /**
@@ -307,10 +300,14 @@ export class SharedBackend implements Backend {
     return Promise.resolve({});
   }
 
-  async container(containerId: string): Promise<Container> {
+  async container(containerId: string): Promise<ContainerRead> {
     this.#only(containerId);
     this.#containerPromise ??= this.#read<Schemas['Container']>('')
-      .then((raw) => ({ ...containerOf(raw), workspaceId: SHARED_PLACE }))
+      .then((raw) => ({
+        ...containerOf(raw),
+        workspaceId: SHARED_PLACE,
+        permissions: { ...READ_ONLY_PERMISSIONS },
+      }))
       .catch((error: unknown) => {
         this.#containerPromise = undefined;
         throw error;

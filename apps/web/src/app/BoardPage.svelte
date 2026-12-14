@@ -331,7 +331,7 @@
       <WikiJoin
         kind="board"
         joining={board.joining}
-        role={board.board?.minimumRole}
+        role={board.joinRole}
         onJoin={() => void join()}
       />
     {/if}

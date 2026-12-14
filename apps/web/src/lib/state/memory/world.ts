@@ -24,8 +24,10 @@ import type {
   ConsentRecord,
   DeletedDavItem,
   FeedbackEntry,
+  InitialContainerTeam,
   OperatorAuditEntry,
   OperatorPolicies,
+  PendingOrgDeletion,
   PrivacyDestructionEntry,
   PublicLink,
   SignupValveState,
@@ -170,6 +172,10 @@ export class World {
    * added to alone, and on none of its open ones besides, as the server has them (`spaces.ts`).
    */
   readonly workspaceGuests = new Set<string>();
+  /** Initial workspace team grants attached on atomic container creation (memory double). */
+  readonly containerTeams = new Map<string, InitialContainerTeam[]>();
+  /** Workspace team membership rosters (`teamId -> Set<userId>`) for inherited team access tests. */
+  readonly teamMembers = new Map<string, Set<string>>();
   /** Each user's own space, by user, once it was asked for. */
   readonly ownSpaces = new Map<string, WorkspaceInfo>();
   /** Shared organizations each user belongs to, when seeded for tests (`spaces.ts`). */
@@ -196,7 +202,10 @@ export class World {
   /** Shared organizations with SSO enforcement enabled (for operator `release-sso`). */
   readonly orgSsoRequired = new Map<string, boolean>();
   /** Shared organizations scheduled for deletion and eligible for operator purge. */
+  /** Pending-deletion organization IDs in memory (`purgeOrganization` / `listPendingOrgDeletions`). */
   readonly pendingOrgDeletions = new Set<string>();
+  /** Optional metadata for pending-deletion orgs (name, requestedAt, purgeDueAt, requestedBy). */
+  readonly pendingOrgDeletionDetails = new Map<string, Omit<PendingOrgDeletion, 'orgId'>>();
   /** Shared organizations already purged by an operator: their workspaces are no longer reachable. */
   readonly purgedOrgIds = new Set<string>();
   /** Shared organizations the operator turned the secret accounting data module on for. */

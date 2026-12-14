@@ -14,7 +14,7 @@ import type { DocNode } from '../../editor/schema.ts';
 import type { BodyWrite, Comment, CommentVersion } from '../backend.ts';
 import type { WithReactions } from '../reaction-types.ts';
 
-import { memberRole } from './container-access.ts';
+import { memberRole, memoryCommentRights } from './container-access.ts';
 import { checkedComment } from './bodies.ts';
 import {
   earlierVersions,
@@ -90,7 +90,10 @@ export function commentsOf(on: OnPage): Comment[] {
   pageOn(on);
   const comments = on.world.childrenOf(on.pageId).filter((block) => block.type === 'comment');
   // In no order to count on, as every list of this backend: the screens sort them.
-  return scramble(comments).map(commentOf);
+  return scramble(comments).map((block) => ({
+    ...commentOf(block),
+    ...memoryCommentRights(on.world, on.userId, on.wikiId, block.createdBy),
+  }));
 }
 
 export function createComment(on: OnPage, body: DocNode): Comment {

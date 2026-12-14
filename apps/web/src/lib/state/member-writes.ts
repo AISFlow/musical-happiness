@@ -54,10 +54,18 @@ export class MemberWrites {
 
   async setRole(userId: string, role: ContainerRole): Promise<void> {
     const of = this.#of;
-    await this.#write(
-      of.members.map((member) => (member.userId === userId ? { ...member, role } : member)),
+    const told = this.told;
+    const updated = await this.#write(
+      of.members.map((member) => {
+        if (member.userId !== userId) return member;
+        const { effectiveRole: _stale, ...rest } = member;
+        return { ...rest, role };
+      }),
       () => of.workspace.backend.setMemberRole(of.containerId, userId, role),
     );
+    if (updated && told === this.told) {
+      of.members = of.members.map((member) => (member.userId === userId ? updated : member));
+    }
   }
 
   async remove(userId: string): Promise<void> {
@@ -72,12 +80,12 @@ export class MemberWrites {
    * Shows a change of the members at once. Refused, they go back and are read
    * again: what was put back may be older than what arrived meanwhile.
    */
-  async #write(optimistic: ContainerMember[], send: () => Promise<unknown>): Promise<void> {
+  async #write<T>(optimistic: ContainerMember[], send: () => Promise<T>): Promise<T | undefined> {
     const of = this.#of;
     const before = of.members;
     of.members = optimistic;
     try {
-      await send();
+      return await send();
     } catch (error) {
       of.members = before;
       if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
@@ -90,6 +98,7 @@ export class MemberWrites {
       const members = await of.workspace.backend.members(of.containerId).catch(() => undefined);
       // Members told meanwhile are newer than this reading.
       if (members && told === this.told) of.members = members;
+      return undefined;
     }
   }
 }

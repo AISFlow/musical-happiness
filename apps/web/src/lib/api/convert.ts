@@ -38,7 +38,9 @@ import {
   type Comment,
   type CommentVersion,
   type Category,
+  type ContainerRead,
   type DeletedItem,
+  type InitialContainerMembers,
   type PublicLink,
   type TodayCardItem,
   type WorkspaceInfo,
@@ -164,12 +166,22 @@ export function containerOf(board: Schemas['Container']): Container {
   };
 }
 
+export function containerReadOf(raw: Schemas['ContainerRead']): ContainerRead {
+  return {
+    ...containerOf(raw),
+    permissions: raw.permissions,
+    ...(raw.joinPermissions ? { joinPermissions: raw.joinPermissions } : {}),
+    ...(raw.joinRole ? { joinRole: raw.joinRole } : {}),
+  };
+}
+
 /** A membership. An inherited role stays separate from the direct `role`. */
 export function memberOf(member: Schemas['ContainerMember']): ContainerMember {
   return {
     containerId: member.containerId,
     userId: member.userId,
     role: member.role,
+    effectiveRole: member.effectiveRole,
     synthetic: member.synthetic ?? false,
     inheritedRole: member.inheritedRole ?? undefined,
   };
@@ -313,12 +325,16 @@ export function patchCardRequest(
  * keeps its text in the title, as comments were first stored, is shown with
  * each line of the title as a paragraph of plain text.
  */
-export function commentOf(block: Schemas['Block']): Comment {
+export function commentOf(
+  block: Schemas['Block'] & { canEdit?: boolean; canDelete?: boolean },
+): Comment {
   const body = bodyOf(block.body);
   const lines = block.title.trim().split(/\r?\n/);
   return {
     ...blockOf(block),
     type: 'comment',
+    ...(typeof block.canEdit === 'boolean' ? { canEdit: block.canEdit } : {}),
+    ...(typeof block.canDelete === 'boolean' ? { canDelete: block.canDelete } : {}),
     body:
       body ??
       (lines.join('') === ''
@@ -398,17 +414,28 @@ export function publicLinkOf(link: Schemas['PublicLink']): PublicLink {
   return { enabled: link.enabled, token: link.token ?? '' };
 }
 
+/** Serializes optional initial users/teams, omitting empty lists. */
+export function wireInitialMembers(
+  members?: InitialContainerMembers,
+): Schemas['InitialContainerMembers'] | undefined {
+  const users = members?.users?.length ? members.users : undefined;
+  const teams = members?.teams?.length ? members.teams : undefined;
+  return users || teams ? { ...(users ? { users } : {}), ...(teams ? { teams } : {}) } : undefined;
+}
+
 /**
  * A new board as `createBoard` takes it: with the default properties and
  * view of a scaffold, or with its properties and its first view, made with
  * it at once.
  */
 export function newBoardOf(draft: BoardDraft, firstView: ViewDraft): Schemas['NewBoard'] {
+  const members = wireInitialMembers(draft.members);
   const board = {
     visibility: draft.visibility ?? 'private',
     title: draft.title,
     description: draft.description ?? '',
     icon: draft.icon ?? '',
+    ...(members ? { members } : {}),
   } as const;
   if (draft.scaffold) return { ...board, scaffold: true };
   return {
@@ -449,38 +476,22 @@ export function containerPatchOf(patch: ContainerPatch): Schemas['ContainerPatch
  * numbers, and the strategy of its assignment, which is uniform where it is left out.
  */
 export function boardFormOf(form: Schemas['BoardForm']): BoardForm {
+  const { assignmentCounts, fields, randomAssignment, ...rest } = form;
   const counts: Record<string, number> = {};
-  for (const [option, count] of Object.entries(form.assignmentCounts)) {
+  for (const [option, count] of Object.entries(assignmentCounts)) {
     if (typeof count === 'number') counts[option] = count;
   }
   return {
-    id: form.id,
-    boardId: form.boardId,
-    token: form.token,
-    title: form.title,
-    description: form.description,
-    enabled: form.enabled,
-    submitLabel: form.submitLabel,
-    thankYouMessage: form.thankYouMessage,
-    titleFieldLabel: form.titleFieldLabel,
-    fields: form.fields.map(({ showWhen, ...field }) =>
-      showWhen ? { ...field, showWhen } : field,
-    ),
-    defaultProperties: form.defaultProperties,
-    consentRequired: form.consentRequired,
-    consentText: form.consentText,
-    ...(form.randomAssignment
+    ...rest,
+    fields: fields.map(({ showWhen, ...field }) => (showWhen ? { ...field, showWhen } : field)),
+    ...(randomAssignment
       ? {
           randomAssignment: {
-            ...form.randomAssignment,
-            strategy: form.randomAssignment.strategy ?? 'uniform',
+            ...randomAssignment,
+            strategy: randomAssignment.strategy ?? 'uniform',
           },
         }
       : {}),
     assignmentCounts: counts,
-    submissionCount: form.submissionCount,
-    createdBy: form.createdBy,
-    createdAt: form.createdAt,
-    updatedAt: form.updatedAt,
   };
 }

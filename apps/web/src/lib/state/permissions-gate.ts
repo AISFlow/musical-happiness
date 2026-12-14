@@ -11,15 +11,15 @@
  * and `refresh()` await any newer in-flight `refreshPermissions()` before
  * exposing `'ready'` state.
  */
-import { READ_ONLY_PERMISSIONS, type ContainerPermissions } from './authority-types.ts';
+import { READ_ONLY_PERMISSIONS, type MyContainerPermissions } from './authority-types.ts';
 
 export type PermissionSettleOutcome = 'applied' | 'failed';
 
 export interface PermissionsGateHost {
-  read(): Promise<ContainerPermissions>;
+  read(): Promise<MyContainerPermissions>;
   isClosed(): boolean;
   currentReading(): number;
-  apply(permissions: ContainerPermissions): void;
+  apply(permissions: MyContainerPermissions): void;
 }
 
 export class PermissionsGate {
@@ -39,11 +39,24 @@ export class PermissionsGate {
     return this.#requestSeq;
   }
 
-  take(permissions: ContainerPermissions, seq: number): void {
+  take(permissions: MyContainerPermissions, seq: number): void {
     if (seq <= this.#appliedSeq || seq <= this.#failedSeq) return;
     this.#appliedSeq = seq;
     this.#host.apply(permissions);
     this.#notify();
+  }
+
+  /** Synchronously applies permissions at a fresh seq so older in-flight reads cannot overwrite them. */
+  setNow(permissions: MyContainerPermissions): void {
+    const seq = this.nextSeq();
+    this.#appliedSeq = seq;
+    this.#host.apply(permissions);
+    this.#notify();
+  }
+
+  /** Clamps to read-only at a fresh seq on revocation so older reads cannot restore revoked access. */
+  clamp(): void {
+    this.setNow({ ...READ_ONLY_PERMISSIONS });
   }
 
   pendingAfter(seq: number): Promise<PermissionSettleOutcome> | undefined {
@@ -86,7 +99,7 @@ export class PermissionsGate {
     return 'applied';
   }
 
-  refresh(): Promise<PermissionSettleOutcome> {
+  refresh(fallback?: MyContainerPermissions): Promise<PermissionSettleOutcome> {
     const seq = this.nextSeq();
     const reading = this.#host.currentReading();
     let outcome: PermissionSettleOutcome = 'failed';
@@ -99,9 +112,14 @@ export class PermissionsGate {
         }
       } catch {
         if (!this.#host.isClosed() && reading === this.#host.currentReading()) {
-          if (seq > this.#failedSeq) this.#failedSeq = seq;
-          if (this.#failedSeq > this.#appliedSeq) {
-            this.#host.apply({ ...READ_ONLY_PERMISSIONS });
+          if (fallback) {
+            this.take(fallback, seq);
+            if (this.#appliedSeq >= seq) outcome = 'applied';
+          } else {
+            if (seq > this.#failedSeq) this.#failedSeq = seq;
+            if (this.#failedSeq > this.#appliedSeq) {
+              this.#host.apply({ ...READ_ONLY_PERMISSIONS });
+            }
           }
         }
       } finally {

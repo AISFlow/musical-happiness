@@ -40,6 +40,7 @@ function memberOf(member: Schemas['WorkspaceMember']): WorkspaceMember {
     displayName: member.displayName,
     name: personNameOf(member),
     role: member.role,
+    assignableRoles: [...member.assignableRoles],
     joinedAsOrgAdmin: member.joinedAsOrgAdmin,
   };
 }

@@ -1,43 +1,28 @@
 /**
  * Joining an open board or wiki by the reader's first write on it. A reader
  * who works in the workspace (no guest) and is no member of an open container
- * whose least role writes or comments sees it as if joined (`joinedPermissions`),
- * and the first write joins first: there is no gate to press before writing.
- * A course is joined by its own button, as what it keeps of the reader starts then.
+ * whose server-provided `joinPermissions` allows writing or commenting sees it
+ * as if joined, and the first write joins first: there is no gate to press
+ * before writing. A course is joined by its own button, as what it keeps of
+ * the reader starts then.
  */
-import type { ContainerMember, MemberRole } from '../logic/container-members.ts';
+import type { ContainerMember } from '../logic/container-members.ts';
 import type { Container } from '../logic/wire.ts';
 
-import { permissionsOfRole, type ContainerPermissions } from './authority-types.ts';
-import { roleOf } from './board-parts.ts';
+import type { MyContainerPermissions } from './authority-types.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
-/** The role joining gives: the least role, as the server grants it (an editor's where none is set). */
-function joinedRole(minimumRole: MemberRole | undefined): MemberRole {
-  return minimumRole === 'admin' ? 'editor' : minimumRole || 'editor';
-}
-
-/** What the reader may do once joined to a container whose least role is `minimumRole`. */
-export function joinedPermissions(
-  minimumRole: MemberRole | undefined,
-  workspaceAdmin: boolean,
-): ContainerPermissions {
-  return permissionsOfRole(joinedRole(minimumRole), { isWorkspaceAdmin: workspaceAdmin });
-}
-
 /**
- * Whether a first write joins: the container is open and joinable, to one
- * who is signed in and no guest, and joined they write. A reader by a public
- * link is nobody (`me.id` is empty): they join nothing, and read only.
+ * Whether a first write joins: the container is open and joinable, and the
+ * server's authoritative `joinPermissions` grants editing or commenting.
  */
 export function joinsOnWrite(
   joinable: boolean,
-  workspace: Workspace,
-  minimumRole: MemberRole | undefined,
+  permissions: MyContainerPermissions | undefined,
 ): boolean {
-  if (!joinable || !workspace.me?.id || workspace.info?.role === 'guest') return false;
-  const joined = joinedPermissions(minimumRole, false);
-  return joined.canEdit || joined.canComment;
+  if (!joinable) return false;
+  const joined = permissions?.joinPermissions;
+  return Boolean(joined && (joined.canEdit || joined.canComment));
 }
 
 export interface JoinOnWriteHost {
@@ -55,11 +40,11 @@ export interface JoinOnWriteHost {
  */
 export class JoinOnWrite {
   readonly #host: JoinOnWriteHost;
-  /** Reads again what the reader may do, now a member of `role`: what is read is theirs as one. */
-  readonly #refreshPermissions: (role: MemberRole) => Promise<void>;
+  /** Reads again what the reader may do, now that they are a member. */
+  readonly #refreshPermissions: () => Promise<void>;
   #joining: Promise<void> | undefined;
 
-  constructor(host: JoinOnWriteHost, refreshPermissions: (role: MemberRole) => Promise<void>) {
+  constructor(host: JoinOnWriteHost, refreshPermissions: () => Promise<void>) {
     this.#host = host;
     this.#refreshPermissions = refreshPermissions;
   }
@@ -82,9 +67,8 @@ export class JoinOnWrite {
     } catch {
       return;
     }
-    // What a member may do is read before the reader is one, so that nothing reads as before in
-    // between; it is told as the joined member's role's, which the reader has from then on.
-    await this.#refreshPermissions(roleOf(member));
+    // Read authoritative member permissions before adding the member so nothing reads stale flags in between.
+    await this.#refreshPermissions();
     host.members = [...host.members.filter((one) => one.userId !== member.userId), member];
   }
 }

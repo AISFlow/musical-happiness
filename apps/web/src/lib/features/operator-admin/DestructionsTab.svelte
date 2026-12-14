@@ -21,6 +21,7 @@
     formatOperatorTimestamp,
     operatorErrorMessage,
   } from './operator-export.ts';
+  import PendingOrgDeletionsSection from './PendingOrgDeletionsSection.svelte';
   import PurgeOrganizationPanel from './PurgeOrganizationPanel.svelte';
 
   interface Props {
@@ -58,6 +59,7 @@
 </script>
 
 <div class="grid gap-6">
+  <PendingOrgDeletionsSection {store} {locale} {timeZone} />
   <PurgeOrganizationPanel {store} />
   <section
     class="grid gap-4 rounded-lg border bg-card p-5"

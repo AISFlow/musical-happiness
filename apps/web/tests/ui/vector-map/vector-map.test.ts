@@ -2,7 +2,11 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import VectorMap from '$lib/components/vector-map/VectorMap.svelte';
-import type { LoadedMapEngine } from '$lib/components/vector-map/map-engine.ts';
+import {
+  localIdeographFontFamily,
+  warmIdeographFont,
+  type LoadedMapEngine,
+} from '$lib/components/vector-map/map-engine.ts';
 import type { VectorMapPin, VectorMapRoute } from '$lib/components/vector-map/types.ts';
 
 type SpyFn = ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
@@ -183,6 +187,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     });
     const rec = fake.maps[0];
     if (!rec) throw new Error('expected fake map');
+    expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
     for (const cb of rec.listeners.get('load') ?? []) cb({});
 
     await waitFor(() => {
@@ -392,6 +397,7 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     });
     const rec = fake.maps[0];
     if (!rec) throw new Error('expected fake map');
+    expect(rec.options.localIdeographFontFamily).toBe("'Noto Sans KR', sans-serif");
     for (const cb of rec.listeners.get('load') ?? []) cb({});
 
     await waitFor(() => {
@@ -415,5 +421,68 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     await fireEvent.click(firstPin);
     expect(secondHandler).toHaveBeenCalledWith('s1');
     expect(firstHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('derives localIdeographFontFamily from the document --font-sans-stack for locale-ordered CJK glyphs', async () => {
+    const jpStack = "'Noto Sans JP', 'Noto Sans', 'Noto Sans KR', sans-serif";
+    document.documentElement.style.setProperty('--font-sans-stack', jpStack);
+    try {
+      expect(localIdeographFontFamily()).toBe(jpStack);
+      const fake = createFakeEngine();
+      render(VectorMap, {
+        props: {
+          basemap: { basePath: '/api/geo', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Japanese route map',
+          loadEngine: async () => fake.engine,
+          checkWebGL: () => true,
+        },
+      });
+      await waitFor(() => {
+        expect(fake.maps).toHaveLength(1);
+      });
+      expect(fake.maps[0]?.options.localIdeographFontFamily).toBe(jpStack);
+    } finally {
+      document.documentElement.style.removeProperty('--font-sans-stack');
+    }
+  });
+
+  it('warms script-scoped ideograph font weights by document lang without throwing on load errors', async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue([]);
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'fonts');
+    const origLang = document.documentElement.lang;
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: { load },
+    });
+    try {
+      document.documentElement.lang = 'ko-KR';
+      await expect(warmIdeographFont("'Noto Sans KR', sans-serif")).resolves.toBeUndefined();
+      expect(load).toHaveBeenNthCalledWith(1, "400 16px 'Noto Sans KR', sans-serif", '한');
+      expect(load).toHaveBeenNthCalledWith(2, "600 16px 'Noto Sans KR', sans-serif", '한');
+
+      load.mockClear();
+      document.documentElement.lang = 'en';
+      await warmIdeographFont("'Noto Sans KR', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans KR', sans-serif", '한');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans KR', sans-serif", '한');
+
+      load.mockClear();
+      document.documentElement.lang = 'ja-JP';
+      await warmIdeographFont("'Noto Sans JP', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans JP', sans-serif", 'あ漢');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans JP', sans-serif", 'あ漢');
+
+      load.mockClear();
+      document.documentElement.lang = 'zh-Hans';
+      await warmIdeographFont("'Noto Sans SC', sans-serif");
+      expect(load).toHaveBeenCalledWith("400 16px 'Noto Sans SC', sans-serif", '漢');
+      expect(load).toHaveBeenCalledWith("600 16px 'Noto Sans SC', sans-serif", '漢');
+    } finally {
+      document.documentElement.lang = origLang;
+      if (origDesc) Object.defineProperty(document, 'fonts', origDesc);
+      else delete (document as unknown as Record<string, unknown>).fonts;
+    }
   });
 });

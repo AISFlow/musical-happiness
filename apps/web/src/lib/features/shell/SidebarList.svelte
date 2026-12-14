@@ -112,6 +112,7 @@
     if (
       !reader ||
       !workspaceId ||
+      !workspace.categoriesConfirmed ||
       categories.length === 0 ||
       !categories.every((category) => category.workspaceId === workspaceId)
     ) {

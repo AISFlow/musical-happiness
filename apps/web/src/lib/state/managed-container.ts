@@ -7,7 +7,7 @@
  */
 import type { Container, ContainerKind } from '../logic/wire.ts';
 
-import { isBackendError } from './backend.ts';
+import { containerOnly, isBackendError } from './backend.ts';
 import { containerOfWorkspace } from './board-parts.ts';
 import type { Shareable } from './member-writes.ts';
 import { memberId } from './user-names.ts';
@@ -38,7 +38,7 @@ export async function readManagedOnly(
       backend.members(store.containerId),
     ]);
     if (container.visibility !== 'private' || container.isTemplate) return false;
-    store.container = container;
+    store.container = containerOnly(container);
     store.members = members;
     void store.workspace.learnUsers(members.map(memberId), { members: true });
     return true;

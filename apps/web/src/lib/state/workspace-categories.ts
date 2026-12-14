@@ -9,10 +9,12 @@ import type { UndoManager } from '../logic/undo.ts';
 
 export interface CategoryHost {
   readonly backend: Backend;
-  readonly info: WorkspaceInfo | undefined;
+  info: WorkspaceInfo | undefined;
   readonly sidebar: readonly SidebarCategory[];
   readonly undo: UndoManager;
   categories: Category[];
+  categoriesServerConfirmed: boolean;
+  pendingCategoryDeletes: number;
   report(action: 'save', error: unknown): void;
 }
 
@@ -49,6 +51,7 @@ export class WorkspaceCategories {
   #refused(before: Category[], workspace: WorkspaceInfo | undefined): void {
     if (this.#host.info !== workspace) return;
     this.#host.categories = before;
+    this.#host.categoriesServerConfirmed = false;
     this.#refresh();
   }
 
@@ -91,21 +94,28 @@ export class WorkspaceCategories {
     const workspace = this.#host.info;
     const gone = this.#host.categories.find((category) => category.id === categoryId);
     if (!workspace || !gone) return;
-    await this.#write(
-      this.#host.categories
-        .filter((category) => category.id !== categoryId)
-        .map((category) =>
-          // Its boards go to the default category, those it hid still hidden.
-          category.type === 'system'
-            ? {
-                ...category,
-                containerIds: [...category.containerIds, ...gone.containerIds],
-                hiddenContainerIds: [...category.hiddenContainerIds, ...gone.hiddenContainerIds],
-              }
-            : category,
-        ),
-      () => this.#host.backend.deleteCategory(workspace.id, categoryId),
-    );
+    const optimistic = this.#host.categories
+      .filter((category) => category.id !== categoryId)
+      .map((category) =>
+        // Its boards go to the default category, those it hid still hidden.
+        category.type === 'system'
+          ? {
+              ...category,
+              containerIds: [...category.containerIds, ...gone.containerIds],
+              hiddenContainerIds: [...category.hiddenContainerIds, ...gone.hiddenContainerIds],
+            }
+          : category,
+      );
+    this.#host.pendingCategoryDeletes += 1;
+    try {
+      await this.#write(optimistic, () =>
+        this.#host.backend.deleteCategory(workspace.id, categoryId),
+      );
+    } finally {
+      if (this.#host.info?.id === workspace.id && this.#host.pendingCategoryDeletes > 0) {
+        this.#host.pendingCategoryDeletes -= 1;
+      }
+    }
   }
 
   /** Sets the order of the categories; `categoryIds` names every one of them. */

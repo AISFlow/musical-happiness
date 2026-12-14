@@ -26,6 +26,8 @@ import type {
   OperatorRegisterQuery,
   OperatorSuspensionResult,
   OperatorUserSearchResponse,
+  PendingOrgDeletionPage,
+  PendingOrgDeletionsQuery,
   PersonalDataPackage,
   PrivacyDestructionPage,
   SignupValve,
@@ -55,13 +57,16 @@ import {
   suppressionPage,
 } from './operator-mail.ts';
 import {
+  eraseMemoryOperatorUser,
+  listMemoryPendingOrgDeletions,
+  purgeMemoryOrganization,
+} from './operator-deletions.ts';
+import {
   checkTextField,
   deleteMemoryFeedback,
-  digestRef,
   eraseMemoryWaitlistEntry,
   overviewOf,
   paginateByCursor,
-  purgeMemoryOrganization,
   REASON_MAX_CHARS,
   recordMemoryAudit,
   requireOperatorStepUp,
@@ -81,7 +86,6 @@ import {
 } from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
-import { eraseUser as eraseMemoryUser } from './users.ts';
 import type { World } from './world.ts';
 
 export { ensureSeedComplianceLogs } from './operator-shared.ts';
@@ -236,41 +240,9 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
 
   async eraseUser(userId: string, reason: string): Promise<void> {
     const validReason = this.#stepUpReason(reason);
-    this.#checkErasable(userId);
-    const subjectRef = await digestRef(userId);
-    const target = this.#checkErasable(userId);
-    const wasAdmin = target.isAdmin === true;
-    const now = this.#world.now();
-    eraseMemoryUser(this.#world, userId);
-    this.#world.userEmailVerifiedAt.delete(userId);
-    this.#world.userSuspensionReason.delete(userId);
-    this.#world.userDeleteAfter.delete(userId);
-    if (wasAdmin) {
-      this.#world.adminPrivilegeLog.push({
-        id: this.#world.newId(),
-        actorUserId: this.#userId,
-        actorChannel: 'erasure',
-        targetUserId: userId,
-        granted: false,
-        reason: validReason,
-        clientIp: '127.0.0.1',
-        createdAt: now,
-      });
-    }
-    this.#world.privacyDestructionLog.push({
-      id: this.#world.newId(),
-      subjectRef,
-      kind: 'account_erased_operator',
-      actorChannel: 'web_admin',
-      actorUserId: this.#userId,
-      reason: validReason,
-      destroyedItems: { account: 1, sessions: 1, personalSpace: 1 },
-      createdAt: now,
-    });
-    this.#recordAudit('erase_user', validReason, {
-      subjectUserId: userId,
-      detail: { subjectRef },
-    });
+    await eraseMemoryOperatorUser(this.#world, this.#userId, userId, validReason, (id) =>
+      this.#checkErasable(id),
+    );
   }
 
   async releaseOrgSso(orgId: string, reason: string): Promise<void> {
@@ -465,34 +437,36 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
 
   async listWaitlist(query: OperatorRegisterQuery = {}): Promise<WaitlistPage> {
     this.#requireStepUp();
-    const page = paginateByCursor(this.#world.signupWaitlist, query);
-    return Promise.resolve({ ...page, total: this.#world.signupWaitlist.length });
+    return Promise.resolve({
+      ...paginateByCursor(this.#world.signupWaitlist, query),
+      total: this.#world.signupWaitlist.length,
+    });
   }
-
   async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
     const validReason = this.#stepUpReason(reason);
     if (!(await eraseMemoryWaitlistEntry(this.#world, this.#userId, entryId)))
       fail(404, 'no such waitlist entry');
     this.#recordAudit('erase_waitlist_entry', validReason, { detail: { entryId } });
   }
-
   async listFeedback(query: OperatorRegisterQuery = {}): Promise<FeedbackPage> {
     this.#requireStepUp();
     return Promise.resolve(paginateByCursor(this.#world.feedbackSubmissions, query));
   }
-
   async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
     const validReason = this.#stepUpReason(reason);
     if (!deleteMemoryFeedback(this.#world, feedbackId)) fail(404, 'no such feedback');
     this.#recordAudit('delete_feedback', validReason, { detail: { feedbackId } });
     return Promise.resolve();
   }
-
-  async purgeOrganization(orgId: string, reason: string): Promise<void> {
-    const validReason = this.#stepUpReason(reason);
-    await purgeMemoryOrganization(this.#world, this.#userId, orgId, validReason);
+  async listPendingOrgDeletions(
+    query: PendingOrgDeletionsQuery = {},
+  ): Promise<PendingOrgDeletionPage> {
+    this.#requireStepUp();
+    return Promise.resolve(listMemoryPendingOrgDeletions(this.#world, query));
   }
-
+  async purgeOrganization(orgId: string, reason: string): Promise<void> {
+    await purgeMemoryOrganization(this.#world, this.#userId, orgId, this.#stepUpReason(reason));
+  }
   async setUserAdmin(userId: string, isAdmin: boolean): Promise<User> {
     return Promise.resolve(setMemoryUserAdmin(this.#world, this.#userId, userId, isAdmin));
   }

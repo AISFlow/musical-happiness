@@ -214,6 +214,7 @@ export interface CachedEntryHost<B extends CacheableBoard> {
   workspaceUsers: User[];
   containers: Container[];
   categories: Category[];
+  categoriesServerConfirmed: boolean;
   ends(error: unknown, reading?: boolean): boolean;
   report(action: 'load', error: unknown): void;
 }
@@ -268,8 +269,10 @@ export async function refreshWorkspaceSidebar<B extends CacheableBoard>(
     host.containers = reread(host.containers, boards, before);
     caches.pruneContainers(workspace.id, host.containers, host.board);
     const verdict = hooks.sidebarWrites.reading(begun);
-    if (verdict === 'show') host.categories = categories;
-    else if (verdict === 'again') hooks.refreshAgain();
+    if (verdict === 'show') {
+      host.categories = categories;
+      host.categoriesServerConfirmed = true;
+    } else if (verdict === 'again') hooks.refreshAgain();
     hooks.rememberWorkspace();
     return undefined;
   } catch (error) {
@@ -318,7 +321,8 @@ export async function enterCachedWorkspace<B extends CacheableBoard>(
   host.users = cached.users;
   host.workspaceUsers = cached.workspaceUsers;
   host.containers = cached.containers;
-  host.categories = cached.categories;
+  host.categories = [...cached.categories];
+  host.categoriesServerConfirmed = false;
   host.backend.enter?.(workspace.id);
   const before = host.containers.map((one) => one.id);
   const usersBefore = new Map(host.users.map((user) => [user.id, user]));
@@ -337,8 +341,10 @@ export async function enterCachedWorkspace<B extends CacheableBoard>(
     if (!hooks.isCurrent(turn, visit)) return;
     host.containers = reread(host.containers, read.containers, before);
     const verdict = hooks.sidebarWrites.reading(begun);
-    if (verdict === 'show') host.categories = read.categories;
-    else if (verdict === 'again') hooks.refreshSidebar();
+    if (verdict === 'show') {
+      host.categories = read.categories;
+      host.categoriesServerConfirmed = true;
+    } else if (verdict === 'again') hooks.refreshSidebar();
     const users = mergeWorkspaceUsers(host.users, cached.workspaceUsers, read.users, usersBefore);
     host.users = users;
     host.workspaceUsers = users.slice(0, read.users.length);

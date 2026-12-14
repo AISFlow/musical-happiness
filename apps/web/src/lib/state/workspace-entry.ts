@@ -5,6 +5,7 @@
 import { createBoard as createEmptyBoard, createBoardView, type Container } from '../logic/wire.ts';
 
 import {
+  containerOnly,
   isBackendError,
   isOwnSpace,
   isPasswordSignInRequired,
@@ -212,7 +213,7 @@ export async function onboardOf(workspace: {
     return undefined;
   }
   try {
-    workspace.receiveContainer(await workspace.backend.container(boardId));
+    workspace.receiveContainer(containerOnly(await workspace.backend.container(boardId)));
   } catch (error) {
     // It is made; the server's message, or the next reading, shows it. Why it was not read is told.
     workspace.report('load', error);

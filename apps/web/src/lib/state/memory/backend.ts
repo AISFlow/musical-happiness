@@ -18,7 +18,7 @@ import type {
   BodyDoc,
   BodyDocHears,
   ChangeListener,
-  ContainerPermissions,
+  ContainerRead,
   CopiedContainerOutput,
   CopyToWorkspaceInput,
   DavTrashScope,
@@ -32,6 +32,7 @@ import type {
   ImportOptions,
   ImportSummary,
   Journals,
+  MyContainerPermissions,
   Paging,
   UploadedFile,
   UploadOptions,
@@ -273,7 +274,7 @@ export class MemoryBackend extends MemoryMemberBackend implements Backend {
     await this.gate('trashRetentionDays');
     return 30;
   }
-  async myPermissions(id: string): Promise<ContainerPermissions> {
+  async myPermissions(id: string): Promise<MyContainerPermissions> {
     await this.gate('myPermissions');
     return memoryPermissionsOf(this.world, this.userId, id);
   }
@@ -292,9 +293,20 @@ export class MemoryBackend extends MemoryMemberBackend implements Backend {
     await this.gateWorkspace('workspaceToday', workspaceId);
     return boardAuth.memoryWorkspaceToday(this, workspaceId);
   }
-  async container(id: string): Promise<Container> {
+  async container(id: string): Promise<ContainerRead> {
     await this.gate('container');
-    return copy(containerOps.containerInWorld(this.world, id));
+    const container = copy(containerOps.containerInWorld(this.world, id));
+    const { joinPermissions, joinRole, ...permissions } = memoryPermissionsOf(
+      this.world,
+      this.userId,
+      id,
+    );
+    return {
+      ...container,
+      permissions,
+      ...(joinPermissions === undefined ? {} : { joinPermissions }),
+      ...(joinRole === undefined ? {} : { joinRole }),
+    };
   }
   async createBoard(
     w: string,

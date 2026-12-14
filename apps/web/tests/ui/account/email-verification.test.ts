@@ -155,6 +155,7 @@ describe('the page of the confirmation link', () => {
     const complete = vi.fn(() =>
       Promise.reject(
         new BackendError(400, {
+          detail: 'internal value',
           errors: [{ pointer: '/token', reason: 'invalid' }],
         }),
       ),

@@ -16,7 +16,11 @@ import type {
 
 import type { AccountingDataOfBackend } from './accounting-types.ts';
 import type { CardActivityOfBackend } from './activity-types.ts';
-import type { ContainerPermissions, ServerAuthorityOfBackend } from './authority-types.ts';
+import type {
+  ContainerRead,
+  MyContainerPermissions,
+  ServerAuthorityOfBackend,
+} from './authority-types.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -135,7 +139,7 @@ export interface BoardSnapshot {
   views: BoardView[];
   cards: CardSummary[];
   members: ContainerMember[];
-  permissions: ContainerPermissions;
+  permissions: MyContainerPermissions;
   users: User[];
 }
 
@@ -225,7 +229,7 @@ export interface Backend
 
   // Boards.
   boards(workspaceId: string): Promise<Container[]>;
-  container(containerId: string): Promise<Container>;
+  container(containerId: string): Promise<ContainerRead>;
   /**
    * Makes a board and its first view together, all or none: a board without
    * a view has nothing to show. The reader becomes its admin, and a board

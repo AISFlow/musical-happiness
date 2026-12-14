@@ -415,13 +415,22 @@ describe('a trip in memory', () => {
     const real = await backend.trips();
     const trip = await createTrip(backend, shared, { title: 'Pier', visibility: 'open' });
     let tell: ((change: { kind: string }) => void) | undefined;
+    let currentCanEdit = true;
     let asked = 0;
+    const syncedTrips: Trips = {
+      ...real,
+      snapshot: async (workspaceId, tripId, signal) => {
+        const snap = await real.snapshot(workspaceId, tripId, signal);
+        return { ...snap, permissions: { ...snap.permissions, canEdit: currentCanEdit } };
+      },
+    };
     const store = await openStore(
       stubBackend(
-        real,
+        syncedTrips,
         () => {
           asked += 1;
-          return Promise.resolve({ canEdit: asked > 1, canShare: false });
+          currentCanEdit = asked % 2 === 0;
+          return Promise.resolve({ canEdit: currentCanEdit, canShare: false });
         },
         (listen) => (tell = listen),
       ),
@@ -431,22 +440,24 @@ describe('a trip in memory', () => {
     await vi.waitFor(() => {
       expect(store.permissions).toBeDefined();
     });
-    expect(store.canEdit).toBe(false);
+    // Initial permissions come directly from the snapshot without a redundant `myPermissions` call.
+    expect(asked).toBe(0);
+    expect(store.canEdit).toBe(true);
     tell?.({ kind: 'container' });
-    await vi.waitFor(() => {
-      expect(store.canEdit).toBe(true);
-    });
-    // A role taken away (the members heard changed) is asked again, too.
-    asked = 0;
-    tell?.({ kind: 'members' });
     await vi.waitFor(() => {
       expect(store.canEdit).toBe(false);
     });
-    // So is a role in the workspace (the reader's own, as told), given back.
-    tell?.({ kind: 'workspaceRole' });
+    // A role change (the members heard changed) refreshes permissions again.
+    tell?.({ kind: 'members' });
     await vi.waitFor(() => {
       expect(store.canEdit).toBe(true);
     });
+    // So is a role in the workspace (the reader's own, as told).
+    tell?.({ kind: 'workspaceRole' });
+    await vi.waitFor(() => {
+      expect(store.canEdit).toBe(false);
+    });
+    expect(asked).toBe(3);
   });
 
   it('asks for the trip chunk again after it failed to load', async () => {

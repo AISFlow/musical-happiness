@@ -25,7 +25,11 @@ import {
   type CommentVersion,
   type ContainerPermissions,
 } from './backend.ts';
-import { canChangeComment } from './board-parts.ts';
+import {
+  canDeleteBlockComment,
+  canEditBlockComment,
+  type CommentRightsTarget,
+} from './board-parts.ts';
 import type { CommentEdit } from './card-parts.ts';
 import { byCreation } from './order.ts';
 import { hasReacted, withMine, type Reaction, type WithReactions } from './reaction-types.ts';
@@ -48,7 +52,7 @@ export interface CommentThreadHost {
   /** The container of the block, which its reactions are asked under. */
   readonly containerId: string;
   role(): MemberRole;
-  permissions?: () => ContainerPermissions;
+  permissions: () => ContainerPermissions;
   joinable?: () => boolean;
   isSpeculative?: () => boolean;
   onCommented?: () => void;
@@ -112,25 +116,15 @@ export class CommentThreadStore {
   }
 
   get canComment(): boolean {
-    const perms = this.#host.permissions?.();
-    if (perms) return perms.canComment;
-    const role = this.#host.role();
-    return role === 'admin' || role === 'editor' || role === 'commenter';
+    return this.#host.permissions().canComment;
   }
 
-  canEditComment(createdBy: string): boolean {
-    const perms = this.#host.permissions?.();
-    if (perms) {
-      return (
-        perms.canManageOthersComments ||
-        (perms.canComment && createdBy === this.#host.workspace.me?.id)
-      );
-    }
-    return canChangeComment(this.#host.role(), createdBy, this.#host.workspace.me?.id);
+  canEditComment(target: CommentRightsTarget): boolean {
+    return canEditBlockComment(target, this.#host.permissions(), this.#host.workspace.me?.id);
   }
 
-  canDeleteComment(createdBy: string): boolean {
-    return this.canEditComment(createdBy);
+  canDeleteComment(target: CommentRightsTarget): boolean {
+    return canDeleteBlockComment(target, this.#host.permissions(), this.#host.workspace.me?.id);
   }
 
   get canReadCommentHistory(): boolean {
