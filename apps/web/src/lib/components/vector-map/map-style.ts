@@ -49,23 +49,31 @@ function hasForbiddenBaseChars(value: string): boolean {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  return (
-    hostname === '127.0.0.1' ||
-    hostname === 'localhost' ||
-    hostname === '[::1]' ||
-    hostname === '::1'
-  );
+  return hostname === '127.0.0.1' || hostname === 'localhost';
 }
 
 function isPolicyOrigin(origin: string): boolean {
-  return /^https?:\/\/[A-Za-z0-9.:\-[\]]+$/.test(origin);
+  return /^https?:\/\/[A-Za-z0-9.:-]+$/.test(origin);
+}
+
+function decodeSegmentForCheck(segment: string): string | undefined {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined;
+  }
 }
 
 function hasInvalidPathSegments(path: string): boolean {
   return path
     .split('/')
     .slice(1)
-    .some((part) => part === '' || part === '.' || part === '..');
+    .some((part) => {
+      if (part === '' || part === '.' || part === '..') return true;
+      const decoded = decodeSegmentForCheck(part);
+      if (decoded === undefined) return true;
+      return decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\');
+    });
 }
 
 function normalizeExplicitBasemapUrl(trimmed: string, raw: string): string {
@@ -79,10 +87,17 @@ function normalizeExplicitBasemapUrl(trimmed: string, raw: string): string {
   const slashIdx = afterScheme.indexOf('/');
   const rawAuthority = slashIdx === -1 ? afterScheme : afterScheme.slice(0, slashIdx);
   const rawPath = slashIdx === -1 ? '' : afterScheme.slice(slashIdx);
-  if (!rawAuthority || rawAuthority.includes('@')) {
+  if (!rawAuthority) {
+    throw new Error(`map basePath must name a host: ${raw}`);
+  }
+  if (rawAuthority.includes('@')) {
     throw new Error(`map basePath must not contain credentials: ${raw}`);
   }
-  if (rawPath.includes('//') || hasInvalidPathSegments(rawPath.replace(/\/+$/, ''))) {
+  if (rawPath.includes('//')) {
+    throw new Error(`map basePath contains invalid segments: ${raw}`);
+  }
+  const rawPathTrimmed = rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath;
+  if (rawPathTrimmed && hasInvalidPathSegments(rawPathTrimmed)) {
     throw new Error(`map basePath contains invalid segments: ${raw}`);
   }
   let parsed: URL;
@@ -97,6 +112,9 @@ function normalizeExplicitBasemapUrl(trimmed: string, raw: string): string {
   if (parsed.search || parsed.hash) {
     throw new Error(`map basePath must not contain query or fragment: ${raw}`);
   }
+  if (parsed.hostname.startsWith('[') || parsed.hostname.includes(':')) {
+    throw new Error(`map basePath must not use an IPv6 literal host: ${raw}`);
+  }
   const isHttps = parsed.protocol === 'https:';
   const isLoopbackHttp = parsed.protocol === 'http:' && isLoopbackHostname(parsed.hostname);
   if (!isHttps && !isLoopbackHttp) {
@@ -105,7 +123,9 @@ function normalizeExplicitBasemapUrl(trimmed: string, raw: string): string {
   if (!isPolicyOrigin(parsed.origin)) {
     throw new Error(`map basePath names an origin CSP cannot allow: ${raw}`);
   }
-  const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+  const normalizedPath = parsed.pathname.endsWith('/')
+    ? parsed.pathname.slice(0, -1)
+    : parsed.pathname;
   if (normalizedPath && hasInvalidPathSegments(normalizedPath)) {
     throw new Error(`map basePath contains invalid segments: ${raw}`);
   }
@@ -114,8 +134,9 @@ function normalizeExplicitBasemapUrl(trimmed: string, raw: string): string {
 
 /**
  * Validates and normalizes `basePath` as a strict same-origin path prefix or an explicit
- * operator-configured HTTPS basemap URL (plus loopback `http://` for local tests).
- * Rejects protocol-relative prefixes, non-loopback HTTP, credentials, traversal, and queries.
+ * operator-configured HTTPS basemap URL (plus loopback `http://127.0.0.1` / `http://localhost`
+ * for local tests). Rejects protocol-relative prefixes, IPv6 literals, non-loopback HTTP,
+ * credentials, traversal (including percent-encoded dot segments), and queries.
  */
 export function normalizeSameOriginBasePath(raw: string): string {
   const trimmed = raw.trim();
@@ -129,7 +150,10 @@ export function normalizeSameOriginBasePath(raw: string): string {
     if (trimmed.startsWith('//')) {
       throw new Error(`map basePath must not be protocol-relative: ${raw}`);
     }
-    const normalized = trimmed.replace(/\/+$/, '');
+    if (trimmed.includes('//')) {
+      throw new Error(`map basePath contains invalid segments: ${raw}`);
+    }
+    const normalized = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
     if (!normalized) {
       throw new Error('map basePath must be a dedicated prefix such as /api/geo or /tiles');
     }

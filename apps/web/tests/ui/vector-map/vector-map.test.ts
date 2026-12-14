@@ -23,6 +23,8 @@ interface FakeMapRecord {
 function createFakeEngine() {
   const maps: FakeMapRecord[] = [];
   const removedMarkers: HTMLElement[] = [];
+  const fetchSources: { url: string; credentials?: string | undefined }[] = [];
+  const protocolEntries = new Map<string, FakePMTiles>();
 
   class FakeMarker {
     readonly element: HTMLElement;
@@ -97,8 +99,11 @@ function createFakeEngine() {
 
   class FakeFetchSource {
     readonly url: string;
-    constructor(url: string) {
+    readonly credentials?: string | undefined;
+    constructor(url: string, _headers?: Headers, credentials?: string) {
       this.url = url;
+      this.credentials = credentials;
+      fetchSources.push({ url, credentials });
     }
     getKey(): string {
       return this.url;
@@ -111,12 +116,20 @@ function createFakeEngine() {
     }
   }
 
+  const fakeProtocol = {
+    get: (url: string) => protocolEntries.get(url),
+    add: (entry: FakePMTiles) => {
+      protocolEntries.set(entry.source.getKey(), entry);
+    },
+  };
+
   const engine = {
     maplibregl: { Map: FakeMap, Marker: FakeMarker },
     pmtiles: { FetchSource: FakeFetchSource, PMTiles: FakePMTiles },
+    protocol: fakeProtocol,
   } as unknown as LoadedMapEngine;
 
-  return { engine, maps, removedMarkers };
+  return { engine, maps, removedMarkers, fetchSources };
 }
 
 const samplePins: VectorMapPin[] = [
@@ -417,49 +430,85 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
     expect(firstHandler).toHaveBeenCalledTimes(1);
   });
 
-  it('mounts cleanly against an explicit first-party HTTPS basemap origin with omit credentials', async () => {
+  it('mounts cleanly against an explicit first-party HTTPS basemap origin and passes omit vs same-origin credentials to FetchSource', async () => {
     const fake = createFakeEngine();
-    const rendered = render(VectorMap, {
-      props: {
-        basemap: { basePath: 'https://maps.fvoci.com', available: true },
-        pins: samplePins,
-        routes: sampleRoutes,
-        ariaLabel: 'Direct R2 basemap',
-        loadEngine: async () => fake.engine,
-        checkWebGL: () => true,
-      },
-    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const rendered = render(VectorMap, {
+        props: {
+          basemap: { basePath: 'https://maps.fvoci.com', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Direct R2 basemap',
+          loadEngine: async () => fake.engine,
+          checkWebGL: () => true,
+        },
+      });
 
-    await waitFor(() => {
-      expect(fake.maps).toHaveLength(1);
-    });
-    const rec = fake.maps[0];
-    if (!rec) throw new Error('expected fake map');
+      await waitFor(() => {
+        expect(fake.maps).toHaveLength(1);
+      });
+      const rec = fake.maps[0];
+      if (!rec) throw new Error('expected fake map');
 
-    const style = rec.options.style as {
-      sources: { basemap: { url: string } };
-      glyphs: string;
-      sprite: string;
-    };
-    expect(style.sources.basemap.url).toBe('pmtiles://https://maps.fvoci.com/planet.pmtiles');
-    expect(style.glyphs).toBe('https://maps.fvoci.com/fonts/{fontstack}/{range}.pbf');
-    expect(style.sprite).toBe('https://maps.fvoci.com/sprites/light');
+      expect(fake.fetchSources).toEqual([
+        { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
+      ]);
 
-    const transformRequest = rec.options.transformRequest as (url: string) => {
-      url: string;
-      credentials?: string;
-    };
-    expect(transformRequest('https://maps.fvoci.com/sprites/light.json')).toEqual({
-      url: 'https://maps.fvoci.com/sprites/light.json',
-      credentials: 'omit',
-    });
-    expect(() => transformRequest('https://evil.example/tile.pbf')).toThrow(/cross-origin/i);
+      // Error reset also re-registers FetchSource with credentials: 'omit'.
+      for (const cb of rec.listeners.get('error') ?? []) {
+        cb({ error: new Error('HTTP status 500'), sourceId: 'basemap' });
+      }
+      expect(fake.fetchSources).toEqual([
+        { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
+        { url: 'https://maps.fvoci.com/planet.pmtiles', credentials: 'omit' },
+      ]);
 
-    expect(archiveCredentials(`${window.location.origin}/api/geo/planet.pmtiles`)).toBe(
-      'same-origin',
-    );
-    expect(archiveCredentials('https://maps.fvoci.com/planet.pmtiles')).toBe('omit');
+      const style = rec.options.style as {
+        sources: { basemap: { url: string } };
+        glyphs: string;
+        sprite: string;
+      };
+      expect(style.sources.basemap.url).toBe('pmtiles://https://maps.fvoci.com/planet.pmtiles');
+      expect(style.glyphs).toBe('https://maps.fvoci.com/fonts/{fontstack}/{range}.pbf');
+      expect(style.sprite).toBe('https://maps.fvoci.com/sprites/light');
 
-    rendered.unmount();
+      const transformRequest = rec.options.transformRequest as (url: string) => {
+        url: string;
+        credentials?: string;
+      };
+      expect(transformRequest('https://maps.fvoci.com/sprites/light.json')).toEqual({
+        url: 'https://maps.fvoci.com/sprites/light.json',
+        credentials: 'omit',
+      });
+      expect(() => transformRequest('https://evil.example/tile.pbf')).toThrow(/cross-origin/i);
+      rendered.unmount();
+
+      // Same-origin /api/geo registers FetchSource with credentials: 'same-origin'.
+      const sameOriginFake = createFakeEngine();
+      const sameOriginRendered = render(VectorMap, {
+        props: {
+          basemap: { basePath: '/api/geo', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Same-origin basemap',
+          loadEngine: async () => sameOriginFake.engine,
+          checkWebGL: () => true,
+        },
+      });
+      await waitFor(() => {
+        expect(sameOriginFake.maps).toHaveLength(1);
+      });
+      expect(sameOriginFake.fetchSources).toEqual([
+        { url: `${window.location.origin}/api/geo/planet.pmtiles`, credentials: 'same-origin' },
+      ]);
+      expect(archiveCredentials(`${window.location.origin}/api/geo/planet.pmtiles`)).toBe(
+        'same-origin',
+      );
+      expect(archiveCredentials('https://maps.fvoci.com/planet.pmtiles')).toBe('omit');
+      sameOriginRendered.unmount();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

@@ -56,24 +56,34 @@ describe('runtime same-origin vector basemap style generation', () => {
     expect(shared.spriteUrl).toBe('https://app.fvoci.example/api/geo/sprites/light');
   });
 
-  it('rejects non-loopback HTTP, protocol-relative paths, credentials, traversal, and queries in basePath', () => {
+  it('rejects non-loopback HTTP, IPv6 literals, empty authority, protocol-relative paths, credentials, traversal, and queries in basePath', () => {
     for (const invalid of [
       '',
       '/',
+      '/tiles//',
+      '/tiles//v4',
+      '/tiles/%2e%2e/secret',
       '//cdn.example.com/tiles',
       'http://tiles.example.com',
       'http://127.0.0.2:28170',
+      'http://[::1]:28170',
+      'https://[::1]/tiles',
       'ftp://maps.fvoci.com',
       'javascript:alert(1)',
       'data:text/plain,tiles',
+      'https:///tiles',
+      'https:///maps.example.test',
       'https://user:pass@maps.fvoci.com',
       'https://@maps.fvoci.com',
       'https://*.fvoci.com',
       'https://maps.fvoci.com?q=1',
       'https://maps.fvoci.com#frag',
+      'https://maps.fvoci.com//',
       'https://maps.fvoci.com/../x',
       'https://maps.fvoci.com/v4/./x',
       'https://maps.fvoci.com/v4//x',
+      'https://maps.fvoci.com/v4/%2e%2e',
+      'https://maps.fvoci.com/v4/%2E%2E/x',
       'https://maps.fvoci.com\\x',
       '/api/../geo',
       '/api/geo?x=1',
@@ -82,6 +92,10 @@ describe('runtime same-origin vector basemap style generation', () => {
     ]) {
       expect(() => normalizeSameOriginBasePath(invalid), invalid).toThrow();
     }
+    expect(() => normalizeSameOriginBasePath('https:///tiles')).toThrow(/must name a host/i);
+    expect(() => normalizeSameOriginBasePath('https://user:pass@maps.fvoci.com')).toThrow(
+      /must not contain credentials/i,
+    );
   });
 
   it('supports explicit first-party HTTPS and loopback HTTP basemap URLs without leaking shareAuth', () => {
@@ -121,14 +135,10 @@ describe('runtime same-origin vector basemap style generation', () => {
     });
     expect(externalApiGeo.archiveHttpUrl).toBe('https://maps.fvoci.com/api/geo/planet.pmtiles');
 
-    for (const loopback of [
-      'http://127.0.0.1:28170',
-      'http://localhost:28170/tiles/',
-      'http://[::1]:28170',
-    ]) {
-      const normalized = normalizeSameOriginBasePath(loopback);
-      expect(normalized.endsWith('/')).toBe(false);
-    }
+    expect(normalizeSameOriginBasePath('http://127.0.0.1:28170')).toBe('http://127.0.0.1:28170');
+    expect(normalizeSameOriginBasePath('http://localhost:28170/tiles/')).toBe(
+      'http://localhost:28170/tiles',
+    );
   });
 
   it('allows explicit basemap origin with credentials omit and still blocks unrelated hosts or subpath escapes', () => {
@@ -180,6 +190,12 @@ describe('runtime same-origin vector basemap style generation', () => {
   it('selects omit credentials for cross-origin archive URLs and keeps mapBasemapOf clean', () => {
     expect(archiveCredentials('/api/geo/planet.pmtiles')).toBe('same-origin');
     expect(archiveCredentials('https://maps.fvoci.com/planet.pmtiles')).toBe('omit');
+    expect(
+      archiveCredentials('https://fvoci.com/api/geo/planet.pmtiles', 'https://fvoci.com'),
+    ).toBe('same-origin');
+    expect(archiveCredentials('https://maps.fvoci.com/planet.pmtiles', 'https://fvoci.com')).toBe(
+      'omit',
+    );
 
     const config = {
       mapBasePath: 'https://maps.fvoci.com',

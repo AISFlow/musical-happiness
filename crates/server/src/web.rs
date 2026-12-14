@@ -110,10 +110,19 @@ impl WebRoot {
     }
 
     /// Lets the app's pages fetch vector basemap assets from `origin` (`https://host[:port]`
-    /// or loopback `http://...`, as [`crate::config::map_tiles::MapTilesPlan::connect_origin`]
-    /// derives it), and from no other external host.
+    /// or loopback `http://127.0.0.1[:port]` / `http://localhost[:port]` on non-HTTPS servers),
+    /// and from no other external host.
     #[must_use]
     pub fn with_map_origin(mut self, origin: Option<String>) -> Self {
+        if let Some(valid) = origin
+            .as_deref()
+            .filter(|candidate| crate::config::is_policy_origin(candidate))
+        {
+            tracing::info!(
+                map_origin = %valid,
+                "explicit first-party basemap origin allowed in index CSP connect-src"
+            );
+        }
         self.map_origin = origin;
         self
     }
@@ -217,30 +226,20 @@ impl WebRoot {
     }
 
     async fn index_csp_header(&self) -> HeaderValue {
-        let csp_path = self.root.join("csp.json");
         let upload_origin = self.upload_origin.as_deref();
         let map_origin = self.map_origin.as_deref();
-        match tokio::fs::read_to_string(&csp_path).await {
-            Ok(raw) => {
-                if let Some(policy) =
-                    serde_json::from_str::<CspManifest>(&raw)
-                        .ok()
-                        .and_then(|manifest| {
-                            strict_index_csp(&manifest.script_src, upload_origin, map_origin)
-                        })
-                {
-                    self.logged_missing_csp.store(false, Ordering::Relaxed);
-                    policy
-                } else {
-                    if !self.logged_missing_csp.swap(true, Ordering::Relaxed) {
-                        tracing::error!(
-                            path = %csp_path.display(),
-                            "csp.json is malformed; the index is served with no inline script allowed"
-                        );
-                    }
-                    index_csp_without_hashes(upload_origin, map_origin)
-                }
+        if !csp::has_valid_policy_origins(upload_origin, map_origin) {
+            if !self.logged_missing_csp.swap(true, Ordering::Relaxed) {
+                tracing::error!(
+                    "configured upload or basemap origin is not a valid CSP origin; \
+                     the index is served with lockdown policy"
+                );
             }
+            return index_csp_without_hashes(upload_origin, map_origin);
+        }
+        let csp_path = self.root.join("csp.json");
+        let raw = match tokio::fs::read_to_string(&csp_path).await {
+            Ok(raw) => raw,
             Err(error) => {
                 if !self.logged_missing_csp.swap(true, Ordering::Relaxed) {
                     tracing::error!(
@@ -249,9 +248,34 @@ impl WebRoot {
                         "csp.json could not be read; the index is served with no inline script allowed"
                     );
                 }
-                index_csp_without_hashes(upload_origin, map_origin)
+                return index_csp_without_hashes(upload_origin, map_origin);
             }
+        };
+        let manifest = match serde_json::from_str::<CspManifest>(&raw) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                if !self.logged_missing_csp.swap(true, Ordering::Relaxed) {
+                    tracing::error!(
+                        %error,
+                        path = %csp_path.display(),
+                        "csp.json is malformed; the index is served with no inline script allowed"
+                    );
+                }
+                return index_csp_without_hashes(upload_origin, map_origin);
+            }
+        };
+        if let Some(policy) = strict_index_csp(&manifest.script_src, upload_origin, map_origin) {
+            self.logged_missing_csp.store(false, Ordering::Relaxed);
+            return policy;
         }
+        if !self.logged_missing_csp.swap(true, Ordering::Relaxed) {
+            tracing::error!(
+                path = %csp_path.display(),
+                "csp.json contains an invalid script-src hash; \
+                 the index is served with no inline script allowed"
+            );
+        }
+        index_csp_without_hashes(upload_origin, map_origin)
     }
 }
 

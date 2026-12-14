@@ -9,7 +9,7 @@ fn map_base_path_accepts_same_origin_paths_and_explicit_https_or_loopback_urls()
     let s3 = S3Config::default();
     let tmp = default_tmp();
     let default_plan = MapTilesSettings::default()
-        .check("local", "./files", &tmp, &s3)
+        .check(ServerScheme::Https, "local", "./files", &tmp, &s3)
         .expect("default");
     assert_eq!(default_plan.base_path, "/api/geo");
     assert_eq!(default_plan.connect_origin(), None);
@@ -18,7 +18,7 @@ fn map_base_path_accepts_same_origin_paths_and_explicit_https_or_loopback_urls()
         map_base_path: "/tiles/".to_owned(),
         ..MapTilesSettings::default()
     }
-    .check("local", "./files", &tmp, &s3)
+    .check(ServerScheme::Https, "local", "./files", &tmp, &s3)
     .expect("/tiles allowed");
     assert_eq!(tiles.base_path, "/tiles");
     assert_eq!(tiles.connect_origin(), None);
@@ -28,58 +28,60 @@ fn map_base_path_accepts_same_origin_paths_and_explicit_https_or_loopback_urls()
         map_base_path: String::new(),
         ..MapTilesSettings::default()
     }
-    .check("local", "./files", &tmp, &s3)
+    .check(ServerScheme::Https, "local", "./files", &tmp, &s3)
     .expect("empty disables");
     assert_eq!(disabled.connect_origin(), None);
     assert!(!disabled.basemap_available());
 
-    for (raw, want_base, want_origin) in [
+    for (scheme, raw, want_base, want_origin) in [
         (
+            ServerScheme::Https,
             "https://maps.fvoci.com",
             "https://maps.fvoci.com",
             "https://maps.fvoci.com",
         ),
         (
+            ServerScheme::Https,
             "https://maps.fvoci.com/",
             "https://maps.fvoci.com",
             "https://maps.fvoci.com",
         ),
         (
+            ServerScheme::Https,
             "https://maps.fvoci.com/v4/",
             "https://maps.fvoci.com/v4",
             "https://maps.fvoci.com",
         ),
         (
+            ServerScheme::Https,
             "https://maps.fvoci.com:443/",
             "https://maps.fvoci.com",
             "https://maps.fvoci.com",
         ),
         (
+            ServerScheme::Https,
             "https://maps.fvoci.com:8443/v4",
             "https://maps.fvoci.com:8443/v4",
             "https://maps.fvoci.com:8443",
         ),
         (
+            ServerScheme::Http,
             "http://127.0.0.1:28170",
             "http://127.0.0.1:28170",
             "http://127.0.0.1:28170",
         ),
         (
+            ServerScheme::Http,
             "http://localhost:28170/tiles/",
             "http://localhost:28170/tiles",
             "http://localhost:28170",
-        ),
-        (
-            "http://[::1]:28170",
-            "http://[::1]:28170",
-            "http://[::1]:28170",
         ),
     ] {
         let plan = MapTilesSettings {
             map_base_path: raw.to_owned(),
             ..MapTilesSettings::default()
         }
-        .check("local", "./files", &tmp, &s3)
+        .check(scheme, "local", "./files", &tmp, &s3)
         .unwrap_or_else(|err| panic!("expected {raw:?} to be accepted: {err}"));
         assert_eq!(plan.base_path, want_base, "{raw}");
         assert_eq!(plan.connect_origin(), Some(want_origin), "{raw}");
@@ -87,45 +89,187 @@ fn map_base_path_accepts_same_origin_paths_and_explicit_https_or_loopback_urls()
     }
 }
 
+const INVALID_MAP_BASE_PATHS: &[(ServerScheme, &str, &str)] = &[
+    (
+        ServerScheme::Http,
+        "//cdn.example.com/tiles",
+        "protocol-relative",
+    ),
+    (ServerScheme::Http, "tiles", "same-origin path"),
+    (
+        ServerScheme::Http,
+        "javascript:alert(1)",
+        "same-origin path",
+    ),
+    (
+        ServerScheme::Http,
+        "data:text/plain,tiles",
+        "same-origin path",
+    ),
+    (ServerScheme::Http, "/", "cannot be \"/\""),
+    (ServerScheme::Http, "/tiles//", "empty path segments"),
+    (ServerScheme::Http, "/tiles//v4", "empty path segments"),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com//",
+        "empty path segments",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com/v4//x",
+        "empty path segments",
+    ),
+    (ServerScheme::Http, "/tiles/../secret", "traversal"),
+    (ServerScheme::Http, "/tiles/./v4", "traversal"),
+    (ServerScheme::Http, "/tiles/%2e%2e/secret", "traversal"),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com/../x",
+        "traversal",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com/v4/./x",
+        "traversal",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com/v4/%2e%2e",
+        "traversal",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com/v4/%2E%2E/x",
+        "traversal",
+    ),
+    (ServerScheme::Http, "https:///tiles", "must name a host"),
+    (
+        ServerScheme::Http,
+        "https:///maps.example.test",
+        "must name a host",
+    ),
+    (ServerScheme::Http, "/tiles?foo=1", "forbidden character"),
+    (ServerScheme::Http, "/tiles#frag", "forbidden character"),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com?x=1",
+        "forbidden character",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com#frag",
+        "forbidden character",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com\\x",
+        "forbidden character",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps.fvoci.com/a b",
+        "forbidden character",
+    ),
+    (
+        ServerScheme::Http,
+        "http://remote.example.com",
+        "must use https://",
+    ),
+    (
+        ServerScheme::Http,
+        "http://tiles.example.com/v4",
+        "must use https://",
+    ),
+    (
+        ServerScheme::Http,
+        "http://127.0.0.2:28170",
+        "must use https://",
+    ),
+    (
+        ServerScheme::Http,
+        "ftp://maps.fvoci.com",
+        "must use https://",
+    ),
+    (
+        ServerScheme::Https,
+        "http://127.0.0.1:28170",
+        "when server_url uses https://",
+    ),
+    (
+        ServerScheme::Https,
+        "http://localhost:28170/tiles",
+        "when server_url uses https://",
+    ),
+    (ServerScheme::Http, "http://[::1]:28170", "IPv6 literal"),
+    (ServerScheme::Https, "https://[::1]/tiles", "IPv6 literal"),
+    (
+        ServerScheme::Http,
+        "https://user:pass@maps.fvoci.com",
+        "must not contain credentials",
+    ),
+    (
+        ServerScheme::Http,
+        "https://@maps.fvoci.com",
+        "must not contain credentials",
+    ),
+    (
+        ServerScheme::Http,
+        "https://*.fvoci.com",
+        "Content-Security-Policy",
+    ),
+    (
+        ServerScheme::Http,
+        "https://maps_bad.fvoci.com",
+        "Content-Security-Policy",
+    ),
+];
+
 #[test]
-fn map_base_path_rejects_invalid_values_and_mismatched_storage() {
+fn map_base_path_rejects_invalid_values_with_specific_reasons() {
     let s3 = S3Config::default();
     let tmp = default_tmp();
 
-    for bad in [
-        "//cdn.example.com/tiles",
-        "tiles",
-        "/",
-        "/tiles/../secret",
-        "/tiles/./v4",
-        "/tiles//v4",
-        "/tiles?foo=1",
-        "/tiles#frag",
-        "http://remote.example.com",
-        "http://tiles.example.com/v4",
-        "http://127.0.0.2:28170",
-        "ftp://maps.fvoci.com",
-        "javascript:alert(1)",
-        "data:text/plain,tiles",
-        "https://user:pass@maps.fvoci.com",
-        "https://@maps.fvoci.com",
-        "https://*.fvoci.com",
-        "https://maps_bad.fvoci.com",
-        "https://maps.fvoci.com?x=1",
-        "https://maps.fvoci.com#frag",
-        "https://maps.fvoci.com/../x",
-        "https://maps.fvoci.com/v4/./x",
-        "https://maps.fvoci.com/v4//x",
-        "https://maps.fvoci.com\\x",
-        "https://maps.fvoci.com/a b",
-    ] {
+    for &(scheme, bad, want_fragment) in INVALID_MAP_BASE_PATHS {
         let err = MapTilesSettings {
             map_base_path: bad.to_owned(),
             ..MapTilesSettings::default()
         }
-        .check("local", "./files", &tmp, &s3)
+        .check(scheme, "local", "./files", &tmp, &s3)
         .expect_err("must reject bad map_base_path");
-        assert!(err.to_string().contains("map_base_path"), "{bad}: {err}");
+        let msg = err.to_string();
+        assert!(msg.contains("map_base_path"), "{bad}: {msg}");
+        assert!(
+            msg.contains(want_fragment),
+            "{bad}: expected {want_fragment:?} in {msg:?}"
+        );
+    }
+}
+
+#[test]
+fn map_base_path_redacts_raw_input_and_rejects_mismatched_storage() {
+    let s3 = S3Config::default();
+    let tmp = default_tmp();
+
+    for secret_input in [
+        "https://deploy:s3cr3t_tok@maps.fvoci.com",
+        "https://maps.fvoci.com?sig=s3cr3t_q#s3cr3t_f",
+        "https://maps.fvoci.com/s3cr3t_dir/%2e%2e",
+        "http://s3cr3t-host.internal/tiles",
+        "https://s3cr3t_bad.fvoci.com",
+        "s3cr3t_relative",
+    ] {
+        let err = MapTilesSettings {
+            map_base_path: secret_input.to_owned(),
+            ..MapTilesSettings::default()
+        }
+        .check(ServerScheme::Https, "local", "./files", &tmp, &s3)
+        .expect_err("must reject secret-bearing invalid map_base_path");
+        let msg = err.to_string();
+        assert!(msg.contains("map_base_path"), "{secret_input}: {msg}");
+        assert!(
+            !msg.contains("s3cr3t"),
+            "error must never echo raw map_base_path: {msg}"
+        );
     }
 
     // Non-default map_base_path combined with server storage must fail fast at startup.
@@ -143,7 +287,7 @@ fn map_base_path_rejects_invalid_values_and_mismatched_storage() {
             map_tiles_s3_bucket: "fvoci-maps".to_owned(),
             ..MapTilesSettings::default()
         }
-        .check("local", "./files", &tmp, &s3)
+        .check(ServerScheme::Https, "local", "./files", &tmp, &s3)
         .expect_err("non-default base_path with server storage must be refused");
         assert!(
             err.to_string().contains("map_tiles_storage"),
@@ -170,7 +314,7 @@ fn basemap_storage_must_be_isolated_from_org_file_storage() {
         map_tiles_s3_bucket: "fvoci-maps".to_owned(),
         ..MapTilesSettings::default()
     }
-    .check("s3", "./files", &tmp, &org_s3)
+    .check(ServerScheme::Https, "s3", "./files", &tmp, &org_s3)
     .expect("dedicated bucket ok");
     assert!(dedicated.basemap_available());
     let MapTilesStorageKind::S3(resolved) = dedicated.storage else {
@@ -193,7 +337,7 @@ fn basemap_storage_must_be_isolated_from_org_file_storage() {
     let debug = format!("{scoped_settings:?}");
     assert!(!debug.contains("maps-ro-secret"), "secret hidden: {debug}");
     let scoped = scoped_settings
-        .check("s3", "./files", &tmp, &org_s3)
+        .check(ServerScheme::Https, "s3", "./files", &tmp, &org_s3)
         .expect("scoped creds ok");
     let MapTilesStorageKind::S3(scoped_s3) = scoped.storage else {
         panic!("expected S3");
@@ -208,7 +352,7 @@ fn basemap_storage_must_be_isolated_from_org_file_storage() {
         map_tiles_s3_access_key_id: "maps-only-id".to_owned(),
         ..MapTilesSettings::default()
     }
-    .check("s3", "./files", &tmp, &org_s3)
+    .check(ServerScheme::Https, "s3", "./files", &tmp, &org_s3)
     .expect_err("half-configured credentials refused");
     assert!(half.to_string().contains("map_tiles_s3_access_key_id"));
 
@@ -218,7 +362,7 @@ fn basemap_storage_must_be_isolated_from_org_file_storage() {
         map_tiles_s3_bucket: "fvoci-files".to_owned(),
         ..MapTilesSettings::default()
     }
-    .check("s3", "./files", &tmp, &org_s3)
+    .check(ServerScheme::Https, "s3", "./files", &tmp, &org_s3)
     .expect_err("overlapping S3 bucket refused");
     assert!(overlap.to_string().contains("separate"));
 
@@ -237,7 +381,7 @@ fn basemap_storage_must_be_isolated_from_org_file_storage() {
         map_tiles_s3_key_prefix: "org/files/maps".to_owned(),
         ..MapTilesSettings::default()
     }
-    .check("s3", "./files", &tmp, &aws_org)
+    .check(ServerScheme::Https, "s3", "./files", &tmp, &aws_org)
     .expect_err("AWS default endpoint alias overlap refused");
     assert!(aws_alias_overlap.to_string().contains("separate"));
 
@@ -248,7 +392,7 @@ fn basemap_storage_must_be_isolated_from_org_file_storage() {
         map_tiles_s3_key_prefix: "a//b".to_owned(),
         ..MapTilesSettings::default()
     }
-    .check("s3", "./files", &tmp, &org_s3)
+    .check(ServerScheme::Https, "s3", "./files", &tmp, &org_s3)
     .expect_err("empty segment prefix refused");
     assert!(bad_prefix.to_string().contains("map_tiles_s3_key_prefix"));
 }
@@ -265,7 +409,7 @@ fn local_basemap_storage_rejects_org_files_and_tmp_overlap() {
             map_tiles_path: "./files/maps".to_owned(),
             ..MapTilesSettings::default()
         }
-        .check(mode, "./files", &tmp, &org_s3)
+        .check(ServerScheme::Https, mode, "./files", &tmp, &org_s3)
         .expect_err("nested local path refused");
         assert!(
             nested_local.to_string().contains("isolated"),
@@ -285,7 +429,13 @@ fn local_basemap_storage_rejects_org_files_and_tmp_overlap() {
             map_tiles_path: overlapping.to_owned(),
             ..MapTilesSettings::default()
         }
-        .check("s3", "/var/tmp/fvoci-other-files", &custom_tmp, &org_s3)
+        .check(
+            ServerScheme::Https,
+            "s3",
+            "/var/tmp/fvoci-other-files",
+            &custom_tmp,
+            &org_s3,
+        )
         .expect_err("tmp overlap refused");
         assert!(err.to_string().contains("isolated"), "{overlapping}: {err}");
     }
@@ -307,6 +457,7 @@ fn local_path_overlap_resolves_symlinks_and_relative_paths() {
         ..MapTilesSettings::default()
     }
     .check(
+        ServerScheme::Https,
         "local",
         &real_files.to_string_lossy(),
         &separate_tmp,

@@ -2,18 +2,23 @@
 //!
 //! Keeps basemap storage (`PMTiles` archives, PBF glyphs, sprites) physically isolated from
 //! organization file storage (`file_storage_path` / `file_storage_s3`) and ensures
-//! `map_base_path` is either a same-origin path prefix or an explicit operator-configured
-//! HTTPS basemap URL (plus loopback `http://` for local tests).
+//! `map_base_path` is either a same-origin path prefix or an explicit operator-controlled
+//! first-party HTTPS basemap URL (plus loopback `http://127.0.0.1` / `http://localhost`
+//! only when `server_url` is plain HTTP for local tests).
 
+mod base_path;
 mod isolation;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, bail};
+use anyhow::bail;
 use serde::Deserialize;
 
+pub use base_path::ServerScheme;
+
 use super::{EnvKind, S3Config};
+use base_path::checked_map_base_path;
 use isolation::check_local_isolation;
 
 /// Default same-origin basemap base path served by this server (`/api/geo`).
@@ -136,7 +141,7 @@ pub struct MapTilesPlan {
     pub base_path: String,
     /// Explicit basemap origin (`"https://maps.fvoci.com"`) allowed in CSP `connect-src`,
     /// or `None` for same-origin paths and disabled basemaps.
-    pub connect_origin: Option<String>,
+    connect_origin: Option<String>,
     /// Isolated read-only storage backend for `/api/geo/*`.
     pub storage: MapTilesStorageKind,
     /// Validated object key for `/api/geo/planet.pmtiles`.
@@ -176,12 +181,14 @@ impl MapTilesSettings {
     /// file storage.
     pub fn check(
         &self,
+        server_scheme: ServerScheme,
         file_storage: &str,
         file_storage_path: &str,
         tmp_dir: &Path,
         file_storage_s3: &S3Config,
     ) -> anyhow::Result<MapTilesPlan> {
-        let (base_path, connect_origin) = checked_map_base_path(&self.map_base_path)?;
+        let (base_path, connect_origin) =
+            checked_map_base_path(&self.map_base_path, server_scheme)?;
         let pmtiles_key = checked_pmtiles_key(&self.map_tiles_pmtiles_key)?;
         let storage = match self.map_tiles_storage.trim() {
             "" | "none" => MapTilesStorageKind::None,
@@ -345,110 +352,6 @@ fn normalized_s3_endpoint(s3: &S3Config) -> String {
             .strip_prefix("s3.dualstack.")
             .map_or_else(|| host.to_owned(), |rest| format!("s3.{rest}")),
     }
-}
-
-/// Validates and normalizes `map_base_path` as empty, a strict same-origin path prefix,
-/// or an explicit HTTPS basemap URL (plus loopback `http://` for local tests).
-fn checked_map_base_path(raw: &str) -> anyhow::Result<(String, Option<String>)> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok((String::new(), None));
-    }
-    if trimmed.contains(['?', '#', '\\'])
-        || trimmed
-            .chars()
-            .any(|ch| ch.is_whitespace() || ch.is_control())
-    {
-        bail!("map_base_path {trimmed:?} contains a character a basemap path or URL cannot have");
-    }
-    if trimmed.starts_with('/') {
-        if trimmed.starts_with("//") {
-            bail!(
-                "map_base_path {trimmed:?} must be a same-origin path starting with a single '/' \
-                 or an explicit https:// URL (never a protocol-relative host)"
-            );
-        }
-        let normalized = trimmed.trim_end_matches('/');
-        if normalized.is_empty() {
-            bail!(
-                "map_base_path cannot be \"/\": use a dedicated prefix such as \"/api/geo\" or \"/tiles\""
-            );
-        }
-        if has_invalid_path_segments(normalized) {
-            bail!(
-                "map_base_path {trimmed:?} must contain normalized path segments without '.' or '..'"
-            );
-        }
-        return Ok((normalized.to_owned(), None));
-    }
-    if trimmed.contains("://") {
-        return checked_map_base_url(trimmed);
-    }
-    bail!(
-        "map_base_path {trimmed:?} must be a same-origin path starting with a single '/' \
-         or an explicit https:// URL"
-    );
-}
-
-/// Validates and normalizes an explicit absolute basemap URL (`https://...` or loopback `http://...`).
-fn checked_map_base_url(trimmed: &str) -> anyhow::Result<(String, Option<String>)> {
-    let after_scheme = trimmed.split_once("://").map_or("", |(_, rest)| rest);
-    let (raw_authority, raw_path) = match after_scheme.find('/') {
-        Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
-        None => (after_scheme, ""),
-    };
-    if raw_authority.contains('@') {
-        bail!("map_base_path {trimmed:?} must not contain credentials");
-    }
-    if raw_path.contains("//") || has_invalid_path_segments(raw_path.trim_end_matches('/')) {
-        bail!(
-            "map_base_path {trimmed:?} must contain normalized path segments without '//', '.', or '..'"
-        );
-    }
-    let url = reqwest::Url::parse(trimmed)
-        .with_context(|| format!("map_base_path {trimmed:?} is not a valid absolute URL"))?;
-    if !url.username().is_empty() || url.password().is_some() {
-        bail!("map_base_path {trimmed:?} must not contain credentials");
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        bail!("map_base_path {trimmed:?} must not contain a query or fragment");
-    }
-    let Some(host_name) = url.host_str() else {
-        bail!("map_base_path {trimmed:?} must name a host");
-    };
-    let scheme_allowed = match url.scheme() {
-        "https" => true,
-        "http" => is_loopback_host(host_name),
-        _ => false,
-    };
-    if !scheme_allowed {
-        bail!("map_base_path {trimmed:?} must use https:// (or loopback http:// for local tests)");
-    }
-    let host = match url.port() {
-        Some(port) => format!("{host_name}:{port}"),
-        None => host_name.to_owned(),
-    };
-    let origin = format!("{}://{host}", url.scheme());
-    if !super::is_policy_origin(&origin) {
-        bail!("map_base_path {trimmed:?} names an origin a Content-Security-Policy cannot allow");
-    }
-    let path = url.path().trim_end_matches('/');
-    if has_invalid_path_segments(path) {
-        bail!(
-            "map_base_path {trimmed:?} must contain normalized path segments without '//', '.', or '..'"
-        );
-    }
-    Ok((format!("{origin}{path}"), Some(origin)))
-}
-
-fn is_loopback_host(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
-}
-
-fn has_invalid_path_segments(path: &str) -> bool {
-    path.split('/')
-        .skip(1)
-        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
 }
 
 /// Validates `map_tiles_pmtiles_key` as a normalized storage key ending in `.pmtiles`.

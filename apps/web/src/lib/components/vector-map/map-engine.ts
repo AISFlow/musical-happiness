@@ -18,6 +18,8 @@ import type { MapTheme, VectorBasemapConfig, VectorMapPin, VectorMapRoute } from
 export interface LoadedMapEngine {
   maplibregl: typeof maplibregl;
   pmtiles: typeof pmtilesModule;
+  /** Registered PMTiles protocol instance (populated by `loadMapEngine()`, injectable in tests). */
+  protocol?: Pick<pmtilesModule.Protocol, 'get' | 'add'> | undefined;
 }
 
 let enginePromise: Promise<LoadedMapEngine> | undefined;
@@ -62,7 +64,7 @@ export async function loadMapEngine(): Promise<LoadedMapEngine> {
         protocolInstance = new pmMod.Protocol({ metadata: false });
         ml.addProtocol('pmtiles', protocolInstance.tile);
       }
-      return { maplibregl: ml, pmtiles: pmMod };
+      return { maplibregl: ml, pmtiles: pmMod, protocol: protocolInstance };
     })();
     enginePromise.catch(() => {
       enginePromise = undefined;
@@ -74,40 +76,57 @@ export async function loadMapEngine(): Promise<LoadedMapEngine> {
 type FetchSourceCredentials = ConstructorParameters<typeof pmtilesModule.FetchSource>[2];
 
 /** Selects `'same-origin'` for same-origin archives and `'omit'` for explicit cross-origin basemap hosts. */
-export function archiveCredentials(archiveHttpUrl: string): RequestCredentials {
-  if (
-    typeof window === 'undefined' ||
-    !window.location.origin ||
-    window.location.origin === 'null'
-  ) {
+export function archiveCredentials(archiveHttpUrl: string, origin?: string): RequestCredentials {
+  const pageOrigin =
+    origin ??
+    (typeof window !== 'undefined' && window.location.origin ? window.location.origin : '');
+  if (!pageOrigin || pageOrigin === 'null') {
     return archiveHttpUrl.startsWith('/') ? 'same-origin' : 'omit';
   }
   try {
-    return new URL(archiveHttpUrl, window.location.origin).origin === window.location.origin
-      ? 'same-origin'
-      : 'omit';
+    const safeOrigin = new URL(pageOrigin).origin;
+    if (safeOrigin === 'null') {
+      return archiveHttpUrl.startsWith('/') ? 'same-origin' : 'omit';
+    }
+    return new URL(archiveHttpUrl, safeOrigin).origin === safeOrigin ? 'same-origin' : 'omit';
   } catch {
     return 'omit';
   }
 }
 
 /** Ensures a `FetchSource` with origin-appropriate credentials is registered for `archiveHttpUrl`. */
-export function registerArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
-  if (!protocolInstance) return;
-  if (!protocolInstance.get(archiveHttpUrl)) {
+export function registerArchiveSource(
+  engine: LoadedMapEngine,
+  archiveHttpUrl: string,
+  origin?: string,
+): void {
+  const protocol = engine.protocol ?? protocolInstance;
+  if (!protocol) return;
+  if (!protocol.get(archiveHttpUrl)) {
     // pmtiles's FetchSource.d.ts omits 'omit', though FetchSource forwards credentials straight to fetch().
-    const credentials = archiveCredentials(archiveHttpUrl) as unknown as FetchSourceCredentials;
+    const credentials = archiveCredentials(
+      archiveHttpUrl,
+      origin,
+    ) as unknown as FetchSourceCredentials;
     const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), credentials);
-    protocolInstance.add(new engine.pmtiles.PMTiles(source));
+    protocol.add(new engine.pmtiles.PMTiles(source));
   }
 }
 
 /** Replaces a cached `PMTiles` entry so a transient header error does not poison retries. */
-export function resetArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
-  if (!protocolInstance) return;
-  const credentials = archiveCredentials(archiveHttpUrl) as unknown as FetchSourceCredentials;
+export function resetArchiveSource(
+  engine: LoadedMapEngine,
+  archiveHttpUrl: string,
+  origin?: string,
+): void {
+  const protocol = engine.protocol ?? protocolInstance;
+  if (!protocol) return;
+  const credentials = archiveCredentials(
+    archiveHttpUrl,
+    origin,
+  ) as unknown as FetchSourceCredentials;
   const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), credentials);
-  protocolInstance.add(new engine.pmtiles.PMTiles(source));
+  protocol.add(new engine.pmtiles.PMTiles(source));
 }
 
 /** Converts `VectorMapRoute[]` into a GeoJSON FeatureCollection for the `fvoci-routes` source. */
@@ -207,7 +226,7 @@ export function createMapInstance(options: CreateMapInstanceOptions): maplibregl
     theme: options.theme,
     shareAuth: options.basemap.shareAuth,
   });
-  registerArchiveSource(options.engine, urls.archiveHttpUrl);
+  registerArchiveSource(options.engine, urls.archiveHttpUrl, options.origin);
 
   const style = buildVectorMapStyle({
     origin: options.origin,

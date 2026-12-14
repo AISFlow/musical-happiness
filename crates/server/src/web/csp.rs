@@ -32,6 +32,17 @@ fn is_valid_csp_hash_source(token: &str) -> bool {
         .is_some_and(|bytes| bytes.len() == 32)
 }
 
+/// Whether every configured external connect origin is valid for `Content-Security-Policy`.
+pub(super) fn has_valid_policy_origins(
+    upload_origin: Option<&str>,
+    map_origin: Option<&str>,
+) -> bool {
+    [upload_origin, map_origin]
+        .into_iter()
+        .flatten()
+        .all(is_policy_origin)
+}
+
 /// The policy of `index.html` when `csp.json` is not there or not as the build writes
 /// it: the strict policy with no hash, closed rather than open. The inline start script
 /// is refused and the app does not start, which is seen at once, where a policy without
