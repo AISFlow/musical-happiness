@@ -127,12 +127,12 @@ impl Server {
         let server_lock = app::take_server_lock(&store, config).await?;
         let store = app::prepare_store(store).await?;
         let files = FileBackend::from_config(config).context("cannot open the file storage")?;
-        let skip_template_init = config.skip_template_init;
         // Held across the waits below as the pointer alone: the future stays small.
         let web = Arc::new(
             WebRoot::new(&config.web_app_path, &config.server_url)
                 .with_security_contact(config.security_contact()?)
-                .with_upload_origin(files.multipart().and_then(S3Files::upload_origin)),
+                .with_upload_origin(files.multipart().and_then(S3Files::upload_origin))
+                .with_map_origin(settings.map_tiles().connect_origin().map(str::to_owned)),
         );
         let app = App::new(*settings, store, files)?;
         // Before the slow work below: an address that is taken is reported at once.
@@ -164,7 +164,7 @@ impl Server {
             Ok(removed) => tracing::info!(removed, "removed left-over temporary files"),
             Err(error) => tracing::error!(%error, "unable to sweep the temporary files"),
         }
-        if !skip_template_init {
+        if !app.config().skip_template_init {
             app.stock_templates_at_start()
                 .await
                 .context("unable to initialize templates")?;
