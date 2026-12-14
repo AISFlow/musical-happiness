@@ -24,7 +24,7 @@
 <svelte:element this={`h${level}`} {id} class="font-medium">
   <button
     type="button"
-    class="flex min-h-8 w-full items-center gap-1.5 rounded-sm text-start text-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 roomy:min-h-touch"
+    class="flex min-h-8 w-full items-center gap-1.5 rounded-sm text-start text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 roomy:min-h-touch"
     aria-expanded={fold.open}
     aria-controls={fold.open ? controls : undefined}
     data-testid={testId}

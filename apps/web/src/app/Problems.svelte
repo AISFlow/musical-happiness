@@ -10,6 +10,7 @@
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import XIcon from '@lucide/svelte/icons/x';
+  import { tick } from 'svelte';
 
   import { reloadForNewVersion, staleBuild } from '$lib/chunk-reload.svelte.ts';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
@@ -107,8 +108,31 @@
     }
   }
 
-  /** Pause auto-dismiss while pointer or keyboard focus is inside the snackbar stack. */
-  let paused = $state(false);
+  /** Pause auto-dismiss while pointer or keyboard focus is independently inside the snackbar stack. */
+  let container = $state<HTMLDivElement | null>(null);
+  let hovered = $state(false);
+  let focusWithin = $state(false);
+  const paused = $derived(hovered || focusWithin);
+
+  function syncFocusWithin(): void {
+    const active = document.activeElement;
+    focusWithin = active instanceof Node && (container?.contains(active) ?? false);
+  }
+
+  async function dismissToast(remove: () => void, button: HTMLButtonElement): Promise<void> {
+    const hadFocus = document.activeElement === button;
+    const buttons = [
+      ...(container?.querySelectorAll<HTMLButtonElement>('button[data-problem-dismiss]') ?? []),
+    ];
+    const index = buttons.indexOf(button);
+    const nextButton = index >= 0 ? (buttons[index + 1] ?? buttons[index - 1]) : undefined;
+    remove();
+    if (hadFocus && nextButton?.isConnected) {
+      nextButton.focus({ preventScroll: true });
+    }
+    await tick();
+    syncFocusWithin();
+  }
 
   $effect(() => {
     if (paused) return;
@@ -129,26 +153,36 @@
       ? undefined
       : (largeSaveRefused(told) ?? m.app_problem_large_bodies_busy());
   });
+
+  const visibleCount = $derived(
+    workspace.problems.length + (keptLine !== undefined ? 1 : 0) + (staleBuild.detected ? 1 : 0),
+  );
+
+  $effect(() => {
+    if (visibleCount === 0) hovered = false;
+    syncFocusWithin();
+  });
 </script>
 
 <div
+  bind:this={container}
   class="pointer-events-none fixed inset-x-0 bottom-[calc(var(--safe-bottom)+var(--keyboard)+0.75rem)] z-[60] flex flex-col items-center gap-2 pr-[calc(var(--safe-right)+0.75rem)] pl-[calc(var(--safe-left)+0.75rem)]"
   role="status"
   aria-live="polite"
   data-testid="problems"
   data-print-hide
   onpointerenter={() => {
-    paused = true;
+    hovered = true;
   }}
   onpointerleave={() => {
-    paused = false;
+    hovered = false;
   }}
   onfocusin={() => {
-    paused = true;
+    focusWithin = true;
   }}
   onfocusout={(event) => {
     const next = event.relatedTarget;
-    if (!(next instanceof Node) || !event.currentTarget.contains(next)) paused = false;
+    if (!(next instanceof Node) || !event.currentTarget.contains(next)) focusWithin = false;
   }}
 >
   {#if staleBuild.detected}
@@ -182,8 +216,11 @@
         type="button"
         class="grid size-8 shrink-0 place-items-center rounded-md outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 roomy:size-touch"
         aria-label={m.app_problem_dismiss()}
-        onclick={() => {
-          workspace.keptSaves.dismiss();
+        data-problem-dismiss
+        onclick={(event) => {
+          void dismissToast(() => {
+            workspace.keptSaves.dismiss();
+          }, event.currentTarget);
         }}
       >
         <XIcon class="size-4" aria-hidden="true" />
@@ -201,8 +238,11 @@
         type="button"
         class="grid size-8 shrink-0 place-items-center rounded-md outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 roomy:size-touch"
         aria-label={m.app_problem_dismiss()}
-        onclick={() => {
-          workspace.dismissProblem(problem.id);
+        data-problem-dismiss
+        onclick={(event) => {
+          void dismissToast(() => {
+            workspace.dismissProblem(problem.id);
+          }, event.currentTarget);
         }}
       >
         <XIcon class="size-4" aria-hidden="true" />

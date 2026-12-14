@@ -1,13 +1,17 @@
 <!--
   Integration test harness for Wave 31B-1 UI primitives, overlay focus return,
-  sheet menu roving keyboard focus, shared page-chrome components, and form controls.
+  sheet menu roving keyboard focus, PageBannerHeader Escape scoping inside a Dialog,
+  shared page-chrome components, and form controls.
 -->
 <script lang="ts">
+  import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
+
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import FoldHeading from '$lib/components/fold/FoldHeading.svelte';
   import { Fold } from '$lib/components/fold/fold.svelte.ts';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import PageBannerHeader from '$lib/components/page-banner/PageBannerHeader.svelte';
   import {
     EmptyState,
     PageHeaderBar,
@@ -15,6 +19,7 @@
     ProblemAlert,
   } from '$lib/components/page-chrome/index.ts';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
+  import type { PageBannerHost } from '$lib/logic/appearance.ts';
   import * as AlertDialog from '$lib/ui/alert-dialog/index.js';
   import { Button } from '$lib/ui/button/index.js';
   import { Checkbox } from '$lib/ui/checkbox/index.js';
@@ -24,13 +29,15 @@
   import * as Tabs from '$lib/ui/tabs/index.js';
 
   interface Props {
-    onConfirm?: () => void;
+    onConfirm?: () => void | Promise<void>;
     onOverflow?: () => void;
     onRetry?: () => void;
     onDismiss?: () => void;
     onSubmitForm?: () => void;
     confirmWorking?: boolean;
     submitWorking?: boolean;
+    headerLiveStatus?: string;
+    bannerHost?: PageBannerHost;
   }
 
   let {
@@ -41,11 +48,14 @@
     onSubmitForm = () => undefined,
     confirmWorking = false,
     submitWorking = false,
+    headerLiveStatus = '',
+    bannerHost,
   }: Props = $props();
 
   let alertOpen = $state(false);
   let sheetOpen = $state(false);
   let dialogOpen = $state(false);
+  let bannerDialogOpen = $state(false);
   let confirmOpen = $state(false);
   let activeTab = $state('overview');
   let instantSetting = $state(false);
@@ -58,8 +68,38 @@
     { id: 'export', label: 'Export JSON', run: onOverflow },
   ]);
 
+  const overlayMenuActions = $derived<MenuAction[]>([
+    {
+      id: 'menu-alert',
+      label: 'Open alert from menu',
+      run: () => {
+        alertOpen = true;
+      },
+    },
+    {
+      id: 'menu-sheet',
+      label: 'Open sheet from menu',
+      run: () => {
+        sheetOpen = true;
+      },
+    },
+  ]);
+
   const sheetMenuActions = $derived<MenuAction[]>([
-    { id: 'rename', label: 'Rename item', run: () => undefined },
+    {
+      id: 'rename',
+      label: 'Rename item',
+      run: () => undefined,
+      tools: [
+        {
+          id: 'move-up',
+          label: 'Move item up',
+          icon: ArrowUpIcon,
+          keys: 'Alt+ArrowUp',
+          run: () => undefined,
+        },
+      ],
+    },
     { id: 'locked', label: 'Locked action', disabled: true, run: () => undefined },
     { id: 'delete', label: 'Delete item', destructive: true, run: () => undefined },
   ]);
@@ -79,7 +119,7 @@
   >
     {#snippet switcher()}
       <Tabs.Root bind:value={activeTab}>
-        <Tabs.List data-testid="header-tabs">
+        <Tabs.List variant="line" data-testid="header-tabs">
           <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
           <Tabs.Trigger value="timeline">Timeline</Tabs.Trigger>
         </Tabs.List>
@@ -90,6 +130,19 @@
     {/snippet}
     {#snippet trailing()}
       <Button variant="quiet" size="sm" data-testid="header-quiet">Filter</Button>
+    {/snippet}
+  </PageHeaderBar>
+
+  <PageHeaderBar
+    testId="custom-header"
+    title="Notes"
+    headingLevel={2}
+    status={headerLiveStatus}
+    liveStatus
+    {overflowActions}
+  >
+    {#snippet titleContent()}
+      <span data-testid="custom-title-slot">Editable Notes</span>
     {/snippet}
   </PageHeaderBar>
 
@@ -113,6 +166,12 @@
     Open sheet
   </button>
 
+  <ActionMenu title="Overlay launchers" actions={overlayMenuActions}>
+    {#snippet trigger(props: Record<string, unknown>)}
+      <button {...props} type="button" data-testid="open-overlay-menu">Overlay menu</button>
+    {/snippet}
+  </ActionMenu>
+
   <button
     type="button"
     data-testid="open-standard-dialog"
@@ -121,6 +180,16 @@
     }}
   >
     Open dialog
+  </button>
+
+  <button
+    type="button"
+    data-testid="open-banner-dialog"
+    onclick={() => {
+      bannerDialogOpen = true;
+    }}
+  >
+    Open banner dialog
   </button>
 
   <button
@@ -226,6 +295,23 @@
     <Dialog.Footer showCloseButton />
   </Dialog.Content>
 </Dialog.Root>
+
+{#if bannerHost}
+  <Dialog.Root bind:open={bannerDialogOpen}>
+    <Dialog.Content data-testid="banner-enclosing-dialog">
+      <Dialog.Header>
+        <Dialog.Title>Card details</Dialog.Title>
+      </Dialog.Header>
+      <PageBannerHeader
+        host={bannerHost}
+        workspaceId="01930000-0000-7000-8000-00000000a001"
+        targetKind="block"
+        targetId="01930000-0000-7000-8000-00000000a002"
+        editable={true}
+      />
+    </Dialog.Content>
+  </Dialog.Root>
+{/if}
 
 <ConfirmDialog
   bind:open={confirmOpen}

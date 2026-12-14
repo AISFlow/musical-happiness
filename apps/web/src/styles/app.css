@@ -482,18 +482,6 @@
     overflow-wrap: anywhere;
   }
 
-  b,
-  strong {
-    font-weight: 600;
-  }
-
-  h1,
-  h2,
-  h3,
-  h4 {
-    word-break: keep-all;
-  }
-
   code,
   samp,
   pre {
@@ -648,14 +636,14 @@ html[data-pane-resizing] * {
   backdrop-filter: blur(var(--scrim-blur));
 }
 
-/* Expand invisible hit targets of compact switches and checkboxes to 44px in roomy density. */
+/* Expand invisible hit targets of compact switches and checkboxes to an exact 44px (`--spacing-touch`) in roomy density. */
 [data-density='comfortable'] :is([data-slot='switch'], [data-slot='checkbox'])::after {
-  inset: -0.875rem;
+  inset: min(0px, (100% - var(--spacing-touch)) / 2);
 }
 
 @media (pointer: coarse) {
   :root:not([data-density]) :is([data-slot='switch'], [data-slot='checkbox'])::after {
-    inset: -0.875rem;
+    inset: min(0px, (100% - var(--spacing-touch)) / 2);
   }
 }
 

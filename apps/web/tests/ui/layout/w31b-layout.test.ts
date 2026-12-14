@@ -1,10 +1,11 @@
 /**
  * Behavioral tests for Wave 31B-1 layout contracts:
  * - `page.wide` (`>= --container-wide`, 90rem / 1440px) across mobile, laptop, 1440p, and zoomed root font sizes
+ * - `$derived` memoization on `PaneRoom` (`pane.columns`) and reactive font-size-only updates on `page.wide`
  * - Unified `overlayPresentation`, `dialogPresentation`, and `pageWidthTier` in `lib/layout/presentation.ts`
- * - `PaneResizer` keyboard shortcut discoverability (`aria-keyshortcuts`)
+ * - `PaneResizer` separator semantics without redundant `aria-keyshortcuts`
  */
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +15,9 @@ import {
   overlayPresentation,
   pageWidthTier,
 } from '$lib/layout/presentation.ts';
-import { page } from '$lib/layout/room.svelte.ts';
+import { page, pane } from '$lib/layout/room.svelte.ts';
+
+import { watched } from '../../state/watched.svelte.ts';
 
 const root = document.documentElement;
 
@@ -23,19 +26,27 @@ beforeEach(() => {
   root.style.setProperty('--container-medium', '37.5rem');
   root.style.setProperty('--container-expanded', '52.5rem');
   root.style.setProperty('--container-wide', '90rem');
+  root.style.setProperty('--container-columns', '34rem');
+  root.style.setProperty('--container-header', '62rem');
+  root.style.setProperty('--container-view-row', '44rem');
   root.style.setProperty('--stage-min-height', '31.25rem');
   page.width = 0;
   page.height = 0;
+  pane.width = 0;
+  pane.height = 0;
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   cleanup();
   root.removeAttribute('style');
   page.width = 0;
   page.height = 0;
+  pane.width = 0;
+  pane.height = 0;
 });
 
-describe('page.wide reactive contract (--container-wide: 90rem)', () => {
+describe('page.wide reactive contract (--container-wide: 90rem) and $derived memoization', () => {
   it('stays false before mount and across compact, medium, short landscape, and 1280px viewports', async () => {
     expect(page.measured).toBe(false);
     expect(page.wide).toBe(false);
@@ -79,6 +90,66 @@ describe('page.wide reactive contract (--container-wide: 90rem)', () => {
     expect(page.wide).toBe(true);
   });
 
+  it('updates page.wide reactively when only root font size changes at a fixed viewport width', async () => {
+    const seen: boolean[] = [];
+    const stop = watched(() => {
+      seen.push(page.wide);
+    });
+    try {
+      page.width = 1440;
+      page.height = 900;
+      await tick();
+      expect(page.wide).toBe(true);
+      expect(seen.at(-1)).toBe(true);
+
+      // Viewport stays fixed at 1440x900; root font size increases from 16px to 20px (90rem = 1800px).
+      root.style.fontSize = '20px';
+      await waitFor(() => {
+        expect(page.wide).toBe(false);
+        expect(seen.at(-1)).toBe(false);
+      });
+
+      root.style.fontSize = '16px';
+      await waitFor(() => {
+        expect(page.wide).toBe(true);
+        expect(seen.at(-1)).toBe(true);
+      });
+    } finally {
+      stop();
+    }
+  });
+
+  it('memoizes pane.columns so width ticks not crossing --container-columns do not re-run effects', async () => {
+    const seen: boolean[] = [];
+    pane.width = 700;
+    const stop = watched(() => {
+      seen.push(pane.columns);
+    });
+    try {
+      await tick();
+      expect(seen).toEqual([true]);
+
+      // Resize within the multi-column band (>= 544px) must not re-trigger dependent effects.
+      pane.width = 740;
+      await tick();
+      pane.width = 820;
+      await tick();
+      expect(seen).toEqual([true]);
+
+      // Crossing below 34rem (544px) re-runs the effect exactly once.
+      pane.width = 500;
+      await tick();
+      expect(seen).toEqual([true, false]);
+
+      // Further resizing within the single-column band stays memoized.
+      pane.width = 460;
+      await tick();
+      expect(seen).toEqual([true, false]);
+    } finally {
+      stop();
+    }
+  });
+
   it('falls back to 90rem when --container-wide is absent from the document stylesheet', async () => {
     root.style.removeProperty('--container-wide');
     page.width = 1280;
@@ -110,7 +181,8 @@ describe('unified presentation helpers', () => {
     expect(pageWidthTier('expanded', true)).toBe('wide');
   });
 
-  it('exposes keyboard resize shortcuts on PaneResizer separator', async () => {
+  it('exposes separator ARIA state without redundant aria-keyshortcuts and handles Arrow/Home/End keys', async () => {
+    const onChange = vi.fn();
     page.width = 1440;
     page.height = 900;
     await tick();
@@ -120,13 +192,20 @@ describe('unified presentation helpers', () => {
         value: 256,
         min: 200,
         max: 420,
-        onChange: vi.fn(),
+        onChange,
         onReset: vi.fn(),
       },
     });
-    expect(screen.getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute(
-      'aria-keyshortcuts',
-      'ArrowLeft ArrowRight Home End',
-    );
+    const separator = screen.getByRole('separator', { name: 'Resize sidebar' });
+    expect(separator).toHaveAttribute('aria-orientation', 'vertical');
+    expect(separator).toHaveAttribute('aria-valuenow', '256');
+    expect(separator).not.toHaveAttribute('aria-keyshortcuts');
+
+    await fireEvent.keyDown(separator, { key: 'ArrowRight' });
+    await fireEvent.keyDown(separator, { key: 'Home' });
+    await fireEvent.keyDown(separator, { key: 'End' });
+    expect(onChange).toHaveBeenCalledWith(272);
+    expect(onChange).toHaveBeenCalledWith(200);
+    expect(onChange).toHaveBeenCalledWith(420);
   });
 });

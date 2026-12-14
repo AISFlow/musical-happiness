@@ -44,50 +44,51 @@
   data-slot="page-loading-skeleton"
   data-layout={layout}
   data-testid={testId}
-  aria-busy="true"
   class={['w-full p-6', wide && 'mx-auto max-w-wide', className]}
 >
   <p class="sr-only" role="status">{statusText}</p>
-  <div aria-hidden="true" class="flex flex-col gap-4">
-    <div class="flex items-center justify-between gap-4 border-b border-border pb-3">
-      <Skeleton class="h-6 w-48" />
-      <Skeleton class="h-8 w-24" />
-    </div>
-
-    {#if layout === 'cards'}
-      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {#each items as item (item)}
-          <div class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4">
-            <Skeleton class="h-5 w-2/3" />
-            <Skeleton class="h-4 w-full" />
-            <Skeleton class="h-4 w-1/2" />
-          </div>
-        {/each}
+  <div aria-busy="true">
+    <div aria-hidden="true" class="flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-4 border-b border-border pb-3">
+        <Skeleton class="h-6 w-48" />
+        <Skeleton class="h-8 w-24" />
       </div>
-    {:else if layout === 'detail'}
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-3">
-        <Skeleton class="h-6 w-2/3" />
-        <Skeleton class="h-4 w-1/3" />
-        <div class="mt-2 flex flex-col gap-2">
+
+      {#if layout === 'cards'}
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {#each items as item (item)}
-            <Skeleton class={item % 2 === 0 ? 'h-4 w-2/3' : 'h-4 w-full'} />
+            <div class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-4">
+              <Skeleton class="h-5 w-2/3" />
+              <Skeleton class="h-4 w-full" />
+              <Skeleton class="h-4 w-1/2" />
+            </div>
           {/each}
         </div>
-      </div>
-    {:else}
-      <div class="flex flex-col rounded-lg border border-border bg-card">
-        {#each items as item (item)}
-          <div
-            class="flex items-center justify-between gap-3 border-b border-border px-4 py-3 last:border-b-0"
-          >
-            <div class="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Skeleton class={item % 2 === 0 ? 'h-4 w-2/3' : 'h-4 w-1/2'} />
-              <Skeleton class="h-3 w-32 max-w-full" />
-            </div>
-            <Skeleton class="h-5 w-16 shrink-0" />
+      {:else if layout === 'detail'}
+        <div class="mx-auto flex w-full max-w-3xl flex-col gap-3">
+          <Skeleton class="h-6 w-2/3" />
+          <Skeleton class="h-4 w-1/3" />
+          <div class="mt-2 flex flex-col gap-2">
+            {#each items as item (item)}
+              <Skeleton class={item % 2 === 0 ? 'h-4 w-2/3' : 'h-4 w-full'} />
+            {/each}
           </div>
-        {/each}
-      </div>
-    {/if}
+        </div>
+      {:else}
+        <div class="flex flex-col rounded-lg border border-border bg-card">
+          {#each items as item (item)}
+            <div
+              class="flex items-center justify-between gap-3 border-b border-border px-4 py-3 last:border-b-0"
+            >
+              <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Skeleton class={item % 2 === 0 ? 'h-4 w-2/3' : 'h-4 w-1/2'} />
+                <Skeleton class="h-3 w-32 max-w-full" />
+              </div>
+              <Skeleton class="h-5 w-16 shrink-0" />
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
   </div>
 </div>

@@ -22,7 +22,8 @@
   goes; the arrows alone still go from line to line. In the dropdown their
   buttons are out of the way of the arrows (not Bits UI's items), for a
   pointer and a screen reader's own reading; in the sheet Tab reaches them
-  too.
+  too, and arrow keys from a focused tool button step cleanly to the
+  neighboring row.
 -->
 <script lang="ts">
   import CheckIcon from '@lucide/svelte/icons/check';
@@ -31,13 +32,20 @@
   import { overlayPresentation, type OverlayPresentation } from '$lib/layout/presentation.ts';
   import { Opener, withDialogOpener } from '$lib/focus.ts';
   import { insets, page } from '$lib/layout/room.svelte.ts';
-  import { isApplePlatform } from '$lib/keys.ts';
   import { cutTitle } from '$lib/components/cut-title.ts';
   import * as DropdownMenu from '$lib/ui/dropdown-menu/index.js';
 
   import BottomSheet from '../sheet/BottomSheet.svelte';
 
-  import { followedHere, type MenuAction, type MenuTool } from './actions.ts';
+  import {
+    followedHere,
+    keysLabel,
+    lineKeys,
+    nextSheetMenuItem,
+    shortcutPressed,
+    type MenuAction,
+    type MenuTool,
+  } from './actions.ts';
 
   interface Props {
     open?: boolean;
@@ -159,28 +167,9 @@
     (tools.find((each) => each.dataset.action === tool.id) ?? tools[0] ?? lineItem)?.focus();
   }
 
-  /** Whether `keys` (as `aria-keyshortcuts` writes them: `Alt+ArrowUp`) are what was pressed. */
-  function pressed(event: KeyboardEvent, keys: string): boolean {
-    const parts = keys.split('+');
-    const held = (name: string): boolean => parts.slice(0, -1).includes(name);
-    return (
-      event.key === parts.at(-1) &&
-      event.altKey === held('Alt') &&
-      event.ctrlKey === held('Control') &&
-      event.metaKey === held('Meta') &&
-      event.shiftKey === held('Shift')
-    );
-  }
-
-  /** The keys of a line's tools that do something there, for a screen reader to name with it. */
-  function lineKeys(action: MenuAction): string | undefined {
-    const keys = (action.tools ?? []).flatMap((tool) => (tool.disabled ? [] : [tool.keys]));
-    return keys.length > 0 ? keys.join(' ') : undefined;
-  }
-
   /** The keys of a tool pressed on its line: the tool runs there. Whether they were. */
   function toolKeys(event: KeyboardEvent, action: MenuAction): boolean {
-    const tool = action.tools?.find((each) => pressed(event, each.keys));
+    const tool = action.tools?.find((each) => shortcutPressed(event, each.keys));
     if (!tool) return false;
     // Not the menu's as well, whose arrows would go on to another line.
     event.preventDefault();
@@ -189,37 +178,42 @@
     return true;
   }
 
-  /** A tool's keys in its tooltip: ⌥ on Apple's systems, the arrows drawn. */
-  function keysLabel(keys: string): string {
-    return keys
-      .replace('Alt+', isApplePlatform() ? '⌥' : 'Alt+')
-      .replace('ArrowUp', '↑')
-      .replace('ArrowDown', '↓');
-  }
+  const SHEET_LINE_BASE =
+    'flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 roomy:min-h-12 roomy:text-base';
+  const SHEET_LINE_TONE = 'hover:bg-muted active:bg-muted';
+  const SHEET_LINE_DESTRUCTIVE = 'text-destructive hover:bg-destructive/10';
 
-  const SHEET_LINE =
-    'flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-left outline-none hover:bg-muted active:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 roomy:min-h-12 roomy:text-base';
+  let sheetList = $state<HTMLUListElement | null>(null);
+  let activeSheetActionId = $state<string | undefined>(undefined);
+
+  const sheetFocusId = $derived.by(() => {
+    if (
+      activeSheetActionId !== undefined &&
+      actions.some((action) => action.id === activeSheetActionId && !action.disabled)
+    ) {
+      return activeSheetActionId;
+    }
+    return actions.find((action) => !action.disabled)?.id;
+  });
+
+  function firstSheetItem(): HTMLElement | null {
+    const first =
+      sheetList?.querySelector<HTMLElement>(
+        '[role="menuitem"]:not([data-line-tool]):not(:disabled)',
+      ) ?? null;
+    activeSheetActionId = first?.dataset.action;
+    return first;
+  }
 
   /** Arrow/Home/End roving focus across sheet menu rows (ignoring modified tool shortcuts). */
   function moveSheetFocus(event: KeyboardEvent & { currentTarget: HTMLUListElement }): void {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const items = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>(
-        '[role="menuitem"]:not([data-line-tool]):not(:disabled)',
-      ),
-    ];
-    if (items.length === 0) return;
+    const target = nextSheetMenuItem(event.currentTarget, event.key);
+    if (!target) return;
     event.preventDefault();
-    const current = items.indexOf(document.activeElement as HTMLElement);
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? items.length - 1
-          : ((current === -1 ? 0 : current) + (event.key === 'ArrowDown' ? 1 : -1) + items.length) %
-            items.length;
-    items[next]?.focus();
+    activeSheetActionId = target.dataset.action;
+    target.focus();
   }
 </script>
 
@@ -323,14 +317,23 @@
     bind:open
     {title}
     {subtitle}
+    initialFocus={firstSheetItem}
     returnFocus={() => returnFocus?.() ?? opener.take()}
     onClosed={() => {
+      activeSheetActionId = undefined;
       const triggerTarget = returnFocus?.() ?? sheetTrigger;
       sheetTrigger = null;
       closed(triggerTarget);
     }}
   >
-    <ul class="px-2 pb-2" role="menu" aria-label={title} data-menu={uid} onkeydown={moveSheetFocus}>
+    <ul
+      bind:this={sheetList}
+      class="px-2 pb-2"
+      role="menu"
+      aria-label={title}
+      data-menu={uid}
+      onkeydown={moveSheetFocus}
+    >
       {#each actions as action (action.id)}
         <li
           role="none"
@@ -349,11 +352,18 @@
             <button
               type="button"
               role="menuitem"
+              tabindex={!action.disabled && action.id === sheetFocusId ? 0 : -1}
               aria-label={action.ariaLabel}
               aria-keyshortcuts={lineKeys(action)}
               data-action={action.id}
               disabled={action.disabled}
-              class={[SHEET_LINE, action.destructive && 'text-destructive hover:bg-destructive/10']}
+              class={[
+                SHEET_LINE_BASE,
+                action.destructive ? SHEET_LINE_DESTRUCTIVE : SHEET_LINE_TONE,
+              ]}
+              onfocus={() => {
+                if (!action.disabled) activeSheetActionId = action.id;
+              }}
               onclick={() => {
                 choose(action);
               }}
@@ -367,11 +377,15 @@
             <a
               href={action.href}
               role="menuitem"
+              tabindex={action.id === sheetFocusId ? 0 : -1}
               aria-label={action.ariaLabel}
               aria-current={action.checked ? 'page' : undefined}
               aria-keyshortcuts={lineKeys(action)}
               data-action={action.id}
-              class={SHEET_LINE}
+              class={[SHEET_LINE_BASE, SHEET_LINE_TONE]}
+              onfocus={() => {
+                activeSheetActionId = action.id;
+              }}
               onclick={(event) => {
                 open = false;
                 follow(event, action);

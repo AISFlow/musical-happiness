@@ -29,9 +29,11 @@
     /** Fills the height it is allowed even when its content is shorter. */
     tall?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Optional element to focus on open instead of the sheet surface itself. */
+    initialFocus?: () => HTMLElement | null | undefined;
     /** Where the focus goes once the sheet has closed: what opened it. */
     returnFocus?: () => HTMLElement | SVGElement | null | undefined;
-    /** Once the sheet has closed and given the focus back. */
+    /** Once the sheet has closed and close auto-focus has completed. */
     onClosed?: () => void;
     children: Snippet;
   }
@@ -42,6 +44,7 @@
     subtitle,
     tall = false,
     onOpenChange,
+    initialFocus,
     returnFocus,
     onClosed,
     children,
@@ -70,7 +73,8 @@
     ]}
     onOpenAutoFocus={(event: Event) => {
       event.preventDefault();
-      content?.focus();
+      const target = initialFocus?.();
+      (target?.isConnected ? target : content)?.focus();
     }}
     onCloseAutoFocus={(event: Event) => {
       const active = document.activeElement;
@@ -84,9 +88,8 @@
         back.focus({ preventScroll: true });
       }
     }}
-    onFocusRestored={onClosed}
+    onAfterCloseAutoFocus={onClosed}
   >
-    <div aria-hidden="true" class="mx-auto mt-2 h-1 w-8 shrink-0 rounded-full bg-border"></div>
     <Sheet.Header
       class="shrink-0 flex-row items-center gap-2 border-b border-border py-2 pr-2 pl-4"
     >

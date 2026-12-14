@@ -2,7 +2,7 @@
   Asks before something is done that the reader may not want: deleting a
   board, a property with its values, a view. The question and the word on
   the button are the caller's; "Cancel" is always the other choice and is
-  where the focus starts.
+  first in Tab order while initial focus lands on the alertdialog itself.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -19,9 +19,9 @@
     cancelLabel?: string;
     /** Draws the button that goes ahead in the colour of danger. */
     destructive?: boolean;
-    /** Locks confirmation while an async destructive operation is running. */
+    /** Locks confirmation and dismissal while an async destructive operation is running. */
     working?: boolean;
-    onConfirm: () => void;
+    onConfirm: () => void | Promise<void>;
     /**
      * Puts the focus somewhere once the dialog has closed, in place of where it
      * was before (which the confirmed action may have taken away).
@@ -41,17 +41,39 @@
     focusAfter,
   }: Props = $props();
 
-  let cancelButton = $state<HTMLElement | null>(null);
+  let confirming = $state(false);
+  const busy = $derived(working || confirming);
+
+  async function confirm(): Promise<void> {
+    if (busy) return;
+    const result = onConfirm();
+    if (result && typeof (result as PromiseLike<void>).then === 'function') {
+      confirming = true;
+      try {
+        await result;
+        open = false;
+      } finally {
+        confirming = false;
+      }
+      return;
+    }
+    if (!working) open = false;
+  }
 </script>
 
-<AlertDialog.Root bind:open>
+<AlertDialog.Root
+  bind:open={
+    () => open,
+    (next: boolean) => {
+      if (!next && busy) return;
+      open = next;
+    }
+  }
+>
   <AlertDialog.Content
     data-testid="confirm-dialog"
-    onOpenAutoFocus={(event: Event) => {
-      if (!cancelButton) return;
-      event.preventDefault();
-      cancelButton.focus({ preventScroll: true });
-    }}
+    escapeKeydownBehavior={busy ? 'ignore' : 'close'}
+    interactOutsideBehavior="ignore"
     onCloseAutoFocus={(event: Event) => {
       const target = focusAfter?.();
       if (target?.isConnected) {
@@ -67,18 +89,16 @@
       {/if}
     </AlertDialog.Header>
     <AlertDialog.Footer>
-      <AlertDialog.Cancel bind:ref={cancelButton} disabled={working} class="roomy:min-h-touch">
+      <AlertDialog.Cancel disabled={busy} class="roomy:min-h-touch">
         {cancelLabel ?? m.shared_cancel()}
       </AlertDialog.Cancel>
       <AlertDialog.Action
         variant={destructive ? 'destructive' : 'default'}
-        disabled={working}
-        aria-busy={working ? 'true' : undefined}
+        disabled={busy}
+        aria-busy={busy ? 'true' : undefined}
         class="roomy:min-h-touch"
         onclick={() => {
-          if (working) return;
-          open = false;
-          onConfirm();
+          void confirm();
         }}
       >
         {confirmLabel}

@@ -35,7 +35,8 @@
   let field = $state<HTMLInputElement | null>(null);
   let password = $state('');
   let problem = $state('');
-  let working = $state(false);
+  let working = $state<'passkey' | 'password' | null>(null);
+  const busy = $derived(working !== null);
   let shown = $state.raw<{ password: boolean; passkey: boolean } | undefined>(undefined);
   let attemptTurn = 0;
 
@@ -46,7 +47,7 @@
     const turn = prompt.turn;
     const read = ways;
     attemptTurn += 1;
-    working = false;
+    working = null;
     problem = '';
     shown = undefined;
     if (!open) {
@@ -75,7 +76,7 @@
 
   function close(): void {
     attemptTurn += 1;
-    working = false;
+    working = null;
     password = '';
     problem = '';
     prompt.closed();
@@ -83,11 +84,11 @@
 
   closeOnBack(() => prompt.open, close);
 
-  async function attempt(step: () => Promise<void>): Promise<void> {
-    if (working || !prompt.open) return;
+  async function attempt(method: 'passkey' | 'password', step: () => Promise<void>): Promise<void> {
+    if (working !== null || !prompt.open) return;
     const run = ++attemptTurn;
     const promptTurn = prompt.turn;
-    working = true;
+    working = method;
     problem = '';
     try {
       await step();
@@ -101,7 +102,7 @@
       if (run !== attemptTurn || prompt.turn !== promptTurn) return;
       field?.focus();
     } finally {
-      if (run === attemptTurn) working = false;
+      if (run === attemptTurn) working = null;
     }
   }
 </script>
@@ -131,9 +132,9 @@
             type="button"
             variant={shown.password ? 'outline' : 'default'}
             class="roomy:min-h-touch"
-            disabled={working}
-            aria-busy={working ? 'true' : undefined}
-            onclick={() => void attempt(onPasskey)}
+            disabled={busy}
+            aria-busy={working === 'passkey' ? 'true' : undefined}
+            onclick={() => void attempt('passkey', onPasskey)}
             data-testid="step-up-passkey"
           >
             {m.step_up_with_passkey()}
@@ -146,7 +147,7 @@
             onsubmit={(event: SubmitEvent) => {
               event.preventDefault();
               const entered = password;
-              void attempt(() => onPassword(entered));
+              void attempt('password', () => onPassword(entered));
             }}
           >
             <div class="grid gap-1.5">
@@ -164,8 +165,8 @@
                 class="roomy:h-touch roomy:text-base"
               />
             </div>
-            <SubmitButton {working} testId="step-up-submit">
-              {working ? m.step_up_working() : m.step_up_submit()}
+            <SubmitButton working={working === 'password'} disabled={busy} testId="step-up-submit">
+              {working === 'password' ? m.step_up_working() : m.step_up_submit()}
             </SubmitButton>
           </form>
         {:else if !shown.passkey}

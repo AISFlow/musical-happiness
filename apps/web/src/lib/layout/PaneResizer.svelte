@@ -187,7 +187,6 @@
     aria-valuemax={Math.round(max)}
     aria-valuenow={clampedNow}
     aria-valuetext="{clampedNow}px"
-    aria-keyshortcuts="ArrowLeft ArrowRight Home End"
     tabindex={0}
     data-testid={testId}
     data-dragging={dragging ? '' : undefined}

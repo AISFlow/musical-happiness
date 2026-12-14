@@ -1,4 +1,4 @@
-<!-- fvoci: adds `quiet` toolbar variant and enforces 44px `roomy:` touch targets across standard and icon button sizes (app.css disables active translate under reduced motion). -->
+<!-- fvoci: adds `quiet` toolbar variant and enforces 44px `roomy:` touch targets on standard and primary icon button sizes (`icon-sm`/`icon-xs` stay opt-in for compact popovers; app.css disables active translate under reduced motion). -->
 <script lang="ts" module>
 	import { type VariantProps, tv } from "tailwind-variants";
 	import { cn, type WithElementRef } from "$lib/utils.js";
@@ -23,8 +23,9 @@
 				lg: "h-9 gap-1.5 px-2.5 roomy:min-h-touch has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
 				icon: "size-8 roomy:size-touch",
 				"icon-xs": "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
-				"icon-sm": "size-7 rounded-[min(var(--radius-md),12px)] roomy:size-touch in-data-[slot=button-group]:rounded-lg",
+				"icon-sm": "size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg",
 				"icon-lg": "size-9 roomy:size-touch",
+				none: "",
 			},
 		},
 		defaultVariants: {
@@ -34,7 +35,7 @@
 	});
 
 	export type ButtonVariant = VariantProps<typeof buttonVariants>["variant"];
-	export type ButtonSize = VariantProps<typeof buttonVariants>["size"];
+	export type ButtonSize = Exclude<VariantProps<typeof buttonVariants>["size"], "none">;
 
 	export type ButtonProps = WithElementRef<HTMLButtonAttributes> &
 		WithElementRef<HTMLAnchorAttributes> & {

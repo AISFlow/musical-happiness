@@ -35,7 +35,7 @@ pnpm dlx shadcn-svelte@1.8.0 add button input textarea checkbox switch label dia
 ## 선택 기준 (UI Pattern Atlas v1.3.0)
 
 - **`Switch` vs `Checkbox`**: 누르는 즉시 반영되는 설정은 `Switch`, 저장·제출 버튼으로 반영하거나 다중 선택·동의는 `Checkbox`.
-- **`Dialog` vs `AlertDialog` vs `Sheet`**: 일반 작업·짧은 입력은 `Dialog`, 파괴적·되돌리기 어려운 확인과 경고는 `AlertDialog`(초기 포커스는 안전한 취소), 좁은 화면의 빠른 선택·명령 목록은 `BottomSheet`(`Sheet`). 셋 모두 `provideDialogFocus` / `useDialogFocus`로 닫힐 때 트리거로 포커스를 되돌린다.
+- **`Dialog` vs `AlertDialog` vs `Sheet`**: 일반 작업·짧은 입력은 `Dialog`, 파괴적·되돌리기 어려운 확인과 경고는 `AlertDialog`(초기 포커스는 대화상자 자체에 두고 Tab 첫 항목이 취소), 좁은 화면의 빠른 선택·명령 목록은 `BottomSheet`(`Sheet`). 셋 모두 `provideDialogFocus` / `useDialogFocus`로 닫힐 때 트리거로 포커스를 되돌린다.
 - **`Popover` vs `Tooltip` vs `DropdownMenu`**: 링크·입력·설정이 들어가는 작은 패널은 `Popover`, 상호작용 없는 짧은 보조 설명은 `Tooltip`, 고르면 즉시 실행되는 명령 목록은 `DropdownMenu`(`ActionMenu`).
 - **`Button` 위계**: 한 영역에 주요 행동(`default`)은 최대 하나, 툴바·보조 동작은 `quiet` 또는 `ghost`/`outline`.
 - **`Tabs`**: 한 줄 `whitespace-nowrap` 유지, 넘치면 첫 탭이 잘리지 않도록 `justify-start overflow-x-auto`로 가로 스크롤.

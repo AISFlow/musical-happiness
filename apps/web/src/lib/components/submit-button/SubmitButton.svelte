@@ -35,12 +35,6 @@
     workingLabel,
     children,
   }: Props = $props();
-
-  function guardDoubleSubmit(event: MouseEvent): void {
-    if (!working && !disabled) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }
 </script>
 
 <Button
@@ -48,11 +42,9 @@
   {variant}
   {form}
   disabled={working || disabled}
-  aria-disabled={working || disabled ? 'true' : undefined}
   aria-busy={working ? 'true' : undefined}
   data-testid={testId}
   class={['roomy:min-h-touch', className]}
-  onclick={guardDoubleSubmit}
 >
   {#if working}
     <LoaderCircleIcon class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
@@ -60,5 +52,5 @@
   {@render children()}
 </Button>
 {#if workingLabel !== undefined}
-  <span class="sr-only empty:hidden" role="status">{working ? workingLabel : ''}</span>
+  <span class="sr-only" role="status">{working ? workingLabel : ''}</span>
 {/if}

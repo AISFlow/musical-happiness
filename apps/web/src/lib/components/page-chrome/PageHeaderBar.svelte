@@ -16,6 +16,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
+  import { m } from '$lib/i18n/paraglide/messages.js';
 
   interface Props {
     /** Main page heading text (also used as fallback overflow menu title). */
@@ -67,6 +68,7 @@
   }: Props = $props();
 
   const menuTitle = $derived(overflowTitle ?? title);
+  const overflowLabel = $derived(overflowTitle ?? m.shared_more());
   const hasControls = $derived(
     switcher !== undefined ||
       primaryAction !== undefined ||
@@ -91,21 +93,28 @@
         <span class="truncate text-xs font-medium text-muted-foreground">{context}</span>
         <span aria-hidden="true" class="text-xs text-muted-foreground/60">/</span>
       {/if}
-      {#if titleContent}
-        {@render titleContent()}
-      {:else}
-        <svelte:element
-          this={`h${headingLevel}`}
-          class="min-w-0 truncate text-lg font-semibold tracking-tight text-foreground"
-        >
+      <svelte:element
+        this={`h${headingLevel}`}
+        class={[
+          'min-w-0 text-lg font-semibold tracking-tight text-foreground',
+          !titleContent && 'truncate',
+        ]}
+      >
+        {#if titleContent}
+          {@render titleContent()}
+        {:else}
           {title}
-        </svelte:element>
-      {/if}
-      {#if status}
+        {/if}
+      </svelte:element>
+      {#if liveStatus}
         <span
-          class="shrink-0 text-xs text-muted-foreground tabular-nums"
-          role={liveStatus ? 'status' : undefined}
+          role="status"
+          class={status ? 'shrink-0 text-xs text-muted-foreground tabular-nums' : 'sr-only'}
         >
+          {status ?? ''}
+        </span>
+      {:else if status}
+        <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
           {status}
         </span>
       {/if}
@@ -130,7 +139,7 @@
               <IconButton
                 {...props}
                 variant="quiet"
-                label={menuTitle}
+                label={overflowLabel}
                 data-testid={testId ? `${testId}-overflow` : 'page-header-overflow'}
               >
                 <EllipsisIcon aria-hidden="true" />
