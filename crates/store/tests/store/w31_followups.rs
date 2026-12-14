@@ -359,7 +359,7 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
         )
         .await
         .expect("self delete no-op");
-    assert!(noop.moved.is_empty() && noop.elsewhere.is_empty());
+    assert_eq!(noop.moved, Vec::<String>::new());
     assert!(store.get_category(&default_cat.id).await.is_ok());
 
     // Deleting custom category moves its filing into default_cat atomically.
@@ -368,7 +368,6 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
         .await
         .expect("atomic move + delete");
     assert_eq!(outcome.moved, vec![board.id.clone()]);
-    assert_eq!(outcome.elsewhere, Vec::<(String, String)>::new());
     assert!(store.get_category(&custom_cat).await.is_err());
     let listed = store
         .get_user_category_containers(&user_id, &workspace_id)
@@ -378,6 +377,69 @@ async fn delete_category_moving_to_default_moves_filings_atomically_and_guards_s
     assert_eq!(listed[0].category.id, default_cat.id);
     assert_eq!(listed[0].container_metadata.len(), 1);
     assert_eq!(listed[0].container_metadata[0].container_id, board.id);
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn postgres_rejects_cross_workspace_category_containers_inserts_and_updates() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "cross_ws_cat_user").await;
+    let ws_a = common::workspace(store).await;
+    let ws_b = common::workspace(store).await;
+    let board_a = &common::create_test_boards(store, &ws_a, &user_id, 1).await[0];
+    let board_b = &common::create_test_boards(store, &ws_b, &user_id, 1).await[0];
+    let cat_a = setup_member_with_category(store, &ws_a, &user_id, "Cat A").await;
+    let cat_b = setup_member_with_category(store, &ws_b, &user_id, "Cat B").await;
+    let org_id = store.tenant().org_id().expect("org");
+
+    // Direct INSERT of ws_b's board into ws_a's category is refused by the trigger.
+    let bad_insert = store
+        .execute_unchecked(&format!(
+            "INSERT INTO category_containers \
+             (id, user_id, category_id, container_id, created_at, updated_at, org_id) \
+             VALUES ('{}', '{user_id}', '{cat_a}', '{}', now(), now(), '{org_id}')",
+            new_id(),
+            board_b.id
+        ))
+        .await
+        .expect_err("cross-workspace INSERT must fail");
+    assert!(
+        common::refused_over_a_foreign_key(&bad_insert),
+        "expected foreign_key_violation from trigger: {bad_insert:?}"
+    );
+
+    // Valid same-workspace filing succeeds, and updating its category_id or container_id
+    // across workspaces is refused by the trigger.
+    store
+        .add_update_category_container(&user_id, &cat_a, std::slice::from_ref(&board_a.id))
+        .await
+        .expect("same-workspace filing succeeds");
+    let bad_update_cat = store
+        .execute_unchecked(&format!(
+            "UPDATE category_containers SET category_id = '{cat_b}' \
+             WHERE user_id = '{user_id}' AND container_id = '{}'",
+            board_a.id
+        ))
+        .await
+        .expect_err("cross-workspace UPDATE of category_id must fail");
+    assert!(
+        common::refused_over_a_foreign_key(&bad_update_cat),
+        "expected foreign_key_violation on category_id update: {bad_update_cat:?}"
+    );
+    let bad_update_container = store
+        .execute_unchecked(&format!(
+            "UPDATE category_containers SET container_id = '{}' \
+             WHERE user_id = '{user_id}' AND category_id = '{cat_a}'",
+            board_b.id
+        ))
+        .await
+        .expect_err("cross-workspace UPDATE of container_id must fail");
+    assert!(
+        common::refused_over_a_foreign_key(&bad_update_container),
+        "expected foreign_key_violation on container_id update: {bad_update_container:?}"
+    );
 
     test.teardown().await;
 }

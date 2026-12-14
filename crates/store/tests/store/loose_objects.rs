@@ -588,31 +588,74 @@ async fn a_place_is_taken_and_compared_in_one_spelling() {
     test.teardown().await;
 }
 
-/// A row stored before the rule of one spelling that names a place otherwise keeps
-/// every object: whether it holds a place cannot be told. A record of the trash of
-/// that time comes back as it was.
+/// PostgreSQL enforces non-empty canonical relative storage paths on both `files` and
+/// `file_versions` (`files_path_check`, `file_versions_path_check`).
 #[tokio::test]
-async fn a_row_of_another_spelling_holds_every_place() {
+async fn postgres_rejects_non_canonical_file_paths() {
     let test = common::setup().await;
-    let (board_id, user_id) = board(&test).await;
+    let (board_id, _) = board(&test).await;
     let place = format!("boards/20261112/{board_id}/x.png");
-    test.save_file_record(&file_at(&board_id, &place))
+    let file = file_at(&board_id, &place);
+    test.save_file_record(&file)
         .await
-        .expect("a record");
+        .expect("canonical record");
+    let org_id = test.tenant().org_id().expect("org");
+
+    let bad_paths = [
+        "",
+        "/boards/x.png",
+        "boards/x.png/",
+        "boards//x.png",
+        ".",
+        "..",
+        "./boards/x.png",
+        "boards/../x.png",
+        "boards/.",
+        r"boards\x.png",
+    ];
+    for bad in bad_paths {
+        let escaped = bad.replace('\'', "''");
+        let err = test
+            .execute_unchecked(&format!(
+                "UPDATE files SET path = '{escaped}' WHERE id = '{}'",
+                file.id
+            ))
+            .await
+            .expect_err(&format!("files must reject {bad:?}"));
+        assert!(
+            matches!(
+                err,
+                StoreError::Database(sqlx::Error::Database(ref db))
+                    if db.constraint() == Some("files_path_check")
+            ),
+            "files {bad:?}: {err:?}"
+        );
+        let err = test
+            .execute_unchecked(&format!(
+                "INSERT INTO file_versions (file_id, version, path, size, created_at, org_id) \
+                 VALUES ('{}', 1, '{escaped}', 4, now(), '{org_id}')",
+                file.id
+            ))
+            .await
+            .expect_err(&format!("file_versions must reject {bad:?}"));
+        assert!(
+            matches!(
+                err,
+                StoreError::Database(sqlx::Error::Database(ref db))
+                    if db.constraint() == Some("file_versions_path_check")
+            ),
+            "file_versions {bad:?}: {err:?}"
+        );
+    }
+
+    // Valid FileKey and BlobKey paths are accepted in `file_versions`.
+    let valid_blob = format!("blobs/{}", new_id());
     test.execute_unchecked(&format!(
-        "UPDATE files SET path = 'boards//20261112/{board_id}/x.png'"
+        "INSERT INTO file_versions (file_id, version, path, size, created_at, org_id) \
+         VALUES ('{}', 1, '{valid_blob}', 4, now(), '{org_id}')",
+        file.id
     ))
     .await
-    .expect("a record of the time before the rule");
-    let elsewhere = "boards/20261112/other/y.png";
-    let held = test.held_objects(&[elsewhere], None).await.expect("read");
-    assert!(held.contains(elsewhere), "{held:?}");
-
-    test.delete_container(&board_id, &user_id)
-        .await
-        .expect("the board goes to the trash");
-    test.undelete_container(&board_id, &user_id)
-        .await
-        .expect("it comes back with its record as it was");
+    .expect("canonical path accepted in file_versions");
     test.teardown().await;
 }

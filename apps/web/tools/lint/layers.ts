@@ -284,12 +284,11 @@ const layerOrder: Rule.RuleModule = {
     docs: { description: 'a layer of src/lib imports only from the layers below it' },
     schema: [],
     messages: {
-      unknown:
-        'lib/{{layer}} is not a known layer. Add it to LAYERS in tools/lint/layers.ts and to src/lib/README.md.',
+      unknown: 'lib/{{layer}} is not a known layer. Add it to LAYERS in tools/lint/layers.ts.',
       upward:
-        'lib/{{from}} imports from lib/{{to}}, which is not below it. See src/lib/README.md for the layers.',
+        'lib/{{from}} imports from lib/{{to}}, which is not below it. See LAYERS in tools/lint/layers.ts.',
       never:
-        'lib/{{from}} does not import from lib/{{to}}: it takes values and callbacks instead. See src/lib/README.md.',
+        'lib/{{from}} does not import from lib/{{to}}: it takes values and callbacks instead (LAYERS in tools/lint/layers.ts).',
     },
   },
   create(context) {

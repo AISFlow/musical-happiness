@@ -267,22 +267,6 @@ pub(crate) async fn delete(client: &Client, block: &Block) {
     crate::block_insert::delete_in(client, TEST_WORKSPACE_ID, block).await;
 }
 
-/// Makes the card `card_id` a template in the store, as an older server's `patchBlock`
-/// did: no route makes a card a template now.
-pub(crate) async fn make_template_unchecked(th: &TestServer, card_id: &str) {
-    let store = th.app.store();
-    let mut fields = store
-        .get_block(card_id)
-        .await
-        .expect("the card is stored")
-        .fields;
-    fields.insert("isTemplate".to_owned(), serde_json::Value::Bool(true));
-    store
-        .set_block_fields_unchecked(card_id, &fields)
-        .await
-        .expect("written as an older server would have");
-}
-
 /// Takes the card `card_id` of `board_id` of the test workspace to the trash, alone in
 /// a `batchDeleteCards`.
 pub(crate) async fn trash_card(client: &Client, board_id: &str, card_id: &str) -> ApiResponse {

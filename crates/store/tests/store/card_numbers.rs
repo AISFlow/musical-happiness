@@ -185,7 +185,51 @@ async fn the_cards_of_a_board_are_numbered_from_one_as_they_are_made_and_nothing
 }
 
 #[tokio::test]
-async fn a_card_made_a_template_keeps_its_stored_number_and_restores_it_when_made_a_card_again() {
+async fn postgres_rejects_numbered_card_template_rows() {
+    let test = common::setup().await;
+    let (user_id, _, board_id) = board_of_a_user(&test).await;
+    let first = new_card(&test, &board_id, "card", &user_id).await;
+    assert_eq!(first.number, Some(1));
+    let mut fresh_template = card(&board_id, "fresh template");
+    fresh_template
+        .fields
+        .insert("isTemplate".to_owned(), Value::Bool(true));
+    test.insert_block(&mut fresh_template, &user_id)
+        .await
+        .expect("the fresh template is stored");
+    assert_eq!(fresh_template.number, None);
+
+    for (label, sql) in [
+        (
+            "setting isTemplate=true on a numbered card",
+            format!(
+                "UPDATE blocks SET fields = '{{\"isTemplate\": true}}'::jsonb WHERE id = '{}'",
+                first.id
+            ),
+        ),
+        (
+            "giving a template a card number",
+            format!(
+                "UPDATE blocks SET number = 99 WHERE id = '{}'",
+                fresh_template.id
+            ),
+        ),
+    ] {
+        let err = test.execute_unchecked(&sql).await.expect_err(label);
+        assert!(
+            matches!(
+                err,
+                fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                    if db.constraint() == Some("blocks_template_unnumbered_check")
+            ),
+            "{label}: unexpected constraint error: {err:?}"
+        );
+    }
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_card_made_a_template_clears_its_number_and_takes_a_new_one_if_made_a_card() {
     let test = common::setup().await;
     let (user_id, _, board_id) = board_of_a_user(&test).await;
     let first = new_card(&test, &board_id, "card", &user_id).await;
@@ -204,33 +248,24 @@ async fn a_card_made_a_template_keeps_its_stored_number_and_restores_it_when_mad
         .expect("the view is stored");
     assert_eq!(view.number, None);
 
+    // Patching a card into a template clears its stored number.
     let to_template = patch_fields("isTemplate", Value::Bool(true));
     test.patch_block(&first.id, &to_template, &user_id)
         .await
         .expect("the card becomes a template");
     let as_template = test.get_block(&first.id).await.expect("stored");
-    assert_eq!(
-        as_template.number,
-        Some(1),
-        "DB blocks.number is preserved while it is a template"
-    );
-    assert_eq!(
-        as_template.shown_number(),
-        None,
-        "a template hides its number from clients"
-    );
+    assert_eq!(as_template.number, None, "template has no stored number");
     assert_eq!(
         test.get_card_by_number(&board_id, 1).await.expect("asked"),
         None,
         "get_card_by_number excludes templates"
     );
 
-    // Creating a new card while #1 is a template takes #2 without colliding.
+    // Creating a new card takes #2, never reusing #1.
     let second = new_card(&test, &board_id, "second", &user_id).await;
     assert_eq!(second.number, Some(2));
 
-    // Duplicating a template that holds a preserved number does not collide:
-    // a copy takes a new number, and a template duplicate takes none.
+    // Duplicating a template gives a copy a new number, and a template copy none.
     let copied = common::duplicate_card(&test, &board_id, &first.id, &user_id, DuplicateAs::Copy)
         .await
         .expect("copy from template");
@@ -241,7 +276,7 @@ async fn a_card_made_a_template_keeps_its_stored_number_and_restores_it_when_mad
             .expect("template copy from template");
     assert_eq!(dup_template[0].number, None);
 
-    // Deleting the template to trash and restoring it preserves its hidden number.
+    // Deleting the template to trash and restoring it keeps it unnumbered.
     test.delete_block(&first.id, &user_id)
         .await
         .expect("template deleted");
@@ -249,42 +284,28 @@ async fn a_card_made_a_template_keeps_its_stored_number_and_restores_it_when_mad
         .undelete_block(&first.id, &user_id)
         .await
         .expect("template restored");
-    assert_eq!(restored.number, Some(1));
-    assert_eq!(restored.shown_number(), None);
-    assert_eq!(
-        test.get_card_by_number(&board_id, 1).await.expect("asked"),
-        None
-    );
+    assert_eq!(restored.number, None);
 
-    // Turning it back into an ordinary card restores #1 without consuming #4.
+    // Turning templates into ordinary cards assigns the next available numbers.
     let to_card = patch_fields("isTemplate", Value::Bool(false));
     test.patch_block(&first.id, &to_card, &user_id)
         .await
         .expect("the template becomes a card again");
-    assert_eq!(number_of(&test, &first.id).await, Some(1));
-    assert_eq!(
-        test.get_card_by_number(&board_id, 1)
-            .await
-            .expect("asked")
-            .map(|found| found.id),
-        Some(first.id.clone())
-    );
-
-    // A template that was created without a number takes the next number (#4) when made a card.
+    assert_eq!(number_of(&test, &first.id).await, Some(4));
     test.patch_block(&fresh_template.id, &to_card, &user_id)
         .await
         .expect("fresh template becomes a card");
-    assert_eq!(number_of(&test, &fresh_template.id).await, Some(4));
+    assert_eq!(number_of(&test, &fresh_template.id).await, Some(5));
     assert_eq!(number_of(&test, &view.id).await, None);
     assert_eq!(
         new_card(&test, &board_id, "next", &user_id).await.number,
-        Some(5)
+        Some(6)
     );
     test.teardown().await;
 }
 
 #[tokio::test]
-async fn a_board_deleted_with_a_template_holding_a_preserved_number_restores_cleanly() {
+async fn a_board_deleted_with_an_unnumbered_template_restores_cleanly() {
     let test = common::setup().await;
     let (user_id, _, board_id) = board_of_a_user(&test).await;
     let first = new_card(&test, &board_id, "first", &user_id).await;
@@ -295,22 +316,24 @@ async fn a_board_deleted_with_a_template_holding_a_preserved_number_restores_cle
     test.patch_block(&first.id, &to_template, &user_id)
         .await
         .expect("first becomes a template");
+    assert_eq!(number_of(&test, &first.id).await, None);
     test.delete_container(&board_id, &user_id)
         .await
         .expect("board deleted");
     test.undelete_container(&board_id, &user_id)
         .await
         .expect("board restored");
+    assert_eq!(number_of(&test, &first.id).await, None);
+    assert_eq!(number_of(&test, &second.id).await, Some(2));
 
     let to_card = patch_fields("isTemplate", Value::Bool(false));
     test.patch_block(&first.id, &to_card, &user_id)
         .await
         .expect("first becomes a card again");
-    assert_eq!(number_of(&test, &first.id).await, Some(1));
+    assert_eq!(number_of(&test, &first.id).await, Some(3));
     assert_eq!(
         new_card(&test, &board_id, "third", &user_id).await.number,
-        Some(3),
-        "restoring #1 did not consume #3"
+        Some(4)
     );
     test.teardown().await;
 }

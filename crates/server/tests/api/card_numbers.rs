@@ -466,11 +466,11 @@ async fn assert_template_hides_number_everywhere(
 
     let nothing = no_such_card(ts, board_id).await;
     assert_eq!(
-        by_number(&ts.client, TEST_WS, board_id, "1")
+        by_number(&ts.client, TEST_WS, board_id, "2")
             .await
             .problem(),
         nothing,
-        "getCardByNumber excludes templates"
+        "creating a template does not consume the next card number"
     );
 
     let archive = ts
@@ -498,18 +498,51 @@ async fn assert_template_hides_number_everywhere(
     );
 }
 
-/// A numbered card an older server made a template of keeps its number in storage and
-/// hides it across card, reference, shared-board and `getCardByNumber` routes; back
-/// from the trash too. Its copy is a card with a number of its own, and a template
-/// made from it has none.
+/// PostgreSQL refuses to turn a numbered card into a template without clearing its
+/// number (`blocks_template_unnumbered_check`), and a card template stays unnumbered
+/// across card, reference, shared-board, archive export, trash/restore, and duplicate
+/// routes.
 #[tokio::test]
-async fn a_card_made_a_template_hides_its_number_across_routes() {
+async fn postgres_rejects_numbered_templates_and_templates_stay_unnumbered_across_routes() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let first = create_card(&ts.client, TEST_WS, &board.id, json!({"title": "first"})).await;
     assert_eq!(first.number, Some(1), "first card takes #1");
+
+    // PostgreSQL rejects marking numbered card #1 as a template while it holds a number.
+    let mut fields = ts
+        .app
+        .store()
+        .get_block(&first.id)
+        .await
+        .expect("stored card")
+        .fields;
+    fields.insert("isTemplate".to_owned(), Value::Bool(true));
+    let err = ts
+        .app
+        .store()
+        .set_block_fields_unchecked(&first.id, &fields)
+        .await
+        .expect_err("PostgreSQL rejects a numbered template row");
+    assert!(
+        matches!(
+            err,
+            fvoci_store::StoreError::Database(sqlx::Error::Database(ref db))
+                if db.constraint() == Some("blocks_template_unnumbered_check")
+        ),
+        "unexpected constraint error: {err:?}"
+    );
+
+    let template = create_card(
+        &ts.client,
+        TEST_WS,
+        &board.id,
+        json!({"title": "template", "isTemplate": true}),
+    )
+    .await;
+    assert_eq!(template.number, None, "template has no card number");
 
     let sharing: Value = ts
         .client
@@ -521,20 +554,18 @@ async fn a_card_made_a_template_hides_its_number_across_routes() {
         .ok_json();
     let token = sharing["token"].as_str().expect("a share token");
 
-    // Card #1 made a template, as an older server's `patchBlock` did.
-    crate::blocks::make_template_unchecked(&ts, &first.id).await;
-    assert_template_hides_number_everywhere(&ts, &board.id, &first.id, token).await;
+    assert_template_hides_number_everywhere(&ts, &board.id, &template.id, token).await;
 
-    // Trash & restore while a template: still hidden.
-    crate::blocks::trash_card(&ts.client, &board.id, &first.id)
+    // Trash & restore while a template: still unnumbered.
+    crate::blocks::trash_card(&ts.client, &board.id, &template.id)
         .await
         .check_no_content();
-    let restored: Value = crate::blocks::restore_card(&ts.client, &board.id, &first.id)
+    let restored: Value = crate::blocks::restore_card(&ts.client, &board.id, &template.id)
         .await
         .ok_json();
     assert!(
         restored["cards"][0]["number"].is_null(),
-        "batchRestoreCards hides template number: {restored}"
+        "batchRestoreCards keeps template unnumbered: {restored}"
     );
 
     // Duplicate while template: ordinary copy gets #2, template copy gets None.
@@ -542,7 +573,7 @@ async fn a_card_made_a_template_hides_its_number_across_routes() {
         ts.client
             .post_empty(&format!(
                 "{TEST_WS}/boards/{}/cards/{}/duplicate{query}",
-                board.id, first.id
+                board.id, template.id
             ))
             .await
             .created_json()

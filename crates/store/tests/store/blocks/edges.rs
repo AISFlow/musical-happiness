@@ -756,7 +756,7 @@ async fn deleting_blocks_that_hold_files_leaves_the_file_records() {
     let mut blocks: Vec<Block> = [
         (0, "attachment", "fileId", "direct.png"),
         (1, "attachment", "fileId", "image.png"),
-        (1, "attachment", "attachmentId", "attachment.pdf"),
+        (1, "attachment", "fileId", "attachment.pdf"),
         (0, "attachment", "fileId", "untouched.png"),
     ]
     .into_iter()

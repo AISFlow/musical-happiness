@@ -5,8 +5,8 @@
  *
  * It is a getter because a sortable reads its options when it is attached,
  * inside the effect that attaches it: a change of the setting attaches it
- * anew. It is here and not in lib/drag because that layer does not know the
- * reader's settings (src/lib/README.md).
+ * anew. It is here and not in lib/drag because that lower layer does not
+ * depend on the reader's settings.
  */
 import { display } from '$lib/display.svelte.ts';
 

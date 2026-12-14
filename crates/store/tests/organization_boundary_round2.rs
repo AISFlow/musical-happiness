@@ -487,9 +487,9 @@ async fn a_category_takes_a_board_of_its_organization_or_a_template() {
         ..Container::default()
     };
     system
-        .insert_container(&mut template, &user_id)
+        .insert_container(&mut template, "")
         .await
-        .expect("the template is stored");
+        .expect("the built-in template is stored");
     let category = |store: &Store, workspace_id: &str| {
         let category = Category {
             id: new_id(),

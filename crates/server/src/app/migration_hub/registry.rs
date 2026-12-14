@@ -43,42 +43,23 @@ pub enum MigrationFormat {
     /// Native fvoci v1 `.fvoci` / `.zip` archive (`version.json` + `container.jsonl`).
     Fvoci,
     /// Notion Markdown & CSV `.zip` export (including nested `.zip` archives).
-    #[serde(alias = "notion_zip")]
     Notion,
     /// Obsidian vault or plain Markdown folder `.zip` export (`[[wikilinks]]`, `#tags`).
-    #[serde(alias = "obsidian_zip", alias = "markdown_zip")]
     Obsidian,
     /// Trello board `.json` export.
-    #[serde(alias = "trello_json")]
     Trello,
     /// Structured office document (`.hwp`, `.hwpx`, `.docx`) imported as a Wiki page.
-    #[serde(
-        alias = "office_document",
-        alias = "hwp",
-        alias = "hwpx",
-        alias = "docx"
-    )]
     Document,
     /// Tabular spreadsheet (`.xlsx`, `.csv`, `.tsv`) imported as a Board with typed cards.
-    #[serde(alias = "xlsx", alias = "csv", alias = "tsv")]
     Spreadsheet,
     /// Anki deck package (`.apkg`: `collection.anki21` or `collection.anki2` and its
     /// `media`) imported as the importer's own FSRS cards, its media in a private course.
-    #[serde(alias = "apkg")]
     Anki,
     /// A bibliography (EndNote XML or `.enw`, BibTeX `.bib`, RIS `.ris`) imported into
     /// the importer's paper library, deduplicated by DOI or citekey.
-    #[serde(
-        alias = "endnote",
-        alias = "enw",
-        alias = "bibtex",
-        alias = "bib",
-        alias = "ris"
-    )]
     Bibliography,
     /// IMS Common Cartridge (`.imscc`, as Canvas and Moodle export a course) imported as
     /// a Course: its modules as chapters and units, its pages, quizzes and files in them.
-    #[serde(alias = "imscc", alias = "canvas", alias = "moodle")]
     CommonCartridge,
     /// An RFC 5545 iCalendar `.ics` (Google, Apple or Outlook Calendar), as a board.
     Ics,
@@ -87,7 +68,6 @@ pub enum MigrationFormat {
     /// A `TickTick` CSV or JSON backup, as a board.
     Ticktick,
     /// A Microsoft To Do CSV or JSON export, as a board.
-    #[serde(alias = "mstodo")]
     MsTodo,
     /// A Day One `.zip` journal, which goes into a diary of the member's own space only
     /// and is refused here.
@@ -109,7 +89,6 @@ pub enum MigrationFormat {
     /// A Bear backup, `TextPack` or `.zip` of `TextBundles`, as a wiki.
     Bear,
     /// Apple Notes exported as HTML or Markdown in a `.zip`, as a wiki.
-    #[serde(alias = "applenotes")]
     AppleNotes,
     /// A Logseq graph `.zip`, its pages and journals as a wiki.
     Logseq,
@@ -198,24 +177,12 @@ impl FromStr for MigrationFormat {
     type Err = ParseMigrationFormatError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.trim() {
-            "fvoci" => Ok(Self::Fvoci),
-            "notion" | "notion_zip" => Ok(Self::Notion),
-            "obsidian" | "obsidian_zip" | "markdown_zip" => Ok(Self::Obsidian),
-            "trello" | "trello_json" => Ok(Self::Trello),
-            "document" | "office_document" | "hwp" | "hwpx" | "docx" => Ok(Self::Document),
-            "spreadsheet" | "xlsx" | "csv" | "tsv" => Ok(Self::Spreadsheet),
-            "anki" | "apkg" => Ok(Self::Anki),
-            "bibliography" | "endnote" | "enw" | "bibtex" | "bib" | "ris" => Ok(Self::Bibliography),
-            "common_cartridge" | "imscc" | "canvas" | "moodle" => Ok(Self::CommonCartridge),
-            "ms_todo" | "mstodo" => Ok(Self::MsTodo),
-            "apple_notes" | "applenotes" => Ok(Self::AppleNotes),
-            other => MIGRATION_REGISTRY
-                .iter()
-                .map(|row| row.format)
-                .find(|format| format.import_format().is_some() && format.as_str() == other)
-                .ok_or_else(|| ParseMigrationFormatError(other.to_owned())),
-        }
+        let trimmed = value.trim();
+        MIGRATION_REGISTRY
+            .iter()
+            .map(|row| row.format)
+            .find(|format| format.as_str() == trimmed)
+            .ok_or_else(|| ParseMigrationFormatError(trimmed.to_owned()))
     }
 }
 
@@ -333,6 +300,49 @@ mod tests {
             assert_ne!(desc.source_product, "");
             assert_ne!(desc.extensions.len(), 0);
             assert_eq!(format.as_str().parse::<MigrationFormat>(), Ok(format));
+            let json = serde_json::to_string(&format).expect("serialize format");
+            assert_eq!(
+                serde_json::from_str::<MigrationFormat>(&json).expect("deserialize format"),
+                format
+            );
+        }
+    }
+
+    #[test]
+    fn non_canonical_migration_format_aliases_are_rejected() {
+        for rejected in [
+            "notion_zip",
+            "obsidian_zip",
+            "markdown_zip",
+            "trello_json",
+            "office_document",
+            "hwp",
+            "hwpx",
+            "docx",
+            "xlsx",
+            "csv",
+            "tsv",
+            "apkg",
+            "endnote",
+            "enw",
+            "bibtex",
+            "bib",
+            "ris",
+            "imscc",
+            "canvas",
+            "moodle",
+            "mstodo",
+            "applenotes",
+        ] {
+            assert!(
+                rejected.parse::<MigrationFormat>().is_err(),
+                "{rejected:?} must not parse as a MigrationFormat"
+            );
+            let json = serde_json::to_string(rejected).expect("json string");
+            assert!(
+                serde_json::from_str::<MigrationFormat>(&json).is_err(),
+                "{rejected:?} must not deserialize as a MigrationFormat"
+            );
         }
     }
 

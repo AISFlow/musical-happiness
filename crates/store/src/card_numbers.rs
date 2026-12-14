@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::{Block, BlockType};
+use fvoci_model::Block;
 
 use crate::Store;
 use crate::blocks::{LAST_COMMENT_AT_COLUMN, fetch_blocks, select_blocks};
@@ -147,12 +147,10 @@ impl Store {
 }
 
 /// Gives `block` the number it is stored with: that of the block as it was stored,
-/// `stored` (`None` for a new block); the board's next one if that had none and the
-/// block takes one; for a card template, whatever number `stored` already held (so
-/// turning an ordinary card into a template preserves its number in storage and turning
-/// it back restores it without consuming a new one, while a template created from
-/// scratch stays unnumbered); and none for any other block. What the block came with is
-/// not asked: a new block, also a copy or an import, is a new card. Its board is held.
+/// `stored` (`None` for a new block), or the board's next one if that had none and the
+/// block takes one; and none for card templates or any other block (enforced by
+/// `blocks_template_unnumbered_check`). What the block came with is not asked: a new
+/// block, also a copy or an import, is a new card. Its board is held.
 pub(crate) async fn number_written(
     scope: &mut Scope<'_>,
     block: &mut Block,
@@ -163,8 +161,6 @@ pub(crate) async fn number_written(
             Some(number) => Some(number),
             None => Some(take_next(scope, &block.container_id).await?),
         }
-    } else if block.block_type == BlockType::Card && block.is_template() {
-        stored.and_then(|stored| stored.number)
     } else {
         None
     };
@@ -172,9 +168,9 @@ pub(crate) async fn number_written(
 }
 
 /// Gives the blocks of one deletion that come back from the trash the numbers they
-/// come back with: each its own (including a preserved number on a card template), and
-/// the board's next ones, in the order they were made, to the ordinary cards that went
-/// to the trash before cards had numbers. Their board is held.
+/// come back with: each ordinary card keeps its own (or takes the board's next in
+/// creation order if unnumbered), while templates and other blocks have none. Their
+/// board is held.
 pub(crate) async fn number_restored(
     scope: &mut Scope<'_>,
     restored: &mut [Block],
@@ -185,7 +181,7 @@ pub(crate) async fn number_restored(
             if block.number.is_none() {
                 unnumbered.push(block);
             }
-        } else if !(block.block_type == BlockType::Card && block.is_template()) {
+        } else {
             block.number = None;
         }
     }

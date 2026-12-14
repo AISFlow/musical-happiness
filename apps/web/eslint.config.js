@@ -8,7 +8,7 @@ import svelteConfig from './svelte.config.js';
 import { noBrowserDialogs } from './tools/lint/dialogs.ts';
 import layers from './tools/lint/layers.ts';
 
-/** Code written by the shadcn-svelte CLI. See src/lib/ui/README.md. */
+/** Code written by the shadcn-svelte CLI. */
 const GENERATED_UI = ['src/lib/ui/**', 'src/lib/hooks/**', 'src/lib/utils.ts'];
 
 export default ts.config(
@@ -67,13 +67,13 @@ export default ts.config(
     },
   },
   {
-    // See src/lib/features/README.md.
+    // Feature isolation and layer ordering (LAYERS in tools/lint/layers.ts).
     files: ['src/lib/**'],
     plugins: { fvoci: layers },
     rules: { 'fvoci/feature-boundaries': 'error', 'fvoci/layer-order': 'error' },
   },
   {
-    // Screens reach data through lib/state. See src/lib/README.md.
+    // Screens reach data through lib/state (tools/lint/layers.ts).
     files: ['src/**'],
     ignores: [
       'src/lib/state/**',

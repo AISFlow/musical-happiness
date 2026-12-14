@@ -333,8 +333,8 @@ impl Store {
                 provider_id: provider.id.clone(),
                 org_id: provider.org_id.clone(),
                 issuer: provider.issuer.clone(),
-                subject: Some(subject),
-                revision: Some(provider.revision),
+                subject,
+                revision: provider.revision,
             });
             sessions::insert_session(scope, session, token_digest).await?;
             Ok(Ok(Applied {

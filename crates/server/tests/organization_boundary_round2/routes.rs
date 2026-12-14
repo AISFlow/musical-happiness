@@ -543,12 +543,11 @@ async fn a_category_path_rejects_a_board_the_user_is_on_in_a_workspace_they_are_
     );
 }
 
-/// A board of another workspace that was filed under a category before the categories
-/// took the boards of their own workspace only does not keep the category from being
-/// deleted: the boards of the workspace move to its default category, and that board
-/// to the default category of its own workspace, which the user works in.
+/// PostgreSQL refuses filing another workspace's board in a category
+/// (`category_containers_container_of_its_organization`), while a local board moves to
+/// its default category when deleted.
 #[tokio::test]
-async fn deleting_a_category_files_a_board_of_another_workspace_in_its_own() {
+async fn postgres_rejects_filing_a_board_of_another_workspace_in_a_category() {
     let ts = Setup::native().start().await.init_basic().await;
     let user_id = ts.client.me().await.id;
     let ours = ts
@@ -560,47 +559,40 @@ async fn deleting_a_category_files_a_board_of_another_workspace_in_its_own() {
     let category = ts
         .app
         .create_category(fvoci_model::Category {
-            name: "Earlier".to_owned(),
+            name: "Local".to_owned(),
             user_id: user_id.clone(),
             workspace_id: ROOT_WORKSPACE_ID.to_owned(),
             ..fvoci_model::Category::default()
         })
         .await
-        .expect("the category is made");
-    ts.app
-        .store()
-        .add_update_category_container(
-            &user_id,
-            &category.id,
-            &[ours.id.clone(), theirs.id.clone()],
-        )
+        .expect("category");
+    let store = ts.app.store();
+    let both = [ours.id.clone(), theirs.id.clone()];
+    let rejected = store
+        .add_update_category_container(&user_id, &category.id, &both)
+        .await;
+    assert!(
+        rejected.is_err_and(|e| e.is_not_found()),
+        "cross-workspace filing rejected"
+    );
+    store
+        .add_update_category_container(&user_id, &category.id, std::slice::from_ref(&ours.id))
         .await
-        .expect("both boards are filed as they could be before");
+        .expect("same-workspace filing");
     let deleted = ts
         .client
         .delete(&format!("{ROOT_WS}/categories/{}", category.id))
         .await
         .status;
-    let mut filed = Vec::new();
-    for workspace_id in [ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID] {
-        let boards: Vec<String> = sidebar(&ts.client, &format!("/w/{workspace_id}"))
-            .await
-            .iter()
-            .flat_map(|entry| &entry.container_metadata)
-            .map(|metadata| metadata.container_id.clone())
-            .collect();
-        filed.push(boards);
-    }
+    let boards: Vec<String> = sidebar(&ts.client, &format!("/w/{ROOT_WORKSPACE_ID}"))
+        .await
+        .into_iter()
+        .flat_map(|e| e.container_metadata)
+        .map(|m| m.container_id)
+        .collect();
     ts.teardown().await;
-    assert_eq!(deleted, StatusCode::NO_CONTENT, "the category is deleted");
-    assert!(
-        filed[0].contains(&ours.id) && !filed[0].contains(&theirs.id),
-        "the workspace's board stayed in its sidebar, the other's left it: {filed:?}"
-    );
-    assert!(
-        filed[1].contains(&theirs.id),
-        "the other workspace's board is in its own sidebar: {filed:?}"
-    );
+    assert_eq!(deleted, StatusCode::NO_CONTENT);
+    assert!(boards.contains(&ours.id) && !boards.contains(&theirs.id));
 }
 
 /// A live link that lets members into the workspace, made by `maker`: its identifier.

@@ -25,8 +25,8 @@ pub use error::BlockError;
 
 pub use fields::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_VALUES_FIELD,
-    CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, TEMPLATE_FIELD,
-    VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, drop_attachments,
+    CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD, TEMPLATE_FIELD, VIEW_FILTER_FIELD,
+    VIEW_TYPE_FIELD, drop_attachments,
 };
 
 use field_kinds::{
@@ -161,29 +161,22 @@ impl Block {
     /// and each one stored after it the next number; a card keeps its number while it is
     /// one, and a number is never given again, also once its card is gone. A card that
     /// is copied or imported is a new card with a new number; a card that comes back
-    /// from the trash has its own. A card made a template keeps its number in storage so
-    /// turning it back into a card restores its old number without consuming a new one,
-    /// while hiding it until then; a block that stops being a card loses its number.
+    /// from the trash has its own. Templates and blocks of any other type have no number.
     #[must_use]
     pub fn takes_number(&self) -> bool {
         self.block_type == BlockType::Card && !self.is_template()
     }
 
     /// The card's number as shown to clients: `Some(number)` only while the block takes
-    /// a number ([`Self::takes_number`]). A card template preserves its stored number in
-    /// the database but hides it from responses until it becomes an ordinary card again.
+    /// a number ([`Self::takes_number`]).
     #[must_use]
     pub fn shown_number(&self) -> Option<u32> {
         self.takes_number().then_some(self.number).flatten()
     }
 
-    /// The block as it leaves the server: without a number it does not take now
-    /// ([`Self::takes_number`]), nor a field a block of its type may not have now
-    /// ([`Self::drop_malformed_fields`]: a view's member that no view has any more, as a
-    /// board stored before may hold, or a card's place too long). A card template keeps
-    /// its number in storage, to have it again once it is a card again; no response,
-    /// broadcast, webhook or archive shows it until then, and an archive the server
-    /// writes is one it reads back. Asked where a block leaves, not where it is read.
+    /// The block as it leaves the server: without a number it does not take
+    /// ([`Self::takes_number`]), nor a malformed field ([`Self::drop_malformed_fields`]).
+    /// Asked where a block leaves, not where it is read.
     #[must_use]
     pub fn outward(mut self) -> Self {
         if !self.takes_number() {
@@ -391,9 +384,8 @@ impl Block {
         }
     }
 
-    /// The stored names of the files the block shows, each once: the file of an
-    /// attachment block (`fileId`, or failing that `attachmentId`), and the images and
-    /// file blocks of the body.
+    /// The stored names of the files the block shows, each once: the `fileId` of an
+    /// attachment block, and the images and file blocks of the body.
     #[must_use]
     pub fn shown_files(&self) -> Vec<String> {
         if self.block_type == BlockType::Attachment {

@@ -74,9 +74,9 @@ const SETTINGS_KEY = 'fvoci:memory-settings';
 async function keepSettings(backend: Backend): Promise<void> {
   const saved = readStoredJson(SETTINGS_KEY);
   try {
-    // Only the settings this version knows, each read as it would be from
-    // the server: a name it no longer has (one saved by an older version) is
-    // left out, not refused with all the others.
+    // Only the settings the current contract knows, each read as it would be
+    // from the server: any unrecognized stored key is left out rather than
+    // rejecting all the others.
     if (saved)
       await backend.patchSettings({
         ...readRegionalSettings(saved),

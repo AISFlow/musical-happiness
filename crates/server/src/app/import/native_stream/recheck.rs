@@ -159,15 +159,17 @@ fn recheck_planned_fields_blocking(
             &plan.relations,
             UnmatchedRelation::Dropped,
         );
-        if block.block_type == BlockType::Attachment {
-            for key in ["fileId", "attachmentId"] {
-                if let Some(old) = block.fields.get(key).and_then(Value::as_str) {
-                    let simulated = staged_names.get(old).cloned().unwrap_or_default();
-                    block
-                        .fields
-                        .insert(key.to_owned(), Value::String(simulated));
-                }
-            }
+        if block.block_type == BlockType::Attachment
+            && let Some(old) = block
+                .fields
+                .get(fvoci_model::ATTACHMENT_FILE_FIELD)
+                .and_then(Value::as_str)
+        {
+            let simulated = staged_names.get(old).cloned().unwrap_or_default();
+            block.fields.insert(
+                fvoci_model::ATTACHMENT_FILE_FIELD.to_owned(),
+                Value::String(simulated),
+            );
         }
         block.validate().map_err(|source| {
             AppError::from(StoreError::InvalidBlock {

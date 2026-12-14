@@ -306,9 +306,8 @@ struct SessionRow {
 }
 
 impl From<SessionRow> for Session {
-    /// The session of `row`, whose origin is the provider, its organization and its
-    /// issuer, or none of them (the schema holds them so), with the subject where the
-    /// session knows it.
+    /// The session of `row`, whose origin columns are all present or all `NULL`
+    /// (`sessions_login_origin_check`).
     fn from(row: SessionRow) -> Self {
         Session {
             id: row.id.to_string(),
@@ -321,8 +320,8 @@ impl From<SessionRow> for Session {
                 provider_id: provider_id.to_string(),
                 org_id: row.login_org_id.map_or_default(|org_id| org_id.to_string()),
                 issuer: row.login_issuer.unwrap_or_default(),
-                subject: row.login_subject,
-                revision: row.login_revision,
+                subject: row.login_subject.unwrap_or_default(),
+                revision: row.login_revision.unwrap_or_default(),
             }),
             password_confirmed_at: row.password_confirmed_at.map(|PgTime(millis)| millis),
             // The schema holds the two together and the method to its two words.
@@ -427,8 +426,8 @@ pub(crate) async fn end_sessions_of_origin(
 }
 
 /// Ends the sessions of a user made for `identity`, through a provider of its issuer
-/// in whichever organization, and those of its issuer that know no subject
-/// ([`LoginOrigin::is_of_identity`]): for when the user unlinks that identity.
+/// in whichever organization ([`LoginOrigin::is_of_identity`]): for when the user unlinks
+/// that identity.
 pub(crate) async fn end_sessions_of_identity(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -436,11 +435,7 @@ pub(crate) async fn end_sessions_of_identity(
 ) -> Result<SessionsEnded, StoreError> {
     let mut sql = delete_sessions_where_user(scope, user_id);
     sql.push_bind(" AND login_issuer = ", identity.issuer)
-        .push_bind(
-            " AND (login_subject IS NULL OR login_subject = ",
-            identity.subject,
-        )
-        .push(")");
+        .push_bind(" AND login_subject = ", identity.subject);
     scope.execute(sql).await?;
     api_tokens::revoke_of_identity(scope, user_id, identity).await?;
     Ok(SessionsEnded::new(EndedSessionScope::Identity {
@@ -578,16 +573,11 @@ pub(crate) async fn insert_session(
         )
         .push_bind(
             ", ",
-            Param::OptText(
-                session
-                    .login
-                    .as_ref()
-                    .and_then(|login| login.subject.clone()),
-            ),
+            Param::OptText(session.login.as_ref().map(|login| login.subject.clone())),
         )
         .push_bind(
             ", ",
-            Param::OptInt(session.login.as_ref().and_then(|login| login.revision)),
+            Param::OptInt(session.login.as_ref().map(|login| login.revision)),
         )
         .push(")")
         .of_account(&session.user_id);

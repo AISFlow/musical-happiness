@@ -29,6 +29,44 @@ pub(crate) const GUARD: Guard = Guard {
           stood for",
 };
 
+pub(crate) const ALLOWLIST_GUARD: Guard = Guard {
+    name: "tracked .md and .txt files outside the allowlist",
+    switch: Switch::On,
+    fix: "remove the unapproved .md or .txt file, or fold its content into code, tests, \
+          or docs/configuration.md",
+};
+
+/// Exact tracked `.md` paths approved outside `.agents/skills/**/*.md`.
+const APPROVED_MD_FILES: [&str; 7] = [
+    "README.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "contracts/websocket.md",
+    "docs/configuration.md",
+    "docs/fvoci-cdn.md",
+    "deploy/oci-embed/README.md",
+];
+
+/// Directory prefix under which skill Markdown files (`.agents/skills/**/*.md`) are approved.
+const APPROVED_SKILLS_MD_PREFIX: &str = ".agents/skills/";
+
+/// Exact tracked `.txt` paths approved outside `apps/web/tools/fonts/charsets/*.txt`.
+const APPROVED_TXT_FILES: [&str; 10] = [
+    "crates/analyzer/dictionary/NOTICE.txt",
+    "crates/server/tests/api/role_table/board.txt",
+    "crates/server/tests/api/role_table/wiki.txt",
+    "crates/server/tests/regression/golden/permissions_open.txt",
+    "crates/server/tests/regression/golden/permissions_private.txt",
+    "apps/web/tools/licenses/OFL-1.1.txt",
+    "apps/web/tools/licenses/rhwp-adobe-afm.txt",
+    "apps/web/tools/licenses/rhwp-wasm-crates.txt",
+    "apps/web/tools/licenses/tidy-wasm-crates.txt",
+    "apps/web/tools/licenses/tidy-wasm-license.txt",
+];
+
+/// Directory prefix under which direct font charset `.txt` files are approved.
+const APPROVED_CHARSET_TXT_PREFIX: &str = "apps/web/tools/fonts/charsets/";
+
 /// The manifest of a copy of another repository, and the directory beside it that holds
 /// the copy.
 const UPSTREAM_MANIFEST: &str = "upstream.json";
@@ -37,19 +75,10 @@ const UPSTREAM: &str = "upstream/";
 /// The files that make a directory a package.
 const PACKAGE_MANIFESTS: [&str; 2] = ["package.json", "Cargo.toml"];
 
-/// The guard's places in the repository.
-///
-/// # Errors
-///
-/// Fails if git cannot list the files or one cannot be read.
-pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
-    let root = workspace.root();
+/// Lists all tracked files and the subset copied from upstream repositories via
+/// `upstream.json` manifests.
+fn tracked_and_copies(root: &Path) -> Result<(Vec<String>, BTreeSet<String>)> {
     let files = names::tracked_files(root)?;
-    let top: BTreeSet<String> = files
-        .iter()
-        .filter_map(|file| file.split('/').next())
-        .map(str::to_owned)
-        .collect();
     let mut copies = BTreeSet::new();
     for manifest in files
         .iter()
@@ -59,6 +88,22 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
             .with_context(|| format!("reading {manifest}"))?;
         copies.extend(copied(manifest, &text).with_context(|| format!("reading {manifest}"))?);
     }
+    Ok((files, copies))
+}
+
+/// The guard's places in the repository.
+///
+/// # Errors
+///
+/// Fails if git cannot list the files or one cannot be read.
+pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
+    let root = workspace.root();
+    let (files, copies) = tracked_and_copies(root)?;
+    let top: BTreeSet<String> = files
+        .iter()
+        .filter_map(|file| file.split('/').next())
+        .map(str::to_owned)
+        .collect();
     let mut places = Vec::new();
     for file in files.iter().filter(|file| !copies.contains(*file)) {
         let text =
@@ -66,6 +111,47 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
         places.extend(find(root, &top, file, &text)?);
     }
     Ok((format!("{} files", files.len()), places))
+}
+
+/// Checks every tracked non-vendored `.md` and `.txt` file against the allowlist.
+///
+/// # Errors
+///
+/// Fails if git cannot list the files or an `upstream.json` manifest cannot be read.
+pub(crate) fn allowlist_places(workspace: &Workspace) -> Result<Found> {
+    let (files, copies) = tracked_and_copies(workspace.root())?;
+    let places = find_unapproved(&files, &copies);
+    Ok((format!("{} files", files.len()), places))
+}
+
+/// Returns a [`Place`] for each tracked non-vendored `.md`/`.txt` file outside the
+/// approved allowlist.
+fn find_unapproved(files: &[String], copies: &BTreeSet<String>) -> Vec<Place> {
+    files
+        .iter()
+        .filter(|file| !copies.contains(*file) && !is_approved_doc_or_txt(file))
+        .map(|file| Place::new(file, 1, "unapproved tracked .md/.txt file"))
+        .collect()
+}
+
+/// Whether `path` is outside `.md`/`.txt` or belongs to the approved allowlist.
+pub(crate) fn is_approved_doc_or_txt(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return true;
+    };
+    if ext.eq_ignore_ascii_case("md") {
+        return APPROVED_MD_FILES.contains(&path)
+            || (path.starts_with(APPROVED_SKILLS_MD_PREFIX) && ext == "md" && name != ".md");
+    }
+    if ext.eq_ignore_ascii_case("txt") {
+        return APPROVED_TXT_FILES.contains(&path)
+            || path
+                .strip_prefix(APPROVED_CHARSET_TXT_PREFIX)
+                .and_then(|rest| rest.strip_suffix(".txt"))
+                .is_some_and(|stem| !stem.is_empty() && !stem.contains('/'));
+    }
+    true
 }
 
 /// The files, from the root, that the `upstream.json` at `manifest` with the text
@@ -228,6 +314,77 @@ mod tests {
             )
             .expect("the manifest reads"),
             ["vendor/x/upstream/LICENSE", "vendor/x/upstream/src/a.ts"]
+        );
+    }
+
+    #[test]
+    fn approved_md_and_txt_files_pass_and_unapproved_ones_are_rejected() {
+        for approved in [
+            "README.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "contracts/websocket.md",
+            "docs/configuration.md",
+            "docs/fvoci-cdn.md",
+            "deploy/oci-embed/README.md",
+            ".agents/skills/rust-best-practices/SKILL.md",
+            ".agents/skills/rust-best-practices/references/effective-rust.md",
+            "crates/analyzer/dictionary/NOTICE.txt",
+            "crates/server/tests/api/role_table/board.txt",
+            "crates/server/tests/api/role_table/wiki.txt",
+            "crates/server/tests/regression/golden/permissions_open.txt",
+            "crates/server/tests/regression/golden/permissions_private.txt",
+            "apps/web/tools/fonts/charsets/joyo.txt",
+            "apps/web/tools/licenses/OFL-1.1.txt",
+            "apps/web/tools/licenses/tidy-wasm-license.txt",
+            "crates/server/src/lib.rs",
+        ] {
+            assert!(is_approved_doc_or_txt(approved), "{approved} must pass");
+        }
+        for rejected in [
+            "HANDOFF.md",
+            "docs/handoff.md",
+            "apps/web/docs/handoff.md",
+            "apps/web/docs/notes.md",
+            "apps/web/src/lib/README.md",
+            "apps/web/src/lib/components/README.md",
+            "apps/web/src/lib/features/README.md",
+            "apps/web/src/lib/ui/README.md",
+            "crates/server/assets/templates/README.md",
+            "README.MD",
+            "notes.txt",
+            "xtask/exceptions.txt",
+            "apps/web/tools/fonts/charsets/nested/sub.txt",
+            "apps/web/tools/fonts/charsets/.txt",
+            "apps/web/tools/licenses/extra.txt",
+        ] {
+            assert!(!is_approved_doc_or_txt(rejected), "{rejected} must fail");
+        }
+    }
+
+    #[test]
+    fn allowlist_excludes_vendored_upstream_md_and_txt_files() {
+        let files = vec![
+            "README.md".to_owned(),
+            "vendor/rhwp-studio/upstream/README.md".to_owned(),
+            "vendor/rhwp-studio/upstream/LICENSE.txt".to_owned(),
+            "docs/unapproved.md".to_owned(),
+            "stray.txt".to_owned(),
+        ];
+        let copies = BTreeSet::from([
+            "vendor/rhwp-studio/upstream/README.md".to_owned(),
+            "vendor/rhwp-studio/upstream/LICENSE.txt".to_owned(),
+        ]);
+        let found: Vec<String> = find_unapproved(&files, &copies)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_places(
+            &found,
+            &[
+                ("docs/unapproved.md:1", "unapproved tracked .md/.txt file"),
+                ("stray.txt:1", "unapproved tracked .md/.txt file"),
+            ],
         );
     }
 }

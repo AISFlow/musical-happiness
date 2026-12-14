@@ -450,9 +450,6 @@ struct Inner {
     observer: std::sync::OnceLock<Box<dyn Observer>>,
     visibility: visibility::Visibility,
     revisions: revisions::Revisions,
-    /// Whether rows name places of the file storage otherwise than the one way, once
-    /// asked ([`Store::other_spellings_stored`]).
-    other_spellings: tokio::sync::OnceCell<bool>,
     /// Monotonic clock shared across operations on this store.
     clock: clock::Clock,
     /// Who may run a board's automations: set once by the server

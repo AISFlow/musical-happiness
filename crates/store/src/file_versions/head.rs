@@ -51,8 +51,8 @@ pub(super) async fn lock_version_blobs(
     Ok(locked)
 }
 
-/// Deletes versions `<= cutoff` of `file_id`, dooming legacy objects and recording `-1`
-/// blob reference deltas into `blob_deltas`, returning the pruned byte total.
+/// Deletes versions `<= cutoff` of `file_id`, dooming direct `FileKey` objects and
+/// recording `-1` blob reference deltas into `blob_deltas`, returning the pruned byte total.
 ///
 /// A version a revision seal names stays, past the count kept, as a sealed body version
 /// does: its bytes are what the seal is verified against. It is found by equality on

@@ -811,10 +811,12 @@ async fn a_file_only_a_synced_block_shows_is_kept_until_nothing_shows_it() {
     let ws = test.workspace_id.clone();
     let (board, _) =
         make_container_and_block(&test, &ws, ContainerKind::Board, BlockType::Card, &user_id).await;
+    let stored_name = format!("{}.png", new_id());
     let file = fvoci_model::FileRecord {
         id: new_id(),
         container_id: board.id.clone(),
-        stored_name: format!("{}.png", new_id()),
+        path: format!("boards/{}/{stored_name}", board.id),
+        stored_name,
         created_at: now_millis(),
         name: "Diagram".to_owned(),
         extension: ".png".to_owned(),

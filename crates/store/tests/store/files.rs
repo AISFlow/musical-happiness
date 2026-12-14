@@ -31,6 +31,7 @@ async fn file_store() {
         container_id: board_id.clone(),
         stored_name: "7salesreport.sales".to_owned(),
         created_at: now_millis(),
+        path: format!("boards/{board_id}/7salesreport.sales"),
         name: "Dunder Mifflin Sales Report 2022".to_owned(),
         extension: ".sales".to_owned(),
         size: 112_233,

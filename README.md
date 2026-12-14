@@ -61,7 +61,7 @@ To deploy with Docker Compose, copy `docker/.env.example` to `docker/.env` once:
 cp docker/.env.example docker/.env
 ```
 
-Edit `docker/.env` and set the four required secrets (`POSTGRES_PASSWORD`, `FVOCI_DB_PASSWORD`, `FVOCI_SECRET_KEY`, and `FVOCI_METRICS_TOKEN`) as `HANDOFF.md` Section 3.3 describes.
+Edit `docker/.env` and set the four required secrets (`POSTGRES_PASSWORD`, `FVOCI_DB_PASSWORD`, `FVOCI_SECRET_KEY`, and `FVOCI_METRICS_TOKEN`); see [docs/configuration.md](docs/configuration.md) for all required variables.
 Then start the stack (add `--profile proxy` on a dedicated host to include Traefik v3 on HTTPS `:443`):
 
 ```bash
@@ -70,9 +70,8 @@ docker compose -f docker/compose.yaml up -d --wait
 
 ## Documentation
 
-- [HANDOFF.md](HANDOFF.md) — Maintainer handoff, release runbook, and capability inventory.
 - [docs/configuration.md](docs/configuration.md) — Configuration keys, environment variables, Docker operations, and entitlements matrix (test-verified against `crates/server/src/config.rs`).
-- [docs/handoff.md](docs/handoff.md) and [apps/web/docs/handoff.md](apps/web/docs/handoff.md) — Server and web development guides.
 - [docs/fvoci-cdn.md](docs/fvoci-cdn.md) — Traefik v3 (`:443`), `zstd`/`br`/`gzip`, CloudFront, and Cloudflare CDN/WAF/Tunnel setup.
+- [contracts/websocket.md](contracts/websocket.md) — WebSocket protocol reference.
 - [deploy/oci-embed/README.md](deploy/oci-embed/README.md) — Optional OCI Ampere A1 arm64 `BAAI/bge-m3` two-lane embedding service setup.
 - [LICENSE](LICENSE) and [NOTICE](NOTICE) — MIT license and generated third-party notices.

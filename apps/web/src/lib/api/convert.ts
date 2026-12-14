@@ -356,15 +356,14 @@ export function commentVersionOf(version: Schemas['CommentVersion']): CommentVer
 }
 
 /**
- * An attachment block. Its file is `fields.fileId` (older blocks name it
- * `attachmentId`, which the server takes too) and its name the title. Its
+ * An attachment block. Its file is `fields.fileId` and its name the title. Its
  * size and type are in its fields when this app made it (`createAttachment`);
  * a block another client made may have neither: they are 0 and empty, and
  * the screen leaves an unknown size out.
  */
 export function attachmentOf(block: Schemas['Block']): Attachment {
   const fields = block.fields;
-  const file = fields.fileId ?? fields.attachmentId;
+  const file = fields.fileId;
   return {
     ...blockOf(block),
     type: 'attachment',

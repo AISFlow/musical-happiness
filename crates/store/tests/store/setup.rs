@@ -119,10 +119,12 @@ const WRITES_AT_ONCE: usize = 40;
 /// since the store does not look for the board first. The store reads that refusal as
 /// "the board is not found".
 fn record_for_no_board(stored_name: String) -> FileRecord {
+    let path = format!("boards/missing/{stored_name}");
     FileRecord {
         id: new_id(),
         container_id: new_id(),
         stored_name,
+        path,
         ..FileRecord::default()
     }
 }

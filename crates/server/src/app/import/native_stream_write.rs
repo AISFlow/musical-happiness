@@ -472,17 +472,19 @@ fn point_block_files_and_copies(
             Some(body)
         };
     }
-    if block.block_type == BlockType::Attachment {
-        for key in ["fileId", "attachmentId"] {
-            if let Some(old) = block.fields.get(key).and_then(serde_json::Value::as_str) {
-                let new_name = container_files
-                    .and_then(|files| lookup_stored_file(files, old))
-                    .unwrap_or_default();
-                block
-                    .fields
-                    .insert(key.to_owned(), serde_json::Value::String(new_name));
-            }
-        }
+    if block.block_type == BlockType::Attachment
+        && let Some(old) = block
+            .fields
+            .get(fvoci_model::ATTACHMENT_FILE_FIELD)
+            .and_then(serde_json::Value::as_str)
+    {
+        let new_name = container_files
+            .and_then(|files| lookup_stored_file(files, old))
+            .unwrap_or_default();
+        block.fields.insert(
+            fvoci_model::ATTACHMENT_FILE_FIELD.to_owned(),
+            serde_json::Value::String(new_name),
+        );
     }
 }
 

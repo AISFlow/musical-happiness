@@ -40,15 +40,15 @@ fn only_the_json_true_makes_a_template() {
 }
 
 #[test]
-fn an_attachment_names_its_file_by_file_id_first() {
+fn an_attachment_names_its_file_by_file_id_only() {
     for (fields, file) in [
+        (json!({"fileId": "a.png"}), Some("a.png")),
         (
             json!({"fileId": "a.png", "attachmentId": "b.png"}),
             Some("a.png"),
         ),
-        (json!({"attachmentId": "b.png"}), Some("b.png")),
-        (json!({"fileId": 3, "attachmentId": "b.png"}), Some("b.png")),
-        // An empty `fileId` is no name, and `attachmentId` is not read past it.
+        (json!({"attachmentId": "b.png"}), None),
+        (json!({"fileId": 3, "attachmentId": "b.png"}), None),
         (json!({"fileId": "", "attachmentId": "b.png"}), None),
         (json!({}), None),
     ] {
@@ -60,7 +60,7 @@ fn an_attachment_names_its_file_by_file_id_first() {
     let mut attachment = block(
         "a",
         BlockType::Attachment,
-        json!({"attachmentId": "b.png", "size": 3}),
+        json!({"fileId": "b.png", "size": 3}),
     );
     attachment.set_attachment_file("copy.png".to_owned());
     assert_eq!(

@@ -1024,9 +1024,8 @@ async fn native_archive_deduplicates_members_round_trips_and_rejects_retired_v1_
         "round-trip imported"
     );
 
-    // A view of a `.fvoci` version 1 archive with a key that no view has is rejected
-    // with 400.
-    for retired_key in [
+    // Any unknown key outside `SHARED_VIEW_MEMBERS` on a view block is rejected with 400.
+    for unknown_key in [
         "cardOrder",
         "hiddenOptionIds",
         "visibleOptionIds",
@@ -1036,9 +1035,10 @@ async fn native_archive_deduplicates_members_round_trips_and_rejects_retired_v1_
         "groupById",
         "sortOptions",
         "datePropertyId",
+        "unknownCustomField",
     ] {
         let mut fields = serde_json::Map::new();
-        fields.insert(retired_key.to_owned(), json!([]));
+        fields.insert(unknown_key.to_owned(), json!([]));
         let bad_jsonl = format!(
             "{}\n{}\n",
             json!({"type": "container", "data": {"id": "b1", "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Legacy View", "createdAt": 1, "updatedAt": 1}}),

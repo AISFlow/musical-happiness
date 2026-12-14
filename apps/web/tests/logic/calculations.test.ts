@@ -1,6 +1,6 @@
 /**
  * The calculations of a column. Four cases (marked) pin that a checkbox
- * holding the text `false` is not ticked: Q9 in docs/notes.md.
+ * holding the text `false` is not ticked.
  */
 import { describe, expect, it, test } from 'vitest';
 

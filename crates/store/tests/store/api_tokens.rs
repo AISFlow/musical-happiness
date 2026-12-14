@@ -345,8 +345,8 @@ async fn a_token_made_through_a_provider_ends_with_an_identity_unlinked() {
         provider_id: of_two.id.clone(),
         org_id: of_two.org_id.clone(),
         issuer: of_two.issuer.clone(),
-        subject: Some("alice".to_owned()),
-        revision: Some(of_two.revision),
+        subject: "alice".to_owned(),
+        revision: of_two.revision,
     };
     let through = session(store, &alice, Some(login)).await;
     for digest in ["digest-sso", "digest-other"] {

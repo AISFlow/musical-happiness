@@ -21,7 +21,6 @@ import { seedUsers } from './users.ts';
 import { World } from './world.ts';
 
 export type {
-  LegacySeedFile,
   SeedAsset,
   SeedCourseChapter,
   SeedCourseSchedule,

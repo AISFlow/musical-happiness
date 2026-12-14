@@ -51,9 +51,8 @@ struct TokenOrigin {
     revision: i64,
     /// The identity the session was made for: the provider's issuer then.
     issuer: String,
-    /// The subject of that identity; `None` for a session that kept none, which is of
-    /// every identity of its issuer.
-    subject: Option<String>,
+    /// The subject of that identity.
+    subject: String,
 }
 
 /// A token to be stored ([`Store::issue_api_token`]).
@@ -233,7 +232,7 @@ impl Store {
                         ", ",
                         Param::OptText(origin.as_ref().map(|origin| origin.issuer.clone())),
                     )
-                    .push_bind(", ", Param::OptText(origin.and_then(|origin| origin.subject)))
+                    .push_bind(", ", Param::OptText(origin.map(|origin| origin.subject)))
                     .push_bind(", ", Time(token.created_at))
                     .push_bind(", ", Time(token.expires_at))
                     .push(")");
@@ -552,14 +551,11 @@ async fn provider_of_session(
     if provider_id.is_empty() {
         return Ok(Ok(None));
     }
-    // A session made before the revisions were kept proves none of them.
-    let Some(revision) = row.opt_int(1)? else {
-        return Ok(Err(Issuance::ProviderChanged));
-    };
+    let revision = row.int(1)?;
     let origin = TokenOrigin {
         revision,
         issuer: row.text(2)?,
-        subject: row.opt_text(3)?,
+        subject: row.text(3)?,
         provider_id,
     };
     let mut sql = scope.sql("SELECT 1 FROM oidc_providers WHERE id = ");
@@ -585,9 +581,8 @@ pub(crate) async fn revoke_of_user(scope: &mut Scope<'_>, user_id: &str) -> Resu
 }
 
 /// Takes back the tokens of an account that were made by a session made for
-/// `identity`, as its sessions are ended (`sessions::end_sessions_of_identity`): those
-/// of the identity's issuer whose session kept no subject too. A token made through
-/// another identity, or with the password, stays.
+/// `identity`, as its sessions are ended (`sessions::end_sessions_of_identity`). A token
+/// made through another identity, or with the password, stays.
 pub(crate) async fn revoke_of_identity(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -597,11 +592,8 @@ pub(crate) async fn revoke_of_identity(
     sql.bind(Time(scope.now_millis()))
         .push_bind(" WHERE user_id = ", Id(user_id))
         .push_bind(" AND origin_issuer = ", identity.issuer)
-        .push_bind(
-            " AND (origin_subject IS NULL OR origin_subject = ",
-            identity.subject,
-        )
-        .push(") AND revoked_at IS NULL");
+        .push_bind(" AND origin_subject = ", identity.subject)
+        .push(" AND revoked_at IS NULL");
     scope.execute(sql).await?;
     Ok(())
 }

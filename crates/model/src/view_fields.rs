@@ -485,8 +485,8 @@ fn is_date_filter_value(text: &str) -> bool {
     text == FILTER_DATE_TODAY || FILTER_DATE_PERIODS.contains(&text) || is_calendar_date(text)
 }
 
-/// Drops unknown or malformed members from a stored view's `fields` so legacy stored
-/// rows can still be read, patched on other fields, or duplicated. Returns removed keys.
+/// Drops unknown or malformed members from a stored view's `fields` so malformed rows
+/// can still be read, patched on other fields, or duplicated. Returns removed keys.
 pub fn drop_malformed_view_fields(fields: &mut JsonMap) -> Vec<String> {
     let malformed: Vec<String> = fields
         .iter()

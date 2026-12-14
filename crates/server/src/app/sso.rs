@@ -144,7 +144,7 @@ pub(crate) fn check_change(
 pub(crate) fn proves(session: &Session, provider: &StoredProvider) -> bool {
     provider.enabled
         && session.login.as_ref().is_some_and(|login| {
-            login.provider_id == provider.id && login.revision == Some(provider.revision)
+            login.provider_id == provider.id && login.revision == provider.revision
         })
 }
 

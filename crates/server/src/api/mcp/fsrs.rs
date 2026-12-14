@@ -10,9 +10,7 @@ use std::collections::BTreeSet;
 use fvoci_model::fsrs::{
     CreateFsrsCard, FsrsCardFilter, FsrsCardKind, FsrsSourceAnchor, FsrsSourceKind,
 };
-use fvoci_model::{
-    ApiTokenScope, BlockType, ContainerKind, ContainerKinds, OLD_ATTACHMENT_FILE_FIELD, is_id,
-};
+use fvoci_model::{ApiTokenScope, BlockType, ContainerKind, ContainerKinds, is_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -318,13 +316,7 @@ async fn collect_unit_files(
         .blocks(course_id, Some(&unit.id), Some(&BlockType::Attachment))
         .await?;
     for block in &attachment_blocks {
-        if let Some(id) = block
-            .fields
-            .get("fileId")
-            .or_else(|| block.fields.get(OLD_ATTACHMENT_FILE_FIELD))
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
+        if let Some(id) = block.attachment_file() {
             file_ids.insert(id.to_owned());
         }
     }

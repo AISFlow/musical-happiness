@@ -85,12 +85,14 @@ fn the_blocks_name_the_entries() {
         attachment("report."),
         attachment("AbCdEf.pdf"),
         card_showing(&["NUL.pdf", "AbCdEf.pdf"]),
+        attachment("a:b.pdf"),
     ];
-    let mut old = attachment("a:b.pdf");
-    old.fields.remove(ATTACHMENT_FILE_FIELD);
-    old.fields
-        .insert(OLD_ATTACHMENT_FILE_FIELD.to_owned(), "a:b.pdf".into());
-    blocks.push(old);
+    let mut ignored = attachment("ignored.pdf");
+    ignored.fields.remove(ATTACHMENT_FILE_FIELD);
+    ignored
+        .fields
+        .insert("attachmentId".to_owned(), "ignored.pdf".into());
+    blocks.push(ignored);
     let entries = Entries::of(&blocks);
     entries.point(&mut blocks);
     let shown: Vec<Vec<String>> = blocks.iter().map(Block::shown_files).collect();
@@ -101,7 +103,13 @@ fn the_blocks_name_the_entries() {
             vec!["AbCdEf.pdf".to_owned()],
             vec!["_NUL.pdf".to_owned(), "AbCdEf.pdf".to_owned()],
             vec!["a_b.pdf".to_owned()],
+            vec![],
         ]
+    );
+    assert_eq!(
+        blocks[4].fields.get("attachmentId"),
+        Some(&serde_json::json!("ignored.pdf")),
+        "retired attachmentId is ignored and untouched"
     );
     let names = BTreeMap::from([("report.".to_owned(), "report.".to_owned())]);
     assert_eq!(
