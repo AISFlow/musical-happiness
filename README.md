@@ -41,7 +41,7 @@ All shipped server and web dependencies use permissive licenses.
 
 ## Quick Start and Verification
 
-Install these prerequisites before you run commands: Rust `1.100+`, Docker, Node `26`, `pnpm@12.23.0`, `cargo-deny`, and Playwright (`chromium`, `webkit`).
+Install these prerequisites before you run commands: Rust `1.100+`, Docker, Node `26`, `pnpm@12.29.0`, `cargo-deny`, and Playwright (`chromium`, `webkit`).
 
 Run the workspace verification commands from the repository root:
 
@@ -61,7 +61,7 @@ To deploy with Docker Compose, copy `docker/.env.example` to `docker/.env` once:
 cp docker/.env.example docker/.env
 ```
 
-Edit `docker/.env` and set the four required secrets (`POSTGRES_PASSWORD`, `FVOCI_DB_PASSWORD`, `FVOCI_SECRET_KEY`, and `FVOCI_METRICS_TOKEN`); see `docker/.env.example` and [docs/configuration.md](docs/configuration.md) for all required variables.
+Edit `docker/.env` and set the four required secrets (`POSTGRES_PASSWORD`, `FVOCI_DB_PASSWORD`, `FVOCI_SECRET_KEY`, and `FVOCI_METRICS_TOKEN`). Refer to `docker/.env.example` and [docs/configuration.md](docs/configuration.md) for all required variables.
 Then start the stack (add `--profile proxy` on a dedicated host to include Traefik v3 on HTTPS `:443`):
 
 ```bash

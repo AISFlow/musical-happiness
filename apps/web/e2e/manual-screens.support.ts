@@ -301,7 +301,7 @@ export async function seedKoreanManualWorld(page: Page): Promise<SeededManualPla
         hNode(2, '워크스페이스 권한 검증'),
         ulNode([
           '공개 컨테이너는 워크스페이스 구성원이 읽기 전용으로 먼저 열람 가능',
-          '비공개 컨테이너와 개인 공간 일기는 초대된 구성원 외 접근 원천 차단',
+          '비공개 컨테이너는 초대된 구성원에게만 열람과 편집 허용',
           '외부 공유 링크는 읽기 토큰 범위 안의 블록만 직렬화하여 반환',
         ]),
         hNode(2, '성능 및 메모리 관리 기준'),

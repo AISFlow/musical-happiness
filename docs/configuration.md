@@ -78,7 +78,7 @@ WebSocket 알림, 로그인 제한, 열린 업로드 한도, 임시 업로드 �
 - **공통 검증**: 세 스크립트는 `docker compose`가 `.env`나 compose 파일에서 오류나 경고를 내면 아무것도 바꾸지 않고 중단합니다. `.env` 값에 `$` 문자를 넣으려면 `$$`로 쓰거나 작은따옴표로 감싸십시오. 다만 기존 설치에서 `$NAME` 부분이 빈 값으로 치환돼 있었다면 그 부분을 지워야 이전에 적용된 값과 같게 유지되며, `$$`나 따옴표로 바꾸면 유효 키·비밀번호가 달라져 기존 봉인 값을 열지 못할 수 있습니다.
 - **`docker/backup.sh`**: DB(`pg_dump -Fc`), 로컬 파일 볼륨, `.env`와 compose 파일 사본을 소유자 전용 폴더(권한 `700`, 파일 `600`)에 저장합니다. `--keep-days`(기본 14일)보다 오래된 백업은 정리합니다. `file_storage`가 `s3`이면 DB만 백업하며 객체 사본은 `--offsite`로 함께 남깁니다.
 - **`docker/restore.sh`**: 빈 DB와 빈 파일 볼륨에만 복원합니다. 기존 fvoci 컨테이너, 비어 있지 않은 DB·볼륨, 파일 저장소 방식 불일치, 알려진 `FVOCI_SECRET_KEY` 불일치는 아무것도 바꾸지 않고 항상 거절합니다. 다른 프로젝트 백업은 `--other-project`로, 키 해시가 기록되지 않은 백업만 `--key-not-checked`로 우회할 수 있습니다. 복원 후 `up`으로 스키마를 올리고 관리 소켓의 `files/reconcile`로 파일 기록을 대조합니다.
-- **`docker/update.sh`**: 새 compose 파일과 `.env`를 검사한 뒤 `pull` → 새 이미지의 `--migrate --check` → 백업 → `fvoci` 중지 → `up`(이주) → `/api/v1/ready` 및 `/api/v1/ping` 커밋 확인 순서로 진행합니다. 직전 이미지에는 `fvoci-server:before-update-<프로젝트>-<UTC 시각>` 태그를 남깁니다. 별도 `search` 서비스를 쓰던 이전 판에서 올릴 때 `update.sh`가 `search` 컨테이너가 남아 있다고 알리면 `docker rm --force`로 지우고 다시 실행하십시오. 갱신 후 옛 검색 볼륨(`<프로젝트>_search-data`, `<프로젝트>_search-tls`, `<프로젝트>_search-ca`)과 `.env`의 `FVOCI_SEARCH_PASSWORD`, `FVOCI_SEARCH_HEAP`, `FVOCI_SEARCH_IMAGE`, `FVOCI_SEARCH_ENGINE` 줄을 삭제하십시오.
+- **`docker/update.sh`**: 새 compose 파일과 `.env`를 검사한 뒤 `pull` → 새 이미지의 `--migrate --check` → 백업 → `fvoci` 중지 → `up`(이주) → `/api/v1/ready` 및 `/api/v1/ping` 커밋 확인 순서로 진행합니다. 직전 이미지에는 `fvoci-server:before-update-<프로젝트>-<UTC 시각>` 태그를 남깁니다.
 
 ### PostgreSQL 컨테이너 튜닝
 
