@@ -48,6 +48,9 @@
   const dateClearLabel = $derived(
     ownSpace ? m.course_unit_planned_date_clear() : m.course_unit_shared_date_clear(),
   );
+  const myDateClearLabel = $derived(
+    ownSpace ? m.course_unit_planned_date_clear() : m.course_unit_my_date_clear(),
+  );
   const scheduled = $derived(course.schedule.unit(unit.id));
   const amount = $derived(scheduled ? scheduled.amount : (unit.amount ?? null));
   const amountUnit = $derived<AmountUnit | null>(
@@ -55,6 +58,7 @@
   );
   const sharedDate = $derived(scheduled ? scheduled.scheduledDate : (unit.scheduledDate ?? null));
   const myPlannedDate = $derived(scheduled ? scheduled.myPlannedDate : null);
+  const showMyDate = $derived(course.canTrackProgress && (!ownSpace || myPlannedDate !== null));
   const effectiveDate = $derived(
     scheduled ? scheduled.effectiveDate : (myPlannedDate ?? sharedDate),
   );
@@ -370,7 +374,7 @@
           </span>
         {/if}
 
-        {#if course.canTrackProgress}
+        {#if showMyDate}
           <div
             class="inline-flex max-w-full min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground"
           >
@@ -390,7 +394,7 @@
             />
             {#if myPlannedDate}
               <IconButton
-                label={m.course_unit_my_date_clear()}
+                label={myDateClearLabel}
                 disabled={busy}
                 data-testid="unit-my-date-clear"
                 class="size-6 shrink-0 text-muted-foreground hover:text-foreground roomy:size-touch"

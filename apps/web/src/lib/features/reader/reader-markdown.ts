@@ -81,6 +81,7 @@ class Drawing {
         const image = token as Tokens.Image;
         const href = safeHref(image.href);
         const label = (withReferencesRead(image.text).trim() || href || '').trim();
+        if (!label) return;
         if (!href) {
           this.#text(label, parent);
           return;

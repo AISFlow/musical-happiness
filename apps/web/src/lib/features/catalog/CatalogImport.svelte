@@ -16,7 +16,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { CatalogHub } from './catalog-hub.svelte.ts';
-  import { CATEGORIES, CATEGORY_ICONS } from './catalog.ts';
+  import { CATEGORIES } from './catalog.ts';
   import CatalogSheet from './CatalogSheet.svelte';
   import { categoryName } from './texts.ts';
 
@@ -133,8 +133,7 @@
         <option value="">{m.catalog_import_target_new()}</option>
         {#each hub.catalogs as catalog (catalog.id)}
           <option value={catalog.id}>
-            {catalog.icon || CATEGORY_ICONS[catalog.category]}
-            {catalog.title}
+            {catalog.icon ? `${catalog.icon} ${catalog.title}` : catalog.title}
           </option>
         {/each}
       </select>
@@ -149,7 +148,7 @@
           data-testid="catalog-import-category"
         >
           {#each CATEGORIES as one (one)}
-            <option value={one}>{CATEGORY_ICONS[one]} {categoryName(one)}</option>
+            <option value={one}>{categoryName(one)}</option>
           {/each}
         </select>
       </label>

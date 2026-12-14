@@ -220,7 +220,7 @@ describe('ImportDocumentDialog lifecycle and refusal handling', () => {
     }
   });
 
-  it('renders localized file picker trigger text and shows the chosen filename', async () => {
+  it('renders localized file picker trigger text with a single stable accessible name before and after choosing a file', async () => {
     const made = await openWikiStore();
     try {
       await setLocale('ko', { reload: false });
@@ -228,9 +228,16 @@ describe('ImportDocumentDialog lifecycle and refusal handling', () => {
         props: { open: true, wiki: made.store, onImported: vi.fn() },
       });
       const dialog = await screen.findByTestId('import-document-dialog');
+      const input = screen.getByTestId<HTMLInputElement>('import-document-file');
+      expect(dialog.querySelectorAll(`label[for="${input.id}"]`)).toHaveLength(1);
+      expect(input).toHaveAccessibleName('문서 파일 (.hwp, .hwpx, .docx)');
+      expect(input).toHaveAccessibleDescription('선택된 파일 없음');
       expect(dialog).toHaveTextContent('파일 선택');
       expect(dialog).toHaveTextContent('선택된 파일 없음');
+
       await chooseFile(new File(['# 안내'], '계획서.hwpx'));
+      expect(input).toHaveAccessibleName('문서 파일 (.hwp, .hwpx, .docx)');
+      expect(input).toHaveAccessibleDescription('계획서.hwpx');
       expect(dialog).toHaveTextContent('계획서.hwpx');
       expect(dialog).not.toHaveTextContent('선택된 파일 없음');
     } finally {

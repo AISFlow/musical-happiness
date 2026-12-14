@@ -72,6 +72,14 @@ describe('the article drawn from its Markdown', () => {
     expect((window as { ran?: boolean }).ran).toBeUndefined();
   });
 
+  it('emits nothing for an image with empty alt text and a refused href', () => {
+    const root = drawn('![](javascript:alert(1))\n\n![   ](data:image/png;base64,abc)');
+    expect(root.querySelector('a')).toBeNull();
+    for (const p of root.querySelectorAll('p')) {
+      expect(p.childNodes).toHaveLength(0);
+    }
+  });
+
   it('reads character references in text, as Markdown does, and none in code', () => {
     const root = drawn('a &lt; b &#x26; c `x &amp; y`');
     expect(root.querySelector('p')?.firstChild?.textContent).toBe('a < b & c ');
@@ -129,6 +137,30 @@ describe('highlights by their offsets', () => {
     const root = drawn(markdown);
     markHighlights(root, [{ id: 'gone', color: 'yellow', startOffset: 900, endOffset: 950 }]);
     expect(root.querySelector('mark')).toBeNull();
+  });
+
+  it('captures and replays a highlight after an image on the exact same text range', () => {
+    const withImage = '![diagram](https://example.com/d.png) followed by important words here.';
+    const first = drawn(withImage);
+    const afterImage = first.querySelector('a.reader-image-link')?.nextSibling;
+    if (!afterImage) throw new Error('expected text after image');
+    const target = 'important words';
+    const startInNode = (afterImage.textContent ?? '').indexOf(target);
+    const range = document.createRange();
+    range.setStart(afterImage, startInNode);
+    range.setEnd(afterImage, startInNode + target.length);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const captured = selectionIn(first, selection);
+    expect(captured?.text).toBe(target);
+    if (!captured) throw new Error('expected captured highlight');
+
+    const replayed = drawn(withImage);
+    markHighlights(replayed, [
+      { id: 'after-img', color: 'yellow', startOffset: captured.start, endOffset: captured.end },
+    ]);
+    expect(replayed.querySelector('mark')?.textContent).toBe(target);
   });
 });
 

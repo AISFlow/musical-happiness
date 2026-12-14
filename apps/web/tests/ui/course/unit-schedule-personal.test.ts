@@ -41,7 +41,7 @@ async function mountInSpace(personal: boolean) {
 }
 
 describe('UnitScheduleControls workspace-aware planned date label', () => {
-  it('displays Planned date / 예정일 in personal space and Shared date / 공유 예정일 in shared workspaces', async () => {
+  it('shows a single effective planned date in personal space without Reset-to-shared wording, and preserves dual dates in shared workspaces', async () => {
     await setLocale('ko', { reload: false });
 
     const own = await mountInSpace(true);
@@ -59,6 +59,15 @@ describe('UnitScheduleControls workspace-aware planned date label', () => {
         'aria-label',
         '예정일 지우기',
       );
+      // Personal space does not show a redundant secondary myPlannedDate input when null.
+      expect(screen.queryByTestId('unit-my-date-input')).toBeNull();
+      expect(document.body.innerHTML).not.toContain('공유 일정 따르기');
+
+      // If a pre-existing myPlannedDate exists in personal space, its clear label stays "예정일 지우기".
+      await own.store.schedule.setUnitPlannedDate(own.unit.id, '2026-11-25');
+      const clearOwnMyDate = await screen.findByTestId('unit-my-date-clear');
+      expect(clearOwnMyDate).toHaveAttribute('aria-label', '예정일 지우기');
+      expect(document.body.innerHTML).not.toContain('공유 일정 따르기');
       view.unmount();
     } finally {
       own.store.close();
@@ -66,12 +75,14 @@ describe('UnitScheduleControls workspace-aware planned date label', () => {
 
     const shared = await mountInSpace(false);
     try {
+      await shared.store.schedule.setUnitPlannedDate(shared.unit.id, '2026-11-25');
       const view = render(UnitScheduleControls, {
         props: { course: shared.store, unit: shared.unit, openings: shared.openings },
       });
       expect(screen.getByTestId('unit-shared-date-text')).toHaveTextContent(
         '공유 예정일: 2026-11-20',
       );
+      expect(screen.getByTestId('unit-my-date-text')).toHaveTextContent('내 예정일: 2026-11-25');
       shared.openings.schedule = shared.unit.id;
       await screen.findByTestId('unit-schedule-setting');
       expect(screen.getByLabelText('공유 예정일')).toBe(
@@ -80,6 +91,11 @@ describe('UnitScheduleControls workspace-aware planned date label', () => {
       expect(screen.getByTestId('unit-shared-date-clear')).toHaveAttribute(
         'aria-label',
         '공유 예정일 지우기',
+      );
+      expect(screen.getByLabelText('내 예정일')).toBe(screen.getByTestId('unit-my-date-input'));
+      expect(screen.getByTestId('unit-my-date-clear')).toHaveAttribute(
+        'aria-label',
+        '공유 일정 따르기',
       );
       view.unmount();
     } finally {

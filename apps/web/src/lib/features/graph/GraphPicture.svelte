@@ -177,12 +177,21 @@
     );
   }
 
+  function charWidth(ch: string): number {
+    const code = ch.codePointAt(0) ?? 0;
+    if (isWideChar(code)) return 12.5;
+    if (ch === 'W' || ch === 'M' || ch === 'O' || ch === 'G' || ch === 'Q') return 10.5;
+    if (code >= 0x41 && code <= 0x5a) return 8.5;
+    if (ch === 'w' || ch === 'm') return 9.5;
+    return 7;
+  }
+
   function labelWidth(text: string): number {
     let total = 0;
     for (const ch of text) {
-      total += isWideChar(ch.codePointAt(0) ?? 0) ? 12 : 7;
+      total += charWidth(ch);
     }
-    return total + 8;
+    return total + 14;
   }
 
   function truncateLabel(fullTitle: string, focused: boolean): string {
@@ -198,10 +207,16 @@
     return viewport.zoom >= 0.9 || node.degree >= 4 || isHub(node.kind);
   }
 
+  interface PlacedLabel {
+    text: string;
+    dx: number;
+  }
+
   /**
    * Visible screen-space labels, placed greedily by priority (focused node,
    * container hubs, then degree descending) while skipping unfocused labels
-   * that would overlap an already-placed label or clip the viewport edges.
+   * that would overlap an already-placed label or clip the viewport edges,
+   * and clamping the focused label horizontally inside the viewport.
    */
   const placedLabels = $derived.by(() => {
     const candidates = graph.nodes.filter((node) => positions.has(node.id) && named(node));
@@ -215,7 +230,7 @@
       if (a.degree !== b.degree) return b.degree - a.degree;
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
-    const entries: [string, string][] = [];
+    const entries: [string, PlacedLabel][] = [];
     const boxes: (readonly [number, number, number, number])[] = [];
     const hasBounds = width > VIEWPORT_MARGIN * 2 && height > VIEWPORT_MARGIN * 2;
     for (const node of candidates) {
@@ -227,10 +242,16 @@
       const cx = viewport.x + place.x * viewport.zoom;
       const cy = viewport.y + (place.y + nodeRadius(node)) * viewport.zoom + 8;
       const halfW = labelWidth(text) / 2;
+      let drawCx = cx;
+      if (focused && hasBounds) {
+        const minCx = VIEWPORT_MARGIN + halfW;
+        const maxCx = width - VIEWPORT_MARGIN - halfW;
+        drawCx = minCx <= maxCx ? Math.min(maxCx, Math.max(minCx, cx)) : width / 2;
+      }
       const rect: readonly [number, number, number, number] = [
-        cx - halfW,
+        drawCx - halfW,
         cy - 8,
-        cx + halfW,
+        drawCx + halfW,
         cy + 8,
       ];
       if (!focused) {
@@ -253,7 +274,8 @@
         }
       }
       boxes.push(rect);
-      entries.push([node.id, text]);
+      const dx = viewport.zoom > 0 ? (drawCx - cx) / viewport.zoom : 0;
+      entries.push([node.id, { text, dx }]);
     }
     return new Map(entries);
   });
@@ -332,6 +354,7 @@
           />
           {#if label !== undefined}
             <text
+              x={label.dx === 0 ? undefined : label.dx}
               y={radius + 12 / viewport.zoom}
               text-anchor="middle"
               style:fill="var(--foreground)"
@@ -340,7 +363,7 @@
               font-size={12 / viewport.zoom}
               stroke-width={3 / viewport.zoom}
             >
-              {label}
+              {label.text}
             </text>
           {/if}
         </g>

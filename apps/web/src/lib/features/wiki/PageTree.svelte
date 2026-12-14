@@ -354,13 +354,7 @@
           <div
             class={[
               'flex min-h-8 items-center gap-1 rounded-md hover:bg-muted roomy:min-h-touch',
-              wiki.canEdit
-                ? [
-                    'pr-9 roomy:pr-12',
-                    menuOf !== page.id &&
-                      'can-hover:pr-2 can-hover:group-focus-within/page:pr-9 can-hover:group-hover/page:pr-9',
-                  ]
-                : 'pr-2',
+              wiki.canEdit ? 'pr-9 roomy:pr-12' : 'pr-2',
               isChapter && 'font-semibold text-foreground',
               page.id === currentId && 'bg-muted font-medium',
               mark?.zone === 'inside' && 'bg-primary/10 ring-2 ring-primary ring-inset',

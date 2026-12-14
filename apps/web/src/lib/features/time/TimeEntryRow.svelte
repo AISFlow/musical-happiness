@@ -140,10 +140,8 @@
         {startClock} – {endClock}
       </span>
       {#if entry.note}
-        <span
-          class="min-w-0 break-words text-foreground/85 sm:before:mr-2 sm:before:text-muted-foreground sm:before:content-['·']"
-          data-testid="time-entry-note"
-        >
+        <span class="hidden shrink-0 text-muted-foreground sm:inline" aria-hidden="true">·</span>
+        <span class="min-w-0 break-words text-foreground/85" data-testid="time-entry-note">
           {entry.note}
         </span>
       {/if}

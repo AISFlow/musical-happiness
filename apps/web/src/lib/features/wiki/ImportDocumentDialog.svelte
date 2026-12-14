@@ -150,29 +150,31 @@
               type="file"
               accept=".hwp,.hwpx,.docx"
               disabled={submitting}
+              aria-describedby="{uid}-file-name"
               data-testid="import-document-file"
-              class="peer sr-only"
+              class="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
               onchange={onFileChange}
               {@attach (input: HTMLInputElement) => {
                 if (session) input.value = '';
               }}
             />
-            <label
-              for="{uid}-file"
+            <div
+              id="{uid}-file-name"
               class={[
-                'flex w-full min-w-0 items-center gap-3 rounded-md border border-input bg-background px-3 py-2 text-base text-foreground peer-focus-visible:border-ring peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50 fine:md:text-sm roomy:min-h-touch',
-                submitting ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+                'pointer-events-none flex w-full min-w-0 items-center gap-3 rounded-md border border-input bg-background px-3 py-2 text-base text-foreground peer-focus-visible:border-ring peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50 fine:md:text-sm roomy:min-h-touch',
+                submitting && 'opacity-50',
               ]}
             >
               <span
-                class="shrink-0 rounded-sm bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                aria-hidden="true"
+                class="shrink-0 rounded-sm bg-muted px-2.5 py-1 text-xs font-medium text-foreground"
               >
                 {m.ui_choose_file()}
               </span>
               <span class={['min-w-0 truncate', !file && 'text-muted-foreground']}>
                 {file ? file.name : m.ui_no_file_chosen()}
               </span>
-            </label>
+            </div>
           </div>
         </div>
 
