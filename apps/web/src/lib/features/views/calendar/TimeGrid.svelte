@@ -107,12 +107,9 @@
     preview?.kind === 'move' || preview?.kind === 'resize' ? preview.id : allDayPreview?.id,
   );
 
-  /**
-   * Scrolls just above 08:00 once when mounted so the centered 08:00 gutter label
-   * stays unclipped under the sticky header, leaving subsequent scrolling to the reader.
-   */
+  /** Scrolls to 08:00 once when mounted, leaving subsequent scrolling to the reader. */
   function attachScroll(element: HTMLElement): void {
-    element.scrollTop = Math.max(0, INITIAL_SCROLL_HOUR * HOUR_HEIGHT_PX - 10);
+    element.scrollTop = INITIAL_SCROLL_HOUR * HOUR_HEIGHT_PX;
   }
 
   function handleColumnClick(event: MouseEvent, date: CalendarDate): void {
@@ -340,8 +337,8 @@
       </div>
     </div>
 
-    <!-- Scrollable 00:00–24:00 hour grid -->
-    <div class="relative flex" style:height="{GRID_HEIGHT_PX}px">
+    <!-- Scrollable 00:00–24:00 hour grid; top margin leaves room for the centered 08:00 label at initial scrollTop. -->
+    <div class="relative mt-2.5 flex" style:height="{GRID_HEIGHT_PX}px">
       <div aria-hidden="true" class="relative w-14 shrink-0 select-none @columns/pane:w-15">
         {#each hours as hour (hour)}
           <div

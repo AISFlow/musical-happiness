@@ -67,8 +67,11 @@
     previewText?: string;
     /** A menu button lies over the top corner at the end of the title. */
     menuRoom?: boolean;
-    /** A selection checkbox lies over the top corner at the start of the title. */
-    selectRoom?: boolean;
+    /**
+     * A selection checkbox lies over the top corner at the start of the title:
+     * `true` always reserves room, `'hover'` reserves room on hover-capable devices.
+     */
+    selectRoom?: boolean | 'hover';
     /** Classes for the box of the face, such as a height to fill. */
     class?: string;
   }
@@ -112,6 +115,13 @@
   );
   const title = $derived(card.title || m['KanbanCard.untitled']());
   const large = $derived(size === 'large');
+  const selectRoomClass = $derived(
+    selectRoom === true
+      ? 'pl-6 roomy:pl-7'
+      : selectRoom === 'hover'
+        ? 'can-hover:pl-6 roomy:can-hover:pl-7'
+        : undefined,
+  );
 </script>
 
 <div
@@ -131,7 +141,7 @@
       title={m.card_parent_hint({ title: parentHint.title })}
       class={[
         'mb-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground',
-        selectRoom && 'pl-6 roomy:pl-7',
+        selectRoomClass,
         menuRoom && 'pr-7 roomy:pr-9',
       ]}
     >
@@ -149,7 +159,7 @@
     class={[
       'flex min-w-0 items-start gap-1.5 font-medium wrap-anywhere',
       large && 'text-base',
-      selectRoom && 'pl-6 roomy:pl-7',
+      selectRoomClass,
       menuRoom && 'pr-7 roomy:pr-9',
       !card.title && 'text-muted-foreground',
     ]}
@@ -186,7 +196,7 @@
     <div
       data-slot="card-properties"
       class={[
-        'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs [&_[data-slot^=property-]]:min-h-0 [&_[data-slot^=property-]]:px-0 [&_[data-slot^=property-]]:py-0',
+        'flex flex-wrap items-center gap-x-2 gap-y-1 text-xs [&_[data-slot^=property-]]:min-h-0 [&_[data-slot^=property-]]:px-0 [&_[data-slot^=property-]]:py-0 [&_[data-slot^=property-]_a]:px-0 [&_[data-slot^=property-]_a]:py-0',
         large ? 'mt-2.5' : 'mt-2',
       ]}
     >

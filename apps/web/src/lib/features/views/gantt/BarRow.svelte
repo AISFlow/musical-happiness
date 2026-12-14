@@ -204,7 +204,7 @@
             aria-label={line.collapsed
               ? m.card_hierarchy_expand({ title: line.title })
               : m.card_hierarchy_collapse({ title: line.title })}
-            class="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:size-touch"
+            class="relative inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:after:absolute roomy:after:-inset-2.5"
             onclick={() => {
               ontoggle?.(line.id);
             }}
@@ -216,7 +216,7 @@
             {/if}
           </button>
         {:else}
-          <span class="size-5 shrink-0" aria-hidden="true"></span>
+          <span data-hierarchy-spacer class="size-6 shrink-0" aria-hidden="true"></span>
         {/if}
       </div>
     {/if}

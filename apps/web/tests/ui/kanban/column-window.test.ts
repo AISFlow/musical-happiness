@@ -109,7 +109,7 @@ describe('a window on a long column', () => {
     expect(short(piecesOf(cards(3), [], 3, undefined, []))).toEqual(['c0', 'c1', 'c2', 'gap']);
   });
 
-  it('estimates compact wrapped property rows and badges in guessHeight', () => {
+  it('estimates property rows and badges conservatively in guessHeight', () => {
     const templates: PropertyTemplate[] = [
       { id: 'p1', name: 'One', type: 'text', options: [] },
       { id: 'p2', name: 'Two', type: 'text', options: [] },
@@ -126,7 +126,7 @@ describe('a window on a long column', () => {
     const two = guessHeight(make({ p1: 'a', p2: 'b' }), face);
     const three = guessHeight(make({ p1: 'a', p2: 'b', p3: 'c' }), face);
     expect(one).toBeGreaterThan(plain);
-    expect(two).toBe(one);
+    expect(two).toBeGreaterThan(one);
     expect(three).toBeGreaterThan(two);
     expect(guessHeight(make({ p1: 'a' }, true), face)).toBeGreaterThan(one);
   });

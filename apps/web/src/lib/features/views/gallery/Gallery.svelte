@@ -213,7 +213,7 @@
                 users={face.users}
                 {selected}
                 menuRoom
-                selectRoom={selecting}
+                selectRoom={board.canEdit ? (selecting ? true : 'hover') : false}
                 class="h-full"
               >
                 {#snippet readers()}<CardPresence {board} cardId={card.id} class="mt-2" />{/snippet}

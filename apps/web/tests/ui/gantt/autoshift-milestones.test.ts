@@ -1557,4 +1557,64 @@ describe('Gantt Milestone diamond (`◆`) rendering in BarRow', () => {
     expect(barBtn).not.toHaveAttribute('data-milestone');
     expect(container.querySelector('[data-milestone-diamond]')).toBeNull();
   });
+
+  it('gives hierarchy toggles and leaf spacers the same layout box while keeping the roomy touch target', () => {
+    const parent = render(BarRow, {
+      props: {
+        line: makeCardLine({
+          id: 'p1',
+          title: 'Parent',
+          milestone: false,
+          showIndent: true,
+          hasChildren: true,
+          level: 0,
+        }),
+        axisWidth: 30,
+        current: true,
+        href: '/card/p1',
+        viaTitle: false,
+        pointed: false,
+        onopen: vi.fn(),
+        onopentitle: vi.fn(),
+        onkeys: vi.fn(),
+        onfocused: vi.fn(),
+        ontoggle: vi.fn(),
+      },
+    });
+    const toggle = parent.container.querySelector<HTMLElement>('[data-hierarchy-toggle="p1"]');
+    expect(toggle).toHaveClass(
+      'relative',
+      'size-6',
+      'shrink-0',
+      'roomy:after:absolute',
+      'roomy:after:-inset-2.5',
+    );
+    expect(toggle).not.toHaveClass('roomy:size-touch');
+    parent.unmount();
+
+    const leaf = render(BarRow, {
+      props: {
+        line: makeCardLine({
+          id: 'c1',
+          title: 'Child',
+          milestone: false,
+          showIndent: true,
+          hasChildren: false,
+          level: 1,
+        }),
+        axisWidth: 30,
+        current: false,
+        href: '/card/c1',
+        viaTitle: false,
+        pointed: false,
+        onopen: vi.fn(),
+        onopentitle: vi.fn(),
+        onkeys: vi.fn(),
+        onfocused: vi.fn(),
+      },
+    });
+    const spacer = leaf.container.querySelector<HTMLElement>('[data-hierarchy-spacer]');
+    expect(spacer).toHaveClass('size-6', 'shrink-0');
+    expect(spacer).not.toHaveClass('roomy:size-touch');
+  });
 });

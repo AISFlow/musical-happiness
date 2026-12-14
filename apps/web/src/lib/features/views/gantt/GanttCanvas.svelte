@@ -102,7 +102,7 @@
         <div
           data-testid="gantt-today-line"
           data-day={today}
-          class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-primary/45"
+          class="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-primary/60"
           style:left="{todayX}rem"
         ></div>
       </div>

@@ -10,7 +10,7 @@ import Gallery from '$lib/features/views/gallery/Gallery.svelte';
 import type { BoardView } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
-import { openFirstBoard, STATUS } from '../../state/support.ts';
+import { openFirstBoard, setup, SMALL, STATUS } from '../../state/support.ts';
 
 afterEach(() => {
   cleanup();
@@ -133,10 +133,12 @@ describe('the gallery', () => {
     const [card] = screen.getAllByRole('link');
     if (!card) throw new Error('no cards');
     const title = container.querySelector('[data-slot="card-title"]');
+    expect(title).toHaveClass('can-hover:pl-6', 'roomy:can-hover:pl-7');
     expect(title).not.toHaveClass('pl-6');
     await fireEvent.click(card, { ctrlKey: true });
     expect(screen.getByTestId('selection-bar')).toHaveTextContent('1 selected');
-    expect(title).toHaveClass('pl-6');
+    expect(title).toHaveClass('pl-6', 'roomy:pl-7');
+    expect(title).not.toHaveClass('can-hover:pl-6');
     expect(props.onOpenCard).not.toHaveBeenCalled();
 
     // ✕ lets it go, and the focus it had goes back to the card.
@@ -146,6 +148,7 @@ describe('the gallery', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('selection-bar')).toBeNull();
     });
+    expect(title).toHaveClass('can-hover:pl-6', 'roomy:can-hover:pl-7');
     expect(title).not.toHaveClass('pl-6');
     await tick();
     expect(document.activeElement).toBe(card);
@@ -153,5 +156,23 @@ describe('the gallery', () => {
 
     await rerender({ ...props, view: { ...view, id: `${view.id}-other` } });
     expect(screen.queryByTestId('selection-bar')).toBeNull();
+  });
+
+  it('reserves no checkbox room when the reader cannot edit', async () => {
+    const { board } = await openFirstBoard(setup([{ ...SMALL, key: 'study-notes' }]));
+    expect(board.canEdit).toBe(false);
+    const first = board.orderedViews[0];
+    if (!first) throw new Error('no view');
+    const view = { ...first, fields: { ...first.fields, viewType: 'gallery' as const } };
+    const { container } = render(Gallery, {
+      board,
+      view,
+      cards: board.cardsOf(view),
+      cardHref: (cardId: string) => `/board/b/v/${cardId}`,
+      onOpenCard: vi.fn<(cardId: string) => void>(),
+    });
+    const title = container.querySelector('[data-slot="card-title"]');
+    expect(title).not.toHaveClass('pl-6');
+    expect(title).not.toHaveClass('can-hover:pl-6');
   });
 });

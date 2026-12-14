@@ -87,14 +87,14 @@ export function tableColumns(
  * The tracks of every row, as a value of `grid-template-columns`.
  *
  * The title column follows `--table-title` (the reader's width, or the
- * default of the pane) capped at 56% of the pane (`cqw` is a hundredth of
- * the width of the container the table sits in). A last track
+ * default of the pane) but never takes more than half of the pane: `cqw` is
+ * a hundredth of the width of the container the table sits in. A last track
  * takes what is left, so that the lines of a table narrower than the pane
  * run to its edge.
  */
 export function gridTemplate(widths: readonly number[]): string {
   const tracks = widths.map((width) => `${width}px`);
-  return ['min(var(--table-title), 56cqw)', ...tracks, 'minmax(0, 1fr)'].join(' ');
+  return ['min(var(--table-title), 50cqw)', ...tracks, 'minmax(0, 1fr)'].join(' ');
 }
 
 /** `shownProperties` with the shown columns in a new order. Identifiers without a column keep the end. */

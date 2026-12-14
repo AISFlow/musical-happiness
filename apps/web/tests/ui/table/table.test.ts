@@ -195,6 +195,30 @@ describe('what the table draws', () => {
     expect(grid().querySelectorAll('[data-nav-row][data-drag-item]')).toHaveLength(3);
     expect(rowOf('Alpha').querySelector('[data-kind="title"]')).toHaveAttribute('data-drag-handle');
   });
+
+  it('gives hierarchy toggles and leaf spacers the same layout box while keeping the roomy touch target', async () => {
+    const { board } = await mount();
+    const alpha = cardOf(board, 'Alpha');
+    const beta = cardOf(board, 'Beta');
+    await board.changeCard(beta.id, (card) => ({ ...card, parentId: alpha.id }));
+    await settle();
+    await tick();
+
+    const toggle = rowOf('Alpha').querySelector<HTMLElement>('[data-hierarchy-toggle]');
+    const spacer = rowOf('Beta').querySelector<HTMLElement>('[data-hierarchy-spacer]');
+    expect(toggle).not.toBeNull();
+    expect(spacer).not.toBeNull();
+    expect(toggle).toHaveClass(
+      'relative',
+      'size-6',
+      'shrink-0',
+      'roomy:after:absolute',
+      'roomy:after:-inset-2.5',
+    );
+    expect(toggle).not.toHaveClass('roomy:size-touch');
+    expect(spacer).toHaveClass('size-6', 'shrink-0');
+    expect(spacer).not.toHaveClass('roomy:size-touch');
+  });
 });
 
 describe('pressing a cell', () => {
