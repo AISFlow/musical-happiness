@@ -321,7 +321,7 @@ services:
 
   # Makes the role fvoci what it must be, as the superuser, and ends.
   roles:
-    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     logging: *logging
     entrypoint: ["/fvoci-role.sh"]
     user: postgres
@@ -368,7 +368,7 @@ services:
       disable: true
 
   postgres:
-    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
     logging: *logging
     command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd",
               "-c", "shared_preload_libraries=pg_stat_statements",
@@ -393,7 +393,7 @@ services:
 
   s3:
     profiles: [s3]
-    image: chrislusf/seaweedfs:4.55
+    image: chrislusf/seaweedfs:4.57
     logging: *logging
     # The image's own user, who owns /data.
     user: seaweed
@@ -432,7 +432,7 @@ services:
 
   mailpit:
     profiles: [mail]
-    image: axllent/mailpit:v1.34.0
+    image: axllent/mailpit:v1.35.1
     logging: *logging
     # It keeps the mails in memory and needs no user of its own.
     user: "65534:65534"
@@ -441,7 +441,7 @@ services:
 
   proxy:
     profiles: [proxy]
-    image: traefik:v3.6.25@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
+    image: traefik:v3.8.2@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
     logging: *logging
     restart: unless-stopped
     read_only: true
@@ -498,7 +498,7 @@ services:
 
   cloudflared:
     profiles: [tunnel]
-    image: cloudflare/cloudflared:2026.11.2
+    image: cloudflare/cloudflared:2026.12.0
     logging: *logging
     # Its metrics stay inside its container; it updates only with this file.
     command:
@@ -518,7 +518,7 @@ services:
 
   prometheus:
     profiles: [observability]
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     logging: *logging
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -557,7 +557,7 @@ services:
   # profile s3's SeaweedFS.
   offsite:
     profiles: [offsite]
-    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
     user: "65534:65534"
     read_only: true
     tmpfs: [/tmp]

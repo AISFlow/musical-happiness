@@ -124,7 +124,7 @@ mod tests {
     use super::*;
 
     const PINNED_DIGEST: &str =
-        "sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa";
+        "sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d";
 
     fn made<'a>(from: &'a str, repo_digests: &'a str) -> Made<'a> {
         Made { from, repo_digests }
@@ -142,7 +142,7 @@ mod tests {
             refusal(
                 "pg",
                 POSTGRES_IMAGE,
-                made("pgvector/pgvector:0.8.7-pg18-trixie", &known)
+                made("pgvector/pgvector:1.0.0-pg18-trixie", &known)
             ),
             None,
             "made by its tag, of an image known by the pinned digest"
@@ -152,7 +152,7 @@ mod tests {
             refusal(
                 "pg",
                 POSTGRES_IMAGE,
-                made("pgvector/pgvector:0.8.7-pg18-trixie", other)
+                made("pgvector/pgvector:1.0.0-pg18-trixie", other)
             )
             .is_some(),
             "made by its tag of another image: the tag moved"
