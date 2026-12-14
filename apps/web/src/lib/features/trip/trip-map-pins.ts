@@ -39,7 +39,7 @@ export function tripVectorPins(
       lat: mark.lat,
       lng: mark.lng,
       label: mark.title,
-      badge: '🏨',
+      badge: 'H',
       kind: 'lodging',
     });
   }

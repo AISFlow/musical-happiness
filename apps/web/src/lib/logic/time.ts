@@ -429,18 +429,21 @@ export function formatPeriodHeading(
   }
   const lastMs = startOfDay(lastDay, timeZone);
   const crossYear = firstDay.slice(0, 4) !== lastDay.slice(0, 4);
-  const startFmt = new Intl.DateTimeFormat(locale, {
-    timeZone,
-    ...(crossYear ? { year: 'numeric' } : {}),
-    month: 'short',
-    day: 'numeric',
-  }).format(firstMs);
-  const endFmt = new Intl.DateTimeFormat(locale, {
+  const fullFormatter = new Intl.DateTimeFormat(locale, {
     timeZone,
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-  }).format(lastMs);
+  });
+  const parts = fullFormatter.formatToParts(firstMs);
+  const yearIdx = parts.findIndex((part) => part.type === 'year');
+  const monthIdx = parts.findIndex((part) => part.type === 'month');
+  const yearFirst = yearIdx !== -1 && monthIdx !== -1 && yearIdx < monthIdx;
+  const shortFormatter = crossYear
+    ? fullFormatter
+    : new Intl.DateTimeFormat(locale, { timeZone, month: 'short', day: 'numeric' });
+  const startFmt = (crossYear || yearFirst ? fullFormatter : shortFormatter).format(firstMs);
+  const endFmt = (crossYear || !yearFirst ? fullFormatter : shortFormatter).format(lastMs);
   return `${startFmt} – ${endFmt}`;
 }
 

@@ -11,14 +11,16 @@ import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ImportDocumentDialog from '$lib/features/wiki/ImportDocumentDialog.svelte';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { BackendError } from '$lib/state/backend.ts';
 import type { WikiPageDetail } from '$lib/state/wiki-types.ts';
 import { WikiStore } from '$lib/state/wiki.svelte.ts';
 
 import { setup } from '../../state/support.ts';
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await setLocale('en', { reload: false });
 });
 
 function deferred<T>(): {
@@ -213,6 +215,31 @@ describe('ImportDocumentDialog lifecycle and refusal handling', () => {
       const [passedFile, passedOptions] = importSpy.mock.calls[0] ?? [];
       expect(passedFile?.name).toBe('회의록.hwpx');
       expect(passedOptions?.title).toBe('초안');
+    } finally {
+      made.store.close();
+    }
+  });
+
+  it('renders localized file picker trigger text with a single stable accessible name before and after choosing a file', async () => {
+    const made = await openWikiStore();
+    try {
+      await setLocale('ko', { reload: false });
+      render(ImportDocumentDialog, {
+        props: { open: true, wiki: made.store, onImported: vi.fn() },
+      });
+      const dialog = await screen.findByTestId('import-document-dialog');
+      const input = screen.getByTestId<HTMLInputElement>('import-document-file');
+      expect(dialog.querySelectorAll(`label[for="${input.id}"]`)).toHaveLength(1);
+      expect(input).toHaveAccessibleName('문서 파일 (.hwp, .hwpx, .docx)');
+      expect(input).toHaveAccessibleDescription('선택된 파일 없음');
+      expect(dialog).toHaveTextContent('파일 선택');
+      expect(dialog).toHaveTextContent('선택된 파일 없음');
+
+      await chooseFile(new File(['# 안내'], '계획서.hwpx'));
+      expect(input).toHaveAccessibleName('문서 파일 (.hwp, .hwpx, .docx)');
+      expect(input).toHaveAccessibleDescription('계획서.hwpx');
+      expect(dialog).toHaveTextContent('계획서.hwpx');
+      expect(dialog).not.toHaveTextContent('선택된 파일 없음');
     } finally {
       made.store.close();
     }

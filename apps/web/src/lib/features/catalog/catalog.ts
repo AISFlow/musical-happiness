@@ -21,14 +21,14 @@ export const CATEGORIES: readonly CatalogCategory[] = [
   'other',
 ];
 
-/** The icon a catalog of the category is given when its maker chose none. */
+/** Default text icon when a catalog's maker chose none: empty so views render crisp SVG category icons. */
 export const CATEGORY_ICONS: Readonly<Record<CatalogCategory, string>> = {
-  dining: '🍜',
-  cafe_drink: '☕',
-  book: '📚',
-  film: '🎬',
-  exhibition: '🖼️',
-  other: '⭐',
+  dining: '',
+  cafe_drink: '',
+  book: '',
+  film: '',
+  exhibition: '',
+  other: '',
 };
 
 export type CatalogView = 'gallery' | 'list' | 'map';

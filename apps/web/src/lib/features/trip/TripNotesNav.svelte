@@ -6,6 +6,8 @@
   a day after the last (the day after it, if it has one), untitled.
 -->
 <script lang="ts">
+  import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
+  import ClipboardListIcon from '@lucide/svelte/icons/clipboard-list';
   import PlusIcon from '@lucide/svelte/icons/plus';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -28,7 +30,6 @@
   let { notes, days, startDate, selected, onSelect, onAddDay }: Props = $props();
 
   const dayOf = $derived(new Map(days.map((day) => [day.noteId, day])));
-  const MARK = { overview: '📋', day: '📅', plan_b: '🅱️' } as const;
 
   /** The note's day, the places it names and their way, and its tasks, in a line. */
   function metaOf(note: TripNote, day: TripDaySummary | undefined): string {
@@ -69,8 +70,20 @@
           }}
         >
           <span class="note-title">
-            <span aria-hidden="true">{MARK[note.sectionKind]}</span>
-            {noteName(note, notes, startDate)}
+            {#if note.sectionKind === 'overview'}
+              <ClipboardListIcon
+                class="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            {:else if note.sectionKind === 'day'}
+              <CalendarDaysIcon
+                class="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            {:else}
+              <span class="plan-b-mark" aria-hidden="true">B</span>
+            {/if}
+            <span class="note-title-text">{noteName(note, notes, startDate)}</span>
           </span>
           <span class="note-meta">{metaOf(note, day)}</span>
         </button>
@@ -130,11 +143,31 @@
     outline-offset: 1px;
   }
   .note-title {
-    overflow: hidden;
+    display: inline-flex;
+    gap: 0.375rem;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
     font-size: var(--text-sm);
     font-weight: 500;
+  }
+  .note-title-text {
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .plan-b-mark {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 0.875rem;
+    height: 0.875rem;
+    border: 1.5px solid currentColor;
+    border-radius: 0.25rem;
+    color: var(--muted-foreground);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1;
   }
   .note-meta {
     overflow: hidden;

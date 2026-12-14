@@ -19,7 +19,8 @@
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import type { CatalogHub } from './catalog-hub.svelte.ts';
-  import { CATEGORIES, CATEGORY_ICONS } from './catalog.ts';
+  import { CATEGORIES } from './catalog.ts';
+  import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
   import CatalogSheet from './CatalogSheet.svelte';
   import { categoryName } from './texts.ts';
 
@@ -90,7 +91,7 @@
     const fields = {
       title: title.trim(),
       category,
-      icon: icon.trim() || CATEGORY_ICONS[category],
+      icon: icon.trim(),
       description: description.trim(),
     };
     try {
@@ -157,18 +158,18 @@
       <span>{m.catalog_field_category()}</span>
       <select class="choice" data-testid="catalog-category" bind:value={category}>
         {#each CATEGORIES as one (one)}
-          <option value={one}>{CATEGORY_ICONS[one]} {categoryName(one)}</option>
+          <option value={one}>{categoryName(one)}</option>
         {/each}
       </select>
     </label>
     <label class="field">
       <span>{m.catalog_field_icon()}</span>
-      <Input
-        data-testid="catalog-icon"
-        maxlength={CATALOG.iconMaxChars}
-        placeholder={CATEGORY_ICONS[category]}
-        bind:value={icon}
-      />
+      <div class="icon-field">
+        <span class="icon-preview" aria-hidden="true">
+          <CatalogCategoryIcon {category} {icon} />
+        </span>
+        <Input data-testid="catalog-icon" maxlength={CATALOG.iconMaxChars} bind:value={icon} />
+      </div>
     </label>
     <label class="field">
       <span>{m.catalog_field_description()}</span>
@@ -228,6 +229,23 @@
     color: var(--muted-foreground);
     font-size: 0.8125rem;
     font-weight: 600;
+  }
+  .icon-field {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .icon-preview {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-size: 1rem;
   }
   .error {
     margin: 0;

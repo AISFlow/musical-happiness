@@ -5,6 +5,8 @@
   the shelf invites the first.
 -->
 <script lang="ts">
+  import BookOpenIcon from '@lucide/svelte/icons/book-open';
+  import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
   import PencilIcon from '@lucide/svelte/icons/pencil';
   import PlusIcon from '@lucide/svelte/icons/plus';
 
@@ -13,7 +15,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { Loading } from './catalog-hub.svelte.ts';
-  import { CATEGORY_ICONS } from './catalog.ts';
+  import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
 
   interface Props {
     catalogs: readonly Catalog[];
@@ -37,7 +39,7 @@
   </div>
 {:else if status === 'ready' && catalogs.length === 0}
   <div class="empty first" data-testid="catalog-first">
-    <p class="big" aria-hidden="true">📔</p>
+    <span class="big" aria-hidden="true"><BookOpenIcon /></span>
     <p class="title">{m.catalog_first_title()}</p>
     <p>{m.catalog_first_body()}</p>
     <Button data-testid="catalog-new" onclick={onNew}>
@@ -54,7 +56,7 @@
       data-testid="catalog-chip-all"
       onclick={() => (selected = undefined)}
     >
-      <span aria-hidden="true">🗂️</span>
+      <LayoutGridIcon aria-hidden="true" />
       <span class="name">{m.catalog_all()}</span>
       <span class="count">{total}</span>
     </button>
@@ -66,7 +68,7 @@
         data-testid="catalog-chip"
         onclick={() => (selected = catalog.id)}
       >
-        <span aria-hidden="true">{catalog.icon || CATEGORY_ICONS[catalog.category]}</span>
+        <CatalogCategoryIcon category={catalog.category} icon={catalog.icon} />
         <span class="name">{catalog.title}</span>
         <span class="count">{catalog.entryCount}</span>
       </button>
@@ -163,7 +165,13 @@
     margin: 0;
   }
   .big {
-    font-size: 2.5rem;
+    display: grid;
+    place-items: center;
+    color: var(--muted-foreground);
+  }
+  .big :global(svg) {
+    width: 2.5rem;
+    height: 2.5rem;
   }
   .title {
     color: var(--foreground);

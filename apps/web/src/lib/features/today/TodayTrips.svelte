@@ -6,6 +6,9 @@
   (`tripNoteName`): from the trip's first day, else by its place among the days.
 -->
 <script lang="ts">
+  import FileTextIcon from '@lucide/svelte/icons/file-text';
+  import PlaneIcon from '@lucide/svelte/icons/plane';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { addDays, parseCalendarDate } from '$lib/logic/dates.ts';
   import type { TodayTripItem, TodayTripNote } from '$lib/state/backend.ts';
@@ -51,18 +54,28 @@
               onOpen(trip);
             }}
           >
-            <span class="block w-full min-w-0 truncate font-medium">
-              {trip.tripIcon || '✈️'}
-              {trip.tripTitle || m.today_trip_untitled()}
+            <span class="flex w-full min-w-0 items-center gap-1.5 font-medium">
+              {#if trip.tripIcon}
+                <span class="shrink-0" aria-hidden="true">{trip.tripIcon}</span>
+              {:else}
+                <PlaneIcon class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {/if}
+              <span class="min-w-0 truncate">{trip.tripTitle || m.today_trip_untitled()}</span>
             </span>
             <span class="block w-full min-w-0 truncate text-xs text-muted-foreground">
               {when(trip)} · {spaceOf(trip)}
             </span>
             {#if trip.todayNote}
-              <span class="block w-full min-w-0 truncate text-sm" data-testid="today-trip-note">
-                📝 {noteOf(trip, trip.todayNote)}{trip.todayNote.tasksTotal > 0
-                  ? ` · ${String(trip.todayNote.tasksDone)}/${String(trip.todayNote.tasksTotal)}`
-                  : ''}
+              <span
+                class="flex w-full min-w-0 items-center gap-1.5 text-sm"
+                data-testid="today-trip-note"
+              >
+                <FileTextIcon class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="min-w-0 truncate">
+                  {noteOf(trip, trip.todayNote)}{trip.todayNote.tasksTotal > 0
+                    ? ` · ${String(trip.todayNote.tasksDone)}/${String(trip.todayNote.tasksTotal)}`
+                    : ''}
+                </span>
               </span>
             {/if}
             {#if trip.tasksTotal > 0}

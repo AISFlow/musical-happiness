@@ -49,15 +49,6 @@ export function km(distance: number): string {
   return `${distance < 10 ? String(Math.round(distance * 10) / 10) : String(Math.round(distance))} km`;
 }
 
-export const MODE_MARK: Record<TripTransitMode, string> = {
-  drive: '🚗',
-  walk: '🚶',
-  transit: '🚆',
-  flight: '✈️',
-  ferry: '⛴️',
-  none: '·',
-};
-
 export function modeName(mode: TripTransitMode): string {
   switch (mode) {
     case 'drive':

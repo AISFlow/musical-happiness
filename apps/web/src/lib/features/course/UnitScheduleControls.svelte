@@ -19,6 +19,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
   import { isValidUnitAmount } from '$lib/logic/course-schedule.ts';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import {
     AMOUNT_UNITS,
     UNIT_AMOUNT_MAX,
@@ -42,6 +43,14 @@
   let { course, unit, openings }: Props = $props();
 
   const uid = $props.id();
+  const ownSpace = $derived(isOwnSpace(course.workspace.info));
+  const dateLabel = $derived(ownSpace ? m.course_unit_planned_date() : m.course_unit_shared_date());
+  const dateClearLabel = $derived(
+    ownSpace ? m.course_unit_planned_date_clear() : m.course_unit_shared_date_clear(),
+  );
+  const myDateClearLabel = $derived(
+    ownSpace ? m.course_unit_planned_date_clear() : m.course_unit_my_date_clear(),
+  );
   const scheduled = $derived(course.schedule.unit(unit.id));
   const amount = $derived(scheduled ? scheduled.amount : (unit.amount ?? null));
   const amountUnit = $derived<AmountUnit | null>(
@@ -49,6 +58,7 @@
   );
   const sharedDate = $derived(scheduled ? scheduled.scheduledDate : (unit.scheduledDate ?? null));
   const myPlannedDate = $derived(scheduled ? scheduled.myPlannedDate : null);
+  const showMyDate = $derived(course.canTrackProgress && (!ownSpace || myPlannedDate !== null));
   const effectiveDate = $derived(
     scheduled ? scheduled.effectiveDate : (myPlannedDate ?? sharedDate),
   );
@@ -330,7 +340,7 @@
           >
             <label for="{uid}-shared-date" class="inline-flex items-center gap-1">
               <CalendarIcon class="size-3.5 shrink-0" aria-hidden="true" />
-              <span>{m.course_unit_shared_date()}</span>
+              <span>{dateLabel}</span>
             </label>
             <input
               bind:this={sharedDateInput}
@@ -344,7 +354,7 @@
             />
             {#if sharedDate}
               <IconButton
-                label={m.course_unit_shared_date_clear()}
+                label={dateClearLabel}
                 disabled={busy}
                 data-testid="unit-shared-date-clear"
                 class="size-6 shrink-0 text-muted-foreground hover:text-foreground roomy:size-touch"
@@ -360,11 +370,11 @@
             data-testid="unit-shared-date-text"
           >
             <CalendarIcon class="size-3.5 shrink-0" aria-hidden="true" />
-            {m.course_unit_shared_date()}: {sharedDate}
+            {dateLabel}: {sharedDate}
           </span>
         {/if}
 
-        {#if course.canTrackProgress}
+        {#if showMyDate}
           <div
             class="inline-flex max-w-full min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground"
           >
@@ -384,7 +394,7 @@
             />
             {#if myPlannedDate}
               <IconButton
-                label={m.course_unit_my_date_clear()}
+                label={myDateClearLabel}
                 disabled={busy}
                 data-testid="unit-my-date-clear"
                 class="size-6 shrink-0 text-muted-foreground hover:text-foreground roomy:size-touch"
@@ -417,7 +427,7 @@
         {#if sharedDate}
           <span class="inline-flex items-center gap-1" data-testid="unit-shared-date-text">
             <CalendarIcon class="size-3.5 shrink-0" aria-hidden="true" />
-            {m.course_unit_shared_date()}: {sharedDate}
+            {dateLabel}: {sharedDate}
           </span>
         {/if}
         {#if myPlannedDate}

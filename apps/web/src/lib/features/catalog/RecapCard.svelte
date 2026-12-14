@@ -13,6 +13,7 @@
 
   import type { Loading } from './catalog-hub.svelte.ts';
   import { barShares, starsNumber, starsText } from './catalog.ts';
+  import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
 
   interface Props {
     recap: CatalogRecap | undefined;
@@ -51,7 +52,12 @@
       onclick={() => (open = !open)}
     >
       <span id={`${uid}-title`} class="title">
-        {catalog ? `${catalog.icon} ${catalog.title} · ${heading}` : heading}
+        {#if catalog}
+          <CatalogCategoryIcon category={catalog.category} icon={catalog.icon} />
+          <span>{catalog.title} · {heading}</span>
+        {:else}
+          {heading}
+        {/if}
       </span>
       <ChevronDownIcon aria-hidden="true" class={open ? 'turned' : ''} />
     </button>
@@ -175,11 +181,16 @@
     outline-offset: -2px;
   }
   .title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
     font-weight: 500;
   }
   .fold :global(svg) {
     width: 1rem;
     height: 1rem;
+    flex: none;
     transition: transform 150ms;
   }
   .fold :global(svg.turned) {

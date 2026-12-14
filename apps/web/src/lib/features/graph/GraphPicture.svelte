@@ -157,17 +157,128 @@
     };
   }
 
-  function named(node: GraphNode): boolean {
-    if (near) return near.has(node.id);
+  const MAX_LABEL_CHARS = 18;
+  const VIEWPORT_MARGIN = 4;
+
+  function isHub(kind: GraphNode['kind']): boolean {
+    return kind === 'board' || kind === 'wiki' || kind === 'course' || kind === 'journal';
+  }
+
+  function isWideChar(code: number): boolean {
     return (
-      viewport.zoom >= 0.9 ||
-      node.degree >= 4 ||
-      node.kind === 'board' ||
-      node.kind === 'wiki' ||
-      node.kind === 'course' ||
-      node.kind === 'journal'
+      (code >= 0x1100 && code <= 0x11ff) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe10 && code <= 0xfe6f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6) ||
+      code >= 0x20000
     );
   }
+
+  function charWidth(ch: string): number {
+    const code = ch.codePointAt(0) ?? 0;
+    if (isWideChar(code)) return 12.5;
+    if (ch === 'W' || ch === 'M' || ch === 'O' || ch === 'G' || ch === 'Q') return 10.5;
+    if (code >= 0x41 && code <= 0x5a) return 8.5;
+    if (ch === 'w' || ch === 'm') return 9.5;
+    return 7;
+  }
+
+  function labelWidth(text: string): number {
+    let total = 0;
+    for (const ch of text) {
+      total += charWidth(ch);
+    }
+    return total + 14;
+  }
+
+  function truncateLabel(fullTitle: string, focused: boolean): string {
+    if (focused) return fullTitle;
+    const chars = Array.from(fullTitle);
+    return chars.length > MAX_LABEL_CHARS
+      ? `${chars.slice(0, MAX_LABEL_CHARS - 1).join('')}…`
+      : fullTitle;
+  }
+
+  function named(node: GraphNode): boolean {
+    if (near) return near.has(node.id);
+    return viewport.zoom >= 0.9 || node.degree >= 4 || isHub(node.kind);
+  }
+
+  interface PlacedLabel {
+    text: string;
+    dx: number;
+  }
+
+  /**
+   * Visible screen-space labels, placed greedily by priority (focused node,
+   * container hubs, then degree descending) while skipping unfocused labels
+   * that would overlap an already-placed label or clip the viewport edges,
+   * and clamping the focused label horizontally inside the viewport.
+   */
+  const placedLabels = $derived.by(() => {
+    const candidates = graph.nodes.filter((node) => positions.has(node.id) && named(node));
+    candidates.sort((a, b) => {
+      const aFocus = a.id === focus ? 0 : 1;
+      const bFocus = b.id === focus ? 0 : 1;
+      if (aFocus !== bFocus) return aFocus - bFocus;
+      const aHub = isHub(a.kind) ? 0 : 1;
+      const bHub = isHub(b.kind) ? 0 : 1;
+      if (aHub !== bHub) return aHub - bHub;
+      if (a.degree !== b.degree) return b.degree - a.degree;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    const entries: [string, PlacedLabel][] = [];
+    const boxes: (readonly [number, number, number, number])[] = [];
+    const hasBounds = width > VIEWPORT_MARGIN * 2 && height > VIEWPORT_MARGIN * 2;
+    for (const node of candidates) {
+      const place = positions.get(node.id);
+      if (!place) continue;
+      const focused = node.id === focus;
+      const fullTitle = node.title || m['KanbanCard.untitled']();
+      const text = truncateLabel(fullTitle, focused);
+      const cx = viewport.x + place.x * viewport.zoom;
+      const cy = viewport.y + (place.y + nodeRadius(node)) * viewport.zoom + 8;
+      const halfW = labelWidth(text) / 2;
+      let drawCx = cx;
+      if (focused && hasBounds) {
+        const minCx = VIEWPORT_MARGIN + halfW;
+        const maxCx = width - VIEWPORT_MARGIN - halfW;
+        drawCx = minCx <= maxCx ? Math.min(maxCx, Math.max(minCx, cx)) : width / 2;
+      }
+      const rect: readonly [number, number, number, number] = [
+        drawCx - halfW,
+        cy - 8,
+        drawCx + halfW,
+        cy + 8,
+      ];
+      if (!focused) {
+        if (
+          hasBounds &&
+          (rect[0] < VIEWPORT_MARGIN ||
+            rect[2] > width - VIEWPORT_MARGIN ||
+            rect[1] < VIEWPORT_MARGIN ||
+            rect[3] > height - VIEWPORT_MARGIN)
+        ) {
+          continue;
+        }
+        if (
+          boxes.some(
+            ([bx0, by0, bx1, by1]) =>
+              rect[0] < bx1 && rect[2] > bx0 && rect[1] < by1 && rect[3] > by0,
+          )
+        ) {
+          continue;
+        }
+      }
+      boxes.push(rect);
+      const dx = viewport.zoom > 0 ? (drawCx - cx) / viewport.zoom : 0;
+      entries.push([node.id, { text, dx }]);
+    }
+    return new Map(entries);
+  });
 </script>
 
 <svg
@@ -221,6 +332,8 @@
       {@const place = positions.get(node.id)}
       {#if place}
         {@const radius = nodeRadius(node)}
+        {@const fullTitle = node.title || m['KanbanCard.untitled']()}
+        {@const label = placedLabels.get(node.id)}
         <g
           transform="translate({place.x} {place.y})"
           data-node-id={node.id}
@@ -231,6 +344,7 @@
           class="cursor-pointer transition-opacity"
           style:opacity={near && !near.has(node.id) ? 0.2 : undefined}
         >
+          <title>{fullTitle}</title>
           <circle
             r={radius}
             style:fill={FILLS[node.kind]}
@@ -238,8 +352,9 @@
             stroke-opacity={node.id === selected ? 1 : 0.5}
             stroke-width={(node.id === selected ? 3 : 1) / viewport.zoom}
           />
-          {#if named(node)}
+          {#if label !== undefined}
             <text
+              x={label.dx === 0 ? undefined : label.dx}
               y={radius + 12 / viewport.zoom}
               text-anchor="middle"
               style:fill="var(--foreground)"
@@ -248,7 +363,7 @@
               font-size={12 / viewport.zoom}
               stroke-width={3 / viewport.zoom}
             >
-              {node.title || m['KanbanCard.untitled']()}
+              {label.text}
             </text>
           {/if}
         </g>

@@ -32,6 +32,7 @@
     starsText,
     TITLE_MAX,
   } from './catalog.ts';
+  import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
   import CatalogSheet from './CatalogSheet.svelte';
   import EntryPlaceFields from './EntryPlaceFields.svelte';
 
@@ -73,6 +74,7 @@
   const canDelete = $derived(
     current !== undefined && (administers(workspace) || workspace.me?.id === current.createdBy),
   );
+  const selectedCatalog = $derived(hub.catalogOf(draft.catalogId));
 
   // Each opening starts from the entry opened, or from nothing; closing invalidates any
   // in-flight save or delete so a late response never corrupts a reopened drawer.
@@ -223,11 +225,23 @@
     {#if !current}
       <label class="field">
         <span>{m.catalog_entry_catalog()}</span>
-        <select class="choice" data-testid="catalog-entry-catalog" bind:value={draft.catalogId}>
-          {#each hub.catalogs as catalog (catalog.id)}
-            <option value={catalog.id}>{catalog.icon} {catalog.title}</option>
-          {/each}
-        </select>
+        <div class="catalog-pick">
+          {#if selectedCatalog}
+            <span class="catalog-mark" aria-hidden="true">
+              <CatalogCategoryIcon
+                category={selectedCatalog.category}
+                icon={selectedCatalog.icon}
+              />
+            </span>
+          {/if}
+          <select class="choice" data-testid="catalog-entry-catalog" bind:value={draft.catalogId}>
+            {#each hub.catalogs as catalog (catalog.id)}
+              <option value={catalog.id}>
+                {catalog.icon ? `${catalog.icon} ${catalog.title}` : catalog.title}
+              </option>
+            {/each}
+          </select>
+        </div>
       </label>
     {/if}
     <label class="field">
@@ -390,6 +404,27 @@
     color: var(--muted-foreground);
     font-size: 0.8125rem;
     font-weight: 600;
+  }
+  .catalog-pick {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .catalog-pick select {
+    flex: 1;
+    min-width: 0;
+  }
+  .catalog-mark {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-size: 1rem;
   }
   .rating {
     display: flex;

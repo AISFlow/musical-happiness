@@ -48,7 +48,7 @@ function names(trips: TodayTripItem[]): string[] {
     props: { trips, spaceOf: () => 'Home', onOpen: () => undefined },
   });
   return [...container.querySelectorAll('[data-testid="today-trip-note"]')].map((line) =>
-    line.textContent.replace('📝', '').trim(),
+    line.textContent.trim(),
   );
 }
 
@@ -70,6 +70,26 @@ describe("today's note of a trip", () => {
     cleanup();
     await setLocale('ko', { reload: false });
     expect(names(trips.slice(0, 2))).toEqual(['3일차', '2일차']);
+  });
+
+  it('renders SVG fallback icons instead of emoji pictographs while keeping custom trip icons', () => {
+    const { container } = render(TodayTrips, {
+      props: {
+        trips: [
+          trip('default-icon', { tripTitle: 'Busan', tripIcon: '', todayNote: note('Arrival', 1) }),
+          trip('custom-icon', { tripTitle: 'Jeju', tripIcon: 'J', todayNote: note('Hike', 2) }),
+        ],
+        spaceOf: () => 'Home',
+        onOpen: () => undefined,
+      },
+    });
+    const cards = [...container.querySelectorAll('[data-testid="today-trip"]')];
+    expect(cards).toHaveLength(2);
+    expect(cards[0]?.textContent).not.toContain('✈️');
+    expect(cards[0]?.textContent).not.toContain('📝');
+    expect(cards[0]?.querySelectorAll('svg')).toHaveLength(2);
+    expect(cards[1]?.textContent).toContain('J');
+    expect(cards[1]?.querySelectorAll('svg')).toHaveLength(1);
   });
 
   it('is given its place among the trip’s days by the backend in memory', async () => {

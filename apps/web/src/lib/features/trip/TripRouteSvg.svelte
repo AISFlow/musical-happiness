@@ -99,16 +99,15 @@
     {/each}
     {#each lodgings as mark (mark.id)}
       {@const p = at(mark)}
-      <text
+      <g
         class="map-lodging"
-        x={p.x}
-        y={p.y}
-        text-anchor="middle"
-        dy="7"
+        transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
         data-testid="trip-map-lodging"
       >
-        🏨<title>{mark.title}</title>
-      </text>
+        <title>{mark.title}</title>
+        <rect x="-10" y="-10" width="20" height="20" rx="5" />
+        <text text-anchor="middle" dy="4">H</text>
+      </g>
     {/each}
     {#each placed as stop (stop.id)}
       {@const p = at(stop)}
@@ -201,8 +200,16 @@
     fill: var(--option-yellow);
     font-size: 20px;
   }
-  .map-lodging {
-    font-size: 18px;
+  .map-lodging rect {
+    fill: var(--secondary);
+    stroke: var(--border);
+    stroke-width: 1.5;
+  }
+  .map-lodging text {
+    fill: var(--foreground);
+    font-size: 11px;
+    font-weight: 700;
+    pointer-events: none;
   }
   .map-empty {
     position: absolute;

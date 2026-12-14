@@ -153,7 +153,7 @@
     },
   ]);
 
-  const TITLE = 'w-full min-w-0 text-2xl font-semibold tracking-tight @columns/pane:text-3xl';
+  const TITLE = 'min-w-0 text-2xl font-semibold tracking-tight @columns/pane:text-3xl';
 </script>
 
 <article
@@ -243,7 +243,7 @@
         enterkeyhint="done"
         class={[
           TITLE,
-          'field-sizing-content resize-none overflow-hidden rounded-md bg-transparent placeholder:text-muted-foreground roomy:min-h-touch',
+          '-mx-1.5 field-sizing-content w-[calc(100%+0.75rem)] resize-none overflow-hidden rounded-md bg-transparent px-1.5 py-0.5 placeholder:text-muted-foreground roomy:min-h-touch',
         ]}
         onfocus={() => {
           editing = true;
@@ -253,7 +253,10 @@
         {onblur}
         {@attach autosize(() => draft)}></textarea>
     {:else}
-      <h1 class={[TITLE, page.title === '' && 'text-muted-foreground']} data-testid="page-title">
+      <h1
+        class={[TITLE, 'w-full py-0.5', page.title === '' && 'text-muted-foreground']}
+        data-testid="page-title"
+      >
         {page.title || m.wiki_page_untitled()}
       </h1>
     {/if}

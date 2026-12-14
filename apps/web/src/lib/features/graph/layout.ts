@@ -11,7 +11,7 @@ import type { Point } from '$lib/logic/viewport.ts';
 import type { GraphEdge, GraphNode } from '$lib/state/graph-types.ts';
 
 /** How far apart two nodes linked by an edge would rather be. */
-const EDGE_LENGTH = 70;
+const EDGE_LENGTH = 96;
 /** How far apart the centers of the groups of two containers start. */
 const GROUP_SPACING = 220;
 /** The rounds of the layout: enough for 500 nodes to settle, few enough to take no time. */
@@ -126,7 +126,7 @@ export function layoutGraph(
       body.dx = (body.home.x - body.x) * 0.02;
       body.dy = (body.home.y - body.y) * 0.02;
     }
-    repel(bodies, 1800);
+    repel(bodies, 2800);
     attract(bodies, ends);
     const step = 12 * heat + 0.5;
     for (const body of bodies) {

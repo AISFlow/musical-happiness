@@ -17,8 +17,8 @@ import type { TreeItem } from '$lib/state/tree-source.ts';
 
 /** How long a folded row is held over before it unfolds, in milliseconds. */
 const UNFOLD_AFTER = 700;
-/** How far in a level of the tree is drawn, in pixels (`PageTree`: 1rem a level). */
-const LEVEL_WIDTH = 16;
+/** How far in a level of the tree is drawn, in pixels (`PageTree`: 0.75rem a level). */
+const LEVEL_WIDTH = 12;
 
 /** Where a node let go would go: the row it is over, and how. */
 export interface DropMark {

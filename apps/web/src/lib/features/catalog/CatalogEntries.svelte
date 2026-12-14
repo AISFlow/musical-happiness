@@ -30,6 +30,7 @@
     type CatalogFilters,
     type CatalogView,
   } from './catalog.ts';
+  import CatalogCategoryIcon from './CatalogCategoryIcon.svelte';
 
   interface Props {
     hub: CatalogHub;
@@ -129,6 +130,7 @@
   <ul class="gallery" data-testid="catalog-gallery" aria-busy={hub.entriesStatus === 'loading'}>
     {#each hub.entries as entry (entry.id)}
       {@const cover = coverOf(entry)}
+      {@const catalog = hub.catalogOf(entry.catalogId)}
       <li>
         <button
           type="button"
@@ -143,7 +145,11 @@
               <img src={cover} alt="" loading="lazy" decoding="async" />
             {:else}
               <span class="placeholder" aria-hidden="true">
-                {hub.catalogOf(entry.catalogId)?.icon || '⭐'}
+                <CatalogCategoryIcon
+                  category={catalog?.category ?? 'other'}
+                  icon={catalog?.icon}
+                  class="size-9 text-muted-foreground"
+                />
               </span>
             {/if}
           </span>

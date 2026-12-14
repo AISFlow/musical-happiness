@@ -353,12 +353,13 @@
         >
           <div
             class={[
-              'flex min-h-8 items-center gap-1 rounded-md pr-9 hover:bg-muted roomy:min-h-touch roomy:pr-12',
+              'flex min-h-8 items-center gap-1 rounded-md hover:bg-muted roomy:min-h-touch',
+              wiki.canEdit ? 'pr-9 roomy:pr-12' : 'pr-2',
               isChapter && 'font-semibold text-foreground',
               page.id === currentId && 'bg-muted font-medium',
               mark?.zone === 'inside' && 'bg-primary/10 ring-2 ring-primary ring-inset',
             ]}
-            style:padding-left="{0.25 + row.depth * 1}rem"
+            style:padding-left="{0.25 + row.depth * 0.75}rem"
           >
             {#if row.hasChildren}
               <button
@@ -435,7 +436,7 @@
                 'pointer-events-none absolute right-1 h-0.5 rounded-full bg-primary',
                 mark.zone === 'before' ? '-top-px' : '-bottom-px',
               ]}
-              style:left="{0.25 + mark.depth * 1}rem"
+              style:left="{0.25 + mark.depth * 0.75}rem"
               data-testid="drop-line"
               aria-hidden="true"
             ></div>
