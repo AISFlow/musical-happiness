@@ -10,7 +10,6 @@ use crate::error::StoreError;
 struct HeldContainer {
     workspace_id: String,
     visibility: String,
-    is_builtin: bool,
 }
 
 impl FromRow for HeldContainer {
@@ -18,22 +17,35 @@ impl FromRow for HeldContainer {
         Ok(Self {
             workspace_id: row.id(1)?,
             visibility: row.text(2)?,
-            is_builtin: row.bool(3)?,
         })
     }
 }
 
-/// Locks `container_id` under [`LockRank::Container`] (`RowLock::Share`, serializing against
-/// `remove_member`'s `NoKeyUpdate`) and verifies `user_id` may file it in `workspace_id`
-/// (built-in template, non-guest on an open workspace container, direct member, or team access).
+/// Locks a non-builtin `container_id` under [`LockRank::Container`] (`RowLock::Share`,
+/// serializing against `remove_member`'s `NoKeyUpdate`) and verifies `user_id` may file it
+/// in `workspace_id` (built-in template, workspace admin, non-guest on an open workspace
+/// container, direct member, or team access).
 pub(super) async fn hold_and_verify_filing_access(
     scope: &mut Scope<'_>,
     user_id: &str,
     workspace_id: &str,
     container_id: &str,
 ) -> Result<(), StoreError> {
-    let mut c_sql =
-        scope.sql("SELECT id, workspace_id, visibility, is_builtin FROM containers WHERE id = ");
+    // Plain `SELECT` first so PostgreSQL's `org_templates FOR SELECT` policy stays visible:
+    // `FOR SHARE` checks write RLS policies and hides system-org built-in templates, which
+    // have no `container_members` rows to race with `remove_member`.
+    let mut builtin_sql = scope.sql("SELECT is_builtin FROM containers WHERE id = ");
+    builtin_sql.bind(Id(container_id));
+    let Some(is_builtin_row) = scope.fetch_optional(builtin_sql).await? else {
+        return Err(StoreError::not_found(format_args!(
+            "container ID={container_id}"
+        )));
+    };
+    if is_builtin_row.bool(0)? {
+        return Ok(());
+    }
+
+    let mut c_sql = scope.sql("SELECT id, workspace_id, visibility FROM containers WHERE id = ");
     c_sql.bind(Id(container_id));
     let Some(container) = scope
         .first_held::<HeldContainer>(LockRank::Container, c_sql, RowLock::Share)
@@ -43,25 +55,25 @@ pub(super) async fn hold_and_verify_filing_access(
             "container ID={container_id}"
         )));
     };
-    if container.is_builtin {
-        return Ok(());
-    }
     if container.workspace_id != workspace_id {
         return Err(StoreError::not_found(format_args!(
             "container ID={container_id}"
         )));
     }
-    let open_for_user = if container.visibility == ContainerVisibility::Open.as_str() {
-        let mut guest_sql = scope.sql("SELECT 1 FROM workspace_members WHERE workspace_id = ");
-        guest_sql
-            .bind(Id(workspace_id))
-            .push_bind(" AND user_id = ", Id(user_id))
-            .push_bind(" AND role = ", WorkspaceRole::Guest.as_str());
-        !scope.exists(guest_sql).await?
-    } else {
-        false
-    };
-    let has_access = open_for_user
+    let mut role_sql = scope.sql("SELECT role FROM workspace_members WHERE workspace_id = ");
+    role_sql
+        .bind(Id(workspace_id))
+        .push_bind(" AND user_id = ", Id(user_id));
+    let ws_role = scope
+        .fetch_optional(role_sql)
+        .await?
+        .map(|row| row.text(0))
+        .transpose()?;
+    let ws_admin = ws_role.as_deref() == Some(WorkspaceRole::Admin.as_str());
+    let open_for_user = container.visibility == ContainerVisibility::Open.as_str()
+        && ws_role.as_deref() != Some(WorkspaceRole::Guest.as_str());
+    let has_access = ws_admin
+        || open_for_user
         || crate::containers::find_member(scope, container_id, user_id)
             .await?
             .is_some()
