@@ -130,8 +130,8 @@
           <span class="sr-only">{m.app_loading()}</span>
           <div class="h-6 w-48 animate-pulse rounded bg-muted" aria-hidden="true"></div>
           <div class="h-4 w-36 animate-pulse rounded bg-muted" aria-hidden="true"></div>
-          <div class="h-14 w-full animate-pulse rounded-lg bg-muted/60" aria-hidden="true"></div>
-          <div class="h-14 w-full animate-pulse rounded-lg bg-muted/60" aria-hidden="true"></div>
+          <div class="h-12 w-full animate-pulse rounded-lg bg-muted/60" aria-hidden="true"></div>
+          <div class="h-12 w-full animate-pulse rounded-lg bg-muted/60" aria-hidden="true"></div>
         </div>
       {:else}
         <!-- The way back stands with what is said, on the first screen of a phone. -->

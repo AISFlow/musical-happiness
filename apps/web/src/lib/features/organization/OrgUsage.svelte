@@ -267,7 +267,7 @@
 </script>
 
 <section class="flex flex-col gap-3" aria-labelledby="org-usage" data-testid="org-usage">
-  <h2 id="org-usage" class="text-base font-medium">{m.org_usage_title()}</h2>
+  <h2 id="org-usage" class="text-base font-semibold">{m.org_usage_title()}</h2>
   {#if unread}
     <div class="flex items-center gap-3">
       <p class="min-w-0 flex-1 text-sm" role="alert">{m.org_usage_failed()}</p>

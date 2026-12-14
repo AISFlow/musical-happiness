@@ -192,7 +192,7 @@
   }
 }
 
-/* Wide monitor refinement (`--container-wide: 90rem / 1440px` and 2560px): generous rails beside calm prose. */
+/* Wide monitor refinement (90rem / 1440px and 2560px): generous rails beside calm prose. */
 @container reader (min-width: 90rem) {
   .reader-layout,
   .reader-layout[data-open='true'] {
@@ -227,7 +227,6 @@
 
 .reader-doc h2 {
   font-size: 1.4em;
-  font-weight: 600;
 }
 
 .reader-doc h3 {

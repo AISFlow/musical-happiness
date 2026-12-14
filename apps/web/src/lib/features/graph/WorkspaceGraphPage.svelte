@@ -66,6 +66,8 @@
   let centers = $state.raw<GraphNode[]>([]);
 
   const selected = $derived(graph?.nodes.find((node) => node.id === selectedId));
+  const hasGraph = $derived(status !== 'failed' && Boolean(graph && graph.nodes.length > 0));
+  const showSummary = $derived(hasGraph && Boolean(selected));
 
   /** What is asked for: anew whenever the filter or the center changes, or "Try again" is pressed. */
   const asking = $derived({ query: { kinds: kindsOf(filter), containerId: center }, reloads });
@@ -212,7 +214,8 @@
   {/if}
   <div
     class="graph-stage min-h-0 flex-1 overflow-hidden"
-    data-summary={selected ? 'true' : 'false'}
+    data-has-graph={hasGraph ? 'true' : 'false'}
+    data-summary={showSummary ? 'true' : 'false'}
   >
     <div class="graph-canvas relative min-h-0 overflow-hidden">
       {#if status === 'failed'}
@@ -233,8 +236,8 @@
         <div class="grid h-full place-items-center p-6" role="status" data-testid="graph-skeleton">
           <span class="sr-only">{m.app_loading()}</span>
           <div class="flex flex-col items-center gap-3" aria-hidden="true">
-            <div class="h-14 w-48 animate-pulse rounded-xl border bg-muted/50"></div>
-            <div class="h-4 w-32 animate-pulse rounded bg-muted"></div>
+            <div class="h-12 w-48 animate-pulse rounded-xl border bg-muted/50"></div>
+            <div class="h-4 w-36 animate-pulse rounded bg-muted"></div>
           </div>
         </div>
       {:else if graph.nodes.length === 0}
@@ -308,9 +311,15 @@
         </p>
       {/if}
     </div>
-    {#if selected && graph && graph.nodes.length > 0}
-      <div class="summary">
-        <GraphSummary {graph} node={selected} href={hrefOf(selected)} {onOpen} onSelect={show} />
+    {#if hasGraph && graph}
+      <div class="summary" data-open={showSummary ? 'true' : 'false'}>
+        {#if selected}
+          <GraphSummary {graph} node={selected} href={hrefOf(selected)} {onOpen} onSelect={show} />
+        {:else}
+          <div class="summary-placeholder" aria-hidden="true">
+            <p class="text-xs text-muted-foreground">{m.graph_keyboard_hint()}</p>
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -343,6 +352,18 @@
     max-height: 55%;
   }
 
+  .summary[data-open='false'] {
+    display: none;
+  }
+
+  .summary-placeholder {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: 1.5rem;
+    text-align: center;
+  }
+
   @media (min-width: 40rem) {
     .search {
       flex-basis: 14rem;
@@ -357,12 +378,14 @@
   }
 
   @media (min-width: 90rem) {
-    .graph-stage[data-summary='true'] {
+    .graph-stage[data-has-graph='true'] {
       grid-template-columns: minmax(0, 1fr) 21rem;
     }
 
-    .summary {
+    .summary,
+    .summary[data-open='false'] {
       position: static;
+      display: block;
       width: auto;
       height: 100%;
       min-height: 0;
@@ -373,7 +396,7 @@
   }
 
   @media (min-width: 120rem) {
-    .graph-stage[data-summary='true'] {
+    .graph-stage[data-has-graph='true'] {
       grid-template-columns: minmax(0, 1fr) 24rem;
     }
   }

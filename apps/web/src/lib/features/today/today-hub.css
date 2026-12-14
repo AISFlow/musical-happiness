@@ -1,8 +1,8 @@
 /*
  * Responsive dashboard layout for the Today Hub (`/today`), loaded with the hub chunk
- * so the boot stylesheet (`index-*.css`) gains zero bytes. Expands to `--container-wide`
- * (90rem / 1440px) with a balanced 2-column primary stream + contextual daily rail on
- * wide monitors, collapsing to a single calm column below 90rem.
+ * so the boot stylesheet (`index-*.css`) gains zero bytes. Expands at 90rem (1440px)
+ * with a balanced 2-column primary stream + contextual daily rail when the aside has
+ * rendered content, while keeping urgent notices/routines/diaries first on narrower screens.
  */
 
 .today-shell {
@@ -50,6 +50,15 @@
   align-content: start;
 }
 
+.today-aside[hidden] {
+  display: none;
+}
+
+.today-aside [data-testid='today-goal-checkins'] {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .today-skeleton-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -66,10 +75,16 @@
 
   .today-columns[data-has-aside='true'] {
     grid-template-columns: minmax(0, 1.45fr) minmax(21rem, 26rem);
+    grid-template-areas: 'primary aside';
     gap: 1.75rem;
   }
 
-  .today-aside {
+  .today-columns[data-has-aside='true'] .today-primary {
+    grid-area: primary;
+  }
+
+  .today-columns[data-has-aside='true'] .today-aside {
+    grid-area: aside;
     position: sticky;
     top: 0;
     padding-inline-start: 1.5rem;

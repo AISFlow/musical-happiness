@@ -74,15 +74,15 @@
     <div class="panes" role="status" data-testid="accounting-skeleton">
       <span class="sr-only">{m.accounting_loading()}</span>
       <div class="catalog grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
-        <div class="h-5 w-32 rounded bg-muted"></div>
-        <div class="h-14 w-full rounded bg-muted/60"></div>
+        <div class="h-5 w-36 rounded bg-muted"></div>
+        <div class="h-12 w-full rounded bg-muted/60"></div>
       </div>
       <div class="centre rounded-lg border p-4" aria-hidden="true">
         <div class="h-6 w-48 animate-pulse rounded bg-muted"></div>
-        <div class="h-14 w-full animate-pulse rounded bg-muted/60"></div>
+        <div class="h-12 w-full animate-pulse rounded bg-muted/60"></div>
       </div>
       <div class="lineage grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
-        <div class="h-5 w-32 rounded bg-muted"></div>
+        <div class="h-5 w-36 rounded bg-muted"></div>
         <div class="h-12 w-full rounded bg-muted/60"></div>
       </div>
     </div>
@@ -166,6 +166,9 @@
     .lineage {
       position: sticky;
       top: 0;
+      max-block-size: calc(100dvh - 5rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
     }
   }
   @media (min-width: 90rem) {

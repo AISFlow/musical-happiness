@@ -210,7 +210,7 @@
   {:else}
     <main class="state" aria-live="polite">
       {#if view.status === 'loading'}
-        <div class="site-skeleton" role="status" data-testid="site-skeleton">
+        <div class="site-skeleton" data-testid="site-skeleton">
           <span class="sr-only">{m.site_loading()}</span>
           <div class="site-skel-bar site-skel-title" aria-hidden="true"></div>
           <div class="site-skel-bar" aria-hidden="true"></div>

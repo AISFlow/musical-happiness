@@ -30,6 +30,8 @@
     workspaceId: string;
     href: string;
     onOpenAll: () => void;
+    /** Reports whether the strip actually rendered at least one routine. */
+    onPresence?: ((visible: boolean) => void) | undefined;
   }
 
   interface PendingTap {
@@ -40,7 +42,7 @@
     readonly thisWeekDone: number;
   }
 
-  let { workspace, workspaceId, href, onOpenAll }: Props = $props();
+  let { workspace, workspaceId, href, onOpenAll, onPresence }: Props = $props();
 
   const locale = $derived(workspace.locale);
   const writes = new DayWrites<PendingTap>();
@@ -53,6 +55,11 @@
 
   onDestroy(() => {
     disposed = true;
+    onPresence?.(false);
+  });
+
+  $effect(() => {
+    onPresence?.(Boolean(strip && strip.routines.length > 0));
   });
 
   function applyPending(answer: TodayRoutines, id: string): TodayRoutines {

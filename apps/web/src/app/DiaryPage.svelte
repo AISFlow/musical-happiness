@@ -300,9 +300,7 @@
     open: false,
   });
   const title = $derived(diary?.diary?.title || m.diary_untitled());
-  nameWindow(() => {
-    return [diary?.diary && title, monthDay && displayDay(inLeapYear(monthDay), locale)];
-  });
+  nameWindow(() => [diary?.diary && title, monthDay && displayDay(inLeapYear(monthDay), locale)]);
 
   async function rename(store: DiaryStore, name: string): Promise<void> {
     try {
@@ -333,7 +331,9 @@
   onkeydown={(event: KeyboardEvent) => {
     if (open) holdSaveKey(event);
   }}
-  onpagehide={(event: PageTransitionEvent) => diary?.leave(event.persisted)}
+  onpagehide={(event: PageTransitionEvent) => {
+    diary?.leave(event.persisted);
+  }}
 />
 
 {#snippet body(entry: EntryStore, label: string)}
@@ -460,7 +460,12 @@
   <!-- Another day or entry shown, the dialog of the one before goes with it. -->
   {#if versions.reading}
     <BodyVersions
-      bind:open={() => versions.open, (next: boolean) => (versions = { ...versions, open: next })}
+      bind:open={
+        () => versions.open,
+        (next: boolean) => {
+          versions = { ...versions, open: next };
+        }
+      }
       reading={versions.reading}
       container={{ workspace, canEdit: true }}
       of="entry"

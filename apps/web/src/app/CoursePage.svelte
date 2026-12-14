@@ -166,8 +166,12 @@
                   page.makingExam = true;
                 });
               },
-              onEdit: () => (page.settingsOpen = true),
-              onDelete: () => (page.deleteCourseOpen = true),
+              onEdit: () => {
+                page.settingsOpen = true;
+              },
+              onDelete: () => {
+                page.deleteCourseOpen = true;
+              },
             })
           : undefined,
       );
@@ -185,11 +189,10 @@
   $effect(() => {
     const shown = course;
     const tab = activeTab;
-    if (shown?.status === 'ready') {
-      untrack(() => {
-        shown.setActiveTab(tab);
-      });
-    }
+    if (shown?.status !== 'ready') return;
+    untrack(() => {
+      shown.setActiveTab(tab);
+    });
   });
 
   // Without a unit in the address (or if it points at a chapter): open the first unit on the Units tab.
@@ -247,10 +250,14 @@
     const id = unitId;
     if (shown?.status !== 'ready') return;
     const target = id && shown.unit(id)?.kind === 'chapter' ? undefined : id;
-    untrack(() => shown.showUnit(target));
+    untrack(() => {
+      shown.showUnit(target);
+    });
   });
 
   const hasUnits = $derived(course?.units.some((item) => item.kind !== 'chapter') ?? false);
+  const unitHref = (id: string): string =>
+    router.href({ workspaceId: workspaceIdOf(router.route), courseId, unitId: id });
   const reading = $derived(
     Boolean(
       course &&
@@ -267,19 +274,17 @@
   onkeydown={(event: KeyboardEvent) => {
     if (course?.openUnit) holdSaveKey(event);
   }}
-  onpagehide={() => void course?.settleBody()}
+  onpagehide={() => {
+    void course?.settleBody();
+  }}
 />
 
 {#if !course || course.status === 'idle' || course.status === 'loading'}
   <div class="flex h-full min-h-0" role="status" data-testid="course-skeleton">
     <span class="sr-only">{m.app_loading()}</span>
-    <div class="hidden w-64 shrink-0 flex-col gap-2 border-r p-4 sm:flex" aria-hidden="true">
-      <div class="h-4 w-32 animate-pulse rounded bg-muted"></div>
-      <div class="h-8 w-full animate-pulse rounded-md bg-muted"></div>
-    </div>
     <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6" aria-hidden="true">
       <div class="h-8 w-48 animate-pulse rounded bg-muted"></div>
-      <div class="h-14 w-full animate-pulse rounded-lg bg-muted/60"></div>
+      <div class="h-12 w-full animate-pulse rounded-lg bg-muted/60"></div>
     </div>
   </div>
 {:else if course.missing}
@@ -290,21 +295,21 @@
     kind="course"
     shown={() => workspace.activeContainer === store}
     {router}
-    onJoined={() => (page.joined = true)}
+    onJoined={() => {
+      page.joined = true;
+    }}
   />
 {:else if course.status === 'failed'}
-  <div class="grid h-full place-items-center p-6 text-center">
-    <div class="flex flex-col items-center gap-3">
-      <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
-      <Button
-        variant="outline"
-        size="sm"
-        class="roomy:min-h-touch"
-        onclick={() => void course.load({ unitId, activeTab })}
-      >
-        {m.app_retry()}
-      </Button>
-    </div>
+  <div class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+    <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+    <Button
+      variant="outline"
+      size="sm"
+      class="roomy:min-h-touch"
+      onclick={() => void course.load({ unitId, activeTab })}
+    >
+      {m.app_retry()}
+    </Button>
   </div>
 {:else if open}
   {@const store = course}
@@ -314,7 +319,11 @@
       <WikiJoin
         kind="course"
         joining={store.joining}
-        onJoin={() => void store.join().then((done) => (page.joined = done))}
+        onJoin={() => {
+          void store.join().then((done) => {
+            page.joined = done;
+          });
+        }}
       />
     {/if}
     {#snippet progressHeader()}<CourseProgressBar course={store} /><CourseSchedulePanel
@@ -361,16 +370,12 @@
             {treeOpen}
             {rules}
             creating={page.creating}
-            pageHref={(id: string) =>
-              router.href({
-                workspaceId: workspaceIdOf(router.route),
-                courseId,
-                unitId: id,
-              })}
+            pageHref={unitHref}
             {closeDrawer}
             onOpenUnit={page.openUnit}
-            onCreateUnit={(draft: PageDraft, onCreated?: () => void) =>
-              void page.createUnit(store, draft, onCreated)}
+            onCreateUnit={(draft: PageDraft, onCreated?: () => void) => {
+              void page.createUnit(store, draft, onCreated);
+            }}
             onNewChapter={page.openNewChapter}
             onRenameChapter={page.openRenameChapter}
             onDeleteItem={page.openDeleteItem}
@@ -420,12 +425,15 @@
               course={store}
               unit={shown}
               {openings}
-              onVersions={() =>
-                (versions = {
-                  ...versions,
+              onVersions={() => {
+                versions = {
+                  courseId: versions.courseId,
+                  unitId: versions.unitId,
+                  tab: versions.tab,
                   reading: new VersionsReading(unitVersions(unit)),
                   open: true,
-                })}
+                };
+              }}
             />
           {/if}
         {/snippet}
@@ -439,12 +447,7 @@
             {unit}
             {openings}
             outlined={outline.source}
-            unitHref={(id: string) =>
-              router.href({
-                workspaceId: workspaceIdOf(router.route),
-                courseId,
-                unitId: id,
-              })}
+            {unitHref}
             onOpenUnit={page.openUnit}
             onEditor={(editor: TiptapEditor) => {
               unitEditor = { unitId: unit.unitId, editor };

@@ -5,7 +5,8 @@
   and responsive master-detail layout down to 390px viewports.
 -->
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
 
   import BookOpenIcon from '@lucide/svelte/icons/book-open';
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -33,6 +34,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
+  import './library-screen.css';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
   import { takePaperJump } from '$lib/state/paper-jump.svelte.ts';
   import { formatAuthors, pieceLabel, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
@@ -49,11 +51,16 @@
   let { workspace, workspaceId, loadApi, onOpenBacklink, quickImport }: Props = $props();
 
   const store = $derived.by(() => new LibraryStore(workspaceId, loadApi));
+  const splitPane = new MediaQuery('min-width: 48rem');
   let searchInput = $state('');
   let identifierInput = $state('');
   let importOpen = $state(false);
   let mobileDetailOpen = $state(false);
+  let pendingDetailFocus = $state(false);
   let ingestNotice = $state('');
+  let headingRef = $state<HTMLHeadingElement | null>(null);
+  let detailPane = $state<HTMLDivElement | null>(null);
+  let lastRowButton: HTMLElement | null = null;
 
   $effect(() => {
     const active = store;
@@ -153,6 +160,45 @@
   }
 
   const showingSearch = $derived(store.searchStatus !== 'idle');
+
+  async function focusDetailPane(): Promise<void> {
+    await tick();
+    if (!mobileDetailOpen || splitPane.current) return;
+    const target =
+      detailPane?.querySelector<HTMLElement>('[data-testid="library-detail-back"]') ??
+      detailPane?.querySelector<HTMLElement>('[data-testid="library-detail-title"]') ??
+      detailPane;
+    if (!target) return;
+    if (!target.hasAttribute('tabindex') && target.tagName !== 'BUTTON') {
+      target.setAttribute('tabindex', '-1');
+    }
+    target.focus({ preventScroll: true });
+  }
+
+  function openDetailFrom(trigger: EventTarget | null): void {
+    lastRowButton = trigger instanceof HTMLElement ? trigger : null;
+    mobileDetailOpen = true;
+    if (!splitPane.current) {
+      pendingDetailFocus = true;
+      void focusDetailPane();
+    }
+  }
+
+  function backToList(): void {
+    mobileDetailOpen = false;
+    pendingDetailFocus = false;
+    void tick().then(() => {
+      if (lastRowButton?.isConnected) lastRowButton.focus();
+      else headingRef?.focus();
+    });
+  }
+
+  $effect(() => {
+    if (!pendingDetailFocus || !mobileDetailOpen || splitPane.current) return;
+    if (!store.selected || store.detailStatus === 'loading') return;
+    pendingDetailFocus = false;
+    void focusDetailPane();
+  });
 </script>
 
 {#snippet listSkeleton(count: number)}
@@ -161,7 +207,7 @@
     {#each Array.from({ length: count }, (_, i) => i) as slot (slot)}
       <div class="grid animate-pulse gap-2 rounded-lg border p-3" aria-hidden="true">
         <div class="h-4 w-48 rounded bg-muted"></div>
-        <div class="h-4 w-32 rounded bg-muted/60"></div>
+        <div class="h-4 w-36 rounded bg-muted/60"></div>
       </div>
     {/each}
   </div>
@@ -175,7 +221,13 @@
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex min-w-0 items-center gap-2">
         <BookOpenIcon class="size-5 shrink-0 text-foreground" aria-hidden="true" />
-        <h1 class="truncate text-lg font-semibold text-foreground">{m.library_title()}</h1>
+        <h1
+          bind:this={headingRef}
+          tabindex="-1"
+          class="truncate text-lg font-semibold text-foreground outline-none"
+        >
+          {m.library_title()}
+        </h1>
         {#if store.total > 0}
           <span
             class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums"
@@ -206,11 +258,7 @@
           align="end"
         >
           {#snippet trigger(props: Record<string, unknown>)}
-            <IconButton
-              {...props}
-              label={m.library_export_bibtex()}
-              data-testid="library-more-menu"
-            >
+            <IconButton {...props} label={m.shared_more()} data-testid="library-more-menu">
               <EllipsisIcon />
             </IconButton>
           {/snippet}
@@ -234,7 +282,13 @@
             class="min-h-9 w-full rounded-md border border-input-border bg-background pr-3 pl-8 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           />
         </div>
-        <Button type="submit" size="sm" class="roomy:min-h-touch" data-testid="library-search-go">
+        <Button
+          type="submit"
+          variant="secondary"
+          size="sm"
+          class="roomy:min-h-touch"
+          data-testid="library-search-go"
+        >
           {m.library_search_button()}
         </Button>
       </form>
@@ -313,8 +367,8 @@
                   type="button"
                   data-testid="library-search-hit"
                   class="flex w-full flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-muted roomy:min-h-touch"
-                  onclick={() => {
-                    mobileDetailOpen = true;
+                  onclick={(event: MouseEvent) => {
+                    openDetailFrom(event.currentTarget);
                     void store.selectHit(hit);
                   }}
                 >
@@ -351,22 +405,10 @@
         <p class="p-2 text-sm text-destructive" role="alert">{store.listError}</p>
       {:else if store.items.length === 0}
         <div
-          class="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-10 text-center"
+          class="flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-10 text-center"
           data-testid="library-empty"
         >
           <p class="text-sm text-muted-foreground">{m.library_empty()}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            class="roomy:min-h-touch"
-            onclick={() => {
-              importOpen = true;
-            }}
-          >
-            <FileUpIcon class="size-4" aria-hidden="true" />
-            <span>{m.library_import_button()}</span>
-          </Button>
         </div>
       {:else}
         <ul class="flex flex-col gap-2" data-testid="library-items-list">
@@ -381,8 +423,8 @@
                   'flex w-full flex-col gap-1 rounded-lg border p-3 text-left transition-colors hover:bg-muted roomy:min-h-touch',
                   current ? 'border-foreground bg-accent' : 'bg-card',
                 ]}
-                onclick={() => {
-                  mobileDetailOpen = true;
+                onclick={(event: MouseEvent) => {
+                  openDetailFrom(event.currentTarget);
                   void store.selectItem(item);
                 }}
               >
@@ -420,65 +462,19 @@
       {/if}
     </div>
 
-    <div class="library-detail-pane min-h-0 flex-col overflow-hidden">
+    <div
+      bind:this={detailPane}
+      tabindex="-1"
+      class="library-detail-pane min-h-0 flex-col overflow-hidden outline-none"
+    >
       <PaperDetailPanel
         {workspace}
         {store}
         {onOpenBacklink}
-        onBack={mobileDetailOpen
-          ? () => {
-              mobileDetailOpen = false;
-            }
-          : undefined}
+        onBack={mobileDetailOpen && !splitPane.current ? backToList : undefined}
       />
     </div>
   </div>
 </div>
 
 <BibliographyImportDialog bind:open={importOpen} {store} />
-
-<style>
-  .library-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .library-list-pane {
-    display: flex;
-  }
-
-  .library-detail-pane {
-    display: none;
-  }
-
-  .library-body[data-detail-open='true'] .library-list-pane {
-    display: none;
-  }
-
-  .library-body[data-detail-open='true'] .library-detail-pane {
-    display: flex;
-  }
-
-  @media (min-width: 48rem) {
-    .library-body {
-      grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
-    }
-
-    .library-body[data-detail-open='true'] .library-list-pane,
-    .library-list-pane {
-      display: flex;
-      border-inline-end: 1px solid var(--border);
-    }
-
-    .library-body[data-detail-open='true'] .library-detail-pane,
-    .library-detail-pane {
-      display: flex;
-    }
-  }
-
-  @media (min-width: 90rem) {
-    .library-body {
-      grid-template-columns: minmax(22rem, 28rem) minmax(0, 1fr);
-    }
-  }
-</style>

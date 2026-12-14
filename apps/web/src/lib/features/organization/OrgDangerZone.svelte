@@ -117,7 +117,7 @@
 </script>
 
 <section class="flex flex-col gap-4" aria-labelledby="{uid}-title" data-testid="org-danger-zone">
-  <h2 id="{uid}-title" class="text-base font-medium text-destructive">{m.org_danger_title()}</h2>
+  <h2 id="{uid}-title" class="text-base font-semibold text-destructive">{m.org_danger_title()}</h2>
   <p class="text-sm text-destructive empty:hidden" role="alert" data-testid="org-danger-problem">
     {problem}
   </p>
@@ -131,8 +131,8 @@
   {:else if deletion === undefined || policy === undefined}
     <div class="grid animate-pulse gap-3" role="status">
       <span class="sr-only">{m.app_loading()}</span>
-      <div class="h-14 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
-      <div class="h-14 w-full rounded-md bg-muted/40" aria-hidden="true"></div>
+      <div class="h-12 w-full rounded-md bg-muted/60" aria-hidden="true"></div>
+      <div class="h-12 w-full rounded-md bg-muted/40" aria-hidden="true"></div>
     </div>
   {:else}
     {@const shown = deletion}

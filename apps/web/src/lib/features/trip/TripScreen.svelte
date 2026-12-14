@@ -386,7 +386,7 @@
       display: block;
     }
   }
-  /* A wide monitor (`--container-wide: 90rem / 1440px`): notes nav, centered prose note, map & money. */
+  /* A wide monitor (90rem / 1440px): notes nav, centered prose note, map & money. */
   @media (min-width: 90rem) {
     .trip-stage {
       grid-template-columns: 16rem minmax(0, 1fr) minmax(24rem, 32rem);

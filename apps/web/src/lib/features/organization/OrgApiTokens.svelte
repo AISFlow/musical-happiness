@@ -66,7 +66,7 @@
   <h2
     id="org-api-tokens"
     tabindex="-1"
-    class="text-base font-medium outline-none"
+    class="text-base font-semibold outline-none"
     {@attach (node: HTMLElement) => {
       heading = node;
       return () => {

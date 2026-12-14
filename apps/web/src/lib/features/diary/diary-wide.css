@@ -11,18 +11,13 @@
 }
 
 @media (min-width: 90rem) {
-  .diary-wide-frame {
+  .diary-wide-frame:not([data-wide='true']) {
     max-width: 82rem;
     margin-inline: auto;
-    grid-template-columns: minmax(0, 48rem) 20rem;
+    grid-template-columns: minmax(0, 48rem) 21.5rem;
     justify-content: center;
-    gap: 2.5rem;
-    padding-inline: 1.5rem;
-  }
-
-  .diary-wide-frame[data-wide='true'] {
-    max-width: 96rem;
-    grid-template-columns: minmax(0, 1fr) 20rem;
+    gap: 2rem;
+    padding-inline: 1rem;
   }
 
   .diary-wide-rail {
@@ -31,8 +26,9 @@
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
+    min-width: 0;
     padding-top: 1rem;
-    padding-inline-start: 1.5rem;
+    padding-inline-start: 1.25rem;
     border-inline-start: 1px solid var(--border);
   }
 }

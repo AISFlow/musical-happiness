@@ -87,18 +87,35 @@
     </div>
   {/await}
 {:else if hub.entriesStatus === 'loading' && hub.entries.length === 0}
-  <div class="gallery" role="status" aria-busy="true" data-testid="catalog-entries-skeleton">
-    <span class="sr-only">{m.catalog_loading()}</span>
-    {#each [0, 1, 2, 3] as slot (slot)}
-      <div class="card animate-pulse" aria-hidden="true">
-        <span class="photo"></span>
-        <span class="text">
-          <span class="h-4 w-24 rounded bg-muted"></span>
-          <span class="mt-1 h-4 w-36 rounded bg-muted/60"></span>
-        </span>
-      </div>
-    {/each}
-  </div>
+  {#if view === 'gallery'}
+    <div class="gallery" role="status" aria-busy="true" data-testid="catalog-entries-skeleton">
+      <span class="sr-only">{m.catalog_loading()}</span>
+      {#each [0, 1, 2, 3] as slot (slot)}
+        <div class="card animate-pulse" aria-hidden="true">
+          <span class="photo"></span>
+          <span class="text">
+            <span class="h-4 w-24 rounded bg-muted"></span>
+            <span class="mt-1 h-4 w-36 rounded bg-muted/60"></span>
+          </span>
+        </div>
+      {/each}
+    </div>
+  {:else}
+    <div role="status" aria-busy="true" data-testid="catalog-entries-skeleton">
+      <span class="sr-only">{m.catalog_loading()}</span>
+      <ul class="list" aria-hidden="true">
+        {#each [0, 1, 2, 3] as slot (slot)}
+          <li>
+            <div class="row animate-pulse">
+              <span class="h-4 w-36 rounded bg-muted"></span>
+              <span class="h-4 w-16 rounded bg-muted/60"></span>
+              <span class="h-4 w-full rounded bg-muted/60"></span>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
 {:else if hub.entriesStatus === 'ready' && hub.entries.length === 0}
   <div class="none" data-testid="catalog-empty">
     {#if filtering(filters)}

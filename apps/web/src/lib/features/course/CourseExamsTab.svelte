@@ -112,9 +112,9 @@
       <span class="sr-only">{m.app_loading()}</span>
       {#each [0, 1] as slot (slot)}
         <div class="grid animate-pulse gap-2.5 rounded-lg border p-4" aria-hidden="true">
-          <div class="h-5 w-44 rounded bg-muted"></div>
-          <div class="h-4 w-32 rounded bg-muted"></div>
-          <div class="h-14 w-full rounded bg-muted/60"></div>
+          <div class="h-5 w-40 rounded bg-muted"></div>
+          <div class="h-4 w-36 rounded bg-muted"></div>
+          <div class="h-12 w-full rounded bg-muted/60"></div>
         </div>
       {/each}
     </div>

@@ -128,11 +128,11 @@
         data-testid="routines-skeleton"
       >
         <span class="sr-only">{m.app_loading()}</span>
-        {#each [0, 1] as slot (slot)}
+        {#each threeColumns ? [0, 1, 2] : [0, 1] as slot (slot)}
           <div class="grid animate-pulse gap-3 rounded-xl border p-4" aria-hidden="true">
-            <div class="h-5 w-44 rounded bg-muted"></div>
+            <div class="h-5 w-40 rounded bg-muted"></div>
             <div class="h-9 w-full rounded-md bg-muted"></div>
-            <div class="h-14 w-full rounded-md bg-muted/60"></div>
+            <div class="h-12 w-full rounded-md bg-muted/60"></div>
           </div>
         {/each}
       </div>
@@ -143,16 +143,6 @@
             <div class="empty" data-testid="routines-empty">
               <h2>{m.routine_empty_title()}</h2>
               <p>{m.routine_empty_body()}</p>
-              <Button
-                class="mt-2 roomy:min-h-touch"
-                data-testid="routine-empty-new"
-                onclick={(event: MouseEvent) => {
-                  edit(undefined, event.currentTarget as HTMLElement);
-                }}
-              >
-                <PlusIcon class="size-4" aria-hidden="true" />
-                {m.routine_new()}
-              </Button>
             </div>
           {:else}
             <div class={['cards', threeColumns && 'three', twoColumns && 'two']}>

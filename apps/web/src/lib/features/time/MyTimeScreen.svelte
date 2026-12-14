@@ -364,7 +364,7 @@
             {#each [0, 1, 2] as slot (slot)}
               <div class="grid animate-pulse gap-2 rounded-lg border p-3.5" aria-hidden="true">
                 <div class="h-4 w-48 rounded bg-muted"></div>
-                <div class="h-4 w-32 rounded bg-muted/60"></div>
+                <div class="h-4 w-36 rounded bg-muted/60"></div>
               </div>
             {/each}
           </div>

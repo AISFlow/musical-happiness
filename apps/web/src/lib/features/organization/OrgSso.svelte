@@ -238,7 +238,7 @@
 <section class="grid min-w-0 gap-3" aria-labelledby="{uid}-title" data-testid="org-sso">
   {#if folded}
     <div class="flex flex-wrap items-center gap-x-2" data-testid="sso-off">
-      <h2 id="{uid}-title" class="text-base font-medium">{m.org_sso_title()}:</h2>
+      <h2 id="{uid}-title" class="text-base font-semibold">{m.org_sso_title()}:</h2>
       <span class="text-muted-foreground">{m.org_sso_off()}</span>
       <span class="text-muted-foreground" aria-hidden="true">·</span>
       <Button
@@ -251,7 +251,7 @@
       </Button>
     </div>
   {:else}
-    <h2 id="{uid}-title" class="text-base font-medium">{m.org_sso_title()}</h2>
+    <h2 id="{uid}-title" class="text-base font-semibold">{m.org_sso_title()}</h2>
     <p class="text-sm text-muted-foreground">{m.org_sso_intro()}</p>
   {/if}
   <p role="alert" class="text-sm text-destructive empty:hidden">{problem}</p>

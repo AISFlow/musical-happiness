@@ -249,6 +249,12 @@ test('catalog: fits 390×844, 1280×800, 1920×1080 and 2560×1440, its drawer m
     await page.goto(`/w/${ws}/catalog`);
     await expect(page.getByTestId('catalog-card'), at).toHaveCount(3);
     expect(await pastTheEdges(page), `${at}: gallery fits`).toEqual([]);
+    if (viewport.width === 390) {
+      for (const id of ['catalog-search', 'catalog-tag']) {
+        const box = await page.getByTestId(id).boundingBox();
+        expect(box?.height ?? 0, `${at}: ${id} touch height >= 44px`).toBeGreaterThanOrEqual(43.5);
+      }
+    }
     await expect(page.getByTestId('catalog-recap'), at).toBeVisible();
 
     const add = page.getByTestId('catalog-add-entry');

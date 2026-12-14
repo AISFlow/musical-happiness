@@ -101,7 +101,7 @@
   <h2
     id="org-members"
     tabindex="-1"
-    class="text-base font-medium outline-none"
+    class="text-base font-semibold outline-none"
     {@attach (node: HTMLElement) => {
       headingNode = node;
       onHeading?.(node);

@@ -14,8 +14,6 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import type { HighlightColor, ReaderItemDetail } from '$lib/state/reader-types.ts';
 
-  import './reader-panes.css';
-
   import ReaderHighlightPopover from './ReaderHighlightPopover.svelte';
   import ReaderHighlights from './ReaderHighlights.svelte';
   import { drawMarkdown, markHighlights, safeHref, selectionIn } from './reader-markdown.ts';

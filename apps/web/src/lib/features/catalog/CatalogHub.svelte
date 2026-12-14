@@ -188,8 +188,8 @@
       <span class="sr-only">{m.catalog_loading()}</span>
       <div class="h-9 w-48 animate-pulse rounded-full bg-muted" aria-hidden="true"></div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-hidden="true">
-        <div class="h-14 animate-pulse rounded-xl border bg-muted/40"></div>
-        <div class="h-14 animate-pulse rounded-xl border bg-muted/40"></div>
+        <div class="h-12 animate-pulse rounded-xl border bg-muted/40"></div>
+        <div class="h-12 animate-pulse rounded-xl border bg-muted/40"></div>
       </div>
     </div>
   {:else}

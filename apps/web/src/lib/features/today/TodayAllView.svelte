@@ -1,8 +1,8 @@
 <!--
-  The "All" dashboard view of Today Hub (`/today`): expands into a 2-column
-  layout on wide monitors (primary agenda stream left, sticky daily rhythm
-  rail right for routines, diaries, goal check-ins, and locked-space notices)
-  while stacking into a calm single column on narrower screens.
+  The "All" dashboard view of Today Hub (`/today`): keeps urgent unlock notices,
+  check-ins, routines, and diary prompts first in DOM/mobile order, then places
+  them in a sticky right rail on wide monitors (`>= 90rem`) via CSS Grid when
+  the aside actually has rendered content alongside the primary agenda.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -103,6 +103,53 @@
   class="today-columns"
   data-has-aside={hasAside && hasPrimary && !isWelcomeState ? 'true' : 'false'}
 >
+  <aside
+    class="today-aside"
+    aria-label={m.today_hub_title()}
+    hidden={!hasAside}
+    data-testid="today-aside"
+  >
+    {#if data && data.lockedWorkspaceCount > 0}
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/60 px-3 py-2 text-sm text-muted-foreground"
+        data-testid="today-hub-locked"
+      >
+        <span>{m.today_hub_locked_notice({ count: data.lockedWorkspaceCount })}</span>
+        <Button
+          variant="outline"
+          size="sm"
+          class="shrink-0 gap-1.5 roomy:min-h-touch"
+          data-testid="today-hub-unlock"
+          data-print-hide
+          onclick={onUnlock}
+        >
+          <LockOpenIcon class="size-3.5" aria-hidden="true" />
+          {m.today_hub_unlock()}
+        </Button>
+      </div>
+    {/if}
+    {#if data}
+      <TodayGoalCheckins
+        due={data.dueGoalCheckins}
+        more={data.hasMoreDueGoalCheckins}
+        {spaceOf}
+        onOpen={onOpenGoals}
+      />
+    {/if}
+    {@render routines?.()}
+    {#if store.diaries.length > 0}
+      <TodayDiaries
+        diaries={store.diaries}
+        onWrite={(diary: TodayDiary) => {
+          onOpenDiary(diary, true);
+        }}
+        onOpen={(diary: TodayDiary) => {
+          onOpenDiary(diary, false);
+        }}
+      />
+    {/if}
+  </aside>
+
   {#if hasPrimary}
     <div class="today-primary">
       {#if store.status === 'loading' && !data}
@@ -110,7 +157,7 @@
           <span class="sr-only">{m.app_loading()}</span>
           {#each [0, 1, 2] as row (row)}
             <div class="today-skeleton-card animate-pulse" aria-hidden="true">
-              <div class="h-4 w-32 rounded bg-muted"></div>
+              <div class="h-4 w-36 rounded bg-muted"></div>
               <div class="h-9 w-full rounded-md bg-muted"></div>
               <div class="h-9 w-full rounded-md bg-muted"></div>
             </div>
@@ -168,49 +215,5 @@
         />
       {/if}
     </div>
-  {/if}
-
-  {#if hasAside}
-    <aside class="today-aside" aria-label={m.today_hub_title()}>
-      {#if data && data.lockedWorkspaceCount > 0}
-        <div
-          class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/60 px-3 py-2 text-sm text-muted-foreground"
-          data-testid="today-hub-locked"
-        >
-          <span>{m.today_hub_locked_notice({ count: data.lockedWorkspaceCount })}</span>
-          <Button
-            variant="outline"
-            size="sm"
-            class="shrink-0 gap-1.5 roomy:min-h-touch"
-            data-testid="today-hub-unlock"
-            data-print-hide
-            onclick={onUnlock}
-          >
-            <LockOpenIcon class="size-3.5" aria-hidden="true" />
-            {m.today_hub_unlock()}
-          </Button>
-        </div>
-      {/if}
-      {#if data}
-        <TodayGoalCheckins
-          due={data.dueGoalCheckins}
-          more={data.hasMoreDueGoalCheckins}
-          {spaceOf}
-          onOpen={onOpenGoals}
-        />
-      {/if}
-      {@render routines?.()}
-      {#if store.diaries.length > 0}
-        <TodayDiaries
-          diaries={store.diaries}
-          onWrite={(diary: TodayDiary) => {
-            onOpenDiary(diary, true);
-          }}
-          onOpen={(diary: TodayDiary) => {
-            onOpenDiary(diary, false);
-          }}
-        />
-      {/if}
-    </aside>
   {/if}
 </div>

@@ -206,8 +206,8 @@
       <div class="flex max-w-3xl flex-col gap-5" aria-hidden="true">
         {#each [0, 1, 2] as slot (slot)}
           <div class="grid animate-pulse gap-3 border-t pt-4 first:border-t-0 first:pt-0">
-            <div class="h-5 w-44 rounded bg-muted"></div>
-            <div class="h-14 w-full rounded-md bg-muted/60"></div>
+            <div class="h-5 w-40 rounded bg-muted"></div>
+            <div class="h-12 w-full rounded-md bg-muted/60"></div>
           </div>
         {/each}
       </div>
@@ -236,7 +236,7 @@
     {/if}
 
     <div class="org-layout">
-      <OrgSettingsNav showDanger={Boolean(security)} />
+      <OrgSettingsNav showDanger={Boolean(security && dangerChunk.value)} />
 
       <div class="org-sections">
         <div id="org-sec-workspaces" class="org-section">
@@ -340,7 +340,7 @@
           class="org-section flex flex-col gap-3"
           aria-labelledby="org-integrations"
         >
-          <h2 id="org-integrations" class="text-base font-medium">{m.org_integrations()}</h2>
+          <h2 id="org-integrations" class="text-base font-semibold">{m.org_integrations()}</h2>
           {#if webhooksOpen && webhooksChunk.value}
             {@const OrgWebhooks = webhooksChunk.value}
             {#key admin.orgId}
@@ -392,7 +392,7 @@
           class="org-section flex flex-col gap-3"
           aria-labelledby="org-records"
         >
-          <h2 id="org-records" class="text-base font-medium">{m.org_records()}</h2>
+          <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>
           {#if admin.recordsStale}
             <div class="flex items-center gap-3">
               <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>

@@ -178,26 +178,86 @@
       signal ? { signal } : undefined,
     );
   }
+  /** Scrolls to an account section and moves focus to its heading without mutating the URL hash. */
+  function jumpTo(id: string): void {
+    const section = document.getElementById(id);
+    if (!section) return;
+    section.scrollIntoView({ block: 'start' });
+    const target = section.querySelector<HTMLElement>('h2, h3, h4') ?? section;
+    if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+  }
 </script>
 
 {#if account && workspace.me?.processingSuspendedAt === undefined}
   {@const currentAccount = account}
   <nav
     class="account-ia-nav"
-    aria-label={m.account_linked_title()}
+    aria-label={m.shell_settings_group_account()}
     data-testid="account-settings-nav"
   >
-    <a class="account-ia-link" href="#account-sec-security">{m.account_linked_title()}</a>
-    <a class="account-ia-link" href="#account-sec-tokens">{m.account_api_tokens_title()}</a>
-    <a class="account-ia-link" href="#account-sec-feeds">{m.account_calendar_feed_title()}</a>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-linked');
+      }}
+    >
+      {m.account_linked_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-passkeys');
+      }}
+    >
+      {m.passkeys_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-tokens');
+      }}
+    >
+      {m.account_api_tokens_title()}
+    </button>
+    <button
+      type="button"
+      class="account-ia-link min-h-8 roomy:min-h-touch"
+      onclick={() => {
+        jumpTo('account-sec-feeds');
+      }}
+    >
+      {m.account_calendar_feed_title()}
+    </button>
+    {#if workspace.me && privacy}
+      <button
+        type="button"
+        class="account-ia-link min-h-8 roomy:min-h-touch"
+        onclick={() => {
+          jumpTo('account-sec-privacy');
+        }}
+      >
+        {m.account_privacy_title()}
+      </button>
+    {/if}
     {#if workspace.me}
-      <a class="account-ia-link" data-danger="true" href="#account-sec-danger">
+      <button
+        type="button"
+        class="account-ia-link min-h-8 roomy:min-h-touch"
+        data-danger="true"
+        onclick={() => {
+          jumpTo('account-sec-danger');
+        }}
+      >
         {m.account_delete_title()}
-      </a>
+      </button>
     {/if}
   </nav>
-  <div id="account-sec-security" class="account-ia-group">
-    <EmailChangeHost {workspace} account={currentAccount} />
+  <EmailChangeHost {workspace} account={currentAccount} />
+  <div id="account-sec-linked" class="account-ia-group">
     <LinkedSignIns
       read={() => signedIn(() => currentAccount.identities())}
       organizations={() =>
@@ -209,6 +269,8 @@
       {justLinked}
       reveal={linkedAsked}
     />
+  </div>
+  <div id="account-sec-passkeys" class="account-ia-group">
     <PasskeysSection
       security={() => currentAccount.security()}
       {signedIn}
@@ -254,41 +316,43 @@
 {/if}
 {#if workspace.me && privacy}
   {@const currentPrivacy = privacy}
-  <PersonalPrivacySection
-    me={workspace.me}
-    locale={workspace.locale}
-    timeZone={workspace.regional.timeZone}
-    exportPersonalArchive={currentPrivacy.exportPersonalArchive
-      ? (workspaceId?: string) =>
-          signedIn(
-            () =>
-              currentPrivacy.exportPersonalArchive?.(workspaceId) ??
-              Promise.reject(new Error('Personal archive export unavailable')),
-          )
-      : undefined}
-    {archiveSpaces}
-    confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
-    signInOrganizations={workspace.me.hasPassword === false && onProvider
-      ? providerOrganizations
-      : undefined}
-    onSignInAgain={onProvider}
-    readCollectionNotice={() =>
-      signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
-    reveal={privacyAsked}
-  />
+  <div id="account-sec-privacy" class="account-ia-group">
+    <PersonalPrivacySection
+      me={workspace.me}
+      locale={workspace.locale}
+      timeZone={workspace.regional.timeZone}
+      exportPersonalArchive={currentPrivacy.exportPersonalArchive
+        ? (workspaceId?: string) =>
+            signedIn(
+              () =>
+                currentPrivacy.exportPersonalArchive?.(workspaceId) ??
+                Promise.reject(new Error('Personal archive export unavailable')),
+            )
+        : undefined}
+      {archiveSpaces}
+      confirmPassword={(pw: string) => signedIn(() => confirmPassword(workspace, pw))}
+      signInOrganizations={workspace.me.hasPassword === false && onProvider
+        ? providerOrganizations
+        : undefined}
+      onSignInAgain={onProvider}
+      readCollectionNotice={() =>
+        signedIn(() => currentPrivacy.personalData()).then((pkg) => pkg.collectionNotice)}
+      reveal={privacyAsked}
+    />
+  </div>
 {/if}
 {#if workspace.me && account}
   {@const currentAccount = account}
+  {#if workspace.me.processingSuspendedAt === undefined}
+    <OrganizationLeaving
+      organizations={leavable}
+      hasPassword={workspace.me.hasPassword !== false}
+      {unread}
+      onRetry={() => void loadOrganizations()}
+      onLeave={leave}
+    />
+  {/if}
   <div id="account-sec-danger" class="account-ia-group account-ia-danger">
-    {#if workspace.me.processingSuspendedAt === undefined}
-      <OrganizationLeaving
-        organizations={leavable}
-        hasPassword={workspace.me.hasPassword !== false}
-        {unread}
-        onRetry={() => void loadOrganizations()}
-        onLeave={leave}
-      />
-    {/if}
     <AccountDeletion
       username={workspace.me.username}
       read={() => signedIn(() => currentAccount.deletion())}
@@ -319,14 +383,14 @@
   .account-ia-link {
     display: inline-flex;
     align-items: center;
-    min-height: 2rem;
     padding: 0.125rem 0.625rem;
     border: 1px solid var(--border);
     border-radius: 9999px;
+    background: transparent;
     color: var(--muted-foreground);
     font-size: 0.75rem;
     font-weight: 500;
-    text-decoration: none;
+    cursor: pointer;
     transition:
       background-color 150ms ease,
       color 150ms ease;

@@ -15,7 +15,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { CalendarDate } from '$lib/logic/dates.ts';
   import type { Streak } from '$lib/logic/diary-streak.ts';
-  import type { DiaryCalendar } from '$lib/state/diary-calendar.svelte.ts';
+  import { monthAround, type DiaryCalendar } from '$lib/state/diary-calendar.svelte.ts';
   import { Calendar, Day } from '$lib/ui/calendar/index.js';
 
   import { MOOD_FACES } from './moods.ts';
@@ -48,6 +48,8 @@
 
   let placeholder = $derived<PickedDay>(parseDate(opening));
   const maxDay = $derived<PickedDay>(parseDate(today));
+  const visibleMonth = $derived(monthAround(placeholder.toString() as CalendarDate).from);
+  const visibleDays = $derived(calendar.daysOf(visibleMonth));
 
   function pick(picked: PickedDay | undefined): void {
     if (picked) onPick(picked.toString() as CalendarDate);
@@ -84,7 +86,10 @@
         // The placeholder follows the focus from day to day: a month is read as it is gone to.
         const another = moved.year !== placeholder.year || moved.month !== placeholder.month;
         placeholder = moved;
-        if (another) void calendar.showMonth(moved.toString() as CalendarDate);
+        if (another) {
+          const movedDate = moved.toString() as CalendarDate;
+          if (!calendar.hasMonth(movedDate)) void calendar.showMonth(movedDate);
+        }
       }
     }
     {locale}
@@ -97,7 +102,7 @@
     {#snippet day({ day, outsideMonth }: { day: PickedDay; outsideMonth: boolean })}
       {@const written = outsideMonth
         ? undefined
-        : calendar.days.find((one) => one.date === day.toString())}
+        : visibleDays.find((one) => one.date === day.toString())}
       {@const face = written?.mood ? MOOD_FACES[written.mood] : undefined}
       {@const said = `${uid}-${day.toString()}`}
       <!-- The day's name is its date (bits-ui's label): that it is written is its description. -->

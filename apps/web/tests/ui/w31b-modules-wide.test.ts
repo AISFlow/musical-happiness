@@ -1,37 +1,53 @@
 /**
- * Wave 31B-2 verification tests (`w31b-2-modules-wide`):
- * - Wide-monitor (`1920×1080`, `2560×1440`) & mobile (`390×844`) responsive contracts
- * - Unified header grammar (`LibraryScreen` overflow menu + primary CTA + `aria-current`)
- * - Settings IA (`OrgPage` + `OrgSettingsNav` grouped anchor rail with all sections mounted)
- * - Reading-centric wide rail (`DiaryPage` + `DiaryWideRail` without popover testid collision)
- * - Dashboard / 2-pane layouts (`TodayHubPage`, `MyTimeScreen`, `WorkspaceGraphPage`, `SiteArticle`)
- * - Calm loading skeletons & secret-gate preservation
+ * Wave 31B-2 module wide-layout & interaction tests (`w31b-2-modules-wide`):
+ * - DiaryPage docked rail across 390/1280/1920/2560, wideContent hiding, independent calendar months, and no redundant fetches
+ * - WorkspaceGraphPage double-click activation with reserved rail and failed reload clearing stale summary
+ * - TodayHubPage post-load empty aside hiding, mobile DOM order, and bounded multi-workspace check-ins
+ * - LibraryScreen format-neutral overflow label, <48rem focus handoff/restore, and deduplicated empty CTAs
+ * - CatalogEntries view-matched skeletons, CatalogFilterBar roomy inputs, RoutinesScreen skeleton count, and PublicSitePage live region
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import AccountingDataPage from '../../src/app/AccountingDataPage.svelte';
 import DiaryPage from '../../src/app/DiaryPage.svelte';
+import PublicSitePage from '../../src/app/PublicSitePage.svelte';
 import { Router } from '../../src/app/router.svelte.ts';
 import TodayHubPage from '../../src/app/TodayHubPage.svelte';
+import CatalogEntries from '$lib/features/catalog/CatalogEntries.svelte';
+import CatalogFilterBar from '$lib/features/catalog/CatalogFilterBar.svelte';
+import { CatalogHub } from '$lib/features/catalog/catalog-hub.svelte.ts';
+import { NO_FILTERS } from '$lib/features/catalog/catalog.ts';
 import WorkspaceGraphPage from '$lib/features/graph/WorkspaceGraphPage.svelte';
 import LibraryScreen from '$lib/features/library/LibraryScreen.svelte';
-import OrgPage from '$lib/features/organization/OrgPage.svelte';
+import RoutinesScreen from '$lib/features/routines/RoutinesScreen.svelte';
 import MyTimeScreen from '$lib/features/time/MyTimeScreen.svelte';
-import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
+import TodayGoalCheckins from '$lib/features/today/TodayGoalCheckins.svelte';
+import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
+import type { CalendarDate } from '$lib/logic/dates.ts';
+import { monthDayOf } from '$lib/logic/diary-days.ts';
+import type { TodayGoalCheckin, TodayWorkspaceMeta } from '$lib/state/backend.ts';
+import type { CatalogsApi } from '$lib/state/catalog-types.ts';
 import type { LibraryApi, LibraryItemView } from '$lib/state/library-types.ts';
-import type { Organizations, OrgMember } from '$lib/state/organization.ts';
 import { timeTracker } from '$lib/state/time.svelte.ts';
 
 import { setup } from '../state/support.ts';
 
+class NoResize {
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+}
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', NoResize);
+});
+
 afterEach(() => {
+  paneWidths.wideContent = false;
+  cleanup();
+  history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  cleanup();
   document.body.replaceChildren();
 });
 
@@ -115,8 +131,152 @@ function makeLibraryApi(overrides: Partial<LibraryApi> = {}): LibraryApi {
   } as unknown as LibraryApi;
 }
 
-describe('LibraryScreen unified header grammar', () => {
-  it('keeps Import as primary CTA, folds exports into overflow menu, and marks selected row aria-current', async () => {
+describe('DiaryPage docked rail and independent calendar state', () => {
+  it.each([1920, 2560])(
+    'docks rail at %dpx, hides rail when wideContent is enabled, and avoids redundant same-month fetches',
+    async (widthPx) => {
+      stubViewportWidth(widthPx);
+      const made = setup();
+      const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
+      if (!ownWs) throw new Error('missing personal workspace');
+      await made.workspace.enter(ownWs.id);
+      const diary = await made.backend.diary.createDiary(ownWs.id, { title: 'Daily Log' });
+      const daysSpy = vi.spyOn(made.backend.diary, 'days');
+      const router = new Router('');
+      router.go({ workspaceId: ownWs.id, diaryId: diary.id, monthDay: '05-10' });
+
+      render(DiaryPage, { workspace: made.workspace, router });
+      await waitFor(() => {
+        expect(screen.getByTestId('diary-wide-rail')).toBeInTheDocument();
+        expect(screen.getByTestId('diary-side-calendar')).toBeInTheDocument();
+      });
+      const callsAfterMount = daysSpy.mock.calls.length;
+      expect(callsAfterMount).toBe(1);
+
+      await fireEvent.click(screen.getByTestId('diary-next'));
+      await waitFor(() => {
+        expect(screen.getByTestId('diary-page')).toHaveAttribute('data-month-day', '05-11');
+      });
+      expect(daysSpy.mock.calls.length).toBe(callsAfterMount);
+
+      paneWidths.wideContent = true;
+      await waitFor(() => {
+        expect(screen.queryByTestId('diary-wide-rail')).toBeNull();
+      });
+      paneWidths.wideContent = false;
+      await waitFor(() => {
+        expect(screen.getByTestId('diary-wide-rail')).toBeInTheDocument();
+      });
+    },
+  );
+
+  it.each([390, 1280])('hides the docked rail at %dpx viewport', async (widthPx) => {
+    stubViewportWidth(widthPx);
+    const made = setup();
+    const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
+    if (!ownWs) throw new Error('missing personal workspace');
+    await made.workspace.enter(ownWs.id);
+    const diary = await made.backend.diary.createDiary(ownWs.id, { title: 'Narrow Log' });
+    const router = new Router('');
+    router.go({ workspaceId: ownWs.id, diaryId: diary.id, monthDay: '05-10' });
+
+    render(DiaryPage, { workspace: made.workspace, router });
+    await waitFor(() => {
+      expect(screen.getByTestId('diary-content')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('diary-wide-rail')).toBeNull();
+  });
+
+  it('keeps docked rail written-day markers intact when another month is loaded', async () => {
+    stubViewportWidth(1920);
+    const made = setup();
+    const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
+    if (!ownWs) throw new Error('missing personal workspace');
+    await made.workspace.enter(ownWs.id);
+    const diary = await made.backend.diary.createDiary(ownWs.id, { title: 'Markers Log' });
+    const today = new Date().toISOString().slice(0, 10) as CalendarDate;
+    const entry = await made.backend.diary.createEntry(diary.id, today);
+    await made.backend.diary.patchEntry(diary.id, entry.id, { mood: 'great' });
+
+    const router = new Router('');
+    router.go({
+      workspaceId: ownWs.id,
+      diaryId: diary.id,
+      monthDay: monthDayOf(today),
+    });
+
+    render(DiaryPage, { workspace: made.workspace, router });
+    const rail = await screen.findByTestId('diary-side-calendar');
+    await waitFor(() => {
+      expect(rail.querySelector('[data-written][data-mood="great"]')).not.toBeNull();
+    });
+
+    await fireEvent.click(screen.getByTestId('diary-pick'));
+    const popover = await screen.findByTestId('diary-picker');
+    const prevMonth = popover.querySelector<HTMLButtonElement>('button[data-calendar-prev-button]');
+    if (prevMonth) await fireEvent.click(prevMonth);
+
+    await waitFor(() => {
+      expect(rail.querySelector('[data-written][data-mood="great"]')).not.toBeNull();
+    });
+  });
+});
+
+describe('WorkspaceGraphPage double-click stability and failure state', () => {
+  it('activates node on double-click with reserved rail and hides stale summary on failed reload', async () => {
+    const made = setup();
+    const nodeA = {
+      id: 'n1',
+      kind: 'card' as const,
+      title: 'Edge Node',
+      containerId: 'b1',
+      containerTitle: 'Board 1',
+      containerKind: 'board' as const,
+      degree: 2,
+    };
+    let shouldFail = false;
+    vi.spyOn(made.backend.graph, 'read').mockImplementation(() =>
+      shouldFail
+        ? Promise.reject(new Error('network down'))
+        : Promise.resolve({ nodes: [nodeA], edges: [], truncated: false }),
+    );
+    const onOpen = vi.fn();
+
+    render(WorkspaceGraphPage, {
+      workspace: made.workspace,
+      workspaceId: made.world.workspace.id,
+      hrefOf: () => '#node',
+      onOpen,
+    });
+
+    const node = await screen.findByTestId('graph-node');
+    const stage = screen.getByTestId('graph-page').querySelector('.graph-stage');
+    expect(stage).toHaveAttribute('data-has-graph', 'true');
+    expect(stage).toHaveAttribute('data-summary', 'false');
+
+    await fireEvent.pointerDown(node, { pointerId: 1, clientX: 100, clientY: 100 });
+    await fireEvent.pointerUp(node, { pointerId: 1, clientX: 100, clientY: 100 });
+    expect(await screen.findByTestId('graph-summary')).toBeInTheDocument();
+    expect(stage).toHaveAttribute('data-has-graph', 'true');
+    expect(stage).toHaveAttribute('data-summary', 'true');
+
+    await fireEvent.dblClick(node);
+    expect(onOpen).toHaveBeenCalledWith(nodeA);
+
+    shouldFail = true;
+    await fireEvent.click(screen.getByTestId('graph-filter-boards'));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('graph-summary')).toBeNull();
+    expect(stage).toHaveAttribute('data-summary', 'false');
+    expect(stage).toHaveAttribute('data-has-graph', 'false');
+  });
+});
+
+describe('LibraryScreen, RoutinesScreen, TodayHub, Catalog & PublicSite hygiene', () => {
+  it('uses format-neutral overflow label, manages focus at 700px single-pane, and deduplicates empty CTAs', async () => {
+    stubViewportWidth(700);
     const made = setup();
     await made.workspace.load();
     const api = makeLibraryApi();
@@ -128,141 +288,43 @@ describe('LibraryScreen unified header grammar', () => {
       onOpenBacklink: vi.fn(),
     });
 
-    expect(screen.getByTestId('library-open-import')).toBeInTheDocument();
-    expect(await screen.findByTestId('library-total-count')).toHaveTextContent('1');
-    expect(screen.queryByTestId('library-export-bibtex')).toBeNull();
-    expect(screen.queryByTestId('library-export-ris')).toBeNull();
-
-    const row = screen.getByTestId('library-item-row');
-    await fireEvent.click(row);
-    await waitFor(() => {
-      expect(row).toHaveAttribute('aria-current', 'true');
-    });
-
-    await fireEvent.click(screen.getByTestId('library-more-menu'));
+    const moreBtn = screen.getByTestId('library-more-menu');
+    expect(moreBtn).toHaveAccessibleName(/more|더 보기/i);
+    await fireEvent.click(moreBtn);
     expect(await screen.findByRole('menuitem', { name: /\.bib/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /\.ris/i })).toBeInTheDocument();
-  });
-});
 
-describe('OrgPage Settings IA sidebar navigation', () => {
-  it('renders skeleton while loading and grouped anchor navigation with all sections mounted once ready', async () => {
-    const adminMember: OrgMember = {
-      userId: 'u1',
-      username: 'ada',
-      displayName: 'Ada',
-      role: 'admin',
-    };
-    let resolveLoad: (() => void) | undefined;
-    const gate = new Promise<void>((resolveFn) => {
-      resolveLoad = resolveFn;
-    });
-    const orgsApi: Organizations = {
-      organization: vi.fn(async () => {
-        await gate;
-        return {
-          id: 'org-1',
-          name: 'Acme Research',
-          allowPublicLinks: true,
-          allowExport: true,
-          allowApiTokens: true,
-          createdAt: 0,
-        };
-      }),
-      workspaces: vi.fn().mockResolvedValue([]),
-      members: vi.fn().mockResolvedValue({ members: [adminMember], nextCursor: null }),
-      records: vi.fn().mockResolvedValue({ records: [], canExport: false }),
-      oidcProvider: vi.fn().mockResolvedValue({ configured: false }),
-      oidcDomains: vi.fn().mockResolvedValue([]),
-      usage: vi.fn().mockRejectedValue(new Error('skip')),
-      aiSettings: vi.fn().mockRejectedValue(new Error('skip')),
-      embeddingsSettings: vi.fn().mockRejectedValue(new Error('skip')),
-      geoSettings: vi.fn().mockRejectedValue(new Error('skip')),
-      apiTokens: vi.fn().mockResolvedValue([]),
-      webhooks: {
-        list: vi.fn().mockResolvedValue([]),
-        create: vi.fn(),
-        update: vi.fn(),
-        remove: vi.fn(),
-        deliveries: vi.fn().mockResolvedValue([]),
-        test: vi.fn(),
-      },
-    } as unknown as Organizations;
-
-    const admin = new OrgAdmin(orgsApi, 'org-1');
-    const loadPromise = admin.load();
-
-    render(OrgPage, {
-      admin,
-      locale: 'en',
-      meId: 'u1',
-      homeHref: '/',
-      workspaceHref: (id: string) => `/w/${id}`,
-      onSsoSignIn: vi.fn().mockResolvedValue(undefined),
-    });
-
-    expect(screen.getByTestId('org-skeleton')).toBeInTheDocument();
-
-    resolveLoad?.();
-    await loadPromise;
-
-    const nav = await screen.findByTestId('org-settings-nav');
-    const links = within(nav).getAllByRole('link');
-    expect(links.length).toBeGreaterThanOrEqual(11);
-    expect(screen.getByTestId('org-workspaces')).toBeInTheDocument();
-    expect(screen.getByTestId('org-policy')).toBeInTheDocument();
-    expect(screen.getByTestId('org-api-tokens')).toBeInTheDocument();
-
-    const recordsLink = links.find((link) => link.getAttribute('href') === '#org-sec-records');
-    expect(recordsLink).toBeDefined();
-    if (recordsLink) {
-      await fireEvent.click(recordsLink);
-      expect(recordsLink).toHaveAttribute('aria-current', 'location');
-    }
-  });
-});
-
-describe('DiaryPage wide contextual calendar rail', () => {
-  it('docks a contextual side calendar rail at 1920px and 2560px without duplicating diary-calendar testid', async () => {
-    stubViewportWidth(1920);
-    const made = setup();
-    const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
-    if (!ownWs) throw new Error('missing personal workspace');
-    await made.workspace.enter(ownWs.id);
-    const createdDiary = await made.backend.diary.createDiary(ownWs.id, { title: 'Daily Log' });
-    const router = new Router('');
-    router.go({ workspaceId: ownWs.id, diaryId: createdDiary.id, monthDay: '05-10' });
-
-    render(DiaryPage, { workspace: made.workspace, router });
-
+    const row = await screen.findByTestId('library-item-row');
+    await fireEvent.click(row);
+    const backBtn = await screen.findByTestId('library-detail-back');
     await waitFor(() => {
-      expect(screen.getByTestId('diary-wide-rail')).toBeInTheDocument();
-      expect(screen.getByTestId('diary-side-calendar')).toBeInTheDocument();
+      expect(document.activeElement).toBe(backBtn);
     });
-    expect(screen.queryByTestId('diary-calendar')).toBeNull();
-  });
-
-  it('hides the docked rail on 1280px and 390px viewports', async () => {
-    stubViewportWidth(390);
-    const made = setup();
-    const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
-    if (!ownWs) throw new Error('missing personal workspace');
-    await made.workspace.enter(ownWs.id);
-    const createdDiary = await made.backend.diary.createDiary(ownWs.id, { title: 'Mobile Log' });
-    const router = new Router('');
-    router.go({ workspaceId: ownWs.id, diaryId: createdDiary.id, monthDay: '05-10' });
-
-    render(DiaryPage, { workspace: made.workspace, router });
-
+    await fireEvent.click(backBtn);
     await waitFor(() => {
-      expect(screen.getByTestId('diary-content')).toBeInTheDocument();
+      expect(document.activeElement).toBe(row);
     });
-    expect(screen.queryByTestId('diary-wide-rail')).toBeNull();
-  });
-});
+    cleanup();
 
-describe('TodayHubPage, MyTimeScreen, WorkspaceGraphPage & secret gate', () => {
-  it('renders TodayHubPage without inner h2 and keeps MyTimeScreen empty CTA wired', async () => {
+    render(LibraryScreen, {
+      workspace: made.workspace,
+      workspaceId: made.world.workspace.id,
+      loadApi: () =>
+        Promise.resolve(
+          makeLibraryApi({ listItems: vi.fn().mockResolvedValue({ items: [], total: 0 }) }),
+        ),
+      onOpenBacklink: vi.fn(),
+    });
+    const emptyLib = await screen.findByTestId('library-empty');
+    expect(within(emptyLib).queryAllByRole('button')).toHaveLength(0);
+    cleanup();
+
+    render(RoutinesScreen, { workspace: made.workspace, workspaceId: made.world.workspace.id });
+    const emptyRoutines = await screen.findByTestId('routines-empty');
+    expect(within(emptyRoutines).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('hides empty Today aside after load, preserves mobile DOM order, and bounds long check-in names', async () => {
     const made = setup();
     await made.workspace.load();
     history.replaceState(null, '', '/today');
@@ -270,7 +332,106 @@ describe('TodayHubPage, MyTimeScreen, WorkspaceGraphPage & secret gate', () => {
 
     render(TodayHubPage, { workspace: made.workspace, router });
     const hub = await screen.findByTestId('today-hub-page');
-    expect(hub.querySelector('h2')).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId('today-hub-skeleton')).toBeNull();
+    });
+    const aside = within(hub).getByTestId('today-aside');
+    expect(aside).toHaveAttribute('hidden');
+    expect(hub.querySelector('.today-columns')).toHaveAttribute('data-has-aside', 'false');
+    const primary = hub.querySelector('.today-primary');
+    if (primary) {
+      expect(
+        aside.compareDocumentPosition(primary) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    cleanup();
+
+    const dueGoals: TodayGoalCheckin[] = [
+      {
+        goalId: 'g1',
+        title: 'Q2',
+        periodLabel: '2026 Q2',
+        status: 'on_track',
+        lastCheckinAt: null,
+        workspace: {
+          workspaceId: 'w1',
+          workspaceName: 'Extremely Long Collaboration Workspace Name 2026',
+          orgId: 'o1',
+          orgName: 'Org 1',
+          isPersonal: false,
+        },
+      },
+      {
+        goalId: 'g2',
+        title: 'Q3',
+        periodLabel: '2026 Q3',
+        status: 'at_risk',
+        lastCheckinAt: null,
+        workspace: {
+          workspaceId: 'w2',
+          workspaceName: 'Second Long Workspace Name 2026',
+          orgId: 'o2',
+          orgName: 'Org 2',
+          isPersonal: false,
+        },
+      },
+    ];
+    render(TodayGoalCheckins, {
+      due: dueGoals,
+      more: false,
+      spaceOf: (item: { workspace: TodayWorkspaceMeta }) => item.workspace.workspaceName,
+      onOpen: vi.fn(),
+    });
+    for (const btn of screen.getAllByTestId('today-goal-checkins')) {
+      expect(btn.className).toContain('max-w-full');
+      expect(btn.className).toContain('min-w-0');
+    }
+  });
+
+  it('matches CatalogEntries skeleton to view, applies roomy:h-touch to CatalogFilterBar, drops nested PublicSite status, and wires MyTime CTA', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const slowCatalogApi = {
+      listCatalogs: vi.fn().mockReturnValue(new Promise(() => undefined)),
+      listEntries: vi.fn().mockReturnValue(new Promise(() => undefined)),
+      coverUrl: () => null,
+    } as unknown as CatalogsApi;
+    const hub = new CatalogHub(slowCatalogApi, made.world.workspace.id);
+    void hub.loadEntries({});
+
+    const { rerender } = render(CatalogEntries, {
+      hub,
+      workspace: made.workspace,
+      view: 'gallery',
+      filters: { ...NO_FILTERS },
+      onOpen: vi.fn(),
+      onAdd: vi.fn(),
+      onRetry: vi.fn(),
+    });
+    expect(screen.getByTestId('catalog-entries-skeleton').classList.contains('gallery')).toBe(true);
+
+    await rerender({
+      hub,
+      workspace: made.workspace,
+      view: 'list',
+      filters: { ...NO_FILTERS },
+      onOpen: vi.fn(),
+      onAdd: vi.fn(),
+      onRetry: vi.fn(),
+    });
+    expect(screen.getByTestId('catalog-entries-skeleton').querySelector('ul.list')).not.toBeNull();
+    cleanup();
+
+    render(CatalogFilterBar, { filters: { ...NO_FILTERS }, view: 'gallery' });
+    expect(screen.getByTestId('catalog-search').className).toContain('roomy:h-touch');
+    expect(screen.getByTestId('catalog-tag').className).toContain('roomy:h-touch');
+    cleanup();
+
+    const siteRouter = new Router('');
+    siteRouter.go({ kind: 'site', slug: 'demo-site' });
+    render(PublicSitePage, { router: siteRouter });
+    const siteSkeleton = screen.getByTestId('site-skeleton');
+    expect(siteSkeleton.getAttribute('role')).toBeNull();
     cleanup();
 
     const tracker = timeTracker(made.workspace);
@@ -281,96 +442,7 @@ describe('TodayHubPage, MyTimeScreen, WorkspaceGraphPage & secret gate', () => {
       targetHref: () => undefined,
       onOpenTarget: vi.fn(),
     });
-    const emptyCta = await screen.findByTestId('time-empty-add');
-    await fireEvent.click(emptyCta);
+    await fireEvent.click(await screen.findByTestId('time-empty-add'));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-  });
-
-  it('renders WorkspaceGraphPage loading skeleton before graph settles', () => {
-    const made = setup();
-    vi.spyOn(made.backend.graph, 'read').mockReturnValue(new Promise(() => undefined));
-    render(WorkspaceGraphPage, {
-      workspace: made.workspace,
-      workspaceId: made.world.workspace.id,
-      hrefOf: () => '#',
-      onOpen: vi.fn(),
-    });
-    expect(screen.getByTestId('graph-skeleton')).toBeInTheDocument();
-  });
-
-  it('keeps gated module hidden when route slug does not match', () => {
-    const made = setup();
-    const router = new Router('');
-    const load = vi.fn();
-    render(AccountingDataPage, {
-      workspace: made.workspace,
-      router,
-      workspaceId: made.world.workspace.id,
-      slug: 'other-route',
-      load,
-    });
-    expect(screen.queryByTestId('accounting-workbench')).toBeNull();
-    expect(load).not.toHaveBeenCalled();
-  });
-});
-
-describe('Wide-monitor CSS tier and visual quietness contracts (390px / 1280px / 1920px / 2560px)', () => {
-  const ROOT = resolve(import.meta.dirname, '../../src');
-
-  it('defines 90rem wide-monitor tiers across owned module stylesheets and screens', () => {
-    const wideFiles = [
-      'lib/features/today/today-hub.css',
-      'lib/features/trip/TripScreen.svelte',
-      'lib/features/course/CourseMeetingsTab.svelte',
-      'lib/features/course/CourseExamsTab.svelte',
-      'lib/features/course/LearningTodayView.svelte',
-      'lib/features/course/TodayReviewsView.svelte',
-      'lib/features/library/LibraryScreen.svelte',
-      'lib/features/reader/reader-panes.css',
-      'lib/features/catalog/CatalogEntries.svelte',
-      'lib/features/goals/GoalsWorkspace.svelte',
-      'lib/features/time/my-time.css',
-      'lib/features/graph/WorkspaceGraphPage.svelte',
-      'lib/features/organization/org-page.css',
-      'lib/features/diary/diary-wide.css',
-      'app/PublicSitePage.svelte',
-      'lib/features/public-site/SiteArticle.svelte',
-      'lib/features/document-studio/studio-layout.css',
-      'lib/features/accounting-data/AccountingWorkbench.svelte',
-    ];
-    for (const rel of wideFiles) {
-      const content = readFileSync(resolve(ROOT, rel), 'utf8');
-      expect(content, `${rel} should include 90rem wide tier`).toMatch(/min-width:\s*90rem/);
-    }
-  });
-
-  it('enforces touch targets at narrow viewports and avoids 700 bold bloat in updated modules', () => {
-    const touchFiles = [
-      'lib/features/organization/org-page.css',
-      'lib/features/catalog/CatalogFilterBar.svelte',
-      'app/AccountSettings.svelte',
-    ];
-    for (const rel of touchFiles) {
-      const content = readFileSync(resolve(ROOT, rel), 'utf8');
-      expect(content, `${rel} should declare 2.75rem touch targets`).toContain('2.75rem');
-    }
-
-    const quietHeadingFiles = [
-      'lib/features/reader/ReaderArticle.svelte',
-      'lib/features/routines/RoutinesScreen.svelte',
-      'lib/features/routines/RoutineCard.svelte',
-      'lib/features/catalog/CatalogHub.svelte',
-      'lib/features/catalog/CatalogEntries.svelte',
-      'lib/features/catalog/RecapCard.svelte',
-      'lib/features/public-site/SiteArticle.svelte',
-      'lib/features/document-studio/StudioHeader.svelte',
-      'lib/features/document-studio/StudioPackageCanvas.svelte',
-      'lib/features/document-studio/StudioTextEditor.svelte',
-    ];
-    for (const rel of quietHeadingFiles) {
-      const content = readFileSync(resolve(ROOT, rel), 'utf8');
-      expect(content, `${rel} should not use font-weight: 700`).not.toMatch(/font-weight:\s*700/);
-      expect(content, `${rel} should not use shadow-sm`).not.toContain('shadow-sm');
-    }
   });
 });

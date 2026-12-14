@@ -59,6 +59,7 @@
   const store = $derived(new TodayHubStore(workspace));
   let unlockingOwn = $state(false);
   let startingDiary = $state(false);
+  let routinesPresentFor = $state<string | undefined>(undefined);
 
   const routinesStrip = new LazyChunk(
     () => import('$lib/features/routines/TodayRoutinesStrip.svelte'),
@@ -69,6 +70,7 @@
       ? workspace.info?.id
       : undefined,
   );
+  const hasVisibleRoutines = $derived(Boolean(routinesAt && routinesPresentFor === routinesAt));
   const workspaceId = $derived(
     workspace.backend.course && workspace.info?.id && workspace.me?.id
       ? workspace.info.id
@@ -360,7 +362,7 @@
           canStartDiary={Boolean(openOwnWorkspace && workspace.backend.diary)}
           {startingDiary}
           hasWorkspace={Boolean(primaryWorkspaceId)}
-          hasRoutines={Boolean(routinesAt)}
+          hasRoutines={hasVisibleRoutines}
           {spaceOf}
           meetingStartsAt={(meeting: TodayMeetingItem) =>
             displayDateTime(meeting.startsAt, {
@@ -407,6 +409,10 @@
                     href={router.href({ kind: 'routines', workspaceId: at })}
                     onOpenAll={() => {
                       router.go({ kind: 'routines', workspaceId: at });
+                    }}
+                    onPresence={(present: boolean) => {
+                      if (present) routinesPresentFor = at;
+                      else if (routinesPresentFor === at) routinesPresentFor = undefined;
                     }}
                   />
                 {/snippet}
